@@ -9,8 +9,9 @@ function parseLastSeen(value: string) {
 
 /**
  * Applies resolve times to error groups. An error with the same signature seen after the resolve time reopens
- * the group (`cameBack`); a group whose latest error is at or before it stays `resolved` and is dropped unless
- * `showResolved` is set. Groups with no resolve time pass through unchanged.
+ * the group (`cameBack`); a group whose latest error is before it stays `resolved` and is dropped unless
+ * `showResolved` is set. Groups with no resolve time pass through unchanged. Spans keep whole seconds, so an error
+ * in the resolve's own second counts as after it, as it does in fix checks.
  */
 export function applyResolutions<T extends { id: string; lastSeen: string }>(
   groups: T[],
@@ -20,7 +21,7 @@ export function applyResolutions<T extends { id: string; lastSeen: string }>(
   const out = groups.map((group): T & ResolutionFlags => {
     const at = Object.hasOwn(resolvedAt, group.id) ? resolvedAt[group.id] : undefined;
     if (at === undefined) return { ...group, resolved: false, cameBack: false };
-    const cameBack = parseLastSeen(group.lastSeen) > at;
+    const cameBack = Math.floor(parseLastSeen(group.lastSeen) / 1000) >= Math.floor(at / 1000);
     return { ...group, resolved: !cameBack, cameBack };
   });
   return showResolved ? out : out.filter((group) => !group.resolved);
@@ -30,8 +31,8 @@ export function applyResolutions<T extends { id: string; lastSeen: string }>(
 export const MAX_RESOLVED_IN_QUERY = 1000;
 
 /**
- * SQL condition for a HAVING clause that drops a group whose id is resolved and whose latest error is at or
- * before its resolve time. Ids must be hex signatures and times finite numbers, so nothing needs quoting;
+ * SQL condition for a HAVING clause that drops a group whose id is resolved and whose latest error is in a
+ * second before its resolve time (see `applyResolutions`). Ids must be hex signatures and times finite numbers, so nothing needs quoting;
  * anything else is skipped. Returns null when there is nothing to exclude.
  */
 export function unresolvedGroupCondition(resolvedAt: ResolvedAtBySignature, idExpr: string, lastSeenExpr: string): string | null {
@@ -40,6 +41,6 @@ export function unresolvedGroupCondition(resolvedAt: ResolvedAtBySignature, idEx
     .slice(0, MAX_RESOLVED_IN_QUERY);
   if (pairs.length === 0) return null;
   const ids = pairs.map(([id]) => `'${id}'`).join(",");
-  const times = pairs.map(([, at]) => Math.floor(at)).join(",");
-  return `toUnixTimestamp(${lastSeenExpr}) * 1000 > transform(${idExpr}, [${ids}], [${times}], 0)`;
+  const seconds = pairs.map(([, at]) => Math.floor(at / 1000)).join(",");
+  return `toUnixTimestamp(${lastSeenExpr}) >= transform(${idExpr}, [${ids}], [${seconds}], 0)`;
 }

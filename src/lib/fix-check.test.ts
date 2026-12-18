@@ -1,8 +1,8 @@
 // @vitest-environment node
 // The ClickHouse block runs only when CLICKHOUSE_URL is set:
-//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
+//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
 import { describe, expect, it } from "vitest";
-import { MAX_LIST_CHECKS, cameBackGroups, checkFix, errorGroupOfRun, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
+import { MAX_LIST_CHECKS, cameBackGroups, checkFix, errorGroupOfRun, fixCohortLabel, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
 
 describe("fixStatus", () => {
   it("calls a failure fixed only once enough runs came through without it", () => {
@@ -21,6 +21,44 @@ describe("fixStatus", () => {
     expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 10 })).toBe("still_failing");
   });
 
+  it("shows no improvement from a baseline too small to expect 3 failures after the fix", () => {
+    expect(fixStatus({ runsBefore: 200, failedBefore: 1, runsAfter: 100, failedAfter: 0 })).toBe("weak_baseline");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 20, failedAfter: 0 })).toBe("weak_baseline");
+  });
+
+  it("does not show improvement from a small baseline even when the expected failures add up", () => {
+    // One failure in four runs is a 25% rate that could be 5% or 70%: 1 failure in 25 later runs proves nothing.
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 25, failedAfter: 1 })).toBe("weak_baseline");
+    expect(fixStatus({ runsBefore: 19, failedBefore: 8, runsAfter: 100, failedAfter: 0 })).toBe("weak_baseline");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 2, runsAfter: 400, failedAfter: 0 })).toBe("weak_baseline");
+    // The smallest baseline that can show a fix: 20 runs and 3 failures.
+    expect(fixStatus({ runsBefore: 20, failedBefore: 3, runsAfter: 100, failedAfter: 0 })).toBe("fixed");
+    expect(fixStatus({ runsBefore: 20, failedBefore: 3, runsAfter: 100, failedAfter: 1 })).toBe("better");
+  });
+
+  it("lets a small baseline still report a recurrence, and still waits for 20 runs", () => {
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 40, failedAfter: 10 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 3, failedAfter: 2 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 10, failedAfter: 0 })).toBe("too_early");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 40, failedAfter: 0 }, { runs: 10, failed: 2 })).toBe("came_back");
+  });
+
+  it("compares with the half rate inclusively and needs two recent failures for came_back", () => {
+    // 20 of 100 before: half the rate is 10%. Exactly 10 of 100 is still failing, 9 of 100 is better.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 10 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 9 })).toBe("better");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 1 }, { runs: 1, failed: 1 })).toBe("better");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 2 }, { runs: 20, failed: 2 })).toBe("came_back");
+  });
+
+  it("says came back when the last day failed at over half the earlier rate even though the whole window looks fine", () => {
+    const counts = { runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 4 };
+    expect(fixStatus(counts)).toBe("better");
+    expect(fixStatus(counts, { runs: 30, failed: 4 })).toBe("came_back");
+    expect(fixStatus(counts, { runs: 30, failed: 1 })).toBe("better");
+    expect(fixStatus(counts, { runs: 100, failed: 2 })).toBe("better");
+  });
+
   it("never calls it fixed when the failure was not seen before the fix", () => {
     expect(fixStatus({ runsBefore: 100, failedBefore: 0, runsAfter: 100, failedAfter: 0 })).toBe("no_baseline");
     expect(fixStatus({ runsBefore: 0, failedBefore: 0, runsAfter: 100, failedAfter: 2 })).toBe("still_failing");
@@ -28,18 +66,21 @@ describe("fixStatus", () => {
 });
 
 const url = process.env.CLICKHOUSE_URL;
+if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
+  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=tracify_preview");
+}
 const P = `proj_fixcheck_${Date.now()}`;
 const NOW = Date.now();
 const HOUR = 3_600_000;
 
 async function sql(query: string) {
-  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", body: query });
+  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", headers: process.env.CLICKHOUSE_PASSWORD ? { Authorization: "Basic " + Buffer.from((process.env.CLICKHOUSE_USER ?? "default") + ":" + process.env.CLICKHOUSE_PASSWORD).toString("base64") } : undefined, body: query });
   if (!res.ok) throw new Error(await res.text());
 }
 
-type Step = { run: string; hoursAgo: number; error?: string; release?: string };
+type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','tool','','',1,0,'','search','','','','prod','${s.release ?? ""}',[],'agent','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((NOW - s.hoursAgo * HOUR) / 1000)}))`).join(",");
+  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',1,0,'${s.model ?? ""}','${s.operation ?? "search"}','','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
   await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
 }
 
@@ -70,6 +111,19 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
       { id: group, runId: "a2", seenAt: Math.floor((NOW - 4 * HOUR) / 1000) * 1000, error: "search · TimeoutError · search timed out after 12s (req 0a0b0c0d0e)" },
     ]);
     expect(await cameBackGroups(P, { [group!]: NOW - 3 * HOUR }, NOW)).toEqual([]);
+  });
+});
+
+describe("fixCohortLabel", () => {
+  const check = (cohort: FixCheck["cohort"]) => ({ cohort }) as FixCheck;
+  it("names the checked environment, workflow and step, and how many others were left out", () => {
+    expect(fixCohortLabel(check({ environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 1 })))
+      .toBe("Checked prod · agent · search. Also seen in 1 other setup, not checked.");
+    expect(fixCohortLabel(check({ environment: "", traceName: "", toolName: "", modelId: "", others: 0 })))
+      .toBe("Checked no environment · unnamed trace · no tool or model.");
+    expect(fixCohortLabel(check({ environment: "dev", traceName: "bot", toolName: "", modelId: "model-a", others: 2 })))
+      .toBe("Checked dev · bot · model-a. Also seen in 2 other setups, not checked.");
+    expect(fixCohortLabel(check(undefined))).toBeNull();
   });
 });
 
@@ -113,5 +167,241 @@ describe("withFixChecks", () => {
     expect(errors).toHaveLength(1);
     await withFixChecks("p2", [group("ok")], resolvedAt, { now: now + 30_000, check });
     expect(calls).toBe(2);
+  });
+
+  it("shares a check that is still running with a list load that asks for it at the same time", async () => {
+    let calls = 0;
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const check = async (_p: string, id: string) => { calls++; await gate; return fake(id); };
+    const load = () => withFixChecks("p3", [group("a"), group("b")], { a: now - HOUR, b: now - HOUR }, { now, check });
+    const both = Promise.all([load(), load()]);
+    finish();
+    const [first, second] = await both;
+    expect(calls).toBe(2);
+    expect(second.map((g) => g.fixCheck?.groupId)).toEqual(first.map((g) => g.fixCheck?.groupId));
+  });
+});
+describe.skipIf(!url)("scoped fix evidence", () => {
+  it("ignores unrelated traffic and links the latest recurrence", async () => {
+    const project = P + "_scope";
+    await insert(Array.from({ length: 5 }, (_, i) => ({ run: "ship-b" + i, hoursAgo: 15, error: "shipping timeout", operation: "shipping" })), project);
+    await insert(Array.from({ length: 15 }, (_, i) => ({ run: "ship-ok" + i, hoursAgo: 16, operation: "shipping" })), project);
+    await insert(Array.from({ length: 100 }, (_, i) => ({ run: "chat" + i, hoursAgo: 5, agent: "chat", operation: "chat" })), project);
+    const group = (await errorGroupOfRun(project, "ship-b0"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 20, failedBefore: 5, runsAfter: 0, status: "too_early" });
+    await insert(Array.from({ length: 20 }, (_, i) => ({ run: "ship-a" + i, hoursAgo: 3, operation: "shipping" })), project);
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsAfter: 20, status: "fixed" });
+    await insert([{ run: "ship-recur", hoursAgo: 1, operation: "shipping", error: "shipping timeout" }], project);
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsAfter: 21, failedAfter: 1, lastFailedRunId: "ship-recur", status: "better" });
+  });
+});
+
+describe.skipIf(!url)("fix evidence boundaries", () => {
+  it("keeps a run that started before resolution on the before side when its error arrives later", async () => {
+    const project = P + "_boundary";
+    await insert([
+      { run: "cross", hoursAgo: 12, trace: "flow", environment: "", operation: "" },
+      { run: "cross", hoursAgo: 8, trace: "flow", environment: "", operation: "", error: "boundary timeout" },
+      { run: "clean", hoursAgo: 3, trace: "flow", environment: "", operation: "" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "cross"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      runsBefore: 1, failedBefore: 1, failedAfter: 0, lastFailedRunId: null, status: "too_early",
+    });
+  });
+  it("will not compare runs that name no trace and no operation, since any task could be pooled with them", async () => {
+    const project = P + "_missing";
+    await insert([
+      { run: "before", hoursAgo: 15, trace: "", environment: "", operation: "", error: "missing timeout" },
+      { run: "unrelated-task", hoursAgo: 14, trace: "", environment: "", operation: "" },
+      { run: "after", hoursAgo: 5, trace: "", environment: "", operation: "" },
+      ...Array.from({ length: 25 }, (_, i) => ({ run: `other-${i}`, hoursAgo: 4, trace: "", environment: "", operation: "" })),
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      status: "not_comparable", runsBefore: 0, runsAfter: 0, failedAfter: 0, lastFailedRunId: null,
+      cohort: { traceName: "", toolName: "", modelId: "" },
+    });
+  });
+
+  it("still compares a named trace whose failing step has no tool or model, apart from other traces", async () => {
+    const project = P + "_unnamed_step";
+    await insert([
+      { run: "before", hoursAgo: 15, trace: "support", operation: "", error: "unnamed timeout" },
+      { run: "after", hoursAgo: 5, trace: "support", operation: "" },
+      { run: "other-task", hoursAgo: 5, trace: "billing", operation: "" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 1, runsAfter: 1, failedAfter: 0, cohort: { traceName: "support", toolName: "" } });
+  });
+});
+
+describe.skipIf(!url)("recent recurrence", () => {
+  it("reports a failure that returned in the last day instead of averaging it into a long clean stretch", async () => {
+    const project = P + "_recent";
+    const runs = (prefix: string, from: number, to: number, count: number, failEvery?: number) => Array.from({ length: count }, (_, i) => ({
+      run: `${prefix}-${i}`, hoursAgo: to + ((from - to) * i) / count, ...(failEvery && i % failEvery === 0 ? { error: "late timeout" } : {}),
+    }));
+    // Fix 5 days ago: 6 of 30 runs failed in the 5 days before it, none for 4 days after, then 3 of 12 in the last day.
+    await insert([...runs("before", 240, 122, 30, 5), ...runs("clean", 118, 25, 200), ...runs("late", 23, 1, 12, 4)], project);
+    const group = (await errorGroupOfRun(project, "before-0"))!;
+    const check = await checkFix(project, group, NOW - 120 * HOUR, NOW);
+    expect(check).toMatchObject({ runsBefore: 30, failedBefore: 6, runsAfter: 212, failedAfter: 3, recent: { runs: 12, failed: 3, hours: 24 }, status: "came_back" });
+  });
+
+  it("keeps the verdict on the whole window when the fix is under two days old", async () => {
+    const project = P + "_recent_young";
+    await insert([{ run: "before", hoursAgo: 15, error: "young timeout" }, { run: "after", hoursAgo: 5 }], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect((await checkFix(project, group, NOW - 10 * HOUR, NOW)).recent).toBeUndefined();
+  });
+});
+
+describe.skipIf(!url)("recurrence as a fact", () => {
+  const history = (prefix: string, from: number, to: number, count: number, failEvery: number, error: string) => Array.from({ length: count }, (_, i) => ({
+    run: `${prefix}-${i}`, hoursAgo: to + ((from - to) * i) / count, ...(i % failEvery === 0 ? { error } : {}),
+  }));
+
+  it("reports that the latest run failed even when the trend is better and only one run ran in the last day", async () => {
+    const project = P + "_latest";
+    // 20 of 100 runs failed before the fix (5 to 2 days before), then 119 clean runs and one last failing run.
+    await insert([...history("b", 240, 122, 100, 5, "latest timeout"), ...history("ok", 118, 26, 119, 1000000, "none").map((s) => ({ ...s, error: undefined })), { run: "last", hoursAgo: 2, error: "latest timeout" }], project);
+    const group = (await errorGroupOfRun(project, "b-0"))!;
+    const check = await checkFix(project, group, NOW - 120 * HOUR, NOW);
+    expect(check).toMatchObject({ runsBefore: 100, failedBefore: 20, runsAfter: 120, failedAfter: 1, status: "better", recent: { runs: 1, failed: 1 }, latestRunFailed: true, lastFailedRunId: "last" });
+  });
+
+  it("does not claim a recurrence when the failure since the fix was followed by clean runs", async () => {
+    const project = P + "_older";
+    await insert([...history("b", 240, 122, 100, 5, "older timeout"), { run: "blip", hoursAgo: 60, error: "older timeout" }, ...Array.from({ length: 100 }, (_, i) => ({ run: `ok-${i}`, hoursAgo: 55 - i * 0.5 }))], project);
+    const group = (await errorGroupOfRun(project, "b-0"))!;
+    const check = await checkFix(project, group, NOW - 120 * HOUR, NOW);
+    expect(check).toMatchObject({ failedAfter: 1, status: "better", latestRunFailed: false });
+  });
+
+  it("does not call a four-run baseline an improvement", async () => {
+    const project = P + "_small";
+    await insert([{ run: "b0", hoursAgo: 40, error: "small timeout" }, ...[1, 2, 3].map((i) => ({ run: `b${i}`, hoursAgo: 40 - i })), ...Array.from({ length: 25 }, (_, i) => ({ run: `a${i}`, hoursAgo: 20 - i * 0.5, ...(i === 3 ? { error: "small timeout" } : {}) }))], project);
+    const group = (await errorGroupOfRun(project, "b0"))!;
+    expect(await checkFix(project, group, NOW - 30 * HOUR, NOW)).toMatchObject({ runsBefore: 4, failedBefore: 1, runsAfter: 25, failedAfter: 1, status: "weak_baseline", latestRunFailed: false });
+  });
+});
+
+describe.skipIf(!url)("comparable SDK spans", () => {
+  it("keeps model differences when named LLM spans also have a tool name", async () => {
+    const project = P + "_models";
+    await insert([
+      { run: "before", hoursAgo: 15, operation: "answer", model: "model-a", spanType: "llm_call", error: "model timeout" },
+      { run: "after", hoursAgo: 5, operation: "answer", model: "model-b", spanType: "llm_call" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 1, runsAfter: 0, status: "too_early" });
+  });
+});
+
+describe.skipIf(!url)("cohort evidence", () => {
+  it("counts runs once and keeps cross-boundary errors on their starting side", async () => {
+    const project = P + "_duplicates";
+    await insert([
+      { run: "before", hoursAgo: 16, error: "duplicate timeout" },
+      { run: "before", hoursAgo: 15, error: "duplicate timeout" },
+      { run: "cross", hoursAgo: 12 },
+      { run: "cross", hoursAgo: 8, error: "duplicate timeout" },
+      { run: "after", hoursAgo: 4 },
+      { run: "after", hoursAgo: 3 },
+      { run: "wrong-env", hoursAgo: 2, environment: "staging", error: "duplicate timeout" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      runsBefore: 2, failedBefore: 2, runsAfter: 1, failedAfter: 0,
+      lastFailedRunId: null, status: "too_early",
+    });
+  });
+  it("verifies the cohort with the most failing runs when the failure spans several, and names it", async () => {
+    const project = P + "_multiple";
+    await insert([
+      ...Array.from({ length: 3 }, (_, i) => ({ run: "prod" + i, hoursAgo: 15, error: "shared timeout" })),
+      ...Array.from({ length: 17 }, (_, i) => ({ run: "prod-ok" + i, hoursAgo: 16 })),
+      { run: "stage", hoursAgo: 14, environment: "staging", error: "shared timeout" },
+      ...Array.from({ length: 20 }, (_, i) => ({ run: "prod-after" + i, hoursAgo: 4 })),
+      { run: "stage-after", hoursAgo: 5, environment: "staging", error: "shared timeout" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "prod0"))!;
+    const check = await checkFix(project, group, NOW - 10 * HOUR, NOW);
+    expect(check).toMatchObject({
+      runsBefore: 20, failedBefore: 3, runsAfter: 20, failedAfter: 0, status: "fixed",
+      cohort: { environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 1 },
+    });
+  });
+  it("checks runs sent with no environment, the SDK default", async () => {
+    const project = P + "_noenv";
+    await insert([
+      ...Array.from({ length: 5 }, (_, i) => ({ run: "b" + i, hoursAgo: 15, environment: "", error: "default timeout" })),
+      ...Array.from({ length: 15 }, (_, i) => ({ run: "ok" + i, hoursAgo: 16, environment: "" })),
+      ...Array.from({ length: 200 }, (_, i) => ({ run: "a" + i, hoursAgo: 4, environment: "" })),
+    ], project);
+    const group = (await errorGroupOfRun(project, "b0"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      runsBefore: 20, failedBefore: 5, runsAfter: 200, failedAfter: 0, status: "fixed", cohort: { environment: "", others: 0 },
+    });
+  });
+  it("distinguishes a tool name from a model with the same name", async () => {
+    const project = P + "_kind";
+    await insert([
+      { run: "before", hoursAgo: 15, operation: "shared", error: "kind timeout" },
+      { run: "after", hoursAgo: 5, operation: "", model: "shared", spanType: "llm_call" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsAfter: 0, status: "too_early" });
+  });
+});
+
+describe.skipIf(!url)("spans stored twice", () => {
+  it("gives the same answer when ingest stored every span a second time", async () => {
+    const steps: Step[] = [
+      ...Array.from({ length: 3 }, (_, i) => ({ run: "b" + i, hoursAgo: 15, error: "twice timeout" })),
+      { run: "stage", hoursAgo: 14, environment: "staging", error: "twice timeout" },
+      ...Array.from({ length: 20 }, (_, i) => ({ run: "a" + i, hoursAgo: 4 })),
+      { run: "again", hoursAgo: 2, error: "twice timeout" },
+    ];
+    await insert(steps, P + "_once");
+    await insert(steps, P + "_twice");
+    await insert(steps, P + "_twice");
+    const once = await checkFix(P + "_once", (await errorGroupOfRun(P + "_once", "b0"))!, NOW - 10 * HOUR, NOW);
+    const twice = await checkFix(P + "_twice", (await errorGroupOfRun(P + "_twice", "b0"))!, NOW - 10 * HOUR, NOW);
+    expect(twice).toEqual(once);
+    expect(once).toMatchObject({ runsBefore: 3, failedBefore: 3, runsAfter: 21, failedAfter: 1, cohort: { others: 1 } });
+  });
+});
+
+describe.skipIf(!url)("resolve boundary", () => {
+  it("puts a failure stored in the resolve's own second after it, in the fix check and the came-back scan alike", async () => {
+    const project = P + "_second";
+    const second = Math.floor((NOW - 2 * HOUR) / 1000);
+    await insert([
+      { run: "early", at: (second - 1) * 1000, error: "second timeout" },
+      { run: "same", at: second * 1000, error: "second timeout" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "early"))!;
+    const resolvedAt = second * 1000 + 500;
+    expect(await checkFix(project, group, resolvedAt, NOW)).toMatchObject({ runsBefore: 1, failedBefore: 1, runsAfter: 1, failedAfter: 1, lastFailedRunId: "same" });
+    expect(await cameBackGroups(project, { [group]: resolvedAt }, NOW)).toMatchObject([{ id: group, runId: "same", seenAt: second * 1000 }]);
+    expect(await cameBackGroups(project, { [group]: (second + 1) * 1000 }, NOW)).toEqual([]);
+  });
+});
+
+describe.skipIf(!url)("baseline discovery", () => {
+  it("finds a baseline when the first matching error arrives after resolution in a run started before it", async () => {
+    const project = P + "_late";
+    await insert([
+      { run: "cross", hoursAgo: 12 },
+      { run: "cross", hoursAgo: 8, error: "late timeout" },
+      ...Array.from({ length: 20 }, (_, i) => ({ run: "after" + i, hoursAgo: 3 })),
+    ], project);
+    const group = (await errorGroupOfRun(project, "cross"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      runsBefore: 1, failedBefore: 1, runsAfter: 20, failedAfter: 0, status: "weak_baseline",
+    });
   });
 });

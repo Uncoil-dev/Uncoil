@@ -39,7 +39,9 @@ import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyT
 import { StatusCell } from "./status-cell";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
-import { loadErrorMessage, readJson } from "@/lib/safe-json";
+import { loadErrorMessage } from "@/lib/safe-json";
+import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
+import { useAuthIdentity } from "@/components/auth/auth-identity-context";
 import { BatchBar } from "./batch-bar";
 import { keepListed, togglePage, toggleRun } from "./batch-select";
 
@@ -83,6 +85,17 @@ export function traceRequestParams(listInput: TraceQuery, now: number) {
   if (listInput.page) params.set("page", String(paging.page));
   if (listInput.pageSize) params.set("pageSize", String(paging.pageSize));
   return params;
+}
+
+/**
+ * Cache key for one list view: the request without its moving time window, so coming back to the same
+ * filters and relative range finds the last answer even though "now" has moved on.
+ */
+export function listViewKey(projectId: string, listParams: URLSearchParams, listInput: TraceQuery) {
+  const params = new URLSearchParams(listParams);
+  if (!listInput.from && !listInput.to) { params.delete("from"); params.delete("to"); params.set("range", listInput.range ?? ""); }
+  params.sort();
+  return `view:${projectId}:tracing?${params}`;
 }
 
 function currentUrlQuery(): TraceQuery {
@@ -144,8 +157,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // params back in would resurrect removed filters or map mode after Show traces.
   const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, withPathTrace(startingQuery(window.location.pathname, currentUrlQuery(), initialQuery), initialQuery))) }));
   const [helpOpen, setHelpOpen] = useState(false);
-  const [data, setData] = useState<ListResponse | null>(null);
-  const [facets, setFacets] = useState<FacetCounts>({});
+  const [loaded, setData] = useState<ListResponse | null>(null);
+  const [loadedFacets, setFacets] = useState<FacetCounts>({});
+  const [loadedView, setLoadedView] = useState<string | null>(null);
+  const scope = useAuthIdentity();
   const [settledKey, setSettledKey] = useState<string | null>(null);
   // Bumped after resolving a group so the list reloads even when the time window is fixed.
   const [refreshKey, setRefreshKey] = useState(0);
@@ -244,24 +259,34 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [apiParams, errorsOpen, listInput.mode, columns]);
   const requestKey = listParams.toString();
   const loading = settledKey !== requestKey;
+  // While a view loads, the last answer for the same filters (from this visit or an earlier one) shows at
+  // once, dimmed like any pending load, and is replaced as soon as the fresh answer lands.
+  const viewKey = listViewKey(projectId, listParams, listInput);
+  // The list already on screen wins when it is for this view (a Refresh or a moved window), being newer.
+  const keptView = loading && loadedView !== viewKey ? dashboardCache.peek<ListResponse>(scope, viewKey)?.value : undefined;
+  const data = keptView ?? loaded;
+  const facets = keptView?.facets ?? loadedFacets;
   // Both demo summaries scan the generated history on the same server as the trace list.
-  const deferSummaries = projectId === DEMO_PROJECT_ID && !data && loading;
+  const deferSummaries = projectId === DEMO_PROJECT_ID && !loaded && loading;
 
   useEffect(() => {
     const id = ++requestId.current;
+    const controller = new AbortController();
     const params = new URLSearchParams(listParams);
     // Filter counts change with every filter, but not between polls, so only full loads ask for them.
     params.set("facets", "1");
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, { cache: "no-store" })
-      .then(async (response) => {
-        const body = await readJson<ListResponse>(response);
-        // A proxy error page or an empty body has no rows; report its status instead of a JSON parse error.
-        if (!response.ok || !Array.isArray(body.rows)) throw new Error(loadErrorMessage(body, response.status, "Tracing"));
-        return body;
+    // A filter change or leaving the page cancels the request; an identical one already running is shared.
+    dashboardCache
+      .load<ListResponse>(scope, `/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, {
+        signal: controller.signal,
+        keep: false,
+        validate: (body) => Array.isArray((body as Partial<ListResponse> | null)?.rows),
       })
       .then((body) => {
         if (id !== requestId.current) return;
+        dashboardCache.put(scope, viewKey, body);
         setData(body);
+        setLoadedView(viewKey);
         setError(null);
         setSettledKey(requestKey);
         if (body.facets) setFacets(body.facets);
@@ -273,11 +298,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         }
       })
       .catch((reason: unknown) => {
-        if (id !== requestId.current) return;
-        setError(reason instanceof Error ? reason.message : "Could not load traces");
+        if (isAbortError(reason) || id !== requestId.current) return;
+        // A proxy error page or an empty body has no rows; report its status instead of a JSON parse error.
+        setError(reason instanceof CachedFetchError ? loadErrorMessage(reason.body as { error?: string }, reason.status, "Tracing") : reason instanceof Error ? reason.message : "Could not load traces");
         setSettledKey(requestKey);
       });
-  }, [listParams, projectId, requestKey, refreshKey, update]);
+    return () => controller.abort();
+  }, [listParams, projectId, requestKey, refreshKey, update, scope, viewKey]);
 
   // Live updates: for relative ranges, quietly refetch the list with the window moved forward so new traces
   // appear without pressing Refresh. Skipped while paused, for fixed from/to windows, hidden tabs, and while a

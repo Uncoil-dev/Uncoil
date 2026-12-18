@@ -17,6 +17,7 @@ import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/li
 import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
 import { validatePayload } from "@/lib/ingest-payload";
 
@@ -303,7 +304,7 @@ async function handlePost(request: NextRequest) {
   const needsFollowUp = payload.spanType === "error" || (project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId)));
   if (needsFollowUp) after(async () => {
     try {
-      await inngest.send({ name: "uncoil/span.received", data: { ...spanEvent, persisted: true } });
+      await inngest.send({ name: "uncoil/span.received", data: followUpEventData(spanEvent) });
     } catch (err) {
       console.warn("Background follow-up for a stored span could not be queued:", err);
     }

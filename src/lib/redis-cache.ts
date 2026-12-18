@@ -228,6 +228,20 @@ export async function setStrings(entries: Array<[string, string]>, ttlSeconds: n
   }
 }
 
+/** Writes `value` only when `key` is not set yet, with no expiry; returns the value now stored, or null without Redis. */
+export async function setStringOnce(key: string, value: string): Promise<string | null> {
+  try {
+    const client = await connectRedis();
+    if (!client) return null;
+    await client.set(key, value, { NX: true });
+    const stored = await client.get(key);
+    return typeof stored === "string" ? stored : null;
+  } catch (error) {
+    console.error("Failed to write Redis cache:", error);
+    return null;
+  }
+}
+
 /** Sets `key` only if it is not set yet. True when this call claimed it, false when it was already there. Throws without Redis. */
 export async function claimOnce(key: string, ttlSeconds: number): Promise<boolean> {
   const client = await connectRedis();

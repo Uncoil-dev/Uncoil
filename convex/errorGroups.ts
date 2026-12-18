@@ -117,6 +117,14 @@ export const jobReportCameBack = mutation({
 
 const explanationShape = v.object({ cause: v.string(), fix: v.string() });
 
+/**
+ * Explanations are stored under the group signature plus the version of the prompt that wrote them, so rows from an
+ * older prompt are never served and the group is explained again. Raise this when GROUP_EXPLAIN_SYSTEM in
+ * src/lib/group-explain.ts changes what a fix may say.
+ */
+const EXPLANATION_VERSION = 2;
+const explanationKey = (signature: string) => `${signature}#v${EXPLANATION_VERSION}`;
+
 /** The saved AI cause and fix for one error group, or null when none was written yet or the caller is not a member. */
 export const explanation = query({
   args: { projectId: v.id("projects"), signature: v.string() },
@@ -127,7 +135,7 @@ export const explanation = query({
     if (!identity || !project || !isMember(project, identity)) return null;
     const row = await ctx.db
       .query("errorGroupExplanations")
-      .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", signature))
+      .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", explanationKey(signature)))
       .first();
     return row ? { cause: row.cause, fix: row.fix } : null;
   },
@@ -146,10 +154,10 @@ export const saveExplanation = mutation({
     if (!cause || !fix || cause.length > 300 || fix.length > 500) throw new Error("Invalid explanation");
     const existing = await ctx.db
       .query("errorGroupExplanations")
-      .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", signature))
+      .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", explanationKey(signature)))
       .first();
     if (existing) return { cause: existing.cause, fix: existing.fix };
-    await ctx.db.insert("errorGroupExplanations", { projectId, signature, cause, fix, createdAt: Date.now() });
+    await ctx.db.insert("errorGroupExplanations", { projectId, signature: explanationKey(signature), cause, fix, createdAt: Date.now() });
     return { cause, fix };
   },
 });
@@ -168,7 +176,7 @@ export const explanations = query({
       if (!signature || signature.length > 64) continue;
       const row = await ctx.db
         .query("errorGroupExplanations")
-        .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", signature))
+        .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", explanationKey(signature)))
         .first();
       if (row) found[signature] = { cause: row.cause, fix: row.fix };
     }

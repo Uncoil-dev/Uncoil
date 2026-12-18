@@ -12,7 +12,8 @@ const stubs: Record<string, string> = {
     if (sends.failNext) { sends.failNext = false; throw new Error("inngest unavailable"); }
     sends.sent.push(event);
   } };`,
-  "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};`,
+  "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};
+    export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}" });`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
   "@/lib/project-llm": `export const getProjectLlm = async (_convex, projectId) => projectId === "own-key-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null;`,
   "@/lib/span-pipeline": `
@@ -25,6 +26,8 @@ const stubs: Record<string, string> = {
     };
     export const recordSessionSummary = async () => { calls.sessions++; };`,
   "@/lib/retention-job": `export const runRetention = async () => ({});`,
+  "@/lib/job-health": `export const recordJobRun = async () => {};`,
+  "@/lib/crash-report": `export const reportHandledError = async (where, error) => { (globalThis.__reported ??= []).push({ where, message: error.message }); };`,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};
@@ -60,6 +63,16 @@ test("retrying a span after the Convex write failed does not store the ClickHous
 test("processSpan limits concurrent runs per project and keeps its id", () => {
   assert.equal(processSpan.config.id, "process-span");
   assert.deepEqual(processSpan.config.concurrency, { limit: 5, key: "event.data.projectDocId" });
+});
+
+test("span and alert jobs that run out of retries land in the owner's error digest", async () => {
+  const mod = (await import("./inngest-functions.ts")) as unknown as Record<string, { config: { onFailure?: (ctx: { error: Error }) => Promise<void> } }>;
+  await mod.processSpan.config.onFailure?.({ error: new Error("clickhouse down") });
+  await mod.processAlert.config.onFailure?.({ error: new Error("slack 500") });
+  assert.deepEqual((globalThis as unknown as { __reported: unknown[] }).__reported, [
+    { where: "background job process-span failed after retries", message: "clickhouse down" },
+    { where: "background job process-alert failed after retries", message: "slack 500" },
+  ]);
 });
 
 test("a failed alert send is retried without calling the evaluation endpoint again", async () => {
@@ -179,4 +192,19 @@ test("a failed-run alert carries the step's own error, so the failure email can 
     process.env = env;
   }
   assert.equal(sends.sent.at(-1)?.data.message, "WarehouseError: Warehouse PLANT_WH is suspended");
+});
+
+test("a slim follow-up event is graded on the span text read back from storage", async () => {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  let body: Record<string, unknown> = {};
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { body = JSON.parse(String(init?.body)); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  try {
+    await processSpan.handler({ event: { data: { spanId: "s10", runId: "run-10", projectDocId: "p-slim", spanType: "llm_call", persisted: true } }, step });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  assert.deepEqual({ input: body.input, output: body.output, metadata: body.metadata }, { input: "stored input of s10", output: "stored output", metadata: '{"k":1}' });
 });

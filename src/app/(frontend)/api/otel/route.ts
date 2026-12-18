@@ -5,6 +5,7 @@ import { withRequestId } from "@/lib/request-id";
 import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { followUpEventData } from "@/lib/span-follow-up";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
@@ -736,7 +737,7 @@ async function handlePost(request: NextRequest) {
       let lastError: unknown;
       for (let start = 0; start < followUps.length; start += QUEUE_SEND_CONCURRENCY) {
         const results = await Promise.allSettled(followUps.slice(start, start + QUEUE_SEND_CONCURRENCY).map((span) =>
-          inngest.send({ name: "uncoil/span.received", data: { ...span, persisted: true } }),
+          inngest.send({ name: "uncoil/span.received", data: followUpEventData(span) }),
         ));
         for (const result of results) if (result.status === "rejected") { failed++; lastError = result.reason; }
       }

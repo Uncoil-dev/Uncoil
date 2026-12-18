@@ -111,7 +111,12 @@ test("spans are stored before the export is answered, with separate runs stored 
   assert.equal(g.__maxInFlight, 3);
   assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
   await Promise.all(g.__after);
-  assert.ok(g.__queued.every((event) => event.data.persisted === true));
+  assert.ok(g.__queued.length > 0);
+  // The queue keeps its own history, so follow-up events carry ids only, never the span text.
+  for (const event of g.__queued) {
+    assert.equal(event.data.persisted, true);
+    assert.equal("input" in event.data || "output" in event.data || "metadata" in event.data, false);
+  }
 });
 
 test("at most four spans of one run are stored at once", async () => {

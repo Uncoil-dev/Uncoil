@@ -9,7 +9,7 @@ const MASKED = new RegExp([
   String.raw`\[(?:masked|hidden|redacted|pii|removed|filtered|scrubbed|omitted)`,
   String.raw`<(?:masked|hidden|redacted|pii|removed|filtered|scrubbed|omitted)\b[^>]*>`,
   String.raw`\[cut\b`,
-  String.raw`\[truncat`,
+  String.raw`\[truncat(?:ed|ion)\b`,
   String.raw`\btruncated\b`,
   String.raw`\[(?:content )?not (?:recorded|captured)\]`,
   String.raw`\[\.\.\.\]`,

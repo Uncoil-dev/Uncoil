@@ -23,6 +23,8 @@ describe("buildFixPrompt", () => {
 
   it("names the first failing step, its error and input, with models and tools", () => {
     const prompt = buildFixPrompt(run)!;
+    expect(prompt).toContain("Check later steps for recovery");
+    expect(prompt).toContain("Never replay writes");
     expect(prompt).toContain("## First failing step\nsearch_docs (tool_call)");
     expect(prompt).toContain("HTTPError: 404 Not Found for /v1/docs/refunds");
     expect(prompt).toContain('"query":"refunds"');
@@ -116,4 +118,67 @@ it("explains the failing child when its error reached the parent", () => {
   const prompt = buildFixPrompt([{ ...run[0], spanType: "error", errorType: "HTTPError" }, ...run.slice(1)]);
   expect(prompt).toContain('What broke: Step 3 (`search_docs`) failed');
   expect(prompt).toContain("404 Not Found for /v1/docs/refunds");
+});
+
+it("omits recovered requests and selects the remaining failure", () => {
+  const first = span({ spanId: "a", spanType: "tool_call", toolName: "search", input: "query", errorType: "Unavailable" });
+  const retry = span({ spanId: "b", spanType: "tool_call", toolName: "search", input: "query", createdAt: "2026-01-01T00:00:01.000Z" });
+  const other = span({ spanId: "c", spanType: "tool_call", toolName: "refund", input: "order", errorType: "Denied", createdAt: "2026-01-01T00:00:02.000Z" });
+  expect(buildFixPrompt([first, retry])).toBeNull();
+  expect(buildFixPrompt([first, retry, other])).toContain("## First failing step\nrefund");
+});
+
+it("redacts recorded tool and model names in the prompt", () => {
+  const prompt = buildFixPrompt([span({ spanId: "bad", spanType: "tool_call", toolName: "contact jane@example.com", modelId: "jane@example.com", errorType: "Timeout" })])!;
+  expect(prompt).not.toContain("jane@example.com");
+});
+
+describe("credential redaction", () => {
+  const github = ["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("_");
+  const patToken = ["github", "pat", "A1b2C3d4E5f6G7h8I9j0K1l2M3"].join("_");
+  const aws = ["AKIA", "ABCDEFGH12345678"].join("");
+  const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJzeW50aGV0aWMifQ", "c2lnbmF0dXJlMTIz"].join(".");
+  const bearer = "Bearer abc123.def456-ghi789";
+  const secrets = [github, patToken, aws, jwt, "abc123.def456-ghi789"];
+  const failing = (over: Partial<FixPromptSpan>) => buildFixPrompt([span({ parentSpanId: "", spanType: "tool_call", errorType: "Boom", ...over })])!;
+
+  it("redacts bearer headers, GitHub tokens, AWS key ids and JWTs in every field", () => {
+    const all = `Authorization: ${bearer} ${github} ${patToken} ${aws} ${jwt}`;
+    const prompt = failing({ input: all, errorMessage: all, stackTrace: all, toolName: all, modelId: all });
+    for (const secret of secrets) expect(prompt).not.toContain(secret);
+    expect(prompt).toContain("Bearer [REDACTED_TOKEN]");
+    expect(prompt).toContain("[REDACTED_GITHUB_TOKEN]");
+    expect(prompt).toContain("[REDACTED_AWS_KEY_ID]");
+    expect(prompt).toContain("[REDACTED_JWT]");
+  });
+
+  it("redacts a token that straddles the clip boundary of a long value", () => {
+    for (const offset of [1150, 1190, 1195, 1300]) {
+      const input = `${"y ".repeat(offset / 2)}${github} ${jwt} ${aws} ${"z".repeat(3000)}`;
+      const prompt = failing({ input });
+      for (const secret of [github, jwt, aws, github.slice(0, 12), aws.slice(0, 10)]) expect(prompt).not.toContain(secret);
+    }
+  });
+
+  it("keeps safe identifiers readable", () => {
+    const safe = "Bearer authentication failed for ghost_run_identifier, AKIA prefix, span_ghp_1, eyJ alone, key AKIAshort";
+    expect(failing({ errorMessage: safe })).toContain(safe);
+  });
+});
+
+it("builds the prompt for the selected actionable step only", () => {
+  const late = buildFixPrompt(run, "late")!;
+  expect(late).toContain("## Selected failing step\nsend_email");
+  expect(late).toContain("An earlier step also failed");
+  expect(late).not.toContain("First failing step");
+  expect(buildFixPrompt(run, "root")).toBeNull();
+});
+
+it("keeps uncertain writes actionable and hides alphabetic and short bearer credentials", () => {
+  const call = span({ spanId: "write", spanType: "tool_call", toolName: "refund", input: "order", errorType: "DeadlineExceeded", errorMessage: "Authorization: Bearer syntheticletters" });
+  const later = { ...call, spanId: "later", errorType: "", errorMessage: "", createdAt: "2026-01-01T00:00:03.000Z" };
+  expect(buildFixPrompt([call, later])).toContain("verify the original request status");
+  for (const token of ["syntheticletters", "abcde"]) {
+    expect(buildFixPrompt([{ ...call, errorMessage: "Authorization: Bearer " + token }])).not.toContain(token);
+  }
 });

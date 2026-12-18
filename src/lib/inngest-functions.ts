@@ -2,6 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
+import { reportHandledError } from "@/lib/crash-report";
 import { getProjectLlm } from "@/lib/project-llm";
 
 const noConnectionCache = new Map<string, number>();
@@ -15,6 +16,14 @@ import { convexSiteUrl } from "./convex-site-url.ts";
 type EvaluationAlert = { projectId: string; runId: string; type: string; message: string; triggeredAt: string };
 
 /**
+ * Puts a job that ran out of retries into the owner's error digest. Without this a lost span or alert
+ * only shows in the Inngest UI, which nobody watches.
+ */
+export function reportFinalFailure(job: string, error: unknown) {
+  return reportHandledError(`background job ${job} failed after retries`, error);
+}
+
+/**
  * Milestone 2 activation pipeline:
  * write the span to Tinybird, then update Convex so onboarding can react.
  */
@@ -26,6 +35,7 @@ export const processSpan = inngest.createFunction(
     // At most 5 spans per project run at once: one noisy project cannot use up the shared run slots, and 5 is the plan limit Inngest accepts when syncing.
     concurrency: { limit: 5, key: "event.data.projectDocId" },
     triggers: [{ event: "uncoil/span.received" }],
+    onFailure: ({ error }) => reportFinalFailure("process-span", error),
   },
   async ({ event, step }) => {
     const span = event.data;
@@ -145,6 +155,7 @@ export const processAlert = inngest.createFunction(
     id: "process-alert",
     name: "Process alert",
     triggers: [{ event: "uncoil/alert.triggered" }],
+    onFailure: ({ error }) => reportFinalFailure("process-alert", error),
   },
   async ({ event, step }) => {
     const alert = event.data;

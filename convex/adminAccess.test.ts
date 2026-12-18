@@ -89,3 +89,21 @@ test("customer rows are identical before and after internal ingestion", async ()
   });
   expect(key(await load(t))).toBe(before);
 });
+
+test("the admin data reads one run query per customer project and alerts only for recently active ones", async () => {
+  const t = convexTest(schema, modules);
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 40; i++) {
+      const id = await ctx.db.insert("projects", { name: `P${i}`, clerkOrgId: `o${i}`, clerkUserId: `u${i}` });
+      if (i < 5) await ctx.db.insert("agentRuns", run(id, i, { startedAt: new Date().toISOString() }));
+    }
+  });
+  const queries = await t.run(async (ctx) => {
+    let n = 0;
+    const db = new Proxy(ctx.db, { get: (target, key) => (key === "query" ? (...args: Parameters<typeof target.query>) => { n++; return target.query(...args); } : Reflect.get(target, key)) });
+    await loadCustomerData({ ...ctx, db } as typeof ctx);
+    return n;
+  });
+  // 2 project lists + 40 run reads + 5 alert reads + rules and audit scans.
+  expect(queries).toBe(2 + 40 + 5 + 2);
+});

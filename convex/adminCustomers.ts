@@ -12,7 +12,7 @@ const ALERTS_PER_PROJECT = 5;
  * Flagged projects are found by index and every other table is read per customer project (or skipped past
  * flagged rows), so the query limits only ever count customer data.
  */
-export async function loadCustomerData(ctx: QueryCtx) {
+export async function loadCustomerData(ctx: QueryCtx, now = Date.now()) {
   const internalDocs = await ctx.db.query("projects").withIndex("by_isInternalTest", (q) => q.eq("isInternalTest", true)).take(1000);
   const projectDocs = await ctx.db.query("projects").order("desc").filter((q) => q.neq(q.field("isInternalTest"), true)).take(CAP);
   const { internalIds, internalOwners: flaggedOwners } = splitInternalProjects(internalDocs);
@@ -25,7 +25,10 @@ export async function loadCustomerData(ctx: QueryCtx) {
   const runsTruncated = runsByProject.some((rows) => rows.length >= RUNS_PER_PROJECT);
   const runDocs = runsByProject.flat().sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
 
-  const alertsByProject = await Promise.all(projectDocs.map((p) =>
+  // Alerts come from runs, so only projects with a run in the last two weeks are read: one index read each instead of one per project.
+  const since = new Date(now - 14 * 24 * 3600 * 1000).toISOString();
+  const activeProjects = projectDocs.filter((_, i) => runsByProject[i].some((r) => r.startedAt >= since));
+  const alertsByProject = await Promise.all(activeProjects.map((p) =>
     ctx.db.query("alerts").withIndex("by_projectId", (q) => q.eq("projectId", p._id)).order("desc").take(ALERTS_PER_PROJECT)));
   const alertDocs = alertsByProject.flat().sort((a, b) => (a.triggeredAt < b.triggeredAt ? 1 : -1)).slice(0, 100);
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const redis = vi.hoisted(() => ({ claimed: new Set<string>(), down: false }));
-const sent = vi.hoisted(() => ({ mails: [] as Array<{ to: string; subject: string; text: string; idempotencyKey: string }>, fail: false }));
+const sent = vi.hoisted(() => ({ mails: [] as Array<{ to: string; subject: string; text: string; idempotencyKey: string; priority?: string }>, fail: false, held: false }));
 
 vi.mock("@/lib/redis-cache", () => ({
   claimOnce: async (key: string) => {
@@ -15,6 +15,7 @@ vi.mock("@/lib/redis-cache", () => ({
 vi.mock("@/lib/transactional-email", () => ({
   sendTransactionalEmail: async (mail: (typeof sent.mails)[number]) => {
     if (sent.fail) throw new Error("Email provider returned 500");
+    if (sent.held) return { delivered: false, mode: "held" };
     sent.mails.push(mail);
     return { delivered: true };
   },
@@ -35,6 +36,7 @@ beforeEach(() => {
   redis.down = false;
   sent.mails = [];
   sent.fail = false;
+  sent.held = false;
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -44,6 +46,7 @@ describe("alertStalledJobs", () => {
     expect(await alertStalledJobs(stalled)).toEqual({ sent: false, reason: "recently sent" });
     expect(sent.mails).toHaveLength(1);
     expect(sent.mails[0].to).toBe("owner@example.com");
+    expect(sent.mails[0].priority).toBe("account");
     expect(sent.mails[0].subject).toContain("label-runs-sweep, crash-digest");
     expect(sent.mails[0].text).toContain("label-runs-sweep: last finished 40 min ago");
     expect(sent.mails[0].text).toContain("crash-digest: no finished run recorded");
@@ -60,6 +63,9 @@ describe("alertStalledJobs", () => {
     sent.fail = true;
     expect(await alertStalledJobs(stalled)).toEqual({ sent: false, reason: "error" });
     sent.fail = false;
+    sent.held = true;
+    expect(await alertStalledJobs(stalled)).toEqual({ sent: false, reason: "error" });
+    sent.held = false;
     expect(await alertStalledJobs(stalled)).toEqual({ sent: true });
     redis.down = true;
     redis.claimed.clear();

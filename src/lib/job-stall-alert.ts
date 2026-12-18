@@ -41,8 +41,10 @@ export async function alertStalledJobs(health: JobHealth, now = Date.now()) {
   try {
     claimed = await claimOnce(STALL_ALERT_KEY, STALL_ALERT_HOURS * 3600);
     if (!claimed) return { sent: false as const, reason: "recently sent" as const };
-    const window = Math.floor(now / (STALL_ALERT_HOURS * 3600 * 1000));
-    await sendTransactionalEmail({ to: CRASH_DIGEST_TO, priority: "routine", ...buildStallAlert(health), idempotencyKey: `jobs-stall-${window}` });
+    // The Redis claim already limits this to one email per window, so the key only guards this one send.
+    // "account" priority: a rare alert must not be held back to save the daily email allowance.
+    const result = await sendTransactionalEmail({ to: CRASH_DIGEST_TO, priority: "account", ...buildStallAlert(health), idempotencyKey: `jobs-stall-${now}` });
+    if (!result.delivered) throw new Error(`stall email not delivered (${result.mode})`);
     return { sent: true as const };
   } catch (error) {
     // Let the next health check try again instead of staying quiet for the whole window.

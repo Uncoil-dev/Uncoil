@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Inngest, isInngestFunction } from "inngest";
 import { inngest } from "./inngest";
 import type { SpanIngestedEvent } from "./inngest";
@@ -37,6 +37,10 @@ const EXPECTED_FUNCTION_IDS = [
 ];
 
 describe("inngest serve route", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("serves exactly the expected background jobs", () => {
     const ids = inngestFunctions.map((fn) => fn.id()).sort();
     expect(ids).toEqual(EXPECTED_FUNCTION_IDS);
@@ -44,7 +48,7 @@ describe("inngest serve route", () => {
 
   it("serves every job that a job module defines", () => {
     const modules = {
-      ...import.meta.glob(["../inngest/*.ts", "!../inngest/*.test.ts"], { eager: true }),
+      ...import.meta.glob(["../inngest/**/*.ts", "!../inngest/**/*.test.ts"], { eager: true }),
       ...import.meta.glob("./inngest-functions.ts", { eager: true }),
     };
     const defined = Object.values(modules)
@@ -59,7 +63,6 @@ describe("inngest serve route", () => {
     vi.stubEnv("INNGEST_DEV", "1");
     const response = await GET(new Request("http://localhost:3000/api/inngest") as never, undefined as never);
     const body = await response.json() as { function_count?: number };
-    vi.unstubAllEnvs();
     expect(body.function_count).toBe(EXPECTED_FUNCTION_IDS.length);
   });
 });

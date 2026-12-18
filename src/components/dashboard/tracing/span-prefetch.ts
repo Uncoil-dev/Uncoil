@@ -47,6 +47,48 @@ export function neighbourRunIds(runIds: string[], selected: string | null): stri
   return [runIds[index + 1], runIds[index - 1]].filter((id): id is string => Boolean(id));
 }
 
+/**
+ * Steps of the traces opened most recently, so reopening one (Back to the list, then the same row, or the
+ * previous trace) draws it at once while the panel asks the server for a fresh copy. Bounded by trace count
+ * and by payload size; keys include the project, so one project's steps never show in another.
+ */
+const MAX_REMEMBERED = 6;
+const MAX_REMEMBERED_CHARS = 8_000_000;
+const REMEMBER_MS = 5 * 60_000;
+type SizedSpan = { input?: string; output?: string; metadata?: string };
+const loaded = new Map<string, { at: number; chars: number; spans: unknown[] }>();
+
+function payloadChars(spans: unknown[]) {
+  let chars = 0;
+  for (const span of spans as SizedSpan[]) chars += 200 + (span.input?.length ?? 0) + (span.output?.length ?? 0) + (span.metadata?.length ?? 0);
+  return chars;
+}
+
+export function rememberSpans(projectId: string, runId: string, spans: unknown[], now = Date.now()) {
+  const key = spansUrl(projectId, runId);
+  loaded.delete(key);
+  const chars = payloadChars(spans);
+  if (!spans.length || chars > MAX_REMEMBERED_CHARS) return;
+  loaded.set(key, { at: now, chars, spans });
+  let total = 0;
+  for (const entry of loaded.values()) total += entry.chars;
+  for (const [oldest, entry] of loaded) {
+    if (loaded.size <= MAX_REMEMBERED && total <= MAX_REMEMBERED_CHARS) break;
+    loaded.delete(oldest);
+    total -= entry.chars;
+  }
+}
+
+/** The steps last loaded for this trace, when they are recent enough to show while a fresh read runs. */
+export function rememberedSpans<T>(projectId: string, runId: string, now = Date.now()): T[] | undefined {
+  const key = spansUrl(projectId, runId);
+  const entry = loaded.get(key);
+  if (!entry) return undefined;
+  if (now - entry.at > REMEMBER_MS) { loaded.delete(key); return undefined; }
+  return entry.spans as T[];
+}
+
 export function clearPrefetchedSpans() {
   reads.clear();
+  loaded.clear();
 }

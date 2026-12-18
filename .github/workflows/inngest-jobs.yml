@@ -1,12 +1,13 @@
 name: Inngest jobs registered
 
-# Every hour, asks the EU cloud app whether the Inngest server has registered every
-# background job this build serves. A deploy that adds, drops or renames a job without
-# a re-sync leaves the job silently not running; this run fails so GitHub emails the owner.
-# A 404 means the running build predates the check and is skipped.
+# Every 15 minutes, asks the EU cloud app two things, and fails so GitHub emails the owner:
+# 1. Has the Inngest server registered every background job this build serves? A deploy that
+#    adds, drops or renames a job without a re-sync leaves the job silently not running.
+#    A 404 means the running build predates the check and is skipped.
+# 2. Does the region health check report the background jobs as running (inngest.ok)?
 on:
   schedule:
-    - cron: "23 * * * *"
+    - cron: "8,23,38,53 * * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -17,15 +18,21 @@ concurrency:
 
 jobs:
   check:
-    name: Check registered jobs
+    name: Check background jobs
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      ORIGIN: https://eu.cloud.uncoil.dev
     steps:
       - name: Compare served and registered jobs
-        env:
-          URL: https://eu.cloud.uncoil.dev/api/health/inngest-jobs
         run: |
-          status=$(curl -sS --retry 2 --max-time 20 -o body.json -w '%{http_code}' "$URL")
-          cat body.json; echo
+          status=$(curl -sS --retry 2 --max-time 20 -o jobs.json -w '%{http_code}' "$ORIGIN/api/health/inngest-jobs")
+          cat jobs.json; echo
           if [ "$status" = "404" ]; then echo "::notice::The running build has no job check yet"; exit 0; fi
           if [ "$status" != "200" ]; then echo "::error::Inngest jobs are not all registered (HTTP $status)"; exit 1; fi
+      - name: Check that background jobs are running
+        if: ${{ !cancelled() }}
+        run: |
+          curl -sS --retry 2 --max-time 20 -o region.json "$ORIGIN/api/health/region"
+          jq '.dependencies.inngest' region.json
+          if [ "$(jq -r '.dependencies.inngest.ok' region.json)" = "false" ]; then echo "::error::Background jobs are stalled"; exit 1; fi

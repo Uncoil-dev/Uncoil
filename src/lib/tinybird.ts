@@ -256,7 +256,17 @@ export async function getStoredSpanText(projectId: string, runId: string, spanId
   const res = await analyticsSql(sql);
   if (!res.ok) throw new Error(`Analytics query failed: ${res.status} ${await res.text()}`);
   const data = await res.json();
-  return (data.data as Array<{ input: string; output: string; metadata: string }>)[0] ?? null;
+  const row = (data.data as Array<{ input: string; output: string; metadata: string }>)[0];
+  if (!row) return null;
+  // Storage adds an internal start-time key to metadata; evaluators get the metadata as it was sent.
+  if (!row.metadata.includes(START_MS)) return row;
+  try {
+    const metadata = JSON.parse(row.metadata);
+    delete metadata[START_MS];
+    return { ...row, metadata: JSON.stringify(metadata) };
+  } catch {
+    return row;
+  }
 }
 
 /** ClickHouse sends 64-bit counts as strings; the stats cache stores numbers, so every column except the label becomes a number. */

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
@@ -18,7 +18,7 @@ import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { askAssistant } from "@/lib/assistant-ask";
-import { spansUrl, takeSpans } from "./span-prefetch";
+import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
@@ -100,6 +100,13 @@ export function graphFixResolver(spans: FixPromptSpan[], hrefFor: (stepId: strin
   };
 }
 
+/** Cheap change check for a trace's steps: how many, their summed duration, recorded output and failures. */
+function spanSignature(list: Span[]) {
+  let latency = 0, output = 0, failed = 0;
+  for (const span of list) { latency += Number(span.latencyMs ?? 0); output += span.output?.length ?? 0; if (span.errorType || span.errorMessage) failed++; }
+  return `${list.length}:${latency}:${output}:${failed}`;
+}
+
 function earliestFailedId(list: Span[], failures: Set<string>) {
   return list.filter((span) => failures.has(span.spanId)).sort((x, y) => toIso(x.createdAt).localeCompare(toIso(y.createdAt)))[0]?.spanId ?? null;
 }
@@ -142,11 +149,49 @@ function FindSimilarButton({ projectId, runId, className, onFilter }: { projectI
   );
 }
 
+/**
+ * One row of the step tree. Memoised so picking a step re-renders only the two rows whose selection changed,
+ * which keeps clicks fast on traces with hundreds of steps.
+ */
+const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, collapsed, failedInside, retryOf, selected, runCost, onToggle, onSelect }: {
+  node: SpanTreeNode; span: Span; failed: boolean; depth: number; toggleable: boolean; collapsed: boolean; failedInside: boolean; retryOf?: number;
+  selected: boolean; runCost: number; onToggle: (id: string) => void; onSelect: (id: string) => void;
+}) {
+  const tokenCount = Number(span.inputTokens) + Number(span.outputTokens);
+  const share = costShareLabel(Number(span.costUsd), runCost);
+  return (
+    <li id={`step-${node.id}`} className="[contain-intrinsic-size:auto_44px] [content-visibility:auto]">
+      <div className={`relative flex items-start pr-2 ${selected ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : "hover:bg-[#12161C]"}`} style={{ paddingLeft: 6 + depth * 14 }}>
+        {Array.from({ length: depth }, (_, level) => <span key={level} aria-hidden="true" className="absolute inset-y-0 border-l border-[#1F242C]" style={{ left: 14 + level * 14 }} />)}
+        {toggleable ? (
+          <button type="button" aria-label={collapsed ? "Expand" : "Collapse"} aria-expanded={!collapsed} onClick={() => onToggle(node.id)} className="mt-1 h-5 w-4 shrink-0 text-[10px] text-[#6B7380] hover:text-white">{collapsed ? "▸" : "▾"}</button>
+        ) : <span className="w-4 shrink-0" />}
+        <button type="button" onClick={() => onSelect(node.id)} className="flex min-w-0 flex-1 flex-col py-1 pl-1 text-left">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <TypeIcon type={span.spanType} failed={failed} size={13} />
+            <span className={`truncate ${failed ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}`}>{node.name}</span>
+            <span className="sr-only">{(span.spanType || "span").toLowerCase()}</span>
+            {collapsed && failedInside ? <span role="img" aria-label="Contains a failed step" title="Contains a failed step" className="size-1.5 shrink-0 rounded-full bg-[#FF8A8A]" /> : null}
+            {retryOf ? <span title="Repeats a call that failed earlier in this run" className="shrink-0 rounded bg-[#2A2410] px-1 text-[10px] text-[#F4D44D]">Retry of step {retryOf}</span> : null}
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-2 pl-[19px] font-mono text-[11px] text-[#8B93A1]">
+            <span>{formatDuration(span.latencyMs)}</span>
+            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unpriced(span.metadata) ? <span title={NO_PRICE_NOTE}>no price yet</span> : null}
+            {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
+            {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
+          </span>
+        </button>
+      </div>
+    </li>
+  );
+});
+
 export function TracePanel({ projectId, runId, summary, view, onView, onClose, onFilter, onStep, hasPrev = true, hasNext = true, initialStepId, askQuestion }: {
   initialStepId?: string; askQuestion?: string; projectId: string; runId: string; summary: Summary; view: TraceView; onView: (view: TraceView) => void;
   onClose: () => void; onFilter: (key: string, value: string) => void; onStep: (delta: number) => void; hasPrev?: boolean; hasNext?: boolean;
 }) {
-  const [spans, setSpans] = useState<Span[] | null>(null);
+  // A trace opened in the last few minutes draws its steps at once; the read below replaces them with fresh ones.
+  const [spans, setSpans] = useState<Span[] | null>(() => rememberedSpans<Span>(projectId, runId) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [requestedId, setSelectedId] = useState<string | null>(initialStepId ?? null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -182,7 +227,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       .then((body) => {
         if (!live) return;
         if (body.unavailable && !body.spans.length) throw new Error("Step data is temporarily unavailable.");
-        setSpans(body.spans);
+        rememberSpans(projectId, runId, body.spans);
+        setSpans((current) => (current && spanSignature(current) === spanSignature(body.spans) ? current : body.spans));
       })
       .catch((reason: unknown) => live && setError(reason instanceof Error ? reason.message : "Could not load this trace"));
     return () => { live = false; };
@@ -193,7 +239,6 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   // starts at 3s, doubles up to 30s while nothing changes or a poll fails, and drops back when spans arrive.
   useEffect(() => {
     const url = `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/spans?refresh=manual&live=1`;
-    const signature = (list: Span[]) => `${list.length}:${list.reduce((sum, span) => sum + Number(span.latencyMs ?? 0), 0)}`;
     let delay = 3000;
     let lastSignature: string | null = null;
     let timer: ReturnType<typeof setTimeout>;
@@ -205,10 +250,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           const body = response.ok ? ((await response.json()) as { spans?: Span[] }) : null;
           const next = body?.spans;
           if (next?.length) {
-            const nextSignature = signature(next);
+            const nextSignature = spanSignature(next);
             const changed = nextSignature !== lastSignature;
             lastSignature = nextSignature;
-            if (changed) setSpans(next);
+            if (changed) { setSpans(next); rememberSpans(projectId, runId, next); }
             setError(null);
             delay = changed ? 3000 : Math.min(delay * 2, 30_000);
           } else {
@@ -375,13 +420,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     downloadFile(`trace-${runId.replace(/[^\w.-]+/g, "_").slice(0, 80)}.jsonl`, spansToJsonl(runId, spans ?? []), "application/x-ndjson");
   }
 
-  function toggle(id: string) {
+  const toggle = useCallback((id: string) => {
     setCollapsed((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
-  }
+  }, []);
 
   const starred = useStarred().includes(runId);
   const toolButton = "h-7 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]";
@@ -537,33 +582,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
                   {visibleRows.length === 0 ? <li className="px-4 py-3 text-sm text-[#8B93A1]">No steps match.</li> : null}
                   {visibleRows.map((node) => {
                     const span = bySpanId.get(node.id)!;
-                    const failed = isFailed(span);
-                    const depth = filtering ? 0 : node.depth;
-                    const tokenCount = Number(span.inputTokens) + Number(span.outputTokens);
                     return (
-                      <li key={node.id} id={`step-${node.id}`}>
-                        <div className={`relative flex items-start pr-2 ${selectedId === node.id ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : "hover:bg-[#12161C]"}`} style={{ paddingLeft: 6 + depth * 14 }}>
-                          {Array.from({ length: depth }, (_, level) => <span key={level} aria-hidden="true" className="absolute inset-y-0 border-l border-[#1F242C]" style={{ left: 14 + level * 14 }} />)}
-                          {node.children.length && !filtering ? (
-                            <button type="button" aria-label={collapsed.has(node.id) ? "Expand" : "Collapse"} aria-expanded={!collapsed.has(node.id)} onClick={() => toggle(node.id)} className="mt-1 h-5 w-4 shrink-0 text-[10px] text-[#6B7380] hover:text-white">{collapsed.has(node.id) ? "▸" : "▾"}</button>
-                          ) : <span className="w-4 shrink-0" />}
-                          <button type="button" onClick={() => setSelectedId(node.id)} className="flex min-w-0 flex-1 flex-col py-1 pl-1 text-left">
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <TypeIcon type={span.spanType} failed={failed} size={13} />
-                              <span className={`truncate ${failed ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}`}>{node.name}</span>
-                              <span className="sr-only">{(span.spanType || "span").toLowerCase()}</span>
-                              {collapsed.has(node.id) && failedInside.has(node.id) ? <span role="img" aria-label="Contains a failed step" title="Contains a failed step" className="size-1.5 shrink-0 rounded-full bg-[#FF8A8A]" /> : null}
-                              {retries.get(node.id) ? <span title="Repeats a call that failed earlier in this run" className="shrink-0 rounded bg-[#2A2410] px-1 text-[10px] text-[#F4D44D]">Retry of step {retries.get(node.id)!.ofStep}</span> : null}
-                            </span>
-                            <span className="mt-0.5 flex min-w-0 items-center gap-2 pl-[19px] font-mono text-[11px] text-[#8B93A1]">
-                              <span>{formatDuration(span.latencyMs)}</span>
-                              {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{costShareLabel(Number(span.costUsd), cost) ? <span title="Share of this run's cost"> · {costShareLabel(Number(span.costUsd), cost)}</span> : null}</span> : unpriced(span.metadata) ? <span title={NO_PRICE_NOTE}>no price yet</span> : null}
-                              {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
-                              {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
-                            </span>
-                          </button>
-                        </div>
-                      </li>
+                      <StepRow key={node.id} node={node} span={span} failed={isFailed(span)} depth={filtering ? 0 : node.depth} toggleable={Boolean(node.children.length) && !filtering}
+                        collapsed={collapsed.has(node.id)} failedInside={failedInside.has(node.id)} retryOf={retries.get(node.id)?.ofStep} selected={selectedId === node.id}
+                        runCost={cost} onToggle={toggle} onSelect={setSelectedId} />
                     );
                   })}
                 </ol>

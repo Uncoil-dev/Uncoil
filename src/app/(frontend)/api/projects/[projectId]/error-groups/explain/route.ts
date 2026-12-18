@@ -3,7 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { NextResponse, type NextRequest } from "next/server";
 import type { AskSpan } from "@/lib/ask-ai";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { GROUP_EXPLAIN_SYSTEM, groupExplainPrompt, readGroupExplanation } from "@/lib/group-explain";
+import { GROUP_EXPLAIN_SYSTEM, groupExplainPrompt, readGroupExplanation, safeGroupExplanation } from "@/lib/group-explain";
 import { completeWithFallback } from "@/lib/llm-chain";
 import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
@@ -38,8 +38,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const convex = await getAuthedConvexClient();
   const project = projectId as Id<"projects">;
+  const group = { tool: text(body?.tool), errorType: text(body?.errorType), message: text(body?.message) };
   const saved = await convex.query(api.errorGroups.explanation, { projectId: project, signature });
-  if (saved) return NextResponse.json(saved);
+  // Saved rows can predate the safety rules, so they are checked on every read.
+  if (saved) return NextResponse.json(safeGroupExplanation(saved, group));
 
   const run = await convex.query(api.agentRuns.getByRunIdForViewer, { projectId: project, runId }).catch(() => null);
   if (!run) return NextResponse.json({ error: "That example run is no longer available." }, { status: 404 });
@@ -53,7 +55,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: AI_CHECK_LIMIT_MESSAGE, limit: true }, { status: 429 });
   }
 
-  const user = groupExplainPrompt({ tool: text(body?.tool), errorType: text(body?.errorType), message: text(body?.message) }, spans);
+  const user = groupExplainPrompt(group, spans);
   let raw = "";
   if (own) {
     const model = ownConnectionModel(own.provider, own.model, "gpt-4o-mini");
@@ -68,7 +70,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     raw = (await completeWithFallback("Error group explanation", keys, { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || "gpt-4o-mini" }, { system: GROUP_EXPLAIN_SYSTEM, user, temperature: 0.1, maxOutputTokens: 400, timeoutMs: 20_000 })).text;
   }
 
-  const explanation = readGroupExplanation(raw);
+  const explanation = readGroupExplanation(raw, group);
   if (!explanation) return NextResponse.json({ error: "Couldn't explain this error right now. Try again in a minute." }, { status: 502 });
-  return NextResponse.json(await convex.mutation(api.errorGroups.saveExplanation, { projectId: project, signature, ...explanation }));
+  return NextResponse.json(safeGroupExplanation(await convex.mutation(api.errorGroups.saveExplanation, { projectId: project, signature, ...explanation }), group));
 }

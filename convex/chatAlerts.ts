@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalAction, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { runAlertSlackPayload, runAlertTeamsPayload, siteBase } from "./alertMessages";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const SITE = siteBase(process.env.SITE_URL);
 
@@ -10,6 +11,7 @@ export const webhooksForProject = internalQuery({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
     const project = await ctx.db.get(projectId);
+    if (isInternalProject(project)) return { slack: null, teams: null };
     return { slack: project?.slackWebhookUrl ?? null, teams: project?.teamsWebhookUrl ?? null };
   },
 });

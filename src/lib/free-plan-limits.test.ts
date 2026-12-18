@@ -19,4 +19,5 @@ test("each plan has its own project limit: Enterprise has none and unknown plans
   assert.equal(maxProjects("team"), 10);
   assert.equal(maxProjects("enterprise"), null);
   assert.equal(maxProjects("something-new"), FREE_MAX_PROJECTS);
+  for (const inherited of ["constructor", "toString", "__proto__", "hasOwnProperty"]) assert.equal(maxProjects(inherited), FREE_MAX_PROJECTS, inherited);
 });

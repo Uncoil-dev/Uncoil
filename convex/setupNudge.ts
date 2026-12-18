@@ -6,6 +6,7 @@ import { v } from "convex/values";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const HOUR = 60 * 60_000;
 
@@ -94,7 +95,7 @@ export const due = internalQuery({
       const createdAt = project.createdAt ?? project._creationTime;
       if (now - createdAt > NUDGE_MAX_AGE_MS) continue;
       const ownerId = project.ownerId ?? project.clerkUserId;
-      if (!ownerId) continue;
+      if (!ownerId || isInternalProject(project)) continue;
       const firstRun = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id)).first();
       const optedOut = await ctx.db.query("emailOptOuts").withIndex("by_ownerId_scope", (q) => q.eq("ownerId", ownerId).eq("scope", "setup")).first();
       candidates.push({ createdAt, firstRunAt: firstRun ? createdAt : undefined, ownerEmailOptIn: !optedOut, nudgedAt: project.nudgedAt, projectId: project._id, name: project.name, ownerId });

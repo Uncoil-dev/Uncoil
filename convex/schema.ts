@@ -96,7 +96,8 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"])
-    .index("by_apiKeyHash", ["apiKeyHash"]),
+    .index("by_apiKeyHash", ["apiKeyHash"])
+    .index("by_isInternalTest", ["isInternalTest"]),
 
   // One plan per person: the paid plan and its Stripe subscription belong to the account, and every project the person owns uses it.
   billingAccounts: defineTable({

@@ -4,6 +4,7 @@ import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from 
 import { attentionItems } from "./adminAttention";
 import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { splitInternalProjects } from "../src/lib/internal-test";
 
 // Who may enter: see adminAccess.ts. More admins come from the same environment variables
 // the lead inbox already uses (UNCOIL_LIBRARY_ADMIN_EMAILS, UNCOIL_ADMIN_USER_IDS).
@@ -38,9 +39,11 @@ export const overview = query({
       email: u.email,
       verified: u.emailVerified,
       signedUpAt: u.createdAt,
-    }));
+    })).filter((u) => !internalOwners.has(u.id));
 
-    const projectDocs = await ctx.db.query("projects").order("desc").take(CAP);
+    const allProjectDocs = await ctx.db.query("projects").order("desc").take(CAP);
+    // Uncoil's own test projects and their owners stay out of every total below.
+    const { counted: projectDocs, internalIds, internalOwners } = splitInternalProjects(allProjectDocs);
     const userById = new Map(users.map((u) => [u.id, u]));
     const projectsByOwner = new Map<string, number>();
     for (const p of projectDocs) {
@@ -72,7 +75,7 @@ export const overview = query({
     }));
     const nameById = new Map(projectDocs.map((p) => [p._id as string, p.name]));
 
-    const runDocs = await ctx.db.query("agentRuns").order("desc").take(CAP);
+    const runDocs = (await ctx.db.query("agentRuns").order("desc").take(CAP)).filter((r) => !internalIds.has(r.projectId as string));
     const runs24h = runDocs.filter((r) => r.startedAt >= dayAgo);
     const runs7d = runDocs.filter((r) => r.startedAt >= weekAgo);
     const sum = (rows: typeof runDocs, f: (r: (typeof runDocs)[number]) => number) => rows.reduce((a, r) => a + f(r), 0);
@@ -86,12 +89,12 @@ export const overview = query({
       .map(([projectId, u]) => ({ projectId, project: nameById.get(projectId) ?? "Deleted project", ...u }))
       .sort((a, b) => b.runs - a.runs).slice(0, 25);
 
-    const alertDocs = await ctx.db.query("alerts").order("desc").take(100);
+    const alertDocs = (await ctx.db.query("alerts").order("desc").take(100)).filter((a) => !internalIds.has(a.projectId as string));
     const alerts = alertDocs.map((a) => ({
       id: a._id, type: a.type, message: a.message, state: a.state ?? "active",
       project: nameById.get(a.projectId) ?? "Deleted project", triggeredAt: a.triggeredAt,
     }));
-    const ruleDocs = await ctx.db.query("alertRules").order("desc").take(CAP);
+    const ruleDocs = (await ctx.db.query("alertRules").order("desc").take(CAP)).filter((r) => !internalIds.has(r.projectId as string));
 
     const leadDocs = await ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc").take(CAP);
     const leads = leadDocs.map((l) => ({
@@ -106,7 +109,7 @@ export const overview = query({
       teamSize: f.teamSize ?? null, surveyStatus: f.surveyStatus ?? null, surveyAt: f.surveyAt ?? null,
       fixHelped: f.fixHelped ?? null, fixComment: f.fixComment ?? null, fixRatedAt: f.fixRatedAt ?? null, updatedAt: f.updatedAt,
     }));
-    const auditDocs = await ctx.db.query("auditLogs").order("desc").take(200);
+    const auditDocs = (await ctx.db.query("auditLogs").order("desc").take(200)).filter((a) => !internalIds.has(a.projectId as string));
     const adminAuditDocs = await ctx.db.query("adminAuditLog").withIndex("by_createdAt").order("desc").take(100);
     const audit = [
       ...auditDocs.map((a) => ({

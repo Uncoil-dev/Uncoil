@@ -607,6 +607,18 @@ export function traceLinkUrl(href: string, runId: string, stepId?: string | null
   return url.toString();
 }
 
+/**
+ * Address handed to a coding agent: the project's tracing path plus the trace and step, nothing else.
+ * Filters, search text, fragments and credentials in the current address stay out of prompts and editor links.
+ */
+export function editorRunUrl(href: string, runId: string, stepId?: string | null) {
+  const current = new URL(href);
+  const url = new URL(`${current.origin}${current.pathname}`);
+  url.searchParams.set("trace", runId);
+  if (stepId) url.searchParams.set("step", stepId);
+  return url.toString();
+}
+
 type JsonSpan = { createdAt: string; input?: string; output?: string; metadata?: string };
 
 /** Pretty JSON of a whole trace: the run summary and its spans in start order, with payloads parsed. */

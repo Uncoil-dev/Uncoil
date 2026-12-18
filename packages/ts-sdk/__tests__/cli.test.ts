@@ -368,4 +368,17 @@ describe("formatVerify", () => {
       .toContain("Checked no environment · unnamed trace · model-a.");
     expect(formatVerify(base)).not.toContain("Checked");
   });
+
+  it("shows both the tool and the model when the step has both", () => {
+    expect(formatVerify({ ...base, cohort: { environment: "prod", traceName: "agent", toolName: "answer", modelId: "model-a", others: 0 } }))
+      .toContain("Checked prod · agent · answer (model-a).");
+  });
+
+  it("says plainly when a check cannot compare, and shows the last day beside the totals", () => {
+    expect(formatVerify({ ...base, status: "not_comparable", runsBefore: 0, failedBefore: 0, runsAfter: 0 })).toContain("Cannot compare");
+    expect(formatVerify({ ...base, status: "weak_baseline" })).toContain("too few earlier failures");
+    const text = formatVerify({ ...base, status: "came_back", failedAfter: 4, recent: { runs: 30, failed: 4, hours: 24 } });
+    expect(text).toContain("Came back");
+    expect(text).toContain("Last 24 hours: 4 of 30 runs failed this way.");
+  });
 });

@@ -359,7 +359,7 @@ export async function main(argv: string[]) {
     try {
       const result = await runVerify({ runId, group, since }, options);
       console.log(json ? JSON.stringify(result) : formatVerify(result));
-      return result.status === "still_failing" ? 1 : 0;
+      return result.status === "still_failing" || result.status === "came_back" ? 1 : 0;
     } catch (error) { return fail(json, "verify_failed", (error as Error).message, 2); }
   }
   if (command === "topics") {

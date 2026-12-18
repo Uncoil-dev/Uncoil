@@ -55,15 +55,17 @@ export function formatFix(result: FixResult): string {
 export interface VerifyResult {
   groupId: string;
   since: string;
-  status: "fixed" | "better" | "still_failing" | "too_early" | "no_baseline";
+  status: "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable";
   runsBefore: number;
   failedBefore: number;
   runsAfter: number;
   failedAfter: number;
   lastFailedRunId: string | null;
   lastFailedAt: string | null;
+  /** The last 24 hours of the after window, counted on its own. Only present when the fix is over two days old. */
+  recent?: { runs: number; failed: number; hours: number };
   /**
-   * The setup that was compared: environment, trace name and step (its tool, or its model when it has no tool). Empty
+   * The setup that was compared: environment, trace name and step (its tool and its model, each when the step has one). Empty
    * text means the runs sent none. `others` counts setups with this error that were not checked. Missing when the
    * error never happened before the fix.
    */
@@ -101,10 +103,14 @@ export function formatVerify(result: VerifyResult): string {
     still_failing: "Still failing.",
     too_early: "Too early to tell: fewer than 20 runs since.",
     no_baseline: "Nothing to compare: it did not fail this way before either.",
+    came_back: "Came back: the last 24 hours failed at over half the earlier rate.",
+    weak_baseline: "Cannot tell: too few earlier failures to expect 3 since the fix.",
+    not_comparable: "Cannot compare: the failing step names no trace and no tool or model, so no runs can be matched to it.",
   }[result.status];
+  const recent = result.recent ? `Last ${result.recent.hours} hours: ${rate(result.recent.failed, result.recent.runs)} failed this way.` : "";
   const cohort = result.cohort;
   const setup = cohort
-    ? `Checked ${[cohort.environment || "no environment", cohort.traceName || "unnamed trace", cohort.toolName || cohort.modelId || "no tool or model"].join(" · ")}.${cohort.others > 0 ? ` Also seen in ${cohort.others} other ${cohort.others === 1 ? "setup" : "setups"}, not checked.` : ""}`
+    ? `Checked ${[cohort.environment || "no environment", cohort.traceName || "unnamed trace", cohort.toolName && cohort.modelId ? `${cohort.toolName} (${cohort.modelId})` : cohort.toolName || cohort.modelId || "no tool or model"].join(" · ")}.${cohort.others > 0 ? ` Also seen in ${cohort.others} other ${cohort.others === 1 ? "setup" : "setups"}, not checked.` : ""}`
     : "";
-  return [verdict, counts, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
+  return [verdict, counts, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
 }

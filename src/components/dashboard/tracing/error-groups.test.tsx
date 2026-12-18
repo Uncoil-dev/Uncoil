@@ -64,19 +64,34 @@ describe("ErrorGroupsPanel", () => {
   it("shows whether the fix worked on a resolved group, and nothing on groups never resolved", () => {
     const fixCheck = { groupId: "back", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, lastFailedRunId: null, lastFailedAt: null };
     const html = render([{ ...group("back", "2026-11-20 01:00:00"), resolved: true, fixCheck }, group("plain", "2026-11-20 01:00:00")], { showResolved: true });
-    expect(rowFor(html, "back")).toContain("No recurrence observed · 0 of 140 comparable runs hit this error since resolution 2h ago, previously 9 of 120");
+    expect(rowFor(html, "back")).toContain("No recurrence observed · 0 of 140 runs in the checked setup hit this error since resolution 2h ago, previously 9 of 120");
     const unknown = { ...fixCheck, runsBefore: 0, failedBefore: 0, runsAfter: 1, failedAfter: 1, status: "still_failing" as const };
     expect(fixCheckLine(unknown, clock)).toContain("No comparable baseline");
     expect(fixCheckLine(unknown, clock)).not.toContain("1 of 1");
     expect(rowFor(html, "plain")).not.toContain("since resolution");
     const still = render([{ ...group("back", "2026-11-20 01:00:00"), cameBack: true, fixCheck: { ...fixCheck, failedAfter: 30, status: "still_failing" as const } }]);
-    expect(rowFor(still, "back")).toContain("Still failing · 30 of 140 comparable runs");
+    expect(rowFor(still, "back")).toContain("Still failing · 30 of 140 runs in the checked setup");
   });
 
   it("names the setup a fix check compared", () => {
     const fixCheck = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "", traceName: "agent", toolName: "search", modelId: "", others: 1 } };
     expect(fixCheckLine(fixCheck, clock)).toContain("previously 9 of 120. Checked no environment · agent");
     expect(fixCheckLine(fixCheck, clock)).toContain("Also seen in 1 other setup, not checked.");
+  });
+
+  it("shows the tool and the model together, and the last day beside the whole window", () => {
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 4, status: "came_back" as const, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
+    const line = fixCheckLine({ ...base, recent: { runs: 30, failed: 4, hours: 24 }, cohort: { environment: "prod", traceName: "agent", toolName: "answer", modelId: "model-a", others: 0 } }, clock);
+    expect(line).toContain("Came back in the last day");
+    expect(line).toContain("Last 24 hours: 4 of 30.");
+    expect(line).toContain("Checked prod · agent · answer (model-a).");
+  });
+
+  it("says it cannot compare when the failing step names nothing to match on", () => {
+    const line = fixCheckLine({ groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0, status: "not_comparable", lastFailedRunId: null, lastFailedAt: null,
+      cohort: { environment: "", traceName: "", toolName: "", modelId: "", others: 0 } }, clock);
+    expect(line).toContain("Cannot compare");
+    expect(line).not.toContain("0 of 0");
   });
 
   it("answers why runs are failing with the open group that hit the most runs", () => {

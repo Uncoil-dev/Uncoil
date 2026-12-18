@@ -62,18 +62,21 @@ export function releaseLabel(group: Pick<ErrorGroup, "firstRelease" | "lastRelea
 
 const FIX_TONE: Record<FixCheck["status"], string> = {
   fixed: "text-[#5BE3A0]", better: "text-[#F4D44D]", still_failing: "text-[#FF8A8A]", too_early: "text-[#8B93A1]", no_baseline: "text-[#8B93A1]",
+  came_back: "text-[#FF8A8A]", weak_baseline: "text-[#8B93A1]", not_comparable: "text-[#8B93A1]",
 };
 
 export function fixCheckLine(check: FixCheck, clock: number) {
   const since = relativeTime(check.since, clock);
+  const cohort = fixCohortLabel(check);
+  if (check.status === "not_comparable") return `Cannot compare. The failing step names no trace and no tool or model, so no runs can be matched to it.${cohort ? ` ${cohort}` : ""}`;
   if (!check.runsBefore || check.status === "no_baseline") {
     return check.failedAfter
       ? `Error seen again since resolution ${since}. No comparable baseline.`
       : "No comparable baseline. Check the workflow, environment and operation.";
   }
-  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell" }[check.status];
-  const cohort = fixCohortLabel(check);
-  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} comparable runs hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}${cohort ? `. ${cohort}` : ""}`;
+  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell", came_back: "Came back in the last day", weak_baseline: "Too few earlier failures to tell" }[check.status];
+  const recent = check.recent ? ` Last ${check.recent.hours} hours: ${compactNumber(check.recent.failed)} of ${compactNumber(check.recent.runs)}.` : "";
+  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${recent}${cohort ? ` ${cohort}` : ""}`;
 }
 function CopyMessage({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

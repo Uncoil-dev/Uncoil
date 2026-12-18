@@ -185,7 +185,7 @@ export const openApiV1 = {
       get: {
         operationId: "checkFix",
         summary: "Did a fix work?",
-        description: "Counts runs that failed the same way as a failed run (or an error group) since a fix, against the same length of time before it (up to 30 days). A run is counted on the side where it started. status: fixed, better (under half the earlier rate), still_failing, too_early (under 20 runs since) or no_baseline (it did not fail this way before).",
+        description: "Counts runs that failed the same way as a failed run (or an error group) since a fix, against the same length of time before it (up to 30 days). A run is counted on the side where it started. status: fixed, better (under half the earlier rate), still_failing, too_early (under 20 runs since), no_baseline (it did not fail this way before), came_back (the last 24 hours failed at over half the earlier rate), weak_baseline (too few earlier failures to expect 3 since) or not_comparable (the failing step names no trace and no tool or model, so no runs can be matched to it).",
         parameters: [
           { name: "runId", in: "query", required: false, schema: { type: "string", maxLength: 200 }, description: "A failed run. Send this or group." },
           { name: "group", in: "query", required: false, schema: { type: "string", pattern: "^[0-9a-fA-F]{1,32}$" }, description: "An error group id from the Tracing page. Needs since." },
@@ -241,17 +241,23 @@ export const openApiV1 = {
         properties: {
           groupId: { type: "string" },
           since: { type: "string", description: "When the fix took effect (ISO time)." },
-          status: { type: "string", enum: ["fixed", "better", "still_failing", "too_early", "no_baseline"] },
+          status: { type: "string", enum: ["fixed", "better", "still_failing", "too_early", "no_baseline", "came_back", "weak_baseline", "not_comparable"] },
           runsBefore: { type: "integer" }, failedBefore: { type: "integer" },
           runsAfter: { type: "integer" }, failedAfter: { type: "integer" },
           lastFailedRunId: { type: ["string", "null"], description: "Newest run that still failed this way after the fix." },
           lastFailedAt: { type: ["string", "null"] },
+          recent: {
+            type: "object",
+            description: "The last 24 hours of the after window, counted on its own. Only present when the fix is over two days old.",
+            properties: { runs: { type: "integer" }, failed: { type: "integer" }, hours: { type: "integer" } },
+            required: ["runs", "failed", "hours"],
+          },
           cohort: {
             type: "object",
-            description: "The setup that was compared: the one where the error failed the most runs before the fix. Missing when it never failed before the fix; the counts then cover every run in the project. Empty text means the runs sent none.",
+            description: "The setup that was compared: environment, trace name and step (tool and model), the one where the error failed the most runs before the fix. Missing when it never failed before the fix; the counts then cover every run in the project. Empty text means the runs sent none.",
             properties: {
               environment: { type: "string" }, traceName: { type: "string" },
-              toolName: { type: "string" }, modelId: { type: "string", description: "Set when the step has no tool." },
+              toolName: { type: "string" }, modelId: { type: "string", description: "The step's model, when it has one. A step can have both a tool and a model." },
               others: { type: "integer", description: "Other setups with this error before the fix that were not checked." },
             },
             required: ["environment", "traceName", "toolName", "modelId", "others"],

@@ -9,13 +9,22 @@ const MAX_BEFORE_DAYS = 30;
 export const MAX_SINCE_DAYS = 90;
 
 export type FixCounts = { runsBefore: number; failedBefore: number; runsAfter: number; failedAfter: number };
-export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline";
+/** The last stretch of the "after" window is checked on its own, so a failure that returned late is not averaged away. */
+export const RECENT_HOURS = 24;
+/** Fewer failures than this expected after the fix (at the earlier rate) cannot show a fix: a "fixed" would be noise. */
+const MIN_EXPECTED_FAILURES = 3;
+
+export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable";
+/** Runs that started in the last RECENT_HOURS, and how many failed this way. */
+export type RecentCounts = { runs: number; failed: number };
 import type { FixCohort } from "./fix-cohort";
 export { fixCohortLabel, type FixCohort } from "./fix-cohort";
 export type FixCheck = FixCounts & {
   groupId: string;
   /** Missing when the error never happened before the fix, so no cohort was compared. */
   cohort?: FixCohort;
+  /** The last day of the "after" window, only when the fix is over two days old. */
+  recent?: RecentCounts & { hours: number };
   since: string;
   status: FixStatus;
   /** Newest run that still failed this way after the fix. */
@@ -26,14 +35,19 @@ export type FixCheck = FixCounts & {
 /**
  * Compares how often a failure happened before and after a fix. "fixed": enough runs since and none failed this way.
  * "better": it still happens, at under half the earlier rate. "still_failing": anything else with enough runs, or two or
- * more failures at the earlier rate or worse. "no_baseline": it never failed this way before the fix and has not since,
- * so there is nothing to compare.
+ * more failures at the earlier rate or worse. "came_back": the whole window looks fine, but the last day failed at over
+ * half the earlier rate. "weak_baseline": the earlier failures were too few to expect even 3 after the fix, so no
+ * improvement can be shown. "no_baseline": it never failed this way before the fix and has not since.
  */
-export function fixStatus({ runsBefore, failedBefore, runsAfter, failedAfter }: FixCounts): FixStatus {
+export function fixStatus({ runsBefore, failedBefore, runsAfter, failedAfter }: FixCounts, recent?: RecentCounts): FixStatus {
   if (failedBefore === 0) return failedAfter > 0 ? "still_failing" : "no_baseline";
-  if (failedAfter >= 2 && failedAfter / runsAfter >= failedBefore / runsBefore / 2) return "still_failing";
+  const rateBefore = failedBefore / runsBefore;
+  if (failedAfter >= 2 && failedAfter / runsAfter >= rateBefore / 2) return "still_failing";
   if (runsAfter < MIN_RUNS_AFTER) return "too_early";
-  return failedAfter === 0 ? "fixed" : failedAfter / runsAfter < failedBefore / runsBefore / 2 ? "better" : "still_failing";
+  if (failedAfter > 0 && failedAfter / runsAfter >= rateBefore / 2) return "still_failing";
+  if (recent && recent.failed >= 2 && recent.failed / recent.runs >= rateBefore / 2) return "came_back";
+  if (rateBefore * runsAfter < MIN_EXPECTED_FAILURES) return "weak_baseline";
+  return failedAfter === 0 ? "fixed" : "better";
 }
 
 const GROUP_ID = /^[0-9a-f]{1,32}$/;
@@ -116,11 +130,21 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
       runsAfter: num(recurrence?.total), failedAfter: num(recurrence?.n), status: recurring ? "still_failing" : "no_baseline",
       lastFailedRunId: recurring ? recurrence.run : null, lastFailedAt: recurring ? iso(recurrence.at) : null };
   }
+  // A step with no tool, model or trace name says nothing about which task ran, so any run could be pooled with it.
+  const cohortInfo = { environment: cohort.environment, traceName: cohort.traceName, ...operationParts(cohort.operation), others: num(cohort.cohorts) - 1 };
+  if (!cohort.traceName && !cohort.operation) {
+    return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0,
+      status: "not_comparable", cohort: cohortInfo, lastFailedRunId: null, lastFailedAt: null };
+  }
+  const recentFrom = seconds(nowMs - RECENT_HOURS * 3_600_000);
+  const wantsRecent = nowMs - sinceMs > 2 * RECENT_HOURS * 3_600_000;
+  const recent = `start >= toDateTime(${recentFrom})`;
   const inCohort = `(environment = '${sqlString(cohort.environment)}' AND traceName = '${sqlString(cohort.traceName)}' AND ${operation} = '${sqlString(cohort.operation)}')`;
   const [row] = await tinybirdRows<Record<string, string | number>>(`
     SELECT
       countIf(NOT ${after}) AS runsBefore, countIf(NOT ${after} AND failed) AS failedBefore,
       countIf(${after}) AS runsAfter, countIf(${after} AND failed) AS failedAfter,
+      countIf(${recent}) AS runsRecent, countIf(${recent} AND failed) AS failedRecent,
       argMaxIf(runId, (lastFail, runId), ${after} AND failed) AS lastFailedRunId,
       maxIf(lastFail, ${after} AND failed) AS lastFailedAt
     FROM (
@@ -133,9 +157,11 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
     )`);
   const counts = { runsBefore: num(row?.runsBefore), failedBefore: num(row?.failedBefore), runsAfter: num(row?.runsAfter), failedAfter: num(row?.failedAfter) };
   const failedSince = counts.failedAfter > 0 && row?.lastFailedRunId;
+  const recentCounts = wantsRecent ? { runs: num(row?.runsRecent), failed: num(row?.failedRecent) } : undefined;
   return {
-    groupId, since: new Date(sinceMs).toISOString(), ...counts, status: fixStatus(counts),
-    cohort: { environment: cohort.environment, traceName: cohort.traceName, ...operationParts(cohort.operation), others: num(cohort.cohorts) - 1 },
+    groupId, since: new Date(sinceMs).toISOString(), ...counts, status: fixStatus(counts, recentCounts),
+    ...(recentCounts && { recent: { ...recentCounts, hours: RECENT_HOURS } }),
+    cohort: cohortInfo,
     lastFailedRunId: failedSince ? String(row.lastFailedRunId) : null,
     lastFailedAt: failedSince ? iso(String(row.lastFailedAt)) : null,
   };

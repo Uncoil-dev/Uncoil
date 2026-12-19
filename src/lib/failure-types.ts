@@ -15,7 +15,7 @@ export const FAILURE_TYPES = [
   { id: "bad_tool_input", name: "Bad tool input", definition: "The agent called a tool with missing or invalid arguments, or a tool that doesn't exist.", aiOnly: false },
   { id: "bad_output_format", name: "Bad output format", definition: "The answer didn't parse or didn't match the expected shape.", aiOnly: false },
   { id: "claimed_tool_missing", name: "Named a tool that didn't run", definition: "The answer says it used a named tool, but no step for that tool ran in the run.", aiOnly: false },
-  { id: "claimed_without_doing", name: "Claimed without doing", definition: "The answer says something was done, but no successful step did it.", aiOnly: false },
+  { id: "claimed_without_doing", name: "Unconfirmed action", definition: "The answer reports an action that the recorded steps do not confirm.", aiOnly: false },
   { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit or price that differs from the one a tool returned for the same thing. Not confirmed: check the answer before acting on it.", aiOnly: false },
   { id: "answered_without_results", name: "Answered after an empty search", definition: "Every lookup before the answer found nothing, but the answer still gives specific figures that appear nowhere in the run.", aiOnly: false },
   { id: "unsupported_reference", name: "Made-up link, ID or source", definition: "The answer gives a link, an ID such as a tracking number, or a cited source that is in nothing the model was given and no step returned.", aiOnly: false },
@@ -155,11 +155,14 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
   if (missing) {
     const evidence = missing.certainty === "verified"
       ? `The answer says it used ${missing.tool}, but the model never requested it and no ${missing.tool} step ran`
-      : `Not confirmed: the answer says it used ${missing.tool}, but no ${missing.tool} step ran${missing.toolStepsRecorded ? "" : " (this run recorded no tool steps, so tool tracing may be off)"}`;
+      : `Not confirmed: the answer says it used ${missing.tool}, but no ${missing.tool} step ran.${missing.toolStepsRecorded ? "" : " No tool steps were recorded. Check whether tool tracing is enabled."}`;
     return { ...label("claimed_tool_missing", false, missing.answer.spanId, evidence), certainty: missing.certainty };
   }
   if (text && ruleFacets(facetSpans).outcome === "Unconfirmed") {
-    return label("claimed_without_doing", false, answer.spanId, "The answer says it was done, but no successful step did it");
+    // The claim is read from answer wording, so it stays suspected; with no tool steps recorded, tracing may be off.
+    const traced = spans.some(isTool) ? "" : " No tool steps were recorded. Check whether tool tracing is enabled.";
+    return { ...label("claimed_without_doing", false, answer.spanId, `The answer reports an action that the recorded steps do not confirm.${traced}`),
+      certainty: "suspected" };
   }
   const mismatch = findValueMismatch(spans);
   if (mismatch) {

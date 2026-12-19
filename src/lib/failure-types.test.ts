@@ -84,7 +84,14 @@ describe("classifyRun, types decided from the answer and the error text", () => 
 
   it("flags an answer that claims a refund no tool made", () => {
     const result = classifyRun([llm("a", { input: "refund me", output: "I've refunded your order." })], { status: "completed" });
-    expect(result).toMatchObject({ type: "claimed_without_doing", stepId: "a", recovered: false });
+    expect(result).toMatchObject({ type: "claimed_without_doing", stepId: "a", recovered: false, certainty: "suspected" });
+    expect(result?.evidence).toBe("The answer reports an action that the recorded steps do not confirm. No tool steps were recorded. Check whether tool tracing is enabled.");
+  });
+
+  it("keeps an action claim unconfirmed even when other tool steps were recorded", () => {
+    const result = classifyRun([tool("t", "get_order"), llm("a", { input: "refund me", output: "I've refunded your order." })], { status: "completed" });
+    expect(result).toMatchObject({ type: "claimed_without_doing", certainty: "suspected",
+      evidence: "The answer reports an action that the recorded steps do not confirm." });
   });
 
   it("does not flag a refund claim backed by a successful refund tool", () => {
@@ -149,7 +156,7 @@ describe("classifyRun, answers that name a tool that never ran", () => {
   it("flags a tool the answer says it called when no step for it exists, as suspected", () => {
     const result = classifyRun([llm("a", { output: "I called track_package and it says your package was delivered." })], { status: "completed" });
     expect(result).toMatchObject({ type: "claimed_tool_missing", stepId: "a", certainty: "suspected" });
-    expect(result?.evidence).toBe("Not confirmed: the answer says it used track_package, but no track_package step ran (this run recorded no tool steps, so tool tracing may be off)");
+    expect(result?.evidence).toBe("Not confirmed: the answer says it used track_package, but no track_package step ran No tool steps were recorded. Check whether tool tracing is enabled.");
     expect(classifyRun([llm("a", { output: "I checked get_inventory and we have 12 in stock." })])?.type).toBe("claimed_tool_missing");
     expect(classifyRun([llm("a", { output: "We queried `stock_levels` and it is in stock." })])?.type).toBe("claimed_tool_missing");
   });

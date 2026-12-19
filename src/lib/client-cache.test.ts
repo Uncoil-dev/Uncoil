@@ -112,6 +112,23 @@ describe("JsonCache", () => {
     expect(cache.peek("u1:", "view:p2:tracing?range=90d")).toBeDefined();
   });
 
+  it("does not keep an answer that was requested before the project was invalidated", async () => {
+    const net = fakeNetwork();
+    const cache = new JsonCache({ fetcher: net.fetcher });
+    cache.setScope("u1:");
+    const before = cache.load("u1:", "/api/projects/p1/traces");
+    cache.invalidateProject("p1");
+    // A read after the invalidation asks again instead of joining the older request.
+    const after = cache.load("u1:", "/api/projects/p1/traces");
+    expect(net.calls).toHaveLength(2);
+    net.calls[0].resolve({ rows: ["old"] });
+    expect(await before).toEqual({ rows: ["old"] });
+    expect(cache.peek("u1:", "/api/projects/p1/traces")).toBeUndefined();
+    net.calls[1].resolve({ rows: ["new"] });
+    await after;
+    expect(cache.peek("u1:", "/api/projects/p1/traces")?.value).toEqual({ rows: ["new"] });
+  });
+
   it("never keeps failed or invalid answers", async () => {
     const net = fakeNetwork();
     const cache = new JsonCache({ fetcher: net.fetcher });

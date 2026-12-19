@@ -162,11 +162,17 @@ export class JsonCache {
     this.emit();
   }
 
-  /** Drops kept answers whose URL matches; requests already running are left to finish. */
+  /** Drops kept answers whose URL matches; requests already running finish for their callers but are not kept. */
   invalidate(match: (url: string) => boolean) {
     let changed = false;
     for (const key of [...this.entries.keys()]) {
       if (match(key.slice(key.indexOf("\n") + 1))) { this.remove(key); changed = true; }
+    }
+    // A request already running may carry the state from before this change: it still answers its
+    // callers, but is not kept and no later read joins it.
+    for (const key of [...this.flights.keys()]) {
+      if (!match(key.slice(key.indexOf("\n") + 1))) continue;
+      this.flights.delete(key);
     }
     if (changed) this.emit();
   }

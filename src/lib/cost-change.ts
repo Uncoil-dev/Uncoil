@@ -215,7 +215,8 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
     findings.push(...cohortFindings("prompt-version", before.promptVersions ?? [], after.promptVersions ?? [], costBefore));
   }
 
-  if (slowed) {
+  // A model can slow down at the same time as a tool, so each is checked on its own against its own earlier numbers.
+  if (slowed || toolSlowed) {
     const beforeByModel = new Map(before.models.map((m) => [m.model, m]));
     for (const m of after.models) {
       const prev = beforeByModel.get(m.model);
@@ -226,14 +227,16 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
         findings.push({
           kind: "provider-latency", confidence: "suspected", usdPerRun: null, estimated: false,
           title: `${name(m.model)} answers slower for the same output`,
-          detail: `Average call time went from ${Math.round(prev.avgLatencyMs)} ms to ${Math.round(m.avgLatencyMs)} ms while output per call stayed within 10%. That points at the provider, not the prompt.`,
+          detail: `Average call time went from ${Math.round(prev.avgLatencyMs)} ms to ${Math.round(m.avgLatencyMs)} ms while output per call stayed within 10%, so longer answers do not explain it. The cause (provider load, network, a longer prompt) is not recorded.`,
         });
       }
     }
+  }
+  if (slowed) {
     findings.push({
       kind: "slow-success", confidence: "measured", usdPerRun: null, estimated: false,
       title: "Successful runs got slower",
-      detail: `p95 run time of runs without errors went from ${Math.round(before.successRunLatencyP95Ms)} ms to ${Math.round(after.successRunLatencyP95Ms)} ms (${pct(latencyChange)} up).`,
+      detail: `p95 run time of runs without errors went from ${Math.round(before.successRunLatencyP95Ms)} ms to ${Math.round(after.successRunLatencyP95Ms)} ms (${pct(latencyChange)} up). Model and tool findings below can both apply; how much each adds to the run is not split out.`,
     });
   }
 
@@ -245,7 +248,7 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
       findings.push({
         kind: "tool-latency", confidence: "measured", usdPerRun: null, estimated: false,
         title: `\`${t.tool}\` got slower`,
-        detail: `p95 went from ${Math.round(prev.p95LatencyMs)} ms to ${Math.round(t.p95LatencyMs)} ms over ${t.calls} calls. The tool's own calls are slower, not the model.`,
+        detail: `p95 went from ${Math.round(prev.p95LatencyMs)} ms to ${Math.round(t.p95LatencyMs)} ms over ${t.calls} calls. This is the tool's own call time. Model calls are checked separately.`,
       });
     }
   }

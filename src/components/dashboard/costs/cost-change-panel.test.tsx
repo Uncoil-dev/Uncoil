@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseChangeWindow, type ChangeReport, type ContextGrowth } from "@/lib/cost-change";
-import { CostChangeView } from "./cost-change-panel";
+import { CostChangePanel, CostChangeView } from "./cost-change-panel";
 
 const changed: ChangeReport = {
   status: "changed", costPerRunBefore: 0.1, costPerRunAfter: 0.25, costPerRunChange: 1.5, latencyChange: 0.8,
@@ -58,4 +58,10 @@ describe("parseChangeWindow", () => {
     expect(parseChangeWindow(null, "1")).toBeNull();
     expect(parseChangeWindow("9", "1")).toBeNull();
   });
+});
+
+it("explains the comparison limit on a 90-day view and hides it on supported windows", () => {
+  const panel = (days: number) => renderToStaticMarkup(createElement(CostChangePanel, { projectId: "p", from: 0, to: days * 86_400_000 }));
+  expect(panel(90)).toContain("1 hour to 31 days");
+  expect(panel(31)).toBe("");
 });

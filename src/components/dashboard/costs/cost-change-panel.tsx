@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { formatCostUsd } from "@/lib/cost-breakdown";
+import { parseChangeWindow } from "@/lib/cost-change-window";
 import type { ChangeReport, ContextGrowth } from "@/lib/cost-change";
 
 export type CostChangeResponse = { report: ChangeReport; context: ContextGrowth | null };
@@ -50,6 +51,13 @@ export function CostChangeView({ report, context = null }: { report: ChangeRepor
 
 /** Fetches the comparison for the window the Costs page is showing. Failures stay silent: the page works without it. */
 export function CostChangePanel({ projectId, from, to }: { projectId: string; from: number; to: number }) {
+  if (!parseChangeWindow(String(from), String(to))) {
+    return <p className="px-5 py-3 text-xs text-[#8B93A1]">Choose a range of 1 hour to 31 days to compare cost changes.</p>;
+  }
+  return <Comparison key={[projectId, from, to].join(":")} projectId={projectId} from={from} to={to} />;
+}
+
+function Comparison({ projectId, from, to }: { projectId: string; from: number; to: number }) {
   const [data, setData] = useState<CostChangeResponse | null>(null);
   useEffect(() => {
     const controller = new AbortController();

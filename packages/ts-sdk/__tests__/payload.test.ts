@@ -41,6 +41,20 @@ describe("integrationPayload", () => {
     expect(text).toContain("keep");
   });
 
+  it("masks a whole plain password value that contains a backslash", () => {
+    expect(integrationPayload("login failed, password=Wint\\er2024xyz retry")).toBe("login failed, password=[redacted] retry");
+    expect(integrationPayload("password: \\\\fileserver-9 ok")).toBe("password: [redacted] ok");
+    expect(integrationPayload({ password: "Wint\\er2024xyz" })).toBe('{"password":"[redacted]"}');
+  });
+
+  it("masks a backslash password inside JSON that is itself a string and keeps the JSON valid", () => {
+    const args = JSON.stringify({ password: "ab\\cd1234ef", note: "keep, it's fine" });
+    const text = integrationPayload([{ function: { name: "login", arguments: args } }]);
+    expect(text).not.toContain("cd1234ef");
+    const parsed = JSON.parse(text);
+    expect(JSON.parse(parsed[0].function.arguments)).toEqual({ password: "[redacted]", note: "keep, it's fine" });
+  });
+
   it.each([
     ["GitHub token", ["ghp", "a".repeat(36)].join("_")],
     ["GitHub fine-grained token", ["github_pat", "A1".repeat(15)].join("_")],
@@ -50,6 +64,28 @@ describe("integrationPayload", () => {
     ["npm token", ["npm", "z".repeat(36)].join("_")],
   ])("masks a %s in free text", (_name, secret) => {
     expect(integrationPayload(`auth failed for ${secret}, retry`)).toBe("auth failed for [redacted], retry");
+  });
+
+  it("keeps a leading double backslash out of the output for a plain password", () => {
+    const text = integrationPayload("password: \\\\fileserver-9 ok");
+    expect(text).toBe("password: [redacted] ok");
+    expect(text).not.toContain("\\");
+    expect(integrationPayload("password=\\\\\\\\share9 ok")).toBe("password=[redacted] ok");
+  });
+
+  it("masks a Slack token that ends in a hyphen without leaving the hyphen", () => {
+    const secret = ["xoxb", "1234567890", "abcdefghij", ""].join("-");
+    expect(integrationPayload(`slack ${secret} done`)).toBe("slack [redacted] done");
+  });
+
+  it("masks a Google API key that ends in a hyphen without leaving the hyphen", () => {
+    const secret = "AIza" + "Sy".repeat(17) + "-";
+    expect(integrationPayload(`maps ${secret} done`)).toBe("maps [redacted] done");
+  });
+
+  it("leaves ordinary ids and short prefixed names alone", () => {
+    const text = "run-2024-05-17 span_ab12 xoxb-short sk-short AIza-short";
+    expect(integrationPayload(text)).toBe(text);
   });
 
   it("does not mask ordinary words that start like a token prefix", () => {

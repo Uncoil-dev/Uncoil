@@ -28,7 +28,7 @@ export const overview = query({
     const dayAgo = new Date(now - 24 * 3600 * 1000).toISOString();
     const weekAgo = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
 
-    const { projectDocs, internalOwners, runDocs, runsTruncated, alertDocs, ruleDocs, auditDocs } = await loadCustomerData(ctx);
+    const { projectDocs, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, ruleDocs, auditDocs } = await loadCustomerData(ctx);
 
     const userPage = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
       model: "user",
@@ -140,7 +140,7 @@ export const overview = query({
     const attention = attentionItems({
       newLeads: leads.filter((l) => l.status === "new").length,
       pastDue: pastDue.length,
-      activeAlerts: alertDocs.filter((a) => (a.state ?? "active") === "active").length,
+      activeAlerts: openAlertCount,
       failedRuns24h: runs24h.filter((r) => r.status === "failed").length,
       unverifiedSignups7d: users.filter((u) => !u.verified && u.signedUpAt >= now - 7 * DAY).length,
     });
@@ -162,7 +162,7 @@ export const overview = query({
         cost24hUsd: sum(runs24h, (r) => r.totalCostUsd),
         cost7dUsd: sum(runs7d, (r) => r.totalCostUsd),
         failed7d: runs7d.filter((r) => r.status === "failed").length,
-        activeAlerts: alertDocs.filter((a) => (a.state ?? "active") === "active").length,
+        activeAlerts: openAlertCount,
         alertRules: ruleDocs.length,
       },
       planCounts,

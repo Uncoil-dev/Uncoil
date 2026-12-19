@@ -80,7 +80,6 @@ test("share-card kicker follows the route prefix", () => {
   assert.equal(kickerForPath("/blog/agent-tracing"), "Blog");
   assert.equal(kickerForPath("/docs/quickstart"), "Documentation");
   assert.equal(kickerForPath("/product/trace-viewer"), "Product");
-  assert.equal(kickerForPath("/use-cases/support"), "Use case");
   assert.equal(kickerForPath("/pricing"), "Pricing");
   assert.equal(kickerForPath("/compare/langfuse"), "Comparison");
   assert.equal(kickerForPath("/integrations/openai"), "Integration");

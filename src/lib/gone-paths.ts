@@ -99,6 +99,7 @@ const GONE_ANSWER_SLUGS = new Set([
 export function isGonePath(rawPathname: string): boolean {
   const pathname = rawPathname.length > 1 ? rawPathname.replace(/\/+$/, "") : rawPathname;
   if (pathname === "/glossary" || pathname.startsWith("/glossary/")) return true;
+  if (pathname === "/use-cases" || pathname.startsWith("/use-cases/")) return true;
   if (pathname === "/answers") return true;
   if (pathname.startsWith("/answers/")) return GONE_ANSWER_SLUGS.has(pathname.slice("/answers/".length));
   if (pathname.startsWith("/blog/")) return GONE_BLOG_SLUGS.has(pathname.slice("/blog/".length));

@@ -8,12 +8,9 @@ import sitemap from "./(frontend)/sitemap";
 import { listedPosts } from "@/lib/blog-listing";
 import { getPublishedPosts } from "@/lib/markdoc-blog";
 import nextConfig from "../../next.config";
-import { useCases } from "@/lib/use-cases";
 import { metadata as cliLoginMetadata } from "./(frontend)/cli/login/layout";
-import { generateMetadata as caseMetadata, generateStaticParams as caseParams } from "./(frontend)/use-cases/[slug]/page";
 import { generateMetadata as shareMetadata } from "./(frontend)/share/[token]/page";
 
-vi.mock("@/components/marketing/use-case/use-case-page", () => ({ UseCasePage: () => null }));
 
 const BASE = "https://www.uncoil.dev";
 
@@ -97,34 +94,8 @@ describe("sitemap crawlability", () => {
     const redirected = new Set(redirects.filter((r) => !/[:(*]/.test(r.source)).map((r) => r.source));
     expect(listed.filter((p) => redirected.has(p))).toEqual([]);
   });
-
-  it("leaves the template use-case pages out and marks them noindex, follow", async () => {
-    const pages = (await sitemap()).map((e) => e.url).filter((url) => url.startsWith(`${BASE}/use-cases/`));
-    expect(pages).toEqual([]);
-    for (const slug of Object.keys(useCases)) {
-      const meta = await caseMetadata({ params: Promise.resolve({ slug }) });
-      expect(meta.robots, slug).toEqual({ index: false, follow: true });
-    }
-  });
 });
 
-describe("use-case page metadata", () => {
-  it("gives every served slug a unique title and its own canonical and share URL", async () => {
-    const params = caseParams();
-    expect(params.map((p) => p.slug)).toEqual(Object.keys(useCases));
-    const titles: string[] = [];
-    for (const { slug } of params) {
-      const meta = await caseMetadata({ params: Promise.resolve({ slug }) });
-      expect(meta.alternates?.canonical).toBe(`/use-cases/${slug}`);
-      expect(meta.openGraph).toMatchObject({ url: `/use-cases/${slug}` });
-      expect(meta.description).toBeTruthy();
-      const title = meta.title as string | { absolute: string };
-      titles.push(typeof title === "string" ? title : title.absolute);
-    }
-    expect(new Set(titles).size).toBe(titles.length);
-    expect(await caseMetadata({ params: Promise.resolve({ slug: "missing" }) })).toEqual({});
-  });
-});
 
 describe("sitemap docs dates", () => {
   it("dates a doc by its lastUpdated value", async () => {

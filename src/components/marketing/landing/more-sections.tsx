@@ -138,15 +138,15 @@ export function Anatomy() {
 /* ---------- Use cases: horizontal gallery driven by vertical scroll ---------- */
 
 const cases = [
-  { slug: "support", title: "Support agents", line: "Find the decision behind every escalation.", img: "/images/landing/uc-support.png" },
-  { slug: "research", title: "Research agents", line: "Show the path from question to source.", img: "/images/landing/uc-research.png" },
-  { slug: "automation", title: "Automation agents", line: "Debug the chain, not the final error.", img: "/images/landing/uc-automation.png" },
-  { slug: "tool-calling", title: "Tool-calling agents", line: "See what the model asked the world to do.", img: "/images/landing/uc-tools.png" },
+  { slug: "support", href: "/product/failures", title: "Support agents", line: "Find the decision behind every escalation.", img: "/images/landing/uc-support.png" },
+  { slug: "research", href: "/product/trace-viewer", title: "Research agents", line: "Show the path from question to source.", img: "/images/landing/uc-research.png" },
+  { slug: "automation", href: "/product/lifecycle", title: "Automation agents", line: "Debug the chain, not the final error.", img: "/images/landing/uc-automation.png" },
+  { slug: "tool-calling", href: "/product/tool-calls", title: "Tool-calling agents", line: "See what the model asked the world to do.", img: "/images/landing/uc-tools.png" },
 ] as const;
 
 function CaseCard({ c, i }: { c: (typeof cases)[number]; i: number }) {
   return (
-    <Link href={`/use-cases/${c.slug}`} className="group relative block aspect-[4/5] w-[min(74vw,420px,calc((100svh-300px)*0.8))] sm:w-[min(420px,calc((100svh-300px)*0.8))] min-w-[240px] shrink-0 overflow-hidden border-2 border-black bg-[#090909] text-[#eceae3]">
+    <Link href={c.href} className="group relative block aspect-[4/5] w-[min(74vw,420px,calc((100svh-300px)*0.8))] sm:w-[min(420px,calc((100svh-300px)*0.8))] min-w-[240px] shrink-0 overflow-hidden border-2 border-black bg-[#090909] text-[#eceae3]">
       <Image src={c.img} alt="" fill unoptimized sizes="420px" className={`object-cover transition-transform duration-700 group-hover:scale-110 ${art}`} />
       <div className="absolute inset-0 bg-[linear-gradient(to_top,#090909_0%,#090909_22%,rgba(9,9,9,0)_55%)]" />
       <span className="absolute left-5 top-5 font-mono text-[10px] text-[#f4d44d]">0{i + 1} / 04</span>

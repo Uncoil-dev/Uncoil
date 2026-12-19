@@ -766,7 +766,7 @@ function UseCaseExplorations() {
             <div className="mt-8 grid border-l border-t border-black/15 md:grid-cols-2">
               {useCases.map(([title, body], index) => (
                 <Link
-                  href={`/use-cases/${title === "Coding" ? "tool-calling" : title.toLowerCase()}`}
+                  href={title === "Support" ? "/product/failures" : title === "Research" ? "/product/trace-viewer" : title === "Automation" ? "/product/lifecycle" : "/product/tool-calls"}
                   key={title}
                   className={`group min-h-72 border-b border-r border-black/15 p-7 ${index === 0 ? "bg-[#ff655a]" : index === 2 ? "bg-black text-white" : "bg-white"}`}
                 >

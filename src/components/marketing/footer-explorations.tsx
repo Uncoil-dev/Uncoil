@@ -6,7 +6,7 @@ const linkGroups = [
   { title: "Product", links: [["Trace viewer", "/product/trace-viewer"], ["Evaluation", "/product/evaluation-engine"], ["Cost analysis", "/product/cost-dashboard"], ["Lifecycle", "/product/lifecycle"], ["Pricing", "/pricing"]] },
   { title: "Developers", links: [["Documentation", "/docs"], ["Quickstart", "/docs/typescript"], ["Integrations", "/integrations"], ["API reference", "/docs/api"], ["Status", "/status"]] },
   { title: "Company", links: [["Blog", "/blog"], ["Changelog", "/changelog"], ["Roadmap", "/roadmap"], ["Security", "/security"], ["Contact", "/contact"]] },
-  { title: "Resources", links: [["Agent tracing", "/use-cases/automation"], ["Support agents", "/use-cases/support"], ["Research agents", "/use-cases/research"], ["Privacy", "/privacy"], ["Terms", "/terms"]] },
+  { title: "Resources", links: [["Agent tracing", "/product/trace-viewer"], ["Failures", "/product/failures"], ["Compare tools", "/compare"], ["Privacy", "/privacy"], ["Terms", "/terms"]] },
 ] as const;
 
 function FooterLinks({ inverse = false, compact = false }: { inverse?: boolean; compact?: boolean }) {

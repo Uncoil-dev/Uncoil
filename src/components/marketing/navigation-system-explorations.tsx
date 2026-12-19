@@ -245,10 +245,10 @@ export function NavigationSystemExplorations({
             </div>
             <div className="grid sm:grid-cols-2 lg:grid-cols-4">
               {[
-                ["Support", "Escalations, retrieval, handoffs", "/use-cases/support"],
-                ["Research", "Sources, browsing, synthesis", "/use-cases/research"],
-                ["Automation", "Workflows, retries, stalls", "/use-cases/automation"],
-                ["Tool calling", "APIs, loops, hidden spend", "/use-cases/tool-calling"],
+                ["Support", "Escalations, retrieval, handoffs", "/product/failures"],
+                ["Research", "Sources, browsing, synthesis", "/product/trace-viewer"],
+                ["Automation", "Workflows, retries, stalls", "/product/lifecycle"],
+                ["Tool calling", "APIs, loops, hidden spend", "/product/tool-calls"],
               ].map(([title, body, href], index) => (
                 <Link
                   key={title}

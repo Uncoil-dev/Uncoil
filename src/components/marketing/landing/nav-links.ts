@@ -18,12 +18,12 @@ export const NAV_MENUS = {
   },
   Solutions: {
     img: "/images/landing/uc-research.png",
-    feature: { title: "When an agent gets it wrong.", body: "Follow a bad answer back to the exact step, tool call and prompt.", href: "/use-cases/support", label: "Explore support" },
+    feature: { title: "When an agent gets it wrong.", body: "Follow a bad answer back to the exact step, tool call and prompt.", href: "/product/failures", label: "See failures" },
     links: [
-      ["Support", "Find the decision behind every escalation", "/use-cases/support"],
-      ["Research", "Verify multi-step investigations", "/use-cases/research"],
-      ["Automation", "Debug workflows and retry chains", "/use-cases/automation"],
-      ["Tool calling", "Catch failed APIs and loops", "/use-cases/tool-calling"],
+      ["Failures", "Find the step where a run went wrong", "/product/failures"],
+      ["Tool calls", "Catch failed APIs and loops", "/product/tool-calls"],
+      ["Trace viewer", "Verify multi-step investigations", "/product/trace-viewer"],
+      ["Cost analysis", "See what each run and model costs", "/product/cost-dashboard"],
       ["Compare", "Uncoil next to other tools", "/compare"],
       ["Alternatives", "The best LLM observability tools", "/best-llm-observability-tools"],
     ],

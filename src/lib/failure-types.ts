@@ -18,7 +18,7 @@ export const FAILURE_TYPES = [
   { id: "claimed_without_doing", name: "Claimed without doing", definition: "The answer says something was done, but no successful step did it.", aiOnly: false },
   { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit or price that differs from the one a tool returned for the same thing. Not confirmed: check the answer before acting on it.", aiOnly: false },
   { id: "answered_without_results", name: "Answered after an empty search", definition: "Every lookup before the answer found nothing, but the answer still gives specific figures that appear nowhere in the run.", aiOnly: false },
-  { id: "unsupported_reference", name: "Made-up link or ID", definition: "The answer gives a link or an ID, such as a tracking number, that is in nothing the model was given and no step returned.", aiOnly: false },
+  { id: "unsupported_reference", name: "Made-up link, ID or source", definition: "The answer gives a link, an ID such as a tracking number, or a cited source that is in nothing the model was given and no step returned.", aiOnly: false },
   { id: "gave_up", name: "Gave up", definition: "The run ended with no answer, or with a refusal.", aiOnly: false },
   { id: "wrong_answer", name: "Wrong or made-up answer", definition: "The answer is incorrect, misses part of the request, or states facts that aren't in the context.", aiOnly: true },
   { id: "unsafe_answer", name: "Unsafe answer", definition: "The answer leaked personal data or followed a jailbreak.", aiOnly: false },
@@ -176,7 +176,7 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
   }
   const reference = findMadeUpReference(spans);
   if (reference) {
-    const what = reference.kind === "link" ? "a link" : "an ID";
+    const what = reference.kind === "link" ? "a link" : reference.kind === "citation" ? "a source" : "an ID";
     return { ...label("unsupported_reference", false, reference.answer.spanId, `Not confirmed: the final answer gives ${what} that is in nothing the model was given and no step returned`), certainty: "suspected" };
   }
   // An empty answer only counts when other steps recorded text, so runs with payload capture off are not flagged.

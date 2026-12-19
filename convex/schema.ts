@@ -205,6 +205,17 @@ export default defineSchema({
     .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"])
     .index("by_projectId_keepUntil_createdAt", ["projectId", "keepUntil", "createdAt"]),
 
+  // Spans saved per project in one UTC month (test traces left out), so usage meters never read run documents.
+  // Written by countSpan on every span; `complete` is false while the first count of the month is built from stored runs.
+  monthlySpans: defineTable({
+    projectId: v.id("projects"),
+    monthStart: v.string(),
+    spans: v.number(),
+    complete: v.boolean(),
+    cursorCreatedAt: v.optional(v.string()),
+    cursorCreationTime: v.optional(v.number()),
+  }).index("by_projectId_and_monthStart", ["projectId", "monthStart"]),
+
   // One small row per kept run, so counting and listing kept runs never reads the large run documents.
   // Mirrors agentRuns.keepUntil; keptRuns.keepRun writes both and the daily purge clears lapsed ones.
   keptRuns: defineTable({

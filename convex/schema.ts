@@ -258,7 +258,8 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
     .index("by_projectId_and_runId", ["projectId", "runId"])
-    .index("by_ruleId", ["ruleId"]),
+    .index("by_ruleId", ["ruleId"])
+    .index("by_state_and_triggeredAt", ["state", "triggeredAt"]),
 
   // Rules that Uncoil checks on a schedule (convex/crons.ts). A breach opens an alert and emails `emailTo`.
   alertRules: defineTable({

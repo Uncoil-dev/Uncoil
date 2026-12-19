@@ -95,3 +95,12 @@ describe("POST /api/leads", () => {
     expect(mutation.mock.calls[0][1]).toMatchObject({ name: "Website visitor" });
   });
 });
+
+it("acknowledges the browser contact probe without storing it or spending a visitor rate limit", async () => {
+  const probe = { ...valid, name: "Browser Test", email: "lead-1797426316741@example.com" };
+  expect(await (await post(probe)).json()).toEqual({ ok: true });
+  expect(mutation).not.toHaveBeenCalled();
+  expect(consumeRateLimit).not.toHaveBeenCalled();
+  await post({ ...probe, email: "lead-1797426316741@acme.io" });
+  expect(mutation).toHaveBeenCalledTimes(1);
+});

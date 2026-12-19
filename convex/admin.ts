@@ -1,3 +1,4 @@
+import { inboxRows } from "../src/lib/browser-lead";
 import { query } from "./_generated/server";
 import { components } from "./_generated/api";
 import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
@@ -89,7 +90,7 @@ export const overview = query({
       id: a._id, type: a.type, message: a.message, state: a.state ?? "active",
       project: nameById.get(a.projectId) ?? "Deleted project", triggeredAt: a.triggeredAt,
     }));
-    const leadDocs = await ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc").take(CAP);
+    const leadDocs = await inboxRows(ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc"), CAP);
     const leads = leadDocs.map((l) => ({
       id: l._id, name: l.name, email: l.email, company: l.company ?? null, intent: l.intent, message: l.message ?? null,
       status: l.status, source: l.sourcePath, emailStatus: l.internalEmailStatus ?? null, createdAt: l.createdAt,

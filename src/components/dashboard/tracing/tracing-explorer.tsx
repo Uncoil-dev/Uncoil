@@ -479,6 +479,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     try {
       // Every trace the filters match, not only the page on screen (up to EXPORT_ROW_CAP).
       let all = rows;
+      let notice = "";
       if (total > rows.length && !starredOnly) {
         const loadPage = async (pageNumber: number) => {
           const params = new URLSearchParams(listParams);
@@ -489,12 +490,16 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           if (!response.ok || !Array.isArray(body.rows)) throw new Error(loadErrorMessage(body, response.status, "Tracing"));
           return body.rows;
         };
-        all = (await collectExportRows(total, loadPage)).rows;
+        const collected = await collectExportRows(total, loadPage, undefined, (row) => row.runId);
+        all = collected.rows;
+        if (collected.incomplete) notice = `Only ${all.length} of ${total} traces could be exported. Try again.`;
+        else if (collected.truncated) notice = `The export is limited to the first ${all.length} of ${total} traces. Narrow the filters to export the rest.`;
       }
       const exported = all.map((row) => { const value = feedback.value(row.runId); return { ...row, feedback: value === undefined ? undefined : value ? "up" : "down" }; });
       const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
       if (format === "csv") downloadFile(`traces-${stamp}.csv`, traceCsv(columns, exported), "text/csv;charset=utf-8");
       else downloadFile(`traces-${stamp}.json`, traceJson(columns, exported), "application/json;charset=utf-8");
+      if (notice) setError(notice);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The export failed. Try again.");
     } finally {

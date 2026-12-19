@@ -3,7 +3,7 @@
 import Script from "next/script";
 import { useEffect } from "react";
 import { CONSENT_EVENT, type ConsentEvent } from "@/lib/consent";
-import { googleConsentBootstrap } from "@/lib/google-consent";
+import { applyAnalyticsConsent, googleConsentBootstrap } from "@/lib/google-consent";
 
 const containerId = process.env.NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID || "GTM-ML988J2S";
 
@@ -18,8 +18,7 @@ const containerId = process.env.NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID || "GTM-ML988J
 export function GoogleTagManager() {
   useEffect(() => {
     const onConsent = (event: Event) => {
-      const analytics = (event as ConsentEvent).detail.analytics;
-      window.gtag?.("consent", "update", { analytics_storage: analytics ? "granted" : "denied" });
+      applyAnalyticsConsent(window as Parameters<typeof applyAnalyticsConsent>[0], (event as ConsentEvent).detail.analytics);
     };
     window.addEventListener(CONSENT_EVENT, onConsent);
     return () => window.removeEventListener(CONSENT_EVENT, onConsent);

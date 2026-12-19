@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, getDailyCosts, listTraces, traceAgentTable, traceStats, traceSteps } from "./tinybird";
+import { costBreakdown, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -274,5 +274,48 @@ describe.skipIf(!url)("a span stored twice against ClickHouse", () => {
     expect((await traceSteps(project, traceRange)).total).toBe(2);
     const user = await groupDetail(project, "user", "u", (second + 1) * 1000);
     expect(user.siblings).toMatchObject([{ id: "ds", totalCostUsd: 3 }]);
+  });
+});
+
+describe.skipIf(!url)("trace list filter counts and totals against ClickHouse", () => {
+  const project = "facet_fixture";
+  const second = Math.floor(NOW / 1000);
+  const filters = (extra: Record<string, string> = {}) => parseTraceFilters(new URLSearchParams({
+    from: String((second - 3600) * 1000), to: String((second + 1) * 1000), ...extra,
+  }), (second + 1) * 1000);
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "a", session: "s1", user: "u1", cost: 1, at: 50, model: "m1", name: "chat" },
+      { run: "a", session: "s1", user: "u1", cost: 1, at: 49, model: "m2", name: "chat", parent: "a-0" },
+      { run: "b", session: "s1", user: "u2", cost: 2, at: 40, model: "m1", name: "chat", err: "x" },
+      { run: "c", session: "s2", user: "u2", cost: 3, at: 30, model: "m2", name: "search", env: "staging" },
+      { run: "d", session: "s3", user: "", cost: 4, at: 20, model: "m2", name: "search", err: "x" },
+    ], project);
+  });
+
+  it("counts traces per value with every filter but the field's own", async () => {
+    const all = await traceFacets(project, filters());
+    expect(all.modelId).toEqual([{ value: "m2", traces: 3 }, { value: "m1", traces: 2 }]);
+    expect(all.traceName).toEqual([{ value: "chat", traces: 2 }, { value: "search", traces: 2 }]);
+    expect(all.endUserId).toEqual([{ value: "u2", traces: 2 }, { value: "u1", traces: 1 }]);
+    // Ticking m1 narrows the other fields to runs a and b, but the model list still shows every model.
+    const ticked = await traceFacets(project, filters({ modelId: "m1" }));
+    expect(ticked.modelId).toEqual(all.modelId);
+    expect(ticked.traceName).toEqual([{ value: "chat", traces: 2 }]);
+    expect(ticked.environment).toEqual([{ value: "prod", traces: 2 }]);
+    // A per-trace filter (failed traces only) applies to every field.
+    const failed = await traceFacets(project, filters({ status: "error" }));
+    expect(failed.traceName).toEqual([{ value: "chat", traces: 1 }, { value: "search", traces: 1 }]);
+    expect(failed.sessionId).toEqual([{ value: "s1", traces: 1 }, { value: "s3", traces: 1 }]);
+  });
+
+  it("chart buckets and the summary totals agree", async () => {
+    const [stats, histogram] = await Promise.all([traceStats(project, filters()), traceHistogram(project, filters())]);
+    expect(stats).toMatchObject({ traces: 4, errors: 2, totalCostUsd: 11, inputTokens: 50, outputTokens: 25 });
+    expect(histogram.buckets.reduce((sum, bucket) => sum + bucket.traces, 0)).toBe(4);
+    expect(histogram.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0)).toBe(75);
+    const none = await traceStats(project, filters({ q: "nothing matches this" }));
+    expect(none).toMatchObject({ traces: 0, errors: 0, totalCostUsd: 0, p95DurationMs: 0 });
   });
 });

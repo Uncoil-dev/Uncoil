@@ -733,25 +733,7 @@ export type HistogramBucket = {
 
 /** Per-bucket totals for the list chart and the Chart view; the bucket size follows the selected range. */
 export async function traceHistogram(projectId: string, filters: TraceListFilters) {
-  const { where, having } = traceListClauses(projectId, filters);
-  const spanSeconds = Math.max(60, Math.floor((filters.toMs - filters.fromMs) / 1000));
-  // Up to 120 bars: a day is 15 minute bars, a week is 2 hour bars, a month is 6 hour bars.
-  const bucketSeconds = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find((size) => spanSeconds / size <= 120) ?? 86400;
-  const rows = await tinybirdRows<Record<keyof HistogramBucket | "finishedTraces", number | string>>(`
-    SELECT toStartOfInterval(startedAt, INTERVAL ${bucketSeconds} SECOND) AS bucket, count() AS traces, countIf(${FAILED_RUN}) AS errors,
-      sum(totalCostUsd) AS costUsd, sum(inputTokens + outputTokens) AS tokens, countIf(finished) AS finishedTraces,
-      quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs
-    FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM ${uniqueSpans(where)} GROUP BY runId ${having})
-    GROUP BY bucket ORDER BY bucket`);
-  const finite = (value: number | string | undefined) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
-  return {
-    bucketSeconds,
-    buckets: rows.map((row): HistogramBucket => ({
-      bucket: String(row.bucket), traces: finite(row.traces), errors: finite(row.errors), costUsd: finite(row.costUsd), tokens: finite(row.tokens),
-      p50DurationMs: finite(row.finishedTraces) > 0 ? finite(row.p50DurationMs) : null,
-      p95DurationMs: finite(row.finishedTraces) > 0 ? finite(row.p95DurationMs) : null,
-    })),
-  };
+  return (await traceSummary(projectId, filters)).histogram;
 }
 
 export type ActivityDay = { day: string; traces: number; errors: number; costUsd: number };
@@ -791,22 +773,62 @@ export type TraceStats = {
 
 /** Totals for every trace matching the filters (not just the visible page) for the summary strip. */
 export async function traceStats(projectId: string, filters: TraceListFilters): Promise<TraceStats> {
+  return (await traceSummary(projectId, filters)).stats;
+}
+
+type TraceSummary = { histogram: { bucketSeconds: number; buckets: HistogramBucket[] }; stats: TraceStats };
+const summariesInFlight = new Map<string, Promise<TraceSummary>>();
+
+/**
+ * The chart buckets and the summary totals come from one pass over the matching traces: the totals are the
+ * WITH TOTALS row of the bucketed query. Pages ask for both at once, so a second call with the same filters
+ * while the first is still running shares its query. Nothing is kept once the query settles.
+ */
+function traceSummary(projectId: string, filters: TraceListFilters) {
+  const key = JSON.stringify([projectId, filters]);
+  const running = summariesInFlight.get(key);
+  if (running) return running;
+  const promise = readTraceSummary(projectId, filters).finally(() => summariesInFlight.delete(key));
+  summariesInFlight.set(key, promise);
+  return promise;
+}
+
+async function readTraceSummary(projectId: string, filters: TraceListFilters): Promise<TraceSummary> {
   const { where, having } = traceListClauses(projectId, filters);
-  const rows = await tinybirdRows<Record<string, number | string>>(`
-    SELECT count() AS traces, countIf(${FAILED_RUN}) AS errors, countIf(recovered) AS recoveredRuns,
-      quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, quantileExactIf(0.99)(durationMs, finished) AS p99DurationMs, countIf(NOT finished) AS runningTraces,
-      sum(totalCostUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
-    FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM ${uniqueSpans(where)} GROUP BY runId ${having})`);
-  const row = rows[0] ?? {};
-  const value = (key: keyof TraceStats | "recoveredRuns") => {
-    const parsed = Number(row[key] ?? 0);
-    return Number.isFinite(parsed) ? parsed : 0;
-  };
+  const spanSeconds = Math.max(60, Math.floor((filters.toMs - filters.fromMs) / 1000));
+  // Up to 120 bars: a day is 15 minute bars, a week is 2 hour bars, a month is 6 hour bars.
+  const bucketSeconds = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find((size) => spanSeconds / size <= 120) ?? 86400;
+  // Outer names differ from the per-run columns they total, so no outer expression reads a total by mistake.
+  const res = await analyticsSql(`
+    SELECT toStartOfInterval(startedAt, INTERVAL ${bucketSeconds} SECOND) AS bucket, count() AS traces, countIf(${FAILED_RUN}) AS errors,
+      countIf(recovered) AS recoveredRuns, countIf(finished) AS finishedTraces, countIf(NOT finished) AS runningTraces,
+      sum(totalCostUsd) AS costUsd, sum(inputTokens) AS inputTokenTotal, sum(outputTokens) AS outputTokenTotal,
+      quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, quantileExactIf(0.99)(durationMs, finished) AS p99DurationMs
+    FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM ${uniqueSpans(where)} GROUP BY runId ${having})
+    GROUP BY bucket WITH TOTALS ORDER BY bucket`);
+  if (!res.ok) throw new Error(`Analytics query failed: ${res.status} ${await res.text()}`);
+  const body = (await res.json()) as { data: SummaryRow[]; totals?: SummaryRow };
+  const finite = (value: number | string | undefined) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
+  const total = body.totals ?? {};
   return {
-    traces: value("traces"), recovered: value("recoveredRuns"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
-    totalCostUsd: value("totalCostUsd"), inputTokens: value("inputTokens"), outputTokens: value("outputTokens"),
+    histogram: {
+      bucketSeconds,
+      buckets: body.data.map((row): HistogramBucket => ({
+        bucket: String(row.bucket), traces: finite(row.traces), errors: finite(row.errors), costUsd: finite(row.costUsd),
+        tokens: finite(row.inputTokenTotal) + finite(row.outputTokenTotal),
+        p50DurationMs: finite(row.finishedTraces) > 0 ? finite(row.p50DurationMs) : null,
+        p95DurationMs: finite(row.finishedTraces) > 0 ? finite(row.p95DurationMs) : null,
+      })),
+    },
+    stats: {
+      traces: finite(total.traces), recovered: finite(total.recoveredRuns), runningTraces: finite(total.runningTraces), errors: finite(total.errors),
+      p50DurationMs: finite(total.p50DurationMs), p95DurationMs: finite(total.p95DurationMs), p99DurationMs: finite(total.p99DurationMs),
+      totalCostUsd: finite(total.costUsd), inputTokens: finite(total.inputTokenTotal), outputTokens: finite(total.outputTokenTotal),
+    },
   };
 }
+
+type SummaryRow = Partial<Record<"bucket" | "traces" | "errors" | "recoveredRuns" | "finishedTraces" | "runningTraces" | "costUsd" | "inputTokenTotal" | "outputTokenTotal" | "p50DurationMs" | "p95DurationMs" | "p99DurationMs", number | string>>;
 
 export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
@@ -1276,19 +1298,41 @@ export type FacetCounts = Partial<Record<FacetKey, Array<{ value: string; traces
  * other filters applied but not its own, so ticking more values of one field shows what they would add.
  */
 export async function traceFacets(projectId: string, filters: TraceListFilters): Promise<FacetCounts> {
-  const parts = FACET_KEYS.map((key) => {
+  // Each field counts traces with every filter applied except its own. Fields that end up with the same filters
+  // (all of them, when no checkbox is ticked) share one scan instead of reading the steps once per field.
+  const groups = new Map<string, { where: string; having: string; keys: FacetKey[] }>();
+  for (const key of FACET_KEYS) {
     const others: TraceListFilters = { ...filters, facets: { ...filters.facets, [key]: undefined } };
     const { where, having } = traceListClauses(projectId, others);
-    const value = key === "tag" ? "arrayJoin(tags)" : key;
-    return `SELECT '${key}' AS field, value, traces FROM (
-      SELECT value, uniqExact(runId) AS traces FROM (SELECT runId, ${value} AS value FROM spans WHERE ${where} AND runId IN (${matchingRunIds(where, having)}))
-      WHERE value != '' GROUP BY value ORDER BY traces DESC, value LIMIT 100)`;
-  });
+    const id = `${where}\n${having}`;
+    const group = groups.get(id) ?? { where, having, keys: [] };
+    group.keys.push(key);
+    groups.set(id, group);
+  }
+  const parts = [...groups.values()].map((group) => facetScanSql(group.where, group.having, group.keys));
   const rows = await tinybirdRows<{ field: FacetKey; value: string; traces: number | string }>(parts.join("\nUNION ALL\n"));
   const out: FacetCounts = {};
   for (const row of rows) (out[row.field] ??= []).push({ value: row.value, traces: Number(row.traces) });
   for (const list of Object.values(out)) list?.sort((a, b) => b.traces - a.traces || a.value.localeCompare(b.value));
   return out;
+}
+
+/**
+ * Top 100 values per field, counted in traces, from one pass over the matching steps. Every step contributes one
+ * (field, value) pair per field and one per tag. Without HAVING filters every step that matches `where` belongs to a
+ * matching trace, so the trace filter is only added when HAVING can drop traces.
+ */
+export function facetScanSql(where: string, having: string, keys: readonly FacetKey[]) {
+  const columns = keys.filter((key) => key !== "tag").map((key) => `('${key}', ${key})`);
+  const tags = keys.includes("tag") ? "arrayMap(tag -> ('tag', tag), tags)" : null;
+  const pairs = tags ? (columns.length ? `arrayConcat([${columns.join(", ")}], ${tags})` : tags) : `[${columns.join(", ")}]`;
+  const scope = having ? `${where} AND runId IN (${matchingRunIds(where, having)})` : where;
+  return `SELECT field, value, traces FROM (
+      SELECT facet.1 AS field, facet.2 AS value, uniqExact(runId) AS traces
+      FROM spans ARRAY JOIN ${pairs} AS facet
+      WHERE ${scope} AND facet.2 != ''
+      GROUP BY field, value)
+    ORDER BY field, traces DESC, value LIMIT 100 BY field`;
 }
 
 /** Distinct values per filterable field for the filter sidebar. */

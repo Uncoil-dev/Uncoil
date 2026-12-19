@@ -1,4 +1,5 @@
 "use client";
+import { EXPORT_PAGE_SIZE, collectExportRows } from "./export-pages";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useStarred } from "./starred";
 import { SavedViews } from "./saved-views";
@@ -428,11 +429,33 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     try { window.localStorage.setItem(ERRORS_STORAGE, next ? "open" : "closed"); } catch {}
   }
 
-  function exportRows(format: "csv" | "json") {
-    const exported = rows.map((row) => { const value = feedback.value(row.runId); return { ...row, feedback: value === undefined ? undefined : value ? "up" : "down" }; });
-    const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
-    if (format === "csv") downloadFile(`traces-${stamp}.csv`, traceCsv(columns, exported), "text/csv;charset=utf-8");
-    else downloadFile(`traces-${stamp}.json`, traceJson(columns, exported), "application/json;charset=utf-8");
+  const [exporting, setExporting] = useState(false);
+  async function exportRows(format: "csv" | "json") {
+    setExporting(true);
+    try {
+      // Every trace the filters match, not only the page on screen (up to EXPORT_ROW_CAP).
+      let all = rows;
+      if (total > rows.length && !starredOnly) {
+        const loadPage = async (pageNumber: number) => {
+          const params = new URLSearchParams(listParams);
+          params.set("page", String(pageNumber - 1)); // the list API counts pages from 0
+          params.set("pageSize", String(EXPORT_PAGE_SIZE));
+          const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, { cache: "no-store" });
+          const body = await readJson<ListResponse>(response);
+          if (!response.ok || !Array.isArray(body.rows)) throw new Error(loadErrorMessage(body, response.status, "Tracing"));
+          return body.rows;
+        };
+        all = (await collectExportRows(total, loadPage)).rows;
+      }
+      const exported = all.map((row) => { const value = feedback.value(row.runId); return { ...row, feedback: value === undefined ? undefined : value ? "up" : "down" }; });
+      const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
+      if (format === "csv") downloadFile(`traces-${stamp}.csv`, traceCsv(columns, exported), "text/csv;charset=utf-8");
+      else downloadFile(`traces-${stamp}.json`, traceJson(columns, exported), "application/json;charset=utf-8");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The export failed. Try again.");
+    } finally {
+      setExporting(false);
+    }
   }
 
   function sortBy(sort: string) {
@@ -568,8 +591,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             {activeFilters.length ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => update(Object.fromEntries(activeFilters.map((f) => [f.key, ""])))}>Clear all</button> : null}
             {/* The right-hand controls belong to the list. In Chart they stay in place, hidden and unfocusable, so the row does not reflow. */}
             <div className={chartMode ? "invisible contents" : "contents"}>
-            <button type="button" onClick={() => exportRows("csv")} disabled={!rows.length || loading} className="ml-auto h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces on this page as CSV">Export CSV</button>
-            <button type="button" onClick={() => exportRows("json")} disabled={!rows.length || loading} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces on this page as JSON">Export JSON</button>
+            <button type="button" onClick={() => exportRows("csv")} disabled={!rows.length || loading || exporting} className="ml-auto h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces that match the filters as CSV (up to 5,000)">Export CSV</button>
+            <button type="button" onClick={() => exportRows("json")} disabled={!rows.length || loading || exporting} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces that match the filters as JSON">Export JSON</button>
             <SavedViews projectId={projectId} target="traces" query={query} columns={columns} onApply={applyView} />
             <ColumnsMenu projectId={projectId} rangeParams={rangeParams} columns={columns} onToggle={toggleColumn}
               onReset={() => { setColumns(DEFAULT_COLUMNS); update({ columns: JSON.stringify(DEFAULT_COLUMNS) }, false); try { window.localStorage.removeItem(COLUMN_STORAGE); } catch {} }} />

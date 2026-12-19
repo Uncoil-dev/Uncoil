@@ -690,7 +690,19 @@ export async function getRunSummary(projectId: string, runId: string, options: L
   return (await withExtraColumns(projectId, { ...range }, rows, options))[0] ?? null;
 }
 
-async function withExtraColumns(projectId: string, filters: TraceListFilters, rows: TraceListRow[], options: ListOptions) {
+const TRACE_ROW_NUMBERS = ["durationMs", "spanCount", "errorCount", "totalCostUsd", "inputTokens", "outputTokens"] as const;
+
+/** ClickHouse quotes 64-bit counts and sums as strings; the row contract has numbers. Ids and text stay as they are. */
+function numericTraceRow(row: TraceListRow): TraceListRow {
+  const next: Record<string, unknown> = { ...row };
+  for (const key of TRACE_ROW_NUMBERS) {
+    if (key in next) next[key] = Number.isFinite(Number(next[key])) ? Number(next[key]) : 0;
+  }
+  return next as TraceListRow;
+}
+
+async function withExtraColumns(projectId: string, filters: TraceListFilters, listed: TraceListRow[], options: ListOptions) {
+  const rows = listed.map(numericTraceRow);
   const requested = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
   // The slowest-step column shows the step's name beside its time.
   const extras = requested.includes("slowestStepMs") ? [...requested, "slowestStepName"] : requested;

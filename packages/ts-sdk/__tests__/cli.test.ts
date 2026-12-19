@@ -389,6 +389,13 @@ describe("formatVerify", () => {
     expect(text).not.toContain("The latest run failed this way.");
   });
 
+  it("says the fix held for a clean stretch before the failure came back", () => {
+    const text = formatVerify({ ...base, status: "came_back", runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60, returned: true });
+    expect(text).toContain("Came back: the fix held for a clean stretch, then it failed again at over half the earlier rate.");
+    expect(text).toContain("The first 90 runs since were clean, then 10 of 60 runs failed this way.");
+    expect(formatVerify({ ...base, status: "came_back", failedAfter: 4 })).toContain("Came back: the last 24 hours failed");
+  });
+
   it("shows both the tool and the model when the step has both", () => {
     expect(formatVerify({ ...base, cohort: { environment: "prod", traceName: "agent", toolName: "answer", modelId: "model-a", others: 0 } }))
       .toContain("Checked prod · agent · answer (model-a).");

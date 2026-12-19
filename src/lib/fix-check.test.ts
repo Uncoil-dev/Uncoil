@@ -80,6 +80,28 @@ describe("fixStatus", () => {
     expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 40, failedAfter: 10, recoveredBefore: 0, recoveredAfter: 10 })).toBe("still_failing");
   });
 
+  it("says came back when the fix held for a clean stretch and then the failure returned, whatever the whole window averages", () => {
+    // 12 of 100 before. 150 runs since: the first 90 clean, then 10 of the next 60 failed: 6.7% overall, over half of 12%.
+    const counts = { runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60 };
+    expect(fixStatus({ ...counts, cleanRunsAfter: undefined, runsSinceReturn: undefined })).toBe("still_failing");
+    expect(fixStatus(counts)).toBe("came_back");
+    // Even when the whole window would read better: 4 of 200 since, all in the last 20 runs.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 200, failedAfter: 4, cleanRunsAfter: 180, runsSinceReturn: 20 })).toBe("came_back");
+  });
+
+  it("does not say came back for a slow steady decline, a short clean start, a single failure or a weak baseline", () => {
+    // Failures from the third run on, thinning out: no clean stretch.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 7, cleanRunsAfter: 2, runsSinceReturn: 148 })).toBe("better");
+    // 15 clean runs: too few to have called it fixed.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 15, runsSinceReturn: 135 })).toBe("still_failing");
+    // One failure after a long clean stretch is not a return.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 1, cleanRunsAfter: 149, runsSinceReturn: 1 })).toBe("better");
+    // The returned failures sit well under half the earlier rate.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 400, failedAfter: 3, cleanRunsAfter: 100, runsSinceReturn: 300 })).toBe("better");
+    // 1 in 30 before: the clean stretch could never have shown a fix.
+    expect(fixStatus({ runsBefore: 30, failedBefore: 1, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60 })).toBe("still_failing");
+  });
+
   it("never calls it fixed when the failure was not seen before the fix", () => {
     expect(fixStatus({ runsBefore: 100, failedBefore: 0, runsAfter: 100, failedAfter: 0 })).toBe("no_baseline");
     expect(fixStatus({ runsBefore: 0, failedBefore: 0, runsAfter: 100, failedAfter: 2 })).toBe("still_failing");
@@ -271,6 +293,32 @@ describe.skipIf(!url)("recent recurrence", () => {
     const group = (await errorGroupOfRun(project, "before-0"))!;
     const check = await checkFix(project, group, NOW - 120 * HOUR, NOW);
     expect(check).toMatchObject({ runsBefore: 30, failedBefore: 6, runsAfter: 212, failedAfter: 3, recent: { runs: 12, failed: 3, hours: 24 }, status: "came_back" });
+  });
+
+  it("says came back when a fix held for 9 days and the failure then returned, though the whole window averages over half the old rate", async () => {
+    const project = P + "_returned";
+    const runs = (prefix: string, from: number, to: number, count: number, fails: (i: number) => boolean) => Array.from({ length: count }, (_, i) => ({
+      run: `${prefix}-${i}`, hoursAgo: from - ((from - to) * i) / count, ...(fails(i) ? { error: "returned timeout" } : {}),
+    }));
+    // Fix 16 days ago: 12 of 100 failed in the 16 days before. 9 clean days (90 runs), then 10 of the next 60 failed, none in the last day.
+    await insert([...runs("before", 767, 385, 100, (i) => i % 25 < 3), ...runs("clean", 383, 168, 90, () => false), ...runs("back", 166, 1, 60, (i) => i < 50 && i % 5 === 0)], project);
+    const group = (await errorGroupOfRun(project, "before-0"))!;
+    expect(await checkFix(project, group, NOW - 384 * HOUR, NOW)).toMatchObject({
+      runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60, recent: { failed: 0 }, status: "came_back", returned: true,
+    });
+  });
+
+  it("keeps a slow steady decline out of came back", async () => {
+    const project = P + "_decline";
+    const runs = (prefix: string, from: number, to: number, count: number, fails: (i: number) => boolean) => Array.from({ length: count }, (_, i) => ({
+      run: `${prefix}-${i}`, hoursAgo: from - ((from - to) * i) / count, ...(fails(i) ? { error: "decline timeout" } : {}),
+    }));
+    // Same baseline. Since the fix: 4 failures in the first 50 runs, 2 in the next 50, 1 in the last 50, the first on run 3.
+    const failing = new Set([2, 14, 26, 38, 60, 85, 120]);
+    await insert([...runs("before", 767, 385, 100, (i) => i % 25 < 3), ...runs("after", 383, 30, 150, (i) => failing.has(i))], project);
+    const group = (await errorGroupOfRun(project, "before-0"))!;
+    expect(await checkFix(project, group, NOW - 384 * HOUR, NOW)).toMatchObject({ failedAfter: 7, cleanRunsAfter: 2, status: "better" });
+    expect((await checkFix(project, group, NOW - 384 * HOUR, NOW)).returned).toBe(false);
   });
 
   it("keeps the verdict on the whole window when the fix is under two days old", async () => {

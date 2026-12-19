@@ -239,3 +239,27 @@ describe("Likely cause and fix", () => {
     expect(failing({ spanType: "tool_call", toolName: "crunch", errorType: "WeirdError", errorMessage: "flux capacitor drifted" })).not.toContain("## Likely cause and fix");
   });
 });
+
+describe("direction for repeated and multiple failures", () => {
+  const root = span({ spanId: "r", parentSpanId: "", spanType: "agent", createdAt: "2026-01-01T00:00:00.000Z" });
+  const tool = (id: string, name: string, at: number, message: string) =>
+    span({ spanId: id, spanType: "tool_call", toolName: name, errorType: "ToolError", errorMessage: message, input: `{"n":${at}}`, createdAt: `2026-01-01T00:00:${String(at).padStart(2, "0")}.000Z` });
+
+  it("tells the agent to cap a call that failed the same way again and again", () => {
+    const prompt = buildFixPrompt([root, tool("e", "edit_file", 1, "patch does not apply"), ...[2, 3, 4, 5].map((n) => tool(`t${n}`, "run_tests", n, "AssertionError: expected 3 to equal 4"))])!;
+    expect(prompt).toContain("Cap how many times it may run with the same failure");
+    expect(prompt).toContain("a different edit is needed");
+  });
+
+  it("tells the agent to fix independent failures one by one", () => {
+    const prompt = buildFixPrompt([root, tool("a", "get_order", 1, "404 Not Found"), tool("b", "send_email", 2, "field subject is required")])!;
+    expect(prompt).toContain("fix each one on its own");
+    expect(prompt).not.toContain("Cap how many times");
+  });
+
+  it("adds neither for a single failure", () => {
+    const prompt = buildFixPrompt([root, tool("a", "get_order", 1, "404 Not Found")])!;
+    expect(prompt).not.toContain("Cap how many times");
+    expect(prompt).not.toContain("fix each one on its own");
+  });
+});

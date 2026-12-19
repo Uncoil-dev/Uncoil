@@ -54,6 +54,17 @@ function likelyFix(failing: FixPromptSpan): string {
   const fix = suggestGroupFix({ tool: failing.toolName || failing.modelId || "", errorType: failing.errorType, message: failing.errorMessage });
   return fix ? `## Likely cause and fix\n${clean(fix.cause)} ${clean(fix.fix)}` : "";
 }
+/** Extra direction for the two shapes a single-step fix hides: a repeated failing call and several independent failures. */
+function shapeAdvice(whatBroke: string | undefined): string {
+  if (!whatBroke) return "";
+  if (/looped on|failed \d+ times|times with the same input/.test(whatBroke)) {
+    return " The agent repeated this call. Cap how many times it may run with the same failure (for example 3) and stop or change approach after that: when the same assertion fails again, a different edit is needed, not another run.";
+  }
+  if (/\d+ steps failed|Also failed/.test(whatBroke)) {
+    return " More than one step failed. Treat each failure separately and fix each one on its own, since they may be unrelated.";
+  }
+  return "";
+}
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 
 /**
@@ -104,7 +115,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
         failing.stackTrace?.trim() ? `## Stack trace\n${clean(failing.stackTrace, 800)}` : "",
         `## Models used\n${clean(models.join(", ")) || "none recorded"}`,
         `## Tools used\n${clean(tools.join(", ")) || "none recorded"}`,
-        "## What to do\nLocate the code that runs this step, explain the root cause in one or two sentences, then make the smallest fix and add a test that would have caught it. Values shown as [REDACTED_…] were hidden on purpose; do not try to recover them.",
+        `## What to do\nLocate the code that runs this step, explain the root cause in one or two sentences, then make the smallest fix and add a test that would have caught it.${shapeAdvice(whatBroke)} Values shown as [REDACTED_…] were hidden on purpose; do not try to recover them.`,
         `## How to check the fix\n${howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)))}`,
       ].filter(Boolean);
 

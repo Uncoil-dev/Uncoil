@@ -1,7 +1,7 @@
 {
   "name": "@uncoil.dev/sdk",
   "version": "0.8.1",
-  "description": "Uncoil SDK (uncoil.dev): observability, runtime enforcement, and tracing for AI agents.",
+  "description": "Uncoil SDK: AI agent tracing for developers (uncoil.dev). Traces, cost, evaluation and runtime control for AI agents.",
   "homepage": "https://www.uncoil.dev",
   "repository": {
     "type": "git",

@@ -42,6 +42,7 @@ import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyT
 import { StatusCell } from "./status-cell";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
+import { markColdLoad } from "../cold-load-marks";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
 import { useAuthIdentity } from "@/components/auth/auth-identity-context";
@@ -283,6 +284,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     const params = new URLSearchParams(listParams);
     // Filter counts change with every filter, but not between polls, so only full loads ask for them.
     params.set("facets", "1");
+    markColdLoad("list-requested");
     // A filter change or leaving the page cancels the request; an identical one already running is shared.
     dashboardCache
       .load<ListResponse>(scope, `/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, {
@@ -367,6 +369,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);
+  useEffect(() => { if (rows.length) markColdLoad("first-rows-committed"); }, [rows.length]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && (columns.includes("feedback") || columns.includes("status")));
   const stats = data?.stats;
   // Ticked runs that a filter or page change removed from the list no longer count.

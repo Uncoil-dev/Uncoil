@@ -1,6 +1,6 @@
 # Uncoil
 
-> Uncoil is an observability and evaluation platform for AI agents. It helps teams trace agent runs, inspect tool and model calls, monitor cost and quality, evaluate changes, and debug failures.
+> Uncoil is AI agent tracing for developers, at uncoil.dev. It is an observability and evaluation platform for AI agents. It helps teams trace agent runs, inspect tool and model calls, monitor cost and quality, evaluate changes, and debug failures.
 
 Public pages use the canonical origin https://www.uncoil.dev. Every docs page is also plain Markdown at https://www.uncoil.dev/docs/<slug>.md. Only treat roadmap items and integrations as available where a page says so.
 

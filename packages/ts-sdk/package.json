@@ -61,11 +61,11 @@
     "provenance": true
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.8.0",
-    "@langchain/core": "^1.2.17",
-    "@langchain/langgraph": "^1.5.0",
-    "@types/node": "^26.6.6",
-    "openai": "^7.34.0",
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@langchain/core": "^1.5.4",
+    "@langchain/langgraph": "^1.8.0",
+    "@types/node": "^26.6.12",
+    "openai": "^7.74.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
   }

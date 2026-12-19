@@ -263,3 +263,41 @@ def test_common_provider_token_formats_are_masked_in_free_text():
     tokens = ["ghp_" + "a1B2" * 9, "AKIA" + "ABCDEFGH12345678", "xoxb-1234567890-abcdefghij", "AIza" + "x" * 35, "npm_" + "z9Y8" * 9]
     masked = _payload("deploy with " + " and ".join(tokens) + " now")
     assert all(token not in masked for token in tokens) and masked.startswith("deploy with")
+
+
+# Fixtures are assembled at runtime so the repository secret scanner does not flag them.
+# The Slack format allows a trailing hyphen but not an underscore.
+_TOKENS_ENDING_IN_SEPARATOR = [
+    ("google-hyphen", "AIza" + "x" * 34 + "-"),
+    ("google-underscore", "AIza" + "x" * 34 + "_"),
+    ("slack-hyphen", "xoxb-" + "1234567890-abcdefghij" + "-"),
+]
+
+
+@pytest.mark.parametrize("token", [t for _, t in _TOKENS_ENDING_IN_SEPARATOR], ids=[n for n, _ in _TOKENS_ENDING_IN_SEPARATOR])
+def test_provider_tokens_ending_in_hyphen_or_underscore_are_masked_in_nested_json(token):
+    from uncoil import _payload
+    assert _payload("key " + token + " end") == "key [redacted] end"
+    nested = json.loads(_payload({"outer": {"items": [{"k": token}]}}))
+    assert nested == {"outer": {"items": [{"k": "[redacted]"}]}}
+    twice = _payload({"arguments": json.dumps({"inner": json.dumps({"a": token})})})
+    assert token not in twice and token[:5] not in twice and "[redacted]" in twice
+    assert json.loads(json.loads(json.loads(twice)["arguments"])["inner"]) == {"a": "[redacted]"}
+
+
+def test_field_values_containing_backslashes_are_masked_whole():
+    from uncoil import _payload
+    assert _payload(r"password: \\fileserver-9 ok") == "password: [redacted] ok"
+    value = "file" + "server\\9-tail"
+    once = _payload({"password": value, "note": "keep"})
+    assert json.loads(once) == {"password": "[redacted]", "note": "keep"}
+    twice = _payload({"arguments": json.dumps({"inner": json.dumps({"password": value})})})
+    assert "server" not in twice and "tail" not in twice
+    assert json.loads(json.loads(json.loads(twice)["arguments"])["inner"]) == {"password": "[redacted]"}
+
+
+def test_ordinary_ids_near_provider_prefixes_are_left_alone():
+    from uncoil import _payload
+    ordinary = ["task_AIza" + "x" * 35, "AIza" + "x" * 36, "AIza-short-id", "xoxb-short", "npm_" + "z9Y8" * 10]
+    text = json.dumps({"ids": ordinary})
+    assert _payload(text) == text

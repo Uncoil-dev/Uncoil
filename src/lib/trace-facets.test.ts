@@ -94,3 +94,13 @@ test("bad JSON, bad values or a throwing model fall back to rules", async () => 
   assert.equal(f.source, "rules");
   assert.equal(f.outcome, "Unconfirmed");
 });
+
+test("a policy or run summary cannot confirm that a refund happened", () => {
+  for (const step of [
+    { spanType: "retrieval", toolName: "retrieve_kb", output: "Refunds are issued within five days." },
+    { spanType: "run_end", toolName: "support-agent", output: "I have refunded your order." },
+  ]) {
+    const context = { ...tool(step.toolName, 2), ...step };
+    assert.equal(ruleFacets([user("Refund order 5", 1), context, answer("I have refunded your order.", 3)]).outcome, "Unconfirmed");
+  }
+});

@@ -38,16 +38,16 @@ const CLAIMS: [RegExp, RegExp][] = [
 ];
 const CLAIM_VERB = /\b(refunded|cancel(l?ed)|booked|reserved|rescheduled|sent|emailed|delivered)\b/i;
 
-const MODEL_TYPES = new Set(["llm", "llm_call", "generation", "chat", "model"]);
+const ACTION_TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
 
 function unconfirmed(output: string, spans: AskSpan[], answer: AskSpan | undefined) {
   if (!CLAIM_VERB.test(output)) return false;
   // A word a successful tool reported ("status: delivered") is a status the answer repeats, not an action it claims.
   // SDK model steps can carry a tool name. A final tool result can still confirm the action by name.
-  const tools = spans.filter((s) => s.toolName && !failed(s) && !MODEL_TYPES.has(s.spanType?.toLowerCase() ?? ""));
+  const tools = spans.filter((s) => s.toolName && !failed(s) && ACTION_TOOL_TYPES.has(s.spanType?.toLowerCase() ?? ""));
   const reported = tools.filter((s) => s !== answer).map((s) => s.output ?? "");
   return CLAIMS.some(([claim, toolWord]) => claim.test(output)
-    && !tools.some((s) => (s !== answer || ["tool", "tool_call", "function"].includes(s.spanType?.toLowerCase() ?? "")) && toolWord.test(s.toolName ?? ""))
+    && !tools.some((s) => toolWord.test(s.toolName ?? ""))
     && !reported.some((text) => claim.test(text)));
 }
 

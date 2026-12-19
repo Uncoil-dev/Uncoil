@@ -79,6 +79,8 @@ class MockProvider:
             self.chat(handler, body, step, stream)
         elif path.endswith("/responses"):
             self.responses(handler, body, step, stream)
+        elif ":generateContent" in path or ":streamGenerateContent" in path:
+            self.gemini(handler, body, step, ":streamGenerateContent" in path)
         elif path.endswith("/messages"):
             self.messages(handler, body, step, stream)
         else:
@@ -171,6 +173,17 @@ class MockProvider:
         seq += 1
         events.append(("response.completed", {"type": "response.completed", "sequence_number": seq, "response": response}))
         self.send_events(handler, events)
+
+    def gemini(self, handler, body, step, stream):
+        if step["kind"] == "tool":
+            parts = [{"functionCall": {"name": step["name"], "args": step["arguments"]}}]
+        else:
+            parts = [{"text": step["text"]}]
+        usage = {"promptTokenCount": step["in"], "candidatesTokenCount": step["out"], "totalTokenCount": step["in"] + step["out"]}
+        reply = {"candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "STOP", "index": 0}], "usageMetadata": usage, "modelVersion": self.model, "responseId": "resp_mock"}
+        if not stream:
+            return self.send_json(handler, reply)
+        self.send_events(handler, [(None, reply)])
 
     def messages(self, handler, body, step, stream):
         model = body.get("model", self.model)

@@ -7,18 +7,20 @@ import type { ChangeReport, ContextGrowth } from "@/lib/cost-change";
 export type CostChangeResponse = { report: ChangeReport; context: ContextGrowth | null };
 const tokens = (value: number) => Math.round(value).toLocaleString("en");
 
-const points = (value: number) => `${value >= 0 ? "+" : "-"}${Math.round(Math.abs(value) * 100)}%`;
+const points = (value: number | null | undefined): string | null => typeof value === "number" && Number.isFinite(value) ? `${value >= 0 ? "+" : "-"}${Math.round(Math.abs(value) * 100)}%` : null;
 
 /** Renders one comparison. Says nothing when nothing changed or there is too little data to compare. */
 export function CostChangeView({ report, context = null }: { report: ChangeReport | null; context?: ContextGrowth | null }) {
   const changed = report?.status === "changed" && report.findings.length > 0 ? report : null;
+  const costPercent = points(changed?.costPerRunChange);
+  const latencyPercent = points(changed?.latencyChange);
   if (!changed && !context) return null;
   return (
     <section aria-label="What changed" className="border-b border-[#1F242C] px-5 py-4" data-testid="cost-change">
       <h2 className="text-sm font-semibold">What changed since the period before</h2>
       {changed ? (
         <p className="mt-1 font-mono text-xs text-[#8B93A1]">
-          Cost per run {formatCostUsd(changed.costPerRunBefore)} to {formatCostUsd(changed.costPerRunAfter)} ({points(changed.costPerRunChange)}), successful-run p95 time {points(changed.latencyChange)}.
+          Cost per run {formatCostUsd(changed.costPerRunBefore)} to {formatCostUsd(changed.costPerRunAfter)}{costPercent ? ` (${costPercent})` : ""}{latencyPercent ? `, successful-run p95 time ${latencyPercent}` : ""}.
         </p>
       ) : null}
       <ul className="mt-3 grid gap-px border border-[#1F242C] bg-[#1F242C]">

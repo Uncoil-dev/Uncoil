@@ -28,6 +28,18 @@ describe("CostChangeView", () => {
     expect(html).toContain("10,876 tokens at turn 13");
     expect(html).not.toContain("Cost per run");
   });
+  it("renders no percentage for null or nonfinite changes, including after a JSON roundtrip", () => {
+    const roundtrip = JSON.parse(JSON.stringify({ ...changed, costPerRunBefore: 0, costPerRunChange: Infinity, latencyChange: Infinity })) as ChangeReport;
+    expect(JSON.stringify({ v: Infinity })).toBe('{"v":null}');
+    const html = render(roundtrip);
+    expect(html).toContain("Cost per run");
+    expect(html).not.toContain("%");
+    expect(html).not.toContain("Infinity");
+    expect(html).not.toContain("NaN");
+    expect(html).not.toContain("p95 time");
+    const nan = render({ ...changed, costPerRunChange: NaN, latencyChange: -Infinity });
+    expect(nan).not.toContain("%");
+  });
   it("renders nothing when a cost rise has no finding to show", () => {
     expect(render({ ...changed, findings: [] })).toBe("");
   });

@@ -42,7 +42,7 @@ import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyT
 import { StatusCell } from "./status-cell";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
-import { loadErrorMessage } from "@/lib/safe-json";
+import { loadErrorMessage, readJson } from "@/lib/safe-json";
 import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
 import { useAuthIdentity } from "@/components/auth/auth-identity-context";
 import { BatchBar } from "./batch-bar";

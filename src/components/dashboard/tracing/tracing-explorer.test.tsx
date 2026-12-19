@@ -3,7 +3,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TracingExplorer, traceRequestParams } from "./tracing-explorer";
+import { TracingExplorer, listViewKey, traceRequestParams } from "./tracing-explorer";
 import { listQuery } from "./format";
 
 // Only the Convex hooks and the app router are replaced; the toolbar itself renders for real.
@@ -57,4 +57,19 @@ it("sends failed-only on list requests and refreshes and removes it when cleared
   const cleared = traceRequestParams(listQuery({ sessionId: "s1", range: "90d" }), 1_800_000_000_000);
   expect(cleared.has("failedOnly")).toBe(false);
   expect(cleared.has("page")).toBe(false);
+});
+
+describe("listViewKey", () => {
+  it("finds the same kept list for a relative range after time moved on, and keeps fixed windows apart", () => {
+    const relative = { range: "24h", status: "error" };
+    const earlier = listViewKey("p1", traceRequestParams(relative, 1_000_000_000), relative);
+    const later = listViewKey("p1", traceRequestParams(relative, 1_000_090_000), relative);
+    expect(later).toBe(earlier);
+    expect(listViewKey("p2", traceRequestParams(relative, 1_000_000_000), relative)).not.toBe(earlier);
+    const longer = { range: "90d", status: "error" };
+    expect(listViewKey("p1", traceRequestParams(longer, 1_000_000_000), longer)).not.toBe(earlier);
+    const fixedA = { from: "1000", to: "2000" };
+    const fixedB = { from: "1000", to: "3000" };
+    expect(listViewKey("p1", traceRequestParams(fixedA, 5_000), fixedA)).not.toBe(listViewKey("p1", traceRequestParams(fixedB, 5_000), fixedB));
+  });
 });

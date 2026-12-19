@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCachedJson } from "@/hooks/use-cached-json";
 
+const VERSION_MAX_AGE_MS = 5 * 60_000;
 const RELEASES_URL = "https://github.com/Uncoil-dev/Uncoil/releases";
 
 /** Release page for a vX.Y.Z tag; empty or malformed values give null. */
@@ -11,7 +12,8 @@ export function appVersionHref(version: string | undefined | null): string | nul
 
 /**
  * The newest GitHub release plus a Beta tag. Starts from the version baked in at build time,
- * then asks /api/version (cached five minutes) so a new release shows without a redeploy.
+ * then asks /api/version so a new release shows without a redeploy. Every copy on the page shares one
+ * request, and the answer is reused for five minutes across dashboard pages.
  */
 export function AppVersionLink({
   version: built = process.env.NEXT_PUBLIC_UNCOIL_VERSION,
@@ -20,19 +22,8 @@ export function AppVersionLink({
   version?: string;
   tone?: "dark" | "night";
 }) {
-  const [version, setVersion] = useState<string | undefined>(built);
-  useEffect(() => {
-    let live = true;
-    fetch("/api/version")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { version?: string | null } | null) => {
-        if (live && d?.version) setVersion(d.version);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
+  const { data } = useCachedJson<{ version?: string | null }>("/api/version", { maxAgeMs: VERSION_MAX_AGE_MS });
+  const version = data?.version || built;
   const href = appVersionHref(version);
   if (!href) return null;
   const dark = tone === "dark";

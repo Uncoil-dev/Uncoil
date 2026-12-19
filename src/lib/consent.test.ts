@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CONSENT_KEY, CONSENT_VERSION, defaultConsent, hasCurrentConsent, readConsent } from "./consent.ts";
+import { CONSENT_COOKIE, CONSENT_KEY, CONSENT_VERSION, consentCookieDomain, defaultConsent, hasCurrentConsent, readConsent, writeConsent } from "./consent.ts";
 import { applyAnalyticsConsent, googleConsentBootstrap } from "./google-consent.ts";
 
 function installStorage(value: string | null, throwing = false) {
@@ -44,6 +44,12 @@ test("Google ad signals are granted only after a saved marketing accept", () => 
   assert.deepEqual(all[2], ["consent", "update", { ad_storage: "granted", ad_user_data: "granted", ad_personalization: "granted" }]);
   assert.equal(runBootstrap(JSON.stringify({ version: "old", analytics: true, marketing: true })).length, 1);
 });
+test("Google consent reads the shared cookie before local storage", () => {
+  const value = encodeURIComponent(JSON.stringify({ version: CONSENT_VERSION, analytics: true, marketing: false }));
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { cookie: `other=1; ${CONSENT_COOKIE}=${value}` } });
+  try { assert.deepEqual(runBootstrap(null)[1], ["consent", "update", { analytics_storage: "granted" }]); }
+  finally { delete (globalThis as { document?: unknown }).document; }
+});
 
 test("accepting all grants Google storage and ad signals and tells GTM so Clarity can start", () => {
   const dataLayer: unknown[] = [];
@@ -63,4 +69,24 @@ test("withdrawing analytics denies Google storage and stops Clarity cookies", ()
   assert.deepEqual(dataLayer, []);
   assert.deepEqual(clarityCalls, [["consent", false]]);
   applyAnalyticsConsent({}, { analytics: false, marketing: false });
+});
+
+test("one answer is shared across uncoil.dev hosts through a parent-domain cookie", () => {
+  assert.equal(consentCookieDomain("www.uncoil.dev"), ".uncoil.dev");
+  assert.equal(consentCookieDomain("eu.cloud.uncoil.dev"), ".uncoil.dev");
+  assert.equal(consentCookieDomain("localhost"), undefined);
+  let written = "";
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    location: { hostname: "www.uncoil.dev" },
+    localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } },
+    document: { get cookie() { return written.split(";")[0]; }, set cookie(v: string) { written = v; } },
+    dispatchEvent: () => true,
+  } });
+  writeConsent({ analytics: true, marketing: true });
+  assert.match(written, new RegExp(`^${CONSENT_COOKIE}=`));
+  assert.match(written, /Domain=\.uncoil\.dev/);
+  store.clear();
+  assert.equal(hasCurrentConsent(), true);
+  assert.deepEqual(readConsent(), { version: CONSENT_VERSION, analytics: true, marketing: true });
 });

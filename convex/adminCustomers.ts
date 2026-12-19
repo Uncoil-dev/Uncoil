@@ -7,6 +7,7 @@ export const CAP = 500;
 const RUNS_PER_PROJECT = 30;
 const RECENT_ALERTS = 100;
 const OPEN_ALERTS_CAP = 1000;
+export const ALERT_SCAN_CAP = 2000;
 
 /**
  * The rows behind the admin totals, without Uncoil's own flagged test projects.
@@ -28,21 +29,26 @@ export async function loadCustomerData(ctx: QueryCtx) {
 
   // Alerts are read across all projects, not per project: the open ones by index (legacy rows have no state and count as open),
   // and the newest rows for the list. Flagged test projects are skipped, so the cost does not grow with the number of projects.
+  // Each scan also stops after ALERT_SCAN_CAP rows read (kept or skipped), so a pile of flagged-project alerts cannot make it read the whole table.
+  // When a scan stops early, alertsTruncated is set and the open count is a lower bound.
   const keep = (alert: Doc<"alerts">) => !internalIds.has(alert.projectId as string);
+  let alertsTruncated = false;
   const openAlerts: Doc<"alerts">[] = [];
   for (const state of ["active", undefined] as const) {
+    let scanned = 0;
     for await (const alert of ctx.db.query("alerts").withIndex("by_state_and_triggeredAt", (q) => q.eq("state", state)).order("desc")) {
-      if (!keep(alert)) continue;
-      openAlerts.push(alert);
-      if (openAlerts.length >= OPEN_ALERTS_CAP) break;
+      if (keep(alert)) openAlerts.push(alert);
+      if (openAlerts.length >= OPEN_ALERTS_CAP) { alertsTruncated = true; break; }
+      if (++scanned >= ALERT_SCAN_CAP) { alertsTruncated = true; break; }
     }
     if (openAlerts.length >= OPEN_ALERTS_CAP) break;
   }
   const recentAlerts: Doc<"alerts">[] = [];
+  let recentScanned = 0;
   for await (const alert of ctx.db.query("alerts").order("desc")) {
-    if (!keep(alert)) continue;
-    recentAlerts.push(alert);
+    if (keep(alert)) recentAlerts.push(alert);
     if (recentAlerts.length >= RECENT_ALERTS) break;
+    if (++recentScanned >= ALERT_SCAN_CAP) { alertsTruncated = true; break; }
   }
   const byId = new Map([...recentAlerts, ...openAlerts].map((alert) => [alert._id as string, alert]));
   const alertDocs = [...byId.values()].sort((a, b) => (a.triggeredAt < b.triggeredAt ? 1 : -1));
@@ -60,5 +66,5 @@ export async function loadCustomerData(ctx: QueryCtx) {
     auditDocs.push(entry);
     if (auditDocs.length >= 200) break;
   }
-  return { projectDocs, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, ruleDocs, auditDocs };
+  return { projectDocs, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, alertsTruncated, ruleDocs, auditDocs };
 }

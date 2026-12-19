@@ -28,7 +28,7 @@ export const overview = query({
     const dayAgo = new Date(now - 24 * 3600 * 1000).toISOString();
     const weekAgo = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
 
-    const { projectDocs, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, ruleDocs, auditDocs } = await loadCustomerData(ctx);
+    const { projectDocs, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, alertsTruncated, ruleDocs, auditDocs } = await loadCustomerData(ctx);
 
     const userPage = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
       model: "user",
@@ -149,7 +149,7 @@ export const overview = query({
       generatedAt: now,
       series,
       attention,
-      capped: { users: !userPage.isDone, projects: projectDocs.length >= CAP, runs: runsTruncated },
+      capped: { users: !userPage.isDone, projects: projectDocs.length >= CAP, runs: runsTruncated, alerts: alertsTruncated },
       totals: {
         users: users.length,
         verifiedUsers: users.filter((u) => u.verified).length,

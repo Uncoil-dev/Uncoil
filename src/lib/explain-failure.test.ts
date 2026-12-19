@@ -58,7 +58,7 @@ test("several independent failures are listed, with no claim that one caused the
     span({ spanType: "tool", toolName: "get_user", parentSpanId: root.spanId, timedOut: true, errorMessage: "timed out" }),
     span({ spanType: "tool", toolName: "send_email", parentSpanId: root.spanId, errorMessage: "missing field: to" }),
   ]);
-  assert.equal(r?.sentence1, "3 steps failed: get_order (404 not found), get_user (timed out), send_email (missing field: to).");
+  assert.equal(r?.sentence1, "3 steps failed: get_order (404 not found), get_user (timed out), send_email (missing field: to). `get_user` may have run: its outcome is unknown.");
   assert.equal(r?.stepName, "get_order");
 });
 
@@ -129,4 +129,50 @@ test("a step limit after calls that returned new results is not blamed on a repe
   const r = explainFailure([...calls, limit]);
   assert.equal(r?.stepId, limit.spanId);
   assert.equal(r?.sentence1, "The agent hit its step limit without finishing.");
+});
+
+test("a run that repeats one failing tool says so instead of listing every failure", () => {
+  const root = span({ spanType: "agent" });
+  const calls = Array.from({ length: 6 }, (_, i) => span({ spanType: "tool", toolName: "run_tests", parentSpanId: root.spanId, input: `{"n":${i}}`, errorMessage: "AssertionError: expected 3 to equal 4" }));
+  const r = explainFailure([root, span({ spanType: "tool", toolName: "edit_file", parentSpanId: root.spanId, errorMessage: "patch does not apply" }), ...calls]);
+  assert.equal(r?.sentence1, "`run_tests` failed 6 times with \"AssertionError: expected 3 to equal 4\", and 1 other step failed.");
+});
+
+test("two different tools that each failed once are still listed", () => {
+  const root = span({ spanType: "agent" });
+  const r = explainFailure([
+    root,
+    span({ spanType: "tool", toolName: "get_user", parentSpanId: root.spanId, errorMessage: "404 not found" }),
+    span({ spanType: "tool", toolName: "send_email", parentSpanId: root.spanId, errorMessage: "missing field: to" }),
+  ]);
+  assert.equal(r?.sentence1, "2 steps failed: get_user (404 not found), send_email (missing field: to).");
+});
+
+test("a timeout that is not the only failure keeps the unknown outcome and names the others", () => {
+  const root = span({ spanType: "agent" });
+  const r = explainFailure([
+    root,
+    span({ spanType: "tool", toolName: "get_user", parentSpanId: root.spanId, timedOut: true, errorMessage: "timed out", latencyMs: 15000 }),
+    span({ spanType: "tool", toolName: "send_email", parentSpanId: root.spanId, errorMessage: "missing field: to" }),
+  ]);
+  assert.equal(r?.sentence1, "`get_user` timed out after 15.0s. Its outcome is unknown: it may have run. Also failed: send_email (missing field: to).");
+});
+
+test("a rejected key keeps its own sentence when an unrelated step also failed, and the mirrored run error is not counted", () => {
+  const root = span({ spanType: "error", traceName: "orchestrator", errorType: "AuthenticationError", errorMessage: "401 invalid api key" });
+  const r = explainFailure([
+    root,
+    span({ spanType: "llm", modelId: "claude-sonnet-5-5", parentSpanId: root.spanId, errorType: "AuthenticationError", errorMessage: "401 invalid api key" }),
+    span({ spanType: "tool", toolName: "web_fetch", parentSpanId: root.spanId, errorMessage: "blocked by robots.txt" }),
+  ]);
+  assert.equal(r?.stepName, "claude-sonnet-5-5");
+  assert.match(r?.sentence1 ?? "", /^The call to claude-sonnet-5-5 was rejected because the API key is missing or invalid, so the agent stopped at step 2\. Also failed: web_fetch \(blocked by robots\.txt\)\.$/);
+});
+
+test("retries of one model call that all fail with the same error add no other-failures note", () => {
+  const r = explainFailure([
+    span({ modelId: "gpt-4o", errorMessage: "429 rate limit exceeded" }),
+    span({ modelId: "gpt-4o", errorMessage: "429 rate limit exceeded" }),
+  ]);
+  assert.ok(!/Also failed|steps failed/.test(r?.sentence1 ?? ""));
 });

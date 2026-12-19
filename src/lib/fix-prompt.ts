@@ -1,4 +1,5 @@
 import { needsReconciliation } from "./delivery-uncertainty.ts";
+import { suggestGroupFix } from "./error-group-fix.ts";
 import { explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
 import { redactString } from "./redaction";
@@ -48,6 +49,11 @@ function howToCheck(failing: FixPromptSpan, loopSentence: boolean): string {
   lines.push(`After ${RUNS_BEFORE_VERDICT} more runs, open the error group and press Check fix, or run \`uncoil verify\` with the run id below.`);
   return lines.map((line) => `- ${line}`).join("\n");
 }
+/** The rule-based cause and fix for this error, when a rule matches. Nothing is guessed when none does. */
+function likelyFix(failing: FixPromptSpan): string {
+  const fix = suggestGroupFix({ tool: failing.toolName || failing.modelId || "", errorType: failing.errorType, message: failing.errorMessage });
+  return fix ? `## Likely cause and fix\n${clean(fix.cause)} ${clean(fix.fix)}` : "";
+}
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 
 /**
@@ -93,6 +99,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
           ? `## First failing step\n${clean(stepName(failing))} (${clean(failing.spanType)})`
           : `## Selected failing step\n${clean(stepName(failing))} (${clean(failing.spanType)})\nAn earlier step also failed. This prompt covers the selected step only.`,
         `## Error\n${clean(error)}`,
+        likelyFix(failing),
         failing.input?.trim() ? `## Input to the failing step\n${clean(failing.input)}` : "",
         failing.stackTrace?.trim() ? `## Stack trace\n${clean(failing.stackTrace, 800)}` : "",
         `## Models used\n${clean(models.join(", ")) || "none recorded"}`,

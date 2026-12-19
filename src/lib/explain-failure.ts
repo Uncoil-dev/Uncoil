@@ -76,8 +76,11 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
     .map(({ span }) => span);
   // Older callers provide only the message. Stored spans always carry an error type field.
   const failures = failedStepIds(ordered, (span) => span.spanType === "error" || Boolean(span.errorType ?? span.errorMessage));
-  const index = ordered.findIndex((span) => failures.has(span.spanId));
-  const failedSteps = ordered.filter((span) => failures.has(span.spanId));
+  const failedAll = ordered.filter((span) => failures.has(span.spanId));
+  const errorText = (span: ExplainSpan) => span.errorMessage || span.errorType || "";
+  // An error span at the top of the run often repeats the message of the step that failed; count it once.
+  const failedSteps = failedAll.filter((span) => !(span.spanType === "error" && failedAll.some((other) => other !== span && other.spanType !== "error" && errorText(other) === errorText(span))));
+  const index = ordered.indexOf(failedSteps[0] ?? failedAll[0]);
   if (index < 0) return null;
 
   let failed = ordered[index];
@@ -97,7 +100,14 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
   const earlierModel = [...ordered.slice(0, index)].reverse().find((s) => kind(s) === "llm");
 
   let sentence1: string;
-  if (isTool && (failed.timedOut || /timed?[\s_-]?out|ETIMEDOUT/i.test(error))) {
+  const differing = failedSteps.filter((step) => nameOf(step) !== nameOf(failedSteps[0]) || errorText(step) !== errorText(failedSteps[0]));
+  const repeated = repeatedFailure(failedSteps);
+  let generic = false;
+  const repeatedLead = Boolean(repeated) && differing.length > 0 && new Set(failedSteps.map(nameOf)).size > 1;
+  if (repeated && repeatedLead) {
+    const others = failedSteps.length - repeated.count;
+    sentence1 = `\`${repeated.name}\` failed ${repeated.count} times with "${shortError(repeated.sample)}", and ${others} other step${others === 1 ? "" : "s"} failed.`;
+  } else if (isTool && (failed.timedOut || /timed?[\s_-]?out|ETIMEDOUT/i.test(error))) {
     // A timed-out call may have been delivered, so the trace cannot say the data was missing.
     const outcome = needsReconciliation(failed) ? " Its outcome is unknown: it may have run." : "";
     sentence1 = `\`${name}\` timed out after ${duration(failed.latencyMs ?? 0)}.${outcome}`;
@@ -122,12 +132,22 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
     } else {
       sentence1 = "The agent hit its step limit without finishing.";
     }
-  } else if (failedSteps.length > 1) {
-    const shown = failedSteps.slice(0, 3).map((s) => `${nameOf(s)} (${shortError(s)})`);
-    const more = failedSteps.length > 3 ? `, and ${failedSteps.length - 3} more` : "";
-    sentence1 = `${failedSteps.length} steps failed: ${shown.join(", ")}${more}.`;
   } else {
+    generic = true;
     sentence1 = `Step ${n} (\`${name}\`) failed with "${shortError(failed, "unknown error", true)}".${laterModel ? " The model answered after this failure." : ""}`;
+  }
+
+  if (!repeatedLead) {
+    if (generic && differing.length > 0) {
+      const shown = failedSteps.slice(0, 3).map((step) => `${nameOf(step)} (${shortError(step)})`);
+      const more = failedSteps.length > 3 ? `, and ${failedSteps.length - 3} more` : "";
+      // A call that timed out may have run; the list alone would hide that.
+      const unknown = failedSteps.find((step) => kind(step) === "tool" && (step.timedOut || /timed?[\s_-]?out|ETIMEDOUT/i.test(errorText(step))) && needsReconciliation(step));
+      sentence1 = `${failedSteps.length} steps failed: ${shown.join(", ")}${more}.${unknown ? ` \`${nameOf(unknown)}\` may have run: its outcome is unknown.` : ""}`;
+    } else if (!generic && differing.length > 0 && failed === ordered[index]) {
+      const shown = differing.slice(0, 2).map((step) => `${nameOf(step)} (${shortError(step)})`);
+      sentence1 += ` Also failed: ${shown.join(", ")}${differing.length > 2 ? `, and ${differing.length - 2} more` : ""}.`;
+    }
   }
 
   return {
@@ -141,6 +161,14 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
     afterUsd,
     afterTokens,
   };
+}
+
+/** The tool that failed three or more times in one run, with one of its failures. */
+function repeatedFailure(failedSteps: ExplainSpan[]) {
+  const groups = new Map<string, ExplainSpan[]>();
+  for (const step of failedSteps) groups.set(nameOf(step), [...(groups.get(nameOf(step)) ?? []), step]);
+  const [name, steps] = [...groups.entries()].sort((a, b) => b[1].length - a[1].length)[0] ?? ["", []];
+  return steps.length >= 3 ? { name, count: steps.length, sample: steps[0] } : null;
 }
 
 /** The error text cut to 80 characters. Cut before redacting: the patterns are slow on very long text. */

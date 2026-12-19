@@ -222,3 +222,20 @@ describe("How to check the fix", () => {
     expect(buildFixPrompt([span({ spanId: "ok", parentSpanId: "" })])).toBeNull();
   });
 });
+
+describe("Likely cause and fix", () => {
+  const likelyOf = (prompt: string) => prompt.split("## Likely cause and fix\n")[1]?.split("\n\n")[0] ?? "";
+  const failing = (over: Partial<FixPromptSpan>) => buildFixPrompt([span({ spanId: "r", parentSpanId: "", spanType: "agent" }), span({ spanId: "f", ...over })])!;
+
+  it("suggests backoff for a provider overload", () => {
+    expect(likelyOf(failing({ modelId: "gpt-5-mini", errorType: "InternalServerError", errorMessage: "503 Service Unavailable: the model is overloaded" }))).toContain("backoff");
+  });
+
+  it("points a tool argument error at validation", () => {
+    expect(likelyOf(failing({ spanType: "tool_call", toolName: "create_shipment", errorType: "ValidationError", errorMessage: "zip must match 5 digits" }))).toMatch(/validat/i);
+  });
+
+  it("adds no section when no rule matches the error", () => {
+    expect(failing({ spanType: "tool_call", toolName: "crunch", errorType: "WeirdError", errorMessage: "flux capacitor drifted" })).not.toContain("## Likely cause and fix");
+  });
+});

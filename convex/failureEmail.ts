@@ -6,6 +6,7 @@ import { sendEmail } from "./notify";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { renderFailureEmail } from "../src/lib/email-templates";
 import { siteBase } from "./alertMessages";
+import { isInternalProject } from "../src/lib/internal-test";
 
 export const FAILURE_EMAIL_GAP_MS = 60 * 60_000;
 /** All projects together send at most this many failure emails a day, so they never use up the email plan's daily allowance that sign-in emails need. */
@@ -45,7 +46,7 @@ export const target = internalQuery({
   handler: async (ctx, { projectId }) => {
     const project = await ctx.db.get(projectId);
     const ownerId = project?.ownerId ?? project?.clerkUserId;
-    if (!project || !ownerId) return null;
+    if (!project || !ownerId || isInternalProject(project)) return null;
     const optedOut = await ctx.db.query("emailOptOuts").withIndex("by_ownerId_scope", (q) => q.eq("ownerId", ownerId).eq("scope", "alerts")).first();
     return optedOut ? null : { ownerId, name: project.name };
   },

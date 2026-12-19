@@ -48,6 +48,7 @@ import {
   toolSchemaEstimate,
   toCsv,
   traceLinkUrl,
+  editorRunUrl,
   runsToCsv,
   parseRunStatusFilter,
   runsPageTotalLabel,
@@ -507,6 +508,12 @@ test("traceLinkUrl keeps the page address and filters, sets the run and step, an
   assert.equal(url.searchParams.get("step"), "s#1");
   assert.equal(url.hash, "");
   assert.equal(new URL(traceLinkUrl(link, "r2")).searchParams.has("step"), false);
+});
+
+test("editorRunUrl keeps only the tracing path, trace and step", () => {
+  const link = editorRunUrl("https://user:pw@app.example:8443/dashboard/p1/tracing?search=api_key%3Dsk-live-123&range=7d&step=old&trace=other#token=abc", "run/1 a&b", "s#1");
+  assert.equal(link, "https://app.example:8443/dashboard/p1/tracing?trace=run%2F1+a%26b&step=s%231");
+  assert.equal(new URL(editorRunUrl("https://app.example/dashboard/p1/tracing?x=1", "r2")).search, "?trace=r2");
 });
 
 test("traceJson: run summary plus spans ordered by start time with payloads parsed", () => {

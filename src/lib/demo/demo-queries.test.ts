@@ -268,3 +268,23 @@ test("demoDailyFailures lists at most three of yesterday's groups, most users hi
   assert.ok(digest.totalGroups >= digest.groups.length);
   for (let i = 1; i < digest.groups.length; i++) assert.ok((digest.groups[i - 1]!.users ?? 0) >= (digest.groups[i]!.users ?? 0));
 });
+
+test("90-day summaries count every run and keep filtered version membership separate", () => {
+  const range = { fromMs: NOW - 90 * DAY, toMs: NOW };
+  const runs = queries.demoFilter(range, undefined, NOW);
+  const count = (agents: ReturnType<typeof queries.demoVersions>) =>
+    agents.flatMap((agent) => agent.versions).reduce((sum, version) => sum + version.runs, 0);
+  const sample = runs.slice(-100);
+  const all = queries.demoVersions(runs, runs);
+  assert.equal(count(all), runs.length);
+  assert.equal(count(queries.demoVersions(runs, sample)), sample.length);
+  assert.equal(queries.demoPaths(runs).totalRuns, runs.length);
+  assert.equal(count(all), runs.length);
+});
+
+test("a selected facet only relaxes its own counts", () => {
+  const facets = queries.demoFacets({ ...WEEK, facets: { traceName: ["support-agent"] } }, NOW);
+  assert.deepEqual(facets.traceName, queries.demoFacets(WEEK, NOW).traceName);
+  const selected = queries.demoFilter({ ...WEEK, facets: { traceName: ["support-agent"] } }, undefined, NOW);
+  assert.equal(facets.environment?.reduce((total, item) => total + item.traces, 0), selected.length);
+});

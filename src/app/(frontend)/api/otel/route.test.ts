@@ -4,30 +4,46 @@ import test, { beforeEach } from "node:test";
 import { gzipSync } from "node:zlib";
 
 // The route imports path-aliased modules that plain Node cannot resolve. A resolve hook
-// stubs the external services (Convex, Inngest, Redis) and maps the other "@/" imports
+// stubs the external services (Convex, Inngest, Redis, span storage) and maps the other "@/" imports
 // to the real source files, so the route's own mapping logic runs unchanged.
 const stubs: Record<string, string> = {
-  "next/server": `export {};`,
+  "next/server": `
+    export const after = (task) => { globalThis.__after.push(Promise.resolve().then(task)); };`,
   "convex/_generated/api": `
     export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused", markApiKeyUsed: "markApiKeyUsed" } };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
-      query: async () => ({ _id: "project_1", planTier: "pro", modelPrices: [{ pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 }], apiKeyLastUsedAt: Date.now() }),
+      query: async () => ({ _id: "project_1", planTier: "pro", modelPrices: [{ pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 }], apiKeyLastUsedAt: Date.now(), ...globalThis.__project }),
       mutation: async () => null,
     });`,
   "@/lib/inngest": `
     export const inngest = {
       send: async (event) => {
-        globalThis.__inFlight++;
-        globalThis.__maxInFlight = Math.max(globalThis.__maxInFlight, globalThis.__inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 1));
-        globalThis.__inFlight--;
-        if (event.data.spanId.startsWith("fail")) throw new Error("queue down");
-        globalThis.__sent.push(event);
+        if (globalThis.__queueDown) throw new Error("queue down");
+        globalThis.__queued.push(event);
       },
     };`,
+  "@/lib/span-pipeline": `
+    export const persistSpan = async (span) => {
+      globalThis.__inFlight++;
+      globalThis.__maxInFlight = Math.max(globalThis.__maxInFlight, globalThis.__inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      globalThis.__inFlight--;
+      if (span.spanId.startsWith("storefail")) throw new Error("ClickHouse down");
+      globalThis.__sent.push({ data: span });
+      return { created: true };
+    };`,
+  "@/lib/crash-report": `
+    export const reportHandledError = async (where) => { globalThis.__reported.push(where); };`,
   "@/lib/redis-cache": `
-    export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });`,
+    export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const claimOnce = async (key) => {
+      if (globalThis.__claims.has(key)) return false;
+      globalThis.__claims.add(key);
+      return true;
+    };
+    export const extendClaim = async () => undefined;
+    export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;
     export const recordRateLimitStrike = async () => undefined;`,
@@ -46,7 +62,11 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
-const g = globalThis as unknown as { __sent: { name: string; data: Record<string, unknown> }[]; __inFlight: number; __maxInFlight: number };
+type Event = { name?: string; data: Record<string, unknown> };
+const g = globalThis as unknown as {
+  __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
+  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number;
+};
 const { POST } = await import("./route.ts");
 
 function span(overrides: Record<string, unknown> = {}) {
@@ -61,10 +81,10 @@ function span(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function exportSpans(spans: Record<string, unknown>[]) {
+async function exportSpans(spans: Record<string, unknown>[], apiKey = "uncoil_sk_live_eu_test") {
   const request = new Request("https://uncoil.test/api/otel", {
     method: "POST",
-    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
     body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }),
   });
   return POST(request as never);
@@ -72,27 +92,76 @@ async function exportSpans(spans: Record<string, unknown>[]) {
 
 beforeEach(() => {
   g.__sent = [];
+  g.__queued = [];
+  g.__after = [];
+  g.__reported = [];
+  g.__claims = new Set();
+  g.__project = {};
+  g.__queueDown = false;
   g.__inFlight = 0;
   g.__maxInFlight = 0;
 });
 
-test("spans in one export are queued together, not one round trip after another", async () => {
-  const response = await exportSpans([span({ spanId: "a" }), span({ spanId: "b" }), span({ spanId: "c" })]);
+test("spans are stored before the export is answered, with separate runs stored side by side", async () => {
+  const response = await exportSpans([
+    span({ traceId: "t1", spanId: "a" }), span({ traceId: "t2", spanId: "b" }), span({ traceId: "t3", spanId: "c" }),
+  ]);
 
   assert.deepEqual(await response.json(), { ok: true, accepted: 3, failed: 0 });
   assert.equal(g.__maxInFlight, 3);
   assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
+  await Promise.all(g.__after);
+  assert.ok(g.__queued.length > 0);
+  // The queue keeps its own history, so follow-up events carry ids only, never the span text.
+  for (const event of g.__queued) {
+    assert.equal(event.data.persisted, true);
+    assert.equal("input" in event.data || "output" in event.data || "metadata" in event.data, false);
+  }
 });
 
-test("spans the queue refuses are reported in partialSuccess next to the accepted ones", async () => {
-  const response = await exportSpans([span({ spanId: "ok" }), span({ spanId: "fail1" }), span({ spanId: "fail2" })]);
+test("at most four spans of one run are stored at once", async () => {
+  const input = [{ key: "ai.input", value: { stringValue: "hi" } }];
+  await exportSpans(["a", "b", "c", "d", "e", "f"].map((spanId) => span({ spanId, parentSpanId: "root", attributes: input })));
+
+  assert.equal(g.__maxInFlight, 4);
+  assert.equal(g.__sent.length, 6);
+});
+
+test("with the background queue down, the spans are still stored and the export is accepted", async () => {
+  g.__queueDown = true;
+  const response = await exportSpans([span({ spanId: "ok" }), span({ spanId: "boom", status: { code: 2, message: "boom" } })]);
 
   assert.equal(response.status, 202);
-  const body = await response.json();
-  assert.equal(body.accepted, 1);
-  assert.equal(body.failed, 2);
-  assert.equal(body.partialSuccess.rejectedSpans, 2);
-  assert.match(body.partialSuccess.errorMessage, /2 spans could not be queued/);
+  assert.deepEqual(await response.json(), { ok: true, accepted: 2, failed: 0 });
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["ok", "boom"]);
+  await Promise.all(g.__after);
+  assert.equal(g.__queued.length, 0);
+  assert.match(g.__reported.join(), /follow-up queue \(2 of 2 spans\)/);
+});
+
+test("when storage fails the export gets a 503 so the exporter retries, and the retry skips spans already stored", async () => {
+  const response = await exportSpans([span({ spanId: "kept" }), span({ spanId: "storefail" })]);
+
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("retry-after"), "5");
+  assert.equal((await response.json()).code, "storage_unavailable");
+  assert.deepEqual(g.__reported, ["POST /api/otel span storage"]);
+  // The stored span is skipped on the retry, so its follow-up work is queued with the 503.
+  await Promise.all(g.__after);
+  assert.deepEqual(g.__queued.map((event) => [event.data.spanId, event.data.persisted]), [["kept", true]]);
+
+  const retry = await exportSpans([span({ spanId: "kept" }), span({ spanId: "fixed" })]);
+  assert.deepEqual(await retry.json(), { ok: true, accepted: 2, failed: 0 });
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["kept", "fixed"]);
+});
+
+test("projects without online evaluators only queue error spans for follow-up", async () => {
+  g.__project = { hasOnlineEvaluators: false };
+  // A key of its own, so the project is not served from the route's key cache.
+  await exportSpans([span({ spanId: "fine" }), span({ spanId: "bad", status: { code: 2 } })], "uncoil_sk_live_eu_no_evaluators");
+  await Promise.all(g.__after);
+
+  assert.deepEqual(g.__queued.map((event) => event.data.spanId), ["bad"]);
 });
 
 test("a root span without an error is stored as run_end", async () => {

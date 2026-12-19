@@ -17,13 +17,12 @@ const html = (hasTrace: boolean) => renderToStaticMarkup(createElement(HelpUsCar
 
 beforeEach(() => { mine = null; });
 
-test("asks the three questions once the first trace is in, with Skip and a disabled Send", () => {
+test("once the first trace is in, a small prompt asks first and keeps the questions out of the page", () => {
   const out = html(true);
   expect(out).toContain("Help us out?");
-  expect(out).toContain("How did you hear about us?");
-  expect(out).toContain("How big is your team?");
-  expect(out).toContain("Skip");
-  expect(out).toMatch(/<button[^>]*disabled[^>]*>\s*Send/);
+  expect(out).toMatch(/<button[^>]*>\s*Sure/);
+  expect(out).toMatch(/<button[^>]*>\s*Not now/);
+  expect(out).not.toContain("How did you hear about us?");
 });
 
 test("stays away before the first trace and after an answer", () => {

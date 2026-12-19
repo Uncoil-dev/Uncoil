@@ -36,6 +36,16 @@ export const INTERNAL_PROMPT_PATTERN = "(generate|write|create|come up with|sugg
 /** A step the app marked as internal in its metadata, or whose prompt looks like a side call. */
 export const INTERNAL_CALL = `(JSONExtractBool(metadata, 'internal') OR match(lower(substring(input, 1, 400)), '${INTERNAL_PROMPT_PATTERN.replace(/\\/g, "\\\\")}'))`;
 
+/**
+ * The spans that match `where`, each stored step once. The same span can be stored twice: the SDKs resend spans
+ * they kept on disk after a crash, and a queue retry can repeat an insert that already landed. Ingest skips a span it
+ * saw in the last day, but not while Redis is down, so cost, token and step totals read one copy. The identity is the
+ * one the ingest check uses. The result is named spans, so columns written as spans.modelId still resolve.
+ */
+export function uniqueSpans(where: string) {
+  return `(SELECT * FROM spans WHERE ${where} LIMIT 1 BY runId, spanId, streamSequence, createdAt) AS spans`;
+}
+
 /** One row per run with only the cheap columns: enough for sorting, HAVING filters, totals and the chart. */
 export const LEAN_AGGREGATE = `
   runId,
@@ -58,21 +68,21 @@ export function isLeanSort(sortId: string) {
 
 /** Step 1 of the list: the run ids of one page, ordered, from lean rows. */
 export function leanPageSql(args: { where: string; having: string; sortColumn: string; direction: "ASC" | "DESC"; pageSize: number; page: number }) {
-  return `SELECT runId FROM (SELECT ${LEAN_AGGREGATE} FROM spans WHERE ${args.where} GROUP BY runId ${args.having})
+  return `SELECT runId FROM (SELECT ${LEAN_AGGREGATE} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})
     ORDER BY ${args.sortColumn} ${args.direction}, runId LIMIT ${args.pageSize} OFFSET ${args.page * args.pageSize}`;
 }
 
 /** The number of matching runs. Without HAVING filters a plain distinct count is enough and reads one column. */
 export function leanCountSql(args: { where: string; having: string }) {
   return args.having
-    ? `SELECT count() AS total FROM (SELECT ${LEAN_AGGREGATE} FROM spans WHERE ${args.where} GROUP BY runId ${args.having})`
+    ? `SELECT count() AS total FROM (SELECT ${LEAN_AGGREGATE} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})`
     : `SELECT uniqExact(runId) AS total FROM spans WHERE ${args.where}`;
 }
 
 /** Step 2 of the list: full rows (previews, tags, model) for the page's runs only. */
 export function pageRowsSql(args: { aggregate: string; where: string; runIds: string[]; quote: (value: string) => string }) {
   const ids = args.runIds.map((id) => `'${args.quote(id)}'`).join(",");
-  return `SELECT ${args.aggregate} FROM spans WHERE ${args.where} AND runId IN (${ids}) GROUP BY runId`;
+  return `SELECT ${args.aggregate} FROM ${uniqueSpans(`${args.where} AND runId IN (${ids})`)} GROUP BY runId`;
 }
 
 /** Puts hydrated rows back into the order the lean query chose. */
@@ -88,7 +98,7 @@ export function errorStepsSql(scope: string, where: string, having: string) {
       ${RECOVERED_EXPR} AS runRecovered, ${ERROR_COUNT_EXPR} AS errorCount,
       ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,
       sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
-    FROM spans WHERE ${where} GROUP BY runId
+    FROM ${uniqueSpans(where)} GROUP BY runId
     ${having ? having + " AND" : "HAVING"} errorCount > 0
   ) AS failedRuns USING (runId)
   WHERE ${scope} AND ${IS_ERROR} AND NOT has(failedParents, spanId)`;

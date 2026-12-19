@@ -14,6 +14,7 @@ function canAccessProject(project: Doc<"projects">, identity: { subject: string;
 }
 
 import { roleCanChange } from "./memberRoles";
+import { isInternalProject } from "../src/lib/internal-test";
 
 async function requireProject(ctx: MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
@@ -120,6 +121,7 @@ export const remove = mutation({
 export const matching = internalQuery({
   args: { projectId: v.id("projects"), eventSource: v.string() },
   handler: async (ctx, { projectId, eventSource }) => {
+    if (isInternalProject(await ctx.db.get(projectId))) return [];
     const rows = await ctx.db.query("automations").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(100);
     return rows.filter((row) => row.active && row.eventSource === eventSource);
   },

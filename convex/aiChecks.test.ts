@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal as internalApi } from "./_generated/api";
 import schema from "./schema";
 import { INCLUDED_AI_CHECKS_PER_MONTH, monthKey } from "../src/lib/plan-limits";
 
@@ -50,4 +50,29 @@ test("a paid project's owner is emailed once at 80% of the month's AI checks and
   expect((await owner.query(api.aiChecks.summary, { projectId })).alerts).toBe(true);
   await owner.mutation(api.aiChecks.setAlerts, { projectId, alerts: false });
   expect((await owner.query(api.aiChecks.summary, { projectId })).alerts).toBe(false);
+});
+
+test("an internal test project never gets AI checks on Uncoil's key, even on the Enterprise plan", async () => {
+  const t = convexTest(schema, modules);
+  const [normal, internal] = await t.run(async (ctx) => [
+    await ctx.db.insert("projects", { name: "Enterprise", clerkOrgId: "org", clerkUserId: "owner", planTier: "enterprise" as const }),
+    await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "enterprise" as const, isInternalTest: true }),
+  ]);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: normal })).toBe(true);
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: internal })).toBe(false);
+});
+
+test("an internal test project gets no AI-check emails and no top-up checks", async () => {
+  const t = convexTest(schema, modules);
+  const { internal, normal } = await t.run(async (ctx) => {
+    const internal = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, isInternalTest: true });
+    const normal = await ctx.db.insert("projects", { name: "Real", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const });
+    await ctx.db.insert("aiCheckTopups", { projectId: internal, checks: 100, remaining: 100, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 });
+    return { internal, normal };
+  });
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: internal })).toBe(false);
+  expect(await t.query(internalApi.aiChecks.noticeTarget, { projectId: internal })).toBeNull();
+  expect(await t.query(internalApi.aiChecks.noticeTarget, { projectId: normal })).toMatchObject({ name: "Real" });
 });

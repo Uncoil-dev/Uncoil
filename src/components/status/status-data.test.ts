@@ -22,7 +22,7 @@ describe("status page probe checks", () => {
         convex: { ok: true, latencyMs: 41.6 },
         tinybird: { ok: false, latencyMs: 4500 },
         redis: { ok: "yes", latencyMs: 3 },
-        inngest: { ok: true, mode: "configuration" },
+        inngest: { ok: true, mode: "live", stalled: [], lastRunAgeS: {} },
       },
     };
     expect(readProbeChecks(body)).toEqual({

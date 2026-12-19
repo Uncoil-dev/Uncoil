@@ -20,6 +20,8 @@ npm run build
 
 Deploy the same verified commit to EU and US. Do not promote one region if the other region is built from a different commit. Verify `/api/health/region` returns the expected region and hostname before attaching or moving an alias.
 
+After a deploy, `/api/health/inngest-jobs` must return `200` with `missing` and `extra` empty: it compares the background jobs the build serves with the jobs the Inngest server has registered. A `503` with a missing job means the server has not re-synced the app, and that job does not run. The "Inngest jobs registered" workflow checks it every 15 minutes.
+
 ## Environment invariants
 
 Set `NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND=cloud`. Set both `NEXT_PUBLIC_UNCOIL_REGION` and `UNCOIL_REGION` to the deployment's region. `NEXT_PUBLIC_SITE_URL` must equal the regional origin. Startup validation intentionally fails a cloud deployment when regional or stateful-service variables are absent or inconsistent.

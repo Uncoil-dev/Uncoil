@@ -1,4 +1,5 @@
 import { inngest } from "@/lib/inngest";
+import { recordJobRun } from "@/lib/job-health";
 import { timeMs } from "@/lib/failure-types";
 import { runLabelRow, type LabelSpan, type RunLabelRow } from "@/lib/run-labels";
 import { ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectsWithRecentRuns, unlabelledFinishedRunIds } from "@/lib/tinybird";
@@ -88,6 +89,7 @@ export const labelRunsSweep = inngest.createFunction(
     await step.run("ensure-table", ensureRunLabelsTable);
     const projects = await step.run("list-projects", projectsWithRecentRuns);
     if (projects.length) await step.sendEvent("queue-labels", projects.map((projectId) => ({ name: RUN_LABEL_EVENT, data: { projectId } })));
+    await recordJobRun("label-runs-sweep");
     return { queued: projects.length };
   },
 );

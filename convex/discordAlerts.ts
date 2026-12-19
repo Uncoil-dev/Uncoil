@@ -3,6 +3,7 @@ import { internalAction, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { buildDiscordAlertPayload } from "./discordAlert";
 import { siteBase } from "./alertMessages";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const SITE = siteBase(process.env.SITE_URL);
 
@@ -11,7 +12,7 @@ export const webhookForProject = internalQuery({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
     const project = await ctx.db.get(projectId);
-    if (!project?.discordWebhookUrl) return null;
+    if (!project?.discordWebhookUrl || isInternalProject(project)) return null;
     return { url: project.discordWebhookUrl, name: project.name };
   },
 });

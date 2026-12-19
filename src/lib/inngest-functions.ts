@@ -2,16 +2,26 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
+import { reportHandledError } from "@/lib/crash-report";
 import { getProjectLlm } from "@/lib/project-llm";
 
 const noConnectionCache = new Map<string, number>();
 import { inngest } from "@/lib/inngest";
+import { recordJobRun } from "@/lib/job-health";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
 import { runRetention } from "@/lib/retention-job";
 import { convexSiteUrl } from "./convex-site-url.ts";
 
 type EvaluationAlert = { projectId: string; runId: string; type: string; message: string; triggeredAt: string };
+
+/**
+ * Puts a job that ran out of retries into the owner's error digest. Without this a lost span or alert
+ * only shows in the Inngest UI, which nobody watches.
+ */
+export function reportFinalFailure(job: string, error: unknown) {
+  return reportHandledError(`background job ${job} failed after retries`, error);
+}
 
 /**
  * Milestone 2 activation pipeline:
@@ -25,11 +35,12 @@ export const processSpan = inngest.createFunction(
     // At most 5 spans per project run at once: one noisy project cannot use up the shared run slots, and 5 is the plan limit Inngest accepts when syncing.
     concurrency: { limit: 5, key: "event.data.projectDocId" },
     triggers: [{ event: "uncoil/span.received" }],
+    onFailure: ({ error }) => reportFinalFailure("process-span", error),
   },
   async ({ event, step }) => {
     const span = event.data;
 
-    // /api/ingest stores spans itself before acknowledging them; only older queued events still need storing here.
+    // /api/ingest and /api/otel store spans themselves before acknowledging them; only older queued events still need storing here.
     if (!span.persisted) {
       // Separate steps: a retry after a Convex failure must not write the ClickHouse row again or add the span's cost to the run twice.
       await step.run("store-span-row", async () => {
@@ -54,6 +65,12 @@ export const processSpan = inngest.createFunction(
         const noConnectionUntil = noConnectionCache.get(span.projectDocId) ?? 0;
         const own = noConnectionUntil > Date.now() ? null : await getProjectLlm(getConvexClient(), span.projectDocId, true);
         if (!own) noConnectionCache.set(span.projectDocId, Math.max(noConnectionUntil, Date.now() + 60_000));
+        // Events for stored spans carry only ids, so the text to grade is read back from span storage.
+        const text = span.input === undefined
+          ? await (await import("@/lib/tinybird")).getStoredSpanText(span.projectId ?? span.projectDocId, span.runId, span.spanId, span.streamSequence)
+          : { input: span.input, output: span.output, metadata: JSON.stringify(span.metadata ?? {}) };
+        // A span that is no longer stored (deleted or past retention) is not graded on empty text.
+        if (!text) return { skipped: true, reason: "span-not-stored" };
         const response = await fetch(`${convexSite}/evaluation/online`, {
           method: "POST",
           // A stalled evaluation call must not hold the span's background run open until the platform kills it.
@@ -64,10 +81,10 @@ export const processSpan = inngest.createFunction(
             traceId: span.runId,
             spanId: span.spanId,
             spanType: span.spanType,
-            input: span.input ?? "",
-            output: span.output ?? "",
+            input: text.input ?? "",
+            output: text.output ?? "",
             modelId: span.modelId ?? "",
-            metadata: JSON.stringify(span.metadata ?? {}),
+            metadata: text.metadata || "{}",
             judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined,
           }),
         });
@@ -138,6 +155,7 @@ export const processAlert = inngest.createFunction(
     id: "process-alert",
     name: "Process alert",
     triggers: [{ event: "uncoil/alert.triggered" }],
+    onFailure: ({ error }) => reportFinalFailure("process-alert", error),
   },
   async ({ event, step }) => {
     const alert = event.data;
@@ -166,6 +184,8 @@ export const dailyRetention = inngest.createFunction(
   async ({ step }) => {
     const secret = (process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET);
     if (!secret) return { skipped: true, reason: "UNCOIL_RETENTION_SECRET is not set" };
-    return step.run("purge", () => runRetention(secret));
+    const result = await step.run("purge", () => runRetention(secret));
+    await recordJobRun("daily-retention");
+    return result;
   },
 );

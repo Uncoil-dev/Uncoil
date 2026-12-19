@@ -1,9 +1,11 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { isAllowedAdminEmail } from "./adminAccess";
 import { ADMIN_TABS, attentionItems } from "./adminAttention";
+import { CAP, loadCustomerData } from "./adminCustomers";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -38,4 +40,52 @@ test("every 'Needs you now' warning opens an admin tab that exists", () => {
   expect(items.find((i) => i.kind === "billing")?.tab).toBe("Money");
   expect(items.find((i) => i.kind === "users")?.tab).toBe("People");
   expect(attentionItems({ newLeads: 0, pastDue: 0, activeAlerts: 0, failedRuns24h: 0, unverifiedSignups7d: 0 })).toEqual([]);
+});
+
+const load = (t: ReturnType<typeof convexTest>) => t.run(async (ctx) => ({ ...(await loadCustomerData(ctx)), internalOwners: [...(await loadCustomerData(ctx)).internalOwners] }));
+const run = (projectId: Id<"projects">, n: number, extra = {}) => ({ runId: `r${n}`, status: "completed" as const, spanCount: 3, totalCostUsd: 0.01, startedAt: new Date(Date.UTC(2026, 11, 1) + n * 1000).toISOString(), projectId, ...extra });
+
+test("internal projects and runs never use up the admin query limits", async () => {
+  const t = convexTest(schema, modules);
+  const data = await t.run(async (ctx) => {
+    const internal = await ctx.db.insert("projects", { name: "Enterprise test", clerkOrgId: "o1", clerkUserId: "internal-owner", isInternalTest: true });
+    // More real projects than the cap, all newer than the flagged one.
+    const customers = [];
+    for (let i = 0; i <= CAP + 5; i++) customers.push(await ctx.db.insert("projects", { name: `Customer ${i}`, clerkOrgId: `c${i}`, clerkUserId: `owner${i}` }));
+    for (let i = 0; i < CAP + 20; i++) await ctx.db.insert("agentRuns", run(internal, i));
+    for (let i = 0; i < 3; i++) await ctx.db.insert("agentRuns", run(customers[customers.length - 1], 10_000 + i, { createdAt: new Date().toISOString() }));
+    await ctx.db.insert("alerts", { projectId: internal, runId: "r1", type: "run_failed", message: "x", triggeredAt: new Date().toISOString() } as never);
+    return { internal, first: customers[customers.length - 1] };
+  });
+  const loaded = await load(t);
+  expect(loaded.projectDocs).toHaveLength(CAP);
+  expect(loaded.projectDocs.some((p) => p._id === data.internal)).toBe(false);
+  expect(loaded.internalOwners).toContain("internal-owner");
+  expect(loaded.runDocs.filter((r) => r.projectId === data.first)).toHaveLength(3);
+  expect(loaded.runDocs.some((r) => r.projectId === data.internal)).toBe(false);
+  expect(loaded.alertDocs).toHaveLength(0);
+});
+
+test("an owner of both a test project and a real project still counts as a customer", async () => {
+  const t = convexTest(schema, modules);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("projects", { name: "Test", clerkOrgId: "o", clerkUserId: "same", isInternalTest: true });
+    await ctx.db.insert("projects", { name: "Real", clerkOrgId: "o", clerkUserId: "same" });
+  });
+  const loaded = await load(t);
+  expect(loaded.internalOwners).not.toContain("same");
+  expect(loaded.projectDocs.map((p) => p.name)).toEqual(["Real"]);
+});
+
+test("customer rows are identical before and after internal ingestion", async () => {
+  const t = convexTest(schema, modules);
+  const customer = await t.run((ctx) => ctx.db.insert("projects", { name: "Real", clerkOrgId: "o", clerkUserId: "u" }));
+  await t.run(async (ctx) => { for (let i = 0; i < 5; i++) await ctx.db.insert("agentRuns", run(customer, i)); });
+  const key = (d: Awaited<ReturnType<typeof load>>) => JSON.stringify([d.projectDocs.map((p) => p._id), d.runDocs.map((r) => r._id), d.alertDocs.length]);
+  const before = key(await load(t));
+  await t.run(async (ctx) => {
+    const internal = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "x", clerkUserId: "t", isInternalTest: true });
+    for (let i = 0; i < 700; i++) await ctx.db.insert("agentRuns", run(internal, 50_000 + i));
+  });
+  expect(key(await load(t))).toBe(before);
 });

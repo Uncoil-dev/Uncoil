@@ -215,6 +215,16 @@ describe("POST /api/ingest rejections", () => {
     expect(inngest.send).toHaveBeenCalledWith(expect.objectContaining({ name: "uncoil/span.received" }));
   });
 
+  it("queues the background job with ids and a short error, never the span's input, output or metadata", async () => {
+    const longError = "x".repeat(5000);
+    await call(JSON.stringify({ ...span, spanType: "error", input: "card 4242", output: "secret", metadata: { email: "a@b.c" }, stackTrace: "at secret()", errorMessage: longError }));
+    await Promise.all(state.afterResponse.map((task) => task()));
+    const [[event]] = vi.mocked(inngest.send).mock.calls as unknown as [[{ data: Record<string, unknown> }]];
+    for (const key of ["input", "output", "attachments", "metadata", "stackTrace", "sessionId", "endUserId", "tags"]) expect(event.data).not.toHaveProperty(key);
+    expect(event.data).toMatchObject({ spanId: "s1", runId: "r1", projectDocId: "p1", spanType: "error", persisted: true });
+    expect(String(event.data.errorMessage).length).toBeLessThanOrEqual(2000);
+  });
+
   it("skips the background job for a project known to have no evaluators, unless the span is an error", async () => {
     state.noEvaluators.set("p1", true);
     await call(JSON.stringify(span));

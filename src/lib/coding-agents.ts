@@ -1,4 +1,5 @@
 import { sqlString, tinybirdRows } from "./tinybird";
+import { uniqueSpans } from "./trace-list-sql";
 import { models } from "./tools/models";
 import { formatCostUsd as usd } from "./cost-breakdown";
 
@@ -83,12 +84,12 @@ export async function codingAgentSummary(projectId: string, days: number): Promi
     tinybirdRows<Raw>(`SELECT sum(costUsd) AS t_costUsd, uniqExactIf(sessionId, sessionId != '') AS t_sessions, uniqExact(runId) AS t_turns, uniqExactIf(endUserId, endUserId != '') AS t_people,
       countIf(modelId != '') AS t_modelCalls, sum(${input}) AS t_inputTokens, sum(outputTokens) AS t_outputTokens, ${cache("cacheReadTokens")} AS t_cacheReadTokens, ${cache("cacheWriteTokens")} AS t_cacheWriteTokens,
       countIf(spanType = 'tool_call') AS t_toolCalls, countIf(spanType = 'tool_call' AND errorType != '') AS t_toolErrors, countIf(modelId != '' AND ${input} > ${BIG_CONTEXT_TOKENS}) AS t_bigContextCalls
-      FROM spans WHERE ${scope}`),
-    tinybirdRows<Raw>(`SELECT arrayFirst(t -> has([${tags}], t), tags) AS key, sum(costUsd) AS costUsd, uniqExactIf(sessionId, sessionId != '') AS n, '' AS detail FROM spans WHERE ${scope} GROUP BY key ORDER BY costUsd DESC`),
-    tinybirdRows<Raw>(`SELECT sessionId AS key, sum(costUsd) AS costUsd, uniqExact(runId) AS n, anyIf(${repo}, ${repo} != '') AS detail FROM spans WHERE ${scope} AND sessionId != '' GROUP BY key ORDER BY costUsd DESC LIMIT 8`),
-    tinybirdRows<Raw>(`SELECT ${repo} AS key, sum(costUsd) AS costUsd, uniqExactIf(sessionId, sessionId != '') AS n, '' AS detail FROM spans WHERE ${scope} AND key != '' GROUP BY key ORDER BY costUsd DESC LIMIT 8`),
-    tinybirdRows<Raw>(`SELECT modelId AS key, sumIf(costUsd, outputTokens < ${SHORT_ANSWER_TOKENS}) AS shortCost, sum(costUsd) AS cost, count() AS calls FROM spans WHERE ${scope} AND modelId != '' GROUP BY key ORDER BY cost DESC LIMIT 10`),
-    tinybirdRows<Raw>(`SELECT toolName AS key, 0 AS costUsd, countIf(errorType != '') AS n, toString(count()) AS detail FROM spans WHERE ${scope} AND spanType = 'tool_call' GROUP BY key HAVING n > 0 ORDER BY n DESC LIMIT 5`),
+      FROM ${uniqueSpans(scope)}`),
+    tinybirdRows<Raw>(`SELECT arrayFirst(t -> has([${tags}], t), tags) AS key, sum(costUsd) AS costUsd, uniqExactIf(sessionId, sessionId != '') AS n, '' AS detail FROM ${uniqueSpans(scope)} GROUP BY key ORDER BY costUsd DESC`),
+    tinybirdRows<Raw>(`SELECT sessionId AS key, sum(costUsd) AS costUsd, uniqExact(runId) AS n, anyIf(${repo}, ${repo} != '') AS detail FROM ${uniqueSpans(`${scope} AND sessionId != ''`)} GROUP BY key ORDER BY costUsd DESC LIMIT 8`),
+    tinybirdRows<Raw>(`SELECT ${repo} AS key, sum(costUsd) AS costUsd, uniqExactIf(sessionId, sessionId != '') AS n, '' AS detail FROM ${uniqueSpans(scope)} WHERE key != '' GROUP BY key ORDER BY costUsd DESC LIMIT 8`),
+    tinybirdRows<Raw>(`SELECT modelId AS key, sumIf(costUsd, outputTokens < ${SHORT_ANSWER_TOKENS}) AS shortCost, sum(costUsd) AS cost, count() AS calls FROM ${uniqueSpans(`${scope} AND modelId != ''`)} GROUP BY key ORDER BY cost DESC LIMIT 10`),
+    tinybirdRows<Raw>(`SELECT toolName AS key, 0 AS costUsd, countIf(errorType != '') AS n, toString(count()) AS detail FROM ${uniqueSpans(`${scope} AND spanType = 'tool_call'`)} GROUP BY key HAVING n > 0 ORDER BY n DESC LIMIT 5`),
   ]);
   const raw = totalsRows[0] ?? {};
   const totals = Object.fromEntries(["costUsd", "sessions", "turns", "people", "modelCalls", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "toolCalls", "toolErrors", "bigContextCalls"]

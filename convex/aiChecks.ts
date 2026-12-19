@@ -7,6 +7,7 @@ import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay } from "../src/lib/plan-limits";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const CHART_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -63,7 +64,7 @@ export const noticeTarget = internalQuery({
   handler: async (ctx, { projectId }) => {
     const project = await ctx.db.get(projectId);
     const ownerId = project?.ownerId ?? project?.clerkUserId;
-    return project && ownerId && !project.aiCheckAlertsOff ? { name: project.name, ownerId } : null;
+    return project && ownerId && !project.aiCheckAlertsOff && !isInternalProject(project) ? { name: project.name, ownerId } : null;
   },
 });
 

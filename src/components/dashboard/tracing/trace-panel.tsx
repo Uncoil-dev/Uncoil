@@ -8,7 +8,7 @@ import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { MessageMarkdown } from "./message-markdown";
@@ -19,10 +19,10 @@ import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { askAssistant } from "@/lib/assistant-ask";
 import { spansUrl, takeSpans } from "./span-prefetch";
-import { buildFixPrompt, fixAgentLinks, fixPromptText } from "@/lib/fix-prompt";
+import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
-import { recoveredFailures } from "@/lib/step-fix";
+import { actionableFailures, failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures } from "@/lib/step-fix";
 import { FixBox, type StepFixActions } from "./fix-box";
 import { withAncestors } from "@/lib/trace-flow";
 import { spansToJsonl } from "@/lib/trace-jsonl";
@@ -57,10 +57,6 @@ type StepFilter = (typeof STEP_FILTERS)[number]["id"];
 export const TRACE_VIEWS = [{ id: "tree", label: "Tree" }, { id: "timeline", label: "Timeline" }, { id: "graph", label: "Graph" }] as const;
 export type TraceView = (typeof TRACE_VIEWS)[number]["id"];
 
-function isFailed(span: Pick<Span, "spanType" | "errorType">) {
-  return span.spanType === "error" || Boolean(span.errorType);
-}
-
 function matchesFilter(span: Span, filter: StepFilter, failures: Set<string>) {
   const type = stepKind(span.spanType);
   if (filter === "error") return failures.has(span.spanId);
@@ -71,6 +67,37 @@ function matchesFilter(span: Span, filter: StepFilter, failures: Set<string>) {
 
 export function visibleStepId(requested: string | null, visible: ReadonlyMap<string, unknown>, failure: string | null) {
   return requested && visible.has(requested) ? requested : failure ?? visible.keys().next().value ?? null;
+}
+
+/** The fix prompt follows the selected step when it is an unrecovered failure, and otherwise covers the first problem. */
+export function stepFixPrompt(spans: FixPromptSpan[], selectedId: string | null, problemId: string | null) {
+  for (const stepId of [selectedId, problemId]) {
+    const prompt = stepId ? buildFixPrompt(spans, stepId) : null;
+    if (prompt && stepId) return { stepId, prompt };
+  }
+  return null;
+}
+
+/**
+ * Fix links for the graph cards. Which steps get a link is known up front; the prompt and editor URL
+ * of a step are only built when its link is used, so a run with hundreds of failures costs nothing until a click.
+ */
+export function graphFixResolver(spans: FixPromptSpan[], hrefFor: (stepId: string, prompt: string) => string | undefined) {
+  const stepIds = actionableFailures(spans);
+  let prepared: ReturnType<typeof prepareFixPrompts> | undefined;
+  const made = new Map<string, string | undefined>();
+  return {
+    stepIds: stepIds as ReadonlySet<string>,
+    hrefFor(stepId: string) {
+      if (!stepIds.has(stepId)) return undefined;
+      if (!made.has(stepId)) {
+        prepared ??= prepareFixPrompts(spans);
+        const prompt = prepared.build(stepId);
+        made.set(stepId, prompt ? hrefFor(stepId, prompt) : undefined);
+      }
+      return made.get(stepId);
+    },
+  };
 }
 
 function earliestFailedId(list: Span[], failures: Set<string>) {
@@ -221,7 +248,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     return out;
   }, [tree, collapsed]);
 
-  const failures = useMemo(() => failedStepIds(shownSpans), [shownSpans]);
+  const failures = useMemo(() => failedStepIds(shownSpans, isFailed), [shownSpans]);
   const filtering = stepFilter !== "all" || stepSearch.trim() !== "";
   const visibleRows = useMemo(() => {
     if (!filtering) return rows;
@@ -267,26 +294,42 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const deadEnds = useMemo(() => shownSpans.filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [shownSpans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, shownSpans.filter((span) => matchesFilter(span, filter.id, failures)).length])) as Record<StepFilter, number>, [shownSpans, failures]);
   // The banner also covers runs with no error that returned an empty or malformed tool result.
-  const problem = useMemo(() => firstProblemSpan(shownSpans), [shownSpans]);
+  const problem = useMemo(() => {
+    const normalized = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
+    const actionable = actionableFailures(normalized);
+    const recoveredIds = recoveredFailures(normalized);
+    const first = [...normalized].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).find((span) => actionable.has(span.spanId));
+    return first ? { spanId: first.spanId, reason: "error" as const } : firstProblemSpan(normalized.filter((span) => !recoveredIds.has(span.spanId) && !failures.has(span.spanId) && !isFailed(span)));
+  }, [shownSpans, failures]);
   const problemId = problem?.spanId ?? null;
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
   // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
-  const { fixLinks, fixText } = useMemo(() => {
-    if (!firstError) return { fixLinks: [], fixText: "" };
-    const prompt = buildFixPrompt(shownSpans.map((span) => ({
+  const { fixLinks, fixText, fixStepId, promptSpans, fixRepo } = useMemo(() => {
+    const none = { fixLinks: [], fixText: "", fixStepId: null, promptSpans: [] as FixPromptSpan[], fixRepo: undefined as string | undefined };
+    if (!firstError) return none;
+    const promptSpans = shownSpans.map((span) => ({
       ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
       toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
-    })));
-    if (!prompt || typeof window === "undefined") return { fixLinks: [], fixText: "" };
+    }));
+    const fix = stepFixPrompt(promptSpans, selectedId, problemId);
+    if (!fix || typeof window === "undefined") return none;
     // Coding agent plugins tag runs with github:owner/name so the fix opens in the person's own clone.
     const tags = summary?.tags ?? spans?.find((span) => span.tags?.length)?.tags ?? [];
     const repo = tags.find((tag) => tag.startsWith("github:"))?.slice("github:".length);
-    const run = { runId, url: traceLinkUrl(window.location.href, runId, problemId), repo };
-    return { fixLinks: fixAgentLinks(prompt, run), fixText: fixPromptText(prompt, run) };
-  }, [spans, shownSpans, firstError, runId, problemId, summary?.tags]);
+    const run = { runId, url: editorRunUrl(window.location.href, runId, fix.stepId), repo };
+    return { fixLinks: fixAgentLinks(fix.prompt, run), fixText: fixPromptText(fix.prompt, run), fixStepId: fix.stepId, promptSpans, fixRepo: repo };
+  }, [spans, shownSpans, firstError, runId, problemId, selectedId, summary?.tags]);
+  const graphFix = useMemo(() => {
+    if (view !== "graph" || !promptSpans.length) return undefined;
+    return graphFixResolver(promptSpans, (stepId, prompt) => fixAgentLinks(prompt, { runId, url: editorRunUrl(window.location.href, runId, stepId), repo: fixRepo })[0]?.href);
+  }, [view, promptSpans, runId, fixRepo]);
   const [fixCopied, setFixCopied] = useState(false);
-  const recovered = useMemo(() => recoveredFailures((spans ?? []).map((span) => ({ ...span, createdAt: toIso(span.createdAt) }))), [spans]);
+  const retryEvidence = useMemo(() => {
+    const dated = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
+    return { recovered: recoveredFailures(dated), laterSuccess: laterSuccessAfterUncertain(dated) };
+  }, [shownSpans]);
+  const recovered = retryEvidence.recovered;
 
   // When a trace opens on its failing step, bring that step into view once (not on every live update).
   const scrolledToFailure = useRef(false);
@@ -488,7 +531,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               {view === "timeline" ? (
                 <TraceTimeline rows={visibleRows} spans={bySpanId} totalMs={totalMs} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} critical={critical} />
               ) : view === "graph" ? (
-                <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} fixHref={fixLinks[0]?.href} />
+                <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} fix={graphFix} />
               ) : (
                 <ol aria-label="Steps" className="py-1">
                   {visibleRows.length === 0 ? <li className="px-4 py-3 text-sm text-[#8B93A1]">No steps match.</li> : null}
@@ -537,7 +580,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${id}`)?.scrollIntoView({ block: "center", inline: "center" })); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} fixActions={{ links: fixLinks, text: fixText }} /> : null}</div>
+              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined} /> : null}</div>
             )}
           </div>
         </div>
@@ -550,10 +593,10 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span, projectId, drift, previousInput, recovered = false, fixActions }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; fixActions?: StepFixActions }) {
+function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixActions }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixActions?: StepFixActions }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
-  const failed = span.spanType === "error" || Boolean(span.errorType);
+  const failed = isFailed(span);
   const withheld = contentNotRecorded(span.metadata);
   const hidden = failed ? hiddenErrorReason(span) : null;
   const replay = stepKind(span.spanType) === "llm" ? replayFromStep({ input: span.input, modelId: span.modelId, name: spanName(span) }) : null;
@@ -594,7 +637,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      {failed ? <FixBox step={span} recovered={recovered} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} /> : null}
+      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} /> : null}
       {drift ? (
         <p role="status" className="rounded-lg border border-[#3A3420] bg-[#16140C] p-3 text-sm text-[#E8D9A0]">
           Arguments differ from earlier {span.toolName} calls

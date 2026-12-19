@@ -4,6 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { cameBackGroups } from "@/lib/fix-check";
 import { inngest } from "@/lib/inngest";
+import { recordJobRun } from "@/lib/job-health";
 
 /** Most projects checked in one pass; the rest wait for the next one. */
 const MAX_PROJECTS = 200;
@@ -41,6 +42,7 @@ export const errorCameBack = inngest.createFunction(
         return sent;
       });
     }
+    await recordJobRun("error-came-back");
     return { watched: watched.length, alerts };
   },
 );

@@ -13,6 +13,7 @@ import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention"
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { touchProjectActivity } from "./projectActivity";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const MAX_COUNTABLE_RUNS = 1000;
 /** How many recent span ids a run remembers to recognise a span that is delivered again. */
@@ -57,6 +58,7 @@ export const announceFailureIfStillFailed = internalMutation({
     if (!run || run.status !== "failed") return false;
     if (check !== undefined && run.failureCheck !== check) return false;
     const { projectId, runId, environment } = run;
+    if (isInternalProject(await ctx.db.get(projectId))) return false;
     await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
     return true;
   },

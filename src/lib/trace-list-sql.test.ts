@@ -26,7 +26,8 @@ test("the count is a plain distinct count unless a HAVING filter needs trace tot
 
 test("the page rows keep the same filters and quote every run id", () => {
   const sql = pageRowsSql({ aggregate: "runId", where: "projectId = 'p'", runIds: ["a", "b'c"], quote: (v) => v.replace(/'/g, "\\'") });
-  assert.match(sql, /WHERE projectId = 'p' AND runId IN \('a','b\\'c'\) GROUP BY runId/);
+  assert.match(sql, /WHERE projectId = 'p' AND runId IN \('a','b\\'c'\) /);
+  assert.match(sql, /GROUP BY runId$/);
 });
 
 test("rows come back in the order the page query chose, and a missing row is skipped", () => {

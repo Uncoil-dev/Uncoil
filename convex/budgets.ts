@@ -9,6 +9,7 @@ import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
 import { budgetLevel, describeBudget, periodBounds, projectSpend, spendBetween } from "./spendMetrics";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const MAX_BUDGETS_PER_PROJECT = 10;
 /** A month of very busy traffic is cut off here; the screen says "at least" when this happens. */
@@ -138,7 +139,12 @@ export const remove = mutation({
 
 export const enabledBudgetIds = internalQuery({
   args: {},
-  handler: async (ctx) => (await ctx.db.query("costBudgets").withIndex("by_enabled", (q) => q.eq("enabled", true)).take(500)).map((budget) => budget._id),
+  handler: async (ctx) => {
+    const budgets = await ctx.db.query("costBudgets").withIndex("by_enabled", (q) => q.eq("enabled", true)).take(500);
+    const counted = [];
+    for (const budget of budgets) if (!isInternalProject(await ctx.db.get(budget.projectId))) counted.push(budget);
+    return counted.map((budget) => budget._id);
+  },
 });
 
 type Behind = { user?: { id: string; costUsd: number; url: string }; run?: { id: string; costUsd: number; url: string } };

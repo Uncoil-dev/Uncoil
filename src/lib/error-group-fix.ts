@@ -5,35 +5,52 @@ type GroupFixInput = { traces?: number; recoveredTraces?: number; tool?: string;
 
 type Rule = { test: RegExp; fix: (tool: string) => GroupFix };
 
-// First match wins, so narrower causes (quota, context length) sit above broader ones (429, 400).
+// Error groups name a model step by its model id; a step with no name is a model call too.
+export const MODEL_STEP = /^$|^(?:(?:openai|anthropic|google|meta-llama|mistralai|deepseek|qwen|x-ai|cohere|bedrock|azure|vertex_ai|openrouter|groq|together|fireworks)\/|(?:gpt|chatgpt|claude|gemini|gemma|llama|mistral|mixtral|codestral|deepseek|qwen|grok|phi)-?\d|(?:gpt|chatgpt|claude|gemini|mistral|deepseek|grok)-[a-z]|o\d(?:-|$)|command-(?:r|a|light|nightly)\b|text-(?:davinci|embedding)\b)/i;
+
+export const VERIFY_WRITE = "For writes, check the original request status first. If the outcome is unknown, stop for review. Reuse the original idempotency key only if the service supports it.";
+
+/** What to show instead of any generated action when a write may already have happened. */
+export const UNCERTAIN_WRITE_ADVICE = `Do not run this step again yet. ${VERIFY_WRITE}`;
+
+const DELIVERY_RULES: Rule[] = [
+  {
+    test: /timed?[\s_-]?out|timeout|ETIMEDOUT|deadline exceeded|\b(?:HTTP|status|code)[\s:/]*408\b|\b408\s+request\s+time/i,
+    fix: (tool) => ({ cause: `${tool || "A step"} took longer than its time limit.`, fix: `Check later attempts before adding retries. For a safe read, bound retries by the remaining time budget. ${VERIFY_WRITE}` }),
+  },
+  {
+    test: /ECONNRESET|ECONNREFUSED|connection (reset|refused|error|closed)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|socket hang up|ENOTFOUND|getaddrinfo|ECONNABORTED|EPIPE|EAI_AGAIN|connection lost|stream (?:terminated|closed)|closed (?:the )?stream/i,
+    fix: (tool) => ({ cause: `${tool || "A step"} reported a network connection failure.`, fix: `Check the endpoint and service health from the agent host. ${VERIFY_WRITE}` }),
+  },
+  {
+    test: /\b(500|502|503|504|529)\b(?![\s-]*(?:tokens?|ms|requests?|bytes|char))|overloaded|service unavailable|bad gateway|internal server error/i,
+    fix: () => ({ cause: "The service reported a server error or overload.", fix: `Check the upstream request log. For safe reads, use bounded backoff. ${VERIFY_WRITE}` }),
+  },
+];
+
+// First match wins. Keep narrow causes above generic status codes.
 const RULES: Rule[] = [
   {
+    test: /expected (?:an? )?ISO (?:country )?code [a-z]{2,3},? got\b/i,
+    fix: (tool) => ({ cause: `${tool || "The tool"} expected an ISO code and rejected the supplied value.`, fix: "Normalize the value to the ISO code required by the tool schema before calling it. Add a test that checks the exact argument sent and the returned result." }),
+  },
+  {
     test: /insufficient[\s_-]?quota|\b402\b|billing|credit balance|out of credits|exceeded your current quota/i,
-    fix: () => ({ cause: "The model provider account ran out of credit or quota.", fix: "Top up or raise the spending limit with the model provider, then alert on this error so it doesn't stop runs silently." }),
+    fix: (tool) => MODEL_STEP.test(tool)
+      ? { cause: "The model provider account ran out of credit or quota.", fix: "Top up or raise the spending limit with the model provider, then alert on this error so it doesn't stop runs silently." }
+      : { cause: `${tool} was refused for a payment, billing or quota reason.`, fix: `Return the refusal to the agent as a normal result, and check the account or payment details ${tool} uses. ${VERIFY_WRITE}` },
+  },
+  {
+    test: /\b429\b|rate[\s_-]?limit|too many requests|tokens per minute|requests per minute/i,
+    fix: () => ({ cause: "The service rate-limited the request.", fix: `Reduce concurrency. For safe reads, use exponential backoff and honor Retry-After. ${VERIFY_WRITE}` }),
   },
   {
     test: /context[\s_-]?length|maximum context|too many tokens|prompt is too long|context window|token limit/i,
     fix: () => ({ cause: "The prompt grew past the model's context window.", fix: "Trim or summarise older messages and long tool results before each model call, and cap how much history the agent keeps." }),
   },
   {
-    test: /\b429\b|rate[\s_-]?limit|too many requests|tokens per minute|requests per minute/i,
-    fix: () => ({ cause: "The model provider rate-limited the agent.", fix: "Retry with exponential backoff that honours Retry-After, and lower how many runs call the model at once." }),
-  },
-  {
     test: /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[\s_-]?api[\s_-]?key|authentication|permission denied/i,
     fix: () => ({ cause: "A call was rejected because the key or token is missing, wrong or lacks access.", fix: "Check the API key the agent loads in this environment, and that it has access to this model or endpoint." }),
-  },
-  {
-    test: /timed?[\s_-]?out|timeout|ETIMEDOUT|deadline exceeded/i,
-    fix: (tool) => ({ cause: `${tool || "A step"} took longer than its time limit.`, fix: `Retry ${tool || "the step"} once with a short backoff, and give the model a clear "service is slow, try again" result instead of failing the run.` }),
-  },
-  {
-    test: /ECONNRESET|ECONNREFUSED|connection (reset|refused|error|closed)|could not reach|network error|socket hang up|ENOTFOUND|getaddrinfo/i,
-    fix: (tool) => ({ cause: `${tool || "A step"} could not reach the service it depends on.`, fix: `Retry ${tool || "the call"} on connection errors and check the service's address and health from where the agent runs.` }),
-  },
-  {
-    test: /\b(500|502|503|504|529)\b|overloaded|service unavailable|bad gateway|internal server error/i,
-    fix: () => ({ cause: "The service behind this step had an outage or was overloaded.", fix: "Retry with backoff, and fall back to a second model or provider when the first one is overloaded." }),
   },
   {
     test: /json|unexpected token|parse error|could not parse|failed to parse|invalid syntax/i,
@@ -112,15 +129,17 @@ function shellStepFix(message: string): GroupFix | null {
 
 /** Cause and one-line fix for an error group, or null when no rule matches (the group then shows no fix line). */
 export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
+  const evidence = [group.errorType, group.message, group.sample].filter(Boolean).join(" ");
+  const delivery = DELIVERY_RULES.find((candidate) => candidate.test.test(evidence));
   if (group.traces && group.recoveredTraces === group.traces) {
-    return { cause: "Every affected run finished despite this error.", fix: "All affected runs recovered. Check the added time and cost before changing retry behavior." };
+    return { cause: "Every affected run finished despite this error.", fix: delivery ? `All affected runs recovered. Completion does not confirm the operation succeeded. ${VERIFY_WRITE}` : "All affected runs recovered. Check the added time and cost before changing retry behavior." };
   }
-  const text = [group.errorType, group.message, group.sample].filter(Boolean).join(" ");
-  if (!text) return null;
+
+  if (!evidence) return null;
   // Only coding agent plugins send tool_error with this message shape; app agents keep the general rules below.
   const shell = group.errorType === "tool_error" && group.message ? shellStepFix(group.message) : null;
   if (shell) return shell;
   const tool = (group.tool ?? "").trim().slice(0, 60);
-  const rule = RULES.find((candidate) => candidate.test.test(text));
+  const rule = delivery ?? RULES.find((candidate) => candidate.test.test(evidence));
   return rule ? rule.fix(tool) : null;
 }

@@ -11,6 +11,7 @@ import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { describeBreach, isChangeMetric, meetsRunFloor, metricAt, metricSeries, topRunsAt, type SpikeRun } from "./alertMetrics";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const metricValidator = v.union(
   v.literal("failed_runs"),
@@ -335,7 +336,9 @@ export const enabledRuleIds = internalQuery({
   args: { cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { cursor }) => {
     const page = await ctx.db.query("alertRules").withIndex("by_enabled", (q) => q.eq("enabled", true)).paginate({ cursor, numItems: 200 });
-    return { ids: page.page.map((rule) => rule._id), nextCursor: page.isDone ? null : page.continueCursor };
+    const counted = [];
+    for (const rule of page.page) if (!isInternalProject(await ctx.db.get(rule.projectId))) counted.push(rule);
+    return { ids: counted.map((rule) => rule._id), nextCursor: page.isDone ? null : page.continueCursor };
   },
 });
 

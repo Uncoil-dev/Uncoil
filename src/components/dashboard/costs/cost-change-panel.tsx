@@ -2,21 +2,36 @@
 
 import { useEffect, useState } from "react";
 import { formatCostUsd } from "@/lib/cost-breakdown";
-import type { ChangeReport } from "@/lib/cost-change";
+import type { ChangeReport, ContextGrowth } from "@/lib/cost-change";
+
+export type CostChangeResponse = { report: ChangeReport; context: ContextGrowth | null };
+const tokens = (value: number) => Math.round(value).toLocaleString("en");
 
 const points = (value: number) => `${value >= 0 ? "+" : "-"}${Math.round(Math.abs(value) * 100)}%`;
 
 /** Renders one comparison. Says nothing when nothing changed or there is too little data to compare. */
-export function CostChangeView({ report }: { report: ChangeReport | null }) {
-  if (!report || report.status !== "changed") return null;
+export function CostChangeView({ report, context = null }: { report: ChangeReport | null; context?: ContextGrowth | null }) {
+  const changed = report?.status === "changed" && report.findings.length > 0 ? report : null;
+  if (!changed && !context) return null;
   return (
     <section aria-label="What changed" className="border-b border-[#1F242C] px-5 py-4" data-testid="cost-change">
       <h2 className="text-sm font-semibold">What changed since the period before</h2>
-      <p className="mt-1 font-mono text-xs text-[#8B93A1]">
-        Cost per run {formatCostUsd(report.costPerRunBefore)} to {formatCostUsd(report.costPerRunAfter)} ({points(report.costPerRunChange)}), successful-run p95 time {points(report.latencyChange)}.
-      </p>
+      {changed ? (
+        <p className="mt-1 font-mono text-xs text-[#8B93A1]">
+          Cost per run {formatCostUsd(changed.costPerRunBefore)} to {formatCostUsd(changed.costPerRunAfter)} ({points(changed.costPerRunChange)}), successful-run p95 time {points(changed.latencyChange)}.
+        </p>
+      ) : null}
       <ul className="mt-3 grid gap-px border border-[#1F242C] bg-[#1F242C]">
-        {report.findings.map((finding, index) => (
+        {context ? (
+          <li className="bg-[#0E1115] px-3 py-2.5" data-testid="context-growth">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <span className="text-sm text-[#E6E9EE]">Input tokens per call grow with the session turn</span>
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#8B93A1]">suspected</span>
+            </div>
+            <p className="mt-1 text-xs text-[#8B93A1]">About {tokens(context.firstInput)} tokens at turn {context.firstTurn} and {tokens(context.lastInput)} at turn {context.lastTurn} ({context.ratio.toFixed(1)}x), in a near-straight line. That is what resending the whole history on every turn looks like. Whether the model or prompt changed is not part of this check.</p>
+          </li>
+        ) : null}
+        {(changed?.findings ?? []).map((finding, index) => (
           <li key={`${finding.kind}-${index}`} className="bg-[#0E1115] px-3 py-2.5">
             <div className="flex flex-wrap items-baseline gap-x-3">
               <span className="text-sm text-[#E6E9EE]">{finding.title.replaceAll("`", "")}</span>
@@ -33,14 +48,14 @@ export function CostChangeView({ report }: { report: ChangeReport | null }) {
 
 /** Fetches the comparison for the window the Costs page is showing. Failures stay silent: the page works without it. */
 export function CostChangePanel({ projectId, from, to }: { projectId: string; from: number; to: number }) {
-  const [report, setReport] = useState<ChangeReport | null>(null);
+  const [data, setData] = useState<CostChangeResponse | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     fetch(`/api/projects/${encodeURIComponent(projectId)}/cost-change?from=${from}&to=${to}`, { cache: "no-store", signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
-      .then((body) => { if (!controller.signal.aborted) setReport(body as ChangeReport | null); })
+      .then((body) => { if (!controller.signal.aborted) setData(body as CostChangeResponse | null); })
       .catch(() => {});
     return () => controller.abort();
   }, [projectId, from, to]);
-  return <CostChangeView report={report} />;
+  return <CostChangeView report={data?.report ?? null} context={data?.context ?? null} />;
 }

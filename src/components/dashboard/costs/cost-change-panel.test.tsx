@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { parseChangeWindow, type ChangeReport } from "@/lib/cost-change";
+import { parseChangeWindow, type ChangeReport, type ContextGrowth } from "@/lib/cost-change";
 import { CostChangeView } from "./cost-change-panel";
 
 const changed: ChangeReport = {
@@ -11,7 +11,8 @@ const changed: ChangeReport = {
     { kind: "tool-latency", confidence: "measured", title: "`search` got slower", detail: "p95 up.", usdPerRun: null, estimated: false },
   ],
 };
-const render = (report: ChangeReport | null) => renderToStaticMarkup(createElement(CostChangeView, { report }));
+const render = (report: ChangeReport | null, context: ContextGrowth | null = null) => renderToStaticMarkup(createElement(CostChangeView, { report, context }));
+const growth: ContextGrowth = { tokensPerTurn: 844, firstTurn: 13, lastTurn: 32, firstInput: 10876, lastInput: 26914, ratio: 2.47, fit: 0.99 };
 
 describe("CostChangeView", () => {
   it("shows each finding with its confidence and priced change", () => {
@@ -20,6 +21,15 @@ describe("CostChangeView", () => {
     expect(html).toContain("+$0.1500 per run");
     expect(html).toContain("measured");
     expect(html).toContain("+150%");
+  });
+  it("shows context growth even when the cost comparison found no change", () => {
+    const html = render({ status: "no-change", costPerRunChange: 0, latencyChange: 0 }, growth);
+    expect(html).toContain("grow with the session turn");
+    expect(html).toContain("10,876 tokens at turn 13");
+    expect(html).not.toContain("Cost per run");
+  });
+  it("renders nothing when a cost rise has no finding to show", () => {
+    expect(render({ ...changed, findings: [] })).toBe("");
   });
   it("renders nothing when nothing changed, data is thin or the fetch failed", () => {
     expect(render({ status: "no-change", costPerRunChange: 0, latencyChange: 0 })).toBe("");

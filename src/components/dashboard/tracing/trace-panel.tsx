@@ -101,11 +101,26 @@ export function graphFixResolver(spans: FixPromptSpan[], hrefFor: (stepId: strin
   };
 }
 
-/** Cheap change check for a trace's steps: how many, their summed duration, recorded output and failures. */
-function spanSignature(list: Span[]) {
-  let latency = 0, output = 0, failed = 0;
-  for (const span of list) { latency += Number(span.latencyMs ?? 0); output += span.output?.length ?? 0; if (span.errorType || span.errorMessage) failed++; }
-  return `${list.length}:${latency}:${output}:${failed}`;
+function sameSpan(a: Span, b: Span) {
+  const x = a as unknown as Record<string, unknown>;
+  const y = b as unknown as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(x), ...Object.keys(y)])) {
+    if (x[key] === y[key]) continue;
+    const p = x[key], q = y[key];
+    if (Array.isArray(p) && Array.isArray(q) && p.length === q.length && p.every((item, i) => item === q[i])) continue;
+    return false;
+  }
+  return true;
+}
+
+/** True when both lists hold the same steps with identical field values, in the same order. */
+export function sameSpans(a: Span[], b: Span[]) {
+  return a.length === b.length && a.every((span, i) => sameSpan(span, b[i]!));
+}
+
+/** Keeps the current list (same reference) when the incoming data is identical, otherwise takes the incoming list. */
+export function keepSpans(current: Span[] | null, next: Span[]) {
+  return current && sameSpans(current, next) ? current : next;
 }
 
 function earliestFailedId(list: Span[], failures: Set<string>) {
@@ -229,7 +244,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         if (!live) return;
         if (body.unavailable && !body.spans.length) throw new Error("Step data is temporarily unavailable.");
         rememberSpans(projectId, runId, body.spans);
-        setSpans((current) => (current && spanSignature(current) === spanSignature(body.spans) ? current : body.spans));
+        setSpans((current) => keepSpans(current, body.spans));
       })
       .catch((reason: unknown) => live && setError(reason instanceof Error ? reason.message : "Could not load this trace"));
     return () => { live = false; };
@@ -241,7 +256,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   useEffect(() => {
     const url = `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/spans?refresh=manual&live=1`;
     let delay = 3000;
-    let lastSignature: string | null = null;
+    let lastSpans: Span[] | null = null;
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
     const tick = async () => {
@@ -251,10 +266,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           const body = response.ok ? ((await response.json()) as { spans?: Span[] }) : null;
           const next = body?.spans;
           if (next?.length) {
-            const nextSignature = spanSignature(next);
-            const changed = nextSignature !== lastSignature;
-            lastSignature = nextSignature;
-            if (changed) { setSpans(next); rememberSpans(projectId, runId, next); }
+            const previous = lastSpans;
+            const changed = !previous || !sameSpans(previous, next);
+            lastSpans = next;
+            if (changed) { setSpans((current) => keepSpans(current, next)); rememberSpans(projectId, runId, next); }
             setError(null);
             delay = changed ? 3000 : Math.min(delay * 2, 30_000);
           } else {

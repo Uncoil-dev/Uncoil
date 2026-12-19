@@ -130,6 +130,40 @@ describe("explainChange", () => {
     expect(report.findings[0].kind).toBe("tool-latency");
     expect(explainChange(before, base({ tools: [{ tool: "vector_search", calls: 300, p95LatencyMs: 1300 }] })).status).toBe("no-change");
   });
+
+  const slowModel = (avgLatencyMs: number, outputTokens = 120_000) => [{ model: "gpt-4o", calls: 600, costUsd: 20, inputTokens: 600_000, outputTokens, avgLatencyMs }];
+  const slowTool = (p95LatencyMs: number) => [{ tool: "vector_search", calls: 300, p95LatencyMs }];
+
+  it("reports a slower tool and a slower model together without clearing the model", () => {
+    const before = base({ tools: slowTool(1200) });
+    const after = base({ successRunLatencyP95Ms: 16_000, tools: slowTool(9000), models: slowModel(2600) });
+    const report = explainChange(before, after);
+    if (report.status !== "changed") throw new Error("expected a change");
+    const kinds = report.findings.map((x) => x.kind);
+    expect(kinds).toContain("tool-latency");
+    expect(kinds).toContain("provider-latency");
+    expect(report.findings.map((x) => x.detail).join(" ")).not.toMatch(/not the model/);
+  });
+
+  it("still names a slower model when a slower tool is the only thing that moved whole-run time", () => {
+    const before = base({ tools: slowTool(1200) });
+    const after = base({ tools: slowTool(9000), models: slowModel(2600) });
+    const report = explainChange(before, after);
+    if (report.status !== "changed") throw new Error("expected a change");
+    expect(report.findings.map((x) => x.kind)).toEqual(expect.arrayContaining(["tool-latency", "provider-latency"]));
+  });
+
+  it("does not blame the model for a slower tool when model calls kept their speed", () => {
+    const report = explainChange(base({ tools: slowTool(1200) }), base({ tools: slowTool(9000), successRunLatencyP95Ms: 15_000 }));
+    if (report.status !== "changed") throw new Error("expected a change");
+    expect(report.findings.map((x) => x.kind)).not.toContain("provider-latency");
+  });
+
+  it("does not call a slower model a provider issue when its answers got longer, even with a slow tool", () => {
+    const report = explainChange(base({ tools: slowTool(1200) }), base({ tools: slowTool(9000), models: slowModel(2600, 300_000), successRunLatencyP95Ms: 16_000 }));
+    if (report.status !== "changed") throw new Error("expected a change");
+    expect(report.findings.map((x) => x.kind)).not.toContain("provider-latency");
+  });
 });
 
 describe("contextGrowth", () => {

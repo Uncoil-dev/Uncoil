@@ -86,9 +86,7 @@ Public pages use the canonical origin https://www.uncoil.dev. Every docs page is
 
 - [Blog](https://www.uncoil.dev/blog): All published Uncoil articles.
 - [AI agent observability guide](https://www.uncoil.dev/blog/ai-agent-observability-complete-guide): Concepts, signals, and implementation considerations for agent observability.
-- [AI agent evaluation guide](https://www.uncoil.dev/blog/ai-agent-evaluation-practical-guide): A practical approach to agent evaluation.
 - [Debugging AI agents in production](https://www.uncoil.dev/blog/debug-ai-agents-in-production): A production debugging workflow for agent failures.
-- [LLM tracing explained](https://www.uncoil.dev/blog/llm-tracing-explained): How tracing exposes model, tool, and workflow behavior.
 - [RSS feed](https://www.uncoil.dev/blog/rss.xml): Machine-readable feed of published articles.
 - [Changelog RSS feed](https://www.uncoil.dev/changelog/rss.xml): Machine-readable feed of product releases.
 

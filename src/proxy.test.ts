@@ -131,7 +131,7 @@ describe("signed-in hint for the public site", () => {
 describe("removed pages", () => {
   it("answers 410 for retired glossary, folded answers and dropped posts", () => {
     process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND = "marketing";
-    for (const path of ["/glossary", "/glossary/token", "/use-cases/support", "/use-cases", "/answers", "/answers/track-ai-agent-costs", "/blog/ai-agent-monitoring", "/blog/ai-agent-monitoring/"]) {
+    for (const path of ["/glossary", "/glossary/token", "/use-cases/support", "/use-cases", "/answers", "/answers/track-ai-agent-costs", "/blog/ai-agent-monitoring", "/blog/ai-agent-monitoring/", "/blog/llm-tracing-explained", "/blog/tool-calling-reliability"]) {
       const response = proxy(new NextRequest(`https://www.uncoil.dev${path}`));
       expect(response.status, path).toBe(410);
       expect(response.headers.get("location")).toBeNull();
@@ -140,7 +140,7 @@ describe("removed pages", () => {
 
   it("keeps live pages and real redirects", () => {
     process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND = "marketing";
-    for (const path of ["/answers/prompt-tracing-for-ai-workflows", "/blog/ai-agent-observability-complete-guide", "/blog/langfuse-vs-uncoil", "/compare/langfuse"]) {
+    for (const path of ["/answers/prompt-tracing-for-ai-workflows", "/blog/ai-agent-observability-complete-guide", "/blog/debug-ai-agents-in-production", "/blog/langfuse-vs-uncoil", "/compare/langfuse"]) {
       expect(proxy(new NextRequest(`https://www.uncoil.dev${path}`)).status, path).not.toBe(410);
     }
   });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CONSENT_KEY, CONSENT_VERSION, defaultConsent, hasCurrentConsent, readConsent } from "./consent.ts";
-import { googleConsentBootstrap } from "./google-consent.ts";
+import { applyAnalyticsConsent, googleConsentBootstrap } from "./google-consent.ts";
 
 function installStorage(value: string | null, throwing = false) {
   const store = new Map<string, string>();
@@ -38,4 +38,24 @@ test("Google consent grants analytics only after a saved accept", () => {
   assert.equal(runBootstrap(JSON.stringify({ version: CONSENT_VERSION, analytics: false, marketing: false })).length, 1);
   assert.equal(runBootstrap(JSON.stringify({ version: "old", analytics: true, marketing: false })).length, 1);
   assert.equal(runBootstrap("not-json").length, 1);
+});
+
+test("accepting analytics grants Google storage and tells GTM so Clarity can start", () => {
+  const dataLayer: unknown[] = [];
+  const gtagCalls: unknown[][] = [];
+  const win = { dataLayer, gtag: (...args: unknown[]) => { gtagCalls.push(args); } };
+  applyAnalyticsConsent(win, true);
+  assert.deepEqual(gtagCalls, [["consent", "update", { analytics_storage: "granted" }]]);
+  assert.deepEqual(dataLayer, [{ event: "analytics_consent_granted" }]);
+});
+test("withdrawing analytics denies Google storage and stops Clarity cookies", () => {
+  const dataLayer: unknown[] = [];
+  const gtagCalls: unknown[][] = [];
+  const clarityCalls: unknown[][] = [];
+  const win = { dataLayer, gtag: (...args: unknown[]) => { gtagCalls.push(args); }, clarity: (...args: unknown[]) => { clarityCalls.push(args); } };
+  applyAnalyticsConsent(win, false);
+  assert.deepEqual(gtagCalls, [["consent", "update", { analytics_storage: "denied" }]]);
+  assert.deepEqual(dataLayer, []);
+  assert.deepEqual(clarityCalls, [["consent", false]]);
+  applyAnalyticsConsent({}, false);
 });

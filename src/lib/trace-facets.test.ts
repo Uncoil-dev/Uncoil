@@ -26,6 +26,23 @@ test("rules: Unconfirmed when the answer claims a refund but no refund tool succ
   assert.equal(ruleFacets(cancel).outcome, "Unconfirmed");
 });
 
+test("rules: a status a read tool reported is not an unconfirmed claim", () => {
+  const delivered = [user("Where is my package", 1), tool("get_tracking", 2, { output: '{"status":"delivered"}' }), answer("Your package was delivered yesterday.", 3)];
+  assert.equal(ruleFacets(delivered).outcome, "Completed");
+  const cancelled = [user("Status of order 9", 1), tool("get_order", 2, { output: "cancelled by seller" }), answer("Your order was cancelled by the seller.", 3)];
+  assert.equal(ruleFacets(cancelled).outcome, "Completed");
+  // A failed lookup reported nothing, so the same words in the answer stay unconfirmed.
+  const failedLookup = [user("Where is my package", 1), tool("get_tracking", 2, { errorType: "Timeout", output: '{"status":"delivered"}' }), answer("Your package was delivered yesterday.", 3)];
+  assert.equal(ruleFacets(failedLookup).outcome, "Unconfirmed");
+});
+
+test("rules: a named model call that writes the claim is still Unconfirmed, a real tool keeps it Completed", () => {
+  // The SDK names every model call, so the answer step can carry a toolName. It must not count as the tool that reported.
+  const named = (at: number): AskSpan => ({ spanId: `m${at}`, spanType: "llm", toolName: "draft_reply", modelId: "m", output: "I have refunded your order.", createdAt: new Date(at * 1000).toISOString() });
+  assert.equal(ruleFacets([user("Refund order 5", 1), named(2)]).outcome, "Unconfirmed");
+  assert.equal(ruleFacets([user("Refund order 5", 1), tool("issue_refund", 2), named(3)]).outcome, "Completed");
+});
+
 test("rules: Failed without final output, Partial with errors but an answer", () => {
   const err = tool("search", 2, { errorType: "HttpError", errorMessage: "500 for order 123456789" });
   assert.equal(ruleFacets([user("find order", 1), err]).outcome, "Failed");

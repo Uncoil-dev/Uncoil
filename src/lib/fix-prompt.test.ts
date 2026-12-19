@@ -19,7 +19,7 @@ const run = [
 
 describe("buildFixPrompt", () => {
   it("opens with a plain-language What broke line", () => {
-    expect(buildFixPrompt(run)!).toContain('What broke: Step 3 (`search_docs`) failed with "404 Not Found for /v1/docs/refunds"');
+    expect(buildFixPrompt(run)!).toContain("What broke: 2 steps failed: search_docs (404 Not Found for /v1/docs/refunds), send_email (later failure).");
   });
 
   it("names the first failing step, its error and input, with models and tools", () => {
@@ -31,7 +31,7 @@ describe("buildFixPrompt", () => {
     expect(prompt).toContain('"query":"refunds"');
     expect(prompt).toContain("## Models used\ngpt-5-mini");
     expect(prompt).toContain("## Tools used\nsearch_docs, send_email");
-    expect(prompt).not.toContain("later failure");
+    expect(prompt.split("## Error")[1]).not.toContain("later failure");
   });
 
   it("keeps secrets and personal data redacted", () => {
@@ -130,7 +130,7 @@ describe("fixPromptText", () => {
 
 it("explains the failing child when its error reached the parent", () => {
   const prompt = buildFixPrompt([{ ...run[0], spanType: "error", errorType: "HTTPError" }, ...run.slice(1)]);
-  expect(prompt).toContain('What broke: Step 3 (`search_docs`) failed');
+  expect(prompt).toContain("What broke: 2 steps failed: search_docs (404 Not Found for /v1/docs/refunds)");
   expect(prompt).toContain("404 Not Found for /v1/docs/refunds");
 });
 
@@ -195,4 +195,71 @@ it("keeps uncertain writes actionable and hides alphabetic and short bearer cred
   for (const token of ["syntheticletters", "abcde"]) {
     expect(buildFixPrompt([{ ...call, errorMessage: "Authorization: Bearer " + token }])).not.toContain(token);
   }
+});
+
+describe("How to check the fix", () => {
+  const checkOf = (prompt: string) => prompt.split("## How to check the fix\n")[1]?.split("\n\n")[0] ?? "";
+
+  it("replays a plain tool error with the step named, then points at Check fix", () => {
+    const check = checkOf(buildFixPrompt(run)!);
+    expect(check).toContain("confirm search_docs no longer fails");
+    expect(check).toContain("Check fix");
+    expect(check).not.toContain("did not go through");
+  });
+
+  it("starts with a status check when a write timed out", () => {
+    const prompt = buildFixPrompt([span({ spanId: "r", parentSpanId: "", spanType: "agent" }), span({ spanId: "w", spanType: "tool_call", toolName: "issue_refund", errorType: "Timeout", errorMessage: "timed out after 30s" })])!;
+    expect(checkOf(prompt).split("\n")[0]).toContain("confirm the original issue_refund call did not go through");
+  });
+
+  it("checks the key itself for an auth error, not a mocked replay", () => {
+    const prompt = buildFixPrompt([span({ spanId: "r", parentSpanId: "", spanType: "agent" }), span({ spanId: "m", modelId: "gpt-5-mini", errorType: "AuthError", errorMessage: "401 Unauthorized" })])!;
+    expect(checkOf(prompt)).toContain("returns a 200");
+    expect(checkOf(prompt)).not.toContain("mocked");
+  });
+
+  it("is absent when no step failed", () => {
+    expect(buildFixPrompt([span({ spanId: "ok", parentSpanId: "" })])).toBeNull();
+  });
+});
+
+describe("Likely cause and fix", () => {
+  const likelyOf = (prompt: string) => prompt.split("## Likely cause and fix\n")[1]?.split("\n\n")[0] ?? "";
+  const failing = (over: Partial<FixPromptSpan>) => buildFixPrompt([span({ spanId: "r", parentSpanId: "", spanType: "agent" }), span({ spanId: "f", ...over })])!;
+
+  it("suggests backoff for a provider overload", () => {
+    expect(likelyOf(failing({ modelId: "gpt-5-mini", errorType: "InternalServerError", errorMessage: "503 Service Unavailable: the model is overloaded" }))).toContain("backoff");
+  });
+
+  it("points a tool argument error at validation", () => {
+    expect(likelyOf(failing({ spanType: "tool_call", toolName: "create_shipment", errorType: "ValidationError", errorMessage: "zip must match 5 digits" }))).toMatch(/validat/i);
+  });
+
+  it("adds no section when no rule matches the error", () => {
+    expect(failing({ spanType: "tool_call", toolName: "crunch", errorType: "WeirdError", errorMessage: "flux capacitor drifted" })).not.toContain("## Likely cause and fix");
+  });
+});
+
+describe("direction for repeated and multiple failures", () => {
+  const root = span({ spanId: "r", parentSpanId: "", spanType: "agent", createdAt: "2026-01-01T00:00:00.000Z" });
+  const tool = (id: string, name: string, at: number, message: string) =>
+    span({ spanId: id, spanType: "tool_call", toolName: name, errorType: "ToolError", errorMessage: message, input: `{"n":${at}}`, createdAt: `2026-01-01T00:00:${String(at).padStart(2, "0")}.000Z` });
+
+  it("tells the agent to cap a call that failed the same way again and again", () => {
+    const prompt = buildFixPrompt([root, tool("e", "edit_file", 1, "patch does not apply"), ...[2, 3, 4, 5].map((n) => tool(`t${n}`, "run_tests", n, "AssertionError: expected 3 to equal 4"))])!;
+    expect(prompt).toContain("Cap how many times it may run with the same failure");
+    expect(prompt).toContain("a different edit is needed");
+  });
+
+  it("tells the agent to fix independent failures one by one", () => {
+    const prompt = buildFixPrompt([root, tool("a", "get_order", 1, "404 Not Found"), tool("b", "send_email", 2, "field subject is required")])!;
+    expect(prompt).toContain("fix each one on its own");
+    expect(prompt).not.toContain("Cap how many times");
+  });
+
+  it("adds neither for a single failure", () => {
+    const prompt = buildFixPrompt([root, tool("a", "get_order", 1, "404 Not Found")])!;
+    expect(prompt).not.toContain("Cap how many times");
+    expect(prompt).not.toContain("fix each one on its own");
+  });
 });

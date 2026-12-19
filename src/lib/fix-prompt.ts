@@ -1,3 +1,5 @@
+import { needsReconciliation } from "./delivery-uncertainty.ts";
+import { suggestGroupFix } from "./error-group-fix.ts";
 import { explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
 import { redactString } from "./redaction";
@@ -25,6 +27,44 @@ const clean = (text: string | undefined, max = FIELD_MAX_CHARS) => {
   const redacted = redactString(value.slice(0, max + 200));
   return redacted.length > max || value.length > max + 200 ? `${redacted.slice(0, max)}… [cut, ${value.length - max} more characters]` : redacted;
 };
+// Runs after a fix before a verdict is possible. Keep in step with MIN_RUNS_AFTER in fix-check.ts.
+const RUNS_BEFORE_VERDICT = 20;
+const AUTH_ERROR = /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid api key|incorrect api key/i;
+
+/** Concrete checks for one failing step, built only from what the trace recorded. */
+function howToCheck(failing: FixPromptSpan, loopSentence: boolean): string {
+  const name = clean(stepName(failing));
+  const text = `${failing.errorType ?? ""} ${failing.errorMessage ?? ""}`;
+  const lines: string[] = [];
+  if (needsReconciliation(failing)) {
+    lines.push(`Before re-running, confirm the original ${name} call did not go through: check its status in the system it calls.`);
+  }
+  if (AUTH_ERROR.test(text)) {
+    lines.push("Send one request with the key the agent loads in this environment and confirm it returns a 200.");
+  } else if (loopSentence) {
+    lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
+  } else {
+    lines.push(`Re-run this input with the recorded tool responses mocked and confirm ${name} no longer fails.`);
+  }
+  lines.push(`After ${RUNS_BEFORE_VERDICT} more runs, open the error group and press Check fix, or run \`uncoil verify\` with the run id below.`);
+  return lines.map((line) => `- ${line}`).join("\n");
+}
+/** The rule-based cause and fix for this error, when a rule matches. Nothing is guessed when none does. */
+function likelyFix(failing: FixPromptSpan): string {
+  const fix = suggestGroupFix({ tool: failing.toolName || failing.modelId || "", errorType: failing.errorType, message: failing.errorMessage });
+  return fix ? `## Likely cause and fix\n${clean(fix.cause)} ${clean(fix.fix)}` : "";
+}
+/** Extra direction for the two shapes a single-step fix hides: a repeated failing call and several independent failures. */
+function shapeAdvice(whatBroke: string | undefined): string {
+  if (!whatBroke) return "";
+  if (/looped on|failed \d+ times|times with the same input/.test(whatBroke)) {
+    return " The agent repeated this call. Cap how many times it may run with the same failure (for example 3) and stop or change approach after that: when the same assertion fails again, a different edit is needed, not another run.";
+  }
+  if (/\d+ steps failed|Also failed/.test(whatBroke)) {
+    return " More than one step failed. Treat each failure separately and fix each one on its own, since they may be unrelated.";
+  }
+  return "";
+}
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 
 /**
@@ -70,11 +110,13 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
           ? `## First failing step\n${clean(stepName(failing))} (${clean(failing.spanType)})`
           : `## Selected failing step\n${clean(stepName(failing))} (${clean(failing.spanType)})\nAn earlier step also failed. This prompt covers the selected step only.`,
         `## Error\n${clean(error)}`,
+        likelyFix(failing),
         failing.input?.trim() ? `## Input to the failing step\n${clean(failing.input)}` : "",
         failing.stackTrace?.trim() ? `## Stack trace\n${clean(failing.stackTrace, 800)}` : "",
         `## Models used\n${clean(models.join(", ")) || "none recorded"}`,
         `## Tools used\n${clean(tools.join(", ")) || "none recorded"}`,
-        "## What to do\nLocate the code that runs this step, explain the root cause in one or two sentences, then make the smallest fix and add a test that would have caught it. Values shown as [REDACTED_…] were hidden on purpose; do not try to recover them.",
+        `## What to do\nLocate the code that runs this step, explain the root cause in one or two sentences, then make the smallest fix and add a test that would have caught it.${shapeAdvice(whatBroke)} Values shown as [REDACTED_…] were hidden on purpose; do not try to recover them.`,
+        `## How to check the fix\n${howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)))}`,
       ].filter(Boolean);
 
       return clip(sections.join("\n\n"), FIX_PROMPT_MAX_CHARS);

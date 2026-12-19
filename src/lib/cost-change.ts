@@ -150,6 +150,18 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
   const callsPerRun = (calls: number, runs: number) => calls / runs;
 
   if (costJumped) {
+    const extraFor = (m: ModelWindow) => {
+      const prev = beforeModels.get(m.model);
+      return m.costUsd / after.runs - (prev ? prev.costUsd / before.runs : 0);
+    };
+    // Models that take over calls share the spend that left other models, so it is netted out once in total.
+    const switchGain = sum(
+      after.models.filter((m) => {
+        const prev = beforeModels.get(m.model);
+        return m.calls >= MIN_CALLS && extraFor(m) >= 0.001 && (!prev || prev.calls < MIN_CALLS);
+      }),
+      extraFor,
+    );
     for (const m of after.models) {
       const prev = beforeModels.get(m.model);
       const extraPerRun = m.costUsd / after.runs - (prev ? prev.costUsd / before.runs : 0);
@@ -161,11 +173,13 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
           return b.calls >= MIN_CALLS && callsPerRun(now?.calls ?? 0, after.runs) < callsPerRun(b.calls, before.runs) * 0.5;
         });
         const dropped = sum(replaced, (b) => b.costUsd / before.runs - (after.models.find((a) => a.model === b.model)?.costUsd ?? 0) / after.runs);
-        const net = extraPerRun - Math.max(0, dropped);
+        const share = Math.max(0, dropped) * (extraPerRun / switchGain);
+        const net = extraPerRun - share;
+        const allocated = share > 0 && switchGain > extraPerRun;
         findings.push({
-          kind: "model-switch", confidence: "measured", usdPerRun: net, estimated: false,
+          kind: "model-switch", confidence: allocated ? "suspected" : "measured", usdPerRun: net, estimated: allocated,
           title: replaced.length ? `Calls moved from ${replaced.map((r) => name(r.model)).join(" and ")} to ${name(m.model)}` : `${name(m.model)} started handling calls`,
-          detail: `${m.calls} calls on ${name(m.model)} cost ${usd(m.costUsd / after.runs)} per run. ${replaced.length ? `The models they left cost ${usd(Math.max(0, dropped))} per run before, so the net change is ${usd(net)} per run.` : `It had ${prev ? `only ${prev.calls}` : "no"} calls in the earlier window.`}`,
+          detail: `${m.calls} calls on ${name(m.model)} cost ${usd(m.costUsd / after.runs)} per run. ${replaced.length ? `The models they left cost ${usd(share)} per run before (this model's calculated share), so the net change is ${usd(net)} per run.` : `It had ${prev ? `only ${prev.calls}` : "no"} calls in the earlier window.`}`,
         });
         continue;
       }

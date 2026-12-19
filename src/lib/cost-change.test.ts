@@ -37,6 +37,24 @@ describe("explainChange", () => {
     expect(f.usdPerRun).toBeCloseTo(46 / 200 - 16 / 200, 5);
   });
 
+  it("shares the spend that left a model across several new models instead of netting it from each", () => {
+    const after = base({
+      costUsd: 54,
+      models: [
+        { model: "gpt-4o", calls: 100, costUsd: 4, inputTokens: 100_000, outputTokens: 20_000, avgLatencyMs: 1200 },
+        { model: "gpt-6-astra", calls: 300, costUsd: 30, inputTokens: 300_000, outputTokens: 60_000, avgLatencyMs: 1200 },
+        { model: "other-new", calls: 200, costUsd: 20, inputTokens: 200_000, outputTokens: 40_000, avgLatencyMs: 1200 },
+      ],
+    });
+    const report = explainChange(base(), after);
+    if (report.status !== "changed") throw new Error("expected a change");
+    const switches = report.findings.filter((x) => x.kind === "model-switch");
+    expect(switches).toHaveLength(2);
+    expect(switches.every((f) => f.estimated && f.confidence === "suspected")).toBe(true);
+    const total = switches.reduce((s, f) => s + (f.usdPerRun ?? 0), 0);
+    expect(total).toBeCloseTo(report.costPerRunAfter - report.costPerRunBefore, 5);
+  });
+
   it("flags longer calls on the same model as token growth from input", () => {
     const after = base({ costUsd: 36, models: [{ model: "gpt-4o", calls: 600, costUsd: 36, inputTokens: 1_500_000, outputTokens: 120_000, avgLatencyMs: 1500 }] });
     const report = explainChange(base(), after);

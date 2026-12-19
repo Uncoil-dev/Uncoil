@@ -156,7 +156,7 @@ describe("classifyRun, answers that name a tool that never ran", () => {
   it("flags a tool the answer says it called when no step for it exists, as suspected", () => {
     const result = classifyRun([llm("a", { output: "I called track_package and it says your package was delivered." })], { status: "completed" });
     expect(result).toMatchObject({ type: "claimed_tool_missing", stepId: "a", certainty: "suspected" });
-    expect(result?.evidence).toBe("Not confirmed: the answer says it used track_package, but no track_package step ran No tool steps were recorded. Check whether tool tracing is enabled.");
+    expect(result?.evidence).toBe("Not confirmed: the answer says it used track_package, but no track_package step ran. No tool steps were recorded. Check whether tool tracing is enabled.");
     expect(classifyRun([llm("a", { output: "I checked get_inventory and we have 12 in stock." })])?.type).toBe("claimed_tool_missing");
     expect(classifyRun([llm("a", { output: "We queried `stock_levels` and it is in stock." })])?.type).toBe("claimed_tool_missing");
   });

@@ -40,6 +40,10 @@ test("rules: a named model call that writes the claim is still Unconfirmed, a re
   // The SDK names every model call, so the answer step can carry a toolName. It must not count as the tool that reported.
   const named = (at: number): AskSpan => ({ spanId: `m${at}`, spanType: "llm", toolName: "draft_reply", modelId: "m", output: "I have refunded your order.", createdAt: new Date(at * 1000).toISOString() });
   assert.equal(ruleFacets([user("Refund order 5", 1), named(2)]).outcome, "Unconfirmed");
+  const refundModel = { ...named(2), toolName: "refund_agent" };
+  assert.equal(ruleFacets([user("Refund order 5", 1), refundModel]).outcome, "Unconfirmed");
+  assert.equal(ruleFacets([user("Refund order 5", 1), refundModel, named(3)]).outcome, "Unconfirmed");
+  assert.equal(ruleFacets([user("Refund order 5", 1), tool("issue_refund", 2, { output: "Refunded" })]).outcome, "Completed");
   assert.equal(ruleFacets([user("Refund order 5", 1), tool("issue_refund", 2), named(3)]).outcome, "Completed");
 });
 

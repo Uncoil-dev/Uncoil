@@ -67,6 +67,23 @@ describe("JsonCache", () => {
     expect(net.calls).toHaveLength(2);
   });
 
+  it("hands a request to an identical read made in the same turn its last caller left", async () => {
+    const net = fakeNetwork();
+    const cache = new JsonCache({ fetcher: net.fetcher });
+    cache.setScope("u1:");
+    const url = "/api/projects/p1/traces?range=90d";
+    const first = new AbortController();
+    const a = cache.load("u1:", url, { signal: first.signal });
+    // An effect re-running with the same inputs: its cleanup leaves, then the same read starts again.
+    first.abort();
+    const b = cache.load("u1:", url, { signal: new AbortController().signal });
+    await expect(a).rejects.toSatisfy(isAbortError);
+    expect(net.calls).toHaveLength(1);
+    expect(net.calls[0].signal.aborted).toBe(false);
+    net.calls[0].resolve({ rows: [] });
+    expect(await b).toEqual({ rows: [] });
+  });
+
   it("keeps each signed-in identity's answers apart and drops them on sign-out", async () => {
     const net = fakeNetwork();
     const cache = new JsonCache({ fetcher: net.fetcher });

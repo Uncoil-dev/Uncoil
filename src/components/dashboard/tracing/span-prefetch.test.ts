@@ -6,6 +6,15 @@ const spans = (status = 200) => vi.fn(async () => new Response(JSON.stringify({ 
 describe("span prefetch", () => {
   afterEach(() => clearPrefetchedSpans());
 
+  it("keeps a refreshed entry when the next hover exceeds the cache limit", async () => {
+    const fetcher = spans();
+    for (let i = 0; i < 20; i++) await prefetchSpans("p", String(i), fetcher, 0);
+    await prefetchSpans("p", "0", fetcher, 16000);
+    await prefetchSpans("p", "20", fetcher, 16001);
+    await takeSpans("p", "0", fetcher, 16002);
+    expect(fetcher).toHaveBeenCalledTimes(22);
+  });
+
   it("opens a hovered trace with the request the hover already started", async () => {
     const fetcher = spans();
     prefetchSpans("p1", "run-1", fetcher, 1_000);

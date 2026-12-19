@@ -135,10 +135,14 @@ export class JsonCache {
       const onAbort = () => {
         leave();
         reject(abortError());
-        if (flight.waiters === 0 && !flight.done) {
+        if (flight.waiters > 0 || flight.done) return;
+        // An effect that re-runs with identical inputs leaves and asks again in the same turn; waiting one
+        // microtask lets that read take this request over instead of starting a second one.
+        queueMicrotask(() => {
+          if (flight.waiters > 0 || flight.done) return;
           flight.controller.abort();
           if (this.flights.get(key) === flight) this.flights.delete(key);
-        }
+        });
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       flight.promise.then(

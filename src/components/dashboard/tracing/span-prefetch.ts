@@ -25,6 +25,7 @@ export function prefetchSpans(projectId: string, runId: string, fetcher: typeof 
   const held = reads.get(url);
   if (held && now - held.at < PREFETCH_TTL_MS) return held.read;
   const read = readSpans(url, fetcher);
+  if (held) reads.delete(url);
   reads.set(url, { at: now, read });
   // A failed request is dropped so the next hover or open tries again.
   const drop = () => { if (reads.get(url)?.read === read) reads.delete(url); };

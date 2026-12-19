@@ -36,6 +36,13 @@ test("rules: a status a read tool reported is not an unconfirmed claim", () => {
   assert.equal(ruleFacets(failedLookup).outcome, "Unconfirmed");
 });
 
+test("rules: a named model call that writes the claim is still Unconfirmed, a real tool keeps it Completed", () => {
+  // The SDK names every model call, so the answer step can carry a toolName. It must not count as the tool that reported.
+  const named = (at: number): AskSpan => ({ spanId: `m${at}`, spanType: "llm", toolName: "draft_reply", modelId: "m", output: "I have refunded your order.", createdAt: new Date(at * 1000).toISOString() });
+  assert.equal(ruleFacets([user("Refund order 5", 1), named(2)]).outcome, "Unconfirmed");
+  assert.equal(ruleFacets([user("Refund order 5", 1), tool("issue_refund", 2), named(3)]).outcome, "Completed");
+});
+
 test("rules: Failed without final output, Partial with errors but an answer", () => {
   const err = tool("search", 2, { errorType: "HttpError", errorMessage: "500 for order 123456789" });
   assert.equal(ruleFacets([user("find order", 1), err]).outcome, "Failed");

@@ -10,10 +10,16 @@ export const COST_JUMP = 0.25;
 export const LATENCY_JUMP = 0.3;
 /** A tool call per run count must rise by this share to be named. */
 export const TOOL_GROWTH = 0.5;
+/** ...and by at least this many calls per run, so a rare tool does not explain a cost jump. */
+export const TOOL_MIN_EXTRA_PER_RUN = 0.25;
+/** A tool p95 must rise by this share and by this many ms to be named. */
+export const TOOL_LATENCY_JUMP = 1;
+export const TOOL_LATENCY_MIN_MS = 500;
 
 export type ModelWindow = { model: string; calls: number; costUsd: number; inputTokens: number; outputTokens: number; avgLatencyMs: number };
-export type ToolWindow = { tool: string; calls: number };
-export type ReleaseWindow = { release: string; runs: number; costUsd: number; avgRunLatencyMs: number };
+export type ToolWindow = { tool: string; calls: number; p95LatencyMs?: number };
+/** One release or prompt version in a window, with the time span its runs were seen in. */
+export type ReleaseWindow = { release: string; runs: number; costUsd: number; avgRunLatencyMs: number; firstSeenMs?: number; lastSeenMs?: number };
 /** Aggregates of one time window for one agent or project. Every field is a recorded value. */
 export type WindowStats = {
   runs: number;
@@ -28,9 +34,11 @@ export type WindowStats = {
   /** Runs that repeated one identical tool call at least 5 times. */
   loopRuns: number;
   releases: ReleaseWindow[];
+  /** Same shape as releases, grouped by the prompt version field. */
+  promptVersions?: ReleaseWindow[];
 };
 
-export type ChangeKind = "model-switch" | "token-growth" | "tool-calls" | "retries" | "agent-loop" | "provider-latency" | "slow-success" | "release";
+export type ChangeKind = "model-switch" | "token-growth" | "tool-calls" | "tool-latency" | "retries" | "agent-loop" | "provider-latency" | "slow-success" | "release" | "prompt-version";
 /** "measured" is a before and after comparison of recorded values. "suspected" has one signal but no control. */
 export type Confidence = "measured" | "suspected";
 export type ChangeFinding = {
@@ -55,6 +63,69 @@ const name = (id: string) => getModel(id)?.name ?? id;
 const sum = <T>(rows: T[], pick: (row: T) => number) => rows.reduce((total, row) => total + pick(row), 0);
 
 /**
+ * A release or prompt version seen only in the after window. It is compared with an older cohort only when
+ * that cohort kept running alongside it (same traffic, same days). Otherwise the cost change cannot be told
+ * apart from a change over time, so it is only suspected.
+ */
+function cohortFindings(kind: "release" | "prompt-version", beforeRows: ReleaseWindow[], afterRows: ReleaseWindow[], costBefore: number): ChangeFinding[] {
+  const label = kind === "release" ? "Release" : "Prompt version";
+  const seenBefore = new Set(beforeRows.map((r) => r.release));
+  const fresh = afterRows.filter((r) => !seenBefore.has(r.release) && r.runs >= MIN_RUNS);
+  const old = afterRows.filter((r) => seenBefore.has(r.release) && r.runs >= MIN_RUNS);
+  const out: ChangeFinding[] = [];
+  for (const r of fresh) {
+    const perRun = r.costUsd / r.runs;
+    const half = r.firstSeenMs !== undefined && r.lastSeenMs !== undefined ? r.firstSeenMs + (r.lastSeenMs - r.firstSeenMs) / 2 : null;
+    const concurrent = half === null ? [] : old.filter((o) => o.lastSeenMs !== undefined && o.lastSeenMs >= half);
+    if (concurrent.length) {
+      const control = sum(concurrent, (o) => o.costUsd) / sum(concurrent, (o) => o.runs);
+      if (ratio(perRun, control) >= COST_JUMP) {
+        out.push({
+          kind, confidence: "measured", usdPerRun: perRun - control, estimated: false,
+          title: `${label} ${r.release} costs more per run`,
+          detail: `${usd(perRun)} per run on ${r.release}, ${usd(control)} on ${concurrent.map((o) => o.release).join(", ")} running at the same time.`,
+        });
+      }
+    } else if (ratio(perRun, costBefore) >= COST_JUMP) {
+      out.push({
+        kind, confidence: "suspected", usdPerRun: null, estimated: false,
+        title: `The jump starts with ${label.toLowerCase()} ${r.release}`,
+        detail: `No older ${label.toLowerCase()} ran alongside ${r.release}, so a code change cannot be told apart from a change in traffic or time.`,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether input tokens per call rise with the turn number inside sessions, which is what resending the whole
+ * history looks like. Needs several turns with enough calls and a near-straight line; says nothing otherwise.
+ */
+export type TurnRow = { turn: number; calls: number; avgInputTokens: number };
+export type ContextGrowth = { tokensPerTurn: number; firstTurn: number; lastTurn: number; firstInput: number; lastInput: number; ratio: number; fit: number };
+export function contextGrowth(rows: TurnRow[]): ContextGrowth | null {
+  const pts = rows.filter((r) => r.calls >= MIN_CALLS).sort((a, b) => a.turn - b.turn);
+  if (pts.length < 5) return null;
+  const n = pts.length;
+  const mx = sum(pts, (p) => p.turn) / n;
+  const my = sum(pts, (p) => p.avgInputTokens) / n;
+  const sxx = sum(pts, (p) => (p.turn - mx) ** 2);
+  const sxy = sum(pts, (p) => (p.turn - mx) * (p.avgInputTokens - my));
+  const syy = sum(pts, (p) => (p.avgInputTokens - my) ** 2);
+  if (sxx === 0 || syy === 0) return null;
+  const slope = sxy / sxx;
+  const fit = (sxy * sxy) / (sxx * syy);
+  const first = pts[0];
+  const last = pts[n - 1];
+  const intercept = my - slope * mx;
+  const firstInput = Math.max(1, intercept + slope * first.turn);
+  const lastInput = intercept + slope * last.turn;
+  const growth = lastInput / firstInput;
+  if (slope <= 0 || fit < 0.9 || growth < 1.5) return null;
+  return { tokensPerTurn: slope, firstTurn: first.turn, lastTurn: last.turn, firstInput, lastInput, ratio: growth, fit };
+}
+
+/**
  * Explains why spend per run or run latency moved between two windows. Pure rules over recorded
  * values: no model is called. Dollar figures are the measured change in cost per run, split by cause.
  */
@@ -68,7 +139,11 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
   const latencyChange = ratio(after.successRunLatencyP95Ms, before.successRunLatencyP95Ms);
   const costJumped = costChange >= COST_JUMP && costAfter - costBefore >= 0.001;
   const slowed = latencyChange >= LATENCY_JUMP;
-  if (!costJumped && !slowed) return { status: "no-change", costPerRunChange: costChange, latencyChange };
+  const toolSlowed = after.tools.some((t) => {
+    const prev = before.tools.find((b) => b.tool === t.tool);
+    return !!prev?.p95LatencyMs && !!t.p95LatencyMs && prev.calls >= MIN_CALLS && t.calls >= MIN_CALLS && ratio(t.p95LatencyMs, prev.p95LatencyMs) >= TOOL_LATENCY_JUMP && t.p95LatencyMs - prev.p95LatencyMs >= TOOL_LATENCY_MIN_MS;
+  });
+  if (!costJumped && !slowed && !toolSlowed) return { status: "no-change", costPerRunChange: costChange, latencyChange };
 
   const findings: ChangeFinding[] = [];
   const beforeModels = new Map(before.models.map((m) => [m.model, m]));
@@ -80,10 +155,17 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
       const extraPerRun = m.costUsd / after.runs - (prev ? prev.costUsd / before.runs : 0);
       if (m.calls < MIN_CALLS || extraPerRun < 0.001) continue;
       if (!prev || prev.calls < MIN_CALLS) {
+        // Calls that moved over leave another model: net them out so the figure is the real change per run.
+        const replaced = before.models.filter((b) => {
+          const now = after.models.find((a) => a.model === b.model);
+          return b.calls >= MIN_CALLS && callsPerRun(now?.calls ?? 0, after.runs) < callsPerRun(b.calls, before.runs) * 0.5;
+        });
+        const dropped = sum(replaced, (b) => b.costUsd / before.runs - (after.models.find((a) => a.model === b.model)?.costUsd ?? 0) / after.runs);
+        const net = extraPerRun - Math.max(0, dropped);
         findings.push({
-          kind: "model-switch", confidence: "measured", usdPerRun: extraPerRun, estimated: false,
-          title: `${name(m.model)} started handling calls`,
-          detail: `${m.calls} calls on ${name(m.model)} now cost ${usd(m.costUsd / after.runs)} per run. It had ${prev ? `only ${prev.calls}` : "no"} calls in the earlier window.`,
+          kind: "model-switch", confidence: "measured", usdPerRun: net, estimated: false,
+          title: replaced.length ? `Calls moved from ${replaced.map((r) => name(r.model)).join(" and ")} to ${name(m.model)}` : `${name(m.model)} started handling calls`,
+          detail: `${m.calls} calls on ${name(m.model)} cost ${usd(m.costUsd / after.runs)} per run. ${replaced.length ? `The models they left cost ${usd(Math.max(0, dropped))} per run before, so the net change is ${usd(net)} per run.` : `It had ${prev ? `only ${prev.calls}` : "no"} calls in the earlier window.`}`,
         });
         continue;
       }
@@ -102,7 +184,8 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
     for (const t of after.tools) {
       const prev = toolsBefore.get(t.tool) ?? 0;
       const growth = ratio(callsPerRun(t.calls, after.runs), callsPerRun(prev, before.runs));
-      if (t.calls >= MIN_CALLS && growth >= TOOL_GROWTH) {
+      const extra = callsPerRun(t.calls, after.runs) - callsPerRun(prev, before.runs);
+      if (t.calls >= MIN_CALLS && growth >= TOOL_GROWTH && extra >= TOOL_MIN_EXTRA_PER_RUN) {
         findings.push({
           kind: "tool-calls", confidence: "suspected", usdPerRun: null, estimated: false,
           title: `\`${t.tool}\` is called more often`,
@@ -128,27 +211,8 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
         detail: `${after.loopRuns} of ${after.runs} runs (${pct(loopShareAfter)}) repeated one identical tool call 5+ times, against ${pct(loopShareBefore)} before.`,
       });
     }
-    // A release seen only in the after window, compared with an older release in that same window.
-    const seenBefore = new Set(before.releases.map((r) => r.release));
-    const fresh = after.releases.filter((r) => !seenBefore.has(r.release) && r.runs >= MIN_RUNS);
-    const old = after.releases.filter((r) => seenBefore.has(r.release) && r.runs >= MIN_RUNS);
-    for (const r of fresh) {
-      const control = old.length ? sum(old, (o) => o.costUsd) / sum(old, (o) => o.runs) : null;
-      const perRun = r.costUsd / r.runs;
-      if (control !== null && ratio(perRun, control) >= COST_JUMP) {
-        findings.push({
-          kind: "release", confidence: "measured", usdPerRun: perRun - control, estimated: false,
-          title: `Release ${r.release} costs more per run`,
-          detail: `${usd(perRun)} per run on ${r.release}, ${usd(control)} on releases that were already running in the same window.`,
-        });
-      } else if (control === null && ratio(perRun, costBefore) >= COST_JUMP) {
-        findings.push({
-          kind: "release", confidence: "suspected", usdPerRun: null, estimated: false,
-          title: `The jump starts with release ${r.release}`,
-          detail: `Every run in the new window is on ${r.release}, so a code change cannot be told apart from a change in traffic.`,
-        });
-      }
-    }
+    findings.push(...cohortFindings("release", before.releases, after.releases, costBefore));
+    findings.push(...cohortFindings("prompt-version", before.promptVersions ?? [], after.promptVersions ?? [], costBefore));
   }
 
   if (slowed) {
@@ -171,6 +235,19 @@ export function explainChange(before: WindowStats, after: WindowStats): ChangeRe
       title: "Successful runs got slower",
       detail: `p95 run time of runs without errors went from ${Math.round(before.successRunLatencyP95Ms)} ms to ${Math.round(after.successRunLatencyP95Ms)} ms (${pct(latencyChange)} up).`,
     });
+  }
+
+  const toolsBeforeLat = new Map(before.tools.map((t) => [t.tool, t]));
+  for (const t of after.tools) {
+    const prev = toolsBeforeLat.get(t.tool);
+    if (!prev || prev.calls < MIN_CALLS || t.calls < MIN_CALLS || !prev.p95LatencyMs || !t.p95LatencyMs) continue;
+    if (ratio(t.p95LatencyMs, prev.p95LatencyMs) >= TOOL_LATENCY_JUMP && t.p95LatencyMs - prev.p95LatencyMs >= TOOL_LATENCY_MIN_MS) {
+      findings.push({
+        kind: "tool-latency", confidence: "measured", usdPerRun: null, estimated: false,
+        title: `\`${t.tool}\` got slower`,
+        detail: `p95 went from ${Math.round(prev.p95LatencyMs)} ms to ${Math.round(t.p95LatencyMs)} ms over ${t.calls} calls. The tool's own calls are slower, not the model.`,
+      });
+    }
   }
 
   findings.sort((a, b) => (b.usdPerRun ?? -1) - (a.usdPerRun ?? -1) || a.kind.localeCompare(b.kind));

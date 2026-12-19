@@ -311,6 +311,58 @@ test("getDailyUsage counts every project of the owner, like the monthly total th
   expect(daily?.days.reduce((sum, day) => sum + day.spans, 0)).toBe(monthly?.spans);
 });
 
+test("getMyUsage for an owner with 25k+ runs reads the monthly counter, not the runs", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "busy" });
+  const projectIds = await t.run(async (ctx) => [
+    await ctx.db.insert("projects", { name: "A", clerkUserId: "busy", ownerId: "busy" }),
+    await ctx.db.insert("projects", { name: "B", clerkUserId: "busy", ownerId: "busy" }),
+  ]);
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  let expected = 0;
+  for (const [index, projectId] of projectIds.entries()) {
+    for (let chunk = 0; chunk < 7; chunk++) {
+      await t.run(async (ctx) => {
+        for (let i = 0; i < 2_000; i++) {
+          const n = chunk * 2_000 + i;
+          const testTrace = n % 50 === 0;
+          const spanCount = 1 + (n % 7);
+          if (!testTrace) expected += spanCount;
+          await ctx.db.insert("agentRuns", { projectId, runId: `r${index}-${n}`, status: "completed", startedAt: monthStart, createdAt: new Date(Date.parse(monthStart) + n * 1000).toISOString(), spanCount, totalCostUsd: 0, ...(testTrace ? { testTrace } : {}) });
+        }
+      });
+    }
+  }
+  // A counter row starts the build from stored runs; run the steps until every project is complete.
+  for (const projectId of projectIds) {
+    await t.run((ctx) => ctx.db.insert("monthlySpans", { projectId, monthStart, spans: 0, complete: false }));
+    for (let step = 0; step < 20; step++) if ((await t.mutation(internal.monthlySpans.backfillStep, { projectId, monthStart })).done) break;
+  }
+  const usage = await owner.query(api.billing.getMyUsage, {});
+  expect(usage).toMatchObject({ spans: expected, truncated: false });
+  // Complete counters are what is read: deleting every run changes nothing.
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.delete(run._id); });
+  expect((await owner.query(api.billing.getMyUsage, {}))?.spans).toBe(expected);
+}, 120_000);
+
+test("spans arriving while the counter is being built are counted exactly once", async () => {
+  process.env.EVALUATION_INTERNAL_SECRET = "server-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "A", clerkUserId: "o", ownerId: "o" }));
+  const owner = t.withIdentity({ subject: "o" });
+  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
+  const at = (n: number) => new Date(Date.parse(monthStart) + n * 1000).toISOString();
+  await t.run(async (ctx) => { for (let n = 0; n < 5; n++) await ctx.db.insert("agentRuns", { projectId, runId: `old${n}`, status: "completed", startedAt: at(n), createdAt: at(n), spanCount: 2, totalCostUsd: 0 }); });
+  const send = (runId: string, n: number) => t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret: "server-secret-for-tests", runId, projectId, costUsd: 0, spanType: "llm", createdAt: at(n) });
+  await send("old0", 100); // first span of the month creates the counter row, before any backfill
+  await send("new1", 200); // a new run before the backfill ran: left to the backfill
+  await t.mutation(internal.monthlySpans.backfillStep, { projectId, monthStart });
+  await send("old1", 300); // after completion: counted by the span itself
+  const usage = await owner.query(api.billing.getMyUsage, {});
+  expect(usage?.spans).toBe(5 * 2 + 3);
+});
+
 const SYNC = "sync-secret-for-tests";
 const accountOf = (t: { run: (fn: (ctx: MutationCtx) => Promise<Doc<"billingAccounts"> | null>) => Promise<Doc<"billingAccounts"> | null> }, ownerId: string) =>
   t.run((ctx) => ctx.db.query("billingAccounts").withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId)).unique());

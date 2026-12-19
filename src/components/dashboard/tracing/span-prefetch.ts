@@ -28,7 +28,7 @@ export function prefetchSpans(projectId: string, runId: string, fetcher: typeof 
   reads.set(url, { at: now, read });
   // A failed request is dropped so the next hover or open tries again.
   const drop = () => { if (reads.get(url)?.read === read) reads.delete(url); };
-  read.then((result) => { if (!result.ok) drop(); }, drop);
+  read.then((result) => { if (!result.ok || (result.body.unavailable && !result.body.spans?.length)) drop(); }, drop);
   if (reads.size > MAX_ENTRIES) reads.delete(reads.keys().next().value!);
   return read;
 }

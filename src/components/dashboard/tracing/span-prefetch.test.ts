@@ -30,6 +30,20 @@ describe("span prefetch", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it("does not keep an HTTP 200 read that says the steps are unavailable and empty", async () => {
+    const unavailable = vi.fn(async () => new Response(JSON.stringify({ spans: [], unavailable: true }), { status: 200 }));
+    await prefetchSpans("p1", "run-1", unavailable, 1_000);
+    await takeSpans("p1", "run-1", unavailable, 1_100);
+    expect(unavailable).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an HTTP 200 read that is unavailable but still carries steps", async () => {
+    const partial = vi.fn(async () => new Response(JSON.stringify({ spans: [{ spanId: "s1" }], unavailable: true }), { status: 200 }));
+    await prefetchSpans("p1", "run-1", partial, 1_000);
+    await takeSpans("p1", "run-1", partial, 1_100);
+    expect(partial).toHaveBeenCalledTimes(1);
+  });
+
   it("names the traces the arrow keys open next, and none when nothing in the list is open", () => {
     expect(neighbourRunIds(["a", "b", "c"], "b")).toEqual(["c", "a"]);
     expect(neighbourRunIds(["a", "b", "c"], "a")).toEqual(["b"]);

@@ -232,9 +232,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 
   useEffect(() => {
     let live = true;
+    const controller = new AbortController();
     // The first load reuses the request started while the pointer rested on the row; Try again always asks afresh.
     const read = attempt
-      ? fetch(`${spansUrl(projectId, runId)}?refresh=manual`, { cache: "no-store" }).then(async (response) => ({ ok: response.ok, status: response.status, body: await response.json() }))
+      ? fetch(`${spansUrl(projectId, runId)}?refresh=manual`, { cache: "no-store", signal: controller.signal }).then(async (response) => ({ ok: response.ok, status: response.status, body: await response.json() }))
       : takeSpans(projectId, runId);
     read
       .then(({ ok, status, body }) => {
@@ -248,7 +249,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         setSpans((current) => keepSpans(current, body.spans));
       })
       .catch((reason: unknown) => live && setError(reason instanceof Error ? reason.message : "Could not load this trace"));
-    return () => { live = false; };
+    return () => { live = false; controller.abort(); };
   }, [projectId, runId, attempt]);
 
   // Live updates: a trace can keep gaining spans after it is opened. Poll with live=1 (the server skips its
@@ -260,11 +261,14 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     let lastSpans: Span[] | null = null;
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
+    const controller = new AbortController();
     const tick = async () => {
+      if (stopped) return;
       if (!document.hidden) {
         try {
-          const response = await fetch(url, { cache: "no-store" });
+          const response = await fetch(url, { cache: "no-store", signal: controller.signal });
           const body = response.ok ? ((await response.json()) as { spans?: Span[] }) : null;
+          if (stopped) return;
           const next = body?.spans;
           if (next?.length) {
             const previous = lastSpans;
@@ -277,13 +281,14 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             delay = Math.min(delay * 2, 30_000);
           }
         } catch {
+          if (stopped) return;
           delay = Math.min(delay * 2, 30_000);
         }
       }
       if (!stopped) timer = setTimeout(tick, delay);
     };
     timer = setTimeout(tick, delay);
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => { stopped = true; controller.abort(); clearTimeout(timer); };
   }, [projectId, runId]);
 
   const internalCount = useMemo(() => (spans ?? []).filter(isInternalCall).length, [spans]);

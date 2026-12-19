@@ -99,9 +99,9 @@ async function sql(query: string) {
   if (!res.ok) throw new Error(await res.text());
 }
 
-type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string };
+type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',1,0,'${s.model ?? ""}','${s.operation ?? "search"}','','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
+  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',1,0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
   await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
 }
 
@@ -432,6 +432,27 @@ describe.skipIf(!url)("recovered retries", () => {
     expect(await checkFix(P + "_retry", group, NOW - 12 * HOUR, NOW)).toMatchObject({
       runsBefore: 24, failedBefore: 6, recoveredBefore: 0, runsAfter: 24, failedAfter: 6, recoveredAfter: 6, status: "recovered",
     });
+  });
+});
+
+describe.skipIf(!url)("came back after a retry", () => {
+  it("raises no came-back alert for a run a retry saved or a run still going, and alerts once a run ends failed", async () => {
+    const project = P + "_alert";
+    const resolved = NOW - 6 * HOUR;
+    await insert([
+      { run: "old", hoursAgo: 8, error: "alert timeout" },
+      // Hit the error, then a retry finished the run.
+      { run: "saved", hoursAgo: 3, error: "alert timeout", parent: "root" }, { run: "saved", at: NOW - 3 * HOUR + 2000, spanType: "run_end" },
+      // Hit the error a minute ago and has not ended yet.
+      { run: "going", at: NOW - 60_000, error: "alert timeout", parent: "root" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "old"))!;
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toEqual([]);
+    // Ten minutes later the run is quiet and never recovered: it ended failed.
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW + 10 * 60_000)).toMatchObject([{ id: group, runId: "going" }]);
+    // A run whose own root step closed on the error counts at once.
+    await insert([{ run: "closed", at: NOW - 30_000, error: "alert timeout", parent: "root" }, { run: "closed", at: NOW - 20_000, spanType: "error" }], project);
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toMatchObject([{ id: group, runId: "closed" }]);
   });
 });
 

@@ -4,6 +4,7 @@ import Image from "next/image";
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { markFailedRunSeen } from "@/components/dashboard/sidebar-extras";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
@@ -249,6 +250,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }, [tree, collapsed]);
 
   const failures = useMemo(() => failedStepIds(shownSpans, isFailed), [shownSpans]);
+  const hasFailedStep = useMemo(() => (spans ?? []).some(isFailed), [spans]);
+  useEffect(() => {
+    if (hasFailedStep && !isDemo) markFailedRunSeen(projectId);
+  }, [hasFailedStep, isDemo, projectId]);
   const filtering = stepFilter !== "all" || stepSearch.trim() !== "";
   const visibleRows = useMemo(() => {
     if (!filtering) return rows;

@@ -134,7 +134,7 @@ describe("stepFixPrompt", () => {
 
   it("gives each failed graph card the prompt for its own step, built only when the link is used", () => {
     const built: string[] = [];
-    const fix = graphFixResolver(run, (stepId, prompt) => { built.push(stepId); return `fix:${stepId}:${prompt.includes("mailbox full") ? "smtp" : prompt.includes("404 on docs") ? "http" : "?"}`; });
+    const fix = graphFixResolver(run, (stepId, prompt) => { built.push(stepId); return `fix:${stepId}:${(prompt.split("## Error")[1] ?? "").split("##")[0].includes("mailbox full") ? "smtp" : (prompt.split("## Error")[1] ?? "").split("##")[0].includes("404 on docs") ? "http" : "?"}`; });
     expect(built).toEqual([]);
     expect(fix.hrefFor(cardFixStep(["send_email"], "search_docs", fix.stepIds)!)).toBe("fix:send_email:smtp");
     expect(fix.hrefFor(cardFixStep(["search_docs"], "send_email", fix.stepIds)!)).toBe("fix:search_docs:http");

@@ -15,6 +15,7 @@ import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
 import { CostsError } from "./costs-error";
 import { UnpricedNote } from "./unpriced-note";
+import { CostChangePanel } from "./cost-change-panel";
 
 type Query = Record<string, string>;
 type Data = CostBreakdown;
@@ -265,6 +266,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           </section>
 
           <UnpricedNote projectId={projectId} unpricedCalls={totals.unpricedCalls} modelCalls={totals.modelCalls} />
+          <CostChangePanel projectId={projectId} from={Number(apiParams.get("from"))} to={Number(apiParams.get("to"))} />
 
           <section aria-label="Spend over time" className="border-b border-[#1F242C] px-5 py-4">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">

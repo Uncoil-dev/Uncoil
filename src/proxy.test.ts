@@ -131,7 +131,7 @@ describe("signed-in hint for the public site", () => {
 describe("removed pages", () => {
   it("answers 410 for retired glossary, folded answers and dropped posts", () => {
     process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND = "marketing";
-    for (const path of ["/glossary", "/glossary/token", "/answers", "/answers/track-ai-agent-costs", "/blog/ai-agent-monitoring", "/blog/ai-agent-monitoring/"]) {
+    for (const path of ["/glossary", "/glossary/token", "/use-cases/support", "/use-cases", "/answers", "/answers/track-ai-agent-costs", "/blog/ai-agent-monitoring", "/blog/ai-agent-monitoring/"]) {
       const response = proxy(new NextRequest(`https://www.uncoil.dev${path}`));
       expect(response.status, path).toBe(410);
       expect(response.headers.get("location")).toBeNull();

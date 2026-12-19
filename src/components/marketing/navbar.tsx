@@ -40,14 +40,10 @@ const menus = {
     ["Operate", "Alerts · reports · integrations", "/integrations"],
   ],
   Solutions: [
-    [
-      "Support",
-      "Find the decision behind every escalation",
-      "/use-cases/support",
-    ],
-    ["Research", "Verify multi-step investigations", "/use-cases/research"],
-    ["Automation", "Debug workflows and retry chains", "/use-cases/automation"],
-    ["Tool calling", "Catch failed APIs and loops", "/use-cases/tool-calling"],
+    ["Compare", "Uncoil next to other tools", "/compare"],
+    ["Alternatives", "The best LLM observability tools", "/best-llm-observability-tools"],
+    ["Integrations", "LlamaIndex, AutoGen, Mastra and more", "/integrations"],
+    ["Free tools", "Token counter, price and log checkers", "/tools"],
   ],
   Developers: [
     ["Docs", "Install and send your first trace", "/docs"],
@@ -72,11 +68,11 @@ const featured = {
     label: "Open the demo",
   },
   Solutions: {
-    eyebrow: "Featured / support workflow",
+    eyebrow: "Featured / failures",
     title: "When an agent gives the wrong answer.",
     body: "Follow a customer-facing failure back to the exact decision, tool call, and prompt version.",
-    href: "/use-cases/support",
-    label: "Explore support",
+    href: "/product/failures",
+    label: "See failures",
   },
   Developers: {
     eyebrow: "Featured / quickstart",

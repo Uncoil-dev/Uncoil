@@ -213,7 +213,6 @@ export function kickerForPath(path: string) {
   if (path.startsWith("/blog")) return "Blog";
   if (path.startsWith("/docs")) return "Documentation";
   if (path.startsWith("/product")) return "Product";
-  if (path.startsWith("/use-cases")) return "Use case";
   if (path.startsWith("/pricing")) return "Pricing";
   if (path.startsWith("/compare")) return "Comparison";
   if (path.startsWith("/integrations")) return "Integration";

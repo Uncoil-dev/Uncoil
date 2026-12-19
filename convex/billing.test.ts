@@ -418,3 +418,17 @@ test("deleteProject hands a legacy plan to the account, and returns the subscrip
   expect((await accountOf(t, "owner"))?.stripeSubscriptionId).toBe("sub_1");
   error.mockRestore();
 });
+test("monthly backfill finishes when one timestamp spans a full page", async () => {
+  const t = convexTest(schema, modules);
+  const monthStart = new Date().toISOString().slice(0,7) + "-01T00:00:00.000Z";
+  const projectId = await t.run(async (ctx) => {
+    const projectId = await ctx.db.insert("projects", { name: "Same time", clerkUserId: "busy", ownerId: "busy" });
+    await ctx.db.insert("monthlySpans", {projectId, monthStart, spans: 0, complete: false});
+    for (let i=0;i<1501;i++) await ctx.db.insert("agentRuns", {projectId, runId: String(i), status: "completed", startedAt: monthStart, createdAt: monthStart, spanCount: 1, totalCostUsd: 0});
+    return projectId;
+  });
+  for (let step=0;step<3;step++) {
+    if ((await t.mutation(internal.monthlySpans.backfillStep,{projectId,monthStart})).done) break;
+  }
+  expect(await t.run(ctx=>ctx.db.query("monthlySpans").unique())).toMatchObject({complete:true,spans:1501});
+});

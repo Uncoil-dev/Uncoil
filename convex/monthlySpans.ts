@@ -41,12 +41,25 @@ export const backfillStep = internalMutation({
     const row = await ctx.db.query("monthlySpans").withIndex("by_projectId_and_monthStart", (q) => q.eq("projectId", projectId).eq("monthStart", monthStart)).unique();
     if (!row || row.complete) return { done: true };
     const cursor = row.cursorCreatedAt !== undefined && row.cursorCreationTime !== undefined ? { createdAt: row.cursorCreatedAt, creationTime: row.cursorCreationTime } : null;
-    const page = await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", cursor?.createdAt ?? monthStart))
-      .take(BACKFILL_PAGE);
-    const fresh = page.filter((run) => !cursor || !beforeOrAt({ createdAt: run.createdAt ?? "", creationTime: run._creationTime }, cursor));
-    const spans = row.spans + fresh.reduce((total, run) => total + (run.testTrace ? 0 : run.spanCount), 0);
+    // Resume inside the cursor's timestamp by _creationTime, then fill the page from strictly later timestamps.
+    const page = cursor
+      ? await ctx.db
+          .query("agentRuns")
+          .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).eq("createdAt", cursor.createdAt).gt("_creationTime", cursor.creationTime))
+          .take(BACKFILL_PAGE)
+      : await ctx.db
+          .query("agentRuns")
+          .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", monthStart))
+          .take(BACKFILL_PAGE);
+    if (cursor && page.length < BACKFILL_PAGE) {
+      page.push(
+        ...(await ctx.db
+          .query("agentRuns")
+          .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gt("createdAt", cursor.createdAt))
+          .take(BACKFILL_PAGE - page.length)),
+      );
+    }
+    const spans = row.spans + page.reduce((total, run) => total + (run.testTrace ? 0 : run.spanCount), 0);
     const last = page.at(-1);
     if (page.length < BACKFILL_PAGE || !last) {
       await ctx.db.patch(row._id, { spans, complete: true, cursorCreatedAt: undefined, cursorCreationTime: undefined });

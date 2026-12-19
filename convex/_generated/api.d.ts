@@ -72,6 +72,7 @@ import type * as batchActions from "../batchActions.js";
 import type * as batchRules from "../batchRules.js";
 import type * as llmConnections from "../llmConnections.js";
 import type * as modelDefinitions from "../modelDefinitions.js";
+import type * as monthlySpans from "../monthlySpans.js";
 import type * as modelPricing from "../modelPricing.js";
 import type * as scoreConfigRules from "../scoreConfigRules.js";
 import type * as scoreConfigs from "../scoreConfigs.js";
@@ -156,6 +157,7 @@ declare const fullApi: ApiFromModules<{
   batchRules: typeof batchRules;
   llmConnections: typeof llmConnections;
   modelDefinitions: typeof modelDefinitions;
+  monthlySpans: typeof monthlySpans;
   modelPricing: typeof modelPricing;
   scoreConfigRules: typeof scoreConfigRules;
   scoreConfigs: typeof scoreConfigs;

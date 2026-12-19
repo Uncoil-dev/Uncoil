@@ -70,6 +70,15 @@ const GONE_BLOG_SLUGS = new Set([
   "multi-agent-observability-tracing-handoffs",
   "debugging-ai-agent-failures-with-traces",
   "instrumenting-ai-agents-for-observability",
+  "agent-deployment-rollback-strategies",
+  "ai-agent-drift-detection",
+  "ai-agent-evaluation-datasets",
+  "ai-agent-evaluation-practical-guide",
+  "ai-agent-regression-testing",
+  "ai-agent-trace-schema",
+  "llm-tracing-explained",
+  "structured-outputs-ai-agents",
+  "tool-calling-reliability",
 ]);
 
 const GONE_ANSWER_SLUGS = new Set([

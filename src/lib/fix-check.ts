@@ -89,7 +89,7 @@ export function fixStatus(counts: FixCounts, recent?: RecentCounts): FixStatus {
 export function returnedAfterCleanStretch({ runsBefore, failedBefore, failedAfter, cleanRunsAfter, runsSinceReturn }: FixCounts) {
   if (cleanRunsAfter === undefined || !runsSinceReturn || failedBefore === 0 || failedAfter < 2) return false;
   const rateBefore = failedBefore / runsBefore;
-  const cleanWasFixed = cleanRunsAfter >= MIN_RUNS_AFTER && runsBefore >= MIN_BASELINE_RUNS && failedBefore >= MIN_BASELINE_FAILURES && rateBefore * cleanRunsAfter >= MIN_EXPECTED_FAILURES;
+  const cleanWasFixed = cleanRunsAfter >= MIN_RUNS_AFTER && runsBefore >= MIN_BASELINE_RUNS && failedBefore >= MIN_BASELINE_FAILURES && expectsEnoughFailures(failedBefore, runsBefore, cleanRunsAfter);
   return cleanWasFixed && failedAfter / runsSinceReturn >= rateBefore / 2;
 }
 
@@ -102,8 +102,13 @@ function errorStatus(counts: FixCounts, recent?: RecentCounts): FixStatus {
   if (runsAfter < MIN_RUNS_AFTER) return "too_early";
   if (failedAfter > 0 && failedAfter / runsAfter >= rateBefore / 2) return "still_failing";
   if (recent && recent.failed >= 2 && recent.failed / recent.runs >= rateBefore / 2) return "came_back";
-  if (runsBefore < MIN_BASELINE_RUNS || failedBefore < MIN_BASELINE_FAILURES || rateBefore * runsAfter < MIN_EXPECTED_FAILURES) return "weak_baseline";
+  if (runsBefore < MIN_BASELINE_RUNS || failedBefore < MIN_BASELINE_FAILURES || !expectsEnoughFailures(failedBefore, runsBefore, runsAfter)) return "weak_baseline";
   return failedAfter === 0 ? "fixed" : "better";
+}
+
+/** At the earlier rate, `runs` would expect at least MIN_EXPECTED_FAILURES failures. Whole counts keep the boundary exact (3/147 * 147 is under 3 as a float). */
+function expectsEnoughFailures(failedBefore: number, runsBefore: number, runs: number) {
+  return failedBefore * runs >= MIN_EXPECTED_FAILURES * runsBefore;
 }
 
 const GROUP_ID = /^[0-9a-f]{1,32}$/;

@@ -102,6 +102,29 @@ describe("fixStatus", () => {
     expect(fixStatus({ runsBefore: 30, failedBefore: 1, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60 })).toBe("still_failing");
   });
 
+  it("counts exactly 3 expected failures as enough, though 3 in 147 is not exact as a decimal rate", () => {
+    expect(fixStatus({ runsBefore: 147, failedBefore: 3, runsAfter: 147, failedAfter: 0 })).toBe("fixed");
+    expect(fixStatus({ runsBefore: 147, failedBefore: 3, runsAfter: 146, failedAfter: 0 })).toBe("weak_baseline");
+    expect(fixStatus({ runsBefore: 147, failedBefore: 3, runsAfter: 149, failedAfter: 2, cleanRunsAfter: 147, runsSinceReturn: 2 })).toBe("came_back");
+    expect(fixStatus({ runsBefore: 147, failedBefore: 3, runsAfter: 149, failedAfter: 2, cleanRunsAfter: 146, runsSinceReturn: 3 })).toBe("still_failing");
+  });
+
+  it("holds the clean stretch boundaries with sparse traffic and a run a retry saved", () => {
+    // 5 of 40 before: 24 clean runs expect exactly 3 failures, and 2 of 32 since is exactly half the rate.
+    expect(fixStatus({ runsBefore: 40, failedBefore: 5, runsAfter: 56, failedAfter: 2, cleanRunsAfter: 24, runsSinceReturn: 32 })).toBe("came_back");
+    expect(fixStatus({ runsBefore: 40, failedBefore: 5, runsAfter: 56, failedAfter: 2, cleanRunsAfter: 23, runsSinceReturn: 33 })).toBe("better");
+    expect(fixStatus({ runsBefore: 40, failedBefore: 5, runsAfter: 57, failedAfter: 2, cleanRunsAfter: 24, runsSinceReturn: 33 })).toBe("better");
+    // 24 runs since the fix: 20 clean runs are enough, 19 are not.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 24, failedAfter: 2, cleanRunsAfter: 20, runsSinceReturn: 4 })).toBe("came_back");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 24, failedAfter: 2, cleanRunsAfter: 19, runsSinceReturn: 5 })).toBe("better");
+    // After a clean stretch, a retry saved one run and then two runs ended on the error: it came back.
+    const returned = { runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 3, recoveredBefore: 0, recoveredAfter: 1, cleanRunsAfter: 140, runsSinceReturn: 10 };
+    expect(fixStatus(returned)).toBe("came_back");
+    // Every run that hit it after the clean stretch was saved by a retry.
+    expect(fixStatus({ ...returned, recoveredAfter: 3 })).toBe("recovered");
+    expect(fixStatus({ ...returned, failedAfter: 1, recoveredAfter: 1, cleanRunsAfter: 149, runsSinceReturn: 1 })).toBe("recovered");
+  });
+
   it("never calls it fixed when the failure was not seen before the fix", () => {
     expect(fixStatus({ runsBefore: 100, failedBefore: 0, runsAfter: 100, failedAfter: 0 })).toBe("no_baseline");
     expect(fixStatus({ runsBefore: 0, failedBefore: 0, runsAfter: 100, failedAfter: 2 })).toBe("still_failing");

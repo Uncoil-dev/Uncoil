@@ -208,6 +208,12 @@ describe("classifyRun, links and IDs the model was never given", () => {
     expect(classifyRun(unrecorded, { status: "completed" })).toBeNull();
     expect(classifyRun([llm("a", { input: ask, output: "Order 7 ships on 2026-12-20 via GPT-4O." })], { status: "completed" })).toBeNull();
   });
+
+  it("stays quiet when an undated tool result already holds the ID", () => {
+    const spans = [tool("t", "create_shipment", { output: '{"tracking":"1Z999AA10123456784"}', createdAt: undefined }),
+      llm("a", { input: ask, output: "Tracking number: 1Z999AA10123456784." })];
+    expect(classifyRun(spans, { status: "completed" })).toBeNull();
+  });
 });
 
 describe("classifyRun, retrieval steps count as tool results for the answer checks", () => {
@@ -234,6 +240,11 @@ describe("classifyRun, answers given after every lookup found nothing", () => {
     expect(classifyRun([search("s", "0 results"), llm("a", { input: "Compare 2024 and 2025", output: "You asked about 2024 and 2025." })])).toBeNull();
     expect(classifyRun([search("s", '[{"id":"d17","text":"Revenue 4.2M"}]'), answer("Revenue was $4.2M in Q3, up 12%.")])?.type).not.toBe("answered_without_results");
     expect(classifyRun([search("s", "[]"), tool("t", "get_metrics", { output: '{"revenue":4.2}' }), answer("Revenue was $4.2M in Q3, up 12%.")])).toBeNull();
+  });
+
+  it("stays quiet when an undated tool result already holds the figures", () => {
+    const undated = tool("t", "get_metrics", { output: '{"revenue":"4.2M","growth":12}', createdAt: undefined });
+    expect(classifyRun([search("s", "[]"), undated, answer("Revenue was $4.2M in Q3, up 12% on Q2.")])).toBeNull();
   });
 
   it("does not read an empty recorded output as an empty search", () => {

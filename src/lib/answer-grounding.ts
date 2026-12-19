@@ -199,7 +199,9 @@ export function findMadeUpReference<S extends GroundingSpan>(spans: S[]): MadeUp
   const seen = flat(spans.flatMap((s) => {
     const time = startTime(s);
     const earlier = time !== null && time < at && (TOOL_TYPES.test(s.spanType ?? "") || MODEL_TYPES.test(s.spanType ?? ""));
-    return [time === null || time <= at ? s.input ?? "" : "", earlier ? s.output ?? "" : ""];
+    // A tool step with no usable time may have run before the answer, so its output counts as seen.
+    const undatedTool = time === null && TOOL_TYPES.test(s.spanType ?? "");
+    return [time === null || time <= at ? s.input ?? "" : "", earlier || undatedTool ? s.output ?? "" : ""];
   }).join(" "));
   const reference = references(found.answer.output!)
     .filter((ref) => wholeContext || ref.kind !== "link")
@@ -236,8 +238,10 @@ export function findEmptySearchAnswer<S extends GroundingSpan>(spans: S[]): Empt
   const at = startTime(found.answer)!;
   const searches = spans.filter((s) => TOOL_TYPES.test(s.spanType ?? "") && !failed(s) && (startTime(s) ?? Infinity) < at);
   if (!searches.length || !searches.every((s) => s.output != null && foundNothing(s.output))) return null;
-  const known = spans.filter((s) => (startTime(s) ?? Infinity) <= at)
-    .map((s) => `${s.input ?? ""} ${s !== found.answer && MODEL_TYPES.test(s.spanType ?? "") ? s.output ?? "" : ""}`).join(" ");
+  // A tool step with no usable time may have run before the answer, so its text counts as known.
+  const undated = (s: S) => startTime(s) === null && TOOL_TYPES.test(s.spanType ?? "");
+  const known = spans.filter((s) => (startTime(s) ?? Infinity) <= at || undated(s))
+    .map((s) => `${s.input ?? ""} ${(s !== found.answer && MODEL_TYPES.test(s.spanType ?? "")) || undated(s) ? s.output ?? "" : ""}`).join(" ");
   const seen = new Set(known.match(FIGURE) ?? []);
   const figures = [...new Set(found.answer.output!.match(FIGURE) ?? [])].filter((figure) => !seen.has(figure));
   return figures.length >= 2 ? { answer: found.answer, searches, figures } : null;

@@ -131,6 +131,15 @@ test("a step limit after calls that returned new results is not blamed on a repe
   assert.equal(r?.sentence1, "The agent hit its step limit without finishing.");
 });
 
+test("a step limit pointed at a repeated call still names an unrelated failure", () => {
+  const calls = Array.from({ length: 6 }, () => span({ spanType: "tool", toolName: "search_catalog", input: "{\"q\":\"brake pad\"}", output: "[]" }));
+  const limit = span({ spanType: "error", errorMessage: "Max iterations reached" });
+  const cleanup = span({ spanType: "tool", toolName: "close_session", errorMessage: "session already closed" });
+  const r = explainFailure([...calls, limit, cleanup]);
+  assert.equal(r?.stepId, calls[5].spanId);
+  assert.equal(r?.sentence1, "The agent called `search_catalog` 6 times with the same input and got `[]` each time, then stopped at its step limit. Also failed: close_session (session already closed).");
+});
+
 test("a run that repeats one failing tool says so instead of listing every failure", () => {
   const root = span({ spanType: "agent" });
   const calls = Array.from({ length: 6 }, (_, i) => span({ spanType: "tool", toolName: "run_tests", parentSpanId: root.spanId, input: `{"n":${i}}`, errorMessage: "AssertionError: expected 3 to equal 4" }));

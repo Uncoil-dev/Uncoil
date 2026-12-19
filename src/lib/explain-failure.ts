@@ -144,7 +144,7 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
       // A call that timed out may have run; the list alone would hide that.
       const unknown = failedSteps.find((step) => kind(step) === "tool" && (step.timedOut || /timed?[\s_-]?out|ETIMEDOUT/i.test(errorText(step))) && needsReconciliation(step));
       sentence1 = `${failedSteps.length} steps failed: ${shown.join(", ")}${more}.${unknown ? ` \`${nameOf(unknown)}\` may have run: its outcome is unknown.` : ""}`;
-    } else if (!generic && differing.length > 0 && failed === ordered[index]) {
+    } else if (!generic && differing.length > 0) {
       const shown = differing.slice(0, 2).map((step) => `${nameOf(step)} (${shortError(step)})`);
       sentence1 += ` Also failed: ${shown.join(", ")}${differing.length > 2 ? `, and ${differing.length - 2} more` : ""}.`;
     }

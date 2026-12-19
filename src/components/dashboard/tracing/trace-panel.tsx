@@ -18,6 +18,7 @@ import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { askAssistant } from "@/lib/assistant-ask";
+import { centeredScrollTop, useStepWindow, WINDOW_FROM } from "./step-window";
 import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
@@ -153,14 +154,14 @@ function FindSimilarButton({ projectId, runId, className, onFilter }: { projectI
  * One row of the step tree. Memoised so picking a step re-renders only the two rows whose selection changed,
  * which keeps clicks fast on traces with hundreds of steps.
  */
-const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, collapsed, failedInside, retryOf, selected, runCost, onToggle, onSelect }: {
-  node: SpanTreeNode; span: Span; failed: boolean; depth: number; toggleable: boolean; collapsed: boolean; failedInside: boolean; retryOf?: number;
+const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, collapsed, failedInside, retryOf, selected, runCost, onToggle, onSelect, position, total }: {
+  position: number; total: number; node: SpanTreeNode; span: Span; failed: boolean; depth: number; toggleable: boolean; collapsed: boolean; failedInside: boolean; retryOf?: number;
   selected: boolean; runCost: number; onToggle: (id: string) => void; onSelect: (id: string) => void;
 }) {
   const tokenCount = Number(span.inputTokens) + Number(span.outputTokens);
   const share = costShareLabel(Number(span.costUsd), runCost);
   return (
-    <li id={`step-${node.id}`} className="[contain-intrinsic-size:auto_44px] [content-visibility:auto]">
+    <li id={`step-${node.id}`} aria-posinset={position} aria-setsize={total} className="[contain-intrinsic-size:auto_44px] [content-visibility:auto]">
       <div className={`relative flex items-start pr-2 ${selected ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : "hover:bg-[#12161C]"}`} style={{ paddingLeft: 6 + depth * 14 }}>
         {Array.from({ length: depth }, (_, level) => <span key={level} aria-hidden="true" className="absolute inset-y-0 border-l border-[#1F242C]" style={{ left: 14 + level * 14 }} />)}
         {toggleable ? (
@@ -382,8 +383,28 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     if (scrolledToFailure.current || !spans?.length) return;
     scrolledToFailure.current = true;
     if (!firstErrorId || selectedId !== firstErrorId) return;
-    requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${firstErrorId}`)?.scrollIntoView({ block: "center", inline: "center" }));
+    setReveal({ id: firstErrorId });
   }, [spans, firstErrorId, selectedId, view]);
+
+  // Scrolls a step into the middle of the view after the render that shows it. A long step tree draws only
+  // the rows near the view, so there the target is found by its position rather than by its element.
+  const treeBox = useRef<HTMLDivElement>(null);
+  const stepWindow = useStepWindow(treeBox, view === "tree" ? visibleRows.length : 0);
+  const [reveal, setReveal] = useState<{ id: string } | null>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    const index = view === "tree" && visibleRows.length > WINDOW_FROM ? visibleRows.findIndex((node) => node.id === reveal.id) : -1;
+    if (index >= 0 && treeBox.current) {
+      treeBox.current.scrollTop = centeredScrollTop(index, treeBox.current.clientHeight);
+      setReveal(null);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`${view === "tree" ? "step" : view}-${reveal.id}`)?.scrollIntoView({ block: "center", inline: "center" });
+      setReveal(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [reveal, view, visibleRows]);
 
   const totalMs = Math.max(1, ...tree.roots.map((root) => root.subtreeWallClockDurationMs));
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
@@ -409,7 +430,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     setStepFilter("all");
     setStepSearch("");
     setSelectedId(target);
-    requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${target}`)?.scrollIntoView({ block: "center", inline: "center" }));
+    setReveal({ id: target });
   }
 
   function downloadJson() {
@@ -572,18 +593,18 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               </button>
             </div>
             <ContextGrowth spans={spans} />
-            <div id="trace-view" role="tabpanel" aria-label={`${TRACE_VIEWS.find((item) => item.id === view)!.label} view`} className={`min-h-0 flex-1 ${view === "tree" ? "overflow-auto" : "overflow-hidden"}`}>
+            <div ref={treeBox} id="trace-view" role="tabpanel" aria-label={`${TRACE_VIEWS.find((item) => item.id === view)!.label} view`} className={`min-h-0 flex-1 ${view === "tree" ? "overflow-auto" : "overflow-hidden"}`}>
               {view === "timeline" ? (
                 <TraceTimeline rows={visibleRows} spans={bySpanId} totalMs={totalMs} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} critical={critical} />
               ) : view === "graph" ? (
                 <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} fix={graphFix} />
               ) : (
-                <ol aria-label="Steps" className="py-1">
+                <ol aria-label="Steps" className="py-1" style={{ paddingTop: 4 + stepWindow.before, paddingBottom: 4 + stepWindow.after }}>
                   {visibleRows.length === 0 ? <li className="px-4 py-3 text-sm text-[#8B93A1]">No steps match.</li> : null}
-                  {visibleRows.map((node) => {
+                  {visibleRows.slice(stepWindow.start, stepWindow.end).map((node, offset) => {
                     const span = bySpanId.get(node.id)!;
                     return (
-                      <StepRow key={node.id} node={node} span={span} failed={isFailed(span)} depth={filtering ? 0 : node.depth} toggleable={Boolean(node.children.length) && !filtering}
+                      <StepRow key={node.id} position={stepWindow.start + offset + 1} total={visibleRows.length} node={node} span={span} failed={isFailed(span)} depth={filtering ? 0 : node.depth} toggleable={Boolean(node.children.length) && !filtering}
                         collapsed={collapsed.has(node.id)} failedInside={failedInside.has(node.id)} retryOf={retries.get(node.id)?.ofStep} selected={selectedId === node.id}
                         runCost={cost} onToggle={toggle} onSelect={setSelectedId} />
                     );
@@ -600,7 +621,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               ))}
             </div> : null}
             {side === "ask" ? (
-              <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${id}`)?.scrollIntoView({ block: "center", inline: "center" })); }} /></div>
+              <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); setReveal({ id }); }} /></div>
             ) : (
               <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined} /> : null}</div>
             )}

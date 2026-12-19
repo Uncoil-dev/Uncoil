@@ -7,7 +7,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { ArrowRight, Check } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { approvalErrorMessage, canApproveTerminalLogin, terminalLoginSummary } from "@/lib/cli-login-selection";
+import { approvalErrorMessage, canApproveTerminalLogin, startingTerminalChoice, terminalLoginSummary } from "@/lib/cli-login-selection";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
@@ -60,7 +60,8 @@ export function CliLoginConfirm() {
 
   const here = `/cli/login?code=${encodeURIComponent(code)}`;
   const list = projects ?? [];
-  const selected = choice;
+  const requestedName = request && request.state === "pending" ? request.newProjectName : null;
+  const selected = startingTerminalChoice(choice, requestedName, NEW_PROJECT);
   const selectedProject = list.find((project) => String(project._id) === selected);
   const needsReplace = Boolean(selectedProject?.apiKeyLastUsedAt);
   const defaultName = request && request.state === "pending" ? request.newProjectName ?? "My first project" : "My first project";

@@ -528,7 +528,9 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }
 
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i;
+// The lookbehind starts each try at the beginning of a run of address characters, so a long run with no "@"
+// (base64, hashes, padded text) is scanned once instead of once per character.
+const EMAIL = /(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i;
 const CARD = /\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b/g;
 
 function luhnValid(digits: string): boolean {
@@ -545,7 +547,7 @@ function luhnValid(digits: string): boolean {
 export function detectPersonalData(raw: string | null | undefined): string[] {
   if (!raw) return [];
   const found: string[] = [];
-  if (EMAIL.test(raw)) found.push("email");
+  if (raw.includes("@") && EMAIL.test(raw)) found.push("email");
   if ((raw.match(CARD) ?? []).some((match) => luhnValid(match.replace(/\D/g, "")))) found.push("card number");
   return found;
 }

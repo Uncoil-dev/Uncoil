@@ -70,11 +70,10 @@ describe("quickstart connected state", () => {
     expect(render()).not.toContain("Connected");
   });
 
-  it("gives one time estimate for the whole setup instead of repeating it on every part", () => {
+  it("leaves the time estimate to the page header instead of repeating it in the guide", () => {
     runIds.current = [];
-    expect(render().match(/minutes/g)).toHaveLength(1);
-    const withEstimate = Object.entries(STEP_INFO).filter(([, info]) => /minute/i.test(info.hint));
-    expect(withEstimate.map(([id]) => id)).toEqual(["method"]);
+    expect(render()).not.toMatch(/minutes/i);
+    expect(Object.values(STEP_INFO).filter((info) => /minute/i.test(info.hint))).toEqual([]);
   });
 
   it("reports connected once the agent sends a run", () => {

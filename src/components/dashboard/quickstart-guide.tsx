@@ -21,7 +21,7 @@ type Lang = "python" | "typescript";
 type StepId = "method" | "gateway" | "install" | "instrument" | "key" | "verify";
 
 export const STEP_INFO: Record<StepId, { label: string; title: string; hint: string }> = {
-  method: { label: "Start", title: "How do you want to connect?", hint: "Setup takes about 2 minutes in all. Pick what suits you." },
+  method: { label: "Start", title: "How do you want to connect?", hint: "Pick what suits you." },
   gateway: { label: "Edit your client", title: "Point your AI client at Uncoil", hint: "Your OpenAI or Anthropic client gets Uncoil's address instead of the provider's, plus one header with your Uncoil key. Uncoil passes each call straight on to the provider, so your app works the same, and every call shows up here with its model, tokens and cost." },
   install: { label: "Install", title: "Install the library", hint: "One package, no config files." },
   instrument: { label: "Instrument", title: "Instrument your agent", hint: "Put this at the top of your agent's main file. Every model call it makes is then recorded." },

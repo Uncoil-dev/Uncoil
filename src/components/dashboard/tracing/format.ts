@@ -434,8 +434,30 @@ function openAiCallText(call: unknown): string {
   return `tool_call ${fn.name}(${stringify(fn.arguments ?? "")})`;
 }
 
-/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`) and Gemini `contents` with `parts`. */
-export function chatMessages(value: unknown): ChatMessage[] | null {
+const REPLY_BLOCK_TYPES = new Set(["text", "tool_use", "thinking", "redacted_thinking"]);
+
+/**
+ * Model replies are stored as the provider returned them, so they are not message arrays: OpenAI's `choices`
+ * (bare, or inside the full response) wrap each message, and Anthropic's reply is a bare list of content blocks
+ * or one object with a role. This lifts those shapes to messages; anything else comes back unchanged.
+ */
+function replyMessages(value: unknown): unknown {
+  const choices = Array.isArray(value) ? value : value && typeof value === "object" ? (value as { choices?: unknown }).choices : null;
+  if (Array.isArray(choices) && choices.length && choices.every((choice) => choice && typeof choice === "object" && typeof (choice as { message?: { role?: unknown } }).message?.role === "string")) {
+    return choices.map((choice) => (choice as { message: unknown }).message);
+  }
+  if (Array.isArray(value) && value.length && value.every((block) => block && typeof block === "object" && !("role" in block) && REPLY_BLOCK_TYPES.has(String((block as { type?: unknown }).type)))) {
+    return [{ role: "assistant", content: value }];
+  }
+  if (value && typeof value === "object" && !Array.isArray(value) && (value as { role?: unknown }).role === "assistant" && Array.isArray((value as { content?: unknown }).content) && !("messages" in value)) {
+    return [value];
+  }
+  return value;
+}
+
+/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`), model replies and Gemini `contents` with `parts`. */
+export function chatMessages(input: unknown): ChatMessage[] | null {
+  const value = replyMessages(input);
   const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages
     : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents : null;
   if (!list || !list.length) return null;

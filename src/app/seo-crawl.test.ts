@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { productFeatureSlugs } from "@/lib/product-features";
 import robots from "./robots";
 import sitemap from "./(frontend)/sitemap";
-import { listedPosts } from "@/lib/blog-listing";
+import { listedPosts, readNextPosts } from "@/lib/blog-listing";
 import { getPublishedPosts } from "@/lib/markdoc-blog";
 import nextConfig from "../../next.config";
 import { metadata as cliLoginMetadata } from "./(frontend)/cli/login/layout";
@@ -93,6 +93,15 @@ describe("sitemap crawlability", () => {
     const redirects = (await nextConfig.redirects?.()) ?? [];
     const redirected = new Set(redirects.filter((r) => !/[:(*]/.test(r.source)).map((r) => r.source));
     expect(listed.filter((p) => redirected.has(p))).toEqual([]);
+  });
+
+  it("suggests no read-next post whose own address redirects to another page", async () => {
+    const published = await getPublishedPosts();
+    const redirects = (await nextConfig.redirects?.()) ?? [];
+    const redirected = new Set(redirects.filter((r) => !/[:(*]/.test(r.source)).map((r) => r.source));
+    const suggested = listedPosts(published).flatMap((post) => readNextPosts(post, published).map((p) => `/blog/${p.slug}`));
+    expect(suggested.length).toBeGreaterThan(0);
+    expect([...new Set(suggested.filter((p) => redirected.has(p)))]).toEqual([]);
   });
 });
 

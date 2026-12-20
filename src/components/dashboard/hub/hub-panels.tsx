@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { formatCost, relativeTime } from "@/components/dashboard/tracing/format";
+import { relativeTime } from "@/components/dashboard/tracing/format";
 import type { HubProjectSummary } from "@/lib/hub-summary";
 import { tracingHref } from "@/lib/tracing-href";
 import { attentionHref } from "./attention-items";

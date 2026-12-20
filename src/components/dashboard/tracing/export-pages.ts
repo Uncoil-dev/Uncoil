@@ -16,3 +16,9 @@ export async function collectExportRows<T>(total: number, load: (page: number) =
   }
   return { rows: rows.slice(0, wanted), truncated: total > cap };
 }
+
+/** Notice shown after a download that left matching traces out; null when the export holds all of them. */
+export function exportTruncationNotice(total: number, exported: number) {
+  if (exported >= total) return null;
+  return `Exported the first ${exported.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} traces. Narrow the filters to export the rest.`;
+}

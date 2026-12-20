@@ -1,5 +1,5 @@
 "use client";
-import { EXPORT_PAGE_SIZE, collectExportRows } from "./export-pages";
+import { EXPORT_PAGE_SIZE, collectExportRows, exportTruncationNotice } from "./export-pages";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useStarred } from "./starred";
 import { SavedViews } from "./saved-views";
@@ -430,8 +430,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }
 
   const [exporting, setExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   async function exportRows(format: "csv" | "json") {
     setExporting(true);
+    setExportNotice(null);
     try {
       // Every trace the filters match, not only the page on screen (up to EXPORT_ROW_CAP).
       let all = rows;
@@ -440,12 +442,16 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           const params = new URLSearchParams(listParams);
           params.set("page", String(pageNumber - 1)); // the list API counts pages from 0
           params.set("pageSize", String(EXPORT_PAGE_SIZE));
+          // The rows are all an export needs: skip the error groups the on-screen list loads alongside them.
+          params.delete("errors");
+          params.delete("facets");
           const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, { cache: "no-store" });
           const body = await readJson<ListResponse>(response);
           if (!response.ok || !Array.isArray(body.rows)) throw new Error(loadErrorMessage(body, response.status, "Tracing"));
           return body.rows;
         };
         all = (await collectExportRows(total, loadPage)).rows;
+        setExportNotice(exportTruncationNotice(total, all.length));
       }
       const exported = all.map((row) => { const value = feedback.value(row.runId); return { ...row, feedback: value === undefined ? undefined : value ? "up" : "down" }; });
       const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
@@ -628,6 +634,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             <VersionsPanel projectId={projectId} params={apiParams} defer={deferSummaries} open={versionsOpen} active={query.version} clock={clock} onToggle={() => setVersionsOpen(!versionsOpen)}
               onSelect={(agent, version) => { setPickedVersion({ id: version.id, label: `${agent} v${version.number}` }); update({ version: query.version === version.id ? "" : version.id }); }} />
           )}
+
+          {exportNotice ? (
+            <p role="status" className="mx-4 mb-2 border border-[#090909]/20 bg-[#fff4b5] px-3 py-2 font-mono text-[11px] text-[#090909]">{exportNotice}</p>
+          ) : null}
 
           <div className="min-h-0 flex-1 overflow-auto px-4">
             {error ? (

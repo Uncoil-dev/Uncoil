@@ -82,6 +82,9 @@ const nextConfig: NextConfig = {
       { source: "/blog/braintrust-vs-uncoil", destination: "/compare/braintrust", permanent: true },
       { source: "/blog/datadog-vs-uncoil", destination: "/compare/datadog", permanent: true },
       { source: "/blog/arize-vs-uncoil", destination: "/compare/arize-phoenix", permanent: true },
+      // Pages folded into the page that does the same job.
+      { source: "/switch", destination: "/docs/switching", permanent: true },
+      { source: "/tools/ai-cost-estimator", destination: "/tools/llm-price-comparison", permanent: true },
       { source: "/blog/agentops-vs-uncoil", destination: "/compare/agentops", permanent: true },
       { source: "/blog/laminar-vs-uncoil", destination: "/compare", permanent: true },
       { source: "/blog/langwatch-vs-uncoil", destination: "/compare", permanent: true },

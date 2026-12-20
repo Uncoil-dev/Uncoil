@@ -146,15 +146,6 @@ export const tools: readonly ToolEntry[] = [
     trackLine: "One file shows one session. With its plugin on, Uncoil tracks every Claude Code and Codex session, with spend by session and repo.",
   },
   {
-    slug: "ai-cost-estimator",
-    name: "AI cost estimator",
-    title: "Free AI agent cost estimator",
-    description: "Estimate what an AI agent will cost per run, per finished task and per month. Free, no sign-up, nothing leaves your browser.",
-    blurb: "What will my agent cost per run, per task and per month?",
-    group: "Cost",
-    trackLine: "This is a plan. Uncoil shows the real number, run by run.",
-  },
-  {
     slug: "ai-observability-cost-calculator",
     name: "Tracing bill calculator",
     title: "LLM observability pricing calculator: Langfuse, LangSmith, Helicone and Uncoil",

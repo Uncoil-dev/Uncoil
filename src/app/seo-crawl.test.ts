@@ -87,6 +87,16 @@ describe("sitemap crawlability", () => {
     expect(entries.every((e) => e.url.startsWith(`${BASE}/`) || e.url === BASE)).toBe(true);
   });
 
+  it("sends folded pages to the page that now does their job", async () => {
+    const redirects = (await nextConfig.redirects?.()) ?? [];
+    const live = new Set((await sitemap()).map((e) => e.url.replace(BASE, "")));
+    for (const path of ["/switch", "/tools/ai-cost-estimator"]) {
+      const rule = redirects.find((r) => r.source === path);
+      expect(rule?.permanent, path).toBe(true);
+      expect(live.has(rule?.destination ?? ""), path).toBe(true);
+    }
+  });
+
   it("lists no blog post whose own address redirects to another page", async () => {
     const listed = listedPosts(await getPublishedPosts()).map((post) => `/blog/${post.slug}`);
     expect(listed.length).toBeGreaterThan(0);

@@ -212,7 +212,7 @@ export function ProjectSwitcher({
           <Plus className="size-4" />
           <span>New project</span>
         </DropdownMenuItem>
-        {synthetic ? null : <WorkspaceMenuItems />}
+        {synthetic ? null : <WorkspaceMenuItems onDone={() => setOpen(false)} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );

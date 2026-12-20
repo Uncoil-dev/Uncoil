@@ -32,7 +32,7 @@ export function WorkspaceLine() {
 }
 
 /** Workspace part of the project picker menu: the list and its settings for people in teams, and New workspace for everyone. */
-export function WorkspaceMenuItems() {
+export function WorkspaceMenuItems({ onDone }: { onDone: () => void }) {
   const { rows, active, hasTeams, pick, router } = useWorkspaces();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -45,6 +45,7 @@ export function WorkspaceMenuItems() {
     if (result.error || !result.data) return setError(result.error?.message || "Could not create the workspace.");
     setName("");
     setCreating(false);
+    onDone();
     await pick(result.data.id);
   }
 

@@ -677,8 +677,9 @@ export const getProjectByApiKey = query({
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
       planTier: account ? projectPlanTier({ planTier: account.planTier, pastDueSince: account.pastDueSince }, Date.now()) : projectPlanTier(project, Date.now()),
-      // The account whose shared monthly spans this project draws from. Owners not yet moved to an account keep per-project counts.
-      ownerId: account ? account.ownerId : undefined,
+      // The account whose shared monthly spans this project draws from. A Free owner who never opened checkout has no account row
+      // yet and still shares one count; only a project paid for on its own, before plans moved to the account, counts alone.
+      ownerId: account ? account.ownerId : project.stripeSubscriptionId ? undefined : owner,
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };

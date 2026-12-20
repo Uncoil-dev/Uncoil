@@ -920,7 +920,7 @@ export async function unlabelledFinishedRunIds(projectId: string, limit: number)
 }
 
 export type FailureImpactRow = {
-  failureType: string; runs: number; recovered: number; users: number; replied: number; frustrated: number;
+  failureType: string; runs: number; /** Runs whose status is failed. */ failed: number; recovered: number; users: number; replied: number; frustrated: number;
   costUsd: number; wastedAfterFailureUsd: number; avgTimeToFailMs: number; previousRuns: number;
 };
 
@@ -950,7 +950,7 @@ async function readFailureImpact(projectId: string, fromMs: number, toMs: number
   const [types, series] = await Promise.all([
     // Aliases differ from the column names: ClickHouse would otherwise read `replied` inside a later aggregate as the alias.
     tinybirdRows<Record<string, string | number>>(`
-      SELECT failureType, countIf(${cur}) AS runCount, countIf(${cur} AND status = 'recovered') AS recoveredRuns,
+      SELECT failureType, countIf(${cur}) AS runCount, countIf(${cur} AND status = 'failed') AS failedRunCount, countIf(${cur} AND status = 'recovered') AS recoveredRuns,
         uniqExactIf(endUserId, ${cur} AND endUserId != '') AS userCount, countIf(${cur} AND replied = 1) AS repliedRuns,
         countIf(${cur} AND replied = 1 AND frustrated = 1) AS frustratedRuns, sumIf(costUsd, ${cur}) AS totalCost,
         sumIf(wastedAfterFailureUsd, ${cur}) AS wastedCost, avgIf(timeToFailMs, ${cur} AND timeToFailMs > 0) AS meanTimeToFail,
@@ -962,7 +962,7 @@ async function readFailureImpact(projectId: string, fromMs: number, toMs: number
   ]);
   return {
     types: types.map((row) => ({
-      failureType: String(row.failureType), runs: num(row.runCount), recovered: num(row.recoveredRuns), users: num(row.userCount),
+      failureType: String(row.failureType), runs: num(row.runCount), failed: num(row.failedRunCount), recovered: num(row.recoveredRuns), users: num(row.userCount),
       replied: num(row.repliedRuns), frustrated: num(row.frustratedRuns), costUsd: num(row.totalCost),
       wastedAfterFailureUsd: num(row.wastedCost), avgTimeToFailMs: num(row.meanTimeToFail), previousRuns: num(row.previousRunCount),
     })),

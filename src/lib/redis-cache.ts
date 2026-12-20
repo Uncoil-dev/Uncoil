@@ -118,6 +118,17 @@ export async function consumeRateLimit(
   };
 }
 
+/** Gives back part of a count taken by `consumeRateLimit`, never below zero. A missing key (expired window) is left alone. */
+export async function returnRateLimit(key: string, amount: number) {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  await client.eval(
+    `local current = tonumber(redis.call('GET', KEYS[1]))
+     if current then redis.call('SET', KEYS[1], math.max(0, current - tonumber(ARGV[1])), 'KEEPTTL') end`,
+    { keys: [key], arguments: [String(Math.max(0, Math.floor(amount)))] },
+  );
+}
+
 export async function peekRateLimit(key: string, limit: number) {
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");

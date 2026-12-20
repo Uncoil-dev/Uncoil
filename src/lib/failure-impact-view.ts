@@ -32,10 +32,10 @@ export function failureImpactView(rows: FailureImpactRow[], sort: FailureSort = 
   });
   const order = FAILURE_TYPES.map((type) => type.id as string);
   types.sort((a, b) => (sort === "cost" ? b.costUsd - a.costUsd : b.runs - a.runs) || order.indexOf(a.id) - order.indexOf(b.id));
-  // Same definition as the Tracing error rate: every run that ended failed or recovered, typed or not, over all labelled runs.
+  // Same definition as the Tracing error rate: every run that ended failed, typed or not, over all labelled runs.
   const erroredRuns = rows.reduce((sum, row) => sum + row.failed, 0);
   return {
-    allRuns, failedRuns, erroredRuns, errorRate: errorRateShare({ traces: allRuns, errors: erroredRuns }), recoveredRuns: typed.reduce((sum, row) => sum + row.recovered, 0),
+    allRuns, failedRuns, erroredRuns, errorRate: errorRateShare({ traces: allRuns, errors: erroredRuns }), recoveredRuns: rows.reduce((sum, row) => sum + row.recovered, 0),
     failedShare: allRuns ? failedRuns / allRuns : 0,
     costUsd: types.reduce((sum, row) => sum + row.costUsd, 0),
     wastedAfterFailureUsd: types.reduce((sum, row) => sum + row.wastedAfterFailureUsd, 0),

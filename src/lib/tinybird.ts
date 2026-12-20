@@ -927,7 +927,7 @@ export type FailureImpactRow = {
 /**
  * Impact of each failure type between `fromMs` and `toMs`, with the run count for the period of the same length
  * just before it, and runs per hour (spans up to two days) or per day for each type. The row with an empty
- * failureType holds the runs that did not fail, so shares can be taken of all runs.
+ * failureType holds runs with no failure type (most of them did not fail), so shares can be taken of all runs.
  */
 export async function failureImpact(projectId: string, fromMs: number, toMs: number) {
   try {

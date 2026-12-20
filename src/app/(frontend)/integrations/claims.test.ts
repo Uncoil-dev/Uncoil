@@ -37,7 +37,7 @@ describe("integrations page claims", () => {
   it("finds a tool however its name is typed", () => {
     const find = (q: string) => TILES.filter((t) => matches(t, q, "all")).map((t) => t.name);
     expect(find("nextjs")).toContain("Next.js");
-    expect(find("open telemetry")).toContain("OpenTelemetry");
+    expect(find("llama index")).toContain("LlamaIndex");
     expect(TILES.filter((t) => matches(t, "", "alerts")).every((t) => t.group === "alerts")).toBe(true);
   });
 });

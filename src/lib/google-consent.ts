@@ -3,7 +3,8 @@ import { CONSENT_COOKIE, CONSENT_KEY, CONSENT_VERSION } from "./consent.ts";
 /**
  * Inline script that must run before the GTM container loads. It sets Google
  * consent mode defaults to denied, then restores what the visitor already chose
- * in the consent banner (shared cookie first, then local storage): analytics grants analytics storage, marketing grants
+ * in the consent banner (shared cookie first, then local storage): analytics
+ * grants analytics storage, marketing grants
  * the three Google ad signals.
  */
 export function googleConsentBootstrap(key = CONSENT_KEY, version = CONSENT_VERSION, cookie = CONSENT_COOKIE): string {

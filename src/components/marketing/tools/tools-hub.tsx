@@ -28,7 +28,7 @@ export const sources: readonly { what: string; basis: string; when: string }[] =
 ];
 
 /** Tools whose limit is "this is one paste, not your real traffic". */
-const limitSlugs = ["agent-log-checker", "token-counter", "ai-cost-estimator", "rate-limit-calculator"] as const;
+const limitSlugs = ["agent-log-checker", "token-counter", "rate-limit-calculator"] as const;
 
 /** A real Uncoil screen for each shelf: the part of the product that does that job on every run. */
 const SCREENS: Record<ToolEntry["group"], { src: string; w: number; h: number; alt: string; name: string }> = {

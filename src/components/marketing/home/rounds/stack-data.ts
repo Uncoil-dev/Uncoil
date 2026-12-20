@@ -1,6 +1,6 @@
 // The "works with" groups on the homepage. Every name is something the SDKs, the OTLP endpoint or a
-// documented alert channel supports today, and each one opens its own setup page; a test checks
-// that every link leads to a page that exists.
+// documented alert channel supports today. Each one opens an
+// indexed setup page, and a test checks that every link leads to a page in the sitemap.
 
 export type Tool = { name: string; mark: string; href: string };
 export type Group = { id: string; title: string; tools: readonly Tool[]; more?: string };
@@ -12,7 +12,7 @@ export const GROUPS: readonly Group[] = [
     tools: [
       { name: "Python", mark: "Py", href: "/docs/python" },
       { name: "TypeScript", mark: "TS", href: "/docs/typescript" },
-      { name: "OpenTelemetry", mark: "OT", href: "/integrations/opentelemetry" },
+      { name: "OpenTelemetry", mark: "OT", href: "/docs/integrations" },
       { name: "HTTP API", mark: "{}", href: "/docs/api" },
     ],
   },
@@ -20,23 +20,23 @@ export const GROUPS: readonly Group[] = [
     id: "gateways",
     title: "Gateways and local models",
     tools: [
-      { name: "LiteLLM", mark: "Li", href: "/integrations/litellm" },
-      { name: "OpenRouter", mark: "OR", href: "/integrations/openrouter" },
-      { name: "Ollama", mark: "Ol", href: "/integrations/ollama" },
-      { name: "NVIDIA NIM", mark: "NI", href: "/integrations/nvidia-nim" },
+      { name: "LiteLLM", mark: "Li", href: "/docs/integrations" },
+      { name: "OpenRouter", mark: "OR", href: "/docs/provider-integrations" },
+      { name: "Ollama", mark: "Ol", href: "/integrations" },
+      { name: "NVIDIA NIM", mark: "NI", href: "/integrations" },
     ],
   },
   {
     id: "frameworks",
     title: "Agent frameworks",
     tools: [
-      { name: "LangChain", mark: "LC", href: "/integrations/langchain" },
+      { name: "LangChain", mark: "LC", href: "/docs/integrations" },
       { name: "LangGraph", mark: "LG", href: "/integrations/langgraph" },
       { name: "Vercel AI SDK", mark: "AI", href: "/integrations/vercel-ai-sdk" },
       { name: "OpenAI Agents SDK", mark: "Ag", href: "/integrations/openai-agents-sdk" },
       { name: "LlamaIndex", mark: "LI", href: "/integrations/llamaindex" },
       { name: "CrewAI", mark: "Cr", href: "/integrations/crewai" },
-      { name: "Mastra", mark: "Ma", href: "/integrations/mastra" },
+      { name: "Mastra", mark: "Ma", href: "/docs/mastra" },
       { name: "Pydantic AI", mark: "Pd", href: "/integrations/pydantic-ai" },
       { name: "AutoGen", mark: "AG", href: "/integrations/autogen" },
     ],
@@ -46,14 +46,14 @@ export const GROUPS: readonly Group[] = [
     id: "providers",
     title: "Model providers",
     tools: [
-      { name: "OpenAI", mark: "OA", href: "/integrations/openai" },
-      { name: "Anthropic", mark: "An", href: "/integrations/anthropic" },
-      { name: "Google Gemini", mark: "Ge", href: "/integrations/google-gemini" },
-      { name: "Azure OpenAI", mark: "Az", href: "/integrations/azure-openai" },
-      { name: "AWS Bedrock", mark: "Br", href: "/integrations/aws-bedrock" },
-      { name: "Mistral", mark: "Mi", href: "/integrations/mistral" },
-      { name: "Groq", mark: "Gq", href: "/integrations/groq" },
-      { name: "DeepSeek", mark: "DS", href: "/integrations/deepseek" },
+      { name: "OpenAI", mark: "OA", href: "/docs/provider-integrations" },
+      { name: "Anthropic", mark: "An", href: "/docs/provider-integrations" },
+      { name: "Google Gemini", mark: "Ge", href: "/docs/provider-integrations" },
+      { name: "Azure OpenAI", mark: "Az", href: "/integrations" },
+      { name: "AWS Bedrock", mark: "Br", href: "/integrations" },
+      { name: "Mistral", mark: "Mi", href: "/docs/provider-integrations" },
+      { name: "Groq", mark: "Gq", href: "/docs/provider-integrations" },
+      { name: "DeepSeek", mark: "DS", href: "/integrations" },
     ],
   },
   {

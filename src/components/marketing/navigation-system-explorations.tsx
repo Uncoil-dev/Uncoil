@@ -222,7 +222,7 @@ export function NavigationSystemExplorations({
                 A continuous production feedback loop
               </span>
               <Link
-                href="/product/lifecycle"
+                href="/product/evaluation-engine"
                 className="inline-flex items-center gap-2 border-b border-[#f4d44d] pb-1 font-mono text-[9px] uppercase tracking-[0.12em] text-[#f4d44d] hover:text-white"
               >
                 Explore lifecycle <ArrowUpRight className="size-3" />
@@ -247,8 +247,8 @@ export function NavigationSystemExplorations({
               {[
                 ["Support", "Escalations, retrieval, handoffs", "/product/failures"],
                 ["Research", "Sources, browsing, synthesis", "/product/trace-viewer"],
-                ["Automation", "Workflows, retries, stalls", "/product/lifecycle"],
-                ["Tool calling", "APIs, loops, hidden spend", "/product/tool-calls"],
+                ["Automation", "Workflows, retries, stalls", "/product/evaluation-engine"],
+                ["Tool calling", "APIs, loops, hidden spend", "/product/trace-viewer"],
               ].map(([title, body, href], index) => (
                 <Link
                   key={title}

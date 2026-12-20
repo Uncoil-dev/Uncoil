@@ -37,6 +37,8 @@ describe("brand structured data", () => {
     expect(org.sameAs).toEqual(BRAND_PROFILES);
     for (const url of ORG_PROFILES) expect(BRAND_PROFILES).toContain(url);
     expect(BRAND_PROFILES).toContain("https://github.com/Uncoil-dev");
+    expect(BRAND_PROFILES).toContain("https://www.linkedin.com/company/uncoil-dev");
+    expect(BRAND_PROFILES).toContain("https://x.com/uncoil_dev");
     expect(BRAND_PROFILES).toContain("https://alternativeto.net/software/uncoil/about/");
     expect(new Set(BRAND_PROFILES).size).toBe(BRAND_PROFILES.length);
   });

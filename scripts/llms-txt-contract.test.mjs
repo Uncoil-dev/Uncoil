@@ -76,10 +76,10 @@ test("llms.txt lists every /product/<feature> page", async () => {
   }
 });
 
-test("llms.txt leaves out the noindexed use case pages", async () => {
+test("llms.txt leaves out the removed use case pages", async () => {
   const source = await readFile(LLMS_PATH, "utf8");
   const linked = [...source.matchAll(/\]\(https:\/\/www\.uncoil\.dev\/use-cases\/([^)#?]+)\)/g)].map((match) => match[1]);
-  assert.deepEqual(linked, [], "use case pages are noindex, so llms.txt should not list them");
+  assert.deepEqual(linked, [], "use case pages return 410, so llms.txt should not list them");
 });
 
 test("llms.txt only describes integration statuses the integrations page shows", async () => {

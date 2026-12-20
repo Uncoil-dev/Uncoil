@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getTool, relatedTools, toolPath, tools } from "./registry.ts";
+import { fitDescription, fitTitleText } from "../seo.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { VENDOR_PRICES_AS_OF } from "./observability-bill.ts";
 import { getModel, models, PRICES_CHECKED_LABEL, providers } from "./models.ts";
@@ -20,6 +21,13 @@ test("every tool has required fields filled in", () => {
       assert.ok(t[key].trim().length > 0, `${t.slug}.${key} is empty`);
     }
     assert.ok(groups.includes(t.group), `${t.slug} has unknown group ${t.group}`);
+  }
+});
+
+test("every tool's search title or description names Uncoil", () => {
+  for (const t of tools) {
+    const snippet = `${fitTitleText(t.title)} ${fitDescription(t.description)}`;
+    assert.match(snippet, /Uncoil/, `${t.slug} never says Uncoil in its title or description`);
   }
 });
 

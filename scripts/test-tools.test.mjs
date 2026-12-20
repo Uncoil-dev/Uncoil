@@ -33,7 +33,6 @@ const PREVIOUSLY_LISTED = [
   "src/lib/auto-scoring.test.ts",
   "src/lib/billing-links.test.ts",
   "src/lib/cli-login.test.ts",
-  "src/lib/cost-estimator.test.ts",
   "src/lib/dataset-import.test.ts",
   "src/lib/demo/demo-data.test.ts",
   "src/lib/demo/demo-queries.test.ts",

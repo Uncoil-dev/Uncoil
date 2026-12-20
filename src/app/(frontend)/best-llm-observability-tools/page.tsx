@@ -5,7 +5,7 @@ import { Closing } from "@/components/marketing/home/closing";
 
 export const metadata = pageMetadata({
   title: "Best LLM observability tools (2026): free plans and prices",
-  description: "Compare LLM observability and monitoring tools: free plans, first paid prices and self-hosting for Langfuse, LangSmith, Helicone, Arize Phoenix, Opik and more.",
+  description: "Compare LLM observability tools: free plans, first paid prices and self-hosting for Langfuse, LangSmith, Helicone, Arize Phoenix, Opik, Uncoil and more.",
   path: "/best-llm-observability-tools",
 });
 

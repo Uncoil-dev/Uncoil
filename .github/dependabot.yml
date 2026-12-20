@@ -41,6 +41,10 @@ updates:
 
   - package-ecosystem: "pip"
     directory: "/packages/python-sdk"
+    # The SDK is a published library: keep its ">=" minimums so users are not
+    # forced onto the newest releases (raising them dropped Python 3.8).
+    # Exact test pins still move to the latest versions.
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: "weekly"
     cooldown:

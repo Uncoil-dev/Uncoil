@@ -73,7 +73,7 @@ export function SetupPage({
         </div>
         <h1 className="mt-2 font-pixel text-[clamp(1.75rem,3.5vw,2.5rem)] leading-none tracking-[-0.05em]">{title}</h1>
         <p className="mt-3 max-w-2xl font-sans text-[13px] leading-5 text-[#8B93A1]">{purpose}</p>
-        {progress ? <div className="mt-5">{progress}</div> : null}
+        {progress ? <div className={`mt-5 ${scene ? "xl:pr-[324px]" : ""}`}>{progress}</div> : null}
         {scene ? <div className="absolute bottom-5 right-0 hidden xl:block">{scene}</div> : null}
       </header>
       <div className="mt-6">{children}</div>

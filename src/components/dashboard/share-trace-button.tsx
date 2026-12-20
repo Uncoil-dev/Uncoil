@@ -21,8 +21,8 @@ const styles = {
     error: "text-red-700",
   },
   dark: {
-    button: "flex h-7 items-center gap-1.5 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50",
-    trigger: "flex h-7 items-center gap-1.5 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]",
+    button: "flex h-7 max-sm:h-10 items-center gap-1.5 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50",
+    trigger: "flex h-7 max-sm:h-10 items-center gap-1.5 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]",
     pop: "rounded-md border border-[#262C35] bg-[#14181E] text-[#E6E9EE] shadow-[0_16px_40px_rgba(0,0,0,0.6)]",
     label: "text-[#8B93A1]",
     body: "text-[#A9B0BC]",
@@ -136,7 +136,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
                 <input type="checkbox" checked={hideContent} onChange={(event) => setHideContent(event.target.checked)} />
                 Hide inputs and outputs (show steps, timing and cost only)
               </label>
-            <button type="button" disabled={busy} onClick={() => void createAndCopy()} className={`h-9 w-full font-mono text-[11px] uppercase disabled:opacity-50 ${s.primary}`}>{busy ? "Creating…" : copied ? "Link copied" : "Create link and copy"}</button>
+            <button type="button" disabled={busy} onClick={() => void createAndCopy()} className={`h-9 w-full font-mono text-[11px] uppercase disabled:opacity-50 max-sm:h-10 ${s.primary}`}>{busy ? "Creating…" : copied ? "Link copied" : "Create link and copy"}</button>
             </div>
           )}
           <div className={`border-t pt-3 ${s.rule}`}>

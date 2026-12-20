@@ -12,6 +12,10 @@ export type FeedbackState = {
   rate: (runId: string, next: boolean) => void;
   failed: string | null;
   failedChecks: Record<string, string>;
+  /** Every failed check per run, newest first. Older servers send only failedChecks. */
+  allFailedChecks?: Record<string, string[]>;
+  /** True for a run whose check read hit its limit, so older check results may be missing. */
+  checksIncomplete?: Record<string, boolean>;
   /** Boolean checks whose latest result passed, per run. A run in neither map has no recorded check result. */
   passedChecks: Record<string, string[]>;
   /** False only while an enabled query is waiting for results. */
@@ -40,7 +44,25 @@ export function useFeedback(projectId: string, runIds: string[], enabled: boolea
       .finally(() => setPending((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== runId))));
   }, [projectId, save, value]);
 
-  return useMemo(() => ({ value, rate, failed, failedChecks: saved?.failedChecks ?? {}, passedChecks: saved?.passedChecks ?? {}, checksLoaded: !querying || saved !== undefined }), [value, rate, failed, saved, querying]);
+  return useMemo(() => ({
+    value, rate, failed, failedChecks: saved?.failedChecks ?? {}, passedChecks: saved?.passedChecks ?? {},
+    allFailedChecks: saved?.allFailedChecks ?? {}, checksIncomplete: saved?.checksIncomplete ?? {},
+    checksLoaded: !querying || saved !== undefined,
+  }), [value, rate, failed, saved, querying]);
+}
+
+/** Every failed check name for a run, falling back to the single newest one from an older server. */
+export function failedChecksFor(feedback: Pick<FeedbackState, "failedChecks" | "allFailedChecks">, runId: string): string[] {
+  const all = feedback.allFailedChecks?.[runId];
+  if (all?.length) return all;
+  const one = feedback.failedChecks[runId];
+  return one ? [one] : [];
+}
+
+/** The first failed check, plus a count of the others: "accuracy +1 more". */
+export function failedCheckLabel(names: string[]): string | undefined {
+  if (!names.length) return undefined;
+  return names.length === 1 ? names[0] : `${names[0]} +${names.length - 1} more`;
 }
 
 const Thumb = ({ down }: { down?: boolean }) => (
@@ -56,7 +78,7 @@ export function FeedbackCell({ runId, feedback }: { runId: string; feedback: Fee
     return (
       <button type="button" aria-pressed={on} aria-label={on ? `${label} (saved). Press again to undo` : label} title={on ? "Saved. Press again to undo" : label}
         onClick={(event) => { event.stopPropagation(); feedback.rate(runId, next); }}
-        className={`flex size-6 items-center justify-center border transition-colors ${on ? active : "border-[#262C35] text-[#6B7380] hover:border-[#4A5260] hover:text-white"}`}>
+        className={`flex size-6 items-center justify-center border transition-colors max-sm:size-10 ${on ? active : "border-[#262C35] text-[#6B7380] hover:border-[#4A5260] hover:text-white"}`}>
         <Thumb down={!next} />
       </button>
     );

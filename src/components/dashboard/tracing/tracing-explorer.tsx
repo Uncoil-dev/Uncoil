@@ -18,7 +18,7 @@ import { looksLikeSentence } from "@/lib/plain-words-filter";
 import { LoadError } from "./load-error";
 import { SearchBox } from "./search-box";
 import { MeaningResults } from "./meaning-results";
-import { FeedbackCell, useFeedback, type FeedbackState } from "./feedback";
+import { FeedbackCell, failedCheckLabel, failedChecksFor, useFeedback, type FeedbackState } from "./feedback";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
 import { EnvironmentSwitch } from "../environment-switch";
 import { withRememberedEnvironment } from "@/lib/dashboard-environment";
@@ -40,6 +40,7 @@ import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
 import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
 import { StatusCell } from "./status-cell";
+import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
 import { markColdLoad } from "../cold-load-marks";
@@ -67,6 +68,10 @@ export type TraceQuery = Record<string, string>;
 
 const COLUMN_STORAGE = "uncoil.tracing.columns";
 const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
+/** Error group page sizes: the default, then one step per click, up to the server cap of 100. */
+const ERROR_GROUP_SIZES = [20, 50, 100];
+/** Convex returns at most this many saved explanations per request. */
+const MAX_EXPLANATION_SIGNATURES = 50;
 /** URL keys that change the view, not the data, so they are not sent to the API. */
 const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
 const EDGE_SEPARATOR = "\u2192";
@@ -124,6 +129,19 @@ function readColumns(): string[] {
   return DEFAULT_COLUMNS;
 }
 
+/**
+ * Signed-in project pages mount only in the browser, after the client-side project gate, so their first render can
+ * read this browser's choices and the first list request already carries them. The public demo may be server
+ * rendered, so it keeps the defaults until hydration.
+ */
+function readsChoicesOnFirstRender(projectId: string) {
+  return typeof window !== "undefined" && projectId !== DEMO_PROJECT_ID;
+}
+
+function readErrorsOpen() {
+  try { return window.localStorage.getItem(ERRORS_STORAGE) !== "closed"; } catch { return true; }
+}
+
 type PanelProps = ComponentProps<typeof ErrorGroupsPanel>;
 
 /** The error groups list with resolving wired to the project; the public demo project stays read-only. */
@@ -135,7 +153,7 @@ function GroupsPanel({ projectId, onResolved, onToggleShowResolved, ...props }: 
 function ResolvableGroupsPanel({ projectId, onResolved, ...props }: Omit<PanelProps, "onResolve"> & { projectId: string; onResolved: () => void }) {
   const resolve = useMutation(api.errorGroups.resolve);
   const groups = useMemo(() => props.data?.groups ?? [], [props.data]);
-  const unexplained = useMemo(() => groups.filter((group) => !suggestGroupFix(group)).map((group) => group.id), [groups]);
+  const unexplained = useMemo(() => groups.filter((group) => !suggestGroupFix(group)).map((group) => group.id).slice(0, MAX_EXPLANATION_SIGNATURES), [groups]);
   const saved = useQuery(api.errorGroups.explanations, unexplained.length ? { projectId: projectId as Id<"projects">, signatures: unexplained } : "skip");
   // Saved rows can predate the safety rules, so each is checked against its group before it is shown.
   const safeSaved = useMemo(() => Object.fromEntries(Object.entries(saved ?? {}).map(([id, fix]) => [id, safeGroupExplanation(fix, groups.find((group) => group.id === id) ?? {})])), [saved, groups]);
@@ -175,7 +193,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [searchError, setSearchError] = useState("");
   // The open search by meaning, with the filters it ran on, so live refreshes do not start (and pay for) a new one.
   const [meaning, setMeaning] = useState<{ text: string; params: string } | null>(null);
-  const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMNS);
+  const [columns, setColumns] = useState<string[]>(() => readsChoicesOnFirstRender(projectId) ? columnsFromUrl(currentUrlQuery().columns) ?? readColumns() : DEFAULT_COLUMNS);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const [live, setLive] = useTracingLive();
@@ -183,7 +201,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   const [starredOnly, setStarredOnly] = useState(false);
   const starredIds = useStarred();
-  const [errorsOpen, setErrorsOpen] = useState(true);
+  const [errorsOpen, setErrorsOpen] = useState(() => !readsChoicesOnFirstRender(projectId) || readErrorsOpen());
   // Label of the last clicked error group, for its chip when the group is not in the current list.
   const [pickedGroup, setPickedGroup] = useState<{ id: string; label: string } | null>(null);
   const [pathsOpen, setPathsOpen] = usePathsOpen();
@@ -208,15 +226,15 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [projectId, selected]);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
 
-  // Column choice lives in this browser's storage, which only exists after hydration.
+  // The server-rendered demo reads the column choice from this browser's storage after hydration.
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { setColumns(columnsFromUrl(currentUrlQuery().columns) ?? readColumns()); }, []);
+  useEffect(() => { if (projectId === DEMO_PROJECT_ID) setColumns(columnsFromUrl(currentUrlQuery().columns) ?? readColumns()); }, [projectId]);
   // Phones start with the filter sidebar collapsed so the traces are visible first.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (window.matchMedia("(max-width: 767px)").matches) setFiltersOpen(false); }, []);
   // The error-groups panel's open/closed choice is remembered per browser.
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { try { if (window.localStorage.getItem(ERRORS_STORAGE) === "closed") setErrorsOpen(false); } catch {} }, []);
+  useEffect(() => { if (!readErrorsOpen()) setErrorsOpen(false); }, []);
   // Relative start times ("2m ago") stay correct between data refreshes.
   useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 10_000); return () => clearInterval(timer); }, []);
 
@@ -241,6 +259,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const apiParams = useMemo(() => {
     return traceRequestParams(listInput, now);
   }, [listInput, now]);
+  // Error groups start at 20. A click on "Show more groups" asks for the next size with the same filters and window;
+  // changing any filter goes back to 20.
+  const [groupSize, setGroupSize] = useState({ key: "", size: ERROR_GROUP_SIZES[0] });
+  const errorLimit = groupSize.key === listKey ? groupSize.size : ERROR_GROUP_SIZES[0];
+  const nextGroupSize = ERROR_GROUP_SIZES.find((size) => size > errorLimit);
   // The activity grid follows the filters but ignores the time range.
   const activityParams = useMemo(() => {
     const params = new URLSearchParams(apiParams);
@@ -257,13 +280,16 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [apiParams]);
   const listParams = useMemo(() => {
     const params = new URLSearchParams(apiParams);
-    if (errorsOpen && listInput.mode !== "map") params.set("errors", "1");
+    if (errorsOpen && listInput.mode !== "map") {
+      params.set("errors", "1");
+      if (errorLimit > ERROR_GROUP_SIZES[0]) params.set("errorLimit", String(errorLimit));
+    }
     // Optional columns are read only for the traces on the page, and only while their column is on.
     const extras = extraIdsFor(columns), meta = metaKeysFor(columns);
     if (extras.length) params.set("extras", encodeValues(extras));
     if (meta.length) params.set("meta", encodeValues(meta));
     return params;
-  }, [apiParams, errorsOpen, listInput.mode, columns]);
+  }, [apiParams, errorsOpen, errorLimit, listInput.mode, columns]);
   const requestKey = listParams.toString();
   const loading = settledKey !== requestKey;
   // While a view loads, the last answer for the same filters (from this visit or an earlier one) shows at
@@ -275,8 +301,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const keptView = kept && kept.ageMs < KEPT_VIEW_MAX_AGE_MS ? kept.value : undefined;
   const data = keptView ?? loaded;
   const facets = keptView ? keptView.facets ?? {} : loadedFacets;
-  // Both demo summaries scan the generated history on the same server as the trace list.
-  const deferSummaries = projectId === DEMO_PROJECT_ID && !loaded && loading;
+  // Give the list priority over secondary summaries on the first load.
+  const deferSummaries = !data && loading;
 
   useEffect(() => {
     const id = ++requestId.current;
@@ -560,7 +586,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   return (
     <div className="flex min-h-svh flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
       <ShortcutHelpDialog page="tracing" open={helpOpen} onOpenChange={setHelpOpen} />
-      <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
+      <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2 max-sm:gap-1.5 max-sm:px-2 max-sm:py-1.5">
         <PageTitle>Tracing</PageTitle>
         <form
           className="flex min-w-[220px] flex-1 items-center gap-2 rounded-md border border-[#262C35] bg-[#111418] px-2.5 focus-within:border-[#4A5260]"
@@ -580,7 +606,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           onCustom={(from, to) => { const current = Date.now(); setNow(current); update({ from: String(from), to: String(Math.min(to, current)) }); }}
           onReset={() => update({ from: "", to: "" })} />
         <LiveToggle live={live} fixedWindow={Boolean(query.from || query.to)} onToggle={() => { if (!live) setNow(Date.now()); setLive(!live); }} />
-        <button type="button" onClick={() => setNow(Date.now())} className="h-8 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Refresh</button>
+        <button type="button" onClick={() => setNow(Date.now())} className="h-8 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:h-10">Refresh</button>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-wrap">
@@ -615,16 +641,17 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         ) : null}
 
         <section className="flex min-w-0 flex-[999_1_560px] flex-col">
-          <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
-            {projectId === DEMO_PROJECT_ID ? null : <a href={`/dashboard/${encodeURIComponent(projectId)}/steps?${new URLSearchParams(Object.fromEntries(Object.entries(query).filter(([key]) => !["trace", "view", "mode", "page"].includes(key))))}`} className="h-7 border border-[#262C35] px-2.5 py-1 text-xs text-[#C9CED6] hover:text-white" aria-label="Steps, opens with the current filters">Steps</a>}
+          <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3 max-sm:gap-2 max-sm:px-2 max-sm:pt-2">
+            {projectId === DEMO_PROJECT_ID ? null : <a href={`/dashboard/${encodeURIComponent(projectId)}/steps?${new URLSearchParams(Object.fromEntries(Object.entries(query).filter(([key]) => !["trace", "view", "mode", "page"].includes(key))))}`} className="h-7 border border-[#262C35] px-2.5 py-1 text-xs max-sm:flex max-sm:h-10 max-sm:items-center text-[#C9CED6] hover:text-white" aria-label="Steps, opens with the current filters">Steps</a>}
             <div role="group" aria-label="Show traces as" className="flex max-w-full flex-wrap rounded-md border border-[#262C35] p-0.5 text-xs">
               {([["", "List"], ["chart", "Chart"]] as const).map(([mode, label]) => {
                 const active = chartMode === (mode === "chart");
-                return <button key={label} type="button" aria-pressed={active} onClick={() => update({ mode }, false)} className={`h-6 rounded px-2.5 ${active ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>{label}</button>;
+                return <button key={label} type="button" aria-pressed={active} onClick={() => update({ mode }, false)} className={`h-6 rounded px-2.5 max-sm:h-10 max-sm:px-4 ${active ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>{label}</button>;
               })}
             </div>
-            {!filtersOpen ? <button type="button" onClick={() => setFiltersOpen(true)} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Show filters</button> : null}
-            <div role="group" aria-label="Quick filters" className="flex gap-1.5 text-xs">
+            <button type="button" onClick={() => { const box = document.getElementById("trace-rows"); box?.scrollIntoView({ block: "start" }); box?.focus({ preventScroll: true }); }} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:h-10 sm:hidden">Jump to traces</button>
+            {!filtersOpen ? <button type="button" onClick={() => setFiltersOpen(true)} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:h-10">Show filters</button> : null}
+            <div role="group" aria-label="Quick filters" className="flex gap-1.5 text-xs max-sm:gap-2">
               {([
                 { label: "Failed", active: query.status === "error", patch: { status: "error" }, off: { status: "" }, ready: true },
                 { label: "Slow", active: Boolean(query.minLatencyMs), patch: { minLatencyMs: quick.slow ?? "" }, off: { minLatencyMs: "" }, ready: Boolean(quick.slow), hint: "Runs as slow as the slowest 5%" },
@@ -632,19 +659,19 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               ] as { label: string; active: boolean; patch: TraceQuery; off: TraceQuery; ready: boolean; hint?: string }[]).map((chip) => (
                 <button key={chip.label} type="button" aria-pressed={chip.active} disabled={!chip.ready && !chip.active} title={chip.hint}
                   onClick={() => update(chip.active ? chip.off : chip.patch)}
-                  className={`h-7 rounded-md border px-2.5 disabled:opacity-40 ${chip.active ? "border-[#F4D44D] bg-[#232A34] text-white" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>{chip.label}</button>
+                  className={`h-7 max-sm:h-10 rounded-md border px-2.5 disabled:opacity-40 ${chip.active ? "border-[#F4D44D] bg-[#232A34] text-white" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>{chip.label}</button>
               ))}
             </div>
             {activeFilters.map((filter) => (
-              <button key={filter.key} type="button" onClick={() => update({ [filter.key]: "" })} className="flex h-7 items-center gap-2 rounded-md bg-[#1A1F27] px-2.5 text-xs text-[#E6E9EE] hover:bg-[#232A34]" aria-label={`Remove filter ${filter.label}`}>
+              <button key={filter.key} type="button" onClick={() => update({ [filter.key]: "" })} className="flex h-7 items-center gap-2 max-sm:h-10 rounded-md bg-[#1A1F27] px-2.5 text-xs text-[#E6E9EE] hover:bg-[#232A34]" aria-label={`Remove filter ${filter.label}`}>
                 {filter.label}<span aria-hidden="true" className="text-[#8B93A1]">×</span>
               </button>
             ))}
             {activeFilters.length ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => update(Object.fromEntries(activeFilters.map((f) => [f.key, ""])))}>Clear all</button> : null}
             {/* The right-hand controls belong to the list. In Chart they stay in place, hidden and unfocusable, so the row does not reflow. */}
             <div className={chartMode ? "invisible contents" : "contents"}>
-            <button type="button" onClick={() => exportRows("csv")} disabled={!rows.length || loading || exporting} className="ml-auto h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces that match the filters as CSV (up to 5,000)">Export CSV</button>
-            <button type="button" onClick={() => exportRows("json")} disabled={!rows.length || loading || exporting} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces that match the filters as JSON">Export JSON</button>
+            <button type="button" onClick={() => exportRows("csv")} disabled={!rows.length || loading || exporting} className="ml-auto h-7 max-sm:h-10 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces that match the filters as CSV (up to 5,000)">Export CSV</button>
+            <button type="button" onClick={() => exportRows("json")} disabled={!rows.length || loading || exporting} className="h-7 max-sm:h-10 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces that match the filters as JSON">Export JSON</button>
             <SavedViews projectId={projectId} target="traces" query={query} columns={columns} onApply={applyView} />
             <ColumnsMenu projectId={projectId} rangeParams={rangeParams} columns={columns} onToggle={toggleColumn}
               onReset={() => { setColumns(DEFAULT_COLUMNS); update({ columns: JSON.stringify(DEFAULT_COLUMNS) }, false); try { window.localStorage.removeItem(COLUMN_STORAGE); } catch {} }} />
@@ -662,8 +689,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
           {chartMode ? null : (
             <GroupsPanel projectId={projectId} data={data ? data.errorGroups : undefined} open={errorsOpen} loading={loading} active={query.errorGroup} clock={clock}
-              showResolved={query.showResolved === "1"} onResolved={() => setRefreshKey((key) => key + 1)} onToggleShowResolved={() => update({ showResolved: query.showResolved === "1" ? "" : "1" })}
-              onToggle={toggleErrors} onSuggest={(group) => { if (!group.sampleRunId) return; setFix({ runId: group.sampleRunId, question: fixQuestion(group) }); update({ trace: group.sampleRunId }, false); }} why={why && why.groupId === query.errorGroup ? why.text : undefined}
+              showResolved={query.showResolved === "1"} onResolved={() => { dashboardCache.invalidateProject(projectId); setRefreshKey((key) => key + 1); }} onToggleShowResolved={() => update({ showResolved: query.showResolved === "1" ? "" : "1" })}
+              onToggle={toggleErrors} onLoadMore={nextGroupSize ? () => setGroupSize({ key: listKey, size: nextGroupSize }) : undefined} loadingMore={loading && errorLimit > ERROR_GROUP_SIZES[0]} onSuggest={(group) => { if (!group.sampleRunId) return; setFix({ runId: group.sampleRunId, question: fixQuestion(group) }); update({ trace: group.sampleRunId }, false); }} why={why && why.groupId === query.errorGroup ? why.text : undefined}
               onWhy={(group) => { // Totals only count every failed run while no group filter is on; a second click keeps the first answer.
                 setWhy((current) => current?.groupId === group.id && query.errorGroup === group.id ? current : { groupId: group.id, text: whyFailingAnswer(group, query.errorGroup ? 0 : stats?.errors ?? 0) }); setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: group.id, trace: group.sampleRunId ?? "" }); }}
               onSelect={(group) => { setWhy(null); setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: query.errorGroup === group.id ? "" : group.id }); }} />
@@ -681,7 +708,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               onSelect={(agent, version) => { setPickedVersion({ id: version.id, label: `${agent} v${version.number}` }); update({ version: query.version === version.id ? "" : version.id }); }} />
           )}
 
-          <div className="min-h-0 flex-1 overflow-auto px-4">
+          <div id="trace-rows" tabIndex={-1} className="min-h-0 flex-1 overflow-auto px-4 outline-none max-sm:px-2">
             {error ? (
               <LoadError message={error} onRetry={() => setNow(Date.now())} />
             ) : chartMode ? (
@@ -710,7 +737,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                       const active = sortKey && (query.sort ?? "startedAt") === sortKey;
                       return (
                         <th key={id} scope="col" className="border-b border-[#1F242C] px-2.5 py-1.5 font-medium" aria-sort={active ? ((query.dir ?? "desc") === "asc" ? "ascending" : "descending") : undefined}>
-                          {sortKey ? <button type="button" onClick={() => sortBy(sortKey)} className={`flex items-center gap-1 hover:text-white ${active ? "text-white" : ""}`}>{label}<span aria-hidden="true">{active ? ((query.dir ?? "desc") === "asc" ? "↑" : "↓") : "↕"}</span></button> : label}
+                          {sortKey ? <button type="button" onClick={() => sortBy(sortKey)} className={`flex items-center gap-1 hover:text-white max-sm:min-h-10 ${active ? "text-white" : ""}`}>{label}<span aria-hidden="true">{active ? ((query.dir ?? "desc") === "asc" ? "↑" : "↓") : "↕"}</span></button> : label}
                         </th>
                       );
                     })}
@@ -728,7 +755,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                 </thead>
                 <tbody className={loading ? "opacity-60" : ""}>
                   {rows.map((row) => (
-                    <tr key={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={traceRowLabel(row, feedback.failedChecks[row.runId])}
+                    <tr key={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={`${traceRowLabel(row, failedCheckLabel(failedChecksFor(feedback, row.runId)))}${feedback.checksIncomplete?.[row.runId] ? `. ${OLDER_CHECKS_NOT_READ}` : ""}`}
                       className={`cursor-pointer transition-colors duration-700 ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : Number(row.errorCount) > 0 ? "shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
                       onClick={() => update({ trace: row.runId }, false)}
                       onPointerEnter={() => hoverRow(row.runId)} onPointerDown={() => void prefetchSpans(projectId, row.runId).catch(() => undefined)} onPointerLeave={() => hoverRow(null)} onFocus={() => hoverRow(row.runId)}
@@ -748,7 +775,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             )}
           </div>
 
-          {chartMode ? null : <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1F242C] px-4 py-2 text-xs text-[#8B93A1]">
+          {chartMode ? null : <footer className="flex flex-wrap items-center justify-between gap-3 border-t max-sm:pr-20 border-[#1F242C] px-4 py-2 text-xs text-[#8B93A1]">
             <span>{loading ? "Loading…" : `${compactNumber(total)} traces`}</span>
             <div className="flex items-center gap-3">
               <label className="flex items-center gap-2">Rows
@@ -782,11 +809,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
 function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?: boolean) => void, clock: number, feedback: FeedbackState, projectId: string, costScale: { max: number; median: number }, costsByAgent: Map<string, number[]>) {
   const link = (key: string, value: string) => value
-    ? <button type="button" className="truncate text-[#8AB4FF] hover:underline" onClick={(event) => { event.stopPropagation(); update({ [key]: encodeValues([value]) }); }}>{value}</button>
+    ? <button type="button" className="max-sm:min-h-10 truncate text-[#8AB4FF] hover:underline" onClick={(event) => { event.stopPropagation(); update({ [key]: encodeValues([value]) }); }}>{value}</button>
     : <span className="text-[#4A5260]">—</span>;
   switch (id) {
     case "startedAt": return <time dateTime={new Date(parseTime(row.startedAt)).toISOString()} title={fullTimestamp(row.startedAt)} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.startedAt, clock)}</time>;
-    case "status": return <StatusCell row={row} failedCheck={feedback.failedChecks[row.runId]} passedChecks={feedback.passedChecks[row.runId]} checksLoaded={feedback.checksLoaded} />;
+    case "status": return <StatusCell row={row} failedCheck={failedCheckLabel(failedChecksFor(feedback, row.runId))} passedChecks={feedback.passedChecks[row.runId]} checksLoaded={feedback.checksLoaded} checksIncomplete={Boolean(feedback.checksIncomplete?.[row.runId])} />;
     case "name": return <span className="font-medium">{row.traceName || <span className="font-mono text-xs text-[#8B93A1]">{row.runId.slice(0, 12)}</span>}</span>;
     case "input": return <span className="text-[#C9CED6]">{previewText(row.inputPreview) || <span className="text-[#4A5260]">—</span>}</span>;
     case "output": return <span className="text-[#C9CED6]">{previewText(row.outputPreview) || <span className="text-[#4A5260]">—</span>}</span>;

@@ -161,7 +161,7 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
     close(true);
   };
 
-  const button = "h-8 rounded-md border border-[#262C35] bg-[#111418] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]";
+  const button = "h-8 max-sm:h-10 rounded-md border border-[#262C35] bg-[#111418] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]";
   const input = "h-7 rounded border border-[#262C35] bg-[#0E1115] px-1.5 font-mono text-xs text-[#E6E9EE] [color-scheme:dark]";
   return (
     <div ref={wrapper} role="group" aria-label="Time range" className="relative flex items-center gap-1">

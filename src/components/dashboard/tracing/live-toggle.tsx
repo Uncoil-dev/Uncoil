@@ -27,7 +27,7 @@ export function LiveToggle({ live, fixedWindow, onToggle }: { live: boolean; fix
   return (
     <button type="button" aria-pressed={on} onClick={onToggle} disabled={fixedWindow}
       title={fixedWindow ? "Live updates are off for a fixed window" : on ? "New traces appear automatically. Click to pause." : "Paused. Click to resume live updates."}
-      className="flex h-8 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">
+      className="flex h-8 max-sm:h-10 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">
       <span aria-hidden="true" className={`size-2 rounded-full ${on ? "animate-pulse bg-[#5BE3A0]" : "bg-[#6B7380]"}`} />{on ? "Live" : "Paused"}
     </button>
   );

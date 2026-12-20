@@ -54,6 +54,16 @@ export function changePercent(current: number, previous: number) {
   return ((current - previous) / previous) * 100;
 }
 
+/** Prior spend below this (ten cents) is too small to express a change as a percentage. */
+export const MIN_COMPARABLE_USD = 0.10;
+
+/** Change against the previous period: a percent, "none" when there was no prior spend, "tiny" when it was negligible. */
+export function costChange(current: number, previous: number): { kind: "percent"; percent: number } | { kind: "none" } | { kind: "tiny" } {
+  if (!(previous > 0)) return { kind: "none" };
+  if (previous < MIN_COMPARABLE_USD) return { kind: "tiny" };
+  return { kind: "percent", percent: ((current - previous) / previous) * 100 };
+}
+
 /**
  * Dollar amount with precision that shrinks as the value grows. The tier is picked from the rounded value, so an
  * amount just under a boundary (0.99999, 0.0099999) prints as "$1.00" / "$0.0100" rather than a longer "$1.0000".

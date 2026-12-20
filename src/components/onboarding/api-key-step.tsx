@@ -7,6 +7,7 @@ import { captureAnalytics } from "@/lib/analytics";
 
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
+import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { copyText } from "@/lib/clipboard";
 import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion } from "@/lib/regions";
 import { useMutation } from "convex/react";
@@ -152,7 +153,7 @@ export function ApiKeyStep() {
           {confirmSkip && !copied ? <p className="mt-3 font-sans text-sm text-[#f4d44d]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
         </>
       ) : (
-        <KeyGonePanel projectId={projectId} />
+        <KeyGonePanel projectId={getStoredOnboardingProjectId() || null} />
       )}
       {apiKey ? guidance : null}
     </div>

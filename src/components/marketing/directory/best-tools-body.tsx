@@ -191,7 +191,7 @@ function Answers() {
           <ul className="mt-3 grid gap-1 text-[15px]">
             {[
               ["The AI agent observability guide", "/blog/ai-agent-observability-complete-guide"],
-              ["Send OpenTelemetry traces", "/integrations/opentelemetry"],
+              ["Send OpenTelemetry traces", "/docs/integrations"],
               ["Pricing", "/pricing"],
             ].map(([t, href]) => (
               <li key={href}>

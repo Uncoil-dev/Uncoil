@@ -126,7 +126,7 @@ export function StackFinder({ tiles: TILES }: { tiles: readonly Tile[] }) {
                 <span>Nothing by that name yet. If it exports OpenTelemetry, it already works.</span>
               )}
             </span>
-            <Link href="/integrations/opentelemetry" className={`underline decoration-[#090909]/30 underline-offset-4 hover:decoration-[#090909] ${ring}`}>Set up OpenTelemetry</Link>
+            <Link href="/docs/integrations" className={`underline decoration-[#090909]/30 underline-offset-4 hover:decoration-[#090909] ${ring}`}>Set up OpenTelemetry</Link>
             <span aria-hidden="true">or</span>
             <Link href="/contact" className={`underline decoration-[#090909]/30 underline-offset-4 hover:decoration-[#090909] ${ring}`}>ask for an adapter</Link>
           </p>

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 const measurementId = "G-XW154R1G8Y";
-const consent = JSON.stringify({ version: "2026-09-02", analytics: false, marketing: false });
+const consent = JSON.stringify({ version: "2026-12-19", analytics: false, marketing: false });
 
 test("loads the configured GA4 tag when analytics is enabled", async ({ page }) => {
   const tagRequest = page.waitForRequest((request) =>

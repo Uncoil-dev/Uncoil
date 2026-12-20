@@ -244,7 +244,7 @@ export function TestTwo() {
           <Link href="/tools/ai-observability-cost-calculator" className="inline-flex min-h-12 w-fit items-center gap-2 bg-[#f4d44d] px-6 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-[#090909] shadow-[5px_5px_0_0_#eceae3] transition-[transform,box-shadow] duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[8px_8px_0_0_#eceae3] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
             Run your numbers through the bill calculator <ArrowRight aria-hidden="true" className="size-4" />
           </Link>
-          <Link href="/switch" className="inline-flex min-h-11 w-fit items-center gap-2 text-[15px] underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
+          <Link href="/docs/switching" className="inline-flex min-h-11 w-fit items-center gap-2 text-[15px] underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
             Read how to switch <ArrowRight aria-hidden="true" className="size-4" />
           </Link>
         </div>

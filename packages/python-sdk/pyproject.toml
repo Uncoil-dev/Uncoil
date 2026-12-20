@@ -8,7 +8,7 @@ version = "0.8.1"
 authors = [
   { name="Uncoil Team", email="hello@uncoil.dev" },
 ]
-description = "Uncoil SDK (uncoil.dev): observability, runtime enforcement, and tracing for AI agents."
+description = "Uncoil SDK: AI agent tracing for developers (uncoil.dev). Traces, cost, evaluation and runtime control for AI agents."
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["ai", "agents", "observability", "tracing", "llm", "llm-observability", "agent-tracing", "opentelemetry", "cost-tracking", "langchain", "openai", "anthropic"]

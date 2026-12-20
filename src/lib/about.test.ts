@@ -26,11 +26,19 @@ describe("brand structured data", () => {
     expect(site.alternateName).toContain("uncoil.dev");
   });
 
+  it("states what Uncoil is and who runs it, so the name is not confused with other companies", () => {
+    const [org] = BRAND_JSON_LD;
+    expect(org.description).toContain("AI agent tracing for developers");
+    expect(org.founder).toMatchObject({ "@type": "Person", name: "Kristoffer Bon" });
+  });
+
   it("points sameAs at every public profile, the package pages included", () => {
     const [org] = BRAND_JSON_LD;
     expect(org.sameAs).toEqual(BRAND_PROFILES);
     for (const url of ORG_PROFILES) expect(BRAND_PROFILES).toContain(url);
     expect(BRAND_PROFILES).toContain("https://github.com/Uncoil-dev");
+    expect(BRAND_PROFILES).toContain("https://www.linkedin.com/company/uncoil-dev");
+    expect(BRAND_PROFILES).toContain("https://x.com/uncoil_dev");
     expect(BRAND_PROFILES).toContain("https://alternativeto.net/software/uncoil/about/");
     expect(new Set(BRAND_PROFILES).size).toBe(BRAND_PROFILES.length);
   });

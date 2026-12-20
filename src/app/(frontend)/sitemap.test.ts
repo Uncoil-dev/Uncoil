@@ -6,7 +6,6 @@ import { LEGAL_UPDATED, formatLegalDate } from "@/lib/legal-dates";
 import { answers } from "@/lib/answers";
 import { productFeatureSlugs } from "@/lib/product-features";
 import { comparisons, integrationPages } from "@/lib/seo-pages";
-import { useCases } from "@/lib/use-cases";
 
 const doc = (slug: string, extra = "") =>
   `---\nslug: ${slug}\ntitle: ${slug}\ndescription: A ${slug} page.\nsection: Start\n${extra}---\n\nBody.\n`;
@@ -189,7 +188,7 @@ describe("sitemap docs entries", () => {
     // Setup pages without their own error fixes are thin templates, so they stay out of search until they get them.
     const thinIntegrations = integrationPages.filter((p) => !p.troubleshooting?.length).map((p) => `/integrations/${p.slug}`);
     expect(thinIntegrations.length).toBeGreaterThan(0);
-    for (const path of [...thinIntegrations, ...Object.keys(useCases).map((s) => `/use-cases/${s}`), "/glossary", "/classic", "/alternative", "/library", "/refer", "/blog/draft-post", "/blog/how-to-write-uncoil-blog-posts"]) {
+    for (const path of [...thinIntegrations, "/use-cases/support", "/glossary", "/classic", "/alternative", "/library", "/refer", "/blog/draft-post", "/blog/how-to-write-uncoil-blog-posts"]) {
       expect(urls.has(origin + path), path).toBe(false);
     }
   });

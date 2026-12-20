@@ -241,8 +241,16 @@ test("chatMessages: an OpenAI reply shows the assistant text, not the choices ar
 
 test("chatMessages: an Anthropic reply shows its text blocks as one assistant message", () => {
   const blocks = [{ type: "text", text: "Checking." }, { type: "tool_use", id: "toolu_1", name: "lookup", input: { q: 1 } }];
-  assert.deepEqual(chatMessages(blocks), [{ role: "assistant", content: 'Checking.\ntool_use lookup({"q":1})' }]);
+  assert.deepEqual(chatMessages(blocks, { reply: true }), [{ role: "assistant", content: 'Checking.\ntool_use lookup({"q":1})' }]);
   assert.deepEqual(chatMessages({ id: "msg_1", type: "message", role: "assistant", content: [{ type: "text", text: "Hello" }] }), [{ role: "assistant", content: "Hello" }]);
+});
+
+test("chatMessages: a bare list of content blocks is a reply only for model calls", () => {
+  const blocks = [{ type: "text", text: "42 rows" }];
+  assert.equal(chatMessages(blocks), null);
+  assert.equal(chatMessages(blocks, { reply: false }), null);
+  assert.deepEqual(chatMessages(blocks, { reply: true }), [{ role: "assistant", content: "42 rows" }]);
+  assert.equal(chatMessages([{ type: "thinking", thinking: "hmm" }], { reply: true }), null);
 });
 
 test("chatMessages: other arrays of objects are still not messages", () => {

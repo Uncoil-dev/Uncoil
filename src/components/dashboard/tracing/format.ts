@@ -439,14 +439,16 @@ const REPLY_BLOCK_TYPES = new Set(["text", "tool_use", "thinking", "redacted_thi
 /**
  * Model replies are stored as the provider returned them, so they are not message arrays: OpenAI's `choices`
  * (bare, or inside the full response) wrap each message, and Anthropic's reply is a bare list of content blocks
- * or one object with a role. This lifts those shapes to messages; anything else comes back unchanged.
+ * or one object with a role. This lifts those shapes to messages; anything else comes back unchanged. A bare list
+ * of content blocks is only a reply for a model call (`asReply`): on a tool step it is a tool result, and it is
+ * left alone when it holds no visible text (for example only thinking blocks).
  */
-function replyMessages(value: unknown): unknown {
+function replyMessages(value: unknown, asReply: boolean): unknown {
   const choices = Array.isArray(value) ? value : value && typeof value === "object" ? (value as { choices?: unknown }).choices : null;
   if (Array.isArray(choices) && choices.length && choices.every((choice) => choice && typeof choice === "object" && typeof (choice as { message?: { role?: unknown } }).message?.role === "string")) {
     return choices.map((choice) => (choice as { message: unknown }).message);
   }
-  if (Array.isArray(value) && value.length && value.every((block) => block && typeof block === "object" && !("role" in block) && REPLY_BLOCK_TYPES.has(String((block as { type?: unknown }).type)))) {
+  if (asReply && Array.isArray(value) && value.length && value.every((block) => block && typeof block === "object" && !("role" in block) && REPLY_BLOCK_TYPES.has(String((block as { type?: unknown }).type))) && value.some((block) => partText(block))) {
     return [{ role: "assistant", content: value }];
   }
   if (value && typeof value === "object" && !Array.isArray(value) && (value as { role?: unknown }).role === "assistant" && Array.isArray((value as { content?: unknown }).content) && !("messages" in value)) {
@@ -456,8 +458,8 @@ function replyMessages(value: unknown): unknown {
 }
 
 /** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`), model replies and Gemini `contents` with `parts`. */
-export function chatMessages(input: unknown): ChatMessage[] | null {
-  const value = replyMessages(input);
+export function chatMessages(input: unknown, options?: { reply?: boolean }): ChatMessage[] | null {
+  const value = replyMessages(input, options?.reply === true);
   const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages
     : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents : null;
   if (!list || !list.length) return null;

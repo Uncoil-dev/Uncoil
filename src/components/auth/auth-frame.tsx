@@ -1,5 +1,6 @@
 "use client";
 
+import { siteHref } from "@/lib/app-links";
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
@@ -114,11 +115,11 @@ export function AuthFrame({
       <main className="lg:grid lg:min-h-svh lg:grid-cols-[minmax(480px,44%)_1fr]">
         <section className="flex flex-col px-5 pb-12 pt-4 sm:px-8 lg:min-h-svh lg:py-5 lg:pl-12 lg:pr-28 xl:pl-16">
           <div className="mx-auto flex w-full max-w-[460px] flex-wrap items-center justify-between gap-x-6 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/70">
-            <Link href="/" aria-label="Uncoil home" className="inline-flex min-h-11 items-center focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">
+            <Link href={siteHref("/")} aria-label="Uncoil home" className="inline-flex min-h-11 items-center focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">
               <BrandLogo tone="light" />
             </Link>
             <span className="flex items-center gap-5">
-              <Link href={`/cloud?next=/${next}`} className={link}>
+              <Link href={siteHref(`/cloud?next=/${next}`)} className={link}>
                 {region.flag} {region.shortName} · Change
               </Link>
               <Link href={process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev"} className={link}>

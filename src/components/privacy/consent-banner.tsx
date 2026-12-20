@@ -1,4 +1,5 @@
 "use client";
+import { siteHref } from "@/lib/app-links";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -52,8 +53,8 @@ export function ConsentBanner() {
         </div>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/55">
-        <Link href="/privacy" className="underline underline-offset-2 hover:text-white">{t.privacy}</Link>
-        <Link href="/cookie-policy" className="underline underline-offset-2 hover:text-white">{t.cookies}</Link>
+        <Link href={siteHref("/privacy")} className="underline underline-offset-2 hover:text-white">{t.privacy}</Link>
+        <Link href={siteHref("/cookie-policy")} className="underline underline-offset-2 hover:text-white">{t.cookies}</Link>
         <button type="button" onClick={() => (open ? save(consent.analytics, consent.marketing) : setOpen(true))} className="ml-auto min-h-8 underline underline-offset-2 hover:text-white">{open ? t.save : t.preferences}</button>
       </div>
       <div className="mt-4 grid grid-cols-2 gap-2">

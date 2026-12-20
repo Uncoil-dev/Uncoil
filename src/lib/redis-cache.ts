@@ -123,8 +123,10 @@ export async function returnRateLimit(key: string, amount: number) {
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");
   await client.eval(
-    `local current = tonumber(redis.call('GET', KEYS[1]))
-     if current then redis.call('SET', KEYS[1], math.max(0, current - tonumber(ARGV[1])), 'KEEPTTL') end`,
+    `if redis.call('EXISTS', KEYS[1]) == 1 then
+       local n = redis.call('DECRBY', KEYS[1], ARGV[1])
+       if n < 0 then redis.call('INCRBY', KEYS[1], -n) end
+     end`,
     { keys: [key], arguments: [String(Math.max(0, Math.floor(amount)))] },
   );
 }

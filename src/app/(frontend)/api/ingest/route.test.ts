@@ -151,7 +151,10 @@ describe("POST /api/ingest rejections", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.mocked(persistSpan).mockRejectedValueOnce(new Error("storage down"));
     expect((await call(JSON.stringify(span))).status).toBe(503);
+    // The span was counted but not stored, so the count is given back before the retry counts it again.
+    expect(refundPlanUsage).toHaveBeenCalledTimes(1);
     expect((await call(JSON.stringify(span))).status).toBe(202);
+    expect(refundPlanUsage).toHaveBeenCalledTimes(1);
     expect(persistSpan).toHaveBeenCalledTimes(2);
     vi.unstubAllEnvs();
   });

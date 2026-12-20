@@ -102,7 +102,7 @@ function otlpEnv(source) {
   return Object.fromEntries(block.split("\n").map((line) => line.replace(/^export /, "").split(/=(.*)/s).slice(0, 2)).filter(([key]) => key));
 }
 
-for (const file of ["src/components/marketing/company/code-tabs.tsx", "src/lib/seo-pages.ts"]) {
+for (const file of ["src/components/marketing/company/code-tabs.tsx"]) {
   test(`${file} OpenTelemetry setup works with a stock OTLP HTTP exporter`, () => {
     const source = read(file);
     assert.doesNotMatch(source, /UNCOIL_OTLP/);

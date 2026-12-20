@@ -8,6 +8,7 @@ import { BODY, H2, LABEL, primary, secondary } from "@/components/marketing/home
 import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
 import { AppVersionLink } from "@/components/dashboard/app-version-link";
 import { LogoForm } from "./logo-form";
+import { SOCIAL_PROFILES } from "@/lib/about";
 import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
@@ -70,6 +71,11 @@ export function SiteFooter() {
             <a href={GOOGLE_FAVORITES_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 w-fit items-center gap-1.5 normal-case tracking-normal underline decoration-[#f4d44d]/60 underline-offset-2 hover:text-[#f4d44d]">
               Add Uncoil to your Google favorites <ArrowUpRight className="size-3.5" aria-hidden="true" />
             </a>
+            <div className="flex flex-wrap gap-x-4">
+              {SOCIAL_PROFILES.map(([label, url]) => (
+                <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center hover:text-[#f4d44d]">{label}</a>
+              ))}
+            </div>
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-0">
             {FINE_PRINT.map(([label, href]) => (

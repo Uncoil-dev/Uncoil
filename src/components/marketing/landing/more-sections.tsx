@@ -140,8 +140,8 @@ export function Anatomy() {
 const cases = [
   { slug: "support", href: "/product/failures", title: "Support agents", line: "Find the decision behind every escalation.", img: "/images/landing/uc-support.png" },
   { slug: "research", href: "/product/trace-viewer", title: "Research agents", line: "Show the path from question to source.", img: "/images/landing/uc-research.png" },
-  { slug: "automation", href: "/product/lifecycle", title: "Automation agents", line: "Debug the chain, not the final error.", img: "/images/landing/uc-automation.png" },
-  { slug: "tool-calling", href: "/product/tool-calls", title: "Tool-calling agents", line: "See what the model asked the world to do.", img: "/images/landing/uc-tools.png" },
+  { slug: "automation", href: "/product/evaluation-engine", title: "Automation agents", line: "Debug the chain, not the final error.", img: "/images/landing/uc-automation.png" },
+  { slug: "tool-calling", href: "/product/trace-viewer", title: "Tool-calling agents", line: "See what the model asked the world to do.", img: "/images/landing/uc-tools.png" },
 ] as const;
 
 function CaseCard({ c, i }: { c: (typeof cases)[number]; i: number }) {

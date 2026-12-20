@@ -18,7 +18,7 @@ const TITLE_MAX = 60;
 const DESCRIPTION_MIN = 110;
 const DESCRIPTION_MAX = 160;
 const DESCRIPTION_TAILS = [
-  "Uncoil is AI agent observability.",
+  "Uncoil is AI agent tracing for developers.",
   "Trace runs, tool calls, cost and quality in one place.",
   "Start free with 50,000 spans a month.",
 ];

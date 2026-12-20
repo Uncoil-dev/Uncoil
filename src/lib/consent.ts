@@ -1,4 +1,4 @@
-export const CONSENT_VERSION = "2026-09-02";
+export const CONSENT_VERSION = "2026-12-19";
 export type ConsentState = { version: string; analytics: boolean; marketing: boolean };
 export const CONSENT_KEY = "uncoil.consent";
 // Analytics and marketing are opt-in: nothing optional runs until the visitor accepts in the consent banner.

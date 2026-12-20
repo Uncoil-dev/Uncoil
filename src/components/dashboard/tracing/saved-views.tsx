@@ -209,7 +209,7 @@ export function SavedViews({
       <button
         type="button"
         ref={trigger}
-        className={`${button} max-w-[220px] truncate`}
+        className={`${button} max-w-[220px] truncate max-sm:min-h-10`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="saved-view-menu"

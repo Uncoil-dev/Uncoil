@@ -15,6 +15,7 @@ import { HourStrip } from "../hub/your-projects";
 import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
+import { limitFeed } from "./feed-limit";
 import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem, type FeedTone } from "./home-feed";
 
 type Stats = { traces: number; errors: number; recovered?: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
@@ -85,8 +86,8 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   }, [projectId, attempt, liveTick]);
 
   const items = useMemo(() => (data && since !== null
-    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [] })
-    : null), [data, since, alerts, projectId]);
+    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [], firstVisit: isFirstVisit(stored ?? null) })
+    : null), [data, since, alerts, projectId, stored]);
   const markSeen = () => { writeLocalStorage(seenKey(projectId), String(Date.now())); setNow(Date.now()); };
 
   return (
@@ -97,7 +98,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
           {project?.name ?? " "}{since === null ? "" : isFirstVisit(stored ?? null) ? " · first visit, showing the last 24 hours" : ` · since you were last here, ${relativeTime(new Date(since).toISOString(), now)}`}
         </p>
         <button type="button" onClick={markSeen} disabled={!items?.length}
-          className="h-8 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none disabled:opacity-40">
+          className="h-8 max-sm:h-10 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none disabled:opacity-40">
           Mark all seen
         </button>
       </header>
@@ -123,7 +124,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
 
 function Feed({ items, failed, retry, now, day, tracing }: { items: FeedItem[] | null; failed: boolean; retry: () => void; now: number; day?: Day; tracing: string }) {
   if (failed) {
-    return <p className="px-4 py-8 text-[13px] text-[#8B93A1]">Could not load what changed. <button type="button" onClick={retry} className="text-[#8AB4FF] hover:underline">Try again</button></p>;
+    return <p className="px-4 py-8 text-[13px] text-[#8B93A1]">Could not load what changed. <button type="button" onClick={retry} className="inline-flex min-h-10 items-center text-[#8AB4FF] hover:underline">Try again</button></p>;
   }
   if (!items) return <div className="grid gap-2 p-4" aria-busy>{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse bg-[#111418]" />)}</div>;
   if (!items.length) {
@@ -135,9 +136,11 @@ function Feed({ items, failed, retry, now, day, tracing }: { items: FeedItem[] |
       </div>
     );
   }
+  const { shown, hidden } = limitFeed(items);
   return (
+    <>
     <ol>
-      {items.map((item) => (
+      {shown.map((item) => (
         <li key={item.id} className="grid grid-cols-[56px_10px_minmax(0,1fr)] gap-3 border-b border-[#161A20] px-3 py-3.5 last:border-b-0 sm:grid-cols-[72px_10px_minmax(0,1fr)]">
           <span className="pt-0.5 font-mono text-[11px] text-[#6B7380]" title={new Date(item.at).toLocaleString()}>{relativeTime(new Date(item.at).toISOString(), now)}</span>
           <span className="mt-[5px] size-2.5" style={{ background: TONE_COLOR[item.tone] }} aria-hidden />
@@ -147,7 +150,7 @@ function Feed({ items, failed, retry, now, day, tracing }: { items: FeedItem[] |
             {item.actions.length ? (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {item.actions.map((a) => (
-                  <Link key={a.href} href={a.href} className="border border-[#262C35] px-2 py-1 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none">{a.label} →</Link>
+                  <Link key={a.href} href={a.href} className="border border-[#262C35] px-2 py-1 max-sm:inline-flex max-sm:min-h-10 max-sm:items-center font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none">{a.label} →</Link>
                 ))}
               </div>
             ) : null}
@@ -155,6 +158,8 @@ function Feed({ items, failed, retry, now, day, tracing }: { items: FeedItem[] |
         </li>
       ))}
     </ol>
+    {hidden ? <p className="border-t border-[#161A20] px-4 py-3 font-mono text-[11px] text-[#8B93A1]">{hidden.toLocaleString()} more items not shown. <Link href={tracing} className="text-[#8AB4FF] hover:underline">Open Tracing</Link> to see every run.</p> : null}
+    </>
   );
 }
 
@@ -162,12 +167,12 @@ function Rail({ day, windowStart, projectId, now }: { day?: Day; windowStart?: n
   const s = day?.stats;
   const rows: [string, string, boolean?][] = [
     ["Running now", s ? `${s.runningTraces} run${s.runningTraces === 1 ? "" : "s"}` : "…"],
-    ["Last run", day ? (day.lastRunAt ? relativeTime(day.lastRunAt, now) : "—") : "…"],
+    ["Last run", day ? (day.lastRunAt ? relativeTime(day.lastRunAt, now) : "None yet") : "…"],
     ["Runs, last 24h", s ? s.traces.toLocaleString() : "…"],
     ["Failed, last 24h", s ? s.errors.toLocaleString() : "…", Boolean(s?.errors)],
     ["Finished with errors, last 24h", s ? (s.recovered ?? 0).toLocaleString() : "…", Boolean(s?.recovered)],
     ["Spend, last 24h", s ? formatCost(s.totalCostUsd) : "…"],
-    ["Slowest 5% over", s?.traces ? formatDuration(s.p95DurationMs) : "—"],
+    ["Slowest 5% over", s?.traces ? formatDuration(s.p95DurationMs) : "–"],
   ];
   return (
     <div className="grid gap-3">
@@ -175,8 +180,8 @@ function Rail({ day, windowStart, projectId, now }: { day?: Day; windowStart?: n
         <div className={head}><h2 className="text-[13px] font-medium">Right now</h2><span className="font-mono text-[11px] text-[#5BE3A0]">● live</span></div>
         <dl>
           {rows.map(([label, value, bad]) => (
-            <div key={label} className="flex justify-between border-b border-[#161A20] px-3 py-2 text-[12.5px] last:border-b-0">
-              <dt className="text-[#8B93A1]">{label}</dt><dd className={`font-mono ${bad ? "text-[#FF8A8A]" : ""}`}>{value}</dd>
+            <div key={label} className="flex justify-between gap-3 border-b border-[#161A20] px-3 py-2 text-[12.5px] last:border-b-0">
+              <dt className="text-[#8B93A1]">{label}</dt><dd className={`shrink-0 font-mono ${bad ? "text-[#FF8A8A]" : ""}`}>{value}</dd>
             </div>
           ))}
         </dl>

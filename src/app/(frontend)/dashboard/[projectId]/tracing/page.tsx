@@ -20,5 +20,5 @@ export default async function TracingPage({
     const qs = rest.toString();
     redirect(`/dashboard/${encodeURIComponent(projectId)}/steps${qs ? `?${qs}` : ""}`);
   }
-  return <TracingExplorer projectId={projectId} initialQuery={initialQuery} />;
+  return <TracingExplorer key={projectId} projectId={projectId} initialQuery={initialQuery} />;
 }

@@ -3,11 +3,25 @@
  * the time the click lands. The open panel takes the waiting request instead of sending its own. Entries
  * live briefly (the panel's live poll keeps an open trace fresh) and failed reads are never kept.
  */
+import { dashboardCache } from "@/lib/client-cache";
+
 export type SpanRead = { ok: boolean; status: number; body: { spans?: unknown[]; unavailable?: boolean; error?: string } };
 
 export const PREFETCH_TTL_MS = 15_000;
 const MAX_ENTRIES = 20;
 const reads = new Map<string, { at: number; read: Promise<SpanRead> }>();
+
+// Entries belong to the signed-in identity the dashboard cache is scoped to. A change of identity (account
+// switch or sign out) drops everything, and keys carry the scope so an old entry can never be read by another.
+let seenScope: string | null = dashboardCache.stats().scope;
+function syncScope() {
+  const scope = dashboardCache.stats().scope;
+  if (scope === seenScope) return;
+  seenScope = scope;
+  clearPrefetchedSpans();
+}
+dashboardCache.subscribe(syncScope);
+const keyFor = (url: string) => `${seenScope ?? "signed-out"}\n${url}`;
 
 export function spansUrl(projectId: string, runId: string) {
   return `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/spans`;
@@ -21,14 +35,16 @@ async function readSpans(url: string, fetcher: typeof fetch): Promise<SpanRead> 
 
 /** Starts (or reuses) the span request for one trace. */
 export function prefetchSpans(projectId: string, runId: string, fetcher: typeof fetch = fetch, now = Date.now()): Promise<SpanRead> {
+  syncScope();
   const url = spansUrl(projectId, runId);
-  const held = reads.get(url);
+  const key = keyFor(url);
+  const held = reads.get(key);
   if (held && now - held.at < PREFETCH_TTL_MS) return held.read;
   const read = readSpans(url, fetcher);
-  if (held) reads.delete(url);
-  reads.set(url, { at: now, read });
+  if (held) reads.delete(key);
+  reads.set(key, { at: now, read });
   // A failed request is dropped so the next hover or open tries again.
-  const drop = () => { if (reads.get(url)?.read === read) reads.delete(url); };
+  const drop = () => { if (reads.get(key)?.read === read) reads.delete(key); };
   read.then((result) => { if (!result.ok || (result.body.unavailable && !result.body.spans?.length)) drop(); }, drop);
   if (reads.size > MAX_ENTRIES) reads.delete(reads.keys().next().value!);
   return read;
@@ -37,7 +53,7 @@ export function prefetchSpans(projectId: string, runId: string, fetcher: typeof 
 /** The request the panel uses on open: the hover's request when it is recent, otherwise a new one. */
 export function takeSpans(projectId: string, runId: string, fetcher: typeof fetch = fetch, now = Date.now()): Promise<SpanRead> {
   const read = prefetchSpans(projectId, runId, fetcher, now);
-  reads.delete(spansUrl(projectId, runId));
+  reads.delete(keyFor(spansUrl(projectId, runId)));
   return read;
 }
 
@@ -66,7 +82,8 @@ function payloadChars(spans: unknown[]) {
 }
 
 export function rememberSpans(projectId: string, runId: string, spans: unknown[], now = Date.now()) {
-  const key = spansUrl(projectId, runId);
+  syncScope();
+  const key = keyFor(spansUrl(projectId, runId));
   loaded.delete(key);
   const chars = payloadChars(spans);
   if (!spans.length || chars > MAX_REMEMBERED_CHARS) return;
@@ -82,7 +99,8 @@ export function rememberSpans(projectId: string, runId: string, spans: unknown[]
 
 /** The steps last loaded for this trace, when they are recent enough to show while a fresh read runs. */
 export function rememberedSpans<T>(projectId: string, runId: string, now = Date.now()): T[] | undefined {
-  const key = spansUrl(projectId, runId);
+  syncScope();
+  const key = keyFor(spansUrl(projectId, runId));
   const entry = loaded.get(key);
   if (!entry) return undefined;
   if (now - entry.at > REMEMBER_MS) { loaded.delete(key); return undefined; }

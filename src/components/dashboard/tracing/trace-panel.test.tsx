@@ -2,9 +2,11 @@
 // next/image expects a browser document under the default edge-runtime environment; server rendering here runs in plain Node.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { getFunctionName } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-const useQuery = vi.hoisted(() => vi.fn(() => undefined));
+const useQuery = vi.hoisted(() => vi.fn<(...args: unknown[]) => unknown>(() => undefined));
 vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutation: () => async () => {}, useQuery }));
+import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
@@ -29,6 +31,106 @@ describe("TracePanel navigation", () => {
     expect(first).toMatch(/aria-label="Previous trace" disabled=""/);
     expect(first).not.toMatch(/aria-label="Next trace" disabled=""/);
     expect(panel({ hasPrev: true, hasNext: false })).toMatch(/aria-label="Next trace" disabled=""/);
+  });
+
+  it("uses a tighter header on phones so the steps and detail get the screen", () => {
+    const header = panel({}).match(/<aside [^>]*>\s*<div class="([^"]*)"/)![1];
+    expect(header).toContain("max-sm:px-2");
+    expect(header).toContain("max-sm:gap-1");
+  });
+
+  it("gives every header button a 40px tap target on phones", () => {
+    const header = panel({}).match(/<aside [^>]*>\s*<div class="[^"]*">([\s\S]*?)<\/div>\s*<div class="flex shrink-0 flex-wrap/)![1];
+    const buttons = header.match(/<button [^>]*>/g)!.filter((button) => button.includes("h-7"));
+    expect(buttons.length).toBeGreaterThan(5);
+    for (const button of buttons) expect(button).toMatch(/max-sm:h-10/);
+    for (const label of ["Previous trace", "Next trace", "Close trace"]) {
+      expect(buttons.find((button) => button.includes(`aria-label="${label}"`))).toContain("max-sm:w-10");
+    }
+  });
+
+  it("gives the run id copy button, step rows and payload copy buttons names and phone tap targets", () => {
+    rememberSpans("p1", "run_tap", [
+      { spanId: "a", parentSpanId: "", spanType: "tool", createdAt: "2026-01-01T00:00:00Z", latencyMs: 1500, costUsd: 0, toolName: "lookup", input: '{"q":1}', output: '{"ok":true}', metadata: '{"k":1}' },
+      { spanId: "b", parentSpanId: "", spanType: "tool", createdAt: "2026-01-01T00:00:01Z", latencyMs: 20, costUsd: 0, toolName: "charge", errorType: "Boom", errorMessage: "no" },
+    ]);
+    try {
+      const html = renderToStaticMarkup(createElement(TracePanel, {
+        projectId: "p1", runId: "run_tap", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {}, initialStepId: "a",
+      }));
+      const buttons = html.match(/<button [^>]*>/g)!;
+      // Step rows carry a name that does not depend on visible text, so rows skipped by content-visibility still have one.
+      expect(html).toMatch(/<button [^>]*aria-label="lookup, tool, [^"]+"/);
+      expect(html).toMatch(/<button [^>]*aria-label="charge, tool, failed, [^"]+"/);
+      const runId = buttons.find((button) => !button.includes("aria-label") && button.includes("text-[#8B93A1] hover:text-white max-sm:inline-flex"));
+      expect(runId).toContain("max-sm:min-h-10");
+      for (const label of ["Copy input", "Copy output"]) {
+        expect(buttons.find((button) => button.includes(`aria-label="${label}"`))).toContain("max-sm:min-h-10");
+      }
+    } finally {
+      clearPrefetchedSpans();
+    }
+  });
+
+  it("keeps retry, error type, cost and tokens in a step row's accessible name, and shows a marker on the What if summary", () => {
+    rememberSpans("p1", "run_name", [
+      { spanId: "a", parentSpanId: "", spanType: "tool", createdAt: "2026-01-01T00:00:00Z", latencyMs: 20, costUsd: 0, toolName: "charge", input: '{"q":1}', errorType: "Boom", errorMessage: "no" },
+      { spanId: "b", parentSpanId: "", spanType: "tool", createdAt: "2026-01-01T00:00:01Z", latencyMs: 30, costUsd: 0, toolName: "charge", input: '{"q":1}', output: '{"ok":true}' },
+      { spanId: "c", parentSpanId: "", spanType: "llm", createdAt: "2026-01-01T00:00:02Z", latencyMs: 100, costUsd: 1, modelId: "gpt-4o", inputTokens: 1000, outputTokens: 1000 },
+    ]);
+    try {
+      const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_name", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+      expect(html).toMatch(/aria-label="charge, tool, failed, [^"]*Boom"/);
+      expect(html).toMatch(/aria-label="charge, tool, [^"]*Retry of step \d+/);
+      expect(html).toMatch(/aria-label="[^"]*gpt-4o[^"]*, llm, [^"]*\$[^"]*2k? tok|aria-label="[^"]*llm, [^"]*tok"/);
+      expect(html).toMatch(/<summary [^>]*>What if: cheaper model<span data-testid="summary-marker"/);
+    } finally {
+      clearPrefetchedSpans();
+    }
+  });
+
+  it("keeps the What if dropdown inside the viewport on phones", () => {
+    rememberSpans("p1", "run_whatif", [{
+      spanId: "s1", parentSpanId: "", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 100,
+      costUsd: 1, modelId: "gpt-4o", inputTokens: 1000, outputTokens: 1000,
+    }]);
+    try {
+      const html = renderToStaticMarkup(createElement(TracePanel, {
+        projectId: "p1", runId: "run_whatif", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {},
+      }));
+      const dropdown = html.match(/<div class="([^"]*)"><p class="mb-1 text-\[#8B93A1\]">Same tokens/)![1];
+      expect(dropdown).toContain("w-72");
+      expect(dropdown).toContain("max-w-[calc(100vw-2rem)]");
+    } finally {
+      clearPrefetchedSpans();
+    }
+  });
+
+  it("shows the failed check of a completed, recovered run and keeps it beside a failed step", () => {
+    const base = { parentSpanId: "", spanType: "tool", latencyMs: 1, costUsd: 0, toolName: "refund", input: '{"id":1}', output: '{"ok":true}' };
+    const summary = { traceName: "support", durationMs: 1, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, endUserId: "", sessionId: "", tags: [], errorCount: 0, recovered: true };
+    // Server rendering has no live query results, so only the run and check queries answer; the share-link query stays undefined.
+    useQuery.mockImplementation(((query: Parameters<typeof getFunctionName>[0], args: unknown) => {
+      if (args && typeof args === "object" && "traceIds" in args) return { ratings: {}, failedChecks: { run_chk: "refund amount" }, passedChecks: {} };
+      return getFunctionName(query) === "agentRuns:getByRunIdForViewer" ? { status: "completed", errorCount: 0 } : undefined;
+    }) as never);
+    const render = () => renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_chk", summary, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+    try {
+      rememberSpans("p1", "run_chk", [{ ...base, spanId: "s1", createdAt: "2026-01-01T00:00:00Z" }]);
+      const html = render();
+      expect(html).toContain("Check failed");
+      expect(html).toContain("refund amount");
+      expect(html).toContain("recovered");
+      expect(html).not.toContain("Run failed without a step error");
+      clearPrefetchedSpans();
+      rememberSpans("p1", "run_chk", [{ ...base, spanId: "s1", createdAt: "2026-01-01T00:00:00Z", errorType: "HTTPError", errorMessage: "boom" }]);
+      const withStep = render();
+      expect(withStep).toContain("Check failed");
+      expect(withStep).toContain("refund amount");
+    } finally {
+      useQuery.mockImplementation(() => undefined);
+      clearPrefetchedSpans();
+    }
   });
 
   it("offers a star toggle that starts unpressed", () => {
@@ -105,6 +207,76 @@ describe("TracePanel recovered label", () => {
       expect(panel({})).not.toContain("failed steps");
     }
     useQuery.mockImplementation(() => undefined);
+  });
+});
+
+describe("TracePanel run investigation", () => {
+  const step = { spanId: "s1", parentSpanId: "", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 5, costUsd: 0, output: "Done." };
+  const open = (projectId: string, spans: object[], errorCount: number, status?: string) => {
+    rememberSpans(projectId, "run_silent", spans);
+    try {
+      return renderToStaticMarkup(createElement(TracePanel, {
+        projectId, runId: "run_silent", summary: { traceName: "support", errorCount, status } as never, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {},
+      }));
+    } finally {
+      clearPrefetchedSpans();
+    }
+  };
+
+  it("offers a run investigation for a run stored as failed whose steps recorded no error", () => {
+    useQuery.mockImplementation(((query: Parameters<typeof getFunctionName>[0], args: unknown) => {
+      if (args && typeof args === "object" && "traceIds" in args) return { ratings: {}, failedChecks: {}, passedChecks: {} };
+      return getFunctionName(query) === "agentRuns:getByRunIdForViewer" ? { status: "failed", errorCount: 1 } : undefined;
+    }) as never);
+    try {
+      const html = open("p1", [step], 1);
+      expect(html).toContain('aria-label="Run investigation"');
+      expect(html).toContain("Copy investigation prompt");
+    } finally {
+      useQuery.mockImplementation(() => undefined);
+    }
+    const demo = open("demo", [step], 1, "failed");
+    expect(demo).toContain('aria-label="Run investigation"');
+  });
+
+  it("does not call a run failed from its error count while the stored status is unknown", () => {
+    expect(open("p1", [step], 3)).not.toContain("Run investigation");
+    expect(open("demo", [step], 3)).not.toContain("Run investigation");
+  });
+
+  it("leaves it out when a step failed or the run did not fail", () => {
+    expect(open("p1", [{ ...step, errorType: "HTTPError" }], 1)).not.toContain("Run investigation");
+    expect(open("p1", [step], 0)).not.toContain("Run investigation");
+  });
+});
+
+describe("TracePanel repeat chip", () => {
+  const call = (id: string, n: number, extra: Record<string, unknown>) => ({
+    spanId: id, parentSpanId: "", spanType: "tool", createdAt: `2026-01-01T00:00:0${n}Z`, latencyMs: 5, costUsd: 0,
+    toolName: "lookup_order", input: '{"id":7}', output: '{"total":12}', ...extra,
+  });
+  const chip = (spans: object[]) => {
+    rememberSpans("p1", "run_loop", spans);
+    try {
+      return renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_loop", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+    } finally {
+      clearPrefetchedSpans();
+    }
+  };
+
+  it("shows Looped for identical calls with known equal payloads", () => {
+    expect(chip([call("a", 1, {}), call("b", 2, {}), call("c", 3, {})])).toContain("Looped x3");
+  });
+
+  it("omits it when the panel would call the repeats polling", () => {
+    const poll = { toolName: "check_job_status", input: '{"job":"j1"}', output: '{"status":"pending"}' };
+    expect(chip([call("a", 1, poll), call("b", 2, poll), call("c", 3, poll)])).not.toContain("Looped");
+  });
+
+  it("omits it when outputs are empty, masked or errored", () => {
+    for (const extra of [{ output: "" }, { output: "[REDACTED]" }, { errorType: "HTTPError", output: "boom" }]) {
+      expect(chip([call("a", 1, extra), call("b", 2, extra), call("c", 3, extra)])).not.toContain("Looped");
+    }
   });
 });
 

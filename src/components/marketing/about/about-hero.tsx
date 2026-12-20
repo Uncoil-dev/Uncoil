@@ -29,7 +29,7 @@ export function AboutHero() {
             One person builds Uncoil<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
           </motion.h1>
           <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
-            Uncoil is an observability and evaluation platform for AI agents, at uncoil.dev. I&apos;m Kristoffer, and I build all of it in the open: the product, the docs and the replies to your email.
+            Uncoil is an observability and evaluation platform for AI agents, at uncoil.dev. It is for solo builders, agencies and startups that run agents in production and need to see why a run failed. I&apos;m Kristoffer, and I build all of it in the open: the product, the docs and the replies to your email.
           </motion.p>
           <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
             <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("cream")}`}>

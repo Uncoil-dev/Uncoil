@@ -238,7 +238,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                   ["Traces", compactNumber(totals.traces)],
                   ["Average per trace", totals.traces ? money(totals.costUsd / totals.traces) : "–"],
                   ["Per successful trace", (() => { const rate = costPerSuccessfulTrace(totals.costUsd, totals.traces, totals.erroredTraces); return rate === null ? "–" : money(rate); })()],
-                  ["Traces with errors", compactNumber(totals.erroredTraces)],
+                  ["Failed traces", compactNumber(totals.erroredTraces)],
                   ["Median / 95th trace", `${money(totals.p50TraceCostUsd)} / ${money(totals.p95TraceCostUsd)}`],
                   ["Per 1K tokens", (() => { const rate = costPerThousandTokens(totals.costUsd, totals.inputTokens + totals.outputTokens); return rate === null ? "–" : money(rate); })()],
                   ["Input tokens", compactNumber(totals.inputTokens)],

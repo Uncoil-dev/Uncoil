@@ -640,6 +640,13 @@ export function runEndedFailed(row: { errorCount: number | string; recovered?: n
   return Number(row.errorCount) > 0 && !runRecovered(row);
 }
 
+/** The run a compare view opens as the bad one (the first that ended failed) and the one it sets against it (the first without errors, else any other). */
+export function comparePair<T extends { runId: string; errorCount: number | string; recovered?: number | boolean | string }>(runs: T[]) {
+  const bad = runs.find(runEndedFailed) ?? runs[0]!;
+  const good = runs.find((run) => Number(run.errorCount) === 0 && run.runId !== bad.runId) ?? runs.find((run) => run.runId !== bad.runId)!;
+  return { bad, good };
+}
+
 /** Share of runs that hit at least one failed step, whether the run then failed or finished anyway. */
 export function errorRateShare(stats: { traces: number; errors: number; recovered?: number }) {
   return stats.traces ? (stats.errors + (stats.recovered ?? 0)) / stats.traces : 0;

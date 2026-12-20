@@ -36,7 +36,7 @@ const menus = {
       "Evaluations · datasets · prompts",
       "/product/evaluation-engine",
     ],
-    ["Release", "Experiments · gates · monitors", "/product/lifecycle"],
+    ["Release", "Experiments · gates · monitors", "/docs/release-gates"],
     ["Operate", "Alerts · reports · integrations", "/integrations"],
   ],
   Solutions: [

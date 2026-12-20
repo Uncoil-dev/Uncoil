@@ -1,5 +1,6 @@
 "use client";
 
+import { appHref } from "@/lib/app-links";
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -125,7 +126,7 @@ export function Money() {
               </li>
             ))}
             <li className="flex flex-wrap gap-x-6 pt-2">
-              <Link href="/demo/project" className="inline-flex min-h-11 items-center gap-2 text-[15px] underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">
+              <Link href={appHref("/demo/project")} className="inline-flex min-h-11 items-center gap-2 text-[15px] underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">
                 Open the demo <ArrowRight aria-hidden="true" className="size-4" />
               </Link>
               <Link href="/docs/spend-guard" className="inline-flex min-h-11 items-center gap-2 text-[15px] underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">

@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, getDailyCosts, listTraces, traceAgentTable, traceErrorGroups, traceStats, traceSteps } from "./tinybird";
+import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceErrorGroups, traceFacets, traceStats, traceSteps } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -185,8 +185,9 @@ describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
     expect(searched.rows).toMatchObject([{ id: "aux", runs: 1, failedRuns: 1 }]);
     const withEvals = await listGroups("outcome_aux", "session", groupFilters({ evals: "1", sort: "id", dir: "asc" }));
     expect(withEvals.rows.map((r) => [r.id, r.failedRuns])).toEqual([["aux", 1], ["eval", 1]]);
+    // auxfail's root step names the user "needle", so only auxrecover has no user.
     const users = await listGroups("outcome_aux", "user", groupFilters());
-    expect(users.untagged).toMatchObject({ runs: 2, failedRuns: 1 });
+    expect(users.untagged).toMatchObject({ runs: 1, failedRuns: 0 });
   });
 });
 
@@ -282,5 +283,71 @@ describe.skipIf(!url)("a span stored twice against ClickHouse", () => {
   it("counts a failed step stored twice once in its error group", async () => {
     const { groups } = await traceErrorGroups(`${project}_error`, parseTraceFilters(new URLSearchParams(range), (second + 1) * 1000));
     expect(groups).toMatchObject([{ count: 1, traces: 1 }]);
+  });
+});
+
+describe.skipIf(!url)("filtering by one end user against ClickHouse", () => {
+  const project = "user_filter_fixture";
+  const second = Math.floor(NOW / 1000);
+  const end = (second + 1) * 1000;
+  const range = { from: String(end - 30 * 86_400_000), to: String(end) };
+  // The dashboard links encode the id twice, so a comma inside it survives the comma-separated filter list.
+  const onlyUser = (id: string, extra: Record<string, string> = {}) => parseTraceFilters(new URLSearchParams({ ...range, endUserId: encodeURIComponent(id), ...extra }), end);
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId IN ('${project}', 'user_filter_other') SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "a1", session: "sa1", user: "anna", cost: 1, at: 30 },
+      { run: "a1", session: "sa1", user: "anna", cost: 2, at: 29, parent: "a1-0" },
+      { run: "a1", session: "sa1", user: "anna", cost: 3, at: 28, parent: "a1-0" },
+      { run: "a2", session: "sa2", user: "anna", cost: 0.5, at: 20 },
+      { run: "a2", session: "sa2", user: "anna", cost: 0.5, at: 19, err: "x", parent: "a2-3" },
+      // OpenTelemetry apps often set enduser.id on the root span only; the run still belongs to anna.
+      { run: "a3", session: "sa3", user: "anna", cost: 0, at: 15 },
+      { run: "a3", session: "", user: "", cost: 4, at: 14, parent: "a3-5" },
+      { run: "a3", session: "", user: "", cost: 4, at: 13, parent: "a3-5" },
+      { run: "b1", session: "sb1", user: "anna2", cost: 10, at: 12 },
+      { run: "c1", session: "sc1", user: "Anna", cost: 20, at: 11 },
+      { run: "d1", session: "sd1", user: "o'neil, jr", cost: 30, at: 10 },
+      { run: "e1", session: "se1", user: "", cost: 40, at: 9 },
+      { run: "old", session: "sold", user: "anna", cost: 1000, at: 60 * 24 * 100 },
+    ], project);
+    await insert([{ run: "x1", session: "sa1", user: "anna", cost: 100, at: 5 }], "user_filter_other");
+  });
+
+  it("Tracing lists only that user's runs, with matching totals and counts", async () => {
+    const traces = await listTraces(project, onlyUser("anna", { sort: "startedAt", dir: "asc" }));
+    expect(traces.rows.map((row) => row.runId)).toEqual(["a1", "a2", "a3"]);
+    expect(traces.total).toBe(3);
+    expect(traces.rows.map((row) => row.totalCostUsd)).toEqual([6, 1, 8]);
+    expect(await traceStats(project, onlyUser("anna"))).toMatchObject({ traces: 3, errors: 1, totalCostUsd: 15 });
+    const facets = await traceFacets(project, onlyUser("anna"));
+    expect(facets.endUserId?.find((item) => item.value === "anna")).toEqual({ value: "anna", traces: 3 });
+    expect((await listTraces(project, onlyUser("o'neil, jr"))).rows.map((row) => row.runId)).toEqual(["d1"]);
+    const others = await listTraces(project, parseTraceFilters(new URLSearchParams({ ...range, not_endUserId: "anna", sort: "startedAt", dir: "asc" }), end));
+    expect(others.rows.map((row) => row.runId)).toEqual(["b1", "c1", "d1", "e1"]);
+  });
+
+  it("Costs adds up that user's whole runs", async () => {
+    const costs = await costBreakdown(project, onlyUser("anna"));
+    expect(costs.totals).toMatchObject({ costUsd: 15, traces: 3, steps: 8 });
+    expect(costs.topTraces.map((row) => row.runId).sort()).toEqual(["a1", "a2", "a3"]);
+    expect(costs.groups.user).toMatchObject([{ key: "anna", traces: 3, costUsd: 15 }]);
+    const all = await costBreakdown(project, parseTraceFilters(new URLSearchParams(range), end));
+    expect(all.groups.user.find((row) => row.key === "anna")).toMatchObject({ traces: 3, costUsd: 15 });
+    expect(all.groups.session.find((row) => row.key === "sa3")).toMatchObject({ traces: 1, costUsd: 8 });
+    expect((await getCostByUser(project, 30)).find((row) => row.endUserId === "anna")).toMatchObject({ totalCostUsd: 15, spanCount: 8 });
+  });
+
+  it("Users and the user page count the same runs and cost as Tracing", async () => {
+    const users = await listGroups(project, "user", parseGroupFilters(new URLSearchParams({ ...range, sort: "id", dir: "asc" }), end));
+    expect(users.rows.map((row) => row.id)).toEqual(["Anna", "anna", "anna2", "o'neil, jr"]);
+    expect(users.rows[1]).toMatchObject({ runs: 3, failedRuns: 1, totalCostUsd: 15, spanCount: 8, others: 3 });
+    // Only e1 has no user; anna's untagged child steps stay with anna's run.
+    expect(users.untagged).toEqual({ runs: 1, failedRuns: 0, totalCostUsd: 40 });
+    expect(users.stats.totalCostUsd + users.untagged!.totalCostUsd).toBeCloseTo(6 + 1 + 8 + 10 + 20 + 30 + 40, 5);
+    const detail = await groupDetail(project, "user", "anna", end);
+    expect(detail.row).toMatchObject({ runs: 3, failedRuns: 1, totalCostUsd: 15 });
+    expect(detail.siblings.map((item) => item.id).sort()).toEqual(["sa1", "sa2", "sa3"]);
+    expect(detail.siblings.find((item) => item.id === "sa3")).toMatchObject({ runs: 1, totalCostUsd: 8 });
   });
 });

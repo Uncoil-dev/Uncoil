@@ -39,13 +39,18 @@ test("Google consent grants analytics only after a saved accept", () => {
   assert.equal(runBootstrap(JSON.stringify({ version: "old", analytics: true, marketing: false })).length, 1);
   assert.equal(runBootstrap("not-json").length, 1);
 });
+test("Google ad signals are granted only after a saved marketing accept", () => {
+  const all = runBootstrap(JSON.stringify({ version: CONSENT_VERSION, analytics: true, marketing: true }));
+  assert.deepEqual(all[2], ["consent", "update", { ad_storage: "granted", ad_user_data: "granted", ad_personalization: "granted" }]);
+  assert.equal(runBootstrap(JSON.stringify({ version: "old", analytics: true, marketing: true })).length, 1);
+});
 
-test("accepting analytics grants Google storage and tells GTM so Clarity can start", () => {
+test("accepting all grants Google storage and ad signals and tells GTM so Clarity can start", () => {
   const dataLayer: unknown[] = [];
   const gtagCalls: unknown[][] = [];
   const win = { dataLayer, gtag: (...args: unknown[]) => { gtagCalls.push(args); } };
-  applyAnalyticsConsent(win, true);
-  assert.deepEqual(gtagCalls, [["consent", "update", { analytics_storage: "granted" }]]);
+  applyAnalyticsConsent(win, { analytics: true, marketing: true });
+  assert.deepEqual(gtagCalls, [["consent", "update", { analytics_storage: "granted", ad_storage: "granted", ad_user_data: "granted", ad_personalization: "granted" }]]);
   assert.deepEqual(dataLayer, [{ event: "analytics_consent_granted" }]);
 });
 test("withdrawing analytics denies Google storage and stops Clarity cookies", () => {
@@ -53,9 +58,9 @@ test("withdrawing analytics denies Google storage and stops Clarity cookies", ()
   const gtagCalls: unknown[][] = [];
   const clarityCalls: unknown[][] = [];
   const win = { dataLayer, gtag: (...args: unknown[]) => { gtagCalls.push(args); }, clarity: (...args: unknown[]) => { clarityCalls.push(args); } };
-  applyAnalyticsConsent(win, false);
-  assert.deepEqual(gtagCalls, [["consent", "update", { analytics_storage: "denied" }]]);
+  applyAnalyticsConsent(win, { analytics: false, marketing: false });
+  assert.deepEqual(gtagCalls, [["consent", "update", { analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" }]]);
   assert.deepEqual(dataLayer, []);
   assert.deepEqual(clarityCalls, [["consent", false]]);
-  applyAnalyticsConsent({}, false);
+  applyAnalyticsConsent({}, { analytics: false, marketing: false });
 });

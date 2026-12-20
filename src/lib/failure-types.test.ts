@@ -53,6 +53,12 @@ describe("classifyRun", () => {
     });
   });
 
+  it("types a run by the step that failed, not the run step the SDKs also mark failed", () => {
+    const root = span("root", { spanType: "error", toolName: "support-agent", errorType: "RateLimitError" });
+    const call = llm("call", { parentSpanId: "root", errorType: "RateLimitError" });
+    expect(classifyRun([root, call], { status: "failed" })).toMatchObject({ type: "model_call_failed", stepId: "call" });
+  });
+
   it("marks a run that completed after a tool error as recovered", () => {
     const result = classifyRun([tool("a", "search", { errorType: "HTTPError" }), tool("b", "search")], { status: "completed" });
     expect(result).toMatchObject({ type: "tool_error", recovered: true, stepId: "a" });

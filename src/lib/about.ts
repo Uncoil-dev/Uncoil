@@ -5,13 +5,20 @@ export const ORG_PROFILES = [
   "https://pypi.org/project/uncoil-sdk/",
 ] as const;
 
+/** Uncoil's social accounts, shown in the site footer and listed in the Organization schema. */
+export const SOCIAL_PROFILES = [
+  ["GitHub", "https://github.com/Uncoil-dev"],
+  ["LinkedIn", "https://www.linkedin.com/company/uncoil-dev"],
+  ["X", "https://x.com/uncoil_dev"],
+] as const;
+
 /**
  * Every public profile that belongs to Uncoil. Search engines read these as sameAs links to tell the
  * product apart from the dictionary word and from other companies called Uncoil.
  */
 export const BRAND_PROFILES: readonly string[] = [
   ...ORG_PROFILES,
-  "https://github.com/Uncoil-dev",
+  ...SOCIAL_PROFILES.map(([, url]) => url),
   "https://dev.to/uncoil",
   "https://peerlist.io/uncoil",
   "https://alternativeto.net/software/uncoil/about/",

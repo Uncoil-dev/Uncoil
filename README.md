@@ -11,7 +11,7 @@
 
 **Uncoil is AI agent tracing for developers, at [uncoil.dev](https://www.uncoil.dev). It shows the exact step where your AI agent went wrong, what it cost, and how to fix it.**
 
-[Open the live demo](https://www.uncoil.dev/demo/project) · [Start free](https://eu.cloud.uncoil.dev/sign-up) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status)
+[Open the live demo](https://www.uncoil.dev/demo/project) · [Start free](https://eu.cloud.uncoil.dev/sign-up) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status) · [LinkedIn](https://www.linkedin.com/company/uncoil-dev) · [X](https://x.com/uncoil_dev)
 
 [![A failed refund-agent run in Uncoil: every step drawn in order with its time and cost, the send_email step marked as timed out, the fix prompt for a coding agent, and the error rate dropping after the fix](public/media/uncoil-demo.gif)](https://www.uncoil.dev/demo/project)
 

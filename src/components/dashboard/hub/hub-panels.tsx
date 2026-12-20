@@ -32,7 +32,7 @@ export function firstAcross(projects: Project[], summaries: Map<string, HubProje
   if (worst) {
     return {
       title: `${worst.name}: ${worst.s.failed24h} failed run${worst.s.failed24h === 1 ? "" : "s"} in 24 hours`,
-      detail: `That is ${Math.max(1, Math.round((100 * worst.s.failed24h) / worst.s.runs24h))}% of its ${worst.s.runs24h.toLocaleString()} runs.`,
+      detail: `That is ${Math.max(1, Math.round((100 * worst.s.failed24h) / Math.max(worst.s.runs24h, worst.s.failed24h)))}% of its ${worst.s.runs24h.toLocaleString()} runs.`,
       actions: [{ label: "Open the failed runs", href: tracingHref(worst._id, 1, { status: "error" }) }, open(worst._id, worst.name)],
     };
   }
@@ -95,12 +95,12 @@ export function AlertsAcross({ alerts, now }: { alerts: HubAlert[] | undefined; 
 }
 
 /** One bar per project, biggest first: spend in the last 24 hours, or this month's share of the shared span pool. */
-export function ShareBars({ title, rows, href }: { title: string; rows: { id: string; name: string; value: number; label: string }[]; href: (id: string) => string }) {
+export function ShareBars({ title, rows, href, loading }: { title: string; rows: { id: string; name: string; value: number; label: string }[]; href: (id: string) => string; loading: boolean }) {
   const shown = rows.filter((r) => r.value > 0).sort((a, b) => b.value - a.value).slice(0, 5);
   const top = shown[0]?.value ?? 0;
   return (
     <Panel title={title}>
-      {shown.length === 0 ? <p className={`px-3 py-3 text-[12.5px] ${dim}`}>Nothing yet.</p> : (
+      {loading ? <div className="m-3 h-14 animate-pulse bg-[#111418]" aria-hidden /> : shown.length === 0 ? <p className={`px-3 py-3 text-[12.5px] ${dim}`}>Nothing yet.</p> : (
         <ul className="grid gap-1 px-3 py-2.5">
           {shown.map((r) => (
             <li key={r.id}>

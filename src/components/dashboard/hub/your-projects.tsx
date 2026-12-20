@@ -19,12 +19,13 @@ export function YourProjects({ projects, summaries, alerts }: {
 }) {
   const [now] = useState(() => Date.now());
   return (
-    <section aria-label="Your projects" className="border border-[#1F242C] bg-[#0E1115]">
+    <section aria-labelledby="hub-projects-title" className="border border-[#1F242C] bg-[#0E1115]">
+      <h2 id="hub-projects-title" className="border-b border-[#1F242C] px-3 py-2.5 text-[13px] font-medium">Projects <span className={dim}>{projects.length}</span></h2>
       <table className="w-full table-fixed border-collapse text-[13px]">
         <thead className="border-b border-[#1F242C]">
           <tr>
             <th scope="col" className={`${head} w-auto`}>Project</th>
-            <th scope="col" className={`${head} hidden w-[220px] lg:table-cell`}>Last 24 hours</th>
+            <th scope="col" className={`${head} hidden w-[200px] lg:table-cell`}>Last 24 hours</th>
             <th scope="col" className={`${head} w-[72px] text-right`}>Runs</th>
             <th scope="col" className={`${head} w-[64px] text-right`}>Failed</th>
             <th scope="col" className={`${head} hidden w-[84px] text-right sm:table-cell`}>Spent</th>
@@ -43,7 +44,7 @@ export function YourProjects({ projects, summaries, alerts }: {
   );
 }
 
-const cell = "border-t border-[#161A20] px-3 py-2.5 align-middle";
+const cell = "border-t border-[#161A20] px-3 py-3 align-middle";
 const num = `${cell} text-right font-mono tabular-nums`;
 
 function ProjectRow({ project, summary: s, alerts, now }: {
@@ -55,13 +56,11 @@ function ProjectRow({ project, summary: s, alerts, now }: {
   return (
     <tr className="hover:bg-[#13171C]" data-testid="hub-project-row">
       <td className={`${cell} min-w-0`}>
-        <span className="flex min-w-0 items-baseline gap-2">
-          <Link href={base} className="truncate font-medium text-[#E6E9EE] underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none">{project.name}</Link>
-          {s?.environments[0] ? <span className={`hidden shrink-0 font-mono text-[11px] sm:inline ${dim}`}>{s.environments[0]}</span> : null}
-        </span>
+        <Link href={base} className="block truncate text-[14.5px] font-medium text-[#F3F4F6] underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none">{project.name}</Link>
+        {s?.environments.length ? <span className={`mt-0.5 hidden truncate font-mono text-[11px] sm:block ${dim}`}>{s.environments.join(" · ")}</span> : null}
         <span className="mt-0.5 block truncate text-[12px] sm:hidden"><Status base={base} summary={s} alerts={alerts} /></span>
       </td>
-      <td className={`${cell} hidden lg:table-cell`}>{s ? <HourStrip hours={s.hours} base={base} /> : <div className="h-[8px] animate-pulse bg-[#111418]" aria-hidden />}</td>
+      <td className={`${cell} hidden lg:table-cell`}>{s ? <DaySpark hours={s.hours} base={base} /> : <div className="h-[22px] animate-pulse bg-[#111418]" aria-hidden />}</td>
       <td className={num} title={runsNote}>{s ? s.runs24h.toLocaleString() : wait}</td>
       <td className={`${num} ${s?.failed24h ? "text-[#FF6B5E]" : dim}`}>{s ? s.failed24h.toLocaleString() : wait}</td>
       <td className={`${num} hidden sm:table-cell`}>{s ? formatCost(s.cost24h) : wait}</td>
@@ -94,6 +93,30 @@ function Status({ base, summary, alerts }: { base: string; summary: HubProjectSu
   if (!status) return null;
   if (status.setup) return <Link href={`${base}/quickstart`} className="text-[#E6E9EE] underline underline-offset-4">{status.text}</Link>;
   return <span className={status.bad ? "text-[#FF6B5E]" : dim}>{status.text}</span>;
+}
+
+/** A quiet bar per hour for the table: height is how busy the hour was, red is the share that failed, nothing for an hour with no runs. */
+function DaySpark({ hours, base }: { hours: HubHour[]; base: string }) {
+  const busiest = Math.max(1, ...hours.map((h) => h.runs));
+  return (
+    <ol className="grid h-[22px] grid-cols-[repeat(24,minmax(0,1fr))] items-end gap-px border-b border-[#262C35]" aria-label="Runs per hour, last 24 hours">
+      {hours.map((h) => {
+        const label = `${hourLabel(h.start)} · ${h.runs} run${h.runs === 1 ? "" : "s"}${h.failed ? `, ${h.failed} failed` : ""}`;
+        return (
+          <li key={h.start} className="h-full">
+            {h.runs ? (
+              <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}`} aria-label={label} title={label} className="flex h-full flex-col justify-end hover:opacity-70 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#E6E9EE]">
+                <span className="flex flex-col" style={{ height: `${Math.max(12, (100 * h.runs) / busiest)}%` }}>
+                  <span className="flex-1 bg-[#6B7380]" />
+                  {h.failed ? <span className="bg-[#FF6B5E]" style={{ height: `${Math.max(30, (100 * h.failed) / h.runs)}%` }} /> : null}
+                </span>
+              </Link>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 /** 24 squares, oldest first: brighter means busier, red means a run failed that hour. Each opens that hour in Tracing. */

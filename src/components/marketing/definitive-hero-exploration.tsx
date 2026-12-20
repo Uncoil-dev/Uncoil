@@ -118,7 +118,7 @@ export function DefinitiveHeroExploration() {
         <div className="mt-10 grid border-y border-white/15 sm:grid-cols-3">
           <Link href="/product/trace-viewer" className="group flex items-center justify-between border-b border-white/15 py-4 pr-5 font-mono text-[9px] uppercase tracking-[0.14em] text-zinc-500 hover:text-white sm:border-b-0 sm:border-r sm:pl-5"><span>01 · Trace every decision</span><ArrowUpRight className="size-3 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></Link>
           <Link href="/product/evaluation-engine" className="group flex items-center justify-between border-b border-white/15 py-4 pr-5 font-mono text-[9px] uppercase tracking-[0.14em] text-zinc-500 hover:text-white sm:border-b-0 sm:border-r sm:pl-5"><span>02 · Evaluate real behavior</span><ArrowUpRight className="size-3 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></Link>
-          <Link href="/product/lifecycle" className="group flex items-center justify-between py-4 pr-5 font-mono text-[9px] uppercase tracking-[0.14em] text-zinc-500 hover:text-white sm:pl-5"><span>03 · Release with proof</span><ArrowUpRight className="size-3 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></Link>
+          <Link href="/product/evaluation-engine" className="group flex items-center justify-between py-4 pr-5 font-mono text-[9px] uppercase tracking-[0.14em] text-zinc-500 hover:text-white sm:pl-5"><span>03 · Release with proof</span><ArrowUpRight className="size-3 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></Link>
         </div>
       </div>
     </section>

@@ -10,7 +10,7 @@ export const NAV_MENUS = {
     links: [
       ["Observe", "Traces, sessions and costs", "/product/trace-viewer"],
       ["Improve", "Evaluations, datasets, prompts", "/product/evaluation-engine"],
-      ["Release", "Experiments, gates, monitors", "/product/lifecycle"],
+      ["Release", "Experiments, gates, monitors", "/docs/release-gates"],
       ["Operate", "Alerts, reports, integrations", "/integrations"],
       ["Free tools", "Token counter, price and log checkers", "/tools"],
       ["Live demo", "Explore a sample project", appHref("/demo/project")],
@@ -21,7 +21,7 @@ export const NAV_MENUS = {
     feature: { title: "When an agent gets it wrong.", body: "Follow a bad answer back to the exact step, tool call and prompt.", href: "/product/failures", label: "See failures" },
     links: [
       ["Failures", "Find the step where a run went wrong", "/product/failures"],
-      ["Tool calls", "Catch failed APIs and loops", "/product/tool-calls"],
+      ["Tool calls", "Catch failed APIs and loops", "/docs/tool-calls"],
       ["Trace viewer", "Verify multi-step investigations", "/product/trace-viewer"],
       ["Cost analysis", "See what each run and model costs", "/product/cost-dashboard"],
       ["Compare", "Uncoil next to other tools", "/compare"],

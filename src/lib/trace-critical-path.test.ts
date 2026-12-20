@@ -82,4 +82,3 @@ describe("criticalSteps", () => {
     expect(performance.now() - began).toBeLessThan(500);
   });
 });
-

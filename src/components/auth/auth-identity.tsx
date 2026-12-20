@@ -22,4 +22,3 @@ export function AuthIdentityProvider({ children, initialToken }: { children: Rea
   }, [identity, isPending]);
   return <AuthIdentityContext.Provider key={identity ?? "signed-out"} value={identity}>{children}</AuthIdentityContext.Provider>;
 }
-

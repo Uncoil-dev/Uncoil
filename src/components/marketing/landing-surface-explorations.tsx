@@ -766,7 +766,7 @@ function UseCaseExplorations() {
             <div className="mt-8 grid border-l border-t border-black/15 md:grid-cols-2">
               {useCases.map(([title, body], index) => (
                 <Link
-                  href={title === "Support" ? "/product/failures" : title === "Research" ? "/product/trace-viewer" : title === "Automation" ? "/product/lifecycle" : "/product/tool-calls"}
+                  href={title === "Support" ? "/product/failures" : title === "Research" ? "/product/trace-viewer" : title === "Automation" ? "/product/evaluation-engine" : "/product/trace-viewer"}
                   key={title}
                   className={`group min-h-72 border-b border-r border-black/15 p-7 ${index === 0 ? "bg-[#ff655a]" : index === 2 ? "bg-black text-white" : "bg-white"}`}
                 >
@@ -947,7 +947,7 @@ function ComparisonExplorations() {
               <h2 className="max-w-[780px] font-pixel text-7xl leading-[0.82] tracking-[-0.075em] md:text-9xl">
                 Chaos in. Evidence out.
               </h2>
-              <ArrowLink href="/product/lifecycle">
+              <ArrowLink href="/product/evaluation-engine">
                 See the improvement loop
               </ArrowLink>
             </div>

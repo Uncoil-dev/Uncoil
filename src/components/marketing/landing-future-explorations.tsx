@@ -857,7 +857,7 @@ function NavigationSection() {
                 <p className="mt-10 font-pixel text-5xl leading-[0.88] tracking-[-0.06em]">
                   The complete agent lifecycle.
                 </p>
-                <FutureLink href="/product/lifecycle">
+                <FutureLink href="/product/evaluation-engine">
                   Explore workflow
                 </FutureLink>
               </div>

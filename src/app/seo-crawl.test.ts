@@ -87,6 +87,15 @@ describe("sitemap crawlability", () => {
     expect(entries.every((e) => e.url.startsWith(`${BASE}/`) || e.url === BASE)).toBe(true);
   });
 
+  it("sends folded product pages to a product page that still exists", async () => {
+    const redirects = (await nextConfig.redirects?.()) ?? [];
+    for (const slug of ["tool-calls", "llm-calls", "reports", "lifecycle"]) {
+      const rule = redirects.find((r) => r.source === `/product/${slug}`);
+      expect(rule?.permanent, slug).toBe(true);
+      expect(productFeatureSlugs.map((s) => `/product/${s}`), slug).toContain(rule?.destination);
+    }
+  });
+
   it("lists no blog post whose own address redirects to another page", async () => {
     const listed = listedPosts(await getPublishedPosts()).map((post) => `/blog/${post.slug}`);
     expect(listed.length).toBeGreaterThan(0);

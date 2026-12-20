@@ -20,7 +20,7 @@ export const TOOLS = Object.keys(TOOL_LINKS) as (keyof typeof TOOL_LINKS)[];
 
 /** Each "what you get" card, by its inventory id. */
 export const KIT_LINKS: Record<string, string> = {
-  steps: "/product/llm-calls",
+  steps: "/product/trace-viewer",
   alerts: "/docs/alerts",
   secrets: "/docs/redaction",
   search: "/product/trace-viewer",

@@ -36,6 +36,8 @@ describe("YourProjects", () => {
     expect(projectStatus(undefined, 0)).toBeNull();
     expect(projectStatus(summary({ ...live, runs24h: 20, failed24h: 5 }), 7)).toEqual({ text: "5+ open alerts", bad: true });
     expect(projectStatus(summary({}), 0)).toEqual({ text: "Waiting for the first run", setup: true });
+    expect(projectStatus(summary(live), 1, "refund_api 502")).toEqual({ text: "refund_api 502", bad: true });
+    expect(projectStatus(summary(live), 3, "refund_api 502")?.text).toBe("refund_api 502 (+2 more)");
     expect(projectStatus(summary({ ...live, runs24h: 20, failed24h: 5 }), 0)).toEqual({ text: "25% of runs failed", bad: true });
     expect(projectStatus(summary({ ...live, runs24h: 1000, failed24h: 1 }), 0)?.text).toBe("1% of runs failed");
     expect(projectStatus(summary(live), 0)).toEqual({ text: "No runs in 24 hours" });

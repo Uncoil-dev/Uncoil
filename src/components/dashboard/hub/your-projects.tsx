@@ -12,10 +12,12 @@ const dim = "text-[#9BA3AF]";
 const head = `px-3 py-2 text-left font-mono text-[10px] font-normal uppercase tracking-[0.12em] ${dim}`;
 
 /** One row per project: the last 24 hours as hourly squares, the day's numbers and whether it needs you. Each name opens the project's Home. */
-export function YourProjects({ projects, summaries, alerts }: {
+export function YourProjects({ projects, summaries, alerts, alertNotes }: {
   projects: { _id: string; name: string }[];
   summaries: Map<string, HubProjectSummary> | undefined;
   alerts: Map<string, number> | undefined;
+  /** The newest open alert message per project, shown as its status. */
+  alertNotes?: Map<string, string>;
 }) {
   const [now] = useState(() => Date.now());
   return (
@@ -31,12 +33,12 @@ export function YourProjects({ projects, summaries, alerts }: {
             <th scope="col" className={`${head} hidden w-[84px] text-right sm:table-cell`}>Spent</th>
             <th scope="col" className={`${head} hidden w-[96px] text-right md:table-cell`}>Typical</th>
             <th scope="col" className={`${head} hidden w-[84px] text-right md:table-cell`}>Last run</th>
-            <th scope="col" className={`${head} hidden w-[180px] sm:table-cell`}>Status</th>
+            <th scope="col" className={`${head} hidden w-[240px] sm:table-cell`}>Status</th>
           </tr>
         </thead>
         <tbody>
           {projects.map((project) => (
-            <ProjectRow key={project._id} project={project} summary={summaries?.get(project._id)} alerts={alerts?.get(project._id) ?? 0} now={now} />
+            <ProjectRow key={project._id} project={project} summary={summaries?.get(project._id)} alerts={alerts?.get(project._id) ?? 0} note={alertNotes?.get(project._id)} now={now} />
           ))}
         </tbody>
       </table>
@@ -44,11 +46,11 @@ export function YourProjects({ projects, summaries, alerts }: {
   );
 }
 
-const cell = "border-t border-[#161A20] px-3 py-3 align-middle";
+const cell = "border-t border-[#161A20] px-3 py-2 h-[58px] align-middle";
 const num = `${cell} text-right font-mono tabular-nums`;
 
-function ProjectRow({ project, summary: s, alerts, now }: {
-  project: { _id: string; name: string }; summary: HubProjectSummary | undefined; alerts: number; now: number;
+function ProjectRow({ project, summary: s, alerts, note, now }: {
+  project: { _id: string; name: string }; summary: HubProjectSummary | undefined; alerts: number; note?: string; now: number;
 }) {
   const base = `/dashboard/${project._id}`;
   const wait = "…";
@@ -58,7 +60,7 @@ function ProjectRow({ project, summary: s, alerts, now }: {
       <td className={`${cell} min-w-0`}>
         <Link href={base} className="block truncate text-[14.5px] font-medium text-[#F3F4F6] underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none">{project.name}</Link>
         {s?.environments.length ? <span className={`mt-0.5 hidden truncate font-mono text-[11px] sm:block ${dim}`}>{s.environments.join(" · ")}</span> : null}
-        <span className="mt-0.5 block truncate text-[12px] sm:hidden"><Status base={base} summary={s} alerts={alerts} /></span>
+        <span className="mt-0.5 block truncate text-[12px] sm:hidden"><Status base={base} summary={s} alerts={alerts} note={note} /></span>
       </td>
       <td className={`${cell} hidden lg:table-cell`}>{s ? <DaySpark hours={s.hours} base={base} /> : <div className="h-[22px] animate-pulse bg-[#111418]" aria-hidden />}</td>
       <td className={num} title={runsNote}>{s ? s.runs24h.toLocaleString() : wait}</td>
@@ -66,7 +68,7 @@ function ProjectRow({ project, summary: s, alerts, now }: {
       <td className={`${num} hidden sm:table-cell`}>{s ? formatCost(s.cost24h) : wait}</td>
       <td className={`${num} hidden md:table-cell`}>{s ? (s.medianMs24h === null ? "–" : formatDuration(s.medianMs24h)) : wait}</td>
       <td className={`${num} hidden md:table-cell ${dim}`}>{s ? lastRun(s.lastActivityAt, now) : wait}</td>
-      <td className={`${cell} hidden truncate sm:table-cell`}><Status base={base} summary={s} alerts={alerts} /></td>
+      <td className={`${cell} hidden truncate sm:table-cell`}><Status base={base} summary={s} alerts={alerts} note={note} /></td>
     </tr>
   );
 }
@@ -79,8 +81,9 @@ export function lastRun(at: string | null, now: number) {
 }
 
 /** The one thing to know about a project right now, most urgent first. */
-export function projectStatus(s: HubProjectSummary | undefined, alerts: number): { text: string; bad?: boolean; setup?: boolean } | null {
+export function projectStatus(s: HubProjectSummary | undefined, alerts: number, note?: string): { text: string; bad?: boolean; setup?: boolean } | null {
   if (!s) return null;
+  if (alerts > 0 && note) return { text: alerts > 1 ? `${note} (+${alerts >= 5 ? "4+" : alerts - 1} more)` : note, bad: true };
   if (alerts > 0) return { text: `${alerts >= 5 ? "5+" : alerts} open alert${alerts === 1 ? "" : "s"}`, bad: true };
   if (s.lastActivityAt === null) return { text: "Waiting for the first run", setup: true };
   if (s.failed24h > 0) return { text: `${Math.max(1, Math.round((100 * s.failed24h) / Math.max(s.runs24h, s.failed24h)))}% of runs failed`, bad: true };
@@ -88,11 +91,11 @@ export function projectStatus(s: HubProjectSummary | undefined, alerts: number):
   return { text: "All good" };
 }
 
-function Status({ base, summary, alerts }: { base: string; summary: HubProjectSummary | undefined; alerts: number }) {
-  const status = projectStatus(summary, alerts);
+function Status({ base, summary, alerts, note }: { base: string; summary: HubProjectSummary | undefined; alerts: number; note?: string }) {
+  const status = projectStatus(summary, alerts, note);
   if (!status) return null;
   if (status.setup) return <Link href={`${base}/quickstart`} className="text-[#E6E9EE] underline underline-offset-4">{status.text}</Link>;
-  return <span className={status.bad ? "text-[#FF6B5E]" : dim}>{status.text}</span>;
+  return <span className={status.bad ? "text-[#FF6B5E]" : dim} title={status.text}>{status.text}</span>;
 }
 
 /** A quiet bar per hour for the table: height is how busy the hour was, red is the share that failed, nothing for an hour with no runs. */

@@ -51,13 +51,12 @@ export function FirstAcross({ first, loading }: { first: First | null; loading: 
   if (loading) return <div className="h-[92px] animate-pulse border border-[#1F242C] bg-[#111418]" aria-hidden />;
   const body = first ?? { title: "Nothing needs you right now", detail: "No open alerts, failed runs or projects that stopped sending.", actions: [] };
   return (
-    <section className={panel} aria-labelledby="hub-first-title">
-      <div className={head}><h2 className="text-[13px] font-medium">{first ? "Do this first" : "All clear"}</h2></div>
-      <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3 shadow-[inset_3px_0_0_#F4D44D]">
-        <div className="min-w-0 flex-1 basis-[280px]">
-          <h3 id="hub-first-title" className="text-[15px] font-medium">{body.title}</h3>
-          <p className={`mt-1 text-[12.5px] leading-relaxed ${dim}`}>{body.detail}</p>
-        </div>
+    <section className={`${panel} flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5 shadow-[inset_3px_0_0_#F4D44D]`} aria-labelledby="hub-first-title">
+      <h2 className={`shrink-0 font-mono text-[10px] uppercase tracking-[0.12em] ${dim}`}>{first ? "Do this first" : "All clear"}</h2>
+      <p className="min-w-0 flex-1 basis-[320px] text-[13px]">
+        <span id="hub-first-title" className="font-medium">{body.title}</span> <span className={dim}>{body.detail}</span>
+      </p>
+      {body.actions.length ? (
         <div className="flex flex-wrap gap-1.5">
           {body.actions.map((a, i) => (
             <Link key={a.href} href={a.href} className={i === 0
@@ -65,33 +64,13 @@ export function FirstAcross({ first, loading }: { first: First | null; loading: 
               : "border border-[#262C35] px-3 py-1.5 font-mono text-[12px] text-[#E6E9EE] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none"}>{a.label}</Link>
           ))}
         </div>
-      </div>
+      ) : null}
     </section>
   );
 }
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return <section className={panel} aria-label={title}><div className={head}><h2 className="text-[13px] font-medium">{title}</h2></div>{children}</section>;
-}
-
-/** Open alerts across projects, newest first, each opening its run or its project. */
-export function AlertsAcross({ alerts, now }: { alerts: HubAlert[] | undefined; now: number }) {
-  return (
-    <Panel title="Open alerts">
-      {!alerts ? <p className={`px-3 py-3 text-[12.5px] ${dim}`}>Loading…</p> : alerts.length === 0 ? <p className={`px-3 py-3 text-[12.5px] ${dim}`}>None open.</p> : (
-        <ul>
-          {alerts.slice(0, 5).map((a) => (
-            <li key={a._id} className="border-t border-[#161A20] first:border-t-0">
-              <Link href={a.runId ? attentionHref(a.projectId, a.runId) : `/dashboard/${a.projectId}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none">
-                <span className="min-w-0 truncate">{a.message} <span className={dim}>{a.projectName}</span></span>
-                <span className={`font-mono text-[11px] ${dim}`}>{relativeTime(a.triggeredAt, now)}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Panel>
-  );
 }
 
 /** One bar per project, biggest first: spend in the last 24 hours, or this month's share of the shared span pool. */

@@ -107,7 +107,8 @@ export function inPageOrder<T extends { runId: string }>(runIds: string[], rows:
 
 /** Join only failed steps to their own run. A propagated error must not become another group. */
 export function errorStepsSql(scope: string, where: string, having: string) {
-  return `FROM spans INNER JOIN (
+  // A span stored twice (an SDK resend) is one failure.
+  return `FROM ${uniqueSpans(`${scope} AND ${IS_ERROR}`)} INNER JOIN (
     SELECT runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents,
       ${RECOVERED_EXPR} AS runRecovered, ${ERROR_COUNT_EXPR} AS errorCount,
       ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,

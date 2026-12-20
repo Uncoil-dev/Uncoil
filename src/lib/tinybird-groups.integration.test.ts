@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceStats, traceSteps } from "./tinybird";
+import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceErrorGroups, traceFacets, traceStats, traceSteps } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -254,11 +254,14 @@ describe.skipIf(!url)("a span stored twice against ClickHouse", () => {
   const second = Math.floor(NOW / 1000);
   const range = { from: String((second - 3600) * 1000), to: String((second + 1) * 1000) };
   beforeAll(async () => {
-    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await run(`ALTER TABLE spans DELETE WHERE projectId IN ('${project}', '${project}_error') SETTINGS mutations_sync = 2`);
     // An SDK replay after a crash, or a queue retry after the insert, stores the same span again.
     const first = { run: "d1", session: "ds", user: "u", cost: 1, at: 10, tin: 100, tout: 50 };
     await insert([first, { ...first, cost: 2, at: 9 }], project);
     await insert([first], project);
+    const failed = { run: "e1", session: "es", user: "u", cost: 0, at: 10, err: "x", parent: "root" };
+    await insert([failed], `${project}_error`);
+    await insert([failed], `${project}_error`);
   });
 
   it("counts its cost, tokens and steps once", async () => {
@@ -275,6 +278,11 @@ describe.skipIf(!url)("a span stored twice against ClickHouse", () => {
     expect((await traceSteps(project, traceRange)).total).toBe(2);
     const user = await groupDetail(project, "user", "u", (second + 1) * 1000);
     expect(user.siblings).toMatchObject([{ id: "ds", totalCostUsd: 3 }]);
+  });
+
+  it("counts a failed step stored twice once in its error group", async () => {
+    const { groups } = await traceErrorGroups(`${project}_error`, parseTraceFilters(new URLSearchParams(range), (second + 1) * 1000));
+    expect(groups).toMatchObject([{ count: 1, traces: 1 }]);
   });
 });
 

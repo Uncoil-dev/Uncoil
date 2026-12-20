@@ -1,11 +1,11 @@
 import { runRecovered } from "./format";
-import { failedStepsText, recoveredLabel } from "../recovered-badge";
+import { recoveredLabel } from "../recovered-badge";
 
 /** The Status column: execution errors first, then a recorded failed check, then a recorded pass. A run with no recorded result reads "done" (not "ok") and a run whose results are still loading reads "…". */
 export function StatusCell({ row, failedCheck, passedChecks, checksLoaded = true }: {
   row: { errorCount: number; recovered?: number | boolean | string }; failedCheck?: string; passedChecks?: string[]; checksLoaded?: boolean;
 }) {
-  if (runRecovered(row)) return <span title={recoveredLabel(Number(row.errorCount))} className="rounded border border-[#FF8A8A]/60 px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{failedStepsText(Number(row.errorCount))}</span>;
+  if (runRecovered(row)) return <span title={recoveredLabel(Number(row.errorCount))} className="rounded bg-[#1B2027] px-2 py-0.5 font-mono text-xs text-[#C9CED6]">recovered</span>;
   if (Number(row.errorCount) > 0) return <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{Number(row.errorCount)} error{Number(row.errorCount) === 1 ? "" : "s"}</span>;
   if (failedCheck) return <span title={`Run completed. Failed check: ${failedCheck}`} className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">check failed</span>;
   if (passedChecks?.length) return <span title={`No execution errors. Passed: ${passedChecks.join(", ")}.`} className="rounded bg-[#15301F] px-2 py-0.5 font-mono text-xs text-[#5BE3A0]">passed</span>;

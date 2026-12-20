@@ -37,6 +37,19 @@ function niceMax(value: number) {
   return ([1, 2, 2.5, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= value * 0.9999) ?? power * 10);
 }
 
+/**
+ * Gridlines at 0, half and the top of the axis, each with its label. A half label that would read the same as a
+ * neighbour (a count axis topping out at 1 would show "1" twice) leaves the half line unlabelled; its gridline stays.
+ */
+export function axisLabels(peak: number, format: (value: number) => string) {
+  const [bottom, half, top] = [0, 0.5, 1].map((fraction) => format(peak * fraction));
+  return [
+    { fraction: 0, text: bottom },
+    { fraction: 0.5, text: half === bottom || half === top ? "" : half },
+    { fraction: 1, text: top },
+  ];
+}
+
 function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -124,10 +137,10 @@ function SeriesChart({ kind, stacked = false, series, points, bucketSeconds, hei
       {width > 0 && count > 0 ? (
         <>
           <svg role="img" aria-label={label} width={width} height={height} className="block overflow-visible">
-            {[0, 0.5, 1].map((fraction) => (
+            {axisLabels(peak, format).map(({ fraction, text }) => (
               <g key={fraction}>
                 <line x1={MARGIN.left} x2={width - MARGIN.right} y1={y(peak * fraction)} y2={y(peak * fraction)} stroke="#1F242C" strokeWidth={1} />
-                <text x={MARGIN.left - 6} y={y(peak * fraction) + 3} textAnchor="end" fontSize={10} fill="#6B7380" fontFamily="var(--font-geist-mono), monospace">{format(peak * fraction)}</text>
+                <text x={MARGIN.left - 6} y={y(peak * fraction) + 3} textAnchor="end" fontSize={10} fill="#6B7380" fontFamily="var(--font-geist-mono), monospace">{text}</text>
               </g>
             ))}
             {ticks.map((index) => (

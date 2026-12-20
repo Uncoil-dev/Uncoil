@@ -1,4 +1,5 @@
 "use client";
+import { EXPORT_PAGE_SIZE, collectExportRows } from "./export-pages";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useStarred } from "./starred";
 import { SavedViews } from "./saved-views";
@@ -32,6 +33,8 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
 import { safeGroupExplanation } from "@/lib/group-explain";
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
+import { useActivityPoll } from "@/hooks/use-activity-poll";
+import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
@@ -39,7 +42,10 @@ import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyT
 import { StatusCell } from "./status-cell";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
+import { markColdLoad } from "../cold-load-marks";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
+import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
+import { useAuthIdentity } from "@/components/auth/auth-identity-context";
 import { BatchBar } from "./batch-bar";
 import { keepListed, togglePage, toggleRun } from "./batch-select";
 
@@ -65,6 +71,7 @@ const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
 const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
 const EDGE_SEPARATOR = "\u2192";
 const HOVER_PREFETCH_MS = 120;
+const KEPT_VIEW_MAX_AGE_MS = 10 * 60_000;
 // Long enough that the open trace's own request goes first.
 const NEIGHBOUR_PREFETCH_MS = 400;
 
@@ -83,6 +90,17 @@ export function traceRequestParams(listInput: TraceQuery, now: number) {
   if (listInput.page) params.set("page", String(paging.page));
   if (listInput.pageSize) params.set("pageSize", String(paging.pageSize));
   return params;
+}
+
+/**
+ * Cache key for one list view: the request without its moving time window, so coming back to the same
+ * filters and relative range finds the last answer even though "now" has moved on.
+ */
+export function listViewKey(projectId: string, listParams: URLSearchParams, listInput: TraceQuery) {
+  const params = new URLSearchParams(listParams);
+  if (!listInput.from && !listInput.to) { params.delete("from"); params.delete("to"); params.set("range", listInput.range ?? ""); }
+  params.sort();
+  return `view:${projectId}:tracing?${params}`;
 }
 
 function currentUrlQuery(): TraceQuery {
@@ -144,8 +162,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // params back in would resurrect removed filters or map mode after Show traces.
   const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, withPathTrace(startingQuery(window.location.pathname, currentUrlQuery(), initialQuery), initialQuery))) }));
   const [helpOpen, setHelpOpen] = useState(false);
-  const [data, setData] = useState<ListResponse | null>(null);
-  const [facets, setFacets] = useState<FacetCounts>({});
+  const [loaded, setData] = useState<ListResponse | null>(null);
+  const [loadedFacets, setFacets] = useState<FacetCounts>({});
+  const [loadedView, setLoadedView] = useState<string | null>(null);
+  const scope = useAuthIdentity();
   const [settledKey, setSettledKey] = useState<string | null>(null);
   // Bumped after resolving a group so the list reloads even when the time window is fixed.
   const [refreshKey, setRefreshKey] = useState(0);
@@ -178,6 +198,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = query.trace ?? null;
   const requestId = useRef(0);
+  const activity = useActivityPoll(projectId);
+  const { mark: activityMark, changedAt: markChangedAtFn, takeFresh: takeFreshMark } = activity;
   // Resting on a row for a moment starts loading its steps; a pointer sweeping across the list starts nothing.
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hoverRow = useCallback((runId: string | null) => {
@@ -244,24 +266,37 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [apiParams, errorsOpen, listInput.mode, columns]);
   const requestKey = listParams.toString();
   const loading = settledKey !== requestKey;
+  // While a view loads, the last answer for the same filters (from this visit or an earlier one) shows at
+  // once, dimmed like any pending load, and is replaced as soon as the fresh answer lands.
+  const viewKey = listViewKey(projectId, listParams, listInput);
+  // The list already on screen wins when it is for this view (a Refresh or a moved window), being newer.
+  // A kept list older than KEPT_VIEW_MAX_AGE_MS is too far behind to be worth showing.
+  const kept = loading && loadedView !== viewKey ? dashboardCache.peek<ListResponse>(scope, viewKey) : undefined;
+  const keptView = kept && kept.ageMs < KEPT_VIEW_MAX_AGE_MS ? kept.value : undefined;
+  const data = keptView ?? loaded;
+  const facets = keptView ? keptView.facets ?? {} : loadedFacets;
   // Both demo summaries scan the generated history on the same server as the trace list.
-  const deferSummaries = projectId === DEMO_PROJECT_ID && !data && loading;
+  const deferSummaries = projectId === DEMO_PROJECT_ID && !loaded && loading;
 
   useEffect(() => {
     const id = ++requestId.current;
+    const controller = new AbortController();
     const params = new URLSearchParams(listParams);
     // Filter counts change with every filter, but not between polls, so only full loads ask for them.
     params.set("facets", "1");
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, { cache: "no-store" })
-      .then(async (response) => {
-        const body = await readJson<ListResponse>(response);
-        // A proxy error page or an empty body has no rows; report its status instead of a JSON parse error.
-        if (!response.ok || !Array.isArray(body.rows)) throw new Error(loadErrorMessage(body, response.status, "Tracing"));
-        return body;
+    markColdLoad("list-requested");
+    // A filter change or leaving the page cancels the request; an identical one already running is shared.
+    dashboardCache
+      .load<ListResponse>(scope, `/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, {
+        signal: controller.signal,
+        keep: false,
+        validate: (body) => Array.isArray((body as Partial<ListResponse> | null)?.rows),
       })
       .then((body) => {
         if (id !== requestId.current) return;
+        dashboardCache.put(scope, viewKey, body);
         setData(body);
+        setLoadedView(viewKey);
         setError(null);
         setSettledKey(requestKey);
         if (body.facets) setFacets(body.facets);
@@ -273,22 +308,30 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         }
       })
       .catch((reason: unknown) => {
-        if (id !== requestId.current) return;
-        setError(reason instanceof Error ? reason.message : "Could not load traces");
+        if (isAbortError(reason) || id !== requestId.current) return;
+        // A proxy error page or an empty body has no rows; report its status instead of a JSON parse error.
+        setError(reason instanceof CachedFetchError ? loadErrorMessage(reason.body as { error?: string }, reason.status, "Tracing") : reason instanceof Error ? reason.message : "Could not load traces");
         setSettledKey(requestKey);
       });
-  }, [listParams, projectId, requestKey, refreshKey, update]);
+    return () => controller.abort();
+  }, [listParams, projectId, requestKey, refreshKey, update, scope, viewKey]);
 
   // Live updates: for relative ranges, quietly refetch the list with the window moved forward so new traces
   // appear without pressing Refresh. Skipped while paused, for fixed from/to windows, hidden tabs, and while a
-  // load is pending. A successful poll clears an earlier error; failures back off from 5s up to 60s.
+  // load is pending. A successful poll clears an earlier error. The cadence follows the project's activity
+  // mark: every 5s while data is arriving, once a minute when quiet, and at once when the mark moves.
   useEffect(() => {
     if (!live || query.from || query.to) return;
     const rangeMs = RANGES.find((item) => item.id === query.range)?.ms ?? 86_400_000;
-    let delay = 5000;
+    const hasMark = activityMark !== undefined;
+    const markChangedAt = markChangedAtFn();
+    let failures = 0;
+    let delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
+    let lastTick = Date.now();
     const tick = async () => {
+      lastTick = Date.now();
       if (!document.hidden && settledKey === requestKey) {
         const issued = requestId.current;
         const params = new URLSearchParams(listParams);
@@ -299,7 +342,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, { cache: "no-store" });
           const body = response.ok ? ((await response.json()) as ListResponse) : null;
           if (!body) throw new Error(`poll ${response.status}`);
-          delay = 5000;
+          failures = 0;
           if (issued === requestId.current) {
             setError(null);
             setData((current) => {
@@ -311,17 +354,22 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             });
           }
         } catch {
-          delay = Math.min(delay * 2, 60_000);
+          failures += 1;
         }
       }
+      delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
       if (!stopped) timer = setTimeout(tick, delay);
     };
-    timer = setTimeout(tick, delay);
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
+    // A moved activity mark means new data: refetch now instead of waiting out the interval.
+    timer = setTimeout(tick, takeFreshMark() ? 0 : delay);
+    // Back in the tab, or back online: refresh now rather than waiting out a long idle interval.
+    const stopCatchUp = catchUpOnReturn(() => { if (stopped || Date.now() - lastTick < 2000) return; clearTimeout(timer); timer = setTimeout(tick, 0); });
+    return () => { stopped = true; clearTimeout(timer); stopCatchUp(); };
+  }, [markChangedAtFn, takeFreshMark, activityMark, listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);
+  useEffect(() => { if (rows.length) markColdLoad("first-rows-committed"); }, [rows.length]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && (columns.includes("feedback") || columns.includes("status")));
   const stats = data?.stats;
   // Ticked runs that a filter or page change removed from the list no longer count.
@@ -428,11 +476,38 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     try { window.localStorage.setItem(ERRORS_STORAGE, next ? "open" : "closed"); } catch {}
   }
 
-  function exportRows(format: "csv" | "json") {
-    const exported = rows.map((row) => { const value = feedback.value(row.runId); return { ...row, feedback: value === undefined ? undefined : value ? "up" : "down" }; });
-    const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
-    if (format === "csv") downloadFile(`traces-${stamp}.csv`, traceCsv(columns, exported), "text/csv;charset=utf-8");
-    else downloadFile(`traces-${stamp}.json`, traceJson(columns, exported), "application/json;charset=utf-8");
+  const [exporting, setExporting] = useState(false);
+  async function exportRows(format: "csv" | "json") {
+    setExporting(true);
+    try {
+      // Every trace the filters match, not only the page on screen (up to EXPORT_ROW_CAP).
+      let all = rows;
+      let notice = "";
+      if (total > rows.length && !starredOnly) {
+        const loadPage = async (pageNumber: number) => {
+          const params = new URLSearchParams(listParams);
+          params.set("page", String(pageNumber - 1)); // the list API counts pages from 0
+          params.set("pageSize", String(EXPORT_PAGE_SIZE));
+          const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, { cache: "no-store" });
+          const body = await readJson<ListResponse>(response);
+          if (!response.ok || !Array.isArray(body.rows)) throw new Error(loadErrorMessage(body, response.status, "Tracing"));
+          return body.rows;
+        };
+        const collected = await collectExportRows(total, loadPage, undefined, (row) => row.runId);
+        all = collected.rows;
+        if (collected.incomplete) notice = `Only ${all.length} of ${total} traces could be exported. Try again.`;
+        else if (collected.truncated) notice = `The export is limited to the first ${all.length} of ${total} traces. Narrow the filters to export the rest.`;
+      }
+      const exported = all.map((row) => { const value = feedback.value(row.runId); return { ...row, feedback: value === undefined ? undefined : value ? "up" : "down" }; });
+      const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
+      if (format === "csv") downloadFile(`traces-${stamp}.csv`, traceCsv(columns, exported), "text/csv;charset=utf-8");
+      else downloadFile(`traces-${stamp}.json`, traceJson(columns, exported), "application/json;charset=utf-8");
+      if (notice) setError(notice);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The export failed. Try again.");
+    } finally {
+      setExporting(false);
+    }
   }
 
   function sortBy(sort: string) {
@@ -568,8 +643,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             {activeFilters.length ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => update(Object.fromEntries(activeFilters.map((f) => [f.key, ""])))}>Clear all</button> : null}
             {/* The right-hand controls belong to the list. In Chart they stay in place, hidden and unfocusable, so the row does not reflow. */}
             <div className={chartMode ? "invisible contents" : "contents"}>
-            <button type="button" onClick={() => exportRows("csv")} disabled={!rows.length || loading} className="ml-auto h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces on this page as CSV">Export CSV</button>
-            <button type="button" onClick={() => exportRows("json")} disabled={!rows.length || loading} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces on this page as JSON">Export JSON</button>
+            <button type="button" onClick={() => exportRows("csv")} disabled={!rows.length || loading || exporting} className="ml-auto h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces that match the filters as CSV (up to 5,000)">Export CSV</button>
+            <button type="button" onClick={() => exportRows("json")} disabled={!rows.length || loading || exporting} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces that match the filters as JSON">Export JSON</button>
             <SavedViews projectId={projectId} target="traces" query={query} columns={columns} onApply={applyView} />
             <ColumnsMenu projectId={projectId} rangeParams={rangeParams} columns={columns} onToggle={toggleColumn}
               onReset={() => { setColumns(DEFAULT_COLUMNS); update({ columns: JSON.stringify(DEFAULT_COLUMNS) }, false); try { window.localStorage.removeItem(COLUMN_STORAGE); } catch {} }} />

@@ -8,7 +8,7 @@ vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutatio
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
-import { copyWithFlag, graphFixResolver, stepFixPrompt, TracePanel, visibleStepId } from "./trace-panel";
+import { copyWithFlag, graphFixResolver, keepSpans, sameSpans, stepFixPrompt, TracePanel, visibleStepId } from "./trace-panel";
 import { cardFixStep } from "./trace-views";
 
 const panel = (extra: { projectId?: string; hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {
@@ -134,7 +134,7 @@ describe("stepFixPrompt", () => {
 
   it("gives each failed graph card the prompt for its own step, built only when the link is used", () => {
     const built: string[] = [];
-    const fix = graphFixResolver(run, (stepId, prompt) => { built.push(stepId); return `fix:${stepId}:${prompt.includes("mailbox full") ? "smtp" : prompt.includes("404 on docs") ? "http" : "?"}`; });
+    const fix = graphFixResolver(run, (stepId, prompt) => { built.push(stepId); return `fix:${stepId}:${(prompt.split("## Error")[1] ?? "").split("##")[0].includes("mailbox full") ? "smtp" : (prompt.split("## Error")[1] ?? "").split("##")[0].includes("404 on docs") ? "http" : "?"}`; });
     expect(built).toEqual([]);
     expect(fix.hrefFor(cardFixStep(["send_email"], "search_docs", fix.stepIds)!)).toBe("fix:send_email:smtp");
     expect(fix.hrefFor(cardFixStep(["search_docs"], "send_email", fix.stepIds)!)).toBe("fix:search_docs:http");
@@ -151,6 +151,23 @@ describe("stepFixPrompt", () => {
     const both = new Set(["a", "b"]);
     expect(cardFixStep(["a", "b"], "b", both)).toBe("b");
     expect(cardFixStep(["a", "b"], "other", both)).toBe("a");
+  });
+});
+
+describe("span change detection", () => {
+  const base = { spanId: "a", parentSpanId: "", spanType: "tool", createdAt: "2026-01-01T00:00:00Z", latencyMs: 5, costUsd: 0, output: "aaaa", tags: ["x"] };
+
+  it("detects same-length output replacements and changed identities", () => {
+    const current = [base];
+    expect(sameSpans(current, [{ ...base, output: "bbbb" }])).toBe(false);
+    expect(keepSpans(current, [{ ...base, output: "bbbb" }])[0]!.output).toBe("bbbb");
+    expect(sameSpans(current, [{ ...base, spanId: "b" }])).toBe(false);
+    expect(sameSpans(current, [{ ...base, tags: ["y"] }])).toBe(false);
+  });
+
+  it("keeps the current reference for identical data", () => {
+    const current = [base];
+    expect(keepSpans(current, [{ ...base, tags: ["x"] }])).toBe(current);
   });
 });
 

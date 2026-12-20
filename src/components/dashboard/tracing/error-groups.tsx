@@ -62,7 +62,7 @@ export function releaseLabel(group: Pick<ErrorGroup, "firstRelease" | "lastRelea
 
 const FIX_TONE: Record<FixCheck["status"], string> = {
   fixed: "text-[#5BE3A0]", better: "text-[#F4D44D]", still_failing: "text-[#FF8A8A]", too_early: "text-[#8B93A1]", no_baseline: "text-[#8B93A1]",
-  came_back: "text-[#FF8A8A]", weak_baseline: "text-[#8B93A1]", not_comparable: "text-[#8B93A1]",
+  came_back: "text-[#FF8A8A]", weak_baseline: "text-[#8B93A1]", not_comparable: "text-[#8B93A1]", recovered: "text-[#5BE3A0]",
 };
 
 export function fixCheckLine(check: FixCheck, clock: number) {
@@ -74,10 +74,14 @@ export function fixCheckLine(check: FixCheck, clock: number) {
       ? `Error seen again since resolution ${since}. No comparable baseline.`
       : "No comparable baseline. Check the workflow, environment and operation.";
   }
-  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell", came_back: "Came back in the last day", weak_baseline: "Earlier baseline too small to tell" }[check.status];
-  const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" ? " The latest run failed this way." : "";
+  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", weak_baseline: "Earlier baseline too small to tell", recovered: "Runs recover" }[check.status];
+  const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" && check.status !== "recovered" ? " The latest run failed this way." : "";
+  const saved = check.recoveredAfter ? ` A retry saved ${check.recoveredAfter === check.failedAfter ? "every one" : compactNumber(check.recoveredAfter)} of the runs since, ${compactNumber(check.recoveredBefore ?? 0)} before.` : "";
+  const returned = check.returned && check.cleanRunsAfter !== undefined && check.runsSinceReturn
+    ? ` The first ${compactNumber(check.cleanRunsAfter)} runs were clean, then ${compactNumber(check.failedAfter)} of the next ${compactNumber(check.runsSinceReturn)} hit it.`
+    : "";
   const recent = check.recent ? ` Last ${check.recent.hours} hours: ${compactNumber(check.recent.failed)} of ${compactNumber(check.recent.runs)}.` : "";
-  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${latest}${recent}${cohort ? ` ${cohort}` : ""}`;
+  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${saved}${returned}${latest}${recent}${cohort ? ` ${cohort}` : ""}`;
 }
 function CopyMessage({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

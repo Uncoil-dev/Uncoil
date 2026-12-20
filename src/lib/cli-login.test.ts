@@ -19,7 +19,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { hashDeviceCode, newDeviceCode, isDeviceCode, requestIp, requestOrigin } = await import("./cli-login.ts");
-const { approvalErrorMessage, canApproveTerminalLogin, terminalLoginSummary } = await import("./cli-login-selection.ts");
+const { approvalErrorMessage, canApproveTerminalLogin, startingTerminalChoice, terminalLoginSummary } = await import("./cli-login-selection.ts");
 const { ConvexError } = await import("convex/values");
 
 function fakeRequest(headers: Record<string, string>, nextUrl = { host: "app.example.com", protocol: "https:" }) {
@@ -54,6 +54,13 @@ test("terminal login requires an explicit destination", () => {
   assert.equal(canApproveTerminalLogin("", false, false), false);
   assert.equal(canApproveTerminalLogin("project-id", false, false), true);
   assert.equal(canApproveTerminalLogin("new", false, false), true);
+});
+
+test("a terminal that named a new project starts on it, and a pick by the person wins", () => {
+  assert.equal(startingTerminalChoice(null, "my-agent", "new"), "new");
+  assert.equal(startingTerminalChoice(null, "  ", "new"), null);
+  assert.equal(startingTerminalChoice(null, null, "new"), null);
+  assert.equal(startingTerminalChoice("project-id", "my-agent", "new"), "project-id");
 });
 
 test("terminal login requires confirmation before replacing an active key", () => {

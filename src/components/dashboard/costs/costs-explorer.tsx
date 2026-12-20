@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
+import { useActivityPoll } from "@/hooks/use-activity-poll";
+import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { StartedAt } from "./started-at";
 import { changePercent, formatCostUsd, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
@@ -13,6 +15,7 @@ import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
 import { CostsError } from "./costs-error";
 import { UnpricedNote } from "./unpriced-note";
+import { CostChangePanel } from "./cost-change-panel";
 
 type Query = Record<string, string>;
 type Data = CostBreakdown;
@@ -92,6 +95,8 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   }, [query, now, range.ms]);
   const requestKey = apiParams.toString();
   const base = `/api/projects/${encodeURIComponent(projectId)}/costs`;
+  const activity = useActivityPoll(projectId);
+  const { mark: activityMark, changedAt: markChangedAtFn, takeFresh: takeFreshMark } = activity;
 
   useEffect(() => {
     const id = ++requestId.current;
@@ -114,13 +119,19 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   }, [attempt, base, requestKey]);
 
   // Live updates: for relative ranges, quietly refetch with the window moved forward. Skipped while paused, for fixed
-  // windows, hidden tabs and pending loads; a good poll clears an earlier error, failures back off from 5s to 60s.
+  // windows, hidden tabs and pending loads; a good poll clears an earlier error. The cadence follows the project's
+  // activity mark (5s while data arrives, a minute when quiet, at once when it moves); failures back off.
   useEffect(() => {
     if (!live || fixedWindow) return;
-    let delay = 5000;
+    const hasMark = activityMark !== undefined;
+    const markChangedAt = markChangedAtFn();
+    let failures = 0;
+    let delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
+    let lastTick = Date.now();
     const tick = async () => {
+      lastTick = Date.now();
       if (!document.hidden && settledKey === requestKey) {
         const issued = requestId.current;
         const params = new URLSearchParams(apiParams);
@@ -131,17 +142,20 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           const response = await fetch(`${base}?${params}`, { cache: "no-store" });
           if (!response.ok) throw new Error(`poll ${response.status}`);
           const body = (await response.json()) as Data;
-          delay = 5000;
+          failures = 0;
           if (issued === requestId.current) { setError(null); setData(body); }
         } catch {
-          delay = Math.min(delay * 2, 60_000);
+          failures += 1;
         }
       }
+      delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
       if (!stopped) timer = setTimeout(tick, delay);
     };
-    timer = setTimeout(tick, delay);
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [apiParams, base, fixedWindow, live, range.ms, requestKey, settledKey]);
+    timer = setTimeout(tick, takeFreshMark() ? 0 : delay);
+    // Back in the tab, or back online: refresh now rather than waiting out a long idle interval.
+    const stopCatchUp = catchUpOnReturn(() => { if (stopped || Date.now() - lastTick < 2000) return; clearTimeout(timer); timer = setTimeout(tick, 0); });
+    return () => { stopped = true; clearTimeout(timer); stopCatchUp(); };
+  }, [markChangedAtFn, takeFreshMark, activityMark, apiParams, base, fixedWindow, live, range.ms, requestKey, settledKey]);
 
   const loading = settledKey !== requestKey && !data;
   const tab = TABS.find((item) => item.id === query.by) ?? TABS[0];
@@ -252,6 +266,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           </section>
 
           <UnpricedNote projectId={projectId} unpricedCalls={totals.unpricedCalls} modelCalls={totals.modelCalls} />
+          <CostChangePanel projectId={projectId} from={Number(apiParams.get("from"))} to={Number(apiParams.get("to"))} />
 
           <section aria-label="Spend over time" className="border-b border-[#1F242C] px-5 py-4">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">

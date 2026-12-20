@@ -123,7 +123,7 @@ test("no admin element puts light text on a yellow background", () => {
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) {
     readFileSync(join(dir, file), "utf8").split("\n").forEach((line, i) => {
       if (!/(?<!hover:)bg-\[#(f4d44d|fff4b5)\](?![/\d])/.test(line)) return;
-      if (/const fill|w-1\.5 bg-|"bg-\[#f4d44d\]"/.test(line)) return; // bars and dots carry no text
+      if (/const fill|h-(1\.5|2) w-(1\.5|2)|"bg-\[#f4d44d\]"/.test(line)) return; // bars and dots carry no text
       expect(line, `${file}:${i + 1}`).toContain("text-[#090909]");
     });
   }

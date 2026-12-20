@@ -92,7 +92,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
           <BrandLogo className="text-2xl" />
           <p className="mt-0 font-mono text-[10px] uppercase tracking-[0.2em] text-[#f4d44d] lg:mt-3">Admin · team only</p>
         </div>
-        <Link href="/dashboard" className="mx-5 mb-3 hidden bg-[#f4d44d] px-3 py-2.5 text-center font-mono text-[11px] font-medium uppercase tracking-wider text-[#090909] hover:bg-[#fff4b5] lg:block">
+        <Link href="/dashboard" className="mx-5 mb-3 hidden border border-[#eceae3]/30 px-3 py-2.5 text-center font-mono text-[11px] uppercase tracking-wider text-[#eceae3] hover:bg-[#eceae3] hover:text-[#090909] lg:block">
           ← Back to dashboard
         </Link>
         <nav className="flex gap-px overflow-x-auto px-2 pb-2 lg:block lg:flex-1 lg:overflow-y-auto lg:pb-0" aria-label="Admin sections">
@@ -131,7 +131,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
           {tab === "Search" ? <SearchTab reports={reports} failed={failed} /> : data === undefined ? <p className="text-[13px] text-[#eceae3]/75">Loading…</p> : (
             <>
               {data.capped.users || data.capped.projects || data.capped.runs ? (
-                <p className="bg-[#f4d44d] px-3 py-2 font-mono text-[11px] text-[#090909]">Some totals stop at 500 rows, so the real number may be higher.</p>
+                <p className="border border-[#eceae3]/25 bg-[#111111] px-3 py-2 font-mono text-[11px] text-[#eceae3]/80">Some totals stop at 500 rows, so the real number may be higher.</p>
               ) : null}
 
               {tab === "Today" && <Today data={data} go={go} />}
@@ -235,16 +235,16 @@ function Today({ data, go }: { data: AdminData; go: (t: Tab) => void }) {
   const labels = data.series.map((d) => d.day.slice(5));
   return (
     <>
-      <section className="adm-rise bg-[#f4d44d] p-5 text-[#090909]">
-        <h2 className="font-mono text-[11px] uppercase tracking-[0.18em]">Needs you now</h2>
+      <section className="adm-rise border border-[#eceae3]/15 bg-[#141414] p-5 text-[#eceae3]">
+        <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/80">Needs you now</h2>
         {data.attention.length === 0 ? (
-          <p className="mt-3 font-pixel text-3xl">Nothing. All quiet.</p>
+          <p className="mt-3 text-xl">Nothing needs you. All quiet.</p>
         ) : (
-          <ul className="mt-3 divide-y divide-[#090909]/25">
+          <ul className="mt-3 divide-y divide-[#eceae3]/10">
             {data.attention.map((a) => (
               <li key={a.kind}>
                 <button type="button" onClick={() => go(a.tab)} className="flex w-full items-center justify-between gap-4 py-2.5 text-left text-[15px] hover:underline">
-                  <span>{a.text}</span><span className="font-mono text-[11px] uppercase tracking-wider">Open →</span>
+                  <span className="flex items-center gap-3"><span className="inline-block h-2 w-2 shrink-0 bg-[#f4d44d]" aria-hidden="true" />{a.text}</span><span className="font-mono text-[11px] uppercase tracking-wider text-[#eceae3]/75">Open →</span>
                 </button>
               </li>
             ))}
@@ -263,7 +263,7 @@ function Today({ data, go }: { data: AdminData; go: (t: Tab) => void }) {
         <Panel title="New people · 14 days" hint={`${t.signups7d} joined this week`}>
           <PixelBars values={data.series.map((d) => d.signups)} labels={labels} />
         </Panel>
-        <Panel title="Runs · 14 days" hint="Hatched part = failed runs">
+        <Panel title="Runs · 14 days" hint="Red part = failed runs">
           <PixelBars values={data.series.map((d) => d.runs)} marks={data.series.map((d) => d.failed)} labels={labels} />
         </Panel>
       </div>

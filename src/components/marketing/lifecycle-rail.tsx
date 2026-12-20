@@ -4,7 +4,7 @@ const steps = [
   ["01", "Detect", "Trace", "/product/trace-viewer"],
   ["02", "Inspect", "Context", "/product/trace-viewer"],
   ["03", "Evaluate", "Quality", "/product/evaluation-engine"],
-  ["04", "Promote", "Release gate", "/product/lifecycle"],
+  ["04", "Promote", "Release gate", "/product/evaluation-engine"],
   ["05", "Monitor", "Alerts", "/product/failures"],
 ] as const;
 

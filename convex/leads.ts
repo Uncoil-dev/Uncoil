@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
 import { adminChange, requireAdmin } from "./adminGuard";
+import { inboxRows } from "../src/lib/browser-lead";
 import { isReservedTestEmail, looksLikeSpam } from "./leadSpam";
 import { addNewsletterContact } from "./newsletterList";
 
@@ -46,9 +47,10 @@ export const list = query({
   args: { status: v.optional(status) },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const rows = args.status
-      ? await ctx.db.query("leadSubmissions").withIndex("by_status", (q) => q.eq("status", args.status!)).order("desc").take(100)
-      : await ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc").take(100);
+    const source = args.status
+      ? ctx.db.query("leadSubmissions").withIndex("by_status", (q) => q.eq("status", args.status!)).order("desc")
+      : ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc");
+    const rows = await inboxRows(source, 100);
     return rows.map((row) => ({ ...row, spamLikely: looksLikeSpam(row) }));
   },
 });

@@ -46,28 +46,6 @@ export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
       ["Find who spends it", "Spend per agent and per run, so a costly agent stands out.", [{ x: 612, y: 332, w: 580, h: 266 }]],
     ],
   },
-  "tool-calls": {
-    src: src("tool-calls"),
-    alt: "A refund agent's run in Uncoil with its issue_refund tool call open: the arguments it sent and the timeout it got back.",
-    ...TRACE,
-    line: "A refund tool that timed out, opened from the run that called it.",
-    notes: [
-      ["Start from the bad result", "The failed tool call is named at the top of the run, with its error.", [{ x: 5, y: 106, w: 1168, h: 34 }]],
-      ["Check what it sent", "The arguments the agent passed, exactly as sent.", [{ x: 646, y: 418, w: 518, h: 152 }]],
-      ["See what came back", "The tool's reply or its error, and how long the agent waited for it.", [{ x: 646, y: 243, w: 518, h: 161 }, { x: 1, y: 490, w: 630, h: 45 }]],
-    ],
-  },
-  "llm-calls": {
-    src: src("llm-calls"),
-    alt: "One model call open in Uncoil: its row in the run with time, cost and tokens, and the full prompt it was given.",
-    ...TRACE,
-    line: "One model call inside a refund agent's run, opened.",
-    notes: [
-      ["Find the call", "Each model step shows its time, cost, share of the run and tokens.", [{ x: 1, y: 402, w: 630, h: 46 }]],
-      ["Read the whole prompt", "System prompt, user message and tool results, as the model got them.", [{ x: 646, y: 268, w: 518, h: 272 }]],
-      ["Watch the context grow", "Input tokens across the run's model calls, with a call that jumped marked.", [{ x: 5, y: 150, w: 620, h: 58 }]],
-    ],
-  },
   failures: {
     src: src("failures"),
     alt: "The Tracing page in Uncoil: error rate, traces over time with failures stacked, and error groups with a likely fix each.",
@@ -78,18 +56,6 @@ export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
       ["See the jump", "Error rate and failed runs over time, failures stacked on top.", [{ x: 153, y: 10, w: 135, h: 73 }, { x: 16, y: 118, w: 952, h: 101 }]],
       ["Errors, grouped", "Alike errors fold into one group, with the runs and users it hit and the release it started in.", [{ x: 16, y: 300, w: 952, h: 113 }]],
       ["A likely fix", "Each group carries a likely fix, and one button asks why runs are failing.", [{ x: 29, y: 272, w: 126, h: 22 }, { x: 75, y: 362, w: 670, h: 44 }]],
-    ],
-  },
-  reports: {
-    src: src("reports"),
-    alt: "A sample project's home page in Uncoil: totals against the week before, traces over time, the most common errors and releases.",
-    w: 1208,
-    h: 760,
-    line: "The numbers a report is built from, on a sample project's home page.",
-    notes: [
-      ["Project totals", "Runs, error rate, speed, spend and tokens, against the week before.", [{ x: 16, y: 15, w: 1176, h: 89 }]],
-      ["Failures with proof", "The most common errors, each linked to the runs behind it.", [{ x: 16, y: 466, w: 580, h: 280 }]],
-      ["Releases side by side", "Runs, error rate and speed for each release.", [{ x: 612, y: 466, w: 580, h: 280 }]],
     ],
   },
   "runtime-control": {
@@ -113,18 +79,6 @@ export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
       ["Say what good looks like", "Test sets of real inputs with the answers you expect, built from production runs.", [{ x: 13, y: 13, w: 1186, h: 172 }]],
       ["Compare two versions", "Run a test set through both and compare quality, cost and speed.", [{ x: 13, y: 193, w: 1186, h: 172 }]],
       ["Watch production", "Checks score new live runs as they arrive.", [{ x: 13, y: 373, w: 1186, h: 205 }]],
-    ],
-  },
-  lifecycle: {
-    src: src("lifecycle"),
-    alt: "Three panels from a sample project in Uncoil: a release that made refunds time out, a test set built from failed refund runs, and the two releases compared.",
-    w: 1212,
-    h: 522,
-    line: "One incident in a sample project, from the release that broke to the test set built from it.",
-    notes: [
-      ["Production shows a case", "A release made refunds time out. The failing runs are one click away.", [{ x: 13, y: 13, w: 1186, h: 174 }]],
-      ["The case becomes a test", "Failed runs go into a test set with the answer they should have given.", [{ x: 13, y: 195, w: 1186, h: 172 }]],
-      ["The release stays in view", "Live runs carry the release, so what shipped is compared with the one before.", [{ x: 13, y: 375, w: 590, h: 134 }]],
     ],
   },
 };

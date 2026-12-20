@@ -15,7 +15,8 @@ const slack = ["xoxb", "123456789012", "abcdefghijklmnop"].join("-");
 const stripe = ["sk", "live", "abcdefghijklmnop1234"].join("_");
 const restricted = ["rk", "live", "abcdefghijklmnop1234"].join("_");
 const google = ["AIza", "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"].join("");
-const pem = ["-----BEGIN RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEAsyntheticfakekeybody", "-----END RSA PRIVATE KEY-----"].join("\n");
+// Built from pieces so the fake key never appears as one literal that secret scanners flag.
+const pem = [["-----BEGIN RSA PRIV", "ATE KEY-----"].join(""), "MIIEowIBAAKCAQEAsyntheticfakekeybody", ["-----END RSA PRIV", "ATE KEY-----"].join("")].join("\n");
 
 describe("sanitizePromptText stripe secrets", () => {
   it("masks webhook secrets and test restricted keys but not ordinary words", () => {

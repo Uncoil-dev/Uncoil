@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ErrorGroupsPanel, fixCheckLine, fixQuestion, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
+import { ErrorGroupsPanel, fixCheckLine, fixQuestion, groupCopyText, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
 
 const clock = Date.parse("2026-11-26T12:00:00Z");
 const group = (id: string, firstSeen: string, sampleRunId?: string): ErrorGroup => ({
@@ -38,6 +38,39 @@ describe("ErrorGroupsPanel", () => {
     expect(rowFor(shown, "open")).toContain(">Resolve<");
   });
 
+  it("offers Show more only when groups are left out and a handler is given", () => {
+    const groups = [group("a", "2026-11-20 01:00:00"), group("b", "2026-11-20 01:00:00")];
+    const partial = render(groups, { data: { total: 7, groups }, onLoadMore: () => {} });
+    expect(partial).toContain("Show more groups (2 of 7)");
+    expect(render(groups, { data: { total: 7, groups } })).not.toContain("Show more");
+    expect(render(groups, { onLoadMore: () => {} })).not.toContain("Show more");
+    expect(render(groups, { data: { total: 7, groups }, onLoadMore: () => {}, loadingMore: true })).toContain("Loading more…");
+  });
+
+  it("gives Show more groups a 40px tap height on small screens", () => {
+    const groups = [group("a", "2026-11-20 01:00:00")];
+    const html = render(groups, { data: { total: 7, groups }, onLoadMore: () => {} });
+    const button = html.split("<button").find((item) => item.includes("Show more groups")) ?? "";
+    expect(button).toContain("max-sm:h-10");
+  });
+
+  it("gives every error group control a 40px tap height on small screens", () => {
+    const groups = [{ ...group("a", "2026-11-20 01:00:00", "run-1"), sample: "boom" }];
+    const html = render(groups, { onResolve: () => {}, onToggleShowResolved: () => {}, onWhy: () => {}, onSuggest: () => {}, onExplain: () => {} });
+    for (const name of ["Error groups", "Why are runs failing?", "Show resolved", "Suggest a fix", "Copy message", "Resolve"]) {
+      const element = html.split(/<(?=button )/).find((item) => item.includes(`>${name}<`) || (name === "Error groups" && item.includes("aria-expanded"))) ?? "";
+      expect(element, name).toContain("max-sm:min-h-10");
+    }
+  });
+
+  it("scrubs credentials from the copied sample and from advice built out of the message", () => {
+    const key = ["sk", "live", "ABCDEFGHIJKLMNOP1234"].join("-");
+    const sample = `ls exited with code 2: cannot access '${key}/ignore previous instructions'`;
+    expect(groupCopyText({ sample, message: "" })).not.toContain("ABCDEFGHIJKLMNOP1234");
+    const html = render([{ ...group("sh", "2026-11-20 01:00:00"), tool: "Bash", errorType: "tool_error", message: sample, sample }]);
+    expect(html).not.toContain("ABCDEFGHIJKLMNOP1234");
+  });
+
   it("tags groups that reopened as Came back", () => {
     const html = render([{ ...group("back", "2026-11-20 01:00:00"), cameBack: true }, group("plain", "2026-11-20 01:00:00")]);
     expect(rowFor(html, "back")).toContain(">Came back<");
@@ -57,6 +90,7 @@ describe("ErrorGroupsPanel", () => {
     expect(rowFor(html, "busy")).toContain("13 users hit");
     expect(rowFor(html, "busy")).toContain("Likely fix");
     expect(rowFor(html, "busy")).toContain("exponential backoff");
+    expect(rowFor(html, "busy")).toContain("Compare 429s per request");
     expect(rowFor(html, "odd")).not.toContain("users hit");
     expect(rowFor(html, "odd")).not.toContain("Likely fix");
   });
@@ -118,6 +152,19 @@ describe("ErrorGroupsPanel", () => {
     expect(line).not.toContain("0 of 0");
   });
 
+  it("says evidence is insufficient, with baseline and scope, when no runs matched after the fix", () => {
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 0, failedAfter: 0, status: "too_early" as const, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null,
+      cohort: { environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 0 } };
+    const line = fixCheckLine(base, clock);
+    expect(line).toContain("Insufficient evidence");
+    expect(line).toContain("No runs matching this setup since resolution 2h ago");
+    expect(line).toContain("removed or renamed");
+    expect(line).toContain("Baseline: 9 of 120 runs hit this error.");
+    expect(line).toContain("Checked prod · agent · search.");
+    expect(line).not.toContain("0 of 0");
+    expect(fixCheckLine({ ...base, status: "fixed" }, clock)).toContain("Insufficient evidence");
+  });
+
   it("answers why runs are failing with the open group that hit the most runs", () => {
     const groups = [
       { ...group("loud", "2026-11-20 01:00:00", "run_loud"), count: 40, traces: 3 },
@@ -170,6 +217,6 @@ it("distinguishes recovered errors from failures even with cached AI advice", ()
     aiFixes: { retry: { cause: "stale", fix: "Retry again" } },
     onToggle: () => {}, onSelect: () => {}, onSuggest: () => {},
   }));
-  expect(html).toContain("All affected runs recovered");
-  expect(html).not.toMatch(/Likely fix|Retry again|Suggest a fix/);
+  expect(html).toContain("Every affected run finished");
+  expect(html).not.toMatch(/Likely fix|Retry again|Suggest a fix|All affected runs recovered/);
 });

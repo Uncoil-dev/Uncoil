@@ -4,6 +4,7 @@ import { useState } from "react";
 import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
 import type { FixCheck } from "@/lib/fix-check";
 import { fixCohortLabel } from "@/lib/fix-cohort";
+import { sanitizePromptLabel, sanitizePromptText } from "@/lib/prompt-sanitize";
 import { compactNumber, formatTime, parseTime, relativeTime } from "./format";
 
 export type ErrorGroup = {
@@ -49,8 +50,11 @@ export function whyFailingAnswer(group: ErrorGroup, failedRuns: number) {
 
 /** Text the Copy message button puts on the clipboard: the full sample error, or the grouped message when no sample was kept. */
 export function groupCopyText(group: Pick<ErrorGroup, "sample" | "message">) {
-  return group.sample || group.message;
+  return sanitizePromptText(group.sample || group.message, 8000);
 }
+
+/** One line of text taken from an error, scrubbed of credentials before it is shown. */
+const shown = (text: string) => sanitizePromptLabel(text, 300);
 
 /** "Started in v1" and, when the latest sighting was in another release, "latest v2"; null without release data. */
 export function releaseLabel(group: Pick<ErrorGroup, "firstRelease" | "lastRelease">) {
@@ -74,6 +78,9 @@ export function fixCheckLine(check: FixCheck, clock: number) {
       ? `Error seen again since resolution ${since}. No comparable baseline.`
       : "No comparable baseline. Check the workflow, environment and operation.";
   }
+  if (!check.runsAfter) {
+    return `Insufficient evidence. No runs matching this setup since resolution ${since}. The tool may have been removed or renamed, or the setup changed. Baseline: ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)} runs hit this error.${cohort ? ` ${cohort}` : ""}`;
+  }
   const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", weak_baseline: "Earlier baseline too small to tell", recovered: "Runs recover" }[check.status];
   const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" && check.status !== "recovered" ? " The latest run failed this way." : "";
   const saved = check.recoveredAfter ? ` A retry saved ${check.recoveredAfter === check.failedAfter ? "every one" : compactNumber(check.recoveredAfter)} of the runs since, ${compactNumber(check.recoveredBefore ?? 0)} before.` : "";
@@ -90,7 +97,7 @@ function CopyMessage({ text }: { text: string }) {
     setTimeout(() => setState("idle"), 1500);
   }
   return (
-    <button type="button" onClick={() => void copy()} className="mb-1.5 ml-2 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260]">
+    <button type="button" onClick={() => void copy()} className="mb-1.5 ml-2 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260] max-sm:min-h-10">
       {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy message"}
     </button>
   );
@@ -103,13 +110,13 @@ function ResolveButton({ onResolve }: { onResolve: () => void | Promise<void> })
     try { await onResolve(); setState("idle"); } catch { setState("failed"); }
   }
   return (
-    <button type="button" role={state === "failed" ? "alert" : undefined} disabled={state === "busy"} onClick={() => void resolve()} className="mb-1.5 ml-2 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-60">
+    <button type="button" role={state === "failed" ? "alert" : undefined} disabled={state === "busy"} onClick={() => void resolve()} className="mb-1.5 ml-2 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-60 max-sm:min-h-10">
       {state === "failed" ? "Could not resolve" : "Resolve"}
     </button>
   );
 }
 
-export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, why, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved, onWhy, aiFixes, onExplain }: {
+export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, why, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved, onWhy, aiFixes, onExplain, onLoadMore, loadingMore = false }: {
   data: ErrorGroups | null | undefined; open: boolean; loading: boolean; active?: string; clock: number; showResolved?: boolean;
   onToggle: () => void; onSelect: (group: ErrorGroup) => void; onSuggest?: (group: ErrorGroup) => void;
   /** Marks a group resolved; without it the list is read-only. */
@@ -120,13 +127,15 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
   aiFixes?: Record<string, GroupFix | "pending" | { error: string }>;
   /** Writes an AI cause and fix for a group the rules have no fix for. */
   onExplain?: (group: ErrorGroup) => void;
+  /** Asks for the next larger page of groups; given only while a larger page is allowed. Nothing is requested until it is clicked. */
+  onLoadMore?: () => void; loadingMore?: boolean;
 }) {
   const groups = (data?.groups ?? []).filter((group) => showResolved || !group.resolved);
   const top = onWhy ? topFailure(data?.groups ?? []) : undefined;
   return (
     <section aria-label="Error groups" aria-busy={loading} className="mx-4 mt-3 rounded-lg border border-[#1F242C] bg-[#0E1115]">
       <h2 className="m-0">
-        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[#8B93A1] hover:text-white">
+        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs max-sm:min-h-10 text-[#8B93A1] hover:text-white">
           <span aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span className="font-medium text-[#E6E9EE]">Error groups</span>
           {data ? <span className="font-mono">{data.total > groups.length ? `top ${groups.length} of ${compactNumber(data.total)}` : compactNumber(data.total)}</span> : null}
@@ -137,10 +146,10 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
         <div className="flex flex-wrap items-center gap-2 border-t border-[#1F242C] px-3 py-1.5">
           {top && onWhy ? (
             <button type="button" onClick={() => onWhy(top)} title="Shows every run that hit the most common error and opens one, with what broke and a ready fix prompt"
-              className="rounded border border-[#F4D44D] px-2 py-0.5 text-[11px] font-medium text-[#F4D44D] hover:bg-[#1A1A12]">Why are runs failing?</button>
+              className="rounded border border-[#F4D44D] px-2 py-0.5 text-[11px] font-medium text-[#F4D44D] hover:bg-[#1A1A12] max-sm:min-h-10">Why are runs failing?</button>
           ) : null}
           {open && onResolve && onToggleShowResolved ? (
-            <button type="button" aria-pressed={showResolved} onClick={onToggleShowResolved} className="rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260]">
+            <button type="button" aria-pressed={showResolved} onClick={onToggleShowResolved} className="rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260] max-sm:min-h-10">
               {showResolved ? "Hide resolved" : "Show resolved"}
             </button>
           ) : null}
@@ -165,7 +174,7 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
             const explainError = ai && typeof ai === "object" && "error" in ai ? ai.error : null;
             return (
               <li key={group.id} className="border-b border-[#171B21] last:border-b-0">
-                <button type="button" aria-pressed={selected} onClick={() => onSelect(group)} title={group.sample}
+                <button type="button" aria-pressed={selected} onClick={() => onSelect(group)} title={shown(group.sample)}
                   className={`grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-0.5 px-3 py-1.5 text-left sm:grid-cols-[auto_minmax(0,1fr)_auto] ${selected ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : "hover:bg-[#12161C]"}`}>
                   <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]" aria-label={`${group.count} errors`}>{compactNumber(group.count)}</span>
                   <span className="min-w-0">
@@ -173,12 +182,13 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                       {clock - parseTime(group.firstSeen) < NEW_GROUP_MS ? <span className="ml-2 rounded bg-[#F4D44D] px-1.5 py-px font-mono text-[10px] font-medium text-[#0B0D10]" title="First seen in the last 24 hours">New</span> : null}
                       {group.cameBack ? <span className="ml-2 rounded border border-[#F4D44D] px-1.5 py-px font-mono text-[10px] font-medium text-[#F4D44D]" title="Resolved earlier, but seen again since">Came back</span> : null}
                       {group.resolved ? <span className="ml-2 rounded border border-[#4A5260] px-1.5 py-px font-mono text-[10px] text-[#8B93A1]">Resolved</span> : null}</span>
-                    <span className="block truncate font-mono text-[11px] text-[#C9CED6]">{group.message || "No message recorded"}</span>
+                    <span className="block truncate font-mono text-[11px] text-[#C9CED6]">{shown(group.message) || "No message recorded"}</span>
                     {releaseLabel(group) ? <span className="block truncate font-mono text-[11px] text-[#8B93A1]">{releaseLabel(group)}</span> : null}
-                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">{recovered ? "Recovered" : ruleFix ? "Likely fix" : "AI fix"}</span>{fix.fix}</span> : null}
+                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">{recovered ? "Runs finished" : ruleFix ? "Likely fix" : "AI fix"}</span>{fix.fix}</span> : null}
+                    {fix?.check ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]"><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">Verify</span>{fix.check}</span> : null}
                     {explaining ? <span role="status" className="mt-0.5 block text-[12px] text-[#8B93A1]">Working out the cause and fix...</span> : null}
                     {explainError ? <span role="status" className="mt-0.5 block text-[12px] text-[#FF8A8A]">{explainError}</span> : null}
-                    {group.fixCheck ? <span title={fixCheckLine(group.fixCheck, clock)} className={`block truncate font-mono text-[11px] ${FIX_TONE[group.fixCheck.status]}`}>{fixCheckLine(group.fixCheck, clock)}</span> : null}
+                    {group.fixCheck ? <span className={`block font-mono text-[11px] ${FIX_TONE[group.fixCheck.status]}`}>{fixCheckLine(group.fixCheck, clock)}</span> : null}
                   </span>
                   <span className="col-start-2 flex flex-wrap gap-x-3 font-mono text-[11px] text-[#8B93A1] sm:col-start-3 sm:row-start-1 sm:flex-col sm:items-end">
                     <span>{compactNumber(group.traces)} trace{group.traces === 1 ? "" : "s"}</span>
@@ -191,12 +201,12 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                   </span>
                 </button>
                 {(onSuggest && group.sampleRunId) || (onExplain && !fix && group.sampleRunId) || groupCopyText(group) || (onResolve && !group.resolved) ? (
-                  <div className="ml-[3.25rem] flex">
+                  <div className="ml-[3.25rem] flex flex-wrap gap-y-1 max-sm:ml-3">
                     {onExplain && !fix && !explaining && group.sampleRunId ? (
-                      <button type="button" onClick={() => onExplain(group)} className="mb-1.5 mr-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D]">Explain with AI</button>
+                      <button type="button" onClick={() => onExplain(group)} className="mb-1.5 mr-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D] max-sm:min-h-10">Explain with AI</button>
                     ) : null}
                     {onSuggest && group.sampleRunId ? (
-                      <button type="button" onClick={() => onSuggest(group)} className="mb-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D]">{recovered ? "Review recovery" : "Suggest a fix"}</button>
+                      <button type="button" onClick={() => onSuggest(group)} className="mb-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D] max-sm:min-h-10">{recovered ? "Review recovery" : "Suggest a fix"}</button>
                     ) : null}
                     {groupCopyText(group) ? <CopyMessage text={groupCopyText(group)} /> : null}
                     {onResolve && !group.resolved ? <ResolveButton onResolve={() => onResolve(group)} /> : null}
@@ -207,6 +217,13 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
           })}
         </ul>
       )}
+      {open && data && onLoadMore && data.total > data.groups.length && groups.length > 0 ? (
+        <div className="border-t border-[#1F242C] px-3 py-1.5">
+          <button type="button" disabled={loading} onClick={onLoadMore} className="rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-60 max-sm:h-10">
+            {loadingMore ? "Loading more…" : `Show more groups (${compactNumber(data.groups.length)} of ${compactNumber(data.total)})`}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -485,47 +485,6 @@ export type IntegrationStep = {
 
 const coreIntegrationPages: readonly IntegrationPage[] = [
   {
-    slug: "openai",
-    name: "OpenAI",
-    title: "Trace OpenAI calls",
-    description: "Trace every OpenAI API call with model, tokens, latency and cost in Uncoil using the TypeScript or Python SDK.",
-    answer: "To trace OpenAI calls with Uncoil, wrap your OpenAI client with the Uncoil SDK. Each request is then recorded as a span with the model, token counts, latency, cost and any error.",
-    captures: ["Model name and parameters", "Input, cached and output tokens", "Latency and errors", "Cost per call, rolled up to the run"],
-    language: "typescript",
-    code: `import OpenAI from "openai";
-import { wrapOpenAI } from "@uncoil.dev/sdk";
-
-const openai = wrapOpenAI(new OpenAI());
-
-const reply = await openai.responses.create({
-  model: process.env.OPENAI_MODEL!,
-  input: "Hello",
-});`,
-    doc: "provider-integrations",
-    faq: [{ q: "Does tracing OpenAI calls change my responses?", a: "No. Uncoil records each call and sends it to the backend; your request and response are unchanged." }],
-  },
-  {
-    slug: "anthropic",
-    name: "Anthropic Claude",
-    title: "Trace Anthropic Claude calls",
-    description: "Trace Claude API calls, tool use and streaming in Uncoil with tokens, latency and cost.",
-    answer: "To trace Claude calls with Uncoil, wrap the Anthropic client with the Uncoil SDK. Messages, tool use and streamed responses are recorded as spans with tokens, latency and cost.",
-    captures: ["Model and parameters", "Tool use blocks and results", "Streaming time to first token", "Token usage and cost"],
-    language: "python",
-    code: `import uncoil
-from anthropic import Anthropic
-
-anthropic = uncoil.wrap_anthropic(Anthropic())
-
-reply = anthropic.messages.create(
-    model=MODEL,
-    max_tokens=100,
-    messages=[{"role": "user", "content": "Hello"}],
-)`,
-    doc: "provider-integrations",
-    faq: [{ q: "Can I trace tool use with Claude?", a: "Yes. Each tool call the model requests is recorded and linked to the run that made it." }],
-  },
-  {
     slug: "langgraph",
     name: "LangGraph",
     title: "LangGraph tracing without LangSmith",
@@ -565,21 +524,6 @@ try {
       { q: "Do I need LangSmith to trace LangGraph?", a: "No. The Uncoil handler is a standard LangChain callback, so it needs no LangSmith account or API key. If LANGSMITH_TRACING is set, LangGraph also keeps sending runs to LangSmith; unset it to keep traces only in Uncoil." },
       { q: "Do I have to use LangChain to trace LangGraph?", a: "Uncoil traces LangGraph through its integration; for other frameworks you can use OpenTelemetry." },
     ],
-  },
-  {
-    slug: "opentelemetry",
-    name: "OpenTelemetry",
-    title: "Send OpenTelemetry traces to Uncoil",
-    description: "Send LLM and agent traces to Uncoil over OTLP HTTP using any OpenTelemetry-instrumented library.",
-    answer: "Uncoil accepts traces over the standard OTLP HTTP protocol. Point your OpenTelemetry exporter at the Uncoil endpoint with your project key and spans from any instrumented library appear as traces.",
-    captures: ["Any OTLP-compatible span", "LLM semantic attributes such as model and tokens", "Parent and child relationships", "Errors and timing"],
-    language: "bash",
-    code: `# Standard OpenTelemetry exporter settings: OTLP over HTTP with JSON, authenticated with a project API key.
-export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://eu.cloud.uncoil.dev/api/otel
-export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20uncoil_sk_live_...
-export OTEL_EXPORTER_OTLP_PROTOCOL=http/json`,
-    doc: "api",
-    faq: [{ q: "Which OpenTelemetry protocol does Uncoil support?", a: "OTLP over HTTP with JSON." }],
   },
   {
     slug: "crewai",

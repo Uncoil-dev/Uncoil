@@ -95,6 +95,16 @@ describe("sitemap crawlability", () => {
     expect([...new Set(hrefs.filter((h) => !live.has(h)))]).toEqual([]);
   });
 
+  it("sends folded pages to the page that now does their job", async () => {
+    const redirects = (await nextConfig.redirects?.()) ?? [];
+    const live = new Set((await sitemap()).map((e) => e.url.replace(BASE, "")));
+    for (const path of ["/switch", "/tools/ai-cost-estimator"]) {
+      const rule = redirects.find((r) => r.source === path);
+      expect(rule?.permanent, path).toBe(true);
+      expect(live.has(rule?.destination ?? ""), path).toBe(true);
+    }
+  });
+
   it("sends folded product pages to a product page that still exists", async () => {
     const redirects = (await nextConfig.redirects?.()) ?? [];
     for (const slug of ["tool-calls", "llm-calls", "reports", "lifecycle"]) {

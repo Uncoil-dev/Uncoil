@@ -43,15 +43,6 @@ export const uncoilPlans = [
   { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, release gates` },
 ] as const;
 
-/** FAQ on the /switch page. */
-export const switchFaq = [
-  { q: "Do I have to rewrite my instrumentation?", a: "Usually not. Uncoil accepts OpenTelemetry (OTLP) over HTTP, so instrumentation that already exports OpenTelemetry spans only needs a new endpoint and key. Otherwise add the TypeScript or Python SDK." },
-  { q: "Can I run Uncoil next to my current tool?", a: "Yes, and we suggest it. Send traces to both for a week, check that runs and tool calls look right, then switch the old one off." },
-  { q: "Will my old traces move over?", a: "From an export, yes. uncoil import reads Helicone and Portkey log exports today, and Langfuse observations and LangSmith runs from the next SDK release. Other tools start fresh: keep the old one read-only for as long as you want the history." },
-  { q: "What does it cost?", a: `Free for ${free.spans} spans a month. Pro is a flat $${pro.monthly} and Team a flat $${team.monthly}. Use the bill calculator to compare your own traffic.` },
-  { q: "Does Uncoil sit in my request path?", a: "No. Uncoil receives traces after the work is done, so it cannot slow or break a model call." },
-];
-
 export const uncoilRows = {
   tracing: "Traces for agent runs, model calls and tool calls, ingested over OpenTelemetry (OTLP) or the TypeScript and Python SDKs",
   cost: "Cost, tokens and latency per run, with alerts",

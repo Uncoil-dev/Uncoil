@@ -274,7 +274,7 @@ export function MoveOver({ c }: { c?: Comparison }) {
         </ol>
         <div className="mt-10 flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center">
-            <Link href="/switch" className={primary("cream")}>
+            <Link href="/docs/switching" className={primary("cream")}>
               How to switch <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
             </Link>
             <a href={appHref("/demo/project")} className={secondary("cream")}>See Uncoil live</a>

@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, Code2, Rss } from "lucide-react";
 import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
 
 const linkGroups = [
-  { title: "Product", links: [["Trace viewer", "/product/trace-viewer"], ["Evaluation", "/product/evaluation-engine"], ["Cost analysis", "/product/cost-dashboard"], ["Lifecycle", "/product/lifecycle"], ["Pricing", "/pricing"]] },
+  { title: "Product", links: [["Trace viewer", "/product/trace-viewer"], ["Evaluation", "/product/evaluation-engine"], ["Cost analysis", "/product/cost-dashboard"], ["Lifecycle", "/product/evaluation-engine"], ["Pricing", "/pricing"]] },
   { title: "Developers", links: [["Documentation", "/docs"], ["Quickstart", "/docs/typescript"], ["Integrations", "/integrations"], ["API reference", "/docs/api"], ["Status", "/status"]] },
   { title: "Company", links: [["Blog", "/blog"], ["Changelog", "/changelog"], ["Roadmap", "/roadmap"], ["Security", "/security"], ["Contact", "/contact"]] },
   { title: "Resources", links: [["Agent tracing", "/product/trace-viewer"], ["Failures", "/product/failures"], ["Compare tools", "/compare"], ["Privacy", "/privacy"], ["Terms", "/terms"]] },

@@ -86,6 +86,11 @@ const nextConfig: NextConfig = {
       { source: "/integrations/openai", destination: "/docs/provider-integrations", permanent: true },
       { source: "/integrations/anthropic", destination: "/docs/provider-integrations", permanent: true },
       { source: "/integrations/opentelemetry", destination: "/docs/integrations", permanent: true },
+      // Product pages folded into the broader page that already covered them.
+      { source: "/product/tool-calls", destination: "/product/trace-viewer", permanent: true },
+      { source: "/product/llm-calls", destination: "/product/trace-viewer", permanent: true },
+      { source: "/product/reports", destination: "/product/cost-dashboard", permanent: true },
+      { source: "/product/lifecycle", destination: "/product/evaluation-engine", permanent: true },
       { source: "/blog/agentops-vs-uncoil", destination: "/compare/agentops", permanent: true },
       { source: "/blog/laminar-vs-uncoil", destination: "/compare", permanent: true },
       { source: "/blog/langwatch-vs-uncoil", destination: "/compare", permanent: true },

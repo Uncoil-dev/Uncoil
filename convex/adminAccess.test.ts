@@ -1,10 +1,12 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { isAllowedAdminEmail } from "./adminAccess";
-import { ADMIN_TABS, attentionItems } from "./adminAttention";
+import { ADMIN_TABS, attentionItems, followUpLists } from "./adminAttention";
 import { CAP, loadCustomerData } from "./adminCustomers";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -42,7 +44,7 @@ test("every 'Needs you now' warning opens an admin tab that exists", () => {
   expect(attentionItems({ newLeads: 0, pastDue: 0, activeAlerts: 0, failedRuns24h: 0, unverifiedSignups7d: 0 })).toEqual([]);
 });
 
-const load = (t: ReturnType<typeof convexTest>) => t.run(async (ctx) => ({ ...(await loadCustomerData(ctx)), internalOwners: [...(await loadCustomerData(ctx)).internalOwners] }));
+const load = (t: ReturnType<typeof convexTest>) => t.run(async (ctx) => { const d = await loadCustomerData(ctx); return { projectDocs: d.projectDocs, internalDocs: d.internalDocs, runDocs: d.runDocs, alertDocs: d.alertDocs, internalOwners: [...d.internalOwners] }; });
 const run = (projectId: Id<"projects">, n: number, extra = {}) => ({ runId: `r${n}`, status: "completed" as const, spanCount: 3, totalCostUsd: 0.01, startedAt: new Date(Date.UTC(2026, 11, 1) + n * 1000).toISOString(), projectId, ...extra });
 
 test("internal projects and runs never use up the admin query limits", async () => {
@@ -88,4 +90,41 @@ test("customer rows are identical before and after internal ingestion", async ()
     for (let i = 0; i < 700; i++) await ctx.db.insert("agentRuns", run(internal, 50_000 + i));
   });
   expect(key(await load(t))).toBe(before);
+});
+
+test("follow-up lists pick real people who are stuck, with the right time cut-offs", () => {
+  const now = Date.UTC(2026, 11, 20);
+  const day = 86_400_000;
+  const user = (id: string, o = {}) => ({ id, email: `${id}@x.test`, name: id, verified: true, signedUpAt: now - 3 * day, projectCount: 0, ...o });
+  const project = (id: string, o = {}) => ({ id, name: id, ownerEmail: `${id}@x.test`, hasApiKey: true, plan: "free", createdAt: now - 2 * day, minutesToFirstTrace: null as number | null, ...o });
+  const lists = followUpLists({
+    now,
+    users: [user("stuck"), user("fresh", { signedUpAt: now - 3600_000 }), user("unverified", { verified: false }), user("hasProject", { projectCount: 1 }), user("old", { signedUpAt: now - 90 * day })],
+    projects: [project("nothing"), project("justMade", { createdAt: now - 600_000 }), project("working", { minutesToFirstTrace: 4 }), project("quiet", { minutesToFirstTrace: 4 }), project("active", { minutesToFirstTrace: 4 }), project("dead", { minutesToFirstTrace: 4 })],
+    latestRunAt: new Map([["quiet", new Date(now - 10 * day).toISOString()], ["active", new Date(now - day).toISOString()], ["dead", new Date(now - 200 * day).toISOString()]]),
+  });
+  expect(lists.noProject.map((u) => u.id)).toEqual(["stuck"]);
+  expect(lists.noFirstTrace.map((p) => p.id)).toEqual(["nothing"]);
+  expect(lists.stopped.map((p) => p.id)).toEqual(["quiet"]);
+});
+
+test("the admin people and project lists include test accounts, tagged", async () => {
+  const t = convexTest(schema, modules);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("projects", { name: "Test", clerkOrgId: "o", clerkUserId: "tester", isInternalTest: true });
+    await ctx.db.insert("projects", { name: "Real", clerkOrgId: "o2", clerkUserId: "buyer" });
+  });
+  const loaded = await t.run(async (ctx) => { const d = await loadCustomerData(ctx); return { counted: d.projectDocs.map((p) => p.name), internal: d.internalDocs.map((p) => p.name), owners: [...d.internalOwners] }; });
+  expect(loaded).toEqual({ counted: ["Real"], internal: ["Test"], owners: ["tester"] });
+});
+
+test("no admin element puts light text on a yellow background", () => {
+  const dir = join(process.cwd(), "src/components/admin");
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) {
+    readFileSync(join(dir, file), "utf8").split("\n").forEach((line, i) => {
+      if (!/(?<!hover:)bg-\[#(f4d44d|fff4b5)\](?![/\d])/.test(line)) return;
+      if (/const fill|w-1\.5 bg-|"bg-\[#f4d44d\]"/.test(line)) return; // bars and dots carry no text
+      expect(line, `${file}:${i + 1}`).toContain("text-[#090909]");
+    });
+  }
 });

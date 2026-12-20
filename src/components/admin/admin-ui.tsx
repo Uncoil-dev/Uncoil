@@ -51,7 +51,7 @@ export function PixelBars({
           );
         })}
       </div>
-      <div className="mt-2 flex justify-between font-mono text-[10px] uppercase tracking-wider opacity-55">
+      <div className="mt-2 flex justify-between font-mono text-[10px] uppercase tracking-wider opacity-70">
         <span>{labels[0]}</span><span>{labels[labels.length - 1]}</span>
       </div>
     </div>
@@ -63,8 +63,8 @@ export function Panel({ title, hint, children, dark = true, className = "", righ
     <section className={`adm-rise border ${dark ? "border-[#eceae3]/10 bg-[#141414] text-[#eceae3]" : "border-[#eceae3]/10 bg-[#111111] text-[#eceae3]"} p-5 ${className}`}>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
-          <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] opacity-70">{title}</h2>
-          {hint ? <p className="mt-1 text-[13px] opacity-60">{hint}</p> : null}
+          <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] opacity-80">{title}</h2>
+          {hint ? <p className="mt-1 text-[13px] opacity-70">{hint}</p> : null}
         </div>
         {right}
       </div>
@@ -76,9 +76,9 @@ export function Panel({ title, hint, children, dark = true, className = "", righ
 export function Tile({ label, value, sub, delay = 0 }: { label: string; value: ReactNode; sub?: string; delay?: number }) {
   return (
     <div className="adm-rise border border-[#eceae3]/10 bg-[#141414] p-4 text-[#eceae3]" style={{ animationDelay: `${delay}ms` }}>
-      <div className="font-mono text-[10px] uppercase tracking-[0.18em] opacity-60">{label}</div>
+      <div className="font-mono text-[10px] uppercase tracking-[0.18em] opacity-70">{label}</div>
       <div className="mt-2 font-pixel text-4xl leading-none text-[#f4d44d]">{value}</div>
-      {sub ? <div className="mt-2 font-mono text-[11px] opacity-60">{sub}</div> : null}
+      {sub ? <div className="mt-2 font-mono text-[11px] opacity-70">{sub}</div> : null}
     </div>
   );
 }
@@ -87,13 +87,14 @@ const tones = {
   ok: "bg-[#eceae3] text-[#090909]",
   warn: "bg-[#f4d44d] text-[#090909]",
   bad: "bg-[#f4d44d] text-[#090909] ring-2 ring-inset ring-[#eceae3]",
-  mute: "border border-[#eceae3]/25 text-[#eceae3]/60",
+  mute: "border border-[#eceae3]/30 text-[#eceae3]/75",
+  test: "border border-dashed border-[#eceae3]/60 text-[#eceae3]",
 } as const;
 export const pill = (text: string, tone: keyof typeof tones) => (
   <span className={`inline-block px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${tones[tone]}`}>{tone === "bad" ? "! " : ""}{text}</span>
 );
 export const mono = (v: ReactNode) => <span className="font-mono text-[12px]">{v}</span>;
-export const dim = (v: ReactNode) => <span className="font-mono text-[12px] text-[#eceae3]/55">{v}</span>;
+export const dim = (v: ReactNode) => <span className="font-mono text-[12px] text-[#eceae3]/70">{v}</span>;
 
 export function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
   return (

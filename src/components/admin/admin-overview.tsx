@@ -15,6 +15,7 @@ const tabs = [
   { id: "Today", label: "Today", note: "What needs you" },
   { id: "People", label: "People", note: "Everyone who signed up" },
   { id: "Projects", label: "Projects", note: "Every project and its owner" },
+  { id: "Follow up", label: "Follow up", note: "Real people to help or write to" },
   { id: "Money", label: "Money", note: "Who pays, who is leaving" },
   { id: "Usage", label: "Usage", note: "Who sends the most data" },
   { id: "Leads", label: "Leads", note: "People who wrote to us" },
@@ -59,6 +60,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
   const [tab, setTab] = useState<Tab>(initialTab);
   const [search, setSearch] = useState("");
   const { reports, failed } = useSearchReports(tab === "Search", searchPreset);
+  const [hideTest, setHideTest] = useState(false);
   const q = search.trim().toLowerCase();
   const current = tabs.find((t) => t.id === tab)!;
   const go = (t: Tab) => { setTab(t); setSearch(""); };
@@ -67,8 +69,8 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
     if (!data) return;
     const d = data;
     const sets: Record<string, [string[], unknown[][]]> = {
-      People: [["name", "email", "verified", "projects", "signed up"], d.users.map((u) => [u.name, u.email, u.verified, u.projectCount, new Date(u.signedUpAt).toISOString()])],
-      Projects: [["project", "owner email", "owner name", "plan", "subscription", "api key", "created"], d.projects.map((p) => [p.name, p.ownerEmail ?? "", p.ownerName ?? "", p.plan, p.subscription, p.hasApiKey, new Date(p.createdAt).toISOString()])],
+      People: [["name", "email", "verified", "projects", "signed up", "test account"], d.allUsers.map((u) => [u.name, u.email, u.verified, u.projectCount, new Date(u.signedUpAt).toISOString(), u.test])],
+      Projects: [["project", "owner email", "owner name", "plan", "subscription", "api key", "created", "test project"], d.allProjects.map((p) => [p.name, p.ownerEmail ?? "", p.ownerName ?? "", p.plan, p.subscription, p.hasApiKey, new Date(p.createdAt).toISOString(), p.test])],
       Money: [["project", "plan", "subscription", "renews", "cancelling"], d.projects.map((p) => [p.name, p.plan, p.subscription, p.periodEnd ? new Date(p.periodEnd).toISOString() : "", p.cancelling])],
       Usage: [["project", "runs 7d", "steps", "failed", "cost usd"], d.usage.map((u) => [u.project, u.runs, u.spans, u.failed, u.costUsd])],
       Alerts: [["project", "type", "message", "state", "triggered"], d.alerts.map((a) => [a.project, a.type, a.message, a.state, a.triggeredAt])],
@@ -116,7 +118,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
           </div>
           {canExport && tab !== "Leads" ? (
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Type to filter" aria-label="Filter this page"
-              className="h-10 w-full border border-[#eceae3]/25 bg-[#111111] px-3 text-[13px] placeholder:text-[#eceae3]/45 focus:border-[#f4d44d] focus:outline-none sm:w-56" />
+              className="h-10 w-full border border-[#eceae3]/25 bg-[#111111] px-3 text-[13px] placeholder:text-[#eceae3]/65 focus:border-[#f4d44d] focus:outline-none sm:w-56" />
           ) : null}
           {canExport ? (
             <button type="button" onClick={() => exportTab()} className="h-10 border border-[#eceae3]/30 px-4 font-mono text-[11px] uppercase tracking-wider text-[#eceae3] hover:bg-[#f4d44d] hover:text-[#090909]">
@@ -126,23 +128,31 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
         </header>
 
         <main className="space-y-6 px-5 py-8 lg:px-10">
-          {tab === "Search" ? <SearchTab reports={reports} failed={failed} /> : data === undefined ? <p className="text-[13px] text-[#eceae3]/60">Loading…</p> : (
+          {tab === "Search" ? <SearchTab reports={reports} failed={failed} /> : data === undefined ? <p className="text-[13px] text-[#eceae3]/75">Loading…</p> : (
             <>
               {data.capped.users || data.capped.projects || data.capped.runs ? (
-                <p className="bg-[#f4d44d] px-3 py-2 font-mono text-[11px]">Some totals stop at 500 rows, so the real number may be higher.</p>
+                <p className="bg-[#f4d44d] px-3 py-2 font-mono text-[11px] text-[#090909]">Some totals stop at 500 rows, so the real number may be higher.</p>
               ) : null}
 
               {tab === "Today" && <Today data={data} go={go} />}
 
               {tab === "People" && (
+                <>
+                <TestToggle hidden={hideTest} set={setHideTest} count={data.allUsers.filter((u) => u.test).length} what="people" />
                 <Table head={["Name", "Email", "Email check", "Projects", "Signed up"]} empty="No one matches."
-                  rows={data.users.filter((u) => !q || `${u.name} ${u.email}`.toLowerCase().includes(q)).map((u) => [u.name || "—", u.email, u.verified ? pill("verified", "ok") : pill("not verified", "warn"), mono(u.projectCount), <span key="t" title={abs(u.signedUpAt)}>{dim(ago(u.signedUpAt))}</span>])} />
+                  rows={data.allUsers.filter((u) => !(hideTest && u.test) && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q))).map((u) => [<span key="n">{u.name || "—"}{u.test ? <> {pill("test", "test")}</> : null}</span>, u.email, u.verified ? pill("verified", "ok") : pill("not verified", "warn"), mono(u.projectCount), <span key="t" title={abs(u.signedUpAt)}>{dim(ago(u.signedUpAt))}</span>])} />
+                </>
               )}
 
               {tab === "Projects" && (
+                <>
+                <TestToggle hidden={hideTest} set={setHideTest} count={data.allProjects.filter((p) => p.test).length} what="projects" />
                 <Table head={["Project", "Owner", "Plan", "Payment", "API key", "Last data in", "First trace", "Created"]} empty="No projects match."
-                  rows={data.projects.filter((p) => !q || `${p.name} ${p.ownerEmail ?? ""} ${p.ownerName ?? ""}`.toLowerCase().includes(q)).map((p) => [p.name, ownerCell(p, openUser), pill(p.plan, p.plan === "free" ? "mute" : "ok"), dim(p.subscription ?? "—"), p.hasApiKey ? pill("active", "ok") : pill("none", "mute"), dim(p.lastKeyUseAt ? ago(p.lastKeyUseAt) : "never"), dim(p.minutesToFirstTrace == null ? "none yet" : `${p.minutesToFirstTrace} min`), <span key="t" title={abs(p.createdAt)}>{dim(ago(p.createdAt))}</span>])} />
+                  rows={data.allProjects.filter((p) => !(hideTest && p.test) && (!q || `${p.name} ${p.ownerEmail ?? ""} ${p.ownerName ?? ""}`.toLowerCase().includes(q))).map((p) => [<span key="n">{p.name}{p.test ? <> {pill("test", "test")}</> : null}</span>, ownerCell(p, openUser), pill(p.plan, p.plan === "free" ? "mute" : "ok"), dim(p.subscription ?? "—"), p.hasApiKey ? pill("active", "ok") : pill("none", "mute"), dim(p.lastKeyUseAt ? ago(p.lastKeyUseAt) : "never"), dim(p.minutesToFirstTrace == null ? "none yet" : `${p.minutesToFirstTrace} min`), <span key="t" title={abs(p.createdAt)}>{dim(ago(p.createdAt))}</span>])} />
+                </>
               )}
+
+              {tab === "Follow up" && <FollowUp data={data} q={q} openUser={openUser} />}
 
               {tab === "Money" && <Money data={data} q={q} openUser={openUser} />}
 
@@ -186,17 +196,51 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
   );
 }
 
+function TestToggle({ hidden, set, count, what }: { hidden: boolean; set: (v: boolean) => void; count: number; what: string }) {
+  return (
+    <label className="flex w-fit cursor-pointer items-center gap-2 font-mono text-[12px] text-[#eceae3]">
+      <input type="checkbox" checked={hidden} onChange={(e) => set(e.target.checked)} className="h-4 w-4 accent-[#f4d44d]" />
+      Hide test {what} ({count})
+    </label>
+  );
+}
+
+/** Real customers only: nobody here is a test account, so every row is someone worth a message. */
+function FollowUp({ data, q, openUser }: { data: AdminData; q: string; openUser: (e: string) => void }) {
+  const f = data.followUp;
+  const hit = (s: string) => !q || s.toLowerCase().includes(q);
+  const mail = (email: string | null) => (email ? <button type="button" onClick={() => openUser(email)} className="text-left hover:underline">{email}</button> : dim("—"));
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Tile label="Signed up, no project" value={f.noProject.length} sub="verified, 1 to 30 days ago" />
+        <Tile label="Project, no first trace" value={f.noFirstTrace.length} sub="created 1 hour to 30 days ago" delay={60} />
+        <Tile label="Stopped sending" value={f.stopped.length} sub="no data for 3 to 60 days" delay={120} />
+      </div>
+      <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/80">Project made, nothing sent yet</h2>
+      <Table head={["Project", "Owner", "API key", "Created"]} empty="Everyone who made a project has sent a trace."
+        rows={f.noFirstTrace.filter((p) => hit(`${p.name} ${p.ownerEmail ?? ""}`)).map((p) => [p.name, mail(p.ownerEmail), p.hasApiKey ? pill("made a key", "ok") : pill("no key", "warn"), <span key="t" title={abs(p.createdAt)}>{dim(ago(p.createdAt))}</span>])} />
+      <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/80">Used to send data, went quiet</h2>
+      <Table head={["Project", "Owner", "Plan", "Last data"]} empty="No project has gone quiet."
+        rows={f.stopped.filter((p) => hit(`${p.name} ${p.ownerEmail ?? ""}`)).map((p) => [p.name, mail(p.ownerEmail), pill(p.plan, p.plan === "free" ? "mute" : "ok"), <span key="t" title={abs(p.lastDataAt)}>{dim(ago(p.lastDataAt))}</span>])} />
+      <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/80">Verified, never made a project</h2>
+      <Table head={["Name", "Email", "Signed up"]} empty="No one is stuck before their first project."
+        rows={f.noProject.filter((u) => hit(`${u.name} ${u.email}`)).map((u) => [u.name || "—", mail(u.email), <span key="t" title={abs(u.signedUpAt)}>{dim(ago(u.signedUpAt))}</span>])} />
+    </>
+  );
+}
+
 function Today({ data, go }: { data: AdminData; go: (t: Tab) => void }) {
   const t = data.totals;
   const labels = data.series.map((d) => d.day.slice(5));
   return (
     <>
-      <section className="adm-rise bg-[#f4d44d] p-5">
+      <section className="adm-rise bg-[#f4d44d] p-5 text-[#090909]">
         <h2 className="font-mono text-[11px] uppercase tracking-[0.18em]">Needs you now</h2>
         {data.attention.length === 0 ? (
           <p className="mt-3 font-pixel text-3xl">Nothing. All quiet.</p>
         ) : (
-          <ul className="mt-3 divide-y divide-[#eceae3]/20">
+          <ul className="mt-3 divide-y divide-[#090909]/25">
             {data.attention.map((a) => (
               <li key={a.kind}>
                 <button type="button" onClick={() => go(a.tab)} className="flex w-full items-center justify-between gap-4 py-2.5 text-left text-[15px] hover:underline">

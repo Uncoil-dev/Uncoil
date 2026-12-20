@@ -38,8 +38,9 @@ describe("small auth pages in the shared frame", () => {
     expect(renderToStaticMarkup(<ConfirmEmail />)).toContain('href="/sign-in"');
   });
 
-  it("sends a signed-in visitor with an unconfirmed email to the check-email page, not into the app", () => {
-    expect(signedInDestination({ emailVerified: false }, "/onboarding")).toBe(CHECK_EMAIL_PATH);
-    expect(signedInDestination({ emailVerified: true }, "/onboarding")).toBe("/onboarding");
+  it("keeps an unconfirmed sign-up on the check-email page, while sign-in still goes into the app", () => {
+    expect(signedInDestination({ emailVerified: false }, "/onboarding", "sign-up")).toBe(CHECK_EMAIL_PATH);
+    expect(signedInDestination({ emailVerified: true }, "/onboarding", "sign-up")).toBe("/onboarding");
+    expect(signedInDestination({ emailVerified: false }, "/dashboard", "sign-in")).toBe("/dashboard");
   });
 });

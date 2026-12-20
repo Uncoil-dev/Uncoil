@@ -22,12 +22,13 @@ const SSO_PROBLEMS: Record<string, string> = {
 
 /**
  * Where a visitor who already has a session is sent. Email sign-up starts a session before the
- * address is confirmed, so an unconfirmed account goes to the check-email page; otherwise this
- * redirect could beat the form's own move to that page and drop a new user into onboarding,
- * where creating a project is refused until the email is confirmed.
+ * address is confirmed, so on the sign-up page an unconfirmed account goes to the check-email
+ * page; otherwise this redirect could beat the form's own move there and drop a new user into
+ * onboarding, where creating a project is refused until the email is confirmed. Sign-in keeps
+ * sending everyone into the app, which handles older unconfirmed accounts itself.
  */
-export function signedInDestination(user: { emailVerified?: boolean | null }, appPath: string) {
-  return user.emailVerified === false ? CHECK_EMAIL_PATH : appPath;
+export function signedInDestination(user: { emailVerified?: boolean | null }, appPath: string, mode: "sign-in" | "sign-up") {
+  return mode === "sign-up" && user.emailVerified === false ? CHECK_EMAIL_PATH : appPath;
 }
 
 /** `titled={false}` leaves the heading to the page around the form. */
@@ -46,7 +47,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
 
   // Already signed in (the login cookie lasts 30 days): skip the form and go straight in.
   const { data: session } = authClient.useSession();
-  const signedInPath = session?.user ? signedInDestination(session.user, callbackPath) : null;
+  const signedInPath = session?.user ? signedInDestination(session.user, callbackPath, mode) : null;
   useEffect(() => preloadBotCheck(), []);
   useEffect(() => {
     if (!signedInPath) return;

@@ -15,13 +15,17 @@ const OPEN_STORAGE = "uncoil.tracing.paths";
 /** A kept answer older than this is too far behind to paint while the fresh one loads. */
 export const KEPT_PANEL_MAX_AGE_MS = 10 * 60_000;
 const openListeners = new Set<() => void>();
+/** A summary panel starts collapsed so the trace list is first; only a stored "open" choice opens it. */
+export function panelOpenFromStorage(stored: string | null) {
+  return stored === "open";
+}
 function readOpen() {
-  try { return window.localStorage.getItem(OPEN_STORAGE) !== "closed"; } catch { return true; }
+  try { return panelOpenFromStorage(window.localStorage.getItem(OPEN_STORAGE)); } catch { return false; }
 }
 
-/** Whether the paths panel is open, remembered per browser (open until closed once). */
+/** Whether the paths panel is open, remembered per browser (collapsed until opened once). */
 export function usePathsOpen(): [boolean, (open: boolean) => void] {
-  const open = useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, readOpen, () => true);
+  const open = useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, readOpen, () => false);
   return [open, (next) => {
     try { window.localStorage.setItem(OPEN_STORAGE, next ? "open" : "closed"); } catch {}
     openListeners.forEach((listener) => listener());

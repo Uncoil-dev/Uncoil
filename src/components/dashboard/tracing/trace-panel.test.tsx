@@ -10,12 +10,25 @@ import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
-import { copyWithFlag, graphFixResolver, keepSpans, sameSpans, stepFixPrompt, TracePanel, visibleStepId } from "./trace-panel";
+import { copyWithFlag, graphFixResolver, keepSpans, sameSpans, stepFixPrompt, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
 import { cardFixStep } from "./trace-views";
 
 const panel = (extra: { projectId?: string; hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {
   projectId: "p1", runId: "run_1", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {}, ...extra,
 }));
+
+describe("traceStatusLabel", () => {
+  const base = { traceName: "t", durationMs: 1, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, endUserId: "", sessionId: "", tags: [], errorCount: 0 };
+  it("names the status, falling back to the error count and ok flag", () => {
+    expect(traceStatusLabel(undefined)).toBeNull();
+    expect(traceStatusLabel({ ...base, status: "completed" })).toBe("completed");
+    expect(traceStatusLabel({ ...base, status: "timed_out" })).toBe("timed out");
+    expect(traceStatusLabel({ ...base, errorCount: 2 })).toBe("2 errors");
+    expect(traceStatusLabel({ ...base, ok: false })).toBe("1 error");
+    expect(traceStatusLabel({ ...base, ok: true })).toBe("completed");
+    expect(traceStatusLabel(base)).toBe("completed");
+  });
+});
 
 describe("TracePanel navigation", () => {
   it("falls back to the visible failure when the selected call is hidden", () => {
@@ -44,9 +57,24 @@ describe("TracePanel navigation", () => {
     const buttons = header.match(/<button [^>]*>/g)!.filter((button) => button.includes("h-7"));
     expect(buttons.length).toBeGreaterThan(5);
     for (const button of buttons) expect(button).toMatch(/max-sm:h-10/);
-    for (const label of ["Previous trace", "Next trace", "Close trace"]) {
+    for (const label of ["Previous trace", "Next trace"]) {
       expect(buttons.find((button) => button.includes(`aria-label="${label}"`))).toContain("max-sm:w-10");
     }
+    expect(buttons.find((button) => button.includes('aria-label="Close trace"'))).toContain("max-sm:min-w-10");
+  });
+
+  it("labels the phone close button, keeps the full name in the title and folds secondary actions into an Actions disclosure", () => {
+    const summary = { traceName: "support-agent: refund flow for a very long customer request", durationMs: 1, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, endUserId: "", sessionId: "", tags: [], errorCount: 0, status: "completed" };
+    const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_hdr", summary, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+    expect(html).toContain("Back to traces");
+    expect(html).toMatch(/<h2 [^>]*title="support-agent: refund flow for a very long customer request"/);
+    expect(html).toMatch(/<h2 [^>]*max-sm:line-clamp-3/);
+    expect(html).toMatch(/<button [^>]*aria-expanded="false"[^>]*>Actions<\/button>/);
+    for (const label of ["Download trace as JSON", "Download trace as JSON Lines", "Copy trace as JSON", "Star trace"]) {
+      expect(html.match(new RegExp(`<button [^>]*aria-label="${label}"[^>]*>`))![0]).toContain("max-sm:hidden");
+    }
+    expect(html.match(/<button [^>]*>Ask AI<\/button>/)![0]).not.toContain("max-sm:hidden");
+    expect(html).toContain("completed");
   });
 
   it("gives the run id copy button, step rows and payload copy buttons names and phone tap targets", () => {
@@ -354,6 +382,6 @@ it("finishes demo status without a score query but waits for a real project", ()
     const feedback = useFeedback(enabled ? "project" : "demo", ["run"], enabled);
     return createElement(StatusCell, { row: { errorCount: 0 }, checksLoaded: feedback.checksLoaded });
   }
-  expect(renderToStaticMarkup(createElement(Row, { enabled: false }))).toContain(">done<");
+  expect(renderToStaticMarkup(createElement(Row, { enabled: false }))).toContain(">completed<");
   expect(renderToStaticMarkup(createElement(Row, { enabled: true }))).toContain("Loading check results");
 });

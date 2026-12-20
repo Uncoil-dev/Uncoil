@@ -134,7 +134,7 @@ describe("runVerdict", () => {
     const partial = StatusCell({ row, passedChecks: ["grounded"], checksIncomplete: true }) as { props: { title: string; children: string } };
     expect(partial.props.title).toContain(OLDER_CHECKS_NOT_READ);
     expect(partial.props.children).not.toBe("passed");
-    expect((StatusCell({ row, passedChecks: ["grounded"] }) as { props: { children: string } }).props.children).toBe("passed");
+    expect((StatusCell({ row, passedChecks: ["grounded"] }) as { props: { children: string } }).props.children).toBe("checks passed");
     const failed = StatusCell({ row, failedCheck: "tone", checksIncomplete: true }) as { props: { title: string } };
     expect(failed.props.title).toContain(OLDER_CHECKS_NOT_READ);
   });

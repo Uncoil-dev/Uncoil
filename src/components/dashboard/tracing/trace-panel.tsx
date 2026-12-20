@@ -386,8 +386,9 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const starred = useStarred().includes(runId);
   const toolButton = "h-7 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]";
   return (
-    <aside aria-label="Trace detail" className="fixed inset-0 z-40 flex min-w-0 flex-col border-l border-[#1F242C] bg-[#0E1115] font-[family-name:var(--font-geist-sans)] text-[13px] shadow-[-24px_0_48px_rgba(0,0,0,0.45)] lg:left-auto lg:w-[min(1180px,84vw)]">
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-3 py-2">
+    <aside aria-label="Trace detail" className="fixed inset-0 z-40 flex min-w-0 flex-col overflow-y-auto md:overflow-visible border-l border-[#1F242C] bg-[#0E1115] font-[family-name:var(--font-geist-sans)] text-[13px] shadow-[-24px_0_48px_rgba(0,0,0,0.45)] lg:left-auto lg:w-[min(1180px,84vw)]">
+      {/* On phones the close button floats at the top right while the panel scrolls, so this row keeps room for it. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-3 py-2 max-md:pr-12">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
         {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={toolButton} onFilter={onFilter} />}
         <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant())} className="h-7 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
@@ -408,7 +409,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} aria-label="Copy trace as JSON" className={`${toolButton} disabled:opacity-40`}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
         <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
         <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>
-        <button type="button" aria-label="Close trace" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] hover:border-[#4A5260]">
+        <button type="button" aria-label="Close trace" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] bg-[#0E1115] hover:border-[#4A5260] max-md:fixed max-md:right-3 max-md:top-2 max-md:z-30">
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </div>
@@ -489,10 +490,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <p className="p-4 text-sm text-[#8B93A1]">This trace has no recorded steps yet.</p>
       ) : (
         // Two panes that each scroll on their own: steps (tree, timeline or graph) and the selected step's detail.
-        // Phones stack them, with the steps pane capped so the detail is always reachable.
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,48%)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:grid-rows-1">
+        // Phones stack them in one block as tall as the screen, so the header, run stats and failure banner scroll
+        // away instead of squeezing the steps list; the steps pane is capped so the detail stays reachable.
+        <div className="grid h-svh shrink-0 grid-rows-[minmax(0,58%)_minmax(0,1fr)] md:h-auto md:min-h-0 md:flex-1 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:grid-rows-1">
           <div className="flex min-h-0 min-w-0 flex-col border-b border-[#1F242C] md:border-b-0 md:border-r">
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-2 py-1.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-2 py-1.5 max-md:pr-12">
               <div role="tablist" aria-label="Trace view" className="flex rounded-md border border-[#262C35] p-0.5 text-xs">
                 {TRACE_VIEWS.map((item) => (
                   <button key={item.id} type="button" role="tab" aria-selected={view === item.id} aria-controls="trace-view" onClick={() => onView(item.id)}

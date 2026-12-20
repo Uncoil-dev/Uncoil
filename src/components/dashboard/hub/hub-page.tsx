@@ -98,11 +98,10 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
         )}
 
         <p className="hidden flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#9BA3AF] lg:flex">
-          <span>Each square is one hour of the last 24.</span>
-          <Key color="rgba(230,233,238,0.6)" text="runs, brighter = busier" />
-          <Key color="#FF6B5E" text="an hour with a failed run" />
-          <Key color="#161A20" text="no runs" />
-          <span>Click a square to open that hour&apos;s runs.</span>
+          <span>Each bar is one hour of the last 24, taller when busier.</span>
+          <Key color="#6B7380" text="runs" />
+          <Key color="#FF6B5E" text="failed" />
+          <span>Click a bar to open that hour&apos;s runs.</span>
         </p>
 
         <div className="grid gap-3 lg:grid-cols-2">

@@ -20,7 +20,7 @@ describe("YourProjects", () => {
     expect(html).toContain('href="/dashboard/p1"');
     const from = start + 20 * 3_600_000;
     expect(html).toContain(`href="/dashboard/p1/tracing?from=${from}&amp;to=${from + 3_599_999}"`);
-    expect(html).toContain("14 runs · 2 failed");
+    expect(html).toContain("14 runs, 2 failed");
     expect(html).toContain("2 open alerts");
     expect(html).toContain('href="/dashboard/p2/quickstart"');
   });

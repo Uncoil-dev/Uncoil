@@ -101,7 +101,7 @@ function label(type: FailureTypeId, recovered: boolean, stepId: string | null, e
 export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): FailureLabel | null {
   const ordered = [...spans].sort((a, b) => timeMs(a.createdAt) - timeMs(b.createdAt));
   // The SDKs also mark every step above a failed step (up to the run) as failed, so the type comes from the
-  // earliest step whose failure started there, the same step the error groups count.
+  // earliest step whose failure started there (error groups use the same rule for steps with an error).
   const origins = failedStepIds(ordered, failed);
   const firstFailed = ordered.find((span) => origins.has(span.spanId));
   const recovered = run.status === "completed" && Boolean(firstFailed);

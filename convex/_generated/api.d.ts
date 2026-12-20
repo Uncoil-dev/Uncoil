@@ -57,6 +57,7 @@ import type * as projectActivity from "../projectActivity.js";
 import type * as projectData from "../projectData.js";
 import type * as notify from "../notify.js";
 import type * as onboardingAnswers from "../onboardingAnswers.js";
+import type * as passwordHashing from "../passwordHashing.js";
 import type * as projects from "../projects.js";
 import type * as prompts from "../prompts.js";
 import type * as quietHours from "../quietHours.js";
@@ -141,6 +142,7 @@ declare const fullApi: ApiFromModules<{
   projectData: typeof projectData;
   notify: typeof notify;
   onboardingAnswers: typeof onboardingAnswers;
+  passwordHashing: typeof passwordHashing;
   projects: typeof projects;
   prompts: typeof prompts;
   quietHours: typeof quietHours;

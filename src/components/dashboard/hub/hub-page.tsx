@@ -80,7 +80,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
           <Cell label="Runs, 24h" value={fmt(total("runs24h"), (n) => n.toLocaleString())} sub={raw ? `${total("prevRuns24h")?.toLocaleString()} the day before` : undefined} />
           <Cell label="Failed, 24h" value={fmt(failed, (n) => n.toLocaleString())} bad={Boolean(failed)} sub={failing ? `in ${failing} project${failing === 1 ? "" : "s"}` : undefined} />
           <Cell label="Spent, 24h" value={fmt(total("cost24h"), formatCost)} sub={raw ? `${formatCost(total("monthCost") ?? 0)} this month` : undefined} />
-          <Cell label="Open alerts" value={alerts ? String(alertList?.length ?? 0) : "…"} bad={Boolean(alertList?.length)} sub={alerts?.size ? `in ${alerts.size} project${alerts.size === 1 ? "" : "s"}` : undefined} />
+          <Cell label="Open alerts" value={alertList ? `${alertList.length}${alertList.length >= 8 ? "+" : ""}` : "…"} bad={Boolean(alertList?.length)} sub={alerts?.size ? `in ${alerts.size}${alertList && alertList.length >= 8 ? "+" : ""} project${alerts.size === 1 ? "" : "s"}` : undefined} />
           <Cell label="Quiet projects" value={fmt(quiet, String)} sub="no runs in 24h" />
         </dl>
 

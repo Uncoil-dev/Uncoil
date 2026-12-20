@@ -84,7 +84,7 @@ export function projectStatus(s: HubProjectSummary | undefined, alerts: number):
   if (!s) return null;
   if (alerts > 0) return { text: `${alerts >= 5 ? "5+" : alerts} open alert${alerts === 1 ? "" : "s"}`, bad: true };
   if (s.lastActivityAt === null) return { text: "Waiting for the first run", setup: true };
-  if (s.failed24h > 0) return { text: `${Math.max(1, Math.round((100 * s.failed24h) / s.runs24h))}% of runs failed`, bad: true };
+  if (s.failed24h > 0) return { text: `${Math.max(1, Math.round((100 * s.failed24h) / Math.max(s.runs24h, s.failed24h)))}% of runs failed`, bad: true };
   if (s.runs24h === 0) return { text: "No runs in 24 hours" };
   return { text: "All good" };
 }

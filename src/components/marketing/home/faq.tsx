@@ -33,6 +33,9 @@ function Toggle() {
   );
 }
 
+/** The long read on agent observability, linked beside the docs for readers who want the whole picture. */
+const GUIDE = "/blog/ai-agent-observability-complete-guide";
+
 // Top-level sections of the public site. Other paths in an answer, such as an API's "/v1",
 // stay plain text so they never become links to pages that do not exist.
 const SITE_SECTIONS = "about|answers|best-llm-observability-tools|blog|changelog|compare|contact|cookie-policy|docs|health-report|how-we-work|integrations|pricing|privacy|product|rate-limits|roadmap|security|startups|status|switch|terms|tools";
@@ -60,9 +63,14 @@ export function Faq({ items = FAQS, title = "Quick answers.", eyebrow = true, n 
         {/* Compact: the heading and docs link on one line, the questions in two columns below. */}
         <div className={`${eyebrow ? AFTER_EYEBROW : ""} flex flex-wrap items-end justify-between gap-x-10 gap-y-3`}>
           <h2 id="mix-faq-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em]">{title}</h2>
-          <Link href="/docs" className={`inline-flex min-h-11 w-fit items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
-            More in the docs <ArrowRight className="size-3.5" aria-hidden="true" />
-          </Link>
+          <div className="flex flex-wrap gap-x-8">
+            <Link href={GUIDE} className={`inline-flex min-h-11 w-fit items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
+              The full guide <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Link>
+            <Link href="/docs" className={`inline-flex min-h-11 w-fit items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
+              More in the docs <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
         <div className="mt-8 grid items-start gap-x-12 border-t border-[#090909] md:grid-cols-2">
           {items.map(([q, a], i) => (

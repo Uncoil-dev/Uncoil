@@ -58,7 +58,7 @@ export function ConsentBanner() {
       </div>
       <div className="mt-4 grid grid-cols-2 gap-2">
         <button type="button" onClick={() => save(false, false)} className="min-h-11 border border-white/30 px-3 font-mono text-[10px] uppercase tracking-[0.1em] hover:bg-white hover:text-black">{t.reject}</button>
-        <button type="button" onClick={() => save(true, false)} className="min-h-11 bg-[#f4d44d] px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-black hover:bg-white">{t.accept}</button>
+        <button type="button" onClick={() => save(true, true)} className="min-h-11 bg-[#f4d44d] px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-black hover:bg-white">{t.accept}</button>
       </div>
     </div>
   );

@@ -27,14 +27,15 @@ it("shows no New marks when the period before had no failed runs at all", () => 
 
 it("reports the same error rate as the Tracing page for the same runs", () => {
   // 11 runs: 6 clean, 1 flagged without an error step, 3 failed (one with no type), 1 recovered after a retry.
-  const tracing = errorRateShare({ traces: 11, errors: 3, recovered: 1 });
+  const tracing = errorRateShare({ traces: 11, errors: 3 });
   const view = failureImpactView([
     { ...row("", 7, 0), failed: 1 }, { ...row("gave_up", 1, 0) },
     { ...row("tool_error", 3, 0), failed: 2, recovered: 1 },
   ]);
   expect(view.allRuns).toBe(11);
   expect(view.errorRate).toBe(tracing);
-  expect(view.erroredRuns).toBe(4);
+  expect(view.erroredRuns).toBe(3);
+  expect(view.recoveredRuns).toBe(1);
 });
 
 describe("failureChart", () => {

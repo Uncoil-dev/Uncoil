@@ -638,10 +638,10 @@ export function runRecovered(row: { recovered?: number | boolean | string }) {
 
 export { errorRateShare };
 
-/** The error-rate tile counts every run with a failed step; the hint splits runs that failed from runs that finished anyway. */
+/** The error-rate tile counts runs that ended failed; the hint names runs that recovered through a retry beside it. */
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
-  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} had errors` : failed;
+  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
 }
 
 const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

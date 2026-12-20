@@ -1,7 +1,8 @@
 /**
- * The one error-rate definition for the Tracing and Failures pages: runs that hit at least one failed step,
- * whether the run then failed or finished through a retry, as a share of all runs in the range.
+ * The one error-rate definition for the Tracing and Failures pages: runs that ended failed, as a share of all
+ * runs in the range. A run that hit a failed step and then finished through a retry is recovered, not failed,
+ * so it is shown beside the rate and never counted in it.
  */
-export function errorRateShare(stats: { traces: number; errors: number; recovered?: number }) {
-  return stats.traces ? (stats.errors + (stats.recovered ?? 0)) / stats.traces : 0;
+export function errorRateShare(stats: { traces: number; errors: number }) {
+  return stats.traces ? stats.errors / stats.traces : 0;
 }

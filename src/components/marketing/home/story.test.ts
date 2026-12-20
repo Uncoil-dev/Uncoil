@@ -9,6 +9,7 @@ import { logLines } from "./logs.ts";
 import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
 import { promptFor } from "./prompt.ts";
+import { SETUP_STEPS } from "../landing/setup-prompt.ts";
 import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, signKeepOut, skySun } from "./sun.ts";
 import { CARRY_FROM, carrierX, exitProgress, riseOf, standingX } from "./handoff.ts";
@@ -45,10 +46,11 @@ test("the setup prompt keeps its own step numbers and gains no second numbering"
   assert.equal(lines[0].num, "");
 });
 
-test("the setup prompt and the by-hand snippet wait for init before the first model call", () => {
-  assert.ok(promptFor("Cursor").includes("await init().ready;"), "setup prompt");
-  const byHand = readFileSync("src/components/marketing/home/prompt.ts", "utf8");
-  assert.ok(byHand.includes("\\nawait init().ready;"), "by-hand TypeScript snippet");
+test("the setup prompt keeps bare init() as the default and offers await init().ready for ES modules", () => {
+  const initStep = SETUP_STEPS.find((step) => step.startsWith("Call init()")) ?? "";
+  assert.ok(initStep.includes('import { init } from "@uncoil.dev/sdk"; init();'), "bare init() is the default");
+  assert.ok(initStep.includes("ES module") && initStep.includes("await init().ready"), "ES modules may await ready");
+  assert.ok(promptFor("Cursor").includes(initStep), "the prompt carries the step");
 });
 
 test("the setup prompt only names CLI commands that both SDKs have", () => {

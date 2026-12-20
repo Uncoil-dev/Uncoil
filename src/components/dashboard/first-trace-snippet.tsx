@@ -8,7 +8,7 @@ export const FIRST_TRACE_SNIPPETS = {
   python: `import uncoil
 uncoil.init()  # reads UNCOIL_API_KEY`,
   typescript: `import { init } from "@uncoil.dev/sdk";
-await init().ready; // reads UNCOIL_API_KEY`,
+init(); // reads UNCOIL_API_KEY`,
 } as const;
 
 export type FirstTraceLang = keyof typeof FIRST_TRACE_SNIPPETS;

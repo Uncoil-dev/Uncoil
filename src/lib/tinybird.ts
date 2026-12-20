@@ -1,7 +1,7 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, uniqueSpans } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -354,6 +354,7 @@ export async function getCostByTool(projectId: string, days = 30) {
 /** Get cost, token, and latency breakdown per end-user identifier. */
 export async function getCostByUser(projectId: string, days = 30) {
   const safeDays = clampDays(days);
+  const range = `projectId = '${sqlString(projectId)}' AND createdAt >= now() - INTERVAL ${safeDays} DAY`;
   const sql = `
     SELECT
       endUserId,
@@ -361,7 +362,7 @@ export async function getCostByUser(projectId: string, days = 30) {
       sum(inputTokens + outputTokens) AS totalTokens,
       count() AS spanCount,
       avg(latencyMs) AS avgLatencyMs
-    FROM ${uniqueSpans(`projectId = '${sqlString(projectId)}' AND endUserId != '' AND createdAt >= now() - INTERVAL ${safeDays} DAY`)}
+    FROM ${spansWithRunIdentity(range, range, "endUserId != ''")}
     GROUP BY endUserId
     ORDER BY totalCostUsd DESC
     LIMIT 20
@@ -1618,6 +1619,8 @@ export const COST_DIMENSIONS = {
   repo: "arrayFirst(t -> startsWith(t, 'repo:'), tags)", release: "release", environment: "environment",
 } as const;
 export type CostDimension = keyof typeof COST_DIMENSIONS;
+/** A user's or session's spend includes the steps under their run that do not repeat the id. */
+const RUN_IDENTITY_DIMENSIONS = new Set<CostDimension>(["user", "session"]);
 export type CostGroup = { key: string; calls: number; traces: number; costUsd: number; inputTokens: number; outputTokens: number; avgLatencyMs: number };
 
 /**
@@ -1647,7 +1650,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
       FROM ${uniqueSpans(scope)} GROUP BY bucket, model HAVING costUsd > 0 ORDER BY bucket LIMIT 5000`),
     tinybirdRows<CostGroup & { field: CostDimension }>(dimensions.map(([field, column]) => `SELECT '${field}' AS field, key, calls, traces, costUsd, inputTokens, outputTokens, avgLatencyMs FROM (
       SELECT ${column} AS key, count() AS calls, uniqExact(runId) AS traces, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, avg(latencyMs) AS avgLatencyMs
-      FROM ${uniqueSpans(`${scope} AND ${column} != ''`)} GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT 25)`).join(" UNION ALL ")),
+      FROM ${RUN_IDENTITY_DIMENSIONS.has(field) ? spansWithRunIdentity(scope, rangeScope(projectId, filters), `${column} != ''`) : uniqueSpans(`${scope} AND ${column} != ''`)} GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT 25)`).join(" UNION ALL ")),
     listTraces(projectId, { ...filters, sort: "cost", direction: "desc", page: 0, pageSize: 10 }),
     // Each trace takes the first value its steps carry for the key; traces without one land in "(unset)".
     meta ? tinybirdRows<CostGroup>(`SELECT if(value = '', '(unset)', value) AS key, sum(calls) AS calls, count() AS traces, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencySum) / greatest(sum(calls), 1) AS avgLatencyMs FROM (

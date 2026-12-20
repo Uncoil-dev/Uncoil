@@ -8,6 +8,8 @@ import { costBreakdown, getDailyCosts, listTraces, traceAgentTable, traceStats, 
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
+import { encodeValues } from "@/components/dashboard/tracing/facet-filter";
+import { stackSeries } from "./cost-breakdown";
 
 const url = process.env.CLICKHOUSE_URL;
 if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
@@ -23,9 +25,9 @@ async function run(sql: string) {
 const ts = (minutesAgo: number) => `toDateTime(${Math.floor((NOW - minutesAgo * 60_000) / 1000)})`;
 const esc = (value: string) => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 
-type Step = { run: string; session: string; user: string; env?: string; type?: string; cost: number; model?: string; at: number; err?: string; tin?: number; tout?: number; name?: string; parent?: string; metadata?: string };
+type Step = { run: string; session: string; user: string; env?: string; type?: string; cost: number; model?: string; at: number; err?: string; tin?: number; tout?: number; name?: string; parent?: string; metadata?: string; tool?: string; tags?: string[] };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${esc(`${s.run}-${i}`)}','${esc(s.run)}','${project}','${s.type ?? "llm"}','in','out',100,${s.cost},'${s.model ?? "gpt-x"}','','${esc(s.parent ?? '')}','${esc(s.session)}','${esc(s.user)}','${s.env ?? "prod"}','',[],'${esc(s.name ?? 'agent')}','${esc(s.metadata ?? '{}')}',${s.tin ?? 10},${s.tout ?? 5},'${s.err ? "Boom" : ""}',${ts(s.at)})`).join(",");
+  const values = steps.map((s, i) => `('${esc(`${s.run}-${i}`)}','${esc(s.run)}','${project}','${s.type ?? "llm"}','in','out',100,${s.cost},'${s.model ?? "gpt-x"}','${esc(s.tool ?? '')}','${esc(s.parent ?? '')}','${esc(s.session)}','${esc(s.user)}','${s.env ?? "prod"}','',[${(s.tags ?? []).map((t) => `'${esc(t)}'`).join(",")}],'${esc(s.name ?? 'agent')}','${esc(s.metadata ?? '{}')}',${s.tin ?? 10},${s.tout ?? 5},'${s.err ? "Boom" : ""}',${ts(s.at)})`).join(",");
   await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,inputTokens,outputTokens,errorType,createdAt) VALUES ${values}`);
 }
 
@@ -274,5 +276,64 @@ describe.skipIf(!url)("a span stored twice against ClickHouse", () => {
     expect((await traceSteps(project, traceRange)).total).toBe(2);
     const user = await groupDetail(project, "user", "u", (second + 1) * 1000);
     expect(user.siblings).toMatchObject([{ id: "ds", totalCostUsd: 3 }]);
+  });
+});
+
+describe.skipIf(!url)("Costs page totals against ClickHouse", () => {
+  const project = "costs_totals_fixture";
+  const now = (Math.floor(NOW / 1000) + 1) * 1000;
+  const window = (minutes: number, extra: Record<string, string> = {}) => parseTraceFilters(new URLSearchParams({ from: String(now - minutes * 60_000), to: String(now), ...extra }), now);
+  const day = 24 * 60;
+  const cents = (value: number) => Math.round(value * 100);
+  const ledger = (rows: Array<{ key: string; costUsd: number; traces: number }>) => rows.map((row) => [row.key, cents(row.costUsd), row.traces]);
+
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId IN ('${project}','costs_other_project') SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "c1", session: "s1", user: "anna", name: "support", model: "gpt-a", cost: 0.1, tin: 100, tout: 50, at: 60, tags: ["repo:shop"] },
+      { run: "c1", session: "s1", user: "anna", name: "support", model: "gpt-a", cost: 0.2, tin: 100, tout: 50, at: 59, tags: ["repo:shop"] },
+      { run: "c2", session: "s2", user: "anna", name: "research", model: "gpt-b", cost: 1, tin: 1000, tout: 200, at: 300 },
+      { run: "c2", session: "s2", user: "anna", name: "research", type: "tool", model: "", tool: "search", cost: 0, tin: 0, tout: 0, at: 299, err: "Boom" },
+      { run: "c3", session: "s2", user: "bob", name: "research", model: "gpt-a", cost: 0.05, tin: 10, tout: 5, at: 600 },
+      { run: "c3", session: "s2", user: "bob", name: "research", type: "agent", model: "", cost: 0, tin: 0, tout: 0, at: 599 },
+      { run: "c4", session: "cc-1", user: "", name: "claude-code", model: "gpt-b", cost: 2, tin: 5000, tout: 100, at: 120, tags: ["claude-code", "repo:api"] },
+      // Before the 24 hour window: only the previous-period comparison may count it.
+      { run: "c5", session: "s9", user: "anna", name: "support", model: "gpt-a", cost: 5, at: 30 * 60 },
+    ], project);
+    // A crash replay of the first step must not be counted twice.
+    await insert([{ run: "c1", session: "s1", user: "anna", name: "support", model: "gpt-a", cost: 0.1, tin: 100, tout: 50, at: 60, tags: ["repo:shop"] }], project);
+    await insert([{ run: "x1", session: "s1", user: "anna", cost: 7, at: 10 }], "costs_other_project");
+  });
+
+  it("matches the seeded runs for the last 24 hours", async () => {
+    const costs = await costBreakdown(project, window(day));
+    expect(cents(costs.totals.costUsd)).toBe(335);
+    expect(costs.totals).toMatchObject({ traces: 4, erroredTraces: 1, steps: 7, modelCalls: 5, inputTokens: 6210, outputTokens: 405 });
+    expect(cents(costs.totals.maxTraceCostUsd)).toBe(200);
+    expect(costs.previous.traces).toBe(1);
+    expect(cents(costs.previous.costUsd)).toBe(500);
+    expect(ledger(costs.groups.model)).toEqual([["gpt-b", 300, 2], ["gpt-a", 35, 2]]);
+    expect(ledger(costs.groups.user)).toEqual([["anna", 130, 2], ["bob", 5, 1]]);
+    expect(ledger(costs.groups.session)).toEqual([["cc-1", 200, 1], ["s2", 105, 2], ["s1", 30, 1]]);
+    expect(ledger(costs.groups.agent)).toEqual([["claude-code", 200, 1], ["research", 105, 2], ["support", 30, 1]]);
+    expect(ledger(costs.groups.repo)).toEqual([["repo:api", 200, 1], ["repo:shop", 30, 1]]);
+    expect(ledger(costs.groups.tool)).toEqual([["search", 0, 1]]);
+    const chart = stackSeries(costs.series, costs.bucketSeconds, costs.range);
+    expect(cents(chart.buckets.reduce((sum, bucket) => sum + bucket.total, 0))).toBe(335);
+    expect(costs.topTraces.map((trace) => [trace.runId, cents(trace.costUsd)])).toEqual([["c4", 200], ["c2", 100], ["c1", 30], ["c3", 5]]);
+  });
+
+  it("narrows to a filter and a shorter window", async () => {
+    const anna = await costBreakdown(project, window(day, { endUserId: encodeValues(["anna"]) }));
+    expect([cents(anna.totals.costUsd), anna.totals.traces]).toEqual([130, 2]);
+    const recent = await costBreakdown(project, window(200));
+    expect([cents(recent.totals.costUsd), recent.totals.traces]).toEqual([230, 2]);
+    const month = await costBreakdown(project, window(30 * day));
+    expect([cents(month.totals.costUsd), month.totals.traces]).toEqual([835, 5]);
+    const repo = await costBreakdown(project, window(day, { tag: encodeValues(["repo:api"]) }));
+    expect(cents(repo.totals.costUsd)).toBe(200);
+    const { codingAgentSummary } = await import("./coding-agents");
+    const claudeCode = await codingAgentSummary(project, 7);
+    expect([cents(claudeCode.totals.costUsd), claudeCode.totals.sessions]).toEqual([200, 1]);
   });
 });

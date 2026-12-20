@@ -122,7 +122,7 @@ export function HourStrip({ hours, base }: { hours: HubHour[]; base: string }) {
     <ol className="relative z-10 grid grid-cols-[repeat(24,minmax(0,1fr))] gap-[3px]" aria-label="Runs per hour, last 24 hours">
       {hours.map((h, i) => {
         const label = `${hourLabel(h.start)}–${hourLabel(h.start + HOUR)} · ${h.runs} run${h.runs === 1 ? "" : "s"}${h.failed ? ` · ${h.failed} failed` : ""}`;
-        const color = h.failed ? "#FF6B6B" : h.runs ? `rgba(244,212,77,${(0.25 + 0.75 * (h.runs / busiest)).toFixed(2)})` : "#161A20";
+        const color = h.failed ? "#FF6B5E" : h.runs ? `rgba(230,233,238,${(0.18 + 0.5 * (h.runs / busiest)).toFixed(2)})` : "#161A20";
         const square = <span className="block aspect-square" style={{ background: color }} />;
         return (
           <li key={h.start} className="group relative">

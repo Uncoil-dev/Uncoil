@@ -12,6 +12,7 @@ import { SiteFooter } from "./site-footer";
 import { MainLandmark, SkipLink } from "./main-landmark";
 import { underNav } from "./nav-slide";
 import { integrationPages, isIndexedIntegration } from "@/lib/seo-pages";
+import { SOCIAL_PROFILES } from "@/lib/about";
 
 describe("site footer", () => {
   const html = renderToStaticMarkup(createElement(SiteFooter));
@@ -42,6 +43,14 @@ describe("site footer", () => {
   it("keeps the legal pages and leaves the former-name notice to the About page", () => {
     for (const [, href] of FINE_PRINT) expect(html).toContain(`href="${href}"`);
     expect(html).not.toContain("Tracify");
+  });
+
+  it("links each Uncoil social account by name, opening in a new tab", () => {
+    for (const [label, url] of SOCIAL_PROFILES) {
+      const link = html.match(new RegExp(`<a[^>]*href="${url}"[^>]*>[\\s\\S]*?</a>`))?.[0] ?? "";
+      expect(link, label).toContain(`>${label}<`);
+      expect(link, label).toContain('rel="noopener noreferrer"');
+    }
   });
 
   it("offers a plain link that adds the site to Google favorites in a new tab", () => {

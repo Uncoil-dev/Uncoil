@@ -47,7 +47,8 @@ describe("site footer", () => {
 
   it("links each Uncoil social account by name, opening in a new tab", () => {
     for (const [label, url] of SOCIAL_PROFILES) {
-      const link = html.match(new RegExp(`<a[^>]*href="${url}"[^>]*>[\\s\\S]*?</a>`))?.[0] ?? "";
+      const start = html.lastIndexOf("<a", html.indexOf(`href="${url}"`));
+      const link = start < 0 ? "" : html.slice(start, html.indexOf("</a>", start) + 4);
       expect(link, label).toContain(`>${label}<`);
       expect(link, label).toContain('rel="noopener noreferrer"');
     }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { captureAnalytics } from "@/lib/analytics";
 
@@ -151,24 +152,37 @@ export function ApiKeyStep() {
           {confirmSkip && !copied ? <p className="mt-3 font-sans text-sm text-[#f4d44d]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
         </>
       ) : (
-        <div className="border border-[#1F242C] bg-[#0E1115] p-4">
-          <div className="text-sm text-[#f4d44d]">
-            API key is no longer available.
-          </div>
-          <p className="mt-3 font-sans text-sm leading-6 text-[#8B93A1]">
-            API keys are shown once. Rotate key from settings or create a new
-            project.
-          </p>
-          <button
-            type="button"
-            onClick={() => router.push("/onboarding/project")}
-            className="mt-5 h-11 bg-[#f4d44d] px-5 font-mono text-[12px] uppercase tracking-[0.1em] text-[#090909] transition-colors hover:bg-[#fff4b5]"
-          >
-            Back to project creation
-          </button>
-        </div>
+        <KeyGonePanel projectId={projectId} />
       )}
       {apiKey ? guidance : null}
+    </div>
+  );
+}
+
+const PANEL_BUTTON = "inline-flex h-11 items-center px-5 font-mono text-[12px] uppercase tracking-[0.1em] transition-colors";
+
+/**
+ * Shown when the one-time key is no longer in this tab, for example after a reload. When the
+ * project already exists the person carries on to step 3, which offers a new key, instead of
+ * being sent back to make another project.
+ */
+export function KeyGonePanel({ projectId }: { projectId: string | null }) {
+  return (
+    <div className="border border-[#1F242C] bg-[#0E1115] p-4">
+      <div className="text-sm text-[#f4d44d]">This key is no longer shown.</div>
+      <p className="mt-3 font-sans text-sm leading-6 text-[#8B93A1]">
+        {projectId
+          ? "Keys are shown once. If you saved it, carry on. If not, the next step lets you make a new one."
+          : "Keys are shown once. Create a project to get a new one."}
+      </p>
+      <div className="mt-5 flex flex-wrap gap-3">
+        {projectId ? (
+          <Link href="/onboarding/install" className={`${PANEL_BUTTON} bg-[#f4d44d] !text-[#090909] hover:bg-[#fff4b5]`}>Continue →</Link>
+        ) : null}
+        <Link href="/onboarding/project" className={projectId ? `${PANEL_BUTTON} border border-[#262C35] text-[#E6E9EE] hover:border-[#f4d44d]` : `${PANEL_BUTTON} bg-[#f4d44d] !text-[#090909] hover:bg-[#fff4b5]`}>
+          Back to project creation
+        </Link>
+      </div>
     </div>
   );
 }

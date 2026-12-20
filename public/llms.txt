@@ -1,6 +1,6 @@
 # Uncoil
 
-> Uncoil is an observability and evaluation platform for AI agents. It helps teams trace agent runs, inspect tool and model calls, monitor cost and quality, evaluate changes, and debug failures.
+> Uncoil is AI agent tracing for developers, at uncoil.dev. It is an observability and evaluation platform for AI agents. It helps teams trace agent runs, inspect tool and model calls, monitor cost and quality, evaluate changes, and debug failures.
 
 Public pages use the canonical origin https://www.uncoil.dev. Every docs page is also plain Markdown at https://www.uncoil.dev/docs/<slug>.md. Only treat roadmap items and integrations as available where a page says so.
 
@@ -72,7 +72,7 @@ Public pages use the canonical origin https://www.uncoil.dev. Every docs page is
 ## Product
 
 - [Product overview](https://www.uncoil.dev/): Uncoil's core agent observability and evaluation capabilities.
-- Product pages: [Trace viewer](https://www.uncoil.dev/product/trace-viewer), [Costs](https://www.uncoil.dev/product/cost-dashboard), [Tool calls](https://www.uncoil.dev/product/tool-calls), [LLM calls](https://www.uncoil.dev/product/llm-calls), [Failures](https://www.uncoil.dev/product/failures), [Reports](https://www.uncoil.dev/product/reports), [Runtime control](https://www.uncoil.dev/product/runtime-control), [Evaluation](https://www.uncoil.dev/product/evaluation-engine), [Lifecycle](https://www.uncoil.dev/product/lifecycle).
+- Product pages: [Trace viewer](https://www.uncoil.dev/product/trace-viewer), [Costs](https://www.uncoil.dev/product/cost-dashboard), [Failures](https://www.uncoil.dev/product/failures), [Runtime control](https://www.uncoil.dev/product/runtime-control), [Evaluation](https://www.uncoil.dev/product/evaluation-engine).
 - [Pricing](https://www.uncoil.dev/pricing): Current plans and billing options.
 - [Discounts](https://www.uncoil.dev/startups): Reduced-price plans for early startups, students and educators, and open-source projects.
 - [Agent health report](https://www.uncoil.dev/health-report): One-off paid report on an AI agent's cost, errors and slow steps, built from a file of runs.
@@ -86,9 +86,7 @@ Public pages use the canonical origin https://www.uncoil.dev. Every docs page is
 
 - [Blog](https://www.uncoil.dev/blog): All published Uncoil articles.
 - [AI agent observability guide](https://www.uncoil.dev/blog/ai-agent-observability-complete-guide): Concepts, signals, and implementation considerations for agent observability.
-- [AI agent evaluation guide](https://www.uncoil.dev/blog/ai-agent-evaluation-practical-guide): A practical approach to agent evaluation.
 - [Debugging AI agents in production](https://www.uncoil.dev/blog/debug-ai-agents-in-production): A production debugging workflow for agent failures.
-- [LLM tracing explained](https://www.uncoil.dev/blog/llm-tracing-explained): How tracing exposes model, tool, and workflow behavior.
 - [RSS feed](https://www.uncoil.dev/blog/rss.xml): Machine-readable feed of published articles.
 - [Changelog RSS feed](https://www.uncoil.dev/changelog/rss.xml): Machine-readable feed of product releases.
 

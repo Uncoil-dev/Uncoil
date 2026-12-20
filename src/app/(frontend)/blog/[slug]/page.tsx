@@ -18,7 +18,7 @@ import {
 import { articleJsonLd, fitDescription, fitTitle, fitTitleText, ogImageUrl } from "@/lib/seo";
 import { isInternalPost } from "@/lib/internal-posts";
 import { comparisons } from "@/lib/seo-pages";
-import { selectRelatedPosts } from "@/lib/related-posts";
+import { readNextPosts } from "@/lib/blog-listing";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
@@ -137,16 +137,13 @@ export default async function BlogPostPage({
   const post = await getPublishedPost(slug);
   if (!post || isInternalPost(slug)) notFound();
 
-  const categories = post.categories;
   const tags = post.tags;
-  const all = (await getPublishedPosts()).filter((p) => !isInternalPost(p.slug));
-  const related = selectRelatedPosts({ posts: all, preferredSlugs: post.relatedPosts, currentSlug: post.slug, categories });
   const minutes = getReadingTime(post.plainText);
   const isMonitoringPost = post.slug === "ai-agent-monitoring";
   const articleClassName = isMonitoringPost ? "blog-post--monitoring" : undefined;
 
   const parts = post.headings.filter((h) => h.level === 2);
-  const next = related.slice(0, 3).map((r) => all.find((p) => p.slug === r.slug)).filter((p): p is BlogPost => !!p).map((p) => ({ slug: p.slug!, title: p.title, excerpt: p.excerpt, label: shortDate(getPostDate(p)), minutes: getReadingTime(p.plainText), categories: p.categories }));
+  const next = readNextPosts(post, await getPublishedPosts()).map((p) => ({ slug: p.slug!, title: p.title, excerpt: p.excerpt, label: shortDate(getPostDate(p)), minutes: getReadingTime(p.plainText), categories: p.categories }));
 
   return (
     <div className="min-h-screen overflow-x-clip bg-[#eceae3] text-[#090909]">

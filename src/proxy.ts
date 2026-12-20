@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { goneResponse, isGonePath } from "@/lib/gone-paths";
 import { getDeploymentRegion, getRegionForHostname, UNCOIL_REGIONS } from "@/lib/regions";
 import { hasSessionCookie, hintCookieDomain, SIGNED_IN_HINT_COOKIE, SIGNED_IN_HINT_MAX_AGE } from "@/lib/signed-in-hint";
 
@@ -105,6 +106,9 @@ export function proxy(request: NextRequest) {
     const permanent = request.method === "GET" || request.method === "HEAD" ? 301 : 308;
     return NextResponse.redirect(new URL(`${pathname}${search}`, "https://www.uncoil.dev"), permanent);
   }
+
+  // Removed pages answer 410 so search engines drop them.
+  if (isGonePath(pathname)) return goneResponse() as NextResponse;
 
   // Old regional app hosts (eu.cloud.<old domain>) move to the same region on the new domain, path and query kept.
   const oldCloudHost = /^([a-z]+)\.cloud\.tracify\.tech$/.exec(hostname);

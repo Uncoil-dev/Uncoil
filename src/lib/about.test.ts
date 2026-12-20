@@ -26,6 +26,12 @@ describe("brand structured data", () => {
     expect(site.alternateName).toContain("uncoil.dev");
   });
 
+  it("states what Uncoil is and who runs it, so the name is not confused with other companies", () => {
+    const [org] = BRAND_JSON_LD;
+    expect(org.description).toContain("AI agent tracing for developers");
+    expect(org.founder).toMatchObject({ "@type": "Person", name: "Kristoffer Bon" });
+  });
+
   it("points sameAs at every public profile, the package pages included", () => {
     const [org] = BRAND_JSON_LD;
     expect(org.sameAs).toEqual(BRAND_PROFILES);

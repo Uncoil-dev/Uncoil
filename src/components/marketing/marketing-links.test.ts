@@ -2,7 +2,6 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { expect, test } from "vitest";
 import { NAV_MENUS, NAV_PRICING } from "./landing/nav-links";
 import { productFeatureSlugs } from "../../lib/product-features";
-import { useCases } from "../../lib/use-cases";
 import { isAuthRoute } from "../../lib/auth-routes";
 import { comparisons, integrationPages } from "../../lib/seo-pages";
 
@@ -13,8 +12,6 @@ const CHROME_FILES = [
   "src/components/marketing/landing/nav-links.ts",
   "src/components/marketing/navbar.tsx",
   "src/app/(frontend)/product/[feature]/page.tsx",
-  "src/app/(frontend)/use-cases/[slug]/page.tsx",
-  "src/lib/use-cases.ts",
 ];
 
 const APP = "src/app/(frontend)";
@@ -24,7 +21,6 @@ const mdocSlugs = (path: string) => dir(path).filter((f) => f.endsWith(".mdoc"))
 /** Dynamic route segments and the slugs they serve; every other segment must be a folder with a page. */
 const DYNAMIC: Record<string, readonly string[]> = {
   product: productFeatureSlugs,
-  "use-cases": Object.keys(useCases),
   compare: comparisons.map((c) => c.slug),
   integrations: integrationPages.map((p) => p.slug),
   docs: mdocSlugs("content/docs"),

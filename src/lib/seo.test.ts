@@ -22,6 +22,7 @@ test("long titles are cut at a natural break and never pass 60 characters", () =
 test("descriptions land between 110 and 160 characters", () => {
   const short = fitDescription("Install the Python SDK.");
   assert.ok(short.length >= 110 && short.length <= 160, short);
+  assert.ok(short.includes("Uncoil is AI agent tracing for developers."), short);
   const long = fitDescription("A ".repeat(120));
   assert.ok(long.length <= 160);
   const sentence = fitDescription("First sentence that explains the page in plain words and goes on for a while longer. Second sentence that keeps going and going past the limit for descriptions.");
@@ -80,7 +81,6 @@ test("share-card kicker follows the route prefix", () => {
   assert.equal(kickerForPath("/blog/agent-tracing"), "Blog");
   assert.equal(kickerForPath("/docs/quickstart"), "Documentation");
   assert.equal(kickerForPath("/product/trace-viewer"), "Product");
-  assert.equal(kickerForPath("/use-cases/support"), "Use case");
   assert.equal(kickerForPath("/pricing"), "Pricing");
   assert.equal(kickerForPath("/compare/langfuse"), "Comparison");
   assert.equal(kickerForPath("/integrations/openai"), "Integration");

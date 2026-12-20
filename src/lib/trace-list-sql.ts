@@ -48,6 +48,20 @@ export function uniqueSpans(where: string) {
   return `(SELECT * FROM spans WHERE ${where} LIMIT 1 BY runId, spanId, streamSequence, createdAt) AS spans`;
 }
 
+/**
+ * Like uniqueSpans, but a step with no end user or session id takes its run's. Apps often set them on the run's
+ * first step only (OpenTelemetry's enduser.id is usually on the root span), and a user's or session's cost must still
+ * include the model and tool calls under it. `runScope` picks the steps the run's ids are read from; `filter` applies
+ * after the ids are filled in.
+ */
+export function spansWithRunIdentity(where: string, runScope: string, filter = "1") {
+  return `(SELECT * FROM (
+    SELECT * REPLACE (if(endUserId != '', endUserId, runIdentity.runUser) AS endUserId, if(sessionId != '', sessionId, runIdentity.runSession) AS sessionId)
+    FROM ${uniqueSpans(where)}
+    LEFT JOIN (SELECT runId, argMinIf(endUserId, createdAt, endUserId != '') AS runUser, argMinIf(sessionId, createdAt, sessionId != '') AS runSession FROM spans WHERE ${runScope} GROUP BY runId) AS runIdentity USING runId
+  ) WHERE ${filter}) AS spans`;
+}
+
 /** One row per run with only the cheap columns: enough for sorting, HAVING filters, totals and the chart. */
 export const LEAN_AGGREGATE = `
   runId,
@@ -95,7 +109,8 @@ export function inPageOrder<T extends { runId: string }>(runIds: string[], rows:
 
 /** Join only failed steps to their own run. A propagated error must not become another group. */
 export function errorStepsSql(scope: string, where: string, having: string) {
-  return `FROM spans INNER JOIN (
+  // A span stored twice (an SDK resend) is one failure.
+  return `FROM ${uniqueSpans(`${scope} AND ${IS_ERROR}`)} INNER JOIN (
     SELECT runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents,
       ${RECOVERED_EXPR} AS runRecovered, ${ERROR_COUNT_EXPR} AS errorCount,
       ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,

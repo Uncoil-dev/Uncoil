@@ -40,7 +40,7 @@ const productFeatures = {
   },
   failures: {
     title: "Failure Analysis",
-    description: "Surface failed runs, error spans, retry storms, latency breaches, and fallback outcomes. Connect alerts to the trace evidence needed for triage.",
+    description: "Uncoil surfaces failed runs, error spans, retry storms, latency breaches and fallback outcomes, and links each alert to the trace evidence for triage.",
     related: ["trace-viewer", "runtime-control"],
     faq: [
       { q: "Why did my AI agent run fail?", a: "Check the failed run's trace for the first error-bearing span, then look at retry count, latency thresholds, and fallback outcomes around it to find the operation that broke the expected path." },
@@ -52,7 +52,7 @@ const productFeatures = {
   },
   "runtime-control": {
     title: "Runtime Control",
-    description: "Configure per-run and daily cost ceilings, latency budgets, ordered model fallbacks, and retry behavior. Start in observe mode, then enforce.",
+    description: "Set per-run and daily cost ceilings, latency budgets, ordered model fallbacks and retry behavior in Uncoil. Start in observe mode, then enforce.",
     related: ["cost-dashboard", "failures"],
     faq: [
       { q: "What is runtime control for AI agents?", a: "Runtime control lets teams set explicit execution policy, such as cost ceilings, latency budgets, model fallback chains, and retry behavior, instead of hardcoding those limits into application code." },

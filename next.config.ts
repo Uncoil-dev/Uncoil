@@ -89,6 +89,13 @@ const nextConfig: NextConfig = {
       { source: "/blog/braintrust-vs-uncoil", destination: "/compare/braintrust", permanent: true },
       { source: "/blog/datadog-vs-uncoil", destination: "/compare/datadog", permanent: true },
       { source: "/blog/arize-vs-uncoil", destination: "/compare/arize-phoenix", permanent: true },
+      // Thin setup pages folded into the docs pages that cover the same setup.
+      { source: "/integrations/openai", destination: "/docs/provider-integrations", permanent: true },
+      { source: "/integrations/anthropic", destination: "/docs/provider-integrations", permanent: true },
+      { source: "/integrations/opentelemetry", destination: "/docs/integrations", permanent: true },
+      // Pages folded into the page that does the same job.
+      { source: "/switch", destination: "/docs/switching", permanent: true },
+      { source: "/tools/ai-cost-estimator", destination: "/tools/llm-price-comparison", permanent: true },
       // Product pages folded into the broader page that already covered them.
       { source: "/product/tool-calls", destination: "/product/trace-viewer", permanent: true },
       { source: "/product/llm-calls", destination: "/product/trace-viewer", permanent: true },

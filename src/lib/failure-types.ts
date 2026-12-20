@@ -1,4 +1,5 @@
 import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch } from "./answer-grounding.ts";
+import { failedStepIds } from "./failed-steps.ts";
 import { ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
@@ -29,6 +30,7 @@ export type FailureTypeId = (typeof FAILURE_TYPES)[number]["id"];
 
 export type ClassifySpan = {
   spanId: string;
+  parentSpanId?: string;
   spanType: string;
   toolName?: string;
   modelId?: string;
@@ -107,7 +109,10 @@ function label(type: FailureTypeId, recovered: boolean, stepId: string | null, e
  */
 export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): FailureLabel | null {
   const ordered = [...spans].sort((a, b) => timeMs(a.createdAt) - timeMs(b.createdAt));
-  const firstFailed = ordered.find(failed);
+  // The SDKs also mark every step above a failed step (up to the run) as failed, so the type comes from the
+  // earliest step whose failure started there (error groups use the same rule for steps with an error).
+  const origins = failedStepIds(ordered, failed);
+  const firstFailed = ordered.find((span) => origins.has(span.spanId));
   const recovered = run.status === "completed" && Boolean(firstFailed);
 
   if (run.guardStop && GUARD_REASONS[run.guardStop]) {

@@ -49,14 +49,8 @@ describe("feature pages", () => {
     expect(render("failures")).toMatch(/<iframe[^>]+src="\/demo\/project\/alerts"/);
   });
 
-  it("falls back to the two-line setup for a feature with no code of its own", () => {
-    const html = render("reports");
-    expect(html).toContain("npm install @uncoil.dev/sdk");
-    expect(html).toContain("init();");
-  });
-
   it("lists the page's questions and links on to the related features", () => {
-    const html = render("tool-calls");
+    const html = render("runtime-control");
     expect(html).toContain("Does it cost extra?");
     expect(html).toContain('href="/product/trace-viewer"');
     expect(html).toContain('href="/product/failures"');

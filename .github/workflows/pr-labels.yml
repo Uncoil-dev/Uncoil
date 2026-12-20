@@ -1,7 +1,12 @@
 name: PR labels
 
+# GitHub blocks pull_request_target on public repositories by default, which
+# left every run of this workflow at "startup failure". pull_request gives
+# same-repository branches (agents, Dependabot, the owner) a token that can
+# add labels. Pull requests from forks get a read-only token, so the script
+# logs and stops for them instead of failing the run.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
@@ -65,17 +70,23 @@ jobs:
 
             if (wanted.size === 0) return;
 
-            for (const name of wanted) {
-              try {
-                await github.rest.issues.getLabel({ owner, repo, name });
-              } catch (e) {
-                if (e.status !== 404) throw e;
-                await github.rest.issues.createLabel({
-                  owner, repo, name, color: colors[name] || 'ededed',
-                });
+            const readOnly = (e) => e.status === 403 || e.status === 404;
+            try {
+              for (const name of wanted) {
+                try {
+                  await github.rest.issues.getLabel({ owner, repo, name });
+                } catch (e) {
+                  if (e.status !== 404) throw e;
+                  await github.rest.issues.createLabel({
+                    owner, repo, name, color: colors[name] || 'ededed',
+                  });
+                }
               }
-            }
 
-            await github.rest.issues.addLabels({
-              owner, repo, issue_number: pr.number, labels: [...wanted],
-            });
+              await github.rest.issues.addLabels({
+                owner, repo, issue_number: pr.number, labels: [...wanted],
+              });
+            } catch (e) {
+              if (!readOnly(e)) throw e;
+              core.info(`No write access for this pull request (${e.status}); labels left as they are: ${[...wanted].join(', ')}`);
+            }

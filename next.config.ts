@@ -82,6 +82,10 @@ const nextConfig: NextConfig = {
       { source: "/blog/braintrust-vs-uncoil", destination: "/compare/braintrust", permanent: true },
       { source: "/blog/datadog-vs-uncoil", destination: "/compare/datadog", permanent: true },
       { source: "/blog/arize-vs-uncoil", destination: "/compare/arize-phoenix", permanent: true },
+      // Thin setup pages folded into the docs pages that cover the same setup.
+      { source: "/integrations/openai", destination: "/docs/provider-integrations", permanent: true },
+      { source: "/integrations/anthropic", destination: "/docs/provider-integrations", permanent: true },
+      { source: "/integrations/opentelemetry", destination: "/docs/integrations", permanent: true },
       { source: "/blog/agentops-vs-uncoil", destination: "/compare/agentops", permanent: true },
       { source: "/blog/laminar-vs-uncoil", destination: "/compare", permanent: true },
       { source: "/blog/langwatch-vs-uncoil", destination: "/compare", permanent: true },

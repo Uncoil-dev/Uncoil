@@ -87,6 +87,14 @@ describe("sitemap crawlability", () => {
     expect(entries.every((e) => e.url.startsWith(`${BASE}/`) || e.url === BASE)).toBe(true);
   });
 
+  it("links the homepage works-with list only to pages in the sitemap", async () => {
+    const live = new Set((await sitemap()).map((e) => e.url.replace(BASE, "")));
+    const sources = ["src/components/marketing/home/rounds/stack-v5.tsx", "src/components/marketing/home/rounds/stack-data.ts"];
+    const hrefs = sources.flatMap((f) => [...readFileSync(f, "utf8").matchAll(/href: "(\/[^"]*)"/g)].map((m) => m[1]));
+    expect(hrefs.length).toBeGreaterThan(20);
+    expect([...new Set(hrefs.filter((h) => !live.has(h)))]).toEqual([]);
+  });
+
   it("lists no blog post whose own address redirects to another page", async () => {
     const listed = listedPosts(await getPublishedPosts()).map((post) => `/blog/${post.slug}`);
     expect(listed.length).toBeGreaterThan(0);

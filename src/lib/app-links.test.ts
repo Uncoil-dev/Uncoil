@@ -45,7 +45,7 @@ describe("marketing links into the app", () => {
       }
     };
     roots.forEach(walk);
-    const bare = /href(?:=\{?|:\s*)"\/(?:demo|sign-up|sign-in|dashboard)\b/;
+    const bare = /href(?:=\{?|:\s*)["'`]\/(?:demo|sign-up|sign-in|dashboard)\b/;
     const offenders = files.filter((file) => readFileSync(file, "utf8").split("\n").some((line) => bare.test(line)));
     expect(offenders).toEqual([]);
   });

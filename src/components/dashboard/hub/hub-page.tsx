@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
@@ -9,6 +9,7 @@ import { formatCost } from "@/components/dashboard/tracing/format";
 import { HUB_SORTS, sortHubProjects, type HubProjectSummary, type HubSort } from "@/lib/hub-summary";
 import { YourProjects } from "./your-projects";
 import { AccountPlanBar } from "./account-plan-bar";
+import { AlertsAcross, FirstAcross, ShareBars, firstAcross } from "./hub-panels";
 
 type HubProject = { _id: string; name: string };
 
@@ -33,10 +34,13 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
     return counts;
   }, [alertList]);
   const shown = useMemo(() => sortHubProjects(projects, query, sort, summaries ?? new Map()), [projects, query, sort, summaries]);
-  const total = (key: "runs24h" | "prevRuns24h" | "failed24h" | "cost24h" | "monthCost") => raw?.reduce((sum, s) => sum + s[key], 0);
+  const total = (key: "runs24h" | "prevRuns24h" | "failed24h" | "cost24h" | "monthCost" | "monthSpans") => raw?.reduce((sum, s) => sum + s[key], 0);
   const quiet = raw?.filter((s) => s.runs24h === 0).length;
   const failing = raw?.filter((s) => s.failed24h > 0).length;
   const failed = total("failed24h");
+  const [now] = useState(() => Date.now());
+  const first = useMemo(() => (summaries && alertList ? firstAcross(projects, summaries, alertList, now) : null), [projects, summaries, alertList, now]);
+  const monthSpans = total("monthSpans") ?? 0;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -80,6 +84,11 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
           <Cell label="Quiet projects" value={fmt(quiet, String)} sub="no runs in 24h" />
         </dl>
 
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <FirstAcross first={first} loading={!summaries || !alertList} />
+          <AlertsAcross alerts={alertList} now={now} />
+        </div>
+
         {shown.length ? (
           <YourProjects projects={shown} summaries={summaries} alerts={alerts} />
         ) : (
@@ -95,6 +104,13 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
           <Key color="#161A20" text="no runs" />
           <span>Click a square to open that hour&apos;s runs.</span>
         </p>
+
+        <div className="grid gap-3 lg:grid-cols-2">
+          <ShareBars title="Spend by project, 24h" href={(id) => `/dashboard/${id}/costs`}
+            rows={projects.map((p) => { const v = summaries?.get(p._id)?.cost24h ?? 0; return { id: p._id, name: p.name, value: v, label: formatCost(v) }; })} />
+          <ShareBars title="Spans this month by project" href={(id) => `/dashboard/${id}/billing`}
+            rows={projects.map((p) => { const v = summaries?.get(p._id)?.monthSpans ?? 0; return { id: p._id, name: p.name, value: v, label: `${monthSpans ? Math.round((100 * v) / monthSpans) : 0}% of spans` }; })} />
+        </div>
       </div>
     </main>
   );

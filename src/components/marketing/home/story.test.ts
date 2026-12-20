@@ -45,6 +45,12 @@ test("the setup prompt keeps its own step numbers and gains no second numbering"
   assert.equal(lines[0].num, "");
 });
 
+test("the setup prompt and the by-hand snippet wait for init before the first model call", () => {
+  assert.ok(promptFor("Cursor").includes("await init().ready;"), "setup prompt");
+  const byHand = readFileSync("src/components/marketing/home/prompt.ts", "utf8");
+  assert.ok(byHand.includes("\\nawait init().ready;"), "by-hand TypeScript snippet");
+});
+
 test("the setup prompt only names CLI commands that both SDKs have", () => {
   const prompt = promptFor("Cursor");
   const tsHelp = readFileSync("packages/ts-sdk/src/cli.ts", "utf8");

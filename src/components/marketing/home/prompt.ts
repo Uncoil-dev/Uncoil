@@ -21,7 +21,7 @@ export const BY_HAND = [
     id: "ts",
     label: "TypeScript",
     shell: "npm install @uncoil.dev/sdk\nnpx @uncoil.dev/sdk login",
-    code: 'import { init } from "@uncoil.dev/sdk";\n\n// Once, at startup. Every OpenAI and Anthropic call is traced.\ninit();',
+    code: 'import { init } from "@uncoil.dev/sdk";\n\n// Once, at startup. Every OpenAI and Anthropic call is traced.\nawait init().ready;',
     note: "login saves the key to .env.local",
   },
   {

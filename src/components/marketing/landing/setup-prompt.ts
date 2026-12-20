@@ -6,7 +6,7 @@
 export const SETUP_STEPS = [
   "Install the Uncoil SDK: `npm install @uncoil.dev/sdk` for a JavaScript or TypeScript project, `pip install uncoil-sdk` for a Python project.",
   "Run `npx @uncoil.dev/sdk login` (JavaScript or TypeScript) or `uncoil login` (Python) so I can sign in or sign up in the browser and pick a project. It saves the key to .env.local and keeps that file out of git.",
-  "Call init() once at startup, before the first model call: `import { init } from \"@uncoil.dev/sdk\"; init();` or `import uncoil; uncoil.init()`. OpenAI and Anthropic calls are then traced with no other changes.",
+  "Call init() once at startup, before the first model call: `import { init } from \"@uncoil.dev/sdk\"; await init().ready;` or `import uncoil; uncoil.init()`. OpenAI and Anthropic calls are then traced with no other changes.",
   "Run `npx @uncoil.dev/sdk doctor` (JavaScript or TypeScript) or `uncoil doctor` (Python). It checks the key and network and sends one test trace. Fix any line marked ✗, then tell me the link or run name it prints so I can open the trace.",
 ] as const;
 

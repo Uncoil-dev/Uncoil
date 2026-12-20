@@ -5,7 +5,7 @@ import type { AgentVersions, PromptVersion } from "@/lib/tinybird";
 import { loadErrorMessage } from "@/lib/safe-json";
 import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
 import { useAuthIdentity } from "@/components/auth/auth-identity-context";
-import { KEPT_PANEL_MAX_AGE_MS } from "./paths-panel";
+import { KEPT_PANEL_MAX_AGE_MS, panelOpenFromStorage } from "./paths-panel";
 import { compactNumber, formatCost, formatDuration, fullTimestamp, relativeTime } from "./format";
 
 type VersionsResponse = { agents: AgentVersions[] };
@@ -13,12 +13,12 @@ type VersionsResponse = { agents: AgentVersions[] };
 const OPEN_STORAGE = "uncoil.tracing.versions";
 const openListeners = new Set<() => void>();
 function readOpen() {
-  try { return window.localStorage.getItem(OPEN_STORAGE) !== "closed"; } catch { return true; }
+  try { return panelOpenFromStorage(window.localStorage.getItem(OPEN_STORAGE)); } catch { return false; }
 }
 
-/** Whether the prompt versions panel is open, remembered per browser (open until closed once). */
+/** Whether the prompt versions panel is open, remembered per browser (collapsed until opened once). */
 export function useVersionsOpen(): [boolean, (open: boolean) => void] {
-  const open = useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, readOpen, () => true);
+  const open = useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, readOpen, () => false);
   return [open, (next) => {
     try { window.localStorage.setItem(OPEN_STORAGE, next ? "open" : "closed"); } catch {}
     openListeners.forEach((listener) => listener());

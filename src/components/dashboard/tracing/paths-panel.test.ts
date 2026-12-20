@@ -1,7 +1,22 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PathsPanel, pathLabel, pathsRequest, percent } from "./paths-panel";
+import { PathsPanel, pathLabel, pathsRequest, percent, panelOpenFromStorage } from "./paths-panel";
+
+describe("summary panels start collapsed", () => {
+  it("opens only for a stored open choice and keeps a stored closed choice closed", () => {
+    expect(panelOpenFromStorage(null)).toBe(false);
+    expect(panelOpenFromStorage("closed")).toBe(false);
+    expect(panelOpenFromStorage("open")).toBe(true);
+  });
+
+  it("renders a collapsed disclosure button with aria-expanded false and no loading text", () => {
+    const html = renderToStaticMarkup(createElement(PathsPanel, { projectId: "p1", params: new URLSearchParams(), open: false, onToggle: () => {}, onSelect: () => {} }));
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Common paths");
+    expect(html).not.toContain("Loading paths");
+  });
+});
 
 describe("paths panel on phones", () => {
   it("makes the open and close bar a 40px tap target", () => {

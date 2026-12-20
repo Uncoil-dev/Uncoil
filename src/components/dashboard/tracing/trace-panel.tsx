@@ -12,6 +12,7 @@ import { failedStepIds } from "@/lib/failed-steps";
 import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
+import { STATUS_LABELS } from "./status-cell";
 import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
 import { retiredModelNote } from "@/lib/retired-models";
@@ -159,6 +160,15 @@ export async function copyWithFlag(text: string, setFlag: (on: boolean) => void)
   return true;
 }
 
+/** The run status shown as a badge on phones: the stored status when there is one, otherwise what the error count and ok flag say. */
+export function traceStatusLabel(summary: Summary): string | null {
+  if (!summary) return null;
+  const status = (summary.status ?? "").trim().replace(/[_-]+/g, " ");
+  if (summary.errorCount > 0 || summary.ok === false) return STATUS_LABELS.errors(Math.max(1, summary.errorCount));
+  if (status) return status.toLowerCase() === "completed" ? STATUS_LABELS.completed : status.toLowerCase();
+  return STATUS_LABELS.completed;
+}
+
 /** Closes the panel on the list of runs that failed the same way, or took the same steps when this run did not fail. */
 function FindSimilarButton({ projectId, runId, className, onFilter }: { projectId: string; runId: string; className: string; onFilter: (key: string, value: string) => void }) {
   const [state, setState] = useState<"idle" | "busy" | "none" | "error">("idle");
@@ -241,7 +251,34 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState(false);
   const [jsonCopied, setJsonCopied] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsBox = useRef<HTMLDivElement>(null);
+  const actionsToggle = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
+
+  // Marks the page while a trace is open so the floating Assistant button can step aside on phones.
+  useEffect(() => {
+    document.body.setAttribute("data-trace-open", "");
+    return () => document.body.removeAttribute("data-trace-open");
+  }, []);
+
+  // The phone Actions disclosure closes on Escape (focus returns to its button) and on a press outside it.
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setActionsOpen(false);
+      actionsToggle.current?.focus();
+    };
+    const onPress = (event: PointerEvent) => {
+      if (event.target instanceof Node && actionsBox.current?.contains(event.target)) return;
+      setActionsOpen(false);
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onPress);
+    return () => { document.removeEventListener("keydown", onKey, true); document.removeEventListener("pointerdown", onPress); };
+  }, [actionsOpen]);
   const [stepFilter, setStepFilter] = useState<StepFilter>("all");
   const [stepSearch, setStepSearch] = useState("");
   const [matchesOnly, setMatchesOnly] = useState(true);
@@ -508,34 +545,43 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     : <RunInvestigationWithChecks projectId={projectId} runId={runId} summary={summary} spans={spans} className={className} />) : null;
   const starred = useStarred().includes(runId);
   const toolButton = "h-7 max-sm:h-10 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]";
+  // On phones these sit behind the Actions disclosure; from sm up they stay inline as before.
+  const secondaryButton = `${toolButton} ${actionsOpen ? "max-sm:order-5" : "max-sm:hidden"}`;
+  const statusLabel = traceStatusLabel(summary);
   return (
     <aside aria-label="Trace detail" className="fixed inset-0 z-40 flex min-w-0 flex-col border-l border-[#1F242C] bg-[#0E1115] font-[family-name:var(--font-geist-sans)] text-[13px] shadow-[-24px_0_48px_rgba(0,0,0,0.45)] lg:left-auto lg:w-[min(1180px,84vw)]">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-3 py-2 max-sm:gap-1 max-sm:px-2 max-sm:py-1.5">
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
-        {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={toolButton} onFilter={onFilter} />}
-        <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant())} className="h-7 max-sm:h-10 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
-        {/* Scores and share links live in the database, which the public demo project is not part of. */}
-        {projectId === DEMO_PROJECT_ID ? null : (
-          <>
-            <RunRecoveredBadge projectId={projectId} runId={runId} />
-            <KeepRunButton projectId={projectId} runId={runId} className={toolButton} />
-            <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
-            <AddToTestSetButton key={runId} projectId={projectId} runId={runId} input={runInputForTestSet(spans)} className={toolButton} />
-            <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
-          </>
-        )}
-        <button type="button" aria-pressed={starred} aria-label={starred ? "Unstar trace" : "Star trace"} title={starred ? "Starred in this browser. Click to remove." : "Star this trace to find it again in this browser"} onClick={() => toggleStarred(runId)}
-          className={`${toolButton} ${starred ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>{starred ? "★" : "☆"}</button>
-        <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
-        <button type="button" onClick={downloadJsonl} disabled={!spans?.length} aria-label="Download trace as JSON Lines" className={`${toolButton} disabled:opacity-40`}>JSONL</button>
-        <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} aria-label="Copy trace as JSON" className={`${toolButton} disabled:opacity-40`}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
-        <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 max-sm:h-10 max-sm:w-10 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
-        <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 max-sm:h-10 max-sm:w-10 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>
-        <button type="button" aria-label="Close trace" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] hover:border-[#4A5260] max-sm:h-10 max-sm:w-10">
+        <h2 title={name} className="min-w-0 flex-1 truncate text-sm font-semibold max-sm:order-4 max-sm:w-full max-sm:flex-none max-sm:whitespace-normal max-sm:break-words max-sm:line-clamp-3">{name}</h2>
+        <div ref={actionsBox} className="sm:contents max-sm:order-5 max-sm:flex max-sm:w-full max-sm:flex-wrap max-sm:items-center max-sm:gap-1">
+          {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={secondaryButton} onFilter={onFilter} />}
+          <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant())} className="h-7 max-sm:h-10 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
+          {/* Scores and share links live in the database, which the public demo project is not part of. */}
+          {projectId === DEMO_PROJECT_ID ? null : (
+            <>
+              <RunRecoveredBadge projectId={projectId} runId={runId} />
+              <KeepRunButton projectId={projectId} runId={runId} className={toolButton} />
+              <ScoreRunButton projectId={projectId} traceId={runId} className={secondaryButton} />
+              <AddToTestSetButton key={runId} projectId={projectId} runId={runId} input={runInputForTestSet(spans)} className={secondaryButton} />
+              <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
+            </>
+          )}
+          <button ref={actionsToggle} type="button" aria-expanded={actionsOpen} onClick={() => setActionsOpen((value) => !value)}
+            className="hidden rounded-md border border-[#262C35] px-3 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:order-4 max-sm:ml-auto max-sm:inline-flex max-sm:h-10 max-sm:items-center">Actions</button>
+          <button type="button" aria-pressed={starred} aria-label={starred ? "Unstar trace" : "Star trace"} title={starred ? "Starred in this browser. Click to remove." : "Star this trace to find it again in this browser"} onClick={() => toggleStarred(runId)}
+            className={`${secondaryButton} ${starred ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>{starred ? "★" : "☆"}</button>
+          <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${secondaryButton} disabled:opacity-40`}>JSON</button>
+          <button type="button" onClick={downloadJsonl} disabled={!spans?.length} aria-label="Download trace as JSON Lines" className={`${secondaryButton} disabled:opacity-40`}>JSONL</button>
+          <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} aria-label="Copy trace as JSON" className={`${secondaryButton} disabled:opacity-40`}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
+        </div>
+        <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 max-sm:order-2 max-sm:h-10 max-sm:w-10 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
+        <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 max-sm:order-3 max-sm:h-10 max-sm:w-10 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>
+        <button type="button" aria-label="Close trace" title="Back to traces" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] hover:border-[#4A5260] max-sm:order-1 max-sm:mr-auto max-sm:h-10 max-sm:w-auto max-sm:min-w-10 max-sm:gap-1.5 max-sm:px-3">
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          <span className="hidden text-xs max-sm:inline">Back to traces</span>
         </button>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#1F242C] px-3 py-1.5 font-mono text-[11px] text-[#C9CED6]">
+        {statusLabel ? <span className="rounded bg-[#1A1F27] px-1.5 py-0.5 sm:hidden">{statusLabel}</span> : null}
         <button type="button" className="text-[#8B93A1] hover:text-white max-sm:inline-flex max-sm:min-h-10 max-sm:items-center" onClick={() => void copyWithFlag(runId, setCopied)}>
           {copied ? "copied" : `${runId.slice(0, 16)}… copy`}
         </button>

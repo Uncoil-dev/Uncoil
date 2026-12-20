@@ -143,7 +143,7 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
         </button>
       </h2>
       {top || (open && onResolve && onToggleShowResolved) ? (
-        <div className="flex flex-wrap items-center gap-2 border-t border-[#1F242C] px-3 py-1.5">
+        <div className={`flex flex-wrap items-center gap-2 border-t border-[#1F242C] px-3 py-1.5 ${open ? "" : "max-sm:hidden"}`}>
           {top && onWhy ? (
             <button type="button" onClick={() => onWhy(top)} title="Shows every run that hit the most common error and opens one, with what broke and a ready fix prompt"
               className="rounded border border-[#F4D44D] px-2 py-0.5 text-[11px] font-medium text-[#F4D44D] hover:bg-[#1A1A12] max-sm:min-h-10">Why are runs failing?</button>

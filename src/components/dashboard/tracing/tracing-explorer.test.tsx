@@ -3,7 +3,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TracingExplorer, listViewKey, traceRequestParams } from "./tracing-explorer";
+import { PanelActions, TracingExplorer, facetsFor, facetsIdentityKey, facetsRequestParams, listViewKey, traceRequestParams } from "./tracing-explorer";
 import { listQuery } from "./format";
 import { PathsPanel, pathsRequest } from "./paths-panel";
 import { VersionsPanel, versionsRequest } from "./versions-panel";
@@ -42,6 +42,52 @@ describe("TracingExplorer toolbar", () => {
     }
   });
 
+  it("keeps the phone header controls and the toolbar row at 40px on the real elements", () => {
+    vi.stubGlobal("window", { location: { search: "?status=error", pathname: "/dashboard/p1/tracing" } });
+    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+    const real = [
+      html.match(/<select [^>]*aria-label="Environment"[^>]*>/)![0],
+      html.match(/<button [^>]*title="(New traces appear automatically|Paused\.|Live updates are off)[^>]*>/)![0],
+      html.match(/<button [^>]*>Refresh<\/button>/)![0],
+      html.match(/<button [^>]*aria-label="(Show|Hide) filters[^"]*"[^>]*>/)![0],
+      html.match(/<button [^>]*aria-label="More[^"]*"[^>]*>/)![0],
+    ];
+    for (const element of real) expect(element).toMatch(/max-sm:h-10|(^|\s)h-10(\s|")/);
+    const toolbar = html.match(/<div data-testid="trace-toolbar" class="([^"]*)"/)![1];
+    expect(toolbar).not.toContain("overflow-x-auto");
+  });
+
+  it("moves Steps, exports, saved views and columns into a More menu on phones, without the quick filters", () => {
+    vi.stubGlobal("window", { location: { search: "?status=error", pathname: "/dashboard/p1/tracing" } });
+    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+    const more = html.match(/<button [^>]*aria-label="More"[^>]*>/)![0];
+    expect(more).toContain('aria-haspopup="true"');
+    expect(more).toContain('aria-expanded="false"');
+    const sheet = html.slice(html.indexOf('aria-label="More actions"'));
+    for (const text of ["Steps", "Jump to traces", "Export CSV", "Export JSON", "Saved views", "Columns"]) expect(sheet).toContain(text);
+    for (const text of [">Failed<", ">Slow<", ">Costly<"]) expect(sheet).not.toContain(text);
+  });
+
+  it("shows Failed, Slow and Costly as 40px toggles right under the header controls on phones, with a summary when one is on", () => {
+    vi.stubGlobal("window", { location: { search: "?status=error", pathname: "/dashboard/p1/tracing" } });
+    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+    const controls = html.indexOf('data-testid="trace-header-controls"');
+    const phoneGroup = html.match(/<div role="group" aria-label="Quick filters" class="[^"]*sm:hidden[^"]*"[^>]*>/)!;
+    expect(phoneGroup[0]).not.toContain("max-sm:hidden");
+    expect(html.indexOf(phoneGroup[0])).toBeGreaterThan(controls);
+    expect(html.indexOf(phoneGroup[0])).toBeLessThan(html.indexOf('data-testid="trace-toolbar"'));
+    const phone = html.slice(html.indexOf(phoneGroup[0]), html.indexOf("</div>", html.indexOf(phoneGroup[0])));
+    for (const label of ["Failed", "Slow", "Costly"]) expect(phone).toMatch(new RegExp(`<button [^>]*aria-pressed="(true|false)"[^>]*h-10[^>]*>${label}</button>`));
+    expect(phone).toMatch(/<button [^>]*aria-pressed="true"[^>]*>Failed<\/button>/);
+    expect(html).toContain("Showing failed traces");
+  });
+
+  it("shows no quick filter summary when none is active", () => {
+    vi.stubGlobal("window", { location: { search: "", pathname: "/dashboard/p1/tracing" } });
+    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+    expect(html).not.toContain("Showing ");
+  });
+
   it("offers a phone-only jump to the rows and keeps the pager clear of the assistant button", () => {
     vi.stubGlobal("window", { location: { search: "", pathname: "/dashboard/p1/tracing" } });
     const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
@@ -50,6 +96,41 @@ describe("TracingExplorer toolbar", () => {
     expect(html).toContain('id="trace-rows"');
     expect(html.match(/<footer [^>]*>/)![0]).toContain("max-sm:pr-20");
   });
+});
+
+describe("open panel actions", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("renders Collapse all panels and Jump to traces side by side as 40px buttons on phones", () => {
+    const html = renderToStaticMarkup(createElement(PanelActions, { onCollapseAll: () => undefined }));
+    const collapse = html.match(/<button [^>]*>Collapse all panels<\/button>/)![0];
+    const jump = html.match(/<button [^>]*>Jump to traces<\/button>/)![0];
+    expect(html.indexOf(collapse)).toBeLessThan(html.indexOf(jump));
+    for (const button of [collapse, jump]) {
+      expect(button).toContain('type="button"');
+      expect(button).toContain("h-10");
+    }
+  });
+
+  it("draws the actions only while a panel is open", () => {
+    vi.stubGlobal("window", { location: { search: "", pathname: "/dashboard/p1/tracing" }, localStorage: { getItem: (key: string) => (key === "uncoil.tracing.errorGroups" ? "open" : "closed") } });
+    expect(renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }))).toContain(">Collapse all panels<");
+    vi.stubGlobal("window", { location: { search: "", pathname: "/dashboard/p1/tracing" }, localStorage: { getItem: () => "closed" } });
+    expect(renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }))).not.toContain("Collapse all panels");
+  });
+});
+
+it("builds the facet request from the filters only and never from the default list request", () => {
+  const list = traceRequestParams({ range: "7d", status: "error", page: "2", pageSize: "50", sort: "cost", dir: "asc" }, 1_000_000_000);
+  expect(list.has("facets")).toBe(false);
+  const facets = facetsRequestParams(list);
+  expect(facets.get("facets")).toBe("only");
+  expect(facets.get("status")).toBe("error");
+  expect(facets.get("from")).toBe(list.get("from"));
+  for (const key of ["page", "pageSize", "sort", "dir"]) expect(facets.has(key)).toBe(false);
+  // Page changes do not change the facet request.
+  const other = traceRequestParams({ range: "7d", status: "error", page: "3", pageSize: "50" }, 1_000_000_000);
+  expect(facetsRequestParams(other).toString()).toBe(facets.toString());
 });
 
 it("forwards the terminal failure filter and exposes a removable chip", () => {
@@ -133,5 +214,29 @@ describe("listViewKey", () => {
     const fixedA = { from: "1000", to: "2000" };
     const fixedB = { from: "1000", to: "3000" };
     expect(listViewKey("p1", traceRequestParams(fixedA, 5_000), fixedA)).not.toBe(listViewKey("p1", traceRequestParams(fixedB, 5_000), fixedB));
+  });
+});
+
+describe("facet counts belong to one exact query", () => {
+  const input = { range: "90d" } as const;
+  const at = (q: Record<string, string>, now: number, scope = "u1", project = "p1") =>
+    facetsIdentityKey(scope, project, facetsRequestParams(traceRequestParams({ ...q }, now)), q as never);
+  const old = { identity: at({ range: "90d" }, 1_000_000_000), counts: { traceName: [{ value: "ONLY_OLD_VIEW", count: 7 }] } as never };
+
+  it("shows the counts for the identical query, even when the clock moved", () => {
+    expect(facetsFor(old, at({ range: "90d" }, 1_000_900_000))).toBe(old.counts);
+  });
+  it("shows nothing for another filter, range, project, environment or sign-in", () => {
+    for (const other of [at({ range: "90d", status: "error" }, 1_000_000_000), at({ range: "7d" }, 1_000_000_000),
+      at({ range: "90d" }, 1_000_000_000, "u1", "p2"), at({ range: "90d", environment: "staging" }, 1_000_000_000),
+      at({ range: "90d" }, 1_000_000_000, "u2")]) {
+      expect(facetsFor(old, other)).toEqual({});
+    }
+  });
+  it("shows nothing before any counts have loaded", () => {
+    expect(facetsFor(null, at(input, 1))).toEqual({});
+  });
+  it("keeps explicit custom windows apart", () => {
+    expect(at({ range: "custom", from: "2026-01-01", to: "2026-01-02" }, 1)).not.toBe(at({ range: "custom", from: "2026-01-03", to: "2026-01-04" }, 1));
   });
 });

@@ -48,7 +48,7 @@ describe("AskAiPanel", () => {
     const row = { errorCount: 0 };
     const cell = renderToStaticMarkup(createElement(StatusCell, { row }));
     expect(cell).not.toContain("check failed");
-    expect(cell).toContain(">done<");
+    expect(cell).toContain(">completed<");
     expect(cell).not.toContain(">ok<");
     expect(cell).toContain("unchecked");
     expect(render("runB")).not.toContain("Why did the quality check fail?");
@@ -56,10 +56,10 @@ describe("AskAiPanel", () => {
   });
   it("shows which checks passed for a scored run", () => {
     expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, passedChecks: ["policy"] }))).toContain("Passed: policy.");
-    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, passedChecks: ["policy"] }))).toContain(">passed<");
+    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, passedChecks: ["policy"] }))).toContain(">checks passed<");
   });
   it("shows a loading mark, not unchecked, until check results arrive, and keeps execution errors first", () => {
-    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, checksLoaded: false }))).toContain(">…<");
+    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, checksLoaded: false }))).toContain(">loading<");
     expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 2 }, passedChecks: ["policy"], checksLoaded: false }))).toContain("2 errors");
   });
   describe("possible limit mismatch", () => {

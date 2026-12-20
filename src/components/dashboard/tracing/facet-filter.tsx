@@ -65,7 +65,7 @@ export function FacetGroup({ label, values, counts, onChange, defaultOpen }: {
         {values.length ? <button type="button" onClick={() => onChange([])} className="text-[11px] text-[#8B93A1] hover:text-white" aria-label={`Clear ${label} filter`}>Clear</button> : null}
       </div>
       {open ? (
-        <div id={id} className="pb-1 pl-3.5">
+        <div id={id} className="min-h-28 pb-1 pl-3.5">
           {list.length > SEARCH_FROM ? (
             <>
               <label htmlFor={`${id}-search`} className="sr-only">Search {label} values</label>

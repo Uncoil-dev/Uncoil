@@ -23,8 +23,27 @@ describe("buildFeed", () => {
       group({ id: "a", tool: "lookup", firstSeen: "2026-12-09 09:00:00", lastSeen: "2026-12-12 09:00:00", traces: 4 }),
       group({ id: "b", tool: "refund", firstSeen: "2026-12-09 09:00:00", lastSeen: "2026-12-12 10:00:00", traces: 2 }),
     ] });
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ tone: "warn", title: "2 older problems still happening", detail: "lookup (4 runs), refund (2 runs)" });
+    expect(items.map((i) => i.title)).toEqual(["Still happening: refund · TimeoutError", "Still happening: lookup · TimeoutError"]);
+    expect(items[0].actions[0].href).toBe("/dashboard/p1/tracing?errorGroup=b&range=7d");
+  });
+
+  it("shows the three highest impact older problems with counts and a link to each one, then counts the rest", () => {
+    const old = (id: string, traces: number, users: number) =>
+      group({ id, tool: `t_${id}`, traces, users, firstSeen: "2026-12-08 09:00:00", lastSeen: "2026-12-12 10:00:00" });
+    const items = feed({ groups: [old("a", 2, 0), old("b", 40, 5), old("c", 9, 1), old("d", 15, 0), old("b", 40, 5)] });
+    expect(items.map((i) => i.id).sort()).toEqual(["older", "older:b", "older:c", "older:d"]);
+    const b = items.find((i) => i.id === "older:b")!;
+    expect(b.detail).toBe("Tool took longer than 30s. 40 runs in the last 7 days, 5 users hit.");
+    expect(b.actions[0].href).toBe("/dashboard/p1/tracing?errorGroup=b&range=7d");
+    expect(items.find((i) => i.id === "older:d")!.detail).not.toContain("user");
+    expect(items.find((i) => i.id === "older")!.title).toBe("1 more older problem still happening");
+  });
+
+  it("on a first visit also lists open problems last seen before the default day", () => {
+    const stale = group({ id: "s", firstSeen: "2026-12-07 09:00:00", lastSeen: "2026-12-10 10:00:00" });
+    expect(feed({ groups: [stale] })).toHaveLength(0);
+    const items = feed({ groups: [stale, group({ id: "r", resolved: true, firstSeen: "2026-12-07 09:00:00", lastSeen: "2026-12-10 10:00:00" })], firstVisit: true });
+    expect(items.map((i) => i.id)).toEqual(["older:s"]);
   });
 
   it("says when a fixed error came back and when a fix held", () => {

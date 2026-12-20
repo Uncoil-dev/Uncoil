@@ -9,7 +9,7 @@ import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/f
 import { useActivityPoll } from "@/hooks/use-activity-poll";
 import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { StartedAt } from "./started-at";
-import { changePercent, formatCostUsd, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
+import { costChange, formatCostUsd, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -161,7 +161,8 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   const tab = TABS.find((item) => item.id === query.by) ?? TABS[0];
   const isLive = live && !fixedWindow;
   const totals = data?.totals;
-  const delta = data ? changePercent(data.totals.costUsd, data.previous.costUsd) : null;
+  const change = data ? costChange(data.totals.costUsd, data.previous.costUsd) : null;
+  const delta = change?.kind === "percent" ? change.percent : null;
   const series: StackedSeries | null = useMemo(
     () => (data ? stackSeries(data.series, data.bucketSeconds, data.range) : null),
     [data],
@@ -203,10 +204,10 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
             onReset={() => update({ from: "", to: "" })} />
           <button type="button" aria-pressed={isLive} onClick={toggleLive} disabled={fixedWindow}
             title={fixedWindow ? "Live updates are off for a fixed window" : isLive ? "Spend updates automatically. Click to pause." : "Paused. Click to resume live updates."}
-            className="flex h-8 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">
+            className="flex h-8 max-sm:h-10 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">
             <span aria-hidden="true" className={`size-2 rounded-full ${isLive ? "animate-pulse bg-[#5BE3A0]" : "bg-[#6B7380]"}`} />{isLive ? "Live" : "Paused"}
           </button>
-          <button type="button" onClick={() => setNow(Date.now())} className="h-8 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Refresh</button>
+          <button type="button" onClick={() => setNow(Date.now())} className="h-8 max-sm:h-10 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Refresh</button>
         </div>
       </header>
 
@@ -215,9 +216,9 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           <span className="text-[11px] text-[#6B7380]">Traces using</span>
           {activeFilters.map((filter) => (
             <button key={filter.param} type="button" onClick={() => update({ [filter.param]: "" })} aria-label={`Remove filter ${filter.label}`}
-              className="flex h-6 items-center gap-1.5 rounded border border-[#262C35] bg-[#111418] px-2 font-mono text-[11px] text-[#C9CED6] hover:border-[#4A5260]">{filter.label}<span aria-hidden="true" className="text-[#6B7380]">×</span></button>
+              className="flex h-6 max-sm:h-10 max-w-full items-center gap-1.5 rounded border border-[#262C35] bg-[#111418] px-2 font-mono text-[11px] text-[#C9CED6] hover:border-[#4A5260]">{filter.label}<span aria-hidden="true" className="text-[#6B7380]">×</span></button>
           ))}
-          <button type="button" onClick={() => update(Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])))} className="text-xs text-[#8B93A1] hover:text-white">Clear all</button>
+          <button type="button" onClick={() => update(Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])))} className="text-xs text-[#8B93A1] hover:text-white max-sm:min-h-10 max-sm:px-2">Clear all</button>
         </div>
       ) : null}
 
@@ -240,7 +241,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
               <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#6B7380]">Total spend · {range && !fixedWindow ? range.label.toLowerCase() : "selected window"}</div>
               <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="total-spend">{money(totals.costUsd)}</div>
               <div className="mt-3 font-mono text-xs text-[#8B93A1]">
-                {delta === null ? "No spend in the period before to compare with" : (
+                {change?.kind === "tiny" ? `The period before had only ${money(data.previous.costUsd)}, too little for a percentage` : delta === null ? "No spend in the period before to compare with" : (
                   <><span className={delta > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}>{delta > 0 ? "▲" : delta < 0 ? "▼" : "■"} {percent(Math.abs(delta))}</span> vs {money(data.previous.costUsd)} in the period before</>
                 )}
               </div>
@@ -258,7 +259,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                   ["Input tokens", compactNumber(totals.inputTokens)],
                   ["Output tokens", compactNumber(totals.outputTokens)],
                 ].map(([label, value]) => (
-                  <div key={label} className="bg-[#0E1115] px-3 py-2.5"><dt className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</dt><dd className="mt-1 truncate text-[#E6E9EE]">{value}</dd></div>
+                  <div key={label} className="bg-[#0E1115] px-3 py-2.5"><dt className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</dt><dd className="mt-1 break-words text-[#E6E9EE] sm:truncate">{value}</dd></div>
                 ))}
               </dl>
             </div>
@@ -286,13 +287,13 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                   const count = data.groups[item.id].length;
                   return (
                     <button key={item.id} type="button" role="tab" aria-selected={tab.id === item.id} disabled={!count} onClick={() => update({ by: item.id === "model" ? "" : item.id })}
-                      className={`h-7 border px-2.5 text-xs disabled:opacity-35 ${tab.id === item.id ? "border-[#F4D44D] bg-[#F4D44D] font-medium text-[#0B0D10]" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>
+                      className={`h-7 max-sm:h-10 border px-2.5 text-xs disabled:opacity-35 ${tab.id === item.id ? "border-[#F4D44D] bg-[#F4D44D] font-medium text-[#0B0D10]" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>
                       {item.label}<span className={`ml-1.5 font-mono text-[10px] ${tab.id === item.id ? "text-[#0B0D10]/70" : "text-[#6B7380]"}`}>{count >= 25 ? "25+" : count}</span>
                     </button>
                   );
                 })}
               </div>
-              <button type="button" onClick={exportCsv} disabled={!rows.length} className="ml-auto h-7 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40">Export CSV</button>
+              <button type="button" onClick={exportCsv} disabled={!rows.length} className="ml-auto h-7 max-sm:h-10 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40">Export CSV</button>
             </div>
             <Ledger rows={rows} total={totals.costUsd} label={tab.label} one={tab.one} onPick={(key) => filterHref(tab.param, key)} />
           </section>
@@ -446,8 +447,8 @@ function MetadataLedger({ metaKey, onKey, metadata }: { metaKey: string; onKey: 
       <form className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2" onSubmit={(event) => { event.preventDefault(); onKey(draft.trim()); }}>
         <h2 className="mr-2 text-sm font-semibold">Spend by metadata</h2>
         <input value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Metadata key" placeholder="Key, e.g. feature" maxLength={60}
-          className="h-7 w-44 border border-[#262C35] bg-transparent px-2 font-mono text-xs text-[#E6E9EE] placeholder:text-[#6B7380]" />
-        <button type="submit" className="h-7 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Group</button>
+          className="h-7 max-sm:h-10 w-44 max-sm:min-w-0 max-sm:flex-1 border border-[#262C35] bg-transparent px-2 font-mono text-xs text-[#E6E9EE] placeholder:text-[#6B7380]" />
+        <button type="submit" className="h-7 max-sm:h-10 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Group</button>
       </form>
       {!metaKey ? <p className="px-4 py-4 text-xs text-[#6B7380]">Pick a metadata key to see what each value costs.</p>
         : !metadata ? <p className="px-4 py-4 text-xs text-[#6B7380]">&ldquo;{metaKey}&rdquo; is not a valid key. Use up to 60 letters, numbers, spaces or . _ - : / characters.</p>

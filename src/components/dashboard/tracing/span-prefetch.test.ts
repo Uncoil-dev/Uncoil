@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { dashboardCache } from "@/lib/client-cache";
 import { PREFETCH_TTL_MS, clearPrefetchedSpans, neighbourRunIds, prefetchSpans, rememberedSpans, rememberSpans, takeSpans } from "./span-prefetch";
 
 const spans = (status = 200) => vi.fn(async () => new Response(JSON.stringify({ spans: [{ spanId: "s1" }] }), { status }));
@@ -69,6 +70,35 @@ describe("span prefetch", () => {
     rememberSpans("p1", "run-2", [{ spanId: "s2" }], 1_000);
     clearPrefetchedSpans();
     expect(rememberedSpans("p1", "run-2", 1_000)).toBeUndefined();
+  });
+
+  it("does not show or reuse one account's steps after the signed-in identity changes", async () => {
+    try {
+      dashboardCache.setScope("user-a");
+      rememberSpans("p1", "run-1", [{ spanId: "s1" }], 1_000);
+      const fetcher = spans();
+      prefetchSpans("p1", "run-1", fetcher, 1_000);
+      expect(rememberedSpans("p1", "run-1", 1_100)).toEqual([{ spanId: "s1" }]);
+      dashboardCache.setScope("user-b");
+      expect(rememberedSpans("p1", "run-1", 1_100)).toBeUndefined();
+      await takeSpans("p1", "run-1", fetcher, 1_200);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      dashboardCache.setScope("user-a");
+      expect(rememberedSpans("p1", "run-1", 1_300)).toBeUndefined();
+    } finally {
+      dashboardCache.setScope(null);
+    }
+  });
+
+  it("clears remembered steps on sign out", () => {
+    try {
+      dashboardCache.setScope("user-a");
+      rememberSpans("p1", "run-1", [{ spanId: "s1" }], 1_000);
+      dashboardCache.setScope(null);
+      expect(rememberedSpans("p1", "run-1", 1_100)).toBeUndefined();
+    } finally {
+      dashboardCache.setScope(null);
+    }
   });
 
   it("keeps only the six latest traces and drops any trace too large to hold", () => {

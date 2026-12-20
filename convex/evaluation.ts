@@ -216,35 +216,58 @@ const isCustomerThumb = (score: Doc<"scores">) => score.source === "user" && sco
 
 const traceRatingArgs = { projectId: v.id("projects"), traceIds: v.array(v.string()) };
 
+/** Scores read per run. When a run returns this many, older results may exist that were not read. */
+export const MAX_SCORES_PER_RUN = 50;
+
+/**
+ * Latest run-level result of each named boolean check, newest first. Scores must already be sorted newest first.
+ * A check that failed earlier and passed later is passed only; repeated results of one name use the newest.
+ */
+export function latestChecks(scores: Doc<"scores">[], isThumb: (score: Doc<"scores">) => boolean = isCustomerThumb) {
+  const failed: string[] = [];
+  const passed: string[] = [];
+  const seen = new Set<string>();
+  for (const score of scores) {
+    if (score.spanId || score.name === FEEDBACK_SCORE || isThumb(score) || seen.has(score.name)) continue;
+    seen.add(score.name);
+    if (score.dataType !== "boolean") continue;
+    if (score.value === false) failed.push(score.name);
+    else if (score.value === true) passed.push(score.name);
+  }
+  return { failed, passed, incomplete: scores.length > MAX_SCORES_PER_RUN };
+}
+
 async function traceRatings(ctx: QueryCtx, { projectId, traceIds }: { projectId: Id<"projects">; traceIds: string[] }) {
   const ratings: Record<string, boolean> = {};
+  // The newest failed check per run, kept for older clients. allFailedChecks lists every failed check.
   const failedChecks: Record<string, string> = {};
+  const allFailedChecks: Record<string, string[]> = {};
+  // True when the score read hit its limit, so older check results may be missing.
+  const checksIncomplete: Record<string, true> = {};
   // Names of boolean checks whose latest result passed. A run missing from both maps has not been scored by any check.
   const passedChecks: Record<string, string[]> = {};
   const identity = await ctx.auth.getUserIdentity();
-  if (!identity) return { ratings, failedChecks, passedChecks };
+  if (!identity) return { ratings, failedChecks, passedChecks, allFailedChecks, checksIncomplete };
   const project = await ctx.db.get(projectId);
-  if (!project || !canAccess(project, identity)) return { ratings, failedChecks, passedChecks };
+  if (!project || !canAccess(project, identity)) return { ratings, failedChecks, passedChecks, allFailedChecks, checksIncomplete };
   for (const traceId of traceIds.slice(0, MAX_FEEDBACK_TRACES)) {
-    const scores = await ctx.db.query("scores")
+    // One extra row tells a run with exactly the limit apart from a run that has older results left unread.
+    const read = await ctx.db.query("scores")
       .withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", traceId))
-      .order("desc").take(50);
+      .order("desc").take(MAX_SCORES_PER_RUN + 1);
+    const scores = read.slice(0, MAX_SCORES_PER_RUN);
     // Latest means newest recorded time; a tie (or imported scores) falls back to insertion order.
     scores.sort((a, b) => b.createdAt - a.createdAt || b._creationTime - a._creationTime);
     const mine = scores.find((score) => score.name === FEEDBACK_SCORE && !score.spanId && score.createdBy === identity.subject && typeof score.value === "boolean");
     const rating = mine ?? scores.find(isCustomerThumb);
     if (rating) ratings[traceId] = rating.value as boolean;
     // Only the latest run-level result for each named boolean check applies.
-    const seen = new Set<string>();
-    for (const score of scores) {
-      if (score.spanId || score.name === FEEDBACK_SCORE || isCustomerThumb(score) || seen.has(score.name)) continue;
-      seen.add(score.name);
-      if (score.dataType !== "boolean") continue;
-      if (score.value === false) failedChecks[traceId] ??= score.name;
-      else if (score.value === true) (passedChecks[traceId] ??= []).push(score.name);
-    }
+    const checks = latestChecks(scores);
+    if (checks.failed.length) { failedChecks[traceId] = checks.failed[0]!; allFailedChecks[traceId] = checks.failed; }
+    if (checks.passed.length) passedChecks[traceId] = checks.passed;
+    if (read.length > MAX_SCORES_PER_RUN) checksIncomplete[traceId] = true;
   }
-  return { ratings, failedChecks, passedChecks };
+  return { ratings, failedChecks, passedChecks, allFailedChecks, checksIncomplete };
 }
 
 export const traceFeedback = query({ args: traceRatingArgs, handler: traceRatings });

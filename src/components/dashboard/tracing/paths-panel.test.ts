@@ -1,5 +1,14 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { pathLabel, pathsRequest, percent } from "./paths-panel";
+import { PathsPanel, pathLabel, pathsRequest, percent } from "./paths-panel";
+
+describe("paths panel on phones", () => {
+  it("makes the open and close bar a 40px tap target", () => {
+    const html = renderToStaticMarkup(createElement(PathsPanel, { projectId: "p1", params: new URLSearchParams(), open: false, onToggle: () => {}, onSelect: () => {} }));
+    expect(html.match(/<button [^>]*aria-expanded[^>]*>/)![0]).toContain("max-sm:py-3");
+  });
+});
 
 describe("paths panel", () => {
   it("asks for the same paths on live polls within a minute, whatever page or path is picked", () => {

@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceErrorGroups, traceFacets, traceHistogram, traceStats, traceSteps } from "./tinybird";
+import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -349,6 +349,44 @@ describe.skipIf(!url)("filtering by one end user against ClickHouse", () => {
     expect(detail.row).toMatchObject({ runs: 3, failedRuns: 1, totalCostUsd: 15 });
     expect(detail.siblings.map((item) => item.id).sort()).toEqual(["sa1", "sa2", "sa3"]);
     expect(detail.siblings.find((item) => item.id === "sa3")).toMatchObject({ runs: 1, totalCostUsd: 8 });
+  });
+});
+
+describe("error group limit", () => {
+  it("keeps 20 by default and never goes past the cap", () => {
+    expect(errorGroupLimit(undefined)).toBe(20);
+    expect(errorGroupLimit(Number.NaN)).toBe(20);
+    expect(errorGroupLimit(5)).toBe(20);
+    expect(errorGroupLimit(50.9)).toBe(50);
+    expect(errorGroupLimit(1_000_000)).toBe(ERROR_GROUP_MAX_LIMIT);
+  });
+});
+
+describe.skipIf(!url)("error groups against ClickHouse", () => {
+  const project = "error_group_limit_fixture";
+  const second = Math.floor(NOW / 1000);
+  const filters = parseTraceFilters(new URLSearchParams({ from: String((second - 3600) * 1000), to: String((second + 1) * 1000) }), (second + 1) * 1000);
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    // 25 distinct groups; group n has n failing runs, so the order is fixed.
+    const rows: string[] = [];
+    for (let group = 1; group <= 25; group++) {
+      for (let n = 0; n < group; n++) {
+        rows.push(`('g${group}-${n}','run-${group}-${n}','${project}','tool','in','out',10,0,'m','tool_${group}','','s','u','prod','',[],'agent','{}',1,1,'Boom','failed',toDateTime(${second - 30}))`);
+      }
+    }
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,inputTokens,outputTokens,errorType,errorMessage,createdAt) VALUES ${rows.join(",")}`);
+  });
+
+  it("returns the top 20 by default and more only when asked, with the same total", async () => {
+    const top = await traceErrorGroups(project, filters);
+    expect(top.groups).toHaveLength(20);
+    expect(top.total).toBe(25);
+    expect(top.groups[0]!.tool).toBe("tool_25");
+    const more = await traceErrorGroups(project, filters, {}, 30);
+    expect(more.groups).toHaveLength(25);
+    expect(more.total).toBe(25);
+    expect(more.groups.slice(0, 20).map((g) => g.id)).toEqual(top.groups.map((g) => g.id));
   });
 });
 

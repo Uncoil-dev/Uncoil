@@ -7,6 +7,12 @@ import { CHECK_QUESTION, quickAnswer, type AskSpan } from "@/lib/ask-ai";
 
 vi.mock("./feedback", () => ({
   useFeedback: () => ({ failedChecks: { runA: "quality" }, passedChecks: { runC: ["policy"] }, value: () => undefined, rate: () => {}, failed: null, checksLoaded: true }),
+  failedChecksFor: (feedback: { failedChecks: Record<string, string>; allFailedChecks?: Record<string, string[]> }, runId: string) => {
+    const all = feedback.allFailedChecks?.[runId];
+    if (all?.length) return all;
+    const one = feedback.failedChecks[runId];
+    return one ? [one] : [];
+  },
 }));
 
 describe("AskAiPanel", () => {

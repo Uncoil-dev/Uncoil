@@ -2,7 +2,10 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { AgentVersions, PromptVersion } from "@/lib/tinybird";
-import { loadErrorMessage, readJson } from "@/lib/safe-json";
+import { loadErrorMessage } from "@/lib/safe-json";
+import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
+import { useAuthIdentity } from "@/components/auth/auth-identity-context";
+import { KEPT_PANEL_MAX_AGE_MS } from "./paths-panel";
 import { compactNumber, formatCost, formatDuration, fullTimestamp, relativeTime } from "./format";
 
 type VersionsResponse = { agents: AgentVersions[] };
@@ -85,27 +88,30 @@ export function VersionsPanel({ projectId, params, open, defer = false, active, 
   projectId: string; params: URLSearchParams; open: boolean; defer?: boolean; active?: string; clock: number;
   onToggle: () => void; onSelect: (agent: string, version: PromptVersion) => void;
 }) {
-  const request = versionsRequest(params);
+  const scope = useAuthIdentity();
+  const url = `/api/projects/${encodeURIComponent(projectId)}/traces/versions?${versionsRequest(params)}`;
+  const request = `${scope ?? ""}\n${url}`;
   const [state, setState] = useState<{ key: string; data: VersionsResponse | null; error: string | null } | null>(null);
   useEffect(() => {
     if (!open || defer) return;
-    let cancelled = false;
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/traces/versions?${request}`, { cache: "no-store" })
-      .then(async (response) => {
-        const body = await readJson<VersionsResponse>(response);
-        if (!response.ok || !Array.isArray(body.agents)) throw new Error(loadErrorMessage(body, response.status, "Prompt versions"));
-        if (!cancelled) setState({ key: request, data: body, error: null });
-      })
-      .catch((error: unknown) => { if (!cancelled) setState({ key: request, data: null, error: error instanceof Error ? error.message : "Prompt versions are unavailable right now." }); });
-    return () => { cancelled = true; };
-  }, [open, defer, projectId, request]);
-  const data = state?.data;
+    const controller = new AbortController();
+    // Always asks the server; an identical request already running (a remount, a re-run effect) is shared.
+    dashboardCache.load<VersionsResponse>(scope, url, { signal: controller.signal, validate: (body) => Array.isArray((body as Partial<VersionsResponse> | null)?.agents) })
+      .then((body) => setState({ key: request, data: body, error: null }))
+      .catch((error: unknown) => {
+        if (isAbortError(error)) return;
+        setState({ key: request, data: null, error: error instanceof CachedFetchError ? loadErrorMessage(error.body as { error?: string }, error.status, "Prompt versions") : error instanceof Error ? error.message : "Prompt versions are unavailable right now." });
+      });
+    return () => controller.abort();
+  }, [open, defer, scope, url, request]);
   const loading = open && state?.key !== request;
+  const kept = loading ? dashboardCache.peek<VersionsResponse>(scope, url) : undefined;
+  const data = (kept && kept.ageMs < KEPT_PANEL_MAX_AGE_MS ? kept.value : undefined) ?? (state?.key === request ? state.data : undefined);
   const changed = data?.agents.filter((agent) => agent.versions.length > 1) ?? [];
   const steady = data?.agents.filter((agent) => agent.versions.length === 1) ?? [];
   const side = (agent: string, version: PromptVersion, label: string) => (
     <button type="button" aria-pressed={active === version.id} disabled={!version.runs} onClick={() => onSelect(agent, version)}
-      className={`border px-2 py-0.5 font-mono text-[11px] disabled:cursor-not-allowed disabled:opacity-50 ${active === version.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8AB4FF] hover:border-[#8AB4FF]"}`}>
+      className={`border px-2 py-0.5 max-sm:min-h-10 font-mono text-[11px] disabled:cursor-not-allowed disabled:opacity-50 ${active === version.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8AB4FF] hover:border-[#8AB4FF]"}`}>
       {compactNumber(version.runs)} {label}
     </button>
   );
@@ -113,7 +119,7 @@ export function VersionsPanel({ projectId, params, open, defer = false, active, 
   return (
     <section aria-label="Prompt versions" aria-busy={loading} className="mx-4 mt-3 rounded-lg border border-[#1F242C] bg-[#0E1115]">
       <h2 className="m-0">
-        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[#8B93A1] hover:text-white">
+        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 max-sm:py-3 text-left text-xs text-[#8B93A1] hover:text-white">
           <span aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span className="font-medium text-[#E6E9EE]">Prompt versions</span>
           {data ? <span className="font-mono">{changed.length === 1 ? "1 change" : `${changed.length} changes`}</span> : null}
@@ -162,7 +168,7 @@ export function VersionsPanel({ projectId, params, open, defer = false, active, 
           {steady.length ? (
             <p className="px-3 py-2 text-xs text-[#8B93A1]">
               No prompt change in this range: {steady.map((agent, index) => (
-                <span key={agent.agent}>{index ? ", " : ""}<button type="button" aria-pressed={active === agent.versions[0]!.id} onClick={() => onSelect(agent.agent, agent.versions[0]!)} className="font-mono text-[11px] text-[#8AB4FF] hover:underline">{agent.agent || "unnamed agent"}</button></span>
+                <span key={agent.agent}>{index ? ", " : ""}<button type="button" aria-pressed={active === agent.versions[0]!.id} onClick={() => onSelect(agent.agent, agent.versions[0]!)} className="font-mono text-[11px] text-[#8AB4FF] hover:underline max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">{agent.agent || "unnamed agent"}</button></span>
               ))}
             </p>
           ) : null}

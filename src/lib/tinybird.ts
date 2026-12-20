@@ -859,11 +859,22 @@ export type ErrorGroup = {
   cameBack?: boolean;
 };
 
+export const ERROR_GROUP_DEFAULT_LIMIT = 20;
+/** Most error groups one request can return, however many are asked for. */
+export const ERROR_GROUP_MAX_LIMIT = 100;
+
+/** Whole number between the default and the cap; anything unusable gives the default. */
+export function errorGroupLimit(value: number | undefined) {
+  if (value === undefined || !Number.isFinite(value)) return ERROR_GROUP_DEFAULT_LIMIT;
+  return Math.min(Math.max(Math.floor(value), ERROR_GROUP_DEFAULT_LIMIT), ERROR_GROUP_MAX_LIMIT);
+}
+
 /**
- * The 20 most frequent error groups among the steps of every trace matching the filters. Groups resolved at the
- * given times (ms by group id) are excluded before the limit unless no times are passed, so the page stays full.
+ * The most frequent error groups (20 unless a larger limit up to 100 is asked for) among the steps of every trace
+ * matching the filters. Groups resolved at the given times (ms by group id) are excluded before the limit unless
+ * no times are passed, so the page stays full.
  */
-export async function traceErrorGroups(projectId: string, filters: TraceListFilters, resolvedAt: ResolvedAtBySignature = {}) {
+export async function traceErrorGroups(projectId: string, filters: TraceListFilters, resolvedAt: ResolvedAtBySignature = {}, limit?: number) {
   const { where, having } = traceListClauses(projectId, filters);
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
@@ -875,7 +886,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     ${errorStepsSql(rangeScope(projectId, filters), where, having)}
     GROUP BY id, tool, errorType, message${unresolved ? `\n    HAVING ${unresolved}` : ""}
     ORDER BY count DESC, traces DESC, id
-    LIMIT 20`);
+    LIMIT ${errorGroupLimit(limit)}`);
   return {
     total: Number(rows[0]?.totalGroups ?? 0),
     groups: rows.map((row): ErrorGroup => ({

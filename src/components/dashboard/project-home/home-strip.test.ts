@@ -22,6 +22,11 @@ describe("home strip", () => {
     expect(tiles[0].bad).toBeUndefined();
   });
 
+  it("says there may be more open problems when the list it counted was full", () => {
+    const tiles = buildTiles({ projectId: "p1", stats, previous: null, openProblems: 20, openCapped: true, newProblems: 0, lastRun: "1m ago" });
+    expect(tiles[4].value).toBe("20+");
+  });
+
   it("does not invent a speed for a project with no runs", () => {
     const tiles = buildTiles({ projectId: "p1", stats: { ...stats, traces: 0, errors: 0 }, previous: null, openProblems: 0, newProblems: 0, lastRun: "never" });
     expect(tiles[3].value).toBe("–");

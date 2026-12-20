@@ -75,7 +75,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
           getJson<{ agents: AgentVersions[] }>(`${base}/traces/versions?${week}`).catch(() => ({ agents: [] })),
           getJson<{ stats: DayStats; histogram: Day["histogram"]; rows?: { startedAt?: string }[] }>(`${base}/traces?from=${windowStart}&to=${to}&pageSize=10`),
           // Spend by model and the day before only add context, so Home still shows without them.
-          getJson<{ previous: Previous; groups: { model?: { key: string; costUsd: number }[] } }>(`${base}/costs?from=${to - 86_400_000}&to=${to}`).catch(() => null),
+          getJson<{ previous: Previous; groups: { model?: { key: string; costUsd: number }[] } }>(`${base}/costs?from=${windowStart}&to=${to}`).catch(() => null),
         ]);
         if (cancelled) return;
         setData({ groups: errors.errorGroups?.groups ?? [], versions: versions.agents, windowStart,
@@ -100,6 +100,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   const tiles = data ? buildTiles({
     projectId, stats: data.day.stats, previous: data.money?.previous ?? null,
     openProblems: data.groups.filter((g) => !g.resolved).length,
+    openCapped: data.groups.length >= 20,
     newProblems: items?.filter((item) => item.id.startsWith("new:")).length ?? 0,
     lastRun: data.day.lastRunAt ? relativeTime(data.day.lastRunAt, now) : "never",
   }) : null;
@@ -122,7 +123,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
         <FailOpenAlert projectId={projectId} />
         <HelpUsCard hasTrace={Boolean(project?.apiKeyLastUsedAt || data?.day.stats.traces)} />
 
-        <nav aria-label="Last 24 hours" className="grid grid-cols-2 border border-[#1F242C] bg-[#0E1115] sm:grid-cols-3 xl:grid-cols-6">
+        {failed && !data ? null : <nav aria-label="Today's numbers" className="grid grid-cols-2 border border-[#1F242C] bg-[#0E1115] sm:grid-cols-3 xl:grid-cols-6">
           {(tiles ?? Array.from({ length: 6 }, () => null)).map((tile, i) => tile ? (
             <Link key={tile.label} href={tile.href} className="group border-b border-r border-[#1F242C] px-3 py-2.5 hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]">
               <span className={`block font-mono text-[11px] ${dim}`}>{tile.label} <span aria-hidden>↗</span> {tile.page}</span>
@@ -130,11 +131,11 @@ export function ProjectHome({ projectId }: { projectId: string }) {
               <span className={`block truncate font-mono text-[11px] ${dim}`}>{tile.note}</span>
             </Link>
           ) : <div key={i} className="h-[74px] animate-pulse border-b border-r border-[#1F242C] bg-[#111418]" aria-hidden />)}
-        </nav>
+        </nav>}
 
         <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="grid min-w-0 gap-3">
-            <FirstThing item={first} loading={!items && !failed} hasRuns={Boolean(data?.day.stats.traces)} projectId={projectId} />
+            <FirstThing item={first} loading={!items && !failed} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} hasRuns={Boolean(data?.day.stats.traces || project?.apiKeyLastUsedAt)} projectId={projectId} />
             <section className={panel} aria-labelledby="feed-title">
               <div className={head}>
                 <h2 id="feed-title" className="text-[13px] font-medium">Since you were here {rest?.length ? <span className={dim}>{rest.length}</span> : null}</h2>
@@ -143,7 +144,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
               <Feed items={rest} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} now={now} />
             </section>
           </div>
-          <Rail data={data} projectId={projectId} />
+          <Rail data={data} failed={failed && !data} projectId={projectId} />
         </div>
       </div>
     </div>
@@ -151,7 +152,8 @@ export function ProjectHome({ projectId }: { projectId: string }) {
 }
 
 /** The single most important change, with its main action. A calm line when nothing needs attention. */
-function FirstThing({ item, loading, hasRuns, projectId }: { item: FeedItem | null; loading: boolean; hasRuns: boolean; projectId: string }) {
+function FirstThing({ item, loading, failed, retry, hasRuns, projectId }: { item: FeedItem | null; loading: boolean; failed: boolean; retry: () => void; hasRuns: boolean; projectId: string }) {
+  if (failed) return <p className={`${panel} px-3 py-4 text-[13px] ${dim}`}>Could not load the numbers for this project. <button type="button" onClick={retry} className={rowLink}>Try again</button></p>;
   if (loading) return <div className="h-[92px] animate-pulse border border-[#1F242C] bg-[#111418]" aria-hidden />;
   const body: { title: string; detail: string; actions: { label: string; href: string }[] } = item ?? (hasRuns
     ? { title: "Nothing needs you right now", detail: "No new problems, prompt changes or alerts since you were last here.", actions: [{ label: "Open Tracing", href: tracingHref(projectId, 1) }] }
@@ -205,13 +207,13 @@ function RailPanel({ title, href, page, children }: { title: string; href: strin
   );
 }
 
-function Rail({ data, projectId }: { data: Loaded | null; projectId: string }) {
+function Rail({ data, failed, projectId }: { data: Loaded | null; failed: boolean; projectId: string }) {
   const base = `/dashboard/${projectId}`;
   const failures = data ? topFailures(data.groups) : [];
   const models = (data?.money?.models ?? []).filter((m) => m.costUsd > 0).slice(0, 3);
   const top = models[0]?.costUsd ?? 0;
   const agents = data ? latestVersions(data.versions).slice(0, 4) : [];
-  const empty = <p className={`px-3 py-3 text-[12.5px] ${dim}`}>{data ? "Nothing yet." : "Loading…"}</p>;
+  const empty = <p className={`px-3 py-3 text-[12.5px] ${dim}`}>{data ? "Nothing yet." : failed ? "Could not load." : "Loading…"}</p>;
   return (
     <div className="grid min-w-0 gap-3">
       <RailPanel title={`Top failures, ${FEED_DAYS} days`} href={`${base}/failures`} page="Failures">

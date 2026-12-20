@@ -24,8 +24,8 @@ export function spendChange(now: number, before: number) {
 }
 
 /** The six numbers across the top of Home, each linking to the page that explains it. */
-export function buildTiles({ projectId, stats, previous, openProblems, newProblems, lastRun }: {
-  projectId: string; stats: DayStats; previous: Previous | null; openProblems: number; newProblems: number; lastRun: string;
+export function buildTiles({ projectId, stats, previous, openProblems, openCapped = false, newProblems, lastRun }: {
+  projectId: string; stats: DayStats; previous: Previous | null; openProblems: number; openCapped?: boolean; newProblems: number; lastRun: string;
 }): Tile[] {
   const base = `/dashboard/${projectId}`;
   return [
@@ -37,7 +37,7 @@ export function buildTiles({ projectId, stats, previous, openProblems, newProble
       note: previous ? spendChange(stats.totalCostUsd, previous.costUsd) : "last 24 hours" },
     { label: "Slowest 5%", page: "Tracing", href: tracingHref(projectId, 1, { sort: "latency", dir: "desc" }),
       value: stats.traces ? formatDuration(stats.p95DurationMs) : "–", note: stats.traces ? "took longer than this" : "no runs yet" },
-    { label: "Open problems", page: "Failures", href: `${base}/failures`, value: openProblems.toLocaleString(),
+    { label: "Open problems", page: "Failures", href: `${base}/failures`, value: `${openProblems.toLocaleString()}${openCapped ? "+" : ""}`,
       note: newProblems ? `${newProblems} new since you left` : "nothing new since you left", bad: newProblems > 0 },
     { label: "Running now", page: "Tracing", href: tracingHref(projectId, 1), value: stats.runningTraces.toLocaleString(), note: `last run ${lastRun}` },
   ];

@@ -5,17 +5,27 @@ export const ORG_PROFILES = [
   "https://pypi.org/project/uncoil-sdk/",
 ] as const;
 
+/** Uncoil's social accounts, shown in the site footer and listed in the Organization schema. */
+export const SOCIAL_PROFILES = [
+  ["GitHub", "https://github.com/Uncoil-dev"],
+  ["LinkedIn", "https://www.linkedin.com/company/uncoil-dev"],
+  ["X", "https://x.com/uncoil_dev"],
+] as const;
+
 /**
  * Every public profile that belongs to Uncoil. Search engines read these as sameAs links to tell the
  * product apart from the dictionary word and from other companies called Uncoil.
  */
 export const BRAND_PROFILES: readonly string[] = [
   ...ORG_PROFILES,
-  "https://github.com/Uncoil-dev",
+  ...SOCIAL_PROFILES.map(([, url]) => url),
   "https://dev.to/uncoil",
   "https://peerlist.io/uncoil",
   "https://alternativeto.net/software/uncoil/about/",
 ];
+
+/** The one line every profile, package and listing uses for Uncoil, so the name is tied to what it does. */
+export const IDENTITY_LINE = "Uncoil is AI agent tracing for developers, at uncoil.dev.";
 
 const HOME = "https://www.uncoil.dev/";
 export const ORG_ID = `${HOME}#organization`;
@@ -27,10 +37,13 @@ export const BRAND_JSON_LD = [
     "@type": "Organization",
     "@id": ORG_ID,
     name: "Uncoil",
-    alternateName: "uncoil.dev",
+    alternateName: ["uncoil.dev", "Uncoil dev", "Uncoil AI agent observability"],
     url: HOME,
     logo: { "@type": "ImageObject", url: `${HOME}logo.png` },
-    description: "Uncoil is an observability and evaluation platform for AI agents, at uncoil.dev.",
+    description: `${IDENTITY_LINE} It is an observability and evaluation platform that shows the step where an agent run went wrong, what it cost and how to fix it.`,
+    slogan: "See exactly where your AI agent went wrong",
+    founder: { "@type": "Person", name: "Kristoffer Bon", url: "https://github.com/BN-KR" },
+    knowsAbout: ["AI agent observability", "LLM tracing", "AI agent evaluation"],
     sameAs: BRAND_PROFILES,
   },
   {
@@ -41,7 +54,7 @@ export const BRAND_JSON_LD = [
     alternateName: ["uncoil.dev", "Uncoil.dev"],
     url: HOME,
     inLanguage: "en",
-    description: "AI agent observability and evaluation.",
+    description: IDENTITY_LINE,
     publisher: { "@id": ORG_ID },
   },
 ] as const;

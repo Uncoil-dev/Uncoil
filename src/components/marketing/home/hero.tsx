@@ -282,6 +282,8 @@ export function Hero() {
       <canvas ref={ref} className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
       <div className="relative mx-auto w-full max-w-[1360px] px-5 pt-16 md:px-10 md:pt-24">
         <motion.h1 {...fade(0.05)} id="hero-title" className="max-w-[12ch] font-pixel text-[clamp(3rem,7vw,7rem)] normal-case leading-[0.88] tracking-[-0.07em]">
+          {/* The small line names the product for readers and search engines; the big line is the promise. */}
+          <span className="mb-5 block font-mono text-[11px] uppercase leading-none tracking-[0.14em] text-[#090909]/70 md:text-xs">Uncoil · AI agent observability</span>
           See the step that broke<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
         </motion.h1>
         <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">

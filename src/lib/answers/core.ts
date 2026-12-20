@@ -22,6 +22,6 @@ export const coreAnswers: readonly Answer[] = [
       { heading: "Open a run", body: "Run the workflow once and open the newest run in the trace viewer. Each LLM call shows its prompt, reply, tokens and cost." },
     ],
     link: { href: "/docs/quickstart", label: "Send your first trace" },
-    related: [{ href: "/blog/llm-tracing-explained", label: "LLM tracing explained" }, { href: "/docs/trace-anatomy", label: "What is in a trace" }, { href: "/docs/prompts", label: "Prompt deployment" }],
+    related: [{ href: "/docs/trace-anatomy", label: "What is in a trace" }, { href: "/docs/prompts", label: "Prompt deployment" }],
   },
 ];

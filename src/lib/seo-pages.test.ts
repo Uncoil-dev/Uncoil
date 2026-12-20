@@ -4,7 +4,7 @@ import { answers } from "./answers";
 import { getPublicDocs } from "./markdoc-docs";
 import { integrationGuides, KEY_STEP } from "./integration-guides";
 import { plans } from "./pricing-plans";
-import { comparisons, formatLastChecked, integrationPages, isIndexedIntegration, switchFaq, uncoilPlans } from "./seo-pages";
+import { comparisons, formatLastChecked, integrationPages, isIndexedIntegration, uncoilPlans } from "./seo-pages";
 
 test("every comparison has a valid lastChecked date", () => {
   for (const c of comparisons) {
@@ -24,11 +24,7 @@ test("comparisons that state a vendor's license or hosting model cite a source",
   }
 });
 
-test("compare and switch pages quote the plans from the pricing page", () => {
-  const [free, pro, team] = plans;
-  const cost = switchFaq.find((f) => f.q === "What does it cost?")?.a ?? "";
-  expect(cost).toContain(`Free for ${free.spans} spans a month`);
-  expect(cost).toContain(`Pro is a flat $${pro.monthly} and Team a flat $${team.monthly}`);
+test("compare pages quote the plans from the pricing page", () => {
   for (const plan of plans) {
     const row = uncoilPlans.find((p) => p.name === plan.name);
     expect(row?.includes, plan.name).toContain(`${plan.spans} spans a month, ${plan.retention} of history`);

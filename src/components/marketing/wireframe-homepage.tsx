@@ -138,7 +138,7 @@ export function WireframeHomepage() {
                 A continuous production feedback loop
               </span>
               <Link
-                href="/product/lifecycle"
+                href="/product/evaluation-engine"
                 className="inline-flex items-center gap-2 border-b border-[#f4d44d] pb-1 font-mono text-[9px] uppercase tracking-[0.12em] text-[#f4d44d] hover:text-white"
               >
                 Explore lifecycle <ArrowUpRight className="size-3" />

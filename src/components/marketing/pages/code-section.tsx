@@ -117,52 +117,6 @@ def answer(question):
     )
     return reply.text`,
   },
-  "tool-calls": {
-    title: "Mark a function as a tool. Done.",
-    lede: "observe records the arguments, the result, the timing and any error, and keeps the call attached to the step that chose it.",
-    ts: `import { observe, traceAgent } from "@uncoil.dev/sdk";
-
-const searchDocs = observe(async function searchDocs(query: string) {
-  return search(query);
-}, { type: "tool" });
-
-export const answer = traceAgent(async (question: string) => {
-  const hits = await searchDocs(question);
-  return summarize(hits);
-});`,
-    py: `import uncoil
-
-@uncoil.observe(type="tool")
-def search_docs(query):
-    return search(query)
-
-@uncoil.trace_agent()
-def answer(question):
-    hits = search_docs(question)
-    return summarize(hits)`,
-  },
-  "llm-calls": {
-    title: "Tag the model. Keep the tokens.",
-    lede: "Set the model and token counts on the span and they roll up into the run total, next to latency and cost.",
-    ts: `import { span, traceAgent } from "@uncoil.dev/sdk";
-
-export const answer = traceAgent(async (question: string) => {
-  return span("chat", async (step) => {
-    const reply = await callModel(question);
-    step.set({ model: "claude-sonnet-5-5", inputTokens: reply.usage.input, outputTokens: reply.usage.output });
-    return reply.text;
-  }, { type: "llm", input: question });
-});`,
-    py: `import uncoil
-
-@uncoil.trace_agent()
-def answer(question):
-    with uncoil.span("chat", type="llm", input=question) as step:
-        reply = call_model(question)
-        step.set_output(reply.text)
-        step.set(model="claude-sonnet-5-5", input_tokens=reply.usage.input, output_tokens=reply.usage.output)
-    return reply.text`,
-  },
   failures: {
     title: "Errors are captured for you.",
     lede: "Throw inside a span and Uncoil records the error type and message on that step, inside the full run, so the first crack is easy to find.",

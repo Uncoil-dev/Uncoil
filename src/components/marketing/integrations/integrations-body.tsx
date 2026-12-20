@@ -17,7 +17,7 @@ import { integrationFaqs } from "./faqs";
 
 /** Am I locked in? Four facts, each linked to the page that backs it. */
 const NO_LOCK_IN: readonly Fact[] = [
-  { icon: ART.spans, big: "OTel", text: "Standard OpenTelemetry spans go straight in. No agent of ours to run.", href: "/integrations/opentelemetry" },
+  { icon: ART.spans, big: "OTel", text: "Standard OpenTelemetry spans go straight in. No agent of ours to run.", href: "/docs/integrations" },
   { icon: PROOF_ICONS.CODE, big: "MIT", text: "Both SDKs and the app are open source on GitHub.", href: "https://github.com/Uncoil-dev/Uncoil" },
   { icon: PROOF_ICONS.LINES, big: "Export", text: "Take your traces out into storage you control, any time.", href: "/docs/export" },
   { icon: PROOF_ICONS.PIN, big: "Self-host", text: "Run all of it on your own servers, or use our cloud.", href: "/docs/self-hosting" },

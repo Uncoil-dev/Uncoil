@@ -14,7 +14,7 @@ vi.mock("convex/react", async () => {
   };
 });
 
-const { AgentPrompt, KeyStep, QuickstartGuide, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
+const { AgentPrompt, KeyStep, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
 
 const env = keyEnvLines("uncoil_sk_live_eu_••••••••abcd", "eu");
 
@@ -67,7 +67,14 @@ describe("quickstart connected state", () => {
 
   it("does not report connected after only setup-check runs", () => {
     runIds.current = ["onboarding-3f2a9c1e", "doctor_9f8e7d6c"];
-    expect(render()).toContain("About 2 minutes");
+    expect(render()).not.toContain("Connected");
+  });
+
+  it("gives one time estimate for the whole setup instead of repeating it on every part", () => {
+    runIds.current = [];
+    expect(render().match(/minutes/g)).toHaveLength(1);
+    const withEstimate = Object.entries(STEP_INFO).filter(([, info]) => /minute/i.test(info.hint));
+    expect(withEstimate.map(([id]) => id)).toEqual(["method"]);
   });
 
   it("reports connected once the agent sends a run", () => {

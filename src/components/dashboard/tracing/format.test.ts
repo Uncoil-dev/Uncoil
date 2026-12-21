@@ -231,6 +231,34 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.equal(chatMessages(null), null);
 });
 
+test("chatMessages: an OpenAI reply shows the assistant text, not the choices array", () => {
+  const choices = [{ index: 0, message: { role: "assistant", content: "Paris is the capital of France.", refusal: null }, logprobs: null, finish_reason: "stop" }];
+  assert.deepEqual(chatMessages(choices), [{ role: "assistant", content: "Paris is the capital of France." }]);
+  const response = { id: "chatcmpl-9", object: "chat.completion", model: "gpt-4o-mini", choices, usage: { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 } };
+  assert.deepEqual(chatMessages(response), [{ role: "assistant", content: "Paris is the capital of France." }]);
+  const toolReply = [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "lookup", arguments: "{\"q\":1}" } }] }, finish_reason: "tool_calls" }];
+  assert.deepEqual(chatMessages(toolReply), [{ role: "assistant", content: 'tool_call lookup({"q":1})' }]);
+});
+
+test("chatMessages: an Anthropic reply shows its text blocks as one assistant message", () => {
+  const blocks = [{ type: "text", text: "Checking." }, { type: "tool_use", id: "toolu_1", name: "lookup", input: { q: 1 } }];
+  assert.deepEqual(chatMessages(blocks, { reply: true }), [{ role: "assistant", content: 'Checking.\ntool_use lookup({"q":1})' }]);
+  assert.deepEqual(chatMessages({ id: "msg_1", type: "message", role: "assistant", content: [{ type: "text", text: "Hello" }] }), [{ role: "assistant", content: "Hello" }]);
+});
+
+test("chatMessages: a bare list of content blocks is a reply only for model calls", () => {
+  const blocks = [{ type: "text", text: "42 rows" }];
+  assert.equal(chatMessages(blocks), null);
+  assert.equal(chatMessages(blocks, { reply: false }), null);
+  assert.deepEqual(chatMessages(blocks, { reply: true }), [{ role: "assistant", content: "42 rows" }]);
+  assert.equal(chatMessages([{ type: "thinking", thinking: "hmm" }], { reply: true }), null);
+});
+
+test("chatMessages: other arrays of objects are still not messages", () => {
+  assert.equal(chatMessages([{ index: 0, finish_reason: "stop" }]), null);
+  assert.equal(chatMessages({ choices: [] }), null);
+});
+
 test("chatMessages: image parts show an [image] marker instead of an empty message or base64 data", () => {
   const data = "A".repeat(5000);
   const messages = chatMessages([
@@ -572,11 +600,11 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(runRecovered({ recovered: "1" }), true);
   assert.equal(runRecovered({ recovered: 0 }), false);
   assert.equal(runRecovered({}), false);
-  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 had errors");
+  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
-  assert.equal(errorRateShare({ traces: 19, errors: 0, recovered: 19 }), 1);
-  assert.equal(errorRateShare({ traces: 10, errors: 1, recovered: 2 }), 0.3);
-  assert.equal(errorRateShare({ traces: 0, errors: 0, recovered: 0 }), 0);
+  assert.equal(errorRateShare({ traces: 19, errors: 0 }), 0);
+  assert.equal(errorRateShare({ traces: 10, errors: 1 }), 0.1);
+  assert.equal(errorRateShare({ traces: 0, errors: 0 }), 0);
   assert.match(traceRowLabel({ traceName: "checkout agent", runId: "run_1", errorCount: 2, recovered: 1, startedAt: new Date(0).toISOString() }), /^checkout agent, finished with failed steps, /);
 });
 

@@ -1,3 +1,4 @@
+import { errorRateShare } from "../../../lib/error-rate.ts";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
 import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
 
@@ -434,8 +435,32 @@ function openAiCallText(call: unknown): string {
   return `tool_call ${fn.name}(${stringify(fn.arguments ?? "")})`;
 }
 
-/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`) and Gemini `contents` with `parts`. */
-export function chatMessages(value: unknown): ChatMessage[] | null {
+const REPLY_BLOCK_TYPES = new Set(["text", "tool_use", "thinking", "redacted_thinking"]);
+
+/**
+ * Model replies are stored as the provider returned them, so they are not message arrays: OpenAI's `choices`
+ * (bare, or inside the full response) wrap each message, and Anthropic's reply is a bare list of content blocks
+ * or one object with a role. This lifts those shapes to messages; anything else comes back unchanged. A bare list
+ * of content blocks is only a reply for a model call (`asReply`): on a tool step it is a tool result, and it is
+ * left alone when it holds no visible text (for example only thinking blocks).
+ */
+function replyMessages(value: unknown, asReply: boolean): unknown {
+  const choices = Array.isArray(value) ? value : value && typeof value === "object" ? (value as { choices?: unknown }).choices : null;
+  if (Array.isArray(choices) && choices.length && choices.every((choice) => choice && typeof choice === "object" && typeof (choice as { message?: { role?: unknown } }).message?.role === "string")) {
+    return choices.map((choice) => (choice as { message: unknown }).message);
+  }
+  if (asReply && Array.isArray(value) && value.length && value.every((block) => block && typeof block === "object" && !("role" in block) && REPLY_BLOCK_TYPES.has(String((block as { type?: unknown }).type))) && value.some((block) => partText(block))) {
+    return [{ role: "assistant", content: value }];
+  }
+  if (value && typeof value === "object" && !Array.isArray(value) && (value as { role?: unknown }).role === "assistant" && Array.isArray((value as { content?: unknown }).content) && !("messages" in value)) {
+    return [value];
+  }
+  return value;
+}
+
+/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`), model replies and Gemini `contents` with `parts`. */
+export function chatMessages(input: unknown, options?: { reply?: boolean }): ChatMessage[] | null {
+  const value = replyMessages(input, options?.reply === true);
   const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages
     : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents : null;
   if (!list || !list.length) return null;
@@ -649,15 +674,12 @@ export function comparePair<T extends { runId: string; errorCount: number | stri
   return { bad, good };
 }
 
-/** Share of runs that hit at least one failed step, whether the run then failed or finished anyway. */
-export function errorRateShare(stats: { traces: number; errors: number; recovered?: number }) {
-  return stats.traces ? (stats.errors + (stats.recovered ?? 0)) / stats.traces : 0;
-}
+export { errorRateShare };
 
-/** The error-rate tile counts every run with a failed step; the hint splits runs that failed from runs that finished anyway. */
+/** The error-rate tile counts runs that ended failed; the hint names runs that recovered through a retry beside it. */
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
-  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} had errors` : failed;
+  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
 }
 
 const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

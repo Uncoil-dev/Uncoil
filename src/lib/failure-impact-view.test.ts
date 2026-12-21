@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { failureChart, failureImpactView } from "./failure-impact-view";
+import { errorRateShare } from "@/components/dashboard/tracing/format";
 import type { FailureImpactRow } from "./tinybird";
 
 const row = (failureType: string, runs: number, previousRuns: number, costUsd = 0): FailureImpactRow => ({
-  failureType, runs, previousRuns, costUsd, recovered: 0, users: 0, replied: 0, frustrated: 0, wastedAfterFailureUsd: 0, avgTimeToFailMs: 0,
+  failureType, runs, previousRuns, costUsd, failed: 0, recovered: 0, users: 0, replied: 0, frustrated: 0, wastedAfterFailureUsd: 0, avgTimeToFailMs: 0,
 });
 
 describe("failureImpactView", () => {
@@ -22,6 +23,19 @@ describe("failureImpactView", () => {
 
 it("shows no New marks when the period before had no failed runs at all", () => {
   expect(failureImpactView([row("looped", 3, 0), row("tool_error", 2, 0)]).types.some((type) => type.isNew)).toBe(false);
+});
+
+it("reports the same error rate as the Tracing page for the same runs", () => {
+  // 11 runs: 5 clean, 1 flagged without an error step, 3 failed (one with no type), 2 recovered after a retry (one with no type).
+  const tracing = errorRateShare({ traces: 11, errors: 3 });
+  const view = failureImpactView([
+    { ...row("", 7, 0), failed: 1, recovered: 1 }, { ...row("gave_up", 1, 0) },
+    { ...row("tool_error", 3, 0), failed: 2, recovered: 1 },
+  ]);
+  expect(view.allRuns).toBe(11);
+  expect(view.errorRate).toBe(tracing);
+  expect(view.erroredRuns).toBe(3);
+  expect(view.recoveredRuns).toBe(2);
 });
 
 it("keeps the raw trend but flags a sparse prior count", () => {

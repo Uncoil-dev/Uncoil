@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { metadataLedger, changePercent, costChange, costPerSuccessfulTrace, costPerThousandTokens, cumulative, formatCostUsd, projectMonthEnd, stackSeries, sessionTurnCosts, spendChartLabel } from "./cost-breakdown";
+import { ledgerRemainder, metadataLedger, changePercent, costChange, costPerSuccessfulTrace, costPerThousandTokens, cumulative, formatCostUsd, projectMonthEnd, stackSeries, sessionTurnCosts, spendChartLabel } from "./cost-breakdown";
 
 describe("formatCostUsd", () => {
   it("uses the precision of the rounded value at tier boundaries", () => {
@@ -151,5 +151,19 @@ describe("metadataLedger", () => {
 
   it("returns nothing for no rows", () => {
     expect(metadataLedger([])).toEqual([]);
+  });
+});
+
+describe("ledgerRemainder", () => {
+  it("is the spend the ranked rows leave out", () => {
+    // $3.35 in total; $2.00 of it came from a run with no user set.
+    expect(ledgerRemainder(3.35, [{ costUsd: 1.3 }, { costUsd: 0.05 }])).toBeCloseTo(2);
+  });
+
+  it("is zero when the rows cover the total, also after float rounding", () => {
+    expect(ledgerRemainder(0.3, [{ costUsd: 0.1 }, { costUsd: 0.2 }])).toBe(0);
+    expect(ledgerRemainder(0, [])).toBe(0);
+    // A tenth of a cent is still shown: small projects spend fractions of a cent.
+    expect(ledgerRemainder(0.003, [{ costUsd: 0.002 }])).toBeCloseTo(0.001);
   });
 });

@@ -23,7 +23,7 @@ export function StatusCell({ row, failedCheck, passedChecks, checksLoaded = true
   /** The check read stopped at its limit, so a clean pass cannot be shown. */
   checksIncomplete?: boolean;
 }) {
-  if (runRecovered(row)) return <span title={recoveredLabel(Number(row.errorCount))} aria-label={`${STATUS_LABELS.recovered}. ${failedStepsText(Number(row.errorCount))}`} className="rounded border border-[#FF8A8A]/60 px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{STATUS_LABELS.recovered}</span>;
+  if (runRecovered(row)) return <span title={recoveredLabel(Number(row.errorCount))} aria-label={`${STATUS_LABELS.recovered}. ${failedStepsText(Number(row.errorCount))}`} className="rounded bg-[#1B2027] px-2 py-0.5 font-mono text-xs text-[#C9CED6]">{STATUS_LABELS.recovered}</span>;
   if (Number(row.errorCount) > 0) return <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{STATUS_LABELS.errors(Number(row.errorCount))}</span>;
   if (failedCheck) return <span title={`Run completed. Failed check: ${failedCheck}${checksIncomplete ? `. ${OLDER_CHECKS_NOT_READ}.` : ""}`} className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{STATUS_LABELS.checkFailed}</span>;
   if (checksIncomplete) {

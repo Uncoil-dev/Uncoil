@@ -9,7 +9,7 @@ import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/f
 import { useActivityPoll } from "@/hooks/use-activity-poll";
 import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { StartedAt } from "./started-at";
-import { costChange, formatCostUsd, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
+import { costChange, formatCostUsd, ledgerRemainder, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -403,6 +403,7 @@ function StackedBars({ series, hover, onHover }: { series: StackedSeries; hover:
 function Ledger({ rows, total, label, one, onPick }: { rows: CostGroup[]; total: number; label: string; one: string; onPick: (key: string) => void }) {
   if (!rows.length) return <p className="px-4 py-6 text-xs text-[#6B7380]">No {one} recorded on these traces.</p>;
   const top = Math.max(...rows.map((row) => row.costUsd), 0);
+  const rest = ledgerRemainder(total, rows);
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[720px] border-collapse font-mono text-xs">
@@ -432,6 +433,13 @@ function Ledger({ rows, total, label, one, onPick }: { rows: CostGroup[]; total:
               </tr>
             );
           })}
+          {rest > 0 ? (
+            <tr className="border-t border-[#1A1F27] text-[#8B93A1]" data-testid="ledger-rest">
+              <td className="py-1.5 pl-4" />
+              <td colSpan={8} className="py-1.5">Rest of spend <span className="text-[#6B7380]">(no {one} set, or beyond the listed rows)</span></td>
+              <td className="py-1.5 pr-4 text-right">{money(rest)}</td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
     </div>

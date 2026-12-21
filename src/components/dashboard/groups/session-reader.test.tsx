@@ -35,6 +35,14 @@ describe("Transcript", () => {
     expect(html).toContain("This run failed before it gave an answer.");
     expect(html).toContain("1 error");
   });
+
+  it("does not mark a run that finished through a retry as failed", () => {
+    const recovered = { ...run("a", "hi"), errorCount: 2, recovered: 1 };
+    const html = renderToStaticMarkup(<Transcript tracingBase="/t" runs={[recovered]} unhappy={findUnhappySignals(["hi"])} />);
+    expect(html).not.toContain("2 errors");
+    expect(html).not.toContain("failed before");
+    expect(renderToStaticMarkup(<Timeline runs={[recovered, { ...run("b", "x"), startedAt: "2026-01-01T10:02:00Z" }]} />)).not.toContain("failed");
+  });
 });
 
 it("scales a session with integer durations serialized as strings", () => {

@@ -796,7 +796,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
       ) : null}
       {replay ? <a href={playgroundReplayHref(projectId)} onClick={() => stashReplay(replay)} className="w-fit rounded-md border border-[#262C35] px-2.5 py-1 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">Replay in Playground</a> : null}
       <Payload title="Input" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.input} attachments={span.attachments} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
-      <Payload title="Output" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
+      <Payload title="Output" reply={stepKind(span.spanType) === "llm"} projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>
         <dl className="grid grid-cols-[minmax(0,140px)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
@@ -821,13 +821,13 @@ function MessageImage({ image, attachments }: { image: { ref: number } | { url: 
     : <span className="rounded border border-dashed border-[#1F242C] px-2 py-1 text-xs text-[#8B93A1]">{missingImageNote(attachment)}</span>;
 }
 
-function Payload({ title, value, attachments, raw, hideEmpty, notRecorded, previousValue, malformed, projectId }: { title: string; value?: string; attachments?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean; previousValue?: string; malformed?: boolean; projectId?: string }) {
+function Payload({ title, reply, value, attachments, raw, hideEmpty, notRecorded, previousValue, malformed, projectId }: { title: string; reply?: boolean; value?: string; attachments?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean; previousValue?: string; malformed?: boolean; projectId?: string }) {
   const [copied, setCopied] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
   const parsedFull = parsePayload(value);
   const pruned = hideEmpty && !raw && typeof parsedFull === "object" && parsedFull !== null ? pruneEmpty(parsedFull) : parsedFull;
   const parsed = pruned === undefined ? {} : pruned;
-  const messages = raw ? null : chatMessages(parsed);
+  const messages = raw ? null : chatMessages(parsed, { reply });
   const folded = messages && previousValue && !unfolded ? unchangedPrefix(chatMessages(parsePayload(previousValue)), messages) : 0;
   const empty = parsed === "" || parsed === null || (typeof parsed === "object" && parsed !== null && !Object.keys(parsed).length);
   const pictures = messages?.some((m) => m.images) ? parseImageAttachments(attachments) : [];

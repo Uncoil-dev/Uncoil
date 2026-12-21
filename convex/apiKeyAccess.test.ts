@@ -89,3 +89,19 @@ test("the key lookup says whether the newest version of an active evaluator grad
   });
   expect(await lookup()).toBe(false);
 });
+
+test("a Free owner's projects share one usage counter even before a billing account exists", async () => {
+  const t = convexTest(schema, modules);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("projects", { name: "A", clerkUserId: "owner", ownerId: "owner", apiKeyHash: "a", apiKeyStatus: "active" });
+    await ctx.db.insert("projects", { name: "B", clerkUserId: "owner", ownerId: "owner", apiKeyHash: "b", apiKeyStatus: "active" });
+    // A project paid for on its own, before plans moved to the account, keeps its own count.
+    await ctx.db.insert("projects", { name: "Old paid", clerkUserId: "owner", ownerId: "owner", apiKeyHash: "c", apiKeyStatus: "active", planTier: "pro", stripeSubscriptionId: "sub_old" });
+    // A Pro project made later inherits the plan without its own subscription; it must not use up the Free allowance either.
+    await ctx.db.insert("projects", { name: "Inherited pro", clerkUserId: "owner", ownerId: "owner", apiKeyHash: "d", apiKeyStatus: "active", planTier: "pro" });
+  });
+  expect((await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "a" }))?.ownerId).toBe("owner");
+  expect((await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "b" }))?.ownerId).toBe("owner");
+  expect((await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "c" }))?.ownerId).toBeUndefined();
+  expect((await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "d" }))?.ownerId).toBeUndefined();
+});

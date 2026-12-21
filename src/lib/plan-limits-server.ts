@@ -3,7 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
-import { consumeRateLimit } from "@/lib/redis-cache";
+import { consumeRateLimit, returnRateLimit } from "@/lib/redis-cache";
 
 /**
  * Counts incoming spans against the owner's monthly plan limit. One plan covers all of a person's projects,
@@ -11,10 +11,9 @@ import { consumeRateLimit } from "@/lib/redis-cache";
  * Returns a 429 response when the account is over its limit, or null when the data may be saved.
  * A batch that crosses the limit is refused whole.
  */
-export async function planLimitResponse(project: { _id: unknown; planTier?: string; name?: string; ownerId?: string; clerkUserId?: string }, spans = 1): Promise<Response | null> {
+export async function planLimitResponse(project: { _id: unknown; planTier?: string; name?: string; ownerId?: string; clerkUserId?: string }, spans = 1, month = new Date()): Promise<Response | null> {
   const spanLimit = enforcedSpanLimit(project.planTier);
   if (spanLimit === null || spans < 1) return null;
-  const month = new Date();
   const counter = usageCounterKey(project);
   try {
     const dayLimit = dailySpanLimit(project.planTier);
@@ -40,6 +39,21 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
     // A broken counter must never drop customer data: accept the span and carry on.
     console.warn("Monthly plan counter unavailable; accepting data:", error);
     return null;
+  }
+}
+
+/**
+ * Gives back spans that `planLimitResponse` counted but that were not stored: resent duplicates, and spans whose storage failed
+ * so the SDK will send them again. Pass the same time the count was taken at. Never throws: at worst a span is counted twice.
+ */
+export async function refundPlanUsage(project: { _id: unknown; planTier?: string; ownerId?: string; clerkUserId?: string }, spans: number, countedAt: Date) {
+  if (enforcedSpanLimit(project.planTier) === null || spans < 1) return;
+  const counter = usageCounterKey(project);
+  try {
+    if (dailySpanLimit(project.planTier) !== null) await returnRateLimit(`ingest-day:${counter}:${countedAt.toISOString().slice(0, 10)}`, spans);
+    await returnRateLimit(`ingest-month:${counter}:${monthKey(countedAt)}`, spans);
+  } catch (error) {
+    console.warn("Could not give back uncounted spans:", error);
   }
 }
 

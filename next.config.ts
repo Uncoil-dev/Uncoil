@@ -64,6 +64,13 @@ const nextConfig: NextConfig = {
       ...["/media", "/images", "/logos"].map((dir) => ({ source: `${dir}/:path*`, headers: cache })),
     ];
   },
+  async rewrites() {
+    // The docs index and every page are also plain Markdown at /docs.md and /docs/<slug>.md (listed in llms.txt).
+    return [
+      { source: "/docs.md", destination: "/api/docs/markdown" },
+      { source: "/docs/:slug.md", destination: "/api/docs/markdown/:slug" },
+    ];
+  },
   async redirects() {
     return [
       // Search engines asked for /blog/<slug>.md and got 404s. Send them to the real page.

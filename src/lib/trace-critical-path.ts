@@ -29,6 +29,11 @@ export interface CriticalPathResult {
   bottlenecks: CriticalPathEntry[];
 }
 
+/** End time for ranking; a span with no usable duration ranks last and is never picked as an earlier step. */
+function rankEnd(span: { endMs: number }) {
+  return Number.isFinite(span.endMs) ? span.endMs : -Infinity;
+}
+
 /**
  * Finds the chain of spans that set the run's wall-clock time. Walking back from the
  * span that finished last, each step picks the latest-finishing span that ended before
@@ -51,16 +56,22 @@ export function criticalPath(spans: CriticalPathSpan[]): CriticalPathResult {
   const endMs = Math.max(...candidates.map((span) => span.endMs));
   const wallClockMs = Math.max(1, endMs - startMs);
 
+  // Spans ranked by end time (then duration), so each step back takes the first unused span that ended
+  // before the current one started. Start times only fall along the walk, so the cursor never moves back
+  // and the whole walk is one pass over the ranked list. Ties keep input order, as the sort is stable.
+  const ranked = [...candidates].sort((a, b) => rankEnd(b) - rankEnd(a) || b.latencyMs - a.latencyMs);
   const path: CriticalPathEntry[] = [];
   const used = new Set<string>();
-  let current = candidates.reduce((best, span) => (span.endMs > best.endMs || (span.endMs === best.endMs && span.latencyMs > best.latencyMs) ? span : best));
+  let cursor = 0;
+  let current: CriticalPathEntry | undefined = ranked[0];
   while (current) {
-    path.unshift(current);
+    path.push(current);
     used.add(current.spanId);
-    const before = candidates.filter((span) => !used.has(span.spanId) && span.endMs <= current.startMs);
-    if (!before.length) break;
-    current = before.reduce((best, span) => (span.endMs > best.endMs || (span.endMs === best.endMs && span.latencyMs > best.latencyMs) ? span : best));
+    const limit: number = current.startMs;
+    while (cursor < ranked.length && (used.has(ranked[cursor]!.spanId) || !(ranked[cursor]!.endMs <= limit))) cursor++;
+    current = ranked[cursor];
   }
+  path.reverse();
 
   for (const entry of path) entry.share = entry.latencyMs / wallClockMs;
   const busyMs = path.reduce((sum, entry) => sum + entry.latencyMs, 0);

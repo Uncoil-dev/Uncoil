@@ -30,8 +30,8 @@ export const RATE_LIMIT_GROUPS: readonly RateLimitGroup[] = [
   {
     name: "Sending traces",
     limits: [
-      { what: "Spans a month", per: "project, UTC month", free: n(free.spanLimit), pro: paidCeiling(pro.spanLimit), team: paidCeiling(team.spanLimit) },
-      { what: "Spans a day", per: "project, UTC day", free: n(FREE_DAILY_SPAN_LIMIT), pro: "No daily cap", team: "No daily cap" },
+      { what: "Spans a month", per: "account (all your projects), UTC month", free: n(free.spanLimit), pro: paidCeiling(pro.spanLimit), team: paidCeiling(team.spanLimit) },
+      { what: "Spans a day", per: "account (all your projects), UTC day", free: n(FREE_DAILY_SPAN_LIMIT), pro: "No daily cap", team: "No daily cap" },
       { what: "Ingest calls a minute", per: "project; OpenTelemetry counts each span", free: n(ingestLimitPerMinute("free", PAID_INGEST_PER_MINUTE)), pro: n(PAID_INGEST_PER_MINUTE), team: n(PAID_INGEST_PER_MINUTE) },
       { what: "Size of one span call", per: "request", free: `${INGEST_BODY_MB} MB, long text trimmed past ${FREE_TRIM_KB} KB`, pro: `${INGEST_BODY_MB} MB`, team: `${INGEST_BODY_MB} MB` },
       { what: "One OpenTelemetry batch", per: "request", ...all(`${n(MAX_SPANS_PER_REQUEST)} spans, ${OTLP_BODY_MB} MB`) },

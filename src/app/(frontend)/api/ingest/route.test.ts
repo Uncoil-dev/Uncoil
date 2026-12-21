@@ -26,7 +26,8 @@ vi.mock("@/lib/api-keys", () => ({
   hashApiKey: (key: string) => `hash:${key}`,
   isUncoilApiKey: (key: string) => key.startsWith("uncoil_sk_live_"),
 }));
-vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: vi.fn(async () => null), recordRateLimitStrike: vi.fn() }));
+vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: vi.fn(async () => null), refundPlanUsage: vi.fn(async () => {}), recordRateLimitStrike: vi.fn() }));
+import { refundPlanUsage } from "@/lib/plan-limits-server";
 // Redis stand-in for the span de-duplication keys.
 vi.mock("@/lib/redis-cache", () => ({
   consumeRateLimit: vi.fn(async () => state.quota),
@@ -141,13 +142,19 @@ describe("POST /api/ingest rejections", () => {
     expect(again.status).toBe(202);
     expect(await again.json()).toMatchObject({ ok: true, spanId: "s1", duplicate: true });
     expect(persistSpan).toHaveBeenCalledTimes(1);
+    // The resend was counted against the plan before it was known to be a duplicate, so the count is given back.
+    expect(refundPlanUsage).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(refundPlanUsage).mock.calls[0][1]).toBe(1);
   });
 
   it("stores a retry of a span whose first storage attempt failed", async () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.mocked(persistSpan).mockRejectedValueOnce(new Error("storage down"));
     expect((await call(JSON.stringify(span))).status).toBe(503);
+    // The span was counted but not stored, so the count is given back before the retry counts it again.
+    expect(refundPlanUsage).toHaveBeenCalledTimes(1);
     expect((await call(JSON.stringify(span))).status).toBe(202);
+    expect(refundPlanUsage).toHaveBeenCalledTimes(1);
     expect(persistSpan).toHaveBeenCalledTimes(2);
     vi.unstubAllEnvs();
   });

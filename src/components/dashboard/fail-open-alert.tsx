@@ -34,10 +34,10 @@ export function FailOpenAlert({ projectId }: { projectId: string }) {
   if (!data.elevated) return null;
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-yellow-500/30 bg-yellow-500/5 px-4 py-3 text-sm">
-      <AlertTriangle className="h-4 w-4 text-yellow-500 shrink-0" />
-      <span className="text-black/60">
-        <span className="font-mono text-yellow-500">
+    <div role="status" className="flex items-center gap-3 border border-[#1F242C] bg-[#0E1115] px-3 py-2.5 text-[13px] shadow-[inset_3px_0_0_#F4D44D]">
+      <AlertTriangle className="h-4 w-4 shrink-0 text-[#E6E9EE]" aria-hidden />
+      <span className="text-[#C9CED6]">
+        <span className="font-mono text-[#E6E9EE]">
           {(data.failOpenRate * 100).toFixed(1)}%
         </span>{" "}
         of orchestrated calls fell through ({data.failOpenCount}/

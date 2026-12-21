@@ -16,14 +16,14 @@ const TITLES: Record<string, string> = {
 export function SetupBrokeList({ notices }: { notices: SetupNotice[] }) {
   if (notices.length === 0) return null;
   return (
-    <div className="border border-[#090909] bg-[#fff4b5] p-4" role="status">
-      <p className="mb-2 flex items-center gap-2 font-mono text-xs uppercase tracking-wide text-[#090909]">
-        <AlertTriangle className="h-4 w-4 shrink-0" /> Your setup broke
+    <div className="border border-[#1F242C] bg-[#0E1115] px-3 py-2.5 shadow-[inset_3px_0_0_#F4D44D]" role="status">
+      <p className="mb-1 flex items-center gap-2 font-mono text-[11px] uppercase tracking-wide text-[#E6E9EE]">
+        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden /> Your setup broke
       </p>
-      <ul className="space-y-1 text-sm text-[#090909]">
+      <ul className="space-y-1 text-[13px] text-[#C9CED6]">
         {notices.map((notice) => (
           <li key={notice._id}>
-            <span className="font-mono font-medium">{TITLES[notice.kind] ?? "Setup problem"}.</span> {notice.message}
+            <span className="font-mono font-medium text-[#E6E9EE]">{TITLES[notice.kind] ?? "Setup problem"}.</span> {notice.message}
           </li>
         ))}
       </ul>

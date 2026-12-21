@@ -141,7 +141,8 @@ async function handlePost(request: NextRequest) {
   }
 
   const countedAt = new Date();
-  const overPlanLimit = await planLimitResponse(project, 1, countedAt);
+  const reserved = { day: false, month: false };
+  const overPlanLimit = await planLimitResponse(project, 1, countedAt, reserved);
   if (overPlanLimit) return overPlanLimit;
 
   // Free spans over the size cap are shortened, not refused, so a long prompt still shows up.
@@ -166,7 +167,10 @@ async function handlePost(request: NextRequest) {
     () => convex.mutation(api.projects.markApiKeyUsed, { projectId: projectDocId, apiKeyHash, lastUsedAt: now }),
     () => apiKeyProjectCache.delete(apiKeyHash),
   );
-  if (keyUse === "revoked") return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
+  if (keyUse === "revoked") {
+    await refundPlanUsage(project, 1, countedAt, reserved);
+    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
+  }
 
   const spanEvent: SpanEvent = {
         spanId: payload.spanId,
@@ -212,7 +216,7 @@ async function handlePost(request: NextRequest) {
   try {
     claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
     if (!claimed) {
-      await refundPlanUsage(project, 1, countedAt);
+      await refundPlanUsage(project, 1, countedAt, reserved);
       return Response.json({ ok: true, spanId: payload.spanId, duplicate: true }, { status: 202, headers: rateLimitHeaders(ingestLimit, quota) });
     }
   } catch {
@@ -282,7 +286,7 @@ async function handlePost(request: NextRequest) {
       }
       return Response.json({ ok: true, spanId: payload.spanId, storage: "development-fallback" }, { status: 202 });
     }
-    await refundPlanUsage(project, 1, countedAt);
+    await refundPlanUsage(project, 1, countedAt, reserved);
     return Response.json(
       { error: "Span storage is temporarily unavailable. Retry this span.", code: "storage_unavailable" },
       { status: 503, headers: { "Retry-After": "5" } },

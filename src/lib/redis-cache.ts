@@ -118,6 +118,32 @@ export async function consumeRateLimit(
   };
 }
 
+/**
+ * Reserves `amount` against a hard allowance, only when it fits: the check and the increment are one atomic Redis step, so a refused
+ * request never changes the count and concurrent requests can never push it past `limit`. Use it for quotas (plan usage), where a
+ * refusal must cost nothing; `consumeRateLimit` keeps counting every attempt, which is what abuse limits want.
+ * The window starts at the first reservation. Throws when Redis is unavailable (callers decide whether to fail open).
+ */
+export const RESERVE_QUOTA_SCRIPT = `local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+     local amount = tonumber(ARGV[1])
+     if current + amount > tonumber(ARGV[2]) then return {0, current} end
+     local total = redis.call('INCRBY', KEYS[1], amount)
+     if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[3]) end
+     return {1, total}`;
+
+export async function reserveQuota(key: string, amount: number, limit: number, windowSeconds: number) {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  const normalizedAmount = Math.max(1, Math.floor(amount));
+  const normalizedLimit = Math.max(1, Math.floor(limit));
+  const normalizedWindow = Math.max(1, Math.floor(windowSeconds));
+  const [granted, used] = (await client.eval(RESERVE_QUOTA_SCRIPT, {
+    keys: [key],
+    arguments: [String(normalizedAmount), String(normalizedLimit), String(normalizedWindow)],
+  })) as [number, number];
+  return { allowed: Number(granted) === 1, used: Number(used), remaining: Math.max(0, normalizedLimit - Number(used)) };
+}
+
 /** Gives back part of a count taken by `consumeRateLimit`, never below zero. A missing key (expired window) is left alone. */
 export async function returnRateLimit(key: string, amount: number) {
   const client = await connectRedis();

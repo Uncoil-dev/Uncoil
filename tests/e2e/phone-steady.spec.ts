@@ -62,3 +62,37 @@ test("dashboard pages do not slide sideways while loading on a phone", async ({ 
   await page.waitForTimeout(1000);
   expect(await page.evaluate(() => (window as unknown as { shifts: number }).shifts)).toBeLessThan(0.1);
 });
+
+// On a small phone a long trace must still open on its failed step with that step on screen: the
+// header and toolbars may not squeeze the steps list down to a sliver.
+test("a long trace opens with its failed step on screen on a small phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const runId = "phone_long_run";
+  const failed = `${runId}_s240`;
+  const spans = Array.from({ length: 300 }, (_, i) => ({
+    runId, spanId: i === 0 ? `${runId}_root` : `${runId}_s${i}`, parentSpanId: i === 0 ? "" : `${runId}_root`,
+    spanType: i === 0 ? "agent" : i % 2 ? "tool" : "llm", toolName: i % 2 ? `tool_${i % 5}` : "", modelId: i % 2 ? "" : "gpt-4.1",
+    inputTokens: i % 2 ? 0 : 900, createdAt: new Date(Date.UTC(2026, 11, 1, 10, 0, 0, i * 40)).toISOString(), latencyMs: 35, costUsd: 0,
+    input: "{}", output: "ok", metadata: "{}", tags: [],
+    errorType: `${runId}_s${i}` === failed ? "Timeout" : "", errorMessage: `${runId}_s${i}` === failed ? "tool timed out" : "",
+  }));
+  await page.route("**/api/projects/demo/runs/*/spans*", (route) =>
+    route.request().url().includes(runId) ? route.fulfill({ json: { spans } }) : route.continue());
+  await page.route("**/api/projects/demo/traces?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.rows?.length) body.rows = [{ ...body.rows[0], runId, traceName: "phone-long-run", spanCount: 300, errorCount: 1 }, ...body.rows];
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/demo/project/tracing");
+  await page.locator('[aria-label*="phone-long-run"]').first().click();
+  const row = page.locator(`#step-${failed} > div`).first();
+  await expect(row).toBeVisible();
+  await page.waitForTimeout(500);
+  const [box, list] = await Promise.all([row.boundingBox(), page.locator("#trace-view").boundingBox()]);
+  // The steps list keeps a usable height and shows the failed row inside it, not cut off at its edge.
+  expect(list!.height).toBeGreaterThanOrEqual(160);
+  expect(box!.y).toBeGreaterThanOrEqual(Math.max(0, list!.y));
+  await expect(page.getByRole("button", { name: "Close trace" })).toBeInViewport();
+  expect(box!.y + box!.height).toBeLessThanOrEqual(Math.min(640, list!.y + list!.height));
+});

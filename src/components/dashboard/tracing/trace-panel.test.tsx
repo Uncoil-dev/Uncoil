@@ -53,7 +53,7 @@ describe("TracePanel navigation", () => {
   });
 
   it("gives every header button a 40px tap target on phones", () => {
-    const header = panel({}).match(/<aside [^>]*>\s*<div class="[^"]*">([\s\S]*?)<\/div>\s*<div class="flex shrink-0 flex-wrap/)![1];
+    const header = panel({}).match(/<aside [^>]*>\s*<div class="[^"]*">([\s\S]*?)<\/div>\s*<div class="flex (?:shrink-0 flex-wrap|min-h-0 flex-1 flex-col)/)![1];
     const buttons = header.match(/<button [^>]*>/g)!.filter((button) => button.includes("h-7"));
     expect(buttons.length).toBeGreaterThan(5);
     for (const button of buttons) expect(button).toMatch(/max-sm:h-10/);

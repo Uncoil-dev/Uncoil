@@ -1,6 +1,6 @@
 // @vitest-environment node
 // UserAvatar uses next/image, which needs plain Node server rendering here.
-import { createElement } from "react";
+import { createElement, Fragment, type ComponentProps, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -22,7 +22,16 @@ vi.mock("@/lib/auth-client", () => ({
     organization: {},
   },
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useParams: () => ({ projectId: "p1" }) }));
+// Render the project picker menu open and inline so its workspace items show up in static markup.
+vi.mock("@radix-ui/react-dropdown-menu", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@radix-ui/react-dropdown-menu")>();
+  return {
+    ...actual,
+    Root: (props: ComponentProps<typeof actual.Root>) => createElement(actual.Root, { ...props, open: true }),
+    Portal: ({ children }: { children?: ReactNode }) => createElement(Fragment, null, children),
+  };
+});
 vi.mock("convex/react", () => ({ useQuery: () => [{ _id: "p1", name: "Support agent", planTier: "free" }] }));
 // The join-by-domain cards have their own Convex queries; these tests cover the page shell.
 vi.mock("./domain-join", () => ({ DomainJoinSetting: () => null, DomainJoinOffer: () => null }));
@@ -30,7 +39,7 @@ vi.mock("./saml-sso", () => ({ SamlSetting: () => null, SamlLink: () => null }))
 
 import { ProjectMembers, RoleStrip, TeamHeader, runTeamCall } from "./project-members";
 import { OrganizationSettings } from "./organization-settings";
-import { WorkspaceSwitcher } from "./workspace-switcher";
+import { ProjectSwitcher } from "./project-switcher";
 import { workspaceSlug } from "@/lib/workspace-slug";
 
 const LIGHT = /bg-white|text-black|border-black|bg-black|divide-black|#f3f2ed|#f7f6f1|#eceae3|border-border/;
@@ -59,11 +68,11 @@ describe("team and organization pages", () => {
     expect(html).not.toMatch(LIGHT);
   });
 
-  it("sidebar workspace menu names the active workspace and its plan on the dark palette", () => {
-    const html = renderToStaticMarkup(createElement(WorkspaceSwitcher));
-    expect(html).toContain("Switch workspace. Current: Acme");
-    expect(html).toContain("Free");
-    expect(html).not.toMatch(LIGHT);
+  it("project picker names the team workspace and lists workspaces for people in a team", () => {
+    const html = renderToStaticMarkup(createElement(ProjectSwitcher));
+    expect(html).toMatch(/>Acme<\/span><span[^>]*>Support agent</);
+    expect(html).toContain("Workspace settings");
+    expect(html).toContain(">Personal<");
   });
 
   it("gives every new workspace an address-safe slug, even from a name with no letters", () => {

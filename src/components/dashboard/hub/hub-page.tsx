@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
@@ -9,6 +9,7 @@ import { formatCost } from "@/components/dashboard/tracing/format";
 import { HUB_SORTS, sortHubProjects, type HubProjectSummary, type HubSort } from "@/lib/hub-summary";
 import { YourProjects } from "./your-projects";
 import { AccountPlanBar } from "./account-plan-bar";
+import { FirstAcross, ShareBars, firstAcross } from "./hub-panels";
 
 type HubProject = { _id: string; name: string };
 
@@ -32,11 +33,19 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
     for (const a of alertList) counts.set(a.projectId, (counts.get(a.projectId) ?? 0) + 1);
     return counts;
   }, [alertList]);
+  const alertNotes = useMemo(() => {
+    const notes = new Map<string, string>();
+    for (const a of alertList ?? []) if (!notes.has(a.projectId)) notes.set(a.projectId, a.message);
+    return notes;
+  }, [alertList]);
   const shown = useMemo(() => sortHubProjects(projects, query, sort, summaries ?? new Map()), [projects, query, sort, summaries]);
-  const total = (key: "runs24h" | "prevRuns24h" | "failed24h" | "cost24h" | "monthCost") => raw?.reduce((sum, s) => sum + s[key], 0);
+  const total = (key: "runs24h" | "prevRuns24h" | "failed24h" | "cost24h" | "monthCost" | "monthSpans") => raw?.reduce((sum, s) => sum + s[key], 0);
   const quiet = raw?.filter((s) => s.runs24h === 0).length;
   const failing = raw?.filter((s) => s.failed24h > 0).length;
   const failed = total("failed24h");
+  const [now] = useState(() => Date.now());
+  const first = useMemo(() => (summaries && alertList ? firstAcross(projects, summaries, alertList, now) : null), [projects, summaries, alertList, now]);
+  const monthSpans = total("monthSpans") ?? 0;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -71,7 +80,6 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
       </header>
 
       <div className="grid gap-3 p-4">
-        <AccountPlanBar />
         <dl className="grid grid-cols-2 border border-[#1F242C] bg-[#0E1115] sm:grid-cols-3 lg:grid-cols-5 [&>div]:border-[#1F242C] [&>div]:px-3 [&>div]:py-2.5 lg:[&>div:not(:last-child)]:border-r" aria-label="Workspace totals">
           <Cell label="Runs, 24h" value={fmt(total("runs24h"), (n) => n.toLocaleString())} sub={raw ? `${total("prevRuns24h")?.toLocaleString()} the day before` : undefined} />
           <Cell label="Failed, 24h" value={fmt(failed, (n) => n.toLocaleString())} bad={Boolean(failed)} sub={failing ? `in ${failing} project${failing === 1 ? "" : "s"}` : undefined} />
@@ -80,8 +88,10 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
           <Cell label="Quiet projects" value={fmt(quiet, String)} sub="no runs in 24h" />
         </dl>
 
+        <FirstAcross first={first} loading={!summaries || !alertList} />
+
         {shown.length ? (
-          <YourProjects projects={shown} summaries={summaries} alerts={alerts} />
+          <YourProjects projects={shown} summaries={summaries} alerts={alerts} alertNotes={alertNotes} />
         ) : (
           <p className="border border-[#1F242C] bg-[#0E1115] px-4 py-8 text-center text-[13px] text-[#9BA3AF]">
             No project name contains “{query}”. <button type="button" onClick={() => setParam("q", "", "")} className="text-[#E6E9EE] underline underline-offset-4">Clear search</button>
@@ -94,6 +104,15 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
           <Key color="#FF6B5E" text="failed" />
           <span>Click a bar to open that hour&apos;s runs.</span>
         </p>
+
+        <div className="grid gap-3 lg:grid-cols-2">
+          <ShareBars loading={!summaries} title="Spend by project, 24h" href={(id) => `/dashboard/${id}/costs`}
+            rows={projects.map((p) => { const v = summaries?.get(p._id)?.cost24h ?? 0; return { id: p._id, name: p.name, value: v, label: formatCost(v) }; })} />
+          <ShareBars loading={!summaries} title="Spans this month by project" href={(id) => `/dashboard/${id}/billing`}
+            rows={projects.map((p) => { const v = summaries?.get(p._id)?.monthSpans ?? 0; return { id: p._id, name: p.name, value: v, label: `${monthSpans ? Math.max(1, Math.round((100 * v) / monthSpans)) : 0}% of spans` }; })} />
+        </div>
+
+        <AccountPlanBar />
       </div>
     </main>
   );

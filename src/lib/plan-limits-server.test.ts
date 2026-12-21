@@ -59,18 +59,51 @@ beforeEach(() => {
   g.__returned = [];
 });
 
-test("refundPlanUsage gives spans back to the same day and month counters they were counted on", async () => {
+test("refundPlanUsage gives spans back to the counters that were charged, once", async () => {
   const at = new Date("2026-12-31T23:59:59Z");
-  await planLimitResponse({ ...free, ownerId: "o1" }, 3, at);
-  await refundPlanUsage({ ...free, ownerId: "o1" }, 2, at);
+  const reserved = { day: false, month: false };
+  await planLimitResponse({ ...free, ownerId: "o1" }, 3, at, reserved);
+  assert.deepEqual(reserved, { day: true, month: true });
+  await refundPlanUsage({ ...free, ownerId: "o1" }, 2, at, reserved);
   assert.deepEqual(g.__returned, g.__calls.map((c) => ({ key: c.key, amount: 2 })));
+  await refundPlanUsage({ ...free, ownerId: "o1" }, 2, at, reserved);
+  assert.equal(g.__returned.length, 2, "a second refund returns nothing");
   g.__returned = [];
-  await refundPlanUsage({ _id: "p2", planTier: "pro", ownerId: "o2" }, 2, at);
+  await refundPlanUsage({ _id: "p2", planTier: "pro", ownerId: "o2" }, 2, at, { day: false, month: true });
   assert.deepEqual(g.__returned.map((r) => r.key), ["ingest-month:acct:o2:2026-12"]);
   g.__returned = [];
-  await refundPlanUsage({ _id: "p3", planTier: "enterprise" }, 2, at);
-  await refundPlanUsage(free, 0, at);
+  await refundPlanUsage({ _id: "p3", planTier: "enterprise" }, 2, at, { day: true, month: true });
+  await refundPlanUsage(free, 0, at, { day: true, month: true });
   assert.equal(g.__returned.length, 0);
+});
+
+test("a counter that was down charged nothing, so a refund returns nothing", async () => {
+  g.__redisDown = true;
+  const reserved = { day: false, month: false };
+  assert.equal(await planLimitResponse(free, 1, new Date(), reserved), null);
+  assert.deepEqual(reserved, { day: false, month: false });
+  g.__redisDown = false;
+  await refundPlanUsage(free, 1, new Date(), reserved);
+  assert.equal(g.__returned.length, 0);
+});
+
+test("a request refused on the monthly limit gives its daily charge back", async () => {
+  g.__deny = ["ingest-month:"];
+  const reserved = { day: false, month: false };
+  const res = await planLimitResponse(free, 2, new Date("2026-12-10T00:00:00Z"), reserved);
+  assert.equal(res?.status, 429);
+  assert.equal(g.__returned.length, 1);
+  assert.match(g.__returned[0].key, /^ingest-day:/);
+  assert.equal(g.__returned[0].amount, 2);
+  assert.deepEqual(reserved, { day: false, month: false });
+});
+
+test("a request refused on the daily limit charged nothing", async () => {
+  g.__deny = ["ingest-day:"];
+  const reserved = { day: false, month: false };
+  assert.equal((await planLimitResponse(free, 1, new Date(), reserved))?.status, 429);
+  assert.equal(g.__returned.length, 0);
+  assert.deepEqual(reserved, { day: false, month: false });
 });
 
 test("planLimitResponse skips counting for zero spans", async () => {

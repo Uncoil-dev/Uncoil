@@ -1,5 +1,6 @@
 "use client";
 
+import { appHref } from "@/lib/app-links";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { motion, useInView } from "framer-motion";
@@ -232,7 +233,7 @@ export function BrokeBento() {
         </h2>
           <div>
             <p className="max-w-[46ch] text-[16px] leading-7 text-[#eceae3]/70">The error shows up at the end, but the cause is often earlier. Uncoil marks the first step that failed and tells you what went wrong.</p>
-            <Link href="/demo/project/tracing" className="mt-5 inline-flex min-h-12 items-center gap-2 bg-[#f4d44d] px-6 text-[15px] text-[#090909] shadow-[5px_5px_0_0_#eceae3] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
+            <Link href={appHref("/demo/project/tracing")} className="mt-5 inline-flex min-h-12 items-center gap-2 bg-[#f4d44d] px-6 text-[15px] text-[#090909] shadow-[5px_5px_0_0_#eceae3] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
               Open a failed run <ArrowRight aria-hidden="true" className="size-4" />
             </Link>
           </div>

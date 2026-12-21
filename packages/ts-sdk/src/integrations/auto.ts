@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { traced, isInsideWrapped, providerFromBaseURL, withGuardSignal } from "./providers";
 import type { IntegrationOptions } from "./observation";
@@ -20,10 +21,10 @@ const esmImport = new Function("name", "return import(name)") as (name: string) 
  * can `require` an ES module (and hand back the copy the app imported); older versions throw, and the asynchronous
  * import in `initTargets` patches it a moment later instead.
  */
-function requireEsmBuild(module: string, exportName: string): any {
+function requireEsmBuild(module: string, exportName: string): unknown {
   try {
     const path = require.resolve(module).replace(/\.js$/, ".mjs");
-    return existsSync(path) ? require(path)?.[exportName] : undefined;
+    return existsSync(path) ? createRequire(__filename)(path)?.[exportName] : undefined;
   } catch {
     return undefined;
   }

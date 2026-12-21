@@ -1,12 +1,13 @@
 import { createClient } from "@convex-dev/better-auth";
 import { dash, sentinel } from "@better-auth/infra";
 import { convex } from "@convex-dev/better-auth/plugins";
-import type { GenericCtx } from "@convex-dev/better-auth/utils";
+import { isActionCtx, type GenericCtx } from "@convex-dev/better-auth/utils";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { organization } from "better-auth/plugins";
 import { APIError } from "better-auth/api";
 import { components, internal } from "../_generated/api";
 import type { DataModel } from "../_generated/dataModel";
+import type { GenericActionCtx } from "convex/server";
 import authConfig from "../auth.config";
 import schema from "./schema";
 import { ac, roles } from "./roles";
@@ -41,6 +42,15 @@ async function sendRenderedEmail(to: string, email: RenderedEmail, idempotencyKe
   const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", replyTo: "kb@uncoil.dev", to, subject: email.subject, html: email.html, text: email.text, idempotencyKey });
   if (outcome.notConfigured) console.info("[auth-email] no email key set, email skipped:", email.subject);
   else if (!outcome.ok) console.error("[auth-email] invitation email returned", outcome.status ?? "no answer");
+}
+
+/** All password hashing and checks go through `convex/passwordHashing.ts`, which uses Node's native scrypt. */
+function nativePasswordHashing(ctx: GenericActionCtx<DataModel>) {
+  return {
+    hash: (password: string) => ctx.runAction(internal.passwordHashing.hash, { password }),
+    verify: ({ hash, password }: { hash: string; password: string }) =>
+      ctx.runAction(internal.passwordHashing.verify, { hash, password }),
+  };
 }
 
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
@@ -80,6 +90,9 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
   database,
   emailAndPassword: {
     enabled: true,
+    // Auth requests run as Convex HTTP actions. Hash in the Node.js runtime there: the
+    // default runtime's pure JavaScript scrypt held every sign-up and sign-in for ~15 s.
+    ...(isActionCtx(ctx) ? { password: nativePasswordHashing(ctx) } : {}),
     minPasswordLength: 8,
     maxPasswordLength: 128,
     resetPasswordTokenExpiresIn: 60 * 60,

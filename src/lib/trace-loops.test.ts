@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { findRepeatedToolCalls, type LoopSpan } from "./trace-loops";
+import { canonicalPayload, findRepeatedToolCalls, type LoopSpan } from "./trace-loops";
+
+describe("canonicalPayload", () => {
+  it("ignores JSON key order and whitespace and trims plain text", () => {
+    expect(canonicalPayload('{ "b": [ {"y":1,"x":2} ], "a": 1 }')).toBe(canonicalPayload('{"a":1,"b":[{"x":2,"y":1}]}'));
+    expect(canonicalPayload("  done \n")).toBe("done");
+  });
+
+  it("never lets rounding make different numbers compare equal", () => {
+    expect(canonicalPayload('{"id":12345678901234567890}')).not.toBe(canonicalPayload('{"id":12345678901234567891}'));
+    expect(canonicalPayload("12345678901234567890")).not.toBe(canonicalPayload("12345678901234567891"));
+    expect(canonicalPayload('{"n":1.0}')).not.toBe(canonicalPayload('{"n":1}'));
+    expect(canonicalPayload('{"b":"12345678901234567890","a":1}')).toBe(canonicalPayload('{"a":1,"b":"12345678901234567890"}'));
+  });
+});
 
 const call = (spanId: string, toolName: string, input: string, output = "ok", spanType = "tool_call"): LoopSpan => ({ spanId, spanType, toolName, input, output });
 

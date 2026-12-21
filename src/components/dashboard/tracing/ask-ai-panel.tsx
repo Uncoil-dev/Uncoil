@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { useFeedback } from "./feedback";
+import { failedChecksFor, useFeedback } from "./feedback";
+import { OLDER_CHECKS_NOT_READ, askPanelIntro } from "@/lib/run-verdict";
 import { CHECK_QUESTION, quickAnswer, demoAnswer, stepName, SUGGESTED_QUESTIONS, type AskSpan } from "@/lib/ask-ai";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
@@ -16,8 +17,11 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
   projectId: string; runId: string; spans: AskSpan[]; onSelectStep: (spanId: string) => void; initialQuestion?: string;
 }) {
   const feedback = useFeedback(projectId, [runId], projectId !== DEMO_PROJECT_ID);
-  const check = feedback.failedChecks[runId];
-  const passed = feedback.passedChecks[runId]?.join(", ");
+  const failedNames = failedChecksFor(feedback, runId);
+  const check = failedNames[0];
+  const incomplete = Boolean(feedback.checksIncomplete?.[runId]);
+  // Every answer for a run with unread older checks says so, so a clean answer is not read as "all checks passed".
+  const withNote = (text: string) => incomplete && !text.includes(OLDER_CHECKS_NOT_READ) ? `${text}\n\n${OLDER_CHECKS_NOT_READ}, so other checks may exist.` : text;
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState(initialQuestion ?? "");
   const [busy, setBusy] = useState(false);
@@ -43,7 +47,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
     if (check && text === CHECK_QUESTION) {
       const result = quickAnswer(text, spans);
       if (result) {
-        setMessages((current) => [...current, { role: "assistant", text: result.answer, stepIds: result.stepIds, source: "basic" }]);
+        setMessages((current) => [...current, { role: "assistant", text: withNote(result.answer), stepIds: result.stepIds, source: "basic" }]);
         setBusy(false);
         return;
       }
@@ -51,7 +55,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
     if (projectId === DEMO_PROJECT_ID) {
       // The demo has no signed-in account, so the server would refuse the question.
       const { answer, stepIds } = demoAnswer(text, spans);
-      setMessages((current) => [...current, { role: "assistant", text: answer, stepIds, source: "basic" }]);
+      setMessages((current) => [...current, { role: "assistant", text: withNote(answer), stepIds, source: "basic" }]);
       setBusy(false);
       return;
     }
@@ -59,14 +63,14 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
     abort.current = controller;
     try {
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/ask`, {
-        method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ question: text, history, stream: true }),
+        method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ question: text, history, stream: true, ...(incomplete ? { checksIncomplete: true } : {}) }),
       });
       const type = response.headers.get("content-type") ?? "";
       if (!response.ok || !type.includes("ndjson") || !response.body) {
         const body = await response.json().catch(() => ({})) as { answer?: string; stepIds?: string[]; source?: "ai" | "basic"; error?: string };
         if (response.status === 402) { setMessages((current) => [...current, { role: "upgrade", text: body.error ?? "Ask AI is part of Pro." }]); return; }
         if (!response.ok || !body.answer) throw new Error(body.error ?? "Something went wrong. Please try again.");
-        setMessages((current) => [...current, { role: "assistant", text: body.answer!, stepIds: body.stepIds ?? [], source: body.source ?? "basic" }]);
+        setMessages((current) => [...current, { role: "assistant", text: withNote(body.answer!), stepIds: body.stepIds ?? [], source: body.source ?? "basic" }]);
         return;
       }
       const reader = response.body.getReader();
@@ -94,7 +98,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
       const result = final as { answer?: string; stepIds?: string[]; source?: "ai" | "basic" } | null;
       const answer = result?.answer ?? live.trim();
       if (!answer) throw new Error("No answer came back. Please try again.");
-      setMessages((current) => [...current, { role: "assistant", text: answer, stepIds: result?.stepIds ?? [], source: result?.source ?? "ai" }]);
+      setMessages((current) => [...current, { role: "assistant", text: withNote(answer), stepIds: result?.stepIds ?? [], source: result?.source ?? "ai" }]);
     } catch (reason) {
       if (controller.signal.aborted) return;
       setMessages((current) => [...current, { role: "error", text: reason instanceof Error ? reason.message : "Something went wrong. Please try again." }]);
@@ -117,7 +121,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
       <div data-lenis-prevent className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
         {messages.length === 0 ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm leading-6 text-[#C9CED6]">{check ? `Check “${check}” returned false. Compare the answer with the evaluator rule.` : passed ? `Quality checks passed on this run (${passed}). Ask anything about it. Answers point to the exact steps they come from.` : `Ask anything about this run. Answers point to the exact steps they come from.${feedback.checksLoaded ? " No pass or fail check has scored it." : ""}`}</p>
+            <p className="text-sm leading-6 text-[#C9CED6]">{askPanelIntro({ failed: failedNames, passed: feedback.passedChecks[runId] ?? [], incomplete, checksLoaded: feedback.checksLoaded })}</p>
             <div className="flex flex-col gap-1.5">
               {(check ? [CHECK_QUESTION, ...SUGGESTED_QUESTIONS.slice(1)] : SUGGESTED_QUESTIONS).map((question) => (
                 <button key={question} type="button" onClick={() => void ask(question)} className="rounded-md border border-[#262C35] bg-[#111418] px-3 py-2 text-left text-sm text-[#E6E9EE] hover:border-[#4A5260]">{question}</button>

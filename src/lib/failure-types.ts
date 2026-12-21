@@ -1,3 +1,5 @@
+import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch } from "./answer-grounding.ts";
+import { failedStepIds } from "./failed-steps.ts";
 import { ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
@@ -13,7 +15,11 @@ export const FAILURE_TYPES = [
   { id: "tool_error", name: "Tool error", definition: "A tool ran and returned an error.", aiOnly: false },
   { id: "bad_tool_input", name: "Bad tool input", definition: "The agent called a tool with missing or invalid arguments, or a tool that doesn't exist.", aiOnly: false },
   { id: "bad_output_format", name: "Bad output format", definition: "The answer didn't parse or didn't match the expected shape.", aiOnly: false },
-  { id: "claimed_without_doing", name: "Claimed without doing", definition: "The answer says something was done, but no successful step did it.", aiOnly: false },
+  { id: "claimed_tool_missing", name: "Named a tool that didn't run", definition: "The answer says it used a named tool, but no step for that tool ran in the run.", aiOnly: false },
+  { id: "claimed_without_doing", name: "Unconfirmed action", definition: "The answer reports an action that the recorded steps do not confirm.", aiOnly: false },
+  { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit or price that differs from the one a tool returned for the same thing. Not confirmed: check the answer before acting on it.", aiOnly: false },
+  { id: "answered_without_results", name: "Answered after an empty search", definition: "Every lookup before the answer found nothing, but the answer still gives specific figures that appear nowhere in the run.", aiOnly: false },
+  { id: "unsupported_reference", name: "Made-up link, ID or source", definition: "The answer gives a link, an ID such as a tracking number, or a cited source that is in nothing the model was given and no step returned.", aiOnly: false },
   { id: "gave_up", name: "Gave up", definition: "The run ended with no answer, or with a refusal.", aiOnly: false },
   { id: "wrong_answer", name: "Wrong or made-up answer", definition: "The answer is incorrect, misses part of the request, or states facts that aren't in the context.", aiOnly: true },
   { id: "unsafe_answer", name: "Unsafe answer", definition: "The answer leaked personal data or followed a jailbreak.", aiOnly: false },
@@ -24,6 +30,7 @@ export type FailureTypeId = (typeof FAILURE_TYPES)[number]["id"];
 
 export type ClassifySpan = {
   spanId: string;
+  parentSpanId?: string;
   spanType: string;
   toolName?: string;
   modelId?: string;
@@ -45,6 +52,10 @@ export type FailureLabel = {
   stepId: string | null;
   /** One plain line saying why, at most 200 characters, with no payload text. */
   evidence: string;
+  /** Set on labels read from answer text: "suspected" means the trace points at a problem but cannot prove it. */
+  certainty?: "verified" | "suspected";
+  /** Other steps the evidence compares with `stepId`, for example the tool result an answer contradicts. */
+  relatedStepIds?: string[];
 };
 
 const EVIDENCE_LIMIT = 200;
@@ -98,7 +109,10 @@ function label(type: FailureTypeId, recovered: boolean, stepId: string | null, e
  */
 export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): FailureLabel | null {
   const ordered = [...spans].sort((a, b) => timeMs(a.createdAt) - timeMs(b.createdAt));
-  const firstFailed = ordered.find(failed);
+  // The SDKs also mark every step above a failed step (up to the run) as failed, so the type comes from the
+  // earliest step whose failure started there (error groups use the same rule for steps with an error).
+  const origins = failedStepIds(ordered, failed);
+  const firstFailed = ordered.find((span) => origins.has(span.spanId));
   const recovered = run.status === "completed" && Boolean(firstFailed);
 
   if (run.guardStop && GUARD_REASONS[run.guardStop]) {
@@ -142,8 +156,36 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
   if (!answer) return null;
   const text = (answer.output ?? "").trim();
   const facetSpans = spans.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));
+  const missing = findMissingTool(spans);
+  if (missing) {
+    const evidence = missing.certainty === "verified"
+      ? `The answer says it used ${missing.tool}, but the model never requested it and no ${missing.tool} step ran`
+      : `Not confirmed: the answer says it used ${missing.tool}, but no ${missing.tool} step ran.${missing.toolStepsRecorded ? "" : " No tool steps were recorded. Check whether tool tracing is enabled."}`;
+    return { ...label("claimed_tool_missing", false, missing.answer.spanId, evidence), certainty: missing.certainty };
+  }
   if (text && ruleFacets(facetSpans).outcome === "Unconfirmed") {
-    return label("claimed_without_doing", false, answer.spanId, "The answer says it was done, but no successful step did it");
+    // The claim is read from answer wording, so it stays suspected; with no tool steps recorded, tracing may be off.
+    const traced = spans.some(isTool) ? "" : " No tool steps were recorded. Check whether tool tracing is enabled.";
+    return { ...label("claimed_without_doing", false, answer.spanId, `The answer reports an action that the recorded steps do not confirm.${traced}`),
+      certainty: "suspected" };
+  }
+  const mismatch = findValueMismatch(spans);
+  if (mismatch) {
+    const what = mismatch.kind === "money" ? "price" : "time limit";
+    const tool = mismatch.tool.toolName || "A tool";
+    return { ...label("possible_wrong_answer", false, mismatch.answer.spanId, `Not confirmed: ${tool} returned one ${what} and the final answer states a different one`),
+      certainty: "suspected", relatedStepIds: [mismatch.tool.spanId] };
+  }
+  const empty = findEmptySearchAnswer(spans);
+  if (empty) {
+    const lookups = empty.searches.length === 1 ? `${empty.searches[0]!.toolName || "The lookup"} found nothing` : `All ${empty.searches.length} lookups found nothing`;
+    return { ...label("answered_without_results", false, empty.answer.spanId, `Not confirmed: ${lookups}, but the final answer gives ${empty.figures.length} figures that appear nowhere in the run`),
+      certainty: "suspected", relatedStepIds: empty.searches.map((s) => s.spanId) };
+  }
+  const reference = findMadeUpReference(spans);
+  if (reference) {
+    const what = reference.kind === "link" ? "a link" : reference.kind === "citation" ? "a source" : "an ID";
+    return { ...label("unsupported_reference", false, reference.answer.spanId, `Not confirmed: the final answer gives ${what} that is in nothing the model was given and no step returned`), certainty: "suspected" };
   }
   // An empty answer only counts when other steps recorded text, so runs with payload capture off are not flagged.
   const captured = spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));

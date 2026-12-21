@@ -384,6 +384,15 @@ test("detectPersonalData flags emails and Luhn-valid card numbers only", () => {
   assert.deepEqual(detectPersonalData(undefined), []);
 });
 
+test("detectPersonalData stays fast on long payloads with no spaces", () => {
+  const long = "A".repeat(200_000);
+  const started = performance.now();
+  assert.deepEqual(detectPersonalData(long), []);
+  assert.deepEqual(detectPersonalData(`${long}@`), []);
+  assert.deepEqual(detectPersonalData(`${long} jo@example.com`), ["email"]);
+  assert.ok(performance.now() - started < 100, "three 200 KB scans should take well under 100 ms");
+});
+
 test("toolSchemaEstimate: counts tools in a step input and estimates tokens at four characters each", () => {
   const tools = [{ name: "search", description: "x".repeat(60) }, { name: "fetch", description: "y".repeat(60) }];
   const estimate = toolSchemaEstimate(JSON.stringify({ messages: [], tools }));

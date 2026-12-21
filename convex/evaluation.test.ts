@@ -2,7 +2,8 @@
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import { latestChecks } from "./evaluation";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -194,13 +195,61 @@ test("API boolean checks flag completed runs without becoming thumbs", async () 
       projectId, traceId: "run", internalSecret: "test-key", kind: "text", dataType: "boolean", scoreName: "policy", value,
     });
     await send(false);
-    expect(await owner.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: { run: "policy" }, passedChecks: {} });
-    expect(await outsider.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: {}, passedChecks: {} });
+    expect(await owner.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: { run: "policy" }, passedChecks: {}, allFailedChecks: { run: ["policy"] }, checksIncomplete: {} });
+    expect(await outsider.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: {}, passedChecks: {}, allFailedChecks: {}, checksIncomplete: {} });
     expect(await owner.query(api.evaluation.feedbackCounts, args)).toEqual({ run: { up: 0, down: 0 } });
     await send(true);
     // A passing result is recorded evidence too, unlike a run no check has scored.
-    expect(await owner.query(api.evaluation.traceFeedback, { projectId, traceIds: ["run", "unscored"] })).toEqual({ ratings: {}, failedChecks: {}, passedChecks: { run: ["policy"] } });
+    expect(await owner.query(api.evaluation.traceFeedback, { projectId, traceIds: ["run", "unscored"] })).toEqual({ ratings: {}, failedChecks: {}, passedChecks: { run: ["policy"] }, allFailedChecks: {}, checksIncomplete: {} });
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+async function seedChecks(t: Awaited<ReturnType<typeof setup>>["t"], projectId: Id<"projects">, traceId: string, results: [string, boolean][], startAt = 1000) {
+  await t.run(async (ctx) => {
+    for (const [i, [name, value]] of results.entries()) {
+      await ctx.db.insert("scores", { projectId, traceId, name, value, dataType: "boolean", source: "user", createdBy: "owner", createdAt: startAt + i });
+    }
+  });
+}
+
+test("every failed check is listed newest first, while the single failed check stays the newest", async () => {
+  const { t, owner, outsider, projectId } = await setup();
+  await seedChecks(t, projectId, "s04", [["format", true], ["tone", false], ["accuracy", false]]);
+  const args = { projectId, traceIds: ["s04"] };
+  const result = await owner.query(api.evaluation.traceFeedback, args);
+  expect(result.allFailedChecks).toEqual({ s04: ["accuracy", "tone"] });
+  expect(result.failedChecks).toEqual({ s04: "accuracy" });
+  expect(result.passedChecks).toEqual({ s04: ["format"] });
+  expect(result.checksIncomplete).toEqual({});
+  expect((await outsider.query(api.evaluation.traceFeedback, args)).allFailedChecks).toEqual({});
+});
+
+test("repeated results use the newest, and a check that failed then passed counts as passed", async () => {
+  const { t, owner, projectId } = await setup();
+  await seedChecks(t, projectId, "run", [["tone", false], ["accuracy", true], ["tone", true], ["accuracy", false], ["format", false], ["format", false]]);
+  const result = await owner.query(api.evaluation.traceFeedback, { projectId, traceIds: ["run"] });
+  expect(result.allFailedChecks).toEqual({ run: ["format", "accuracy"] });
+  expect(result.passedChecks).toEqual({ run: ["tone"] });
+});
+
+test("a run with more scores than the read limit is marked incomplete, one with exactly the limit is not", async () => {
+  const { t, owner, projectId } = await setup();
+  const names = (count: number): [string, boolean][] => Array.from({ length: count }, (_, i) => [`check_${i}`, i !== 0]);
+  await seedChecks(t, projectId, "over", names(51));
+  await seedChecks(t, projectId, "exact", names(50));
+  await seedChecks(t, projectId, "short", names(49));
+  const result = await owner.query(api.evaluation.traceFeedback, { projectId, traceIds: ["over", "exact", "short"] });
+  expect(result.checksIncomplete).toEqual({ over: true });
+  // The oldest of 51 results (check_0, the only failure) is not read.
+  expect(result.passedChecks.over).toHaveLength(50);
+  expect(result.allFailedChecks).toEqual({ exact: ["check_0"], short: ["check_0"] });
+  expect(result.passedChecks.exact).toHaveLength(49);
+});
+
+test("latestChecks ignores span scores, thumbs and non boolean scores", () => {
+  const score = (extra: Record<string, unknown>) => ({ name: "n", dataType: "boolean", value: false, source: "api", createdAt: 1, ...extra }) as unknown as Doc<"scores">;
+  const result = latestChecks([score({ name: "a", spanId: "s1" }), score({ name: "feedback" }), score({ name: "num", dataType: "numeric", value: 0 }), score({ name: "b" })]);
+  expect(result).toEqual({ failed: ["b"], passed: [], incomplete: false });
 });

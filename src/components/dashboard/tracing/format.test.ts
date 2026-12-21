@@ -11,6 +11,7 @@ import {
   errorRateHint,
   errorRateShare,
   runRecovered,
+  comparePair,
   chatMessages,
   startingQuery,
   unchangedPrefix,
@@ -668,4 +669,12 @@ test("diagnostic text alone does not count as a failed step", () => {
   const step = { spanId: "a", spanType: "tool", createdAt: "2026-01-01 10:00:00", errorType: "", errorMessage: "retry", output: "ok" };
   assert.equal(firstProblemSpan([step]), null);
   assert.equal(failedStepIds([step]).size, 0);
+});
+
+test("the compare picker pairs a failed run with a healthy one and treats recovered runs as healthy", () => {
+  const run = (runId: string, errorCount: number, recovered = 0) => ({ runId, errorCount, recovered });
+  const runs = [run("retried", 1, 1), run("failed", 2), run("clean", 0)];
+  const pair = comparePair(runs);
+  assert.deepEqual([pair.bad.runId, pair.good.runId], ["failed", "clean"]);
+  assert.deepEqual([comparePair([run("retried", 1, 1), run("clean", 0)]).bad.runId], ["retried"]);
 });

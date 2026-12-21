@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, ensureRunLabelsTable, failureImpact, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, findSubjectRuns, deleteRunAnalytics, getSpansForRun, getStoredSpanText, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
+const { sqlString, IS_ERROR, ensureRunLabelsTable, failureImpact, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, findSubjectRuns, deleteRunAnalytics, getSpansForRun, getStoredSpanText, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown, traceTopicInputs } =
   await import("./tinybird.ts");
 
 const { traceStats, traceHistogram, traceFacets } = await import("./tinybird.ts");
@@ -466,4 +466,22 @@ test("client metadata cannot override span timing or leak the storage key", asyn
   const [step] = await getSpansForRun("r", "p");
   assert.equal(step.createdAt, "2026-01-01 12:00:00.042");
   assert.deepEqual(JSON.parse(String(step.metadata)), { custom: 7 });
+});
+
+test("costBreakdown counts failed runs, not runs that finished after a retry", async () => {
+  const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
+  await costBreakdown("proj_1", filters);
+  const totals = calls.map((call) => String(call.init.body)).find((body) => body.includes("AS erroredTraces")) ?? "";
+  assert.match(totals, /errorCount > 0 AND NOT recovered/);
+  assert.ok(!totals.includes(`uniqExactIf(runId, ${IS_ERROR})`));
+});
+
+test("topic inputs flag only runs that ended failed", async () => {
+  reply = () => Response.json({ data: [
+    { runId: "retried", firstInput: "a", errorCount: 1, recovered: 1, timeoutCount: 0, matched: 3 },
+    { runId: "failed", firstInput: "b", errorCount: 1, recovered: 0, timeoutCount: 0, matched: 3 },
+    { runId: "clean", firstInput: "c", errorCount: 0, recovered: 0, timeoutCount: 0, matched: 3 },
+  ] });
+  const { traces } = await traceTopicInputs("proj_1", { fromMs: 0, toMs: 1 } as Parameters<typeof traceTopicInputs>[1]);
+  assert.deepEqual(traces.map((trace) => [trace.runId, trace.hasError]), [["retried", false], ["failed", true], ["clean", false]]);
 });

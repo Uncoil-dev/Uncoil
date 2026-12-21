@@ -503,7 +503,7 @@ export type TraceListRow = {
   llmCalls?: number; toolCalls?: number; slowestStepMs?: number; slowestStepName?: string; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
   firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string;
   runId: string; traceName: string; startedAt: string; lastSeenAt: string; durationMs: number;
-  spanCount: number; errorCount: number; totalCostUsd: number; inputTokens: number; outputTokens: number;
+  spanCount: number; errorCount: number; recovered?: number | boolean; totalCostUsd: number; inputTokens: number; outputTokens: number;
   modelId: string; endUserId: string; sessionId: string; environment: string; release: string;
   tags: string[]; inputPreview: string; outputPreview: string;
 };
@@ -902,9 +902,9 @@ export const TOPIC_TRACE_LIMIT = 2000;
 /** The first input and error or timeout flag of the newest traces matching the filters, plus how many traces matched. */
 export async function traceTopicInputs(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);
-  const rows = await tinybirdRows<{ runId: string; firstInput: string; errorCount: number; timeoutCount: number; matched: number }>(`
-    SELECT runId, firstInput, errorCount, timeoutCount, count() OVER () AS matched FROM (
-      SELECT runId, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, countIf(timedOut) AS timeoutCount,
+  const rows = await tinybirdRows<{ runId: string; firstInput: string; errorCount: number; recovered: number; timeoutCount: number; matched: number }>(`
+    SELECT runId, firstInput, errorCount, recovered, timeoutCount, count() OVER () AS matched FROM (
+      SELECT runId, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, countIf(timedOut) AS timeoutCount,
         sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
         substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 2000) AS firstInput
       FROM ${uniqueSpans(where)} GROUP BY runId ${having})
@@ -912,7 +912,7 @@ export async function traceTopicInputs(projectId: string, filters: TraceListFilt
     LIMIT ${TOPIC_TRACE_LIMIT}`);
   return {
     total: Number(rows[0]?.matched ?? 0),
-    traces: rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0, timedOut: Number(row.timeoutCount) > 0 })),
+    traces: rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0 && !Number(row.recovered), timedOut: Number(row.timeoutCount) > 0 })),
   };
 }
 
@@ -1710,7 +1710,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
 
   const meta = metaKey ? metadataKey(metaKey) : null;
   const [totals, perTrace, previous, series, groups, top, metaRows] = await Promise.all([
-    tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, uniqExactIf(runId, ${IS_ERROR}) AS erroredTraces, count() AS steps,
+    tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, (SELECT countIf(${FAILED_RUN}) FROM (SELECT runId, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered FROM ${uniqueSpans(scope)} GROUP BY runId)) AS erroredTraces, count() AS steps,
       countIf(modelId != '') AS modelCalls, countIf(modelId != '' AND costUsd = 0 AND inputTokens + outputTokens > 0) AS unpricedCalls FROM ${uniqueSpans(scope)}`),
     tinybirdRows<Record<string, number>>(`SELECT quantileExact(0.5)(cost) AS p50, quantileExact(0.95)(cost) AS p95, max(cost) AS maxCost FROM (SELECT runId, sum(costUsd) AS cost FROM ${uniqueSpans(scope)} GROUP BY runId)`),
     tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, uniqExact(runId) AS traces FROM ${uniqueSpans(before)}`),
@@ -1745,7 +1745,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
     metadata: meta ? { key: meta, rows: metaRows.map((row) => ({ key: String(row.key), calls: num(row.calls), traces: num(row.traces), costUsd: num(row.costUsd), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens), avgLatencyMs: num(row.avgLatencyMs) })) } : null,
     topTraces: top.rows.map((row) => ({
       runId: row.runId, traceName: row.traceName, startedAt: row.startedAt, costUsd: num(row.totalCostUsd), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens),
-      durationMs: num(row.durationMs), modelId: row.modelId, errored: num(row.errorCount) > 0,
+      durationMs: num(row.durationMs), modelId: row.modelId, errored: num(row.errorCount) > 0 && !row.recovered,
     })),
   };
 }

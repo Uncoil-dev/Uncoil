@@ -89,3 +89,56 @@ test("customer rows are identical before and after internal ingestion", async ()
   });
   expect(key(await load(t))).toBe(before);
 });
+
+const countQueries = (t: ReturnType<typeof convexTest>) => t.run(async (ctx) => {
+  let n = 0;
+  const db = new Proxy(ctx.db, { get: (target, key) => (key === "query" ? (...args: Parameters<typeof target.query>) => { n++; return target.query(...args); } : Reflect.get(target, key)) });
+  const data = await loadCustomerData({ ...ctx, db } as typeof ctx);
+  return { n, data: { openAlertCount: data.openAlertCount, alertDocs: data.alertDocs.length } };
+});
+
+test("an unresolved alert on a project idle for 15 days still counts, resolved and internal ones do not", async () => {
+  const t = convexTest(schema, modules);
+  const old = new Date(Date.now() - 15 * 24 * 3600 * 1000).toISOString();
+  await t.run(async (ctx) => {
+    const idle = await ctx.db.insert("projects", { name: "Idle", clerkOrgId: "o1", clerkUserId: "u1" });
+    const internal = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "o2", clerkUserId: "u2", isInternalTest: true });
+    await ctx.db.insert("agentRuns", run(idle, 1, { startedAt: old }));
+    const alert = (projectId: Id<"projects">, extra = {}) => ctx.db.insert("alerts", { projectId, runId: "r1", type: "run_failed", message: "x", triggeredAt: old, ...extra });
+    await alert(idle, { state: "active" });
+    await alert(idle); // older rows have no state and count as open
+    await alert(idle, { state: "resolved" });
+    await alert(internal, { state: "active" });
+  });
+  const { data } = await countQueries(t);
+  expect(data.openAlertCount).toBe(2);
+});
+
+test("rule-based alerts on a project with no runs count as open", async () => {
+  const t = convexTest(schema, modules);
+  await t.run(async (ctx) => {
+    const quiet = await ctx.db.insert("projects", { name: "Quiet", clerkOrgId: "o", clerkUserId: "u" });
+    await ctx.db.insert("alerts", { projectId: quiet, runId: "rule", type: "cost_exceeded", message: "x", triggeredAt: new Date().toISOString(), state: "active" });
+  });
+  const { data } = await countQueries(t);
+  expect(data.openAlertCount).toBe(1);
+  expect(data.alertDocs).toBe(1);
+});
+
+test("open alerts past the newest hundred are all counted, and the reads do not grow with the project count", async () => {
+  const t = convexTest(schema, modules);
+  const seed = (projects: number) => t.run(async (ctx) => {
+    for (let i = 0; i < projects; i++) {
+      const id = await ctx.db.insert("projects", { name: `P${i}`, clerkOrgId: `o${i}`, clerkUserId: `u${i}` });
+      if (i < 3) for (let k = 0; k < 60; k++) await ctx.db.insert("alerts", { projectId: id, runId: `r${k}`, type: "run_failed", message: "x", triggeredAt: new Date().toISOString(), state: "active" });
+    }
+  });
+  await seed(10);
+  const small = await countQueries(t);
+  await seed(30);
+  const large = await countQueries(t);
+  expect(small.data.openAlertCount).toBe(180);
+  expect(large.data.openAlertCount).toBe(360);
+  // Alerts cost the same number of queries at 10 and 40 projects; only the per-project run reads grow.
+  expect(large.n - small.n).toBe(30);
+});

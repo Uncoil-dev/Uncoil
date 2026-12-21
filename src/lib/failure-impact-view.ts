@@ -8,6 +8,8 @@ export type FailureTypeView = FailureImpactRow & {
   share: number;
   /** Change against the period before, as a fraction (0.2 = up 20%), or null when there was nothing before. */
   trend: number | null;
+  /** The period before had only a few runs, so the percentage is shown with the raw counts instead. */
+  trendSparse: boolean;
   /** The type had no runs in the period before, while other types did (so a project's first period shows no New marks). */
   isNew: boolean;
 };
@@ -15,7 +17,10 @@ export type FailureSort = "runs" | "cost";
 export type ChartBucket = { bucket: string; bands: { id: string; name: string; runs: number }[] };
 
 const known = new Map(FAILURE_TYPES.map((type) => [type.id as string, type]));
-const change = (now: number, before: number) => (before > 0 ? (now - before) / before : null);
+/** A prior count below this is too sparse for a percentage to mean much. */
+export const MIN_TREND_BASE = 5;
+const sparse = (before: number) => before > 0 && before < MIN_TREND_BASE;
+const change =(now: number, before: number) => (before > 0 ? (now - before) / before : null);
 
 /** Headline figures and one row per failure type, from the impact query's rows. Unknown type ids are left out. */
 export function failureImpactView(rows: FailureImpactRow[], sort: FailureSort = "runs") {
@@ -27,7 +32,7 @@ export function failureImpactView(rows: FailureImpactRow[], sort: FailureSort = 
     const type = known.get(row.failureType)!;
     return {
       ...row, id: type.id, name: type.name, definition: type.definition,
-      share: failedRuns ? row.runs / failedRuns : 0, trend: change(row.runs, row.previousRuns), isNew: row.previousRuns === 0 && previousFailed > 0,
+      share: failedRuns ? row.runs / failedRuns : 0, trend: change(row.runs, row.previousRuns), trendSparse: sparse(row.previousRuns), isNew: row.previousRuns === 0 && previousFailed > 0,
     };
   });
   const order = FAILURE_TYPES.map((type) => type.id as string);
@@ -39,7 +44,7 @@ export function failureImpactView(rows: FailureImpactRow[], sort: FailureSort = 
     failedShare: allRuns ? failedRuns / allRuns : 0,
     costUsd: types.reduce((sum, row) => sum + row.costUsd, 0),
     wastedAfterFailureUsd: types.reduce((sum, row) => sum + row.wastedAfterFailureUsd, 0),
-    trend: change(failedRuns, previousFailed),
+    trend: change(failedRuns, previousFailed), trendSparse: sparse(previousFailed), previousFailed,
     types,
   };
 }

@@ -38,6 +38,16 @@ it("reports the same error rate as the Tracing page for the same runs", () => {
   expect(view.recoveredRuns).toBe(2);
 });
 
+it("keeps the raw trend but flags a sparse prior count", () => {
+  const view = failureImpactView([row("looped", 12, 2), row("tool_error", 10, 5), row("gave_up", 3, 0)]);
+  const byId = Object.fromEntries(view.types.map((type) => [type.id, type]));
+  expect(byId.looped).toMatchObject({ trend: 5, trendSparse: true });
+  expect(byId.tool_error).toMatchObject({ trend: 1, trendSparse: false });
+  expect(byId.gave_up).toMatchObject({ trend: null, trendSparse: false });
+  expect(failureImpactView([row("looped", 3, 1)])).toMatchObject({ trend: 2, trendSparse: true });
+  expect(failureImpactView([row("looped", 30, 20)])).toMatchObject({ trend: 0.5, trendSparse: false });
+});
+
 describe("failureChart", () => {
   it("keeps the busiest types as their own bands and adds the rest up as Other", () => {
     const ids = ["looped", "timed_out", "tool_error", "gave_up", "model_call_failed", "bad_tool_input", "other_error"];

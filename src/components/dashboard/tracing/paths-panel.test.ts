@@ -1,5 +1,29 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { pathLabel, pathsRequest, percent } from "./paths-panel";
+import { PathsPanel, pathLabel, pathsRequest, percent, panelOpenFromStorage } from "./paths-panel";
+
+describe("summary panels start collapsed", () => {
+  it("opens only for a stored open choice and keeps a stored closed choice closed", () => {
+    expect(panelOpenFromStorage(null)).toBe(false);
+    expect(panelOpenFromStorage("closed")).toBe(false);
+    expect(panelOpenFromStorage("open")).toBe(true);
+  });
+
+  it("renders a collapsed disclosure button with aria-expanded false and no loading text", () => {
+    const html = renderToStaticMarkup(createElement(PathsPanel, { projectId: "p1", params: new URLSearchParams(), open: false, onToggle: () => {}, onSelect: () => {} }));
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Common paths");
+    expect(html).not.toContain("Loading paths");
+  });
+});
+
+describe("paths panel on phones", () => {
+  it("makes the open and close bar a 40px tap target", () => {
+    const html = renderToStaticMarkup(createElement(PathsPanel, { projectId: "p1", params: new URLSearchParams(), open: false, onToggle: () => {}, onSelect: () => {} }));
+    expect(html.match(/<button [^>]*aria-expanded[^>]*>/)![0]).toContain("max-sm:py-3");
+  });
+});
 
 describe("paths panel", () => {
   it("asks for the same paths on live polls within a minute, whatever page or path is picked", () => {

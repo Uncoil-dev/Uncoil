@@ -19,7 +19,8 @@ const stubs: Record<string, string> = {
       if (globalThis.__redisDown) throw new Error("redis down");
       const rule = globalThis.__deny.find((prefix) => key.startsWith(prefix));
       return { allowed: !rule };
-    };`,
+    };
+    export const returnRateLimit = async (key, amount) => { globalThis.__returned.push({ key, amount }); };`,
 };
 const real: Record<string, string> = {
   "@/lib/plan-limits": new URL("./plan-limits.ts", import.meta.url).href,
@@ -42,8 +43,9 @@ const g = globalThis as unknown as {
   __redisDown: boolean;
   __mutations: unknown[][];
   __emails: { subject: string; to: string }[];
+  __returned: { key: string; amount: number }[];
 };
-const { planLimitResponse, recordRateLimitStrike, usageCounterKey } = await import("./plan-limits-server.ts");
+const { planLimitResponse, recordRateLimitStrike, refundPlanUsage, usageCounterKey } = await import("./plan-limits-server.ts");
 const { FREE_DAILY_SPAN_LIMIT, ABUSE_STRIKE_LIMIT } = await import("./plan-limits.ts");
 
 const free = { _id: "p1", planTier: "free", name: "Demo" };
@@ -54,6 +56,21 @@ beforeEach(() => {
   g.__redisDown = false;
   g.__mutations = [];
   g.__emails = [];
+  g.__returned = [];
+});
+
+test("refundPlanUsage gives spans back to the same day and month counters they were counted on", async () => {
+  const at = new Date("2026-12-31T23:59:59Z");
+  await planLimitResponse({ ...free, ownerId: "o1" }, 3, at);
+  await refundPlanUsage({ ...free, ownerId: "o1" }, 2, at);
+  assert.deepEqual(g.__returned, g.__calls.map((c) => ({ key: c.key, amount: 2 })));
+  g.__returned = [];
+  await refundPlanUsage({ _id: "p2", planTier: "pro", ownerId: "o2" }, 2, at);
+  assert.deepEqual(g.__returned.map((r) => r.key), ["ingest-month:acct:o2:2026-12"]);
+  g.__returned = [];
+  await refundPlanUsage({ _id: "p3", planTier: "enterprise" }, 2, at);
+  await refundPlanUsage(free, 0, at);
+  assert.equal(g.__returned.length, 0);
 });
 
 test("planLimitResponse skips counting for zero spans", async () => {

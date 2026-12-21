@@ -209,7 +209,7 @@ export function SavedViews({
       <button
         type="button"
         ref={trigger}
-        className={`${button} max-w-[220px] truncate`}
+        className={`${button} max-w-[220px] truncate max-sm:min-h-10 max-sm:w-full max-sm:max-w-none`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="saved-view-menu"
@@ -228,7 +228,7 @@ export function SavedViews({
           aria-label="Saved views"
           tabIndex={-1}
           ref={dialog}
-          className="absolute right-0 z-40 mt-1 w-[min(320px,calc(100vw-32px))] border border-[#262C35] bg-[#111418] p-3 shadow-xl outline-none"
+          className="absolute right-0 z-40 mt-1 w-[min(320px,calc(100vw-32px))] max-sm:fixed max-sm:inset-x-2 max-sm:bottom-2 max-sm:z-50 max-sm:mt-0 max-sm:w-auto max-sm:max-h-[calc(100svh-1rem)] max-sm:overflow-auto border border-[#262C35] bg-[#111418] p-3 shadow-xl outline-none"
         >
           <div className="mb-2 flex justify-between">
             <strong className="text-xs">Saved views</strong>

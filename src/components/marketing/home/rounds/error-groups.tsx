@@ -1,5 +1,6 @@
 "use client";
 
+import { appHref } from "@/lib/app-links";
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -68,7 +69,7 @@ export function ErrorGroups() {
           <div className="lg:pb-3">
             <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80">Uncoil groups failed runs that share a cause, so you fix the biggest one first instead of reading the same error all day.</p>
             <Link
-              href="/demo/project"
+              href={appHref("/demo/project")}
               className="mt-6 inline-flex min-h-12 items-center gap-2 bg-[#f4d44d] px-6 text-[15px] text-[#090909] shadow-[5px_5px_0_0_#eceae3] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current"
             >
               Open the demo <ArrowRight aria-hidden="true" className="size-4" />

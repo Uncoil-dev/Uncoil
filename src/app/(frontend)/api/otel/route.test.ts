@@ -46,6 +46,7 @@ const stubs: Record<string, string> = {
     export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;
+    export const refundPlanUsage = async (project, spans) => { globalThis.__refunded.push(spans); };
     export const recordRateLimitStrike = async () => undefined;`,
 };
 const srcRoot = new URL("../../../../", import.meta.url).href;
@@ -65,7 +66,7 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
-  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number;
+  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[];
 };
 const { POST } = await import("./route.ts");
 
@@ -100,6 +101,7 @@ beforeEach(() => {
   g.__queueDown = false;
   g.__inFlight = 0;
   g.__maxInFlight = 0;
+  g.__refunded = [];
 });
 
 test("spans are stored before the export is answered, with separate runs stored side by side", async () => {
@@ -110,6 +112,8 @@ test("spans are stored before the export is answered, with separate runs stored 
   assert.deepEqual(await response.json(), { ok: true, accepted: 3, failed: 0 });
   assert.equal(g.__maxInFlight, 3);
   assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
+  // Every span was stored, so nothing is given back to the plan count.
+  assert.deepEqual(g.__refunded, [0]);
   await Promise.all(g.__after);
   assert.ok(g.__queued.length > 0);
   // The queue keeps its own history, so follow-up events carry ids only, never the span text.
@@ -153,6 +157,8 @@ test("when storage fails the export gets a 503 so the exporter retries, and the 
   const retry = await exportSpans([span({ spanId: "kept" }), span({ spanId: "fixed" })]);
   assert.deepEqual(await retry.json(), { ok: true, accepted: 2, failed: 0 });
   assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["kept", "fixed"]);
+  // Each stored span counts once against the plan: the failed span is given back on the 503, the resent one on the retry.
+  assert.deepEqual(g.__refunded, [1, 1]);
 });
 
 test("projects without online evaluators only queue error spans for follow-up", async () => {

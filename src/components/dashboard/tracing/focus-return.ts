@@ -10,3 +10,10 @@ export function returnFocus(trigger: Focusable | null, active: unknown, body: un
   trigger.focus();
   return true;
 }
+
+/** After a trace closes, focus goes back to its row (marked data-run-id) unless focus already moved elsewhere. */
+export function returnFocusToRow(doc: Document, runId: string | null) {
+  if (!runId) return false;
+  const row = Array.from(doc.querySelectorAll<HTMLElement>("tr[data-run-id]")).find((item) => item.dataset.runId === runId) ?? null;
+  return returnFocus(row, doc.activeElement, doc.body);
+}

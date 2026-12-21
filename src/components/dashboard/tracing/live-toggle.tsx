@@ -22,13 +22,13 @@ export function useTracingLive(): [boolean, (live: boolean) => void] {
   return [live, (next) => { writeTracingLive(next); listeners.forEach((listener) => listener()); }];
 }
 
-export function LiveToggle({ live, fixedWindow, onToggle }: { live: boolean; fixedWindow: boolean; onToggle: () => void }) {
+export function LiveToggle({ live, fixedWindow, onToggle, className = "" }: { live: boolean; fixedWindow: boolean; onToggle: () => void; className?: string }) {
   const on = live && !fixedWindow;
   return (
     <button type="button" aria-pressed={on} onClick={onToggle} disabled={fixedWindow}
       title={fixedWindow ? "Live updates are off for a fixed window" : on ? "New traces appear automatically. Click to pause." : "Paused. Click to resume live updates."}
-      className="flex h-8 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">
-      <span aria-hidden="true" className={`size-2 rounded-full ${on ? "animate-pulse bg-[#5BE3A0]" : "bg-[#6B7380]"}`} />{on ? "Live" : "Paused"}
+      className={`flex h-8 max-sm:h-10 max-sm:min-w-10 items-center max-sm:justify-center gap-2 max-sm:gap-1.5 rounded-md border border-[#262C35] px-2.5 max-sm:px-1.5 text-xs text-[#C9CED6] hover:border-[#4A5260] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] disabled:opacity-50 ${className}`}>
+      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${on ? "animate-pulse bg-[#5BE3A0]" : "bg-[#6B7380]"}`} /><span className="truncate">{on ? "Live" : "Paused"}</span>
     </button>
   );
 }

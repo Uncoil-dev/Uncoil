@@ -6,13 +6,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
+import { useActivityPoll } from "@/hooks/use-activity-poll";
+import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { StartedAt } from "./started-at";
-import { changePercent, formatCostUsd, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
+import { costChange, formatCostUsd, ledgerRemainder, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
 import { CostsError } from "./costs-error";
 import { UnpricedNote } from "./unpriced-note";
+import { CostChangePanel } from "./cost-change-panel";
 
 type Query = Record<string, string>;
 type Data = CostBreakdown;
@@ -92,6 +95,8 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   }, [query, now, range.ms]);
   const requestKey = apiParams.toString();
   const base = `/api/projects/${encodeURIComponent(projectId)}/costs`;
+  const activity = useActivityPoll(projectId);
+  const { mark: activityMark, changedAt: markChangedAtFn, takeFresh: takeFreshMark } = activity;
 
   useEffect(() => {
     const id = ++requestId.current;
@@ -114,13 +119,19 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   }, [attempt, base, requestKey]);
 
   // Live updates: for relative ranges, quietly refetch with the window moved forward. Skipped while paused, for fixed
-  // windows, hidden tabs and pending loads; a good poll clears an earlier error, failures back off from 5s to 60s.
+  // windows, hidden tabs and pending loads; a good poll clears an earlier error. The cadence follows the project's
+  // activity mark (5s while data arrives, a minute when quiet, at once when it moves); failures back off.
   useEffect(() => {
     if (!live || fixedWindow) return;
-    let delay = 5000;
+    const hasMark = activityMark !== undefined;
+    const markChangedAt = markChangedAtFn();
+    let failures = 0;
+    let delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
+    let lastTick = Date.now();
     const tick = async () => {
+      lastTick = Date.now();
       if (!document.hidden && settledKey === requestKey) {
         const issued = requestId.current;
         const params = new URLSearchParams(apiParams);
@@ -131,23 +142,27 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           const response = await fetch(`${base}?${params}`, { cache: "no-store" });
           if (!response.ok) throw new Error(`poll ${response.status}`);
           const body = (await response.json()) as Data;
-          delay = 5000;
+          failures = 0;
           if (issued === requestId.current) { setError(null); setData(body); }
         } catch {
-          delay = Math.min(delay * 2, 60_000);
+          failures += 1;
         }
       }
+      delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
       if (!stopped) timer = setTimeout(tick, delay);
     };
-    timer = setTimeout(tick, delay);
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [apiParams, base, fixedWindow, live, range.ms, requestKey, settledKey]);
+    timer = setTimeout(tick, takeFreshMark() ? 0 : delay);
+    // Back in the tab, or back online: refresh now rather than waiting out a long idle interval.
+    const stopCatchUp = catchUpOnReturn(() => { if (stopped || Date.now() - lastTick < 2000) return; clearTimeout(timer); timer = setTimeout(tick, 0); });
+    return () => { stopped = true; clearTimeout(timer); stopCatchUp(); };
+  }, [markChangedAtFn, takeFreshMark, activityMark, apiParams, base, fixedWindow, live, range.ms, requestKey, settledKey]);
 
   const loading = settledKey !== requestKey && !data;
   const tab = TABS.find((item) => item.id === query.by) ?? TABS[0];
   const isLive = live && !fixedWindow;
   const totals = data?.totals;
-  const delta = data ? changePercent(data.totals.costUsd, data.previous.costUsd) : null;
+  const change = data ? costChange(data.totals.costUsd, data.previous.costUsd) : null;
+  const delta = change?.kind === "percent" ? change.percent : null;
   const series: StackedSeries | null = useMemo(
     () => (data ? stackSeries(data.series, data.bucketSeconds, data.range) : null),
     [data],
@@ -189,10 +204,10 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
             onReset={() => update({ from: "", to: "" })} />
           <button type="button" aria-pressed={isLive} onClick={toggleLive} disabled={fixedWindow}
             title={fixedWindow ? "Live updates are off for a fixed window" : isLive ? "Spend updates automatically. Click to pause." : "Paused. Click to resume live updates."}
-            className="flex h-8 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">
+            className="flex h-8 max-sm:h-10 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">
             <span aria-hidden="true" className={`size-2 rounded-full ${isLive ? "animate-pulse bg-[#5BE3A0]" : "bg-[#6B7380]"}`} />{isLive ? "Live" : "Paused"}
           </button>
-          <button type="button" onClick={() => setNow(Date.now())} className="h-8 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Refresh</button>
+          <button type="button" onClick={() => setNow(Date.now())} className="h-8 max-sm:h-10 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Refresh</button>
         </div>
       </header>
 
@@ -201,9 +216,9 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           <span className="text-[11px] text-[#6B7380]">Traces using</span>
           {activeFilters.map((filter) => (
             <button key={filter.param} type="button" onClick={() => update({ [filter.param]: "" })} aria-label={`Remove filter ${filter.label}`}
-              className="flex h-6 items-center gap-1.5 rounded border border-[#262C35] bg-[#111418] px-2 font-mono text-[11px] text-[#C9CED6] hover:border-[#4A5260]">{filter.label}<span aria-hidden="true" className="text-[#6B7380]">×</span></button>
+              className="flex h-6 max-sm:h-10 max-w-full items-center gap-1.5 rounded border border-[#262C35] bg-[#111418] px-2 font-mono text-[11px] text-[#C9CED6] hover:border-[#4A5260]">{filter.label}<span aria-hidden="true" className="text-[#6B7380]">×</span></button>
           ))}
-          <button type="button" onClick={() => update(Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])))} className="text-xs text-[#8B93A1] hover:text-white">Clear all</button>
+          <button type="button" onClick={() => update(Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])))} className="text-xs text-[#8B93A1] hover:text-white max-sm:min-h-10 max-sm:px-2">Clear all</button>
         </div>
       ) : null}
 
@@ -226,7 +241,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
               <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#6B7380]">Total spend · {range && !fixedWindow ? range.label.toLowerCase() : "selected window"}</div>
               <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="total-spend">{money(totals.costUsd)}</div>
               <div className="mt-3 font-mono text-xs text-[#8B93A1]">
-                {delta === null ? "No spend in the period before to compare with" : (
+                {change?.kind === "tiny" ? `The period before had only ${money(data.previous.costUsd)}, too little for a percentage` : delta === null ? "No spend in the period before to compare with" : (
                   <><span className={delta > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}>{delta > 0 ? "▲" : delta < 0 ? "▼" : "■"} {percent(Math.abs(delta))}</span> vs {money(data.previous.costUsd)} in the period before</>
                 )}
               </div>
@@ -244,7 +259,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                   ["Input tokens", compactNumber(totals.inputTokens)],
                   ["Output tokens", compactNumber(totals.outputTokens)],
                 ].map(([label, value]) => (
-                  <div key={label} className="bg-[#0E1115] px-3 py-2.5"><dt className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</dt><dd className="mt-1 truncate text-[#E6E9EE]">{value}</dd></div>
+                  <div key={label} className="bg-[#0E1115] px-3 py-2.5"><dt className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</dt><dd className="mt-1 break-words text-[#E6E9EE] sm:truncate">{value}</dd></div>
                 ))}
               </dl>
             </div>
@@ -252,6 +267,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           </section>
 
           <UnpricedNote projectId={projectId} unpricedCalls={totals.unpricedCalls} modelCalls={totals.modelCalls} />
+          <CostChangePanel projectId={projectId} from={Number(apiParams.get("from"))} to={Number(apiParams.get("to"))} />
 
           <section aria-label="Spend over time" className="border-b border-[#1F242C] px-5 py-4">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -271,13 +287,13 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                   const count = data.groups[item.id].length;
                   return (
                     <button key={item.id} type="button" role="tab" aria-selected={tab.id === item.id} disabled={!count} onClick={() => update({ by: item.id === "model" ? "" : item.id })}
-                      className={`h-7 border px-2.5 text-xs disabled:opacity-35 ${tab.id === item.id ? "border-[#F4D44D] bg-[#F4D44D] font-medium text-[#0B0D10]" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>
+                      className={`h-7 max-sm:h-10 border px-2.5 text-xs disabled:opacity-35 ${tab.id === item.id ? "border-[#F4D44D] bg-[#F4D44D] font-medium text-[#0B0D10]" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>
                       {item.label}<span className={`ml-1.5 font-mono text-[10px] ${tab.id === item.id ? "text-[#0B0D10]/70" : "text-[#6B7380]"}`}>{count >= 25 ? "25+" : count}</span>
                     </button>
                   );
                 })}
               </div>
-              <button type="button" onClick={exportCsv} disabled={!rows.length} className="ml-auto h-7 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40">Export CSV</button>
+              <button type="button" onClick={exportCsv} disabled={!rows.length} className="ml-auto h-7 max-sm:h-10 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40">Export CSV</button>
             </div>
             <Ledger rows={rows} total={totals.costUsd} label={tab.label} one={tab.one} onPick={(key) => filterHref(tab.param, key)} />
           </section>
@@ -387,6 +403,7 @@ function StackedBars({ series, hover, onHover }: { series: StackedSeries; hover:
 function Ledger({ rows, total, label, one, onPick }: { rows: CostGroup[]; total: number; label: string; one: string; onPick: (key: string) => void }) {
   if (!rows.length) return <p className="px-4 py-6 text-xs text-[#6B7380]">No {one} recorded on these traces.</p>;
   const top = Math.max(...rows.map((row) => row.costUsd), 0);
+  const rest = ledgerRemainder(total, rows);
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[720px] border-collapse font-mono text-xs">
@@ -416,6 +433,13 @@ function Ledger({ rows, total, label, one, onPick }: { rows: CostGroup[]; total:
               </tr>
             );
           })}
+          {rest > 0 ? (
+            <tr className="border-t border-[#1A1F27] text-[#8B93A1]" data-testid="ledger-rest">
+              <td className="py-1.5 pl-4" />
+              <td colSpan={8} className="py-1.5">Rest of spend <span className="text-[#6B7380]">(no {one} set, or beyond the listed rows)</span></td>
+              <td className="py-1.5 pr-4 text-right">{money(rest)}</td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
     </div>
@@ -431,8 +455,8 @@ function MetadataLedger({ metaKey, onKey, metadata }: { metaKey: string; onKey: 
       <form className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2" onSubmit={(event) => { event.preventDefault(); onKey(draft.trim()); }}>
         <h2 className="mr-2 text-sm font-semibold">Spend by metadata</h2>
         <input value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Metadata key" placeholder="Key, e.g. feature" maxLength={60}
-          className="h-7 w-44 border border-[#262C35] bg-transparent px-2 font-mono text-xs text-[#E6E9EE] placeholder:text-[#6B7380]" />
-        <button type="submit" className="h-7 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Group</button>
+          className="h-7 max-sm:h-10 w-44 max-sm:min-w-0 max-sm:flex-1 border border-[#262C35] bg-transparent px-2 font-mono text-xs text-[#E6E9EE] placeholder:text-[#6B7380]" />
+        <button type="submit" className="h-7 max-sm:h-10 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Group</button>
       </form>
       {!metaKey ? <p className="px-4 py-4 text-xs text-[#6B7380]">Pick a metadata key to see what each value costs.</p>
         : !metadata ? <p className="px-4 py-4 text-xs text-[#6B7380]">&ldquo;{metaKey}&rdquo; is not a valid key. Use up to 60 letters, numbers, spaces or . _ - : / characters.</p>

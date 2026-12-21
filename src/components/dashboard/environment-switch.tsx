@@ -1,7 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCachedJson } from "@/hooks/use-cached-json";
 import { environmentChoices, writeEnvironment } from "@/lib/dashboard-environment";
+
+// Environment names change rarely; moving between Tracing and Costs reuses the list for this long.
+const ENVIRONMENTS_MAX_AGE_MS = 60_000;
 
 type Listed = { value: string; runs: number };
 
@@ -10,24 +13,17 @@ type Listed = { value: string; runs: number };
  * is remembered per project, so the next page opens on the same environment.
  */
 export function EnvironmentSwitch({ projectId, value, onChange, className = "" }: { projectId: string; value: string; onChange: (environment: string) => void; className?: string }) {
-  const [listed, setListed] = useState<Listed[]>([]);
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/environments`, { cache: "no-store", signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : { environments: [] }))
-      .then((body: { environments?: Listed[] }) => setListed(Array.isArray(body.environments) ? body.environments : []))
-      .catch(() => {});
-    return () => controller.abort();
-  }, [projectId]);
+  const { data } = useCachedJson<{ environments?: Listed[] }>(`/api/projects/${encodeURIComponent(projectId)}/environments`, { maxAgeMs: ENVIRONMENTS_MAX_AGE_MS });
+  const listed = Array.isArray(data?.environments) ? data.environments : [];
   return (
-    <label className={`relative flex h-8 items-center gap-1.5 rounded-md border border-[#262C35] pl-2.5 pr-7 text-xs text-[#C9CED6] focus-within:border-[#F4D44D] hover:border-[#4A5260] ${className}`}>
+    <label className={`relative flex h-8 max-sm:h-10 items-center gap-1.5 rounded-md border border-[#262C35] pl-2.5 pr-7 max-sm:gap-1 max-sm:pl-2 max-sm:pr-6 text-xs text-[#C9CED6] focus-within:border-[#F4D44D] hover:border-[#4A5260] ${className}`}>
       <span aria-hidden="true" className={`size-1.5 shrink-0 ${value ? "bg-[#F4D44D]" : "bg-[#6B7380]"}`} />
       <span className="sr-only">Environment</span>
       <select
         aria-label="Environment"
         value={value}
         onChange={(event) => onChange(writeEnvironment(projectId, event.target.value))}
-        className="h-full max-w-[160px] cursor-pointer appearance-none truncate bg-transparent text-xs text-[#E6E9EE] outline-none"
+        className="h-full max-w-[160px] cursor-pointer appearance-none truncate bg-transparent text-xs text-[#E6E9EE] outline-none max-sm:-my-px max-sm:h-10 max-sm:min-w-10 max-sm:max-w-full max-sm:flex-1"
       >
         <option value="">All environments</option>
         {environmentChoices(listed, value).map((name) => <option key={name} value={name}>{name}</option>)}

@@ -17,6 +17,7 @@ vi.mock("@/lib/auth-client", () => ({
 
 const { ProjectStep } = await import("./project-step");
 const { queuedSubmitAction, verificationSentMessage } = await import("./project-step-queue");
+const { KeyGonePanel } = await import("./api-key-step");
 
 describe("ProjectStep", () => {
   it("starts with a project name so the first step is one click", () => {
@@ -58,5 +59,19 @@ describe("ProjectStep", () => {
     } finally {
       authState.signedIn = true;
     }
+  });
+});
+
+describe("key page after the one-time key is gone", () => {
+  it("lets a person whose project exists carry on to step 3 instead of only starting over", () => {
+    const html = renderToStaticMarkup(createElement(KeyGonePanel, { projectId: "proj_1" }));
+    expect(html).toContain('href="/onboarding/install"');
+    expect(html).toContain('href="/onboarding/project"');
+  });
+
+  it("only offers project creation when no project is known", () => {
+    const html = renderToStaticMarkup(createElement(KeyGonePanel, { projectId: null }));
+    expect(html).not.toContain('href="/onboarding/install"');
+    expect(html).toContain('href="/onboarding/project"');
   });
 });

@@ -5,6 +5,12 @@ export function canApproveTerminalLogin(choice: string | null, needsReplace: boo
   return Boolean(choice) && (!needsReplace || replaceOk);
 }
 
+/** When the terminal asked for a new project by name (`login --new <name>`), that is the destination to start from; the person still has to press connect. */
+export function startingTerminalChoice(choice: string | null, requestedNewProjectName: string | null | undefined, newProject: string) {
+  if (choice !== null) return choice;
+  return requestedNewProjectName?.trim() ? newProject : null;
+}
+
 /** Turns a failed approval into a message that says what failed and what to do, with a code to quote to support. */
 export function approvalErrorMessage(error: unknown) {
   const data = error instanceof ConvexError ? (error.data as { code?: unknown; message?: unknown }) : null;

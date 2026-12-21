@@ -96,8 +96,8 @@ function Calendar({ month, onMonth, start, end, min, max, onPick }: {
  * One control for the time range: a dropdown of relative presets (5 minutes to 90 days) next to a calendar for a
  * custom start and end. A custom range travels as `from` and `to` in the URL, the same as a chart zoom.
  */
-export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onReset }: {
-  range: string; from?: number; to?: number; now: number;
+export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onReset, className = "" }: {
+  range: string; from?: number; to?: number; now: number; className?: string;
   onPreset: (id: string) => void; onCustom: (from: number, to: number) => void; onReset: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -161,17 +161,18 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
     close(true);
   };
 
-  const button = "h-8 rounded-md border border-[#262C35] bg-[#111418] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]";
+  const button = "h-8 max-sm:h-10 rounded-md border border-[#262C35] bg-[#111418] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]";
   const input = "h-7 rounded border border-[#262C35] bg-[#0E1115] px-1.5 font-mono text-xs text-[#E6E9EE] [color-scheme:dark]";
   return (
-    <div ref={wrapper} role="group" aria-label="Time range" className="relative flex items-center gap-1">
-      <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close() : openPicker())}
-        className={`${button} flex items-center gap-2 font-mono ${custom ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>
+    <div ref={wrapper} role="group" aria-label="Time range" className={`relative flex items-center gap-1 ${className}`}>
+      <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={`Time range, ${rangeLabel(range, from, to)}`} onClick={() => (open ? close() : openPicker())}
+        className={`${button} flex items-center gap-2 font-mono max-sm:min-w-10 max-sm:flex-1 max-sm:justify-center max-sm:gap-1 max-sm:overflow-hidden max-sm:px-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] ${custom ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>
         <svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><rect x="2" y="3" width="12" height="11" rx="1.5" /><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" /></svg>
-        <span className="max-w-[min(46vw,260px)] truncate">{rangeLabel(range, from, to)}</span>
-        <span aria-hidden="true" className="text-[10px] text-[#6B7380]">▾</span>
+        <span className="max-w-[min(46vw,260px)] truncate max-sm:hidden">{rangeLabel(range, from, to)}</span>
+        {custom ? null : <span aria-hidden="true" className="truncate sm:hidden">{range}</span>}
+        <span aria-hidden="true" className="text-[10px] text-[#6B7380] max-sm:hidden">▾</span>
       </button>
-      {custom ? <button type="button" aria-label="Reset to the last 24 hours" title="Back to a relative range" onClick={() => { onReset(); close(); }} className={`${button} px-2`}>×</button> : null}
+      {custom ? <button type="button" aria-label="Reset to the last 24 hours" title="Back to a relative range" onClick={() => { onReset(); close(); }} className={`${button} px-2 max-sm:w-10 max-sm:shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]`}>×</button> : null}
       {open ? (
         <div role="dialog" aria-label="Choose time range" className="fixed inset-x-2 top-[4.5rem] z-40 flex max-h-[calc(100vh-5.5rem)] flex-col overflow-auto rounded-lg border border-[#262C35] bg-[#111418] shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-[min(540px,80vh)] sm:w-[560px] sm:flex-row">
           <ul aria-label="Relative ranges" className="flex shrink-0 flex-row flex-wrap gap-0.5 border-b border-[#1F242C] p-2 sm:max-h-[420px] sm:w-44 sm:flex-col sm:flex-nowrap sm:overflow-auto sm:border-b-0 sm:border-r">

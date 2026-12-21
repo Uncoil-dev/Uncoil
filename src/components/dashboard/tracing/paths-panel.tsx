@@ -2,7 +2,9 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { AgentPath } from "@/lib/tinybird";
-import { loadErrorMessage, readJson } from "@/lib/safe-json";
+import { loadErrorMessage } from "@/lib/safe-json";
+import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
+import { useAuthIdentity } from "@/components/auth/auth-identity-context";
 import { stepLabel } from "./agent-map";
 import { compactNumber, formatCost, formatDuration } from "./format";
 import { TypeIcon } from "./trace-views";
@@ -10,14 +12,20 @@ import { TypeIcon } from "./trace-views";
 export type AgentPaths = { totalPaths: number; totalRuns: number; paths: AgentPath[] };
 
 const OPEN_STORAGE = "uncoil.tracing.paths";
+/** A kept answer older than this is too far behind to paint while the fresh one loads. */
+export const KEPT_PANEL_MAX_AGE_MS = 10 * 60_000;
 const openListeners = new Set<() => void>();
+/** A summary panel starts collapsed so the trace list is first; only a stored "open" choice opens it. */
+export function panelOpenFromStorage(stored: string | null) {
+  return stored === "open";
+}
 function readOpen() {
-  try { return window.localStorage.getItem(OPEN_STORAGE) !== "closed"; } catch { return true; }
+  try { return panelOpenFromStorage(window.localStorage.getItem(OPEN_STORAGE)); } catch { return false; }
 }
 
-/** Whether the paths panel is open, remembered per browser (open until closed once). */
+/** Whether the paths panel is open, remembered per browser (collapsed until opened once). */
 export function usePathsOpen(): [boolean, (open: boolean) => void] {
-  const open = useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, readOpen, () => true);
+  const open = useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, readOpen, () => false);
   return [open, (next) => {
     try { window.localStorage.setItem(OPEN_STORAGE, next ? "open" : "closed"); } catch {}
     openListeners.forEach((listener) => listener());
@@ -56,27 +64,30 @@ export function PathsPanel({ projectId, params, open, defer = false, active, onT
   projectId: string; params: URLSearchParams; open: boolean; defer?: boolean; active?: string;
   onToggle: () => void; onSelect: (path: AgentPath) => void;
 }) {
-  const request = pathsRequest(params);
+  const scope = useAuthIdentity();
+  const url = `/api/projects/${encodeURIComponent(projectId)}/traces/paths?${pathsRequest(params)}`;
+  const request = `${scope ?? ""}\n${url}`;
   const [state, setState] = useState<{ key: string; data: AgentPaths | null; error: string | null } | null>(null);
   useEffect(() => {
     if (!open || defer) return;
-    let cancelled = false;
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/traces/paths?${request}`, { cache: "no-store" })
-      .then(async (response) => {
-        const body = await readJson<AgentPaths>(response);
-        if (!response.ok || !Array.isArray(body.paths)) throw new Error(loadErrorMessage(body, response.status, "Paths"));
-        if (!cancelled) setState({ key: request, data: body, error: null });
-      })
-      .catch((error: unknown) => { if (!cancelled) setState({ key: request, data: null, error: error instanceof Error ? error.message : "Paths are unavailable right now." }); });
-    return () => { cancelled = true; };
-  }, [open, defer, projectId, request]);
-  const data = state?.data;
+    const controller = new AbortController();
+    // Always asks the server; an identical request already running (a remount, a re-run effect) is shared.
+    dashboardCache.load<AgentPaths>(scope, url, { signal: controller.signal, validate: (body) => Array.isArray((body as Partial<AgentPaths> | null)?.paths) })
+      .then((body) => setState({ key: request, data: body, error: null }))
+      .catch((error: unknown) => {
+        if (isAbortError(error)) return;
+        setState({ key: request, data: null, error: error instanceof CachedFetchError ? loadErrorMessage(error.body as { error?: string }, error.status, "Paths") : error instanceof Error ? error.message : "Paths are unavailable right now." });
+      });
+    return () => controller.abort();
+  }, [open, defer, scope, url, request]);
   const loading = open && state?.key !== request;
+  const kept = loading ? dashboardCache.peek<AgentPaths>(scope, url) : undefined;
+  const data = (kept && kept.ageMs < KEPT_PANEL_MAX_AGE_MS ? kept.value : undefined) ?? (state?.key === request ? state.data : undefined);
 
   return (
     <section aria-label="Common paths" aria-busy={loading} className="mx-4 mt-3 rounded-lg border border-[#1F242C] bg-[#0E1115]">
       <h2 className="m-0">
-        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[#8B93A1] hover:text-white">
+        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 max-sm:py-3 text-left text-xs text-[#8B93A1] hover:text-white">
           <span aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span className="font-medium text-[#E6E9EE]">Common paths</span>
           {data ? <span className="font-mono">{data.totalPaths > data.paths.length ? `top ${data.paths.length} of ${compactNumber(data.totalPaths)}` : compactNumber(data.totalPaths)}</span> : null}

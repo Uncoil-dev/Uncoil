@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { compactNumber, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime } from "../tracing/format";
+import { compactNumber, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime, runEndedFailed } from "../tracing/format";
 import type { GroupView } from "./group-view";
 import { PixelId } from "./pixel";
 import { findUnhappySignals, type UnhappyResult, type UnhappySignal } from "@/lib/unhappy-user";
@@ -28,9 +28,9 @@ export function Timeline({ runs }: { runs: (Omit<Run, "durationMs"> & { duration
       <div className="mb-1.5 flex justify-between font-mono text-[10px] uppercase tracking-[0.12em] text-[#55534a]"><span>Timeline, to scale</span><span>{formatDuration(span)}</span></div>
       <div role="list" aria-label="Runs on a timeline" className="relative h-7 border-y border-[#090909]">
         {runs.map((run, index) => (
-          <a key={run.runId} role="listitem" href={`#run-${run.runId}`} title={`${run.traceName || "run"} · ${formatTime(run.startedAt)} · ${formatDuration(durations[index])}${run.errorCount ? " · failed" : ""}`}
-            aria-label={`Jump to run ${index + 1}${run.errorCount ? ", failed" : ""}`} className="absolute inset-y-0 min-w-[3px] hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#090909]"
-            style={{ left: `${((starts[index] - t0) / span) * 100}%`, width: `${Math.max(0.4, (durations[index] / span) * 100)}%`, background: run.errorCount ? RED : "#090909" }} />
+          <a key={run.runId} role="listitem" href={`#run-${run.runId}`} title={`${run.traceName || "run"} · ${formatTime(run.startedAt)} · ${formatDuration(durations[index])}${runEndedFailed(run) ? " · failed" : ""}`}
+            aria-label={`Jump to run ${index + 1}${runEndedFailed(run) ? ", failed" : ""}`} className="absolute inset-y-0 min-w-[3px] hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#090909]"
+            style={{ left: `${((starts[index] - t0) / span) * 100}%`, width: `${Math.max(0.4, (durations[index] / span) * 100)}%`, background: runEndedFailed(run) ? RED : "#090909" }} />
         ))}
       </div>
       <div className="mt-1 flex justify-between font-mono text-[10px] text-[#55534a]"><span>{formatTime(runs[0].startedAt)}</span><span>{formatTime(new Date(t1).toISOString())}</span></div>
@@ -54,7 +54,7 @@ export function Transcript({ runs, tracingBase, unhappy }: { runs: Run[]; tracin
     <ol aria-label="Conversation" className="mx-5 mb-6 space-y-6">
       {runs.map((run, index) => {
         const prompt = previewText(run.inputPreview), answer = previewText(run.outputPreview);
-        const failed = run.errorCount > 0;
+        const failed = runEndedFailed(run);
         const signals = signalsByIndex.get(index) ?? [];
         return (
           <li key={run.runId} id={`run-${run.runId}`} className="scroll-mt-4" data-turn={index + 1}>

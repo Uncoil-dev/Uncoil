@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { DEVICE_LOGIN_TTL_MS } from "../../../convex/deviceLogins";
 import AuthErrorPage from "@/app/(frontend)/auth/error/page";
 import { TERMINAL_SAFETY } from "./cli-login-confirm";
-import { ConfirmEmail } from "./confirm-email";
+import { signedInDestination } from "./better-auth-form";
+import { CHECK_EMAIL_PATH, ConfirmEmail } from "./confirm-email";
 
 const session = vi.hoisted(() => ({ current: { data: null as unknown, isPending: false } }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => session.current } }));
@@ -35,5 +36,11 @@ describe("small auth pages in the shared frame", () => {
   it("asks a signed-out visitor on the confirm screen to sign in", () => {
     session.current = { data: null, isPending: false };
     expect(renderToStaticMarkup(<ConfirmEmail />)).toContain('href="/sign-in"');
+  });
+
+  it("keeps an unconfirmed sign-up on the check-email page, while sign-in still goes into the app", () => {
+    expect(signedInDestination({ emailVerified: false }, "/onboarding", "sign-up")).toBe(CHECK_EMAIL_PATH);
+    expect(signedInDestination({ emailVerified: true }, "/onboarding", "sign-up")).toBe("/onboarding");
+    expect(signedInDestination({ emailVerified: false }, "/dashboard", "sign-in")).toBe("/dashboard");
   });
 });

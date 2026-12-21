@@ -30,6 +30,14 @@ describe("SetupPage", () => {
     expect(html).toContain("body");
   });
 
+  it("keeps the progress row clear of the header scene on wide screens", () => {
+    const page = (scene?: unknown) => renderToStaticMarkup(
+      createElement(SetupPage, { eyebrow: "Setup", title: "Send your first run", purpose: "Run it once.", progress: createElement("p", null, "progress"), scene } as never, createElement("p", null, "body")),
+    );
+    expect(page(createElement(SetupScene, { kind: "run" }))).toContain('class="mt-5 xl:pr-[324px]"');
+    expect(page()).toContain('class="mt-5"');
+  });
+
   it("labels each step's header scene and shows the arrived state", () => {
     expect(renderToStaticMarkup(createElement(SetupScene, { kind: "key" }))).toContain("Your agent");
     expect(renderToStaticMarkup(createElement(SetupScene, { kind: "project" }))).toContain("my-first-agent");

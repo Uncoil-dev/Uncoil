@@ -1,5 +1,6 @@
 "use client";
 
+import { siteHref } from "@/lib/app-links";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
@@ -163,7 +164,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         {mode === "sign-up" ? "Already have an account? " : "New to Uncoil? "}
         <Link className="font-medium text-black underline underline-offset-4" href={`${mode === "sign-up" ? "/sign-in" : "/sign-up"}?redirect_url=${encodeURIComponent(callbackPath)}`}>{mode === "sign-up" ? "Sign in" : "Create one"}</Link>
       </p>
-      {mode === "sign-up" ? <p className="mt-4 text-center text-[10px] leading-5 text-black/55">By continuing, you agree to our <Link href="/terms" className="underline underline-offset-2">Terms</Link> and <Link href="/privacy" className="underline underline-offset-2">Privacy Policy</Link>.</p> : null}
+      {mode === "sign-up" ? <p className="mt-4 text-center text-[10px] leading-5 text-black/55">By continuing, you agree to our <Link href={siteHref("/terms")} className="underline underline-offset-2">Terms</Link> and <Link href={siteHref("/privacy")} className="underline underline-offset-2">Privacy Policy</Link>.</p> : null}
     </div>
   );
 }

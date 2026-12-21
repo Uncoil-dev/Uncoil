@@ -1,3 +1,4 @@
+import { errorRateShare } from "../../../lib/error-rate.ts";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
 import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
 
@@ -666,15 +667,12 @@ export function runEndedFailed(row: { errorCount: number | string; recovered?: n
   return Number(row.errorCount) > 0 && !runRecovered(row);
 }
 
-/** Share of runs that hit at least one failed step, whether the run then failed or finished anyway. */
-export function errorRateShare(stats: { traces: number; errors: number; recovered?: number }) {
-  return stats.traces ? (stats.errors + (stats.recovered ?? 0)) / stats.traces : 0;
-}
+export { errorRateShare };
 
-/** The error-rate tile counts every run with a failed step; the hint splits runs that failed from runs that finished anyway. */
+/** The error-rate tile counts runs that ended failed; the hint names runs that recovered through a retry beside it. */
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
-  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} had errors` : failed;
+  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
 }
 
 const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

@@ -42,6 +42,15 @@ export function stackSeries(rows: CostSeriesRow[], bucketSeconds: number, range:
   return { models, buckets, bucketMs };
 }
 
+/**
+ * Spend a ranked list leaves out: steps with no value for the dimension, and values past the list's top rows.
+ * Zero when the rows already account for the whole total, so the list and the headline always add up.
+ */
+export function ledgerRemainder(total: number, rows: Array<{ costUsd: number }>) {
+  const rest = total - rows.reduce((sum, row) => sum + row.costUsd, 0);
+  return rest > 1e-9 ? rest : 0;
+}
+
 /** Running total after each bucket. */
 export function cumulative(values: number[]) {
   let sum = 0;

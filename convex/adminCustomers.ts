@@ -66,5 +66,7 @@ export async function loadCustomerData(ctx: QueryCtx) {
     auditDocs.push(entry);
     if (auditDocs.length >= 200) break;
   }
-  return { projectDocs, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, alertsTruncated, ruleDocs, auditDocs };
+  // Newest run per customer project, for "stopped sending data".
+  const latestRunAt = new Map(projectDocs.flatMap((p, i) => (runsByProject[i][0] ? [[p._id as string, runsByProject[i][0].startedAt] as const] : [])));
+  return { projectDocs, internalDocs, latestRunAt, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, alertsTruncated, ruleDocs, auditDocs };
 }

@@ -128,8 +128,11 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
         <main className="space-y-6 px-5 py-8 lg:px-10">
           {tab === "Search" ? <SearchTab reports={reports} failed={failed} /> : data === undefined ? <p className="text-[13px] text-[#eceae3]/60">Loading…</p> : (
             <>
+              {data.capped.alerts ? (
+                <p className="bg-[#f4d44d] px-3 py-2 font-mono text-[11px]">The alert scan reached its limit. Some alerts may be missing from the list or the open count.</p>
+              ) : null}
               {data.capped.users || data.capped.projects || data.capped.runs ? (
-                <p className="bg-[#f4d44d] px-3 py-2 font-mono text-[11px]">Some totals stop at 500 rows, so the real number may be higher.</p>
+                <p className="bg-[#f4d44d] px-3 py-2 font-mono text-[11px]">Some totals are partial. Users and projects are limited to 500 each and runs to 30 per project.</p>
               ) : null}
 
               {tab === "Today" && <Today data={data} go={go} />}

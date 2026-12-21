@@ -55,13 +55,21 @@ export function formatFix(result: FixResult): string {
 export interface VerifyResult {
   groupId: string;
   since: string;
-  status: "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable";
+  status: "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable" | "recovered";
   runsBefore: number;
   failedBefore: number;
   runsAfter: number;
   failedAfter: number;
   lastFailedRunId: string | null;
   lastFailedAt: string | null;
+  /** Of the runs that failed this way, how many a retry saved (the run still ended with run_end). Missing from older servers. */
+  recoveredBefore?: number;
+  recoveredAfter?: number;
+  /** Runs since the fix before the first one that failed this way, and runs from that one on. Missing from older servers. */
+  cleanRunsAfter?: number;
+  runsSinceReturn?: number;
+  /** came_back because the fix held for a clean stretch and the failure then returned. */
+  returned?: boolean;
   /** The newest run since the fix failed this way, whatever the status. Missing from older servers. */
   latestRunFailed?: boolean;
   /** The last 24 hours of the after window, counted on its own. Only present when the fix is over two days old. */
@@ -105,15 +113,20 @@ export function formatVerify(result: VerifyResult): string {
     still_failing: "Still failing.",
     too_early: "Too early to tell: fewer than 20 runs since.",
     no_baseline: "Nothing to compare: it did not fail this way before either.",
-    came_back: "Came back: the last 24 hours failed at over half the earlier rate.",
+    came_back: result.returned ? "Came back: the fix held for a clean stretch, then it failed again at over half the earlier rate." : "Came back: the last 24 hours failed at over half the earlier rate.",
     weak_baseline: "Cannot tell: the earlier rate rests on under 20 earlier runs or under 3 earlier failures, or is too low to expect 3 failures since the fix.",
     not_comparable: "Cannot compare: the failing step names no trace and no tool or model, so no runs can be matched to it.",
+    recovered: "Runs recover: the error still happens, but a retry saved every run that hit it since.",
   }[result.status];
-  const latest = result.latestRunFailed && result.status !== "still_failing" && result.status !== "came_back" ? "The latest run failed this way." : "";
+  const latest = result.latestRunFailed && result.status !== "still_failing" && result.status !== "came_back" && result.status !== "recovered" ? "The latest run failed this way." : "";
+  const returned = result.returned && result.cleanRunsAfter !== undefined && result.runsSinceReturn
+    ? `The first ${result.cleanRunsAfter} runs since were clean, then ${rate(result.failedAfter, result.runsSinceReturn)} failed this way.`
+    : "";
+  const saved = result.recoveredAfter ? `A retry saved ${result.recoveredAfter} of those since, ${result.recoveredBefore ?? 0} before.` : "";
   const recent = result.recent ? `Last ${result.recent.hours} hours: ${rate(result.recent.failed, result.recent.runs)} failed this way.` : "";
   const cohort = result.cohort;
   const setup = cohort
     ? `Checked ${[cohort.environment || "no environment", cohort.traceName || "unnamed trace", cohort.toolName && cohort.modelId ? `${cohort.toolName} (${cohort.modelId})` : cohort.toolName || cohort.modelId || "no tool or model"].join(" · ")}.${cohort.others > 0 ? ` Also seen in ${cohort.others} other ${cohort.others === 1 ? "setup" : "setups"}, not checked.` : ""}`
     : "";
-  return [verdict, latest, counts, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
+  return [verdict, latest, counts, returned, saved, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
 }

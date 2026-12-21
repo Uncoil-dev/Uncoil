@@ -101,9 +101,9 @@ export function ColumnsMenu({ projectId, rangeParams, columns, onToggle, onReset
   return (
     <div ref={wrapper} className="relative">
       <button type="button" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((value) => !value)}
-        className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Columns {count.shown}/{count.total}</button>
+        className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:min-h-10 max-sm:w-full">Columns {count.shown}/{count.total}</button>
       {open ? (
-        <div role="dialog" aria-label="Choose columns" className="absolute right-0 z-20 mt-2 flex max-h-[min(70vh,560px)] w-[min(320px,calc(100vw-2rem))] flex-col rounded-lg border border-[#262C35] bg-[#111418] shadow-2xl">
+        <div role="dialog" aria-label="Choose columns" className="absolute right-0 z-20 mt-2 flex max-h-[min(70vh,560px)] w-[min(320px,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-2 max-sm:bottom-2 max-sm:z-50 max-sm:mt-0 max-sm:max-h-[calc(100svh-1rem)] max-sm:w-auto flex-col rounded-lg border border-[#262C35] bg-[#111418] shadow-2xl">
           <div className="border-b border-[#1F242C] p-2">
             <label htmlFor="column-search" className="sr-only">Search columns</label>
             <input id="column-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search columns" autoFocus

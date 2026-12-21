@@ -6,7 +6,7 @@ const MAX_BARS = 120;
 
 type Step = { spanId: string; spanType: string; createdAt: string; inputTokens?: number };
 
-/** Input tokens per model call as a bar strip; calls past 2x the first call's input are marked. */
+/** Input tokens per model call as a bar strip; calls past 2x the first call's input are marked. Hidden on phones, where the steps list needs the room. */
 export function ContextGrowth({ spans }: { spans: Step[] }) {
   const points = contextGrowth(spans.filter((span) => stepKind(span.spanType) === "llm"));
   if (points.length === 0) return null;
@@ -15,7 +15,7 @@ export function ContextGrowth({ spans }: { spans: Step[] }) {
   const last = points[points.length - 1];
   const bars = growthBars(points, MAX_BARS);
   return (
-    <div className="shrink-0 border-b border-[#1F242C] px-3 py-2" data-testid="context-growth">
+    <div className="shrink-0 border-b border-[#1F242C] px-3 py-2 max-sm:hidden" data-testid="context-growth">
       <p className="text-[11px] text-[#8B93A1]">
         Context growth: {compactNumber(points[0].inputTokens)} to {compactNumber(last.inputTokens)} input tokens across {points.length} calls
         {grown > 0 ? <span className="text-[#F4D44D]"> ({grown} over 2x the first call)</span> : null}

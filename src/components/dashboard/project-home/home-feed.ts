@@ -22,8 +22,10 @@ const pct = (rate: number) => `${Math.round(rate * 100)}%`;
 const name = (g: FeedGroup) => `${g.tool} · ${g.errorType}`;
 
 /** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. */
-export function buildFeed({ projectId, since, groups, versions, alerts }: {
+export function buildFeed({ projectId, since, groups, versions, alerts, firstVisit = false }: {
   projectId: string; since: number; groups: FeedGroup[]; versions: AgentVersions[]; alerts: FeedAlert[];
+  /** With no stored visit, open problems from the whole window are listed even if last seen before `since`. */
+  firstVisit?: boolean;
 }): FeedItem[] {
   const items: FeedItem[] = [];
   const runs = (filters: Record<string, string>) => tracingHref(projectId, FEED_DAYS, filters);
@@ -45,14 +47,24 @@ export function buildFeed({ projectId, since, groups, versions, alerts }: {
       items.push({ id: `new:${g.id}`, at: first, tone: "bad", title: `New problem: ${name(g)}`,
         detail: `${g.message.charAt(0).toUpperCase()}${g.message.slice(1)}. ${plural(g.traces, "run")} failed this way${g.users ? `, ${plural(g.users, "user")} hit` : ""}.`,
         actions: [{ label: g.traces === 1 ? "Open the run" : `Open the ${plural(g.traces, "run")}`, href: runs({ errorGroup: g.id }) }] });
-    } else if (last >= since) {
+    } else if (last >= since || firstVisit) {
       older.push(g);
     }
   }
-  if (older.length) {
-    items.push({ id: "older", at: Math.max(...older.map((g) => parseTime(g.lastSeen))), tone: "warn",
-      title: `${plural(older.length, "older problem")} still happening`,
-      detail: older.slice(0, 3).map((g) => `${g.tool} (${plural(g.traces, "run")})`).join(", "),
+  // Older open problems: the three with the most failed runs (then users) each link to their own runs.
+  const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
+  const ranked = [...new Map(older.map((g) => [g.id, g])).values()]
+    .sort((a, b) => count(b.traces) - count(a.traces) || count(b.users) - count(a.users) || parseTime(b.lastSeen) - parseTime(a.lastSeen));
+  for (const g of ranked.slice(0, 3)) {
+    const users = count(g.users);
+    items.push({ id: `older:${g.id}`, at: parseTime(g.lastSeen), tone: "warn", title: `Still happening: ${name(g)}`,
+      detail: `${g.message.charAt(0).toUpperCase()}${g.message.slice(1)}. ${plural(count(g.traces), "run")} in the last ${FEED_DAYS} days${users ? `, ${plural(users, "user")} hit` : ""}.`,
+      actions: [{ label: "Open the runs", href: runs({ errorGroup: g.id }) }] });
+  }
+  if (ranked.length > 3) {
+    items.push({ id: "older", at: Math.max(...ranked.slice(3).map((g) => parseTime(g.lastSeen))), tone: "warn",
+      title: `${ranked.length - 3} more older problem${ranked.length - 3 === 1 ? "" : "s"} still happening`,
+      detail: ranked.slice(3, 6).map((g) => `${g.tool} (${plural(count(g.traces), "run")})`).join(", "),
       actions: [{ label: "Open failed runs", href: runs({ status: "error" }) }] });
   }
 
@@ -89,6 +101,12 @@ export function feedSince(stored: string | null, now: number) {
   const day = 86_400_000;
   if (!stored || !Number.isFinite(value) || value <= 0) return now - day;
   return Math.min(now, Math.max(now - FEED_DAYS * day, value));
+}
+
+/** True when no earlier visit is stored, so the feed shows a default day rather than "since your last visit". */
+export function isFirstVisit(stored: string | null) {
+  const value = Number(stored);
+  return !stored || !Number.isFinite(value) || value <= 0;
 }
 
 /** Sums histogram buckets into the 24 hourly squares of the strip that starts at `windowStart`. */

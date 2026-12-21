@@ -11,14 +11,14 @@ import { tracingHref } from "@/lib/tracing-href";
 import { useLiveRefresh } from "@/hooks/use-live-refresh";
 import type { AgentVersions } from "@/lib/tinybird";
 import { formatCost, relativeTime } from "@/components/dashboard/tracing/format";
-import { HourStrip } from "../hub/your-projects";
 import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
 import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, type FeedGroup, type FeedItem } from "./home-feed";
+import { DayChart, LatestRuns, versionPins, type LatestRun } from "./day-chart";
 import { buildTiles, feedTag, latestVersions, topFailures, type DayStats, type Previous } from "./home-strip";
 
-type Day = { stats: DayStats; histogram: { buckets: { bucket: string; traces: number; errors: number }[] }; lastRunAt: string | null };
+type Day = { stats: DayStats; histogram: { buckets: { bucket: string; traces: number; errors: number }[] }; rows: LatestRun[] };
 type Money = { previous: Previous; models: { key: string; costUsd: number }[] };
 type Loaded = { groups: FeedGroup[]; versions: AgentVersions[]; day: Day; money: Money | null; windowStart: number };
 
@@ -73,13 +73,13 @@ export function ProjectHome({ projectId }: { projectId: string }) {
         const [errors, versions, day, costs] = await Promise.all([
           getJson<{ errorGroups?: { groups: FeedGroup[] } }>(`${base}/traces?${week}&errors=1&showResolved=1&pageSize=1`),
           getJson<{ agents: AgentVersions[] }>(`${base}/traces/versions?${week}`).catch(() => ({ agents: [] })),
-          getJson<{ stats: DayStats; histogram: Day["histogram"]; rows?: { startedAt?: string }[] }>(`${base}/traces?from=${windowStart}&to=${to}&pageSize=10`),
+          getJson<{ stats: DayStats; histogram: Day["histogram"]; rows?: LatestRun[] }>(`${base}/traces?from=${windowStart}&to=${to}&pageSize=10`),
           // Spend by model and the day before only add context, so Home still shows without them.
           getJson<{ previous: Previous; groups: { model?: { key: string; costUsd: number }[] } }>(`${base}/costs?from=${windowStart}&to=${to}`).catch(() => null),
         ]);
         if (cancelled) return;
         setData({ groups: errors.errorGroups?.groups ?? [], versions: versions.agents, windowStart,
-          day: { stats: day.stats, histogram: day.histogram, lastRunAt: day.rows?.[0]?.startedAt ?? null },
+          day: { stats: day.stats, histogram: day.histogram, rows: day.rows ?? [] },
           money: costs ? { previous: costs.previous, models: costs.groups.model ?? [] } : null });
         setFailed(false);
         setNow(Date.now());
@@ -102,7 +102,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
     openProblems: data.groups.filter((g) => !g.resolved).length,
     openCapped: data.groups.length >= 20,
     newProblems: items?.filter((item) => item.id.startsWith("new:")).length ?? 0,
-    lastRun: data.day.lastRunAt ? relativeTime(data.day.lastRunAt, now) : "never",
+    lastRun: data.day.rows[0] ? relativeTime(data.day.rows[0].startedAt, now) : "never",
   }) : null;
 
   return (
@@ -136,6 +136,12 @@ export function ProjectHome({ projectId }: { projectId: string }) {
         <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="grid min-w-0 gap-3">
             <FirstThing item={first} loading={!items && !failed} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} hasRuns={Boolean(data?.day.stats.traces || project?.apiKeyLastUsedAt)} projectId={projectId} />
+            {data ? (
+              <RailPanel title="Runs, last 24 hours" href={tracingHref(projectId, 1)} page="Tracing">
+                <DayChart hours={hoursFromBuckets(data.day.histogram.buckets, data.windowStart)} windowStart={data.windowStart} since={since}
+                  pins={versionPins(data.versions, data.windowStart, now)} base={`/dashboard/${projectId}`} />
+              </RailPanel>
+            ) : null}
             <section className={panel} aria-labelledby="feed-title">
               <div className={head}>
                 <h2 id="feed-title" className="text-[13px] font-medium">Since you were here {rest?.length ? <span className={dim}>{rest.length}</span> : null}</h2>
@@ -143,6 +149,11 @@ export function ProjectHome({ projectId }: { projectId: string }) {
               </div>
               <Feed items={rest} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} now={now} />
             </section>
+            {data ? (
+              <RailPanel title="Latest runs" href={tracingHref(projectId, 1)} page="All runs">
+                <LatestRuns rows={data.day.rows} projectId={projectId} now={now} />
+              </RailPanel>
+            ) : null}
           </div>
           <Rail data={data} failed={failed && !data} projectId={projectId} />
         </div>
@@ -242,11 +253,6 @@ function Rail({ data, failed, projectId }: { data: Loaded | null; failed: boolea
               <span className="font-mono" title="Cost per run">{formatCost(a.avgCostUsd)}</span>
             </Link>
           </li>))}</ul> : empty}
-      </RailPanel>
-      <RailPanel title="Last 24 hours" href={tracingHref(projectId, 1)} page="Tracing">
-        <div className="p-3">
-          {data ? <HourStrip hours={hoursFromBuckets(data.day.histogram.buckets, data.windowStart)} base={base} /> : <div className="h-[14px] animate-pulse bg-[#111418]" aria-hidden />}
-        </div>
       </RailPanel>
     </div>
   );

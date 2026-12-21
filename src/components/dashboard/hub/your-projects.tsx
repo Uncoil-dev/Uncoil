@@ -2,116 +2,123 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { eyebrow } from "@/components/dashboard/settings-kit";
 import { formatCost, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
 import type { HubHour, HubProjectSummary } from "@/lib/hub-summary";
 
 const HOUR = 3_600_000;
 const hourLabel = (start: number) => new Date(start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-/** One card per project: a square for each of the last 24 hours, the day's numbers and whether it needs you. */
-export function YourProjects({ projects, summaries, alerts }: {
+const dim = "text-[#9BA3AF]";
+const head = `px-3 py-2 text-left font-mono text-[10px] font-normal uppercase tracking-[0.12em] ${dim}`;
+
+/** One row per project: the last 24 hours as hourly squares, the day's numbers and whether it needs you. Each name opens the project's Home. */
+export function YourProjects({ projects, summaries, alerts, alertNotes }: {
   projects: { _id: string; name: string }[];
   summaries: Map<string, HubProjectSummary> | undefined;
   alerts: Map<string, number> | undefined;
+  /** The newest open alert message per project, shown as its status. */
+  alertNotes?: Map<string, string>;
 }) {
   const [now] = useState(() => Date.now());
-  const accountSpans = summaries ? [...summaries.values()].reduce((sum, x) => sum + x.monthSpans, 0) : 0;
   return (
-    <section aria-label="Your projects">
-      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {projects.map((project) => (
-          <ProjectCard key={project._id} project={project} summary={summaries?.get(project._id)} alerts={alerts?.get(project._id) ?? 0} accountSpans={accountSpans} now={now} />
-        ))}
-        <li>
-          <Link href="/onboarding/project" className="flex h-full min-h-[13rem] flex-col items-center justify-center gap-2 border border-dashed border-[#262C35] p-4 text-center hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none">
-            <span className={eyebrow}>+ New project</span>
-            <span className="font-mono text-[11px] text-[#6B7380]">Each project gets its own keys and data</span>
-          </Link>
-        </li>
-      </ul>
+    <section aria-labelledby="hub-projects-title" className="border border-[#1F242C] bg-[#0E1115]">
+      <h2 id="hub-projects-title" className="border-b border-[#1F242C] px-3 py-2.5 text-[13px] font-medium">Projects <span className={dim}>{projects.length}</span></h2>
+      <table className="w-full table-fixed border-collapse text-[13px]">
+        <thead className="border-b border-[#1F242C]">
+          <tr>
+            <th scope="col" className={`${head} w-auto`}>Project</th>
+            <th scope="col" className={`${head} hidden w-[200px] lg:table-cell`}>Last 24 hours</th>
+            <th scope="col" className={`${head} w-[72px] text-right`}>Runs</th>
+            <th scope="col" className={`${head} w-[64px] text-right`}>Failed</th>
+            <th scope="col" className={`${head} hidden w-[84px] text-right sm:table-cell`}>Spent</th>
+            <th scope="col" className={`${head} hidden w-[96px] text-right md:table-cell`}>Typical</th>
+            <th scope="col" className={`${head} hidden w-[84px] text-right md:table-cell`}>Last run</th>
+            <th scope="col" className={`${head} hidden w-[240px] sm:table-cell`}>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {projects.map((project) => (
+            <ProjectRow key={project._id} project={project} summary={summaries?.get(project._id)} alerts={alerts?.get(project._id) ?? 0} note={alertNotes?.get(project._id)} now={now} />
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }
 
-function ProjectCard({ project, summary: s, alerts, accountSpans, now }: {
-  project: { _id: string; name: string }; summary: HubProjectSummary | undefined; alerts: number; accountSpans: number; now: number;
+const cell = "border-t border-[#161A20] px-3 py-2 h-[58px] align-middle";
+const num = `${cell} text-right font-mono tabular-nums`;
+
+function ProjectRow({ project, summary: s, alerts, note, now }: {
+  project: { _id: string; name: string }; summary: HubProjectSummary | undefined; alerts: number; note?: string; now: number;
 }) {
   const base = `/dashboard/${project._id}`;
-  const quiet = s ? s.lastActivityAt === null : false;
-  const trend = s ? s.runs24h - s.prevRuns24h : 0;
+  const wait = "…";
+  const runsNote = s && (s.runs24h || s.prevRuns24h) ? `${s.prevRuns24h} the day before` : undefined;
   return (
-    <li className={`relative flex h-full flex-col gap-3 border bg-[#0E1115] p-4 focus-within:border-[#F4D44D] hover:border-[#F4D44D] ${alerts > 0 ? "border-[#5a2626]" : "border-[#1F242C]"}`} data-testid="hub-project-card">
-      <div className="flex min-w-0 items-center gap-2">
-        <Link href={`${base}/tracing`} className="mr-auto truncate text-[15px] font-medium after:absolute after:inset-0 focus-visible:outline-none">
-          {project.name}
-        </Link>
-        {s?.environments.slice(0, 2).map((env) => (
-          <span key={env} className="shrink-0 border border-[#262C35] px-1.5 py-px font-mono text-[10px] text-[#8B93A1]">{env}</span>
-        ))}
-      </div>
-      <div>
-        <div className={`${eyebrow} mb-1.5 flex justify-between`}><span>Last 24 hours</span><span>now</span></div>
-        {s ? <HourStrip hours={s.hours} base={base} /> : <div className="h-[14px] animate-pulse bg-[#111418]" aria-hidden />}
-      </div>
-      {quiet ? (
-        <p className="min-h-[2.6rem] text-[12px] text-[#8B93A1]">Waiting for the first run. Connect your agent and its runs show up here.</p>
-      ) : (
-        <>
-          <dl className="grid grid-cols-2 gap-2 font-mono min-[480px]:grid-cols-[1.25fr_1fr_1fr_1fr]">
-            <Stat label="Runs" value={s ? String(s.runs24h) : "…"} sub={s && (s.runs24h || s.prevRuns24h) ? `${trend > 0 ? "↑" : trend < 0 ? "↓" : ""}${s.prevRuns24h} day before` : undefined} />
-            <Stat label="Failed" value={s ? String(s.failed24h) : "…"} bad={Boolean(s?.failed24h)} sub={s?.runs24h ? `${Math.round((100 * s.failed24h) / s.runs24h)}% of runs` : undefined} />
-            <Stat label="Cost" value={s ? formatCost(s.cost24h) : "…"} sub={s ? `${formatCost(s.monthCost)} month` : undefined} />
-            <Stat label="Typical run" value={s ? (s.medianMs24h === null ? "–" : formatDuration(s.medianMs24h)) : "…"} sub={s?.medianMs24h != null ? "middle run" : undefined} />
-          </dl>
-          {s ? <MonthUse summary={s} accountSpans={accountSpans} /> : null}
-        </>
-      )}
-      <nav aria-label={`${project.name} pages`} className="relative z-10 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px]">
-        {SHORTCUTS.map(([page, label]) => (
-          <Link key={page} href={`${base}/${page}`} className="text-[#8B93A1] hover:text-[#F4D44D] focus-visible:text-[#F4D44D] focus-visible:outline-none">{label}</Link>
-        ))}
-      </nav>
-      <div className="mt-auto flex justify-between gap-2 border-t border-[#161A20] pt-2.5 font-mono text-[11px] text-[#6B7380]">
-        <span>{s?.lastActivityAt ? `Last run ${relativeTime(s.lastActivityAt, now)}` : s ? "No runs yet" : " "}</span>
-        {quiet ? (
-          <Link href={`${base}/quickstart`} className="relative z-10 text-[#8AB4FF] hover:underline">Set up →</Link>
-        ) : alerts > 0 ? (
-          <span className="text-[#FF8A8A]">{alerts >= 5 ? "5+" : alerts} open alert{alerts === 1 ? "" : "s"}</span>
-        ) : s ? <span className="text-[#5BE3A0]">All good</span> : null}
-      </div>
-    </li>
+    <tr className="hover:bg-[#13171C]" data-testid="hub-project-row">
+      <td className={`${cell} min-w-0`}>
+        <Link href={base} className="block truncate text-[14.5px] font-medium text-[#F3F4F6] underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none">{project.name}</Link>
+        {s?.environments.length ? <span className={`mt-0.5 hidden truncate font-mono text-[11px] sm:block ${dim}`}>{s.environments.join(" · ")}</span> : null}
+        <span className="mt-0.5 block truncate text-[12px] sm:hidden"><Status base={base} summary={s} alerts={alerts} note={note} /></span>
+      </td>
+      <td className={`${cell} hidden lg:table-cell`}>{s ? <DaySpark hours={s.hours} base={base} /> : <div className="h-[22px] animate-pulse bg-[#111418]" aria-hidden />}</td>
+      <td className={num} title={runsNote}>{s ? s.runs24h.toLocaleString() : wait}</td>
+      <td className={`${num} ${s?.failed24h ? "text-[#FF6B5E]" : dim}`}>{s ? s.failed24h.toLocaleString() : wait}</td>
+      <td className={`${num} hidden sm:table-cell`}>{s ? formatCost(s.cost24h) : wait}</td>
+      <td className={`${num} hidden md:table-cell`}>{s ? (s.medianMs24h === null ? "–" : formatDuration(s.medianMs24h)) : wait}</td>
+      <td className={`${num} hidden md:table-cell ${dim}`}>{s ? lastRun(s.lastActivityAt, now) : wait}</td>
+      <td className={`${cell} hidden truncate sm:table-cell`}><Status base={base} summary={s} alerts={alerts} note={note} /></td>
+    </tr>
   );
 }
 
-const SHORTCUTS = [["tracing", "Tracing"], ["failures", "Failures"], ["costs", "Costs"], ["api-keys", "Keys"], ["settings", "Settings"]] as const;
+/** When the last run came in: relative within a day, the date after that. */
+export function lastRun(at: string | null, now: number) {
+  if (!at) return "never";
+  const t = Date.parse(at);
+  return now - t < 24 * HOUR ? relativeTime(at, now) : new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
 
-/** This month: the project's share of the account's span pool, and which models its runs used. */
-function MonthUse({ summary: s, accountSpans }: { summary: HubProjectSummary; accountSpans: number }) {
-  const share = accountSpans ? Math.round((100 * s.monthSpans) / accountSpans) : 0;
-  const modelRuns = s.models.reduce((sum, m) => sum + m.runs, 0);
+/** The one thing to know about a project right now, most urgent first. */
+export function projectStatus(s: HubProjectSummary | undefined, alerts: number, note?: string): { text: string; bad?: boolean; setup?: boolean } | null {
+  if (!s) return null;
+  if (alerts > 0 && note) return { text: alerts > 1 ? `${note} (+${alerts >= 5 ? "4+" : alerts - 1} more)` : note, bad: true };
+  if (alerts > 0) return { text: `${alerts >= 5 ? "5+" : alerts} open alert${alerts === 1 ? "" : "s"}`, bad: true };
+  if (s.lastActivityAt === null) return { text: "Waiting for the first run", setup: true };
+  if (s.failed24h > 0) return { text: `${Math.max(1, Math.round((100 * s.failed24h) / Math.max(s.runs24h, s.failed24h)))}% of runs failed`, bad: true };
+  if (s.runs24h === 0) return { text: "No runs in 24 hours" };
+  return { text: "All good" };
+}
+
+function Status({ base, summary, alerts, note }: { base: string; summary: HubProjectSummary | undefined; alerts: number; note?: string }) {
+  const status = projectStatus(summary, alerts, note);
+  if (!status) return null;
+  if (status.setup) return <Link href={`${base}/quickstart`} className="text-[#E6E9EE] underline underline-offset-4">{status.text}</Link>;
+  return <span className={status.bad ? "text-[#FF6B5E]" : dim} title={status.text}>{status.text}</span>;
+}
+
+/** A quiet bar per hour for the table: height is how busy the hour was, red is the share that failed, nothing for an hour with no runs. */
+function DaySpark({ hours, base }: { hours: HubHour[]; base: string }) {
+  const busiest = Math.max(1, ...hours.map((h) => h.runs));
   return (
-    <div className="grid gap-2 border-t border-[#161A20] pt-2.5 font-mono text-[11px]">
-      <div className="flex justify-between gap-2 text-[#8B93A1]">
-        <span><span className="text-[#E6E9EE]">{s.monthSpans.toLocaleString()}</span> spans this month</span>
-        <span>{share}% of your spans</span>
-      </div>
-      <div className="h-[3px] bg-[#161A20]" aria-hidden><div className="h-full bg-[#F4D44D]" style={{ width: `${share}%` }} /></div>
-      {s.models.length ? (
-        <ul aria-label="Models this month" className="grid gap-1">
-          {s.models.map((m) => {
-            const pct = Math.round((100 * m.runs) / modelRuns);
-            return (
-              <li key={m.name} className="grid grid-cols-[minmax(0,1fr)_4rem_2.5rem] items-center gap-2 text-[#8B93A1]">
-                <span className="truncate text-[#C9CED6]">{m.name}</span>
-                <span className="h-[3px] bg-[#161A20]" aria-hidden><span className="block h-full bg-[#8B93A1]" style={{ width: `${pct}%` }} /></span>
-                <span className="text-right">{pct}%</span>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-    </div>
+    <ol className="grid h-[22px] grid-cols-[repeat(24,minmax(0,1fr))] items-end gap-px border-b border-[#262C35]" aria-label="Runs per hour, last 24 hours">
+      {hours.map((h) => {
+        const label = `${hourLabel(h.start)} · ${h.runs} run${h.runs === 1 ? "" : "s"}${h.failed ? `, ${h.failed} failed` : ""}`;
+        return (
+          <li key={h.start} className="h-full">
+            {h.runs ? (
+              <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}`} aria-label={label} title={label} className="flex h-full flex-col justify-end hover:opacity-70 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#E6E9EE]">
+                <span className="flex flex-col" style={{ height: `${Math.max(12, (100 * h.runs) / busiest)}%` }}>
+                  <span className="flex-1 bg-[#6B7380]" />
+                  {h.failed ? <span className="bg-[#FF6B5E]" style={{ height: `${Math.max(30, (100 * h.failed) / h.runs)}%` }} /> : null}
+                </span>
+              </Link>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -123,7 +130,7 @@ export function HourStrip({ hours, base }: { hours: HubHour[]; base: string }) {
       {hours.map((h, i) => {
         const label = `${hourLabel(h.start)}–${hourLabel(h.start + HOUR)} · ${h.runs} run${h.runs === 1 ? "" : "s"}${h.failed ? ` · ${h.failed} failed` : ""}`;
         const color = h.failed ? "#FF6B5E" : h.runs ? `rgba(230,233,238,${(0.18 + 0.5 * (h.runs / busiest)).toFixed(2)})` : "#161A20";
-        const square = <span className="block aspect-square" style={{ background: color }} />;
+        const square = <span className="block h-[10px]" style={{ background: color }} />;
         return (
           <li key={h.start} className="group relative">
             {h.runs ? (
@@ -134,15 +141,5 @@ export function HourStrip({ hours, base }: { hours: HubHour[]; base: string }) {
         );
       })}
     </ol>
-  );
-}
-
-function Stat({ label, value, bad, sub }: { label: string; value: string; bad?: boolean; sub?: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="truncate text-[9px] uppercase tracking-[0.12em] text-[#8B93A1]">{label}</dt>
-      <dd className={`mt-1 truncate text-[15px] ${bad ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}`}>{value}</dd>
-      <dd className="mt-0.5 truncate text-[10px] text-[#6B7380]" title={sub}>{sub ?? " "}</dd>
-    </div>
   );
 }

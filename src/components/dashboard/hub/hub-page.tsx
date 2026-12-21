@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
@@ -9,12 +9,13 @@ import { formatCost } from "@/components/dashboard/tracing/format";
 import { HUB_SORTS, sortHubProjects, type HubProjectSummary, type HubSort } from "@/lib/hub-summary";
 import { YourProjects } from "./your-projects";
 import { AccountPlanBar } from "./account-plan-bar";
+import { FirstAcross, ShareBars, firstAcross } from "./hub-panels";
 
 type HubProject = { _id: string; name: string };
 
 const control = "h-8 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] focus-visible:border-[#F4D44D] focus-visible:outline-none";
 
-/** Every project in the workspace: totals for the last 24 hours, then one card per project with its hourly strip. */
+/** Every project in the workspace: totals for the last 24 hours, then one row per project with its hourly strip. */
 export function HubPage({ projects }: { projects: HubProject[] }) {
   const raw = useQuery(api.projects.getHubSummaries, {});
   const alertList = useQuery(api.alerts.listNeedingAttention, projects.length ? {} : "skip");
@@ -32,10 +33,19 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
     for (const a of alertList) counts.set(a.projectId, (counts.get(a.projectId) ?? 0) + 1);
     return counts;
   }, [alertList]);
+  const alertNotes = useMemo(() => {
+    const notes = new Map<string, string>();
+    for (const a of alertList ?? []) if (!notes.has(a.projectId)) notes.set(a.projectId, a.message);
+    return notes;
+  }, [alertList]);
   const shown = useMemo(() => sortHubProjects(projects, query, sort, summaries ?? new Map()), [projects, query, sort, summaries]);
-  const total = (key: "runs24h" | "failed24h" | "monthCost") => raw?.reduce((sum, s) => sum + s[key], 0);
-  const sending = raw?.filter((s) => s.runs24h > 0).length;
+  const total = (key: "runs24h" | "prevRuns24h" | "failed24h" | "cost24h" | "monthCost" | "monthSpans") => raw?.reduce((sum, s) => sum + s[key], 0);
+  const quiet = raw?.filter((s) => s.runs24h === 0).length;
+  const failing = raw?.filter((s) => s.failed24h > 0).length;
   const failed = total("failed24h");
+  const [now] = useState(() => Date.now());
+  const first = useMemo(() => (summaries && alertList ? firstAcross(projects, summaries, alertList, now) : null), [projects, summaries, alertList, now]);
+  const monthSpans = total("monthSpans") ?? 0;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -57,9 +67,10 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
   return (
     <main className="w-full text-[#E6E9EE]" data-testid="projects-hub">
       <header className="flex flex-wrap items-center gap-2.5 border-b border-[#1F242C] px-4 py-2.5">
-        <h1 className="mr-auto font-pixel text-xl tracking-[-0.02em]">Projects</h1>
+        <h1 className="font-pixel text-xl uppercase tracking-[-0.02em]">All projects</h1>
+        <p className="mr-auto font-mono text-[11px] text-[#9BA3AF]">{projects.length} project{projects.length === 1 ? "" : "s"} · last 24 hours vs the day before</p>
         <input ref={search} type="search" value={query} onChange={(e) => setParam("q", e.target.value, "")} placeholder="Find a project…  /"
-          aria-label="Find a project" className={`${control} w-full sm:w-64 placeholder:text-[#6B7380]`} />
+          aria-label="Find a project" className={`${control} w-full sm:w-64 placeholder:text-[#9BA3AF]`} />
         <select value={sort} onChange={(e) => setParam("sort", e.target.value, "active")} aria-label="Sort projects" className={control}>
           {HUB_SORTS.map((s) => <option key={s.id} value={s.id}>Sort: {s.name.toLowerCase()}</option>)}
         </select>
@@ -69,30 +80,39 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
       </header>
 
       <div className="grid gap-3 p-4">
-        <AccountPlanBar />
         <dl className="grid grid-cols-2 border border-[#1F242C] bg-[#0E1115] sm:grid-cols-3 lg:grid-cols-5 [&>div]:border-[#1F242C] [&>div]:px-3 [&>div]:py-2.5 lg:[&>div:not(:last-child)]:border-r" aria-label="Workspace totals">
-          <Cell label="Projects" value={String(projects.length)} sub={sending === undefined ? " " : `${sending} active in 24h`} />
-          <Cell label="Runs, last 24h" value={fmt(total("runs24h"), String)} />
-          <Cell label="Failed, last 24h" value={fmt(failed, String)} bad={Boolean(failed)} />
-          <Cell label="Spent this month" value={fmt(total("monthCost"), formatCost)} />
-          <Cell label="Open alerts" value={alerts ? String(alertList?.length ?? 0) : "…"} sub={alerts ? `${alerts.size} project${alerts.size === 1 ? "" : "s"}` : " "} />
+          <Cell label="Runs, 24h" value={fmt(total("runs24h"), (n) => n.toLocaleString())} sub={raw ? `${total("prevRuns24h")?.toLocaleString()} the day before` : undefined} />
+          <Cell label="Failed, 24h" value={fmt(failed, (n) => n.toLocaleString())} bad={Boolean(failed)} sub={failing ? `in ${failing} project${failing === 1 ? "" : "s"}` : undefined} />
+          <Cell label="Spent, 24h" value={fmt(total("cost24h"), formatCost)} sub={raw ? `${formatCost(total("monthCost") ?? 0)} this month` : undefined} />
+          <Cell label="Open alerts" value={alertList ? `${alertList.length}${alertList.length >= 8 ? "+" : ""}` : "…"} bad={Boolean(alertList?.length)} sub={alerts?.size ? `in ${alerts.size}${alertList && alertList.length >= 8 ? "+" : ""} project${alerts.size === 1 ? "" : "s"}` : undefined} />
+          <Cell label="Quiet projects" value={fmt(quiet, String)} sub="no runs in 24h" />
         </dl>
 
+        <FirstAcross first={first} loading={!summaries || !alertList} />
+
         {shown.length ? (
-          <YourProjects projects={shown} summaries={summaries} alerts={alerts} />
+          <YourProjects projects={shown} summaries={summaries} alerts={alerts} alertNotes={alertNotes} />
         ) : (
-          <p className="border border-[#1F242C] bg-[#0E1115] px-4 py-8 text-center text-[13px] text-[#8B93A1]">
-            No project name contains “{query}”. <button type="button" onClick={() => setParam("q", "", "")} className="text-[#8AB4FF] hover:underline">Clear search</button>
+          <p className="border border-[#1F242C] bg-[#0E1115] px-4 py-8 text-center text-[13px] text-[#9BA3AF]">
+            No project name contains “{query}”. <button type="button" onClick={() => setParam("q", "", "")} className="text-[#E6E9EE] underline underline-offset-4">Clear search</button>
           </p>
         )}
 
-        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#6B7380]">
-          <span>Each square is one hour of the last 24.</span>
-          <Key color="#F4D44D" text="runs, brighter = busier" />
-          <Key color="#FF6B6B" text="an hour with a failed run" />
-          <Key color="#161A20" text="quiet" />
-          <span>Click a square to open that hour&apos;s runs.</span>
+        <p className="hidden flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#9BA3AF] lg:flex">
+          <span>Each bar is one hour of the last 24, taller when busier.</span>
+          <Key color="#6B7380" text="runs" />
+          <Key color="#FF6B5E" text="failed" />
+          <span>Click a bar to open that hour&apos;s runs.</span>
         </p>
+
+        <div className="grid gap-3 lg:grid-cols-2">
+          <ShareBars loading={!summaries} title="Spend by project, 24h" href={(id) => `/dashboard/${id}/costs`}
+            rows={projects.map((p) => { const v = summaries?.get(p._id)?.cost24h ?? 0; return { id: p._id, name: p.name, value: v, label: formatCost(v) }; })} />
+          <ShareBars loading={!summaries} title="Spans this month by project" href={(id) => `/dashboard/${id}/billing`}
+            rows={projects.map((p) => { const v = summaries?.get(p._id)?.monthSpans ?? 0; return { id: p._id, name: p.name, value: v, label: `${monthSpans ? Math.max(1, Math.round((100 * v) / monthSpans)) : 0}% of spans` }; })} />
+        </div>
+
+        <AccountPlanBar />
       </div>
     </main>
   );
@@ -100,12 +120,12 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
 
 const fmt = (value: number | undefined, format: (n: number) => string) => (value === undefined ? "…" : format(value));
 
-function Cell({ label, value, sub = " ", bad }: { label: string; value: string; sub?: string; bad?: boolean }) {
+function Cell({ label, value, sub, bad }: { label: string; value: string; sub?: string; bad?: boolean }) {
   return (
     <div>
-      <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">{label}</dt>
-      <dd className={`mt-1.5 font-mono text-xl ${bad ? "text-[#FF8A8A]" : ""}`}>{value}</dd>
-      <dd className="mt-0.5 font-mono text-[11px] text-[#6B7380]">{sub}</dd>
+      <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#9BA3AF]">{label}</dt>
+      <dd className={`mt-1.5 font-mono text-xl ${bad ? "text-[#FF6B5E]" : ""}`}>{value}</dd>
+      <dd className="mt-0.5 font-mono text-[11px] text-[#9BA3AF]">{sub ?? " "}</dd>
     </div>
   );
 }

@@ -485,6 +485,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     const index = view === "tree" && visibleRows.length > WINDOW_FROM ? visibleRows.findIndex((node) => node.id === reveal.id) : -1;
     if (index >= 0 && treeBox.current) {
       treeBox.current.scrollTop = centeredScrollTop(index, treeBox.current.clientHeight);
+      // On phones the steps list sits in a scrolling column below the run header; bring the list itself on screen.
+      treeBox.current.scrollIntoView({ block: "nearest" });
       setReveal(null);
       return;
     }
@@ -580,6 +582,9 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           <span className="hidden text-xs max-sm:inline">Back to traces</span>
         </button>
       </div>
+      {/* Phones scroll the run's stats, failure banner and steps together under the fixed top bar, so a tall header
+          never squeezes the steps list. Wider screens drop this wrapper and keep their fixed layout. */}
+      <div className="flex min-h-0 flex-1 flex-col max-md:overflow-y-auto md:contents">
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#1F242C] px-3 py-1.5 font-mono text-[11px] text-[#C9CED6]">
         {statusLabel ? <span className="rounded bg-[#1A1F27] px-1.5 py-0.5 sm:hidden">{statusLabel}</span> : null}
         <button type="button" className="text-[#8B93A1] hover:text-white max-sm:inline-flex max-sm:min-h-10 max-sm:items-center" onClick={() => void copyWithFlag(runId, setCopied)}>
@@ -658,8 +663,9 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <div className="min-h-0 flex-1 overflow-auto">{investigation("m-4 mb-0")}<p className="p-4 text-sm text-[#8B93A1]">This trace has no recorded steps yet.</p></div>
       ) : (
         // Two panes that each scroll on their own: steps (tree, timeline or graph) and the selected step's detail.
-        // Phones stack them, with the steps pane capped so the detail is always reachable.
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,40%)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:grid-rows-1">
+        // Phones stack them in a block as tall as the scrolling area, with the steps pane capped so the detail is
+        // always reachable.
+        <div className="grid h-full shrink-0 grid-rows-[minmax(0,65%)_minmax(0,1fr)] md:h-auto md:min-h-0 md:flex-1 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:grid-rows-1">
           <div className="flex min-h-0 min-w-0 flex-col border-b border-[#1F242C] md:border-b-0 md:border-r">
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-2 py-1.5">
               <div role="tablist" aria-label="Trace view" className="flex rounded-md border border-[#262C35] p-0.5 text-xs">
@@ -731,6 +737,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           </div>
         </div>
       )}
+      </div>
     </aside>
   );
 }

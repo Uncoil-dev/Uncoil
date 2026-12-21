@@ -18,6 +18,15 @@ function Toggle({ label, hint, checked, disabled, onChange }: { label: string; h
   );
 }
 
+/**
+ * The banner asks on the public site only. The cloud app (eu.cloud.uncoil.dev, admin.uncoil.dev)
+ * reads the same choice from the shared .uncoil.dev cookie and keeps optional tracking off until the
+ * visitor has chosen on the site. There it opens only when asked, from account settings.
+ */
+export function asksOnLoad(deploymentKind: string | undefined): boolean {
+  return deploymentKind !== "cloud";
+}
+
 // Sign-in, sign-up and password pages put their form on the left, so the banner would cover the
 // submit button there. It takes the right side, over the product picture, instead.
 const FORM_PAGES = ["/sign-in", "/sign-up", "/forgot-password", "/reset-password"];
@@ -38,12 +47,12 @@ export function ConsentBanner() {
     // so it stays on the necessary-only default.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setConsent(readConsent());
-    setVisible(!hasCurrentConsent() && window.self === window.top);
+    setVisible(asksOnLoad(process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND ?? process.env.NEXT_PUBLIC_TRACIFY_DEPLOYMENT_KIND) && !hasCurrentConsent() && window.self === window.top);
   }, []);
   useEffect(() => { const reopen = () => { setConsent(readConsent()); setOpen(true); setVisible(true); }; window.addEventListener("uncoil:open-consent", reopen); return () => window.removeEventListener("uncoil:open-consent", reopen); }, []);
-  // The authenticated dashboard and public Sandbox are reference-captured
-  // surfaces; the marketing consent chrome is intentionally outside them.
-  if (pathname === "/playground" || pathname.startsWith("/playground/") || pathname === "/dashboard" || pathname.startsWith("/dashboard/")) return null;
+  // The authenticated dashboard and public Sandbox are reference-captured surfaces; the marketing
+  // consent chrome stays out of them unless the visitor opens it from account settings.
+  if (!open && (pathname === "/playground" || pathname.startsWith("/playground/") || pathname === "/dashboard" || pathname.startsWith("/dashboard/"))) return null;
   if (!visible) return null;
   function save(analytics: boolean, marketing = false) { const next = writeConsent({ analytics, marketing }); setConsent(next); setVisible(false); setOpen(false); }
   return (

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { bannerSide } from "./consent-banner";
+import { asksOnLoad, bannerSide } from "./consent-banner";
+
+describe("privacy banner", () => {
+  it("asks on the public site only, never by itself on the cloud app", () => {
+    expect(asksOnLoad("marketing")).toBe(true);
+    expect(asksOnLoad(undefined)).toBe(true);
+    expect(asksOnLoad("cloud")).toBe(false);
+  });
+});
 
 describe("privacy banner position", () => {
   it("sits on the right on sign-in and sign-up pages, clear of the form", () => {

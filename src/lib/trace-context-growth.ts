@@ -20,3 +20,21 @@ export function contextGrowth(steps: ContextStep[]): ContextPoint[] {
     spanId: call.step.spanId, index, inputTokens: call.tokens, ratio: call.tokens / first, grown: call.tokens > first * CONTEXT_GROWTH_FACTOR,
   }));
 }
+
+export interface GrowthBar { spanId: string; firstIndex: number; calls: number; inputTokens: number; grown: boolean }
+
+/**
+ * Bars for the context growth strip. Up to `maxBars` calls get one bar each; longer runs fold
+ * neighbouring calls into one bar that shows the group's largest input and keeps its flag, so
+ * the strip fits its column however many calls a run makes.
+ */
+export function growthBars(points: ContextPoint[], maxBars: number): GrowthBar[] {
+  const size = Math.max(1, Math.ceil(points.length / Math.max(1, maxBars)));
+  const bars: GrowthBar[] = [];
+  for (let start = 0; start < points.length; start += size) {
+    const group = points.slice(start, start + size);
+    const top = group.reduce((best, point) => (point.inputTokens > best.inputTokens ? point : best));
+    bars.push({ spanId: top.spanId, firstIndex: start, calls: group.length, inputTokens: top.inputTokens, grown: group.some((point) => point.grown) });
+  }
+  return bars;
+}

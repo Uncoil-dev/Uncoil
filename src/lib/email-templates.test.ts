@@ -16,8 +16,8 @@ test("welcome email shows the one-line init() setup for both SDKs", () => {
   const email = renderWelcomeEmail({ origin });
   for (const body of [email.html, email.text]) {
     assert.ok(body.includes("uncoil.init()"), "Python init");
-    assert.ok(body.includes("await init().ready;"), "TypeScript init waits until provider packages are patched");
-    assert.ok(body.includes("UNCOIL_API_KEY"), "says where the key goes");
+    assert.ok(body.includes("init();"), "TypeScript init");
+    assert.ok(body.includes("UNCOIL_API_KEY") && body.includes(".env.local"), "says where the key is saved");
     assert.ok(!body.includes("traceAgent") && !body.includes("trace_agent"), "no wrapper code");
   }
 });

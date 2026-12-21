@@ -385,3 +385,11 @@ it("finishes demo status without a score query but waits for a real project", ()
   expect(renderToStaticMarkup(createElement(Row, { enabled: false }))).toContain(">completed<");
   expect(renderToStaticMarkup(createElement(Row, { enabled: true }))).toContain("Loading check results");
 });
+
+it("shows a grey recovered chip, not a red failure count, for a run that finished after a retry", () => {
+  const html = renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 1, recovered: 1 } }));
+  expect(html).toContain(">recovered<");
+  expect(html).toContain("1 step failed along the way");
+  expect(html).not.toContain("#FF8A8A");
+  expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 2 } }))).toContain("2 errors");
+});

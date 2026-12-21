@@ -967,7 +967,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                   )) : null}
                   {rows.map((row) => (
                     <tr key={row.runId} data-run-id={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={`${traceRowLabel(row, failedCheckLabel(failedChecksFor(feedback, row.runId)))}${feedback.checksIncomplete?.[row.runId] ? `. ${OLDER_CHECKS_NOT_READ}` : ""}`}
-                      className={`cursor-pointer transition-colors duration-700 ${phoneRowClass(projectId !== DEMO_PROJECT_ID)} ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : Number(row.errorCount) > 0 ? "shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
+                      className={`cursor-pointer transition-colors duration-700 ${phoneRowClass(projectId !== DEMO_PROJECT_ID)} ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
                       onClick={() => update({ trace: row.runId }, false)}
                       onPointerEnter={() => hoverRow(row.runId)} onPointerDown={() => void prefetchSpans(projectId, row.runId).catch(() => undefined)} onPointerLeave={() => hoverRow(null)} onFocus={() => hoverRow(row.runId)}
                       onKeyDown={(event) => {

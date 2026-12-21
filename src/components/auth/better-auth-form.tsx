@@ -20,6 +20,17 @@ const SSO_PROBLEMS: Record<string, string> = {
   failed: "Company sign-in failed. Try again, or ask your admin to check the setup.",
 };
 
+/**
+ * Where a visitor who already has a session is sent. Email sign-up starts a session before the
+ * address is confirmed, so on the sign-up page an unconfirmed account goes to the check-email
+ * page; otherwise this redirect could beat the form's own move there and drop a new user into
+ * onboarding, where creating a project is refused until the email is confirmed. Sign-in keeps
+ * sending everyone into the app, which handles older unconfirmed accounts itself.
+ */
+export function signedInDestination(user: { emailVerified?: boolean | null }, appPath: string, mode: "sign-in" | "sign-up") {
+  return mode === "sign-up" && user.emailVerified === false ? CHECK_EMAIL_PATH : appPath;
+}
+
 /** `titled={false}` leaves the heading to the page around the form. */
 export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sign-up"; titled?: boolean }) {
   const searchParams = useSearchParams();
@@ -36,14 +47,14 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
 
   // Already signed in (the login cookie lasts 30 days): skip the form and go straight in.
   const { data: session } = authClient.useSession();
-  const alreadySignedIn = Boolean(session?.user);
+  const signedInPath = session?.user ? signedInDestination(session.user, callbackPath, mode) : null;
   useEffect(() => preloadBotCheck(), []);
   useEffect(() => {
-    if (!alreadySignedIn) return;
-    const target = new URL(callbackPath, window.location.origin);
-    if (intent) target.searchParams.set("intent", intent);
+    if (!signedInPath) return;
+    const target = new URL(signedInPath, window.location.origin);
+    if (intent && signedInPath === callbackPath) target.searchParams.set("intent", intent);
     window.location.replace(`${target.pathname}${target.search}${target.hash}`);
-  }, [alreadySignedIn, callbackPath, intent]);
+  }, [signedInPath, callbackPath, intent]);
 
   function absolute(path: string) {
     return new URL(path, window.location.origin).toString();
@@ -103,7 +114,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     }
   }
 
-  if (alreadySignedIn) return null;
+  if (signedInPath) return null;
 
   return (
     <div>

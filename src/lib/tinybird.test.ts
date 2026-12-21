@@ -27,7 +27,7 @@ process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 const { sqlString, IS_ERROR, ensureRunLabelsTable, failureImpact, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, findSubjectRuns, deleteRunAnalytics, getSpansForRun, getStoredSpanText, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown, traceTopicInputs } =
   await import("./tinybird.ts");
 
-const { traceStats } = await import("./tinybird.ts");
+const { traceStats, traceHistogram, traceFacets } = await import("./tinybird.ts");
 import { groupTraceTopics } from "./trace-topics.ts";
 
 type Call = { url: string; init: RequestInit };
@@ -416,6 +416,23 @@ test("traceStats never reads a per-run column whose name an outer total reuses, 
   const head = sql.slice(0, split);
   const reused = [...aliases(sql.slice(split))].filter((name) => outer.has(name) && (head.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length > 2);
   assert.deepEqual(reused, []);
+});
+
+test("the chart and the totals for the same filters read the traces once, and the next request reads again", async () => {
+  reply = () => Response.json({ data: [{ bucket: "2026-12-01 00:00:00", traces: "3", errors: "1", finishedTraces: "3", p50DurationMs: 10 }], totals: { traces: "3", errors: "1", runningTraces: "0", p50DurationMs: 10 } });
+  const filters = { fromMs: 0, toMs: 86_400_000 };
+  const [stats, histogram] = await Promise.all([traceStats("p1", filters), traceHistogram("p1", filters)]);
+  assert.equal(calls.length, 1);
+  assert.equal(stats.traces, 3);
+  assert.equal(histogram.buckets[0].traces, 3);
+  await traceStats("p1", filters);
+  assert.equal(calls.length, 2);
+});
+
+test("filter counts read the steps once when no checkbox is ticked", async () => {
+  await traceFacets("p1", { fromMs: 0, toMs: 60_000 });
+  assert.equal(calls.length, 1);
+  assert.equal(String(calls[0].init.body).match(/FROM spans ARRAY JOIN/g)?.length, 1);
 });
 
 test("subsecond step order survives whole-second storage for single and batch inserts", async () => {

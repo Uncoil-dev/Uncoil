@@ -155,7 +155,7 @@ export function SearchBox({ id, inputRef, value, onChange, onApply, onMeaning, f
         onBlur={() => { setOpen(false); setActiveId(null); }}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
-        className="h-8 w-full min-w-0 bg-transparent text-[13px] outline-none placeholder:text-[#6B7380]"
+        className="h-8 max-sm:h-10 w-full min-w-0 bg-transparent text-[13px] outline-none placeholder:text-[#6B7380]"
       />
       {error ? <p role="alert" className="absolute left-0 top-full z-30 mt-1 rounded border border-[#5A2A2A] bg-[#1E1314] px-2 py-1 text-[11px] text-[#FF8A8A]">{error}</p> : null}
       {show ? (

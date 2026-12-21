@@ -26,6 +26,7 @@ const stubs: Record<string, string> = {
     export const releaseClaim = async () => undefined;`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;
+    export const refundPlanUsage = async () => {};
     export const recordRateLimitStrike = async () => undefined;`,
 };
 const srcRoot = new URL("../../../../../../", import.meta.url).href;

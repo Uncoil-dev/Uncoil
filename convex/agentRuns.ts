@@ -1,3 +1,4 @@
+import { countSpan } from "./monthlySpans";
 import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
@@ -128,6 +129,7 @@ async function upsertRunSummary(
       guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
     });
+    await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
     return { id, created: true };
   }
@@ -171,6 +173,7 @@ async function upsertRunSummary(
     guardStop: existing.guardStop ?? args.guardStop,
   });
 
+  await countSpan(ctx, args.projectId, { createdAt: existing.createdAt ?? existing.startedAt, creationTime: existing._creationTime }, existing.testTrace);
   return { id: existing._id, created: false };
 }
 

@@ -1,0 +1,23 @@
+{
+  "name": "uncoil-sdk-compat-lab",
+  "private": true,
+  "description": "Runs the SDK integrations against the real framework packages and a local mock provider server.",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@ai-sdk/anthropic": "^4.0.0",
+    "@ai-sdk/openai": "^4.0.0",
+    "@anthropic-ai/sdk": "^1.8.0",
+    "@langchain/core": "^1.2.17",
+    "@langchain/langgraph": "^1.8.1",
+    "@langchain/openai": "^1.0.0",
+    "@mastra/core": "^1.91.0",
+    "@mastra/observability": "^1.25.3",
+    "ai": "^7.1.15",
+    "openai": "^7.34.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0",
+    "zod": "^4.0.0"
+  }
+}

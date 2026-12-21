@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { metadataLedger, changePercent, costPerSuccessfulTrace, costPerThousandTokens, cumulative, formatCostUsd, projectMonthEnd, stackSeries, sessionTurnCosts, spendChartLabel } from "./cost-breakdown";
+import { metadataLedger, changePercent, costChange, costPerSuccessfulTrace, costPerThousandTokens, cumulative, formatCostUsd, projectMonthEnd, stackSeries, sessionTurnCosts, spendChartLabel } from "./cost-breakdown";
 
 describe("formatCostUsd", () => {
   it("uses the precision of the rounded value at tier boundaries", () => {
@@ -12,6 +12,19 @@ describe("formatCostUsd", () => {
     expect(formatCostUsd(0.5)).toBe("$0.5000");
     expect(formatCostUsd(0.0099999)).toBe("$0.0100");
     expect(formatCostUsd(0.000123)).toBe("$0.000123");
+  });
+});
+
+describe("costChange", () => {
+  it("separates missing, zero, tiny and comparable prior spend", () => {
+    expect(costChange(5, 4)).toEqual({ kind: "percent", percent: 25 });
+    expect(costChange(0, 4)).toEqual({ kind: "percent", percent: -100 });
+    expect(costChange(5, 0)).toEqual({ kind: "none" });
+    expect(costChange(5, Number.NaN)).toEqual({ kind: "none" });
+    expect(costChange(5, 0.0004)).toEqual({ kind: "tiny" });
+    expect(costChange(0.0004, 0.0004)).toEqual({ kind: "tiny" });
+    expect(costChange(99.20, 0.0408)).toEqual({ kind: "tiny" });
+    expect(costChange(0.20, 0.10)).toEqual({ kind: "percent", percent: 100 });
   });
 });
 

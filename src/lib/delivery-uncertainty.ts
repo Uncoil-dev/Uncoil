@@ -12,14 +12,23 @@ export function isUncertainDelivery(...evidence: Array<string | null | undefined
   return UNCERTAIN.test(evidence.filter(Boolean).join(" "));
 }
 
-const MODEL_SPAN_TYPES = new Set(["llm", "llm_call"]);
+/** The one definition of a recorded model span type, shared with the billing advice. */
+export const MODEL_SPAN = /^(?:llm_call|llm|model_call|generation)$/i;
+export const isModelSpanType = (spanType?: string | null): boolean => MODEL_SPAN.test((spanType ?? "").trim());
+
+const TIMEOUT = /timed?[\s_-]?out|deadline[\s_-]?exceeded/i;
+
+/** The one timeout test for step advice: the flag, or timeout wording in the error type or message. */
+export function isTimeoutEvidence(span: { errorType?: string | null; errorMessage?: string | null; timedOut?: boolean }): boolean {
+  return !!span.timedOut || TIMEOUT.test(span.errorType ?? "") || TIMEOUT.test(span.errorMessage ?? "");
+}
 
 /**
  * Only a model call is known to leave nothing behind. A tool name is never evidence: get_or_create_payment and
  * check_and_charge start with a lookup verb and still move money, so every tool call stays a possible write.
  */
 export function isModelCall(span: { spanType?: string | null }): boolean {
-  return MODEL_SPAN_TYPES.has((span.spanType ?? "").toLowerCase());
+  return isModelSpanType(span.spanType);
 }
 
 /** A failed call whose delivery is uncertain and which may have changed something: repeating it needs a status check first. */

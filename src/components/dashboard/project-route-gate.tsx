@@ -1,5 +1,6 @@
 "use client";
 
+import { markColdLoad } from "./cold-load-marks";
 import { BrandLoader } from "@/components/brand/brand-loader";
 import { useEffect, useState } from "react";
 import { useQuery } from "convex/react";
@@ -13,7 +14,6 @@ import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
-
 export function ProjectRouteGate({
   projectId,
   children,
@@ -34,6 +34,11 @@ export function ProjectRouteGate({
   const gate = projectGateState(memory, { projectId, identity, auth: auth.status, route: routeState });
   // Adjust before committing children, so a scope change cannot briefly display the previous project/account.
   if (gate.memory !== memory) setMemory(gate.memory);
+
+  useEffect(() => {
+    if (auth.status === "loading") markColdLoad("waiting-for-auth");
+    if (routeState?.status === "ready") markColdLoad("project-ready");
+  }, [auth.status, routeState?.status]);
 
   useEffect(() => {
     if (auth.status === "unauthenticated" || routeState?.status === "unauthenticated") {

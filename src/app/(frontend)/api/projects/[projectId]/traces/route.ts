@@ -24,6 +24,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const startedAt = Date.now();
   try {
     const filters = await resolveTraceFlowFilters(projectId, parsed);
+    // facets=only: just the filter counts, so the list request does not wait for the slowest summary.
+    if (search.get("facets") === "only") {
+      const facets = await traceFacets(projectId, filters);
+      return NextResponse.json({ facets, range: { from: filters.fromMs, to: filters.toMs } }, { headers: { "Server-Timing": `traces;dur=${Date.now() - startedAt}` } });
+    }
     const wantsErrors = search.get("errors") === "1";
     const showResolved = search.get("showResolved") === "1";
     // Resolve times load alongside the trace queries; a failure leaves the groups unfiltered.

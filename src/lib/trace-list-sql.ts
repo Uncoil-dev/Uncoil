@@ -12,11 +12,13 @@ export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs
  * (up to the run itself) as failed, so a failed step whose own child failed is the same failure and is not counted.
  */
 export const ERROR_COUNT_EXPR = `arrayCount(id -> NOT has(groupArrayIf(parentSpanId, ${IS_ERROR}), id), groupArrayIf(spanId, ${IS_ERROR}))`;
+/** The run's closing step that ends last is run_end, not error. Part of RECOVERED_EXPR, for queries that already know the run hit an error. */
+export const ENDED_WITH_RUN_END = `(argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs, spanType IN ('run_end', 'error')) = 'run_end')`;
 /**
  * A run that hit errors but whose closing step that ends last is run_end: a retry saved it. This is the same rule
  * as the stored run summary, so the trace list and the run page agree. A run with no closing step yet stays failed.
  */
-export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs, spanType IN ('run_end', 'error')) = 'run_end')`;
+export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND ${ENDED_WITH_RUN_END})`;
 /** Over lean rows: a run that ended failed. Recovered runs keep their error count but are not failures. */
 export const FAILED_RUN = `(errorCount > 0 AND NOT recovered)`;
 
@@ -107,7 +109,8 @@ export function inPageOrder<T extends { runId: string }>(runIds: string[], rows:
 
 /** Join only failed steps to their own run. A propagated error must not become another group. */
 export function errorStepsSql(scope: string, where: string, having: string) {
-  return `FROM spans INNER JOIN (
+  // A span stored twice (an SDK resend) is one failure.
+  return `FROM ${uniqueSpans(`${scope} AND ${IS_ERROR}`)} INNER JOIN (
     SELECT runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents,
       ${RECOVERED_EXPR} AS runRecovered, ${ERROR_COUNT_EXPR} AS errorCount,
       ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,

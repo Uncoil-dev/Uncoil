@@ -132,6 +132,22 @@ describe("uncoilMiddleware wrapGenerate", () => {
     expect(llmSpans()[1].metadata).toMatchObject({ toolCalls: ["lookup"] });
   });
 
+  it("records the unified finish reason as a string when the AI SDK reports { unified, raw }", async () => {
+    await middleware().wrapGenerate({
+      model,
+      params: {},
+      doGenerate: async () => ({ content: [{ type: "text", text: "cut" }], finishReason: { unified: "length", raw: "max_tokens" } }),
+    });
+    const parts = [{ type: "text-delta", delta: "ok" }, { type: "finish", finishReason: { unified: "stop", raw: "end_turn" } }];
+    const streamed = await middleware().wrapStream({ model, params: {}, doStream: streamOf(parts) });
+    await drain(streamed.stream);
+    await flush();
+    expect(llmSpans()[0].metadata.finishReason).toBe("length");
+    expect(llmSpans()[0].tags).toContain("truncated");
+    expect(llmSpans()[1].metadata.finishReason).toBe("stop");
+    expect(llmSpans()[1].tags).toBeUndefined();
+  });
+
   it("joins only the text parts of a content array", async () => {
     await middleware().wrapGenerate({
       model,

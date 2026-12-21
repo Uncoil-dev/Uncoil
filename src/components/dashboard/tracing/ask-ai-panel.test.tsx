@@ -7,6 +7,12 @@ import { CHECK_QUESTION, quickAnswer, type AskSpan } from "@/lib/ask-ai";
 
 vi.mock("./feedback", () => ({
   useFeedback: () => ({ failedChecks: { runA: "quality" }, passedChecks: { runC: ["policy"] }, value: () => undefined, rate: () => {}, failed: null, checksLoaded: true }),
+  failedChecksFor: (feedback: { failedChecks: Record<string, string>; allFailedChecks?: Record<string, string[]> }, runId: string) => {
+    const all = feedback.allFailedChecks?.[runId];
+    if (all?.length) return all;
+    const one = feedback.failedChecks[runId];
+    return one ? [one] : [];
+  },
 }));
 
 describe("AskAiPanel", () => {
@@ -42,7 +48,7 @@ describe("AskAiPanel", () => {
     const row = { errorCount: 0 };
     const cell = renderToStaticMarkup(createElement(StatusCell, { row }));
     expect(cell).not.toContain("check failed");
-    expect(cell).toContain(">done<");
+    expect(cell).toContain(">completed<");
     expect(cell).not.toContain(">ok<");
     expect(cell).toContain("unchecked");
     expect(render("runB")).not.toContain("Why did the quality check fail?");
@@ -50,10 +56,10 @@ describe("AskAiPanel", () => {
   });
   it("shows which checks passed for a scored run", () => {
     expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, passedChecks: ["policy"] }))).toContain("Passed: policy.");
-    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, passedChecks: ["policy"] }))).toContain(">passed<");
+    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, passedChecks: ["policy"] }))).toContain(">checks passed<");
   });
   it("shows a loading mark, not unchecked, until check results arrive, and keeps execution errors first", () => {
-    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, checksLoaded: false }))).toContain(">…<");
+    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, checksLoaded: false }))).toContain(">loading<");
     expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 2 }, passedChecks: ["policy"], checksLoaded: false }))).toContain("2 errors");
   });
   describe("possible limit mismatch", () => {
@@ -64,7 +70,7 @@ describe("AskAiPanel", () => {
     const ask = (spans: AskSpan[]) => quickAnswer("What went wrong in this trace?", spans)!;
     it("suggests a hedged mismatch when the same rule is stated with different limits", () => {
       const out = ask(run("Return policy: items can be returned within 14 days of delivery.", "You can return your item within 90 days of delivery."));
-      expect(out.answer).toContain("Possible mismatch, not confirmed");
+      expect(out.answer).toContain("Possible wrong answer, not confirmed");
       expect(out.stepIds).toEqual(["kb", "reply"]);
     });
     it("abstains when the limits agree in different units, the rule has an exception, or the subjects differ", () => {

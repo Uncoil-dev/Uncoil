@@ -6,7 +6,7 @@ import type { GroupRow } from "@/lib/tinybird-groups";
 import { readJson } from "@/lib/safe-json";
 
 export type Detail = { row: GroupRow | null; siblings: Array<{ id: string; runs: number; failedRuns: number; totalCostUsd: number; lastSeenAt: string }>; error?: string };
-export type Run = { runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; totalCostUsd: number; modelId: string; inputPreview: string; outputPreview: string };
+export type Run = { runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean | string; totalCostUsd: number; modelId: string; inputPreview: string; outputPreview: string };
 type RunsResponse = { rows: Run[]; total: number; error?: string };
 
 const RUN_LIMIT = 100;

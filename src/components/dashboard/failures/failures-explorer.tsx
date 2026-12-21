@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { RANGES, TimeRangePicker } from "@/components/dashboard/tracing/time-range-picker";
 import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
+import { FailuresError } from "./failures-error";
 import { failureChart, failureImpactView, type FailureSort } from "@/lib/failure-impact-view";
 import type { FailureImpactRow } from "@/lib/tinybird";
 
@@ -16,7 +17,8 @@ const BANDS = [
   "repeating-linear-gradient(-45deg,#eceae3 0 3px,#5E5C57 3px 6px)", "#8B93A1", "repeating-linear-gradient(0deg,#4A5260 0 2px,#262C35 2px 4px)",
 ];
 const pct = (value: number) => `${Math.round(value * 100)}%`;
-const trendLabel = (trend: number | null) => (trend === null ? "new" : `${trend >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(trend * 100))}%`);
+const trendLabel = (trend: number | null, sparse = false, runs = 0, previous = 0) =>
+  trend === null ? "new" : sparse ? `${runs} vs ${previous}` : `${trend >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(trend * 100))}%`;
 
 export function FailuresExplorer({ projectId }: { projectId: string }) {
   const [range, setRange] = useState<string | null>(null);
@@ -106,22 +108,23 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
           onCustom={(from, to) => setCustom({ from, to: Math.min(to, Date.now()) })} onReset={() => setCustom(null)} />
         <button type="button" disabled={Boolean(custom)} aria-pressed={!paused && !custom} title={custom ? "A fixed time window does not update live" : paused ? "Resume live updates" : "Pause live updates"}
           onClick={() => { const next = !paused; setPaused(next); try { window.localStorage.setItem(LIVE_STORAGE, next ? "paused" : "live"); } catch {} }}
-          className="flex h-7 items-center gap-1.5 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-50">
+          className="flex h-7 max-sm:h-10 items-center gap-1.5 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-50">
           <span aria-hidden="true" className={`size-1.5 rounded-full ${paused || custom ? "bg-[#6B7380]" : "animate-pulse bg-[#5BE3A0]"}`} />{paused || custom ? "Paused" : "Live"}
         </button>
-        <button type="button" onClick={() => { setNow(Date.now()); setReload((n) => n + 1); }} className="h-7 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white">Refresh</button>
+        <button type="button" onClick={() => { setNow(Date.now()); setReload((n) => n + 1); }} className="h-7 max-sm:h-10 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white">Refresh</button>
       </header>
 
       <main className="flex flex-1 flex-col gap-3 p-3 md:p-4">
-        {error ? <div role="alert" className="border border-[#FF6B6B]/40 bg-[#FF6B6B]/10 px-3 py-2 text-[#FF8A8A]">{error}</div> : null}
+        {error ? <FailuresError message={error} onRetry={() => { setNow(Date.now()); setReload((n) => n + 1); }} /> : null}
         {!body && !error ? <div role="status" aria-label="Loading failure types" className="h-48 animate-pulse bg-[#111418]" /> : null}
 
         {body ? (
           <dl className="flex flex-wrap gap-x-8 gap-y-2 border-b border-[#1F242C] pb-3 font-mono text-xs">
-            <div><dt className="text-[#6B7380]">Runs with a failure</dt><dd className="text-sm">{compactNumber(view.failedRuns)} <span className="text-[#8B93A1]">({pct(view.failedShare)} of {compactNumber(view.allRuns)})</span></dd></div>
+            <div><dt className="text-[#6B7380]">Error rate</dt><dd className="text-sm">{pct(view.errorRate)} <span className="text-[#8B93A1]">({compactNumber(view.erroredRuns)} of {compactNumber(view.allRuns)} finished runs; runs saved by a retry are not counted)</span></dd></div>
+            <div><dt className="text-[#6B7380]">Runs with a failure type</dt><dd className="text-sm">{compactNumber(view.failedRuns)} <span className="text-[#8B93A1]">({pct(view.failedShare)} of {compactNumber(view.allRuns)})</span></dd></div>
             <div><dt className="text-[#6B7380]">Recovered after a retry</dt><dd className="text-sm">{compactNumber(view.recoveredRuns)}</dd></div>
             <div><dt className="text-[#6B7380]">Spent on these runs</dt><dd className="text-sm">{formatCost(view.costUsd)} <span className="text-[#8B93A1]">({formatCost(view.wastedAfterFailureUsd)} after the failing step)</span></dd></div>
-            <div><dt className="text-[#6B7380]">Against the period before</dt><dd className={`text-sm ${view.trend !== null && view.trend > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>{view.failedRuns || view.trend !== null ? trendLabel(view.trend) : "–"}</dd></div>
+            <div><dt className="text-[#6B7380]">Against the period before</dt><dd className={`text-sm ${view.trend !== null && view.trend > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>{view.failedRuns || view.trend !== null ? trendLabel(view.trend, view.trendSparse, view.failedRuns, view.previousFailed) : "–"}</dd></div>
           </dl>
         ) : null}
 
@@ -152,17 +155,17 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
               <section aria-label="Failure types" className="min-h-0 border border-[#1F242C] bg-[#0E1115]">
                 <div className="flex items-center justify-between border-b border-[#1F242C] px-3 py-2 text-[11px] text-[#8B93A1]">
                   <span>Why runs failed</span>
-                  <button type="button" onClick={() => setSort(sort === "runs" ? "cost" : "runs")} className="hover:text-white">Sort by {sort === "runs" ? "cost" : "runs"}</button>
+                  <button type="button" onClick={() => setSort(sort === "runs" ? "cost" : "runs")} className="hover:text-white max-sm:min-h-10 max-sm:px-2">Sort by {sort === "runs" ? "cost" : "runs"}</button>
                 </div>
                 <ul>
                   {view.types.map((type) => (
                     <li key={type.id}>
                       <button type="button" aria-pressed={focus?.id === type.id} onClick={() => setPicked(type.id)}
-                        className={`grid w-full grid-cols-[10px_1fr_auto_auto] items-center gap-2 border-l-2 px-3 py-1.5 text-left hover:bg-[#14181D] ${focus?.id === type.id ? "border-[#F4D44D] bg-[#14181D]" : "border-transparent"}`}>
+                        className={`grid w-full grid-cols-[10px_minmax(0,1fr)_auto_auto] items-center gap-2 border-l-2 px-3 py-1.5 max-sm:min-h-12 text-left hover:bg-[#14181D] ${focus?.id === type.id ? "border-[#F4D44D] bg-[#14181D]" : "border-transparent"}`}>
                         <span aria-hidden="true" className="size-2.5" style={{ background: BANDS[bandIndex.get(type.id) ?? bandIndex.get("other") ?? 5] }} />
-                        <span className="truncate">{type.name}{type.isNew ? <span className="ml-1.5 border border-[#F4D44D]/50 px-1 text-[10px] text-[#F4D44D]">New</span> : null}</span>
+                        <span className="break-words sm:truncate">{type.name}{type.isNew ? <span className="ml-1.5 border border-[#F4D44D]/50 px-1 text-[10px] text-[#F4D44D]">New</span> : null}</span>
                         <span className="font-mono text-xs">{sort === "cost" ? formatCost(type.costUsd) : compactNumber(type.runs)} <span className="text-[#6B7380]">{pct(type.share)}</span></span>
-                        <span className={`w-14 text-right font-mono text-[11px] ${type.trend !== null && type.trend > 0 ? "text-[#FF8A8A]" : "text-[#8B93A1]"}`}>{trendLabel(type.trend)}</span>
+                        <span className={`w-14 shrink-0 text-right font-mono text-[11px] ${type.trend !== null && type.trend > 0 ? "text-[#FF8A8A]" : "text-[#8B93A1]"}`}>{trendLabel(type.trend, type.trendSparse, type.runs, type.previousRuns)}</span>
                       </button>
                     </li>
                   ))}
@@ -180,7 +183,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
                       ["Frustrated", focus.replied ? `${focus.frustrated} of ${focus.replied}` : "–", focus.replied ? "runs where the user wrote again" : "no follow-up messages"],
                       ["Cost", formatCost(focus.costUsd), `${formatCost(focus.wastedAfterFailureUsd)} after the failing step`],
                       ["Time to fail", focus.avgTimeToFailMs ? formatDuration(focus.avgTimeToFailMs) : "–", "average, from the run's start"],
-                      ["Trend", trendLabel(focus.trend), `${compactNumber(focus.previousRuns)} runs the period before`],
+                      ["Trend", trendLabel(focus.trend, focus.trendSparse, focus.runs, focus.previousRuns), `${compactNumber(focus.previousRuns)} runs the period before`],
                     ].map(([label, value, note]) => (
                       <div key={label} className="bg-[#0E1115] p-3">
                         <dt className="text-[#6B7380]">{label}</dt>

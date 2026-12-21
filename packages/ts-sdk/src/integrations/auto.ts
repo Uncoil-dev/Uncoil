@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
 import { traced, isInsideWrapped, providerFromBaseURL, withGuardSignal } from "./providers";
 import type { IntegrationOptions } from "./observation";
 
@@ -13,6 +15,20 @@ const TARGETS: Target[] = [
 const restore: Array<() => void> = [];
 // A real dynamic import (tsc would turn `import()` into `require` in this CommonJS build).
 const esmImport = new Function("name", "return import(name)") as (name: string) => Promise<any>;
+
+/**
+ * Load the package's ES-module build synchronously, so it is patched before `init()` returns. Node 20.19+ and 22.12+
+ * can `require` an ES module (and hand back the copy the app imported); older versions throw, and the asynchronous
+ * import in `initTargets` patches it a moment later instead.
+ */
+function requireEsmBuild(module: string, exportName: string): unknown {
+  try {
+    const path = require.resolve(module).replace(/\.js$/, ".mjs");
+    return existsSync(path) ? createRequire(__filename)(path)?.[exportName] : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
   const original = cls?.prototype?.create;
@@ -32,7 +48,7 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
  * One-line setup: call `init()` once at startup and every OpenAI and Anthropic call your app makes is traced.
  * It patches the installed `openai` and `@anthropic-ai/sdk` packages (skipping any that are missing), so no
  * client has to be wrapped by hand. Both the CommonJS and the ES-module build are patched; the ES-module one
- * lands a moment later, so `await init().ready` if your very first call happens at once.
+ * is patched at once on Node 20.19+ and 22.12+, and a moment later on older versions, where `await init().ready` covers a first call that happens at once.
  * Call the returned function to switch it off again.
  *
  * For LangChain / LangGraph add `new UncoilLangGraphHandler()` to `callbacks`; for the Vercel AI SDK use
@@ -49,6 +65,7 @@ export function initTargets(targets: Target[], options: IntegrationOptions = {})
   const pending: Promise<void>[] = [];
   for (const target of targets) {
     try { if (patch(require(target.module)[target.exportName], target, options)) found = true; } catch { /* package not installed */ }
+    if (patch(requireEsmBuild(target.module, target.exportName), target, options)) found = true;
     pending.push(
       esmImport(target.module).then((mod) => { if (patch(mod[target.exportName], target, options)) found = true; }).catch(() => { /* not installed or no ES build */ }),
     );

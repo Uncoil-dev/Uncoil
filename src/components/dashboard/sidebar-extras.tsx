@@ -226,6 +226,11 @@ export function SavedViewsSection({
 
 const failedSeenKey = (projectId: string) => `uncoil.sidebar.failedRunSeen.${projectId}`;
 
+/** Ticks "Find what broke" in the first-5-minutes box. Called when a failed run is opened, however the person got there. */
+export function markFailedRunSeen(projectId: string) {
+  if (read(failedSeenKey(projectId)) !== "1") write(failedSeenKey(projectId), "1");
+}
+
 export function FinishSetupCard({
   projectId,
   tracingHref,

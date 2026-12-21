@@ -2,7 +2,7 @@
 
 import { findUnhappySignals } from "@/lib/unhappy-user";
 import { chip } from "./group-controls";
-import { compactNumber, formatCost, formatDuration, formatTime, previewText, relativeTime } from "../tracing/format";
+import { compactNumber, formatCost, formatDuration, formatTime, previewText, relativeTime, runEndedFailed } from "../tracing/format";
 import type { GroupView } from "./group-view";
 import { PixelId, RunCells } from "./pixel";
 import { useCopy, useGroupDetail } from "./use-group-detail";
@@ -116,7 +116,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
                   <li key={run.runId} className="border-t border-[#1c1c19]">
                     <a href={`${tracingBase}?trace=${encodeURIComponent(run.runId)}&range=90d`} className="block px-5 py-2.5 hover:bg-[#121210] focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[#f4d44d]">
                       <div className="flex items-center gap-2 font-mono text-[11px]">
-                        <span className={`size-2 shrink-0 ${run.errorCount ? "bg-[#FF6B6B]" : "bg-[#f4d44d]"}`} aria-label={run.errorCount ? "Failed" : "Succeeded"} />
+                        <span className={`size-2 shrink-0 ${runEndedFailed(run) ? "bg-[#FF6B6B]" : "bg-[#f4d44d]"}`} aria-label={runEndedFailed(run) ? "Failed" : "Succeeded"} />
                         <span className="truncate">{run.traceName || run.runId}</span>
                         <span className="ml-auto shrink-0 text-[#a9a693]" title={formatTime(run.startedAt)}>{relativeTime(run.startedAt, clock)}</span>
                       </div>
@@ -124,7 +124,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
                       {answer ? <p className="mt-0.5 line-clamp-2 text-xs text-[#a9a693]"><span className="text-[#8f8c7b]">Out </span>{answer}</p> : null}
                       <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[10px] text-[#8f8c7b]">
                         <span>{formatDuration(run.durationMs)}</span><span>{formatCost(run.totalCostUsd)}</span><span>{run.spanCount} steps</span>
-                        {run.errorCount ? <span className="text-[#FF8A8A]">{run.errorCount} errors</span> : null}
+                        {runEndedFailed(run) ? <span className="text-[#FF8A8A]">{run.errorCount} errors</span> : null}
                         {run.modelId ? <span>{run.modelId}</span> : null}
                       </div>
                     </a>

@@ -18,6 +18,14 @@ function Toggle({ label, hint, checked, disabled, onChange }: { label: string; h
   );
 }
 
+// Sign-in, sign-up and password pages put their form on the left, so the banner would cover the
+// submit button there. It takes the right side, over the product picture, instead.
+const FORM_PAGES = ["/sign-in", "/sign-up", "/forgot-password", "/reset-password"];
+
+export function bannerSide(pathname: string): "left" | "right" {
+  return FORM_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`)) ? "right" : "left";
+}
+
 export function ConsentBanner() {
   const pathname = usePathname();
   const t = getCopy(localeFromPath(pathname)).consent;
@@ -39,7 +47,7 @@ export function ConsentBanner() {
   if (!visible) return null;
   function save(analytics: boolean, marketing = false) { const next = writeConsent({ analytics, marketing }); setConsent(next); setVisible(false); setOpen(false); }
   return (
-    <div role="dialog" aria-modal="false" aria-labelledby="consent-title" className="consent-in fixed inset-x-3 bottom-3 z-50 max-h-[calc(100dvh-1.5rem)] overflow-auto border border-white/20 bg-[#090909]/95 p-5 text-[#eceae3] backdrop-blur-md md:inset-x-auto md:bottom-5 md:left-5 md:w-[400px]">
+    <div role="dialog" aria-modal="false" aria-labelledby="consent-title" className={`consent-in fixed inset-x-3 bottom-3 z-50 max-h-[calc(100dvh-1.5rem)] overflow-auto border border-white/20 bg-[#090909]/95 p-5 text-[#eceae3] backdrop-blur-md md:inset-x-auto md:bottom-5 md:w-[400px] ${bannerSide(pathname) === "right" ? "md:right-5" : "md:left-5"}`}>
       <div className="flex items-center gap-2">
         <span className="size-2 bg-[#f4d44d]" aria-hidden="true" />
         <p id="consent-title" className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/70">{t.title}</p>

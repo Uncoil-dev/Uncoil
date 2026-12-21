@@ -9,6 +9,7 @@ import { nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
 import { AI_CHECK_LEVELS, AI_CHECK_TOPUP_DAYS, memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
 import { aiCheckPack } from "../src/lib/ai-check-packs";
 import { maxProjects } from "../src/lib/free-plan-limits";
+import { monthStartIso } from "./monthlySpans";
 import { bucketDailyUsage } from "../src/lib/usage-days";
 
 function requireSyncSecret(value: string) {
@@ -217,20 +218,30 @@ export const setAiCheckLevel = mutation({
 });
 
 const USAGE_RUN_SCAN_LIMIT = 20_000;
+/** Runs the fallback may read in total while a project's counter is still being built; keeps the read under Convex's 16 MB limit. */
+const USAGE_FALLBACK_RUN_BUDGET = 3_000;
 
-/** Spans saved this calendar month (UTC) by each of the given projects. Test traces are free. */
+/**
+ * Spans saved this calendar month (UTC) by each of the given projects. Test traces are free. Reads the kept
+ * monthly counters; a project whose counter is still being built is counted from a small sample of its runs and
+ * reported as truncated, so the page loads and the number catches up within minutes.
+ */
 async function monthSpans(ctx: QueryCtx, projects: Doc<"projects">[]) {
-  const now = new Date();
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const monthStart = monthStartIso();
   let truncated = false;
+  let budget = USAGE_FALLBACK_RUN_BUDGET;
   const perProject = new Map<string, number>();
   for (const project of projects) {
-    const runs = await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", monthStart))
-      .take(USAGE_RUN_SCAN_LIMIT + 1);
-    truncated ||= runs.length > USAGE_RUN_SCAN_LIMIT;
-    perProject.set(project._id, runs.slice(0, USAGE_RUN_SCAN_LIMIT).reduce((total, run) => total + (run.testTrace ? 0 : run.spanCount), 0));
+    const row = await ctx.db.query("monthlySpans").withIndex("by_projectId_and_monthStart", (q) => q.eq("projectId", project._id).eq("monthStart", monthStart)).unique();
+    if (row?.complete) {
+      perProject.set(project._id, row.spans);
+      continue;
+    }
+    const limit = Math.min(USAGE_RUN_SCAN_LIMIT, budget);
+    const runs = limit > 0 ? await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", monthStart)).take(limit + 1) : [];
+    budget -= Math.min(runs.length, limit);
+    truncated ||= runs.length > limit || (limit === 0);
+    perProject.set(project._id, runs.slice(0, limit).reduce((total, run) => total + (run.testTrace ? 0 : run.spanCount), 0));
   }
   return { spans: [...perProject.values()].reduce((a, b) => a + b, 0), perProject, truncated };
 }

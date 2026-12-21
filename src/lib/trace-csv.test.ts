@@ -43,3 +43,11 @@ describe("selected-column JSON", () => {
     expect(out).toEqual({ name: "test", steps: 3, tags: ["two words", "comma,tag"], "meta:mode": "fast" });
   });
 });
+
+describe("status export", () => {
+  it("marks a run that finished after a retry as recovered, not error", () => {
+    expect(csvColumnValue("status", { ...row, errorCount: 1, recovered: 1 })).toBe("recovered");
+    expect(csvColumnValue("status", { ...row, errorCount: 1 })).toBe("error");
+    expect(csvColumnValue("status", { ...row, errorCount: 0 })).toBe("ok");
+  });
+});

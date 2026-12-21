@@ -72,4 +72,13 @@ describe("criticalSteps", () => {
   it("marks nothing for a single step", () => {
     expect(criticalSteps([step("only", "2026-11-26 10:00:00", 400)]).ids.size).toBe(0);
   });
+
+  it("walks a 20,000-step chain in one pass", () => {
+    const start = Date.parse("2026-11-26T10:00:00Z");
+    const spans = Array.from({ length: 20_000 }, (_, i) => step(`s${i}`, new Date(start + i * 10).toISOString(), 10));
+    const began = performance.now();
+    const { ids } = criticalSteps([...spans, step("side", new Date(start).toISOString(), 5)]);
+    expect(ids.size).toBe(20_000);
+    expect(performance.now() - began).toBeLessThan(500);
+  });
 });

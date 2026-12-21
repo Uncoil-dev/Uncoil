@@ -31,6 +31,16 @@ function toolCallsOf(result: Value): string[] {
   return calls.map((call: Value) => call?.toolName).filter((name: unknown): name is string => typeof name === "string");
 }
 
+// AI SDK v6+ reports the finish reason as { unified, raw }; older versions report a string. Record the unified string,
+// and tag a reply cut off at the token limit the way the provider wrappers do.
+function finishReasonOf(value: unknown): string | undefined {
+  const reason = value && typeof value === "object" ? (value as Value).unified ?? (value as Value).raw : value;
+  return typeof reason === "string" && reason ? reason : undefined;
+}
+function tagTruncated(obs: { data: { tags?: string[] } }, reason: string | undefined) {
+  if (reason === "length" && !obs.data.tags?.includes("truncated")) obs.data.tags = [...(obs.data.tags ?? []), "truncated"];
+}
+
 function textOf(result: Value): string {
   if (typeof result.text === "string") return result.text;
   if (Array.isArray(result.content))
@@ -58,7 +68,9 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
         const result = await doGenerate();
         if (result.usage) obs.usage(usageOf(result.usage));
         const toolCalls = toolCallsOf(result);
-        obs.data.metadata = { ...obs.data.metadata, finishReason: result.finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
+        const finishReason = finishReasonOf(result.finishReason);
+        obs.data.metadata = { ...obs.data.metadata, finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
+        tagTruncated(obs, finishReason);
         obs.finish(textOf(result));
         return result;
       } catch (error) {
@@ -76,13 +88,14 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
         throw error;
       }
       let text = "";
-      let finishReason: unknown;
+      let finishReason: string | undefined;
       const toolCalls: string[] = [];
       const record = () => {
         const metadata: Value = { ...obs.data.metadata };
         if (finishReason !== undefined) metadata.finishReason = finishReason;
         if (toolCalls.length) metadata.toolCalls = toolCalls;
         obs.data.metadata = metadata;
+        tagTruncated(obs, finishReason);
       };
       const watcher = new TransformStream({
         transform(part: Value, controller) {
@@ -92,7 +105,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
           } else if (part?.type === "tool-call") {
             if (typeof part.toolName === "string") toolCalls.push(part.toolName);
           } else if (part?.type === "finish") {
-            finishReason = part.finishReason;
+            finishReason = finishReasonOf(part.finishReason);
             if (part.usage) obs.usage(usageOf(part.usage));
           } else if (part?.type === "error") { record(); obs.finish(text, part.error ?? new Error("Stream failed")); }
           controller.enqueue(part);

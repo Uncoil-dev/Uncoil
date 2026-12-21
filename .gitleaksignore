@@ -8,4 +8,6 @@
 b4f81421cb652493c7a13ffb373e7c379bbfd96f:src/app/(frontend)/api/projects/[projectId]/llm-connections/openrouter/callback/route.test.ts:generic-api-key:42
 5b692ecd0dd6f926dc1b2f5f34a26bd3ff7596a6:src/lib/coding-agents.test.ts:generic-api-key:17
 e466ccb35c6f4654695ca58551c5d5d7064760bf:src/lib/tools/log-scrubber.test.ts:private-key:27
+88a838b5bfcaae91683fc9c747ef58224470a606:packages/python-sdk/tests/test_privacy.py:generic-api-key:254
 814cf55d0eb03db0ac1814de2e486dcd2622f404:src/lib/inngest-registration.test.ts:generic-api-key:6
+c0770c917397d68ee40997a1c7adabe83af3c41d:packages/python-sdk/tests/compat/test_lab_provider_sdks.py:generic-api-key:216

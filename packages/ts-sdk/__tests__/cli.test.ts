@@ -150,6 +150,11 @@ describe("uncoil verify", () => {
     expect(String(vi.mocked(console.log).mock.calls[0][0])).toContain("0 of 140 runs failed this way. Before: 9 of 120 runs.");
   });
 
+  it("exits 0 when a retry saves every run, since no run ends on the error", async () => {
+    answer({ check: { ...check, status: "recovered", failedAfter: 10, recoveredAfter: 10 } });
+    expect(await main(["verify", "--group", "abc123", "--since", "2h"])).toBe(0);
+  });
+
   it("exits 1 while the failure still happens, and 2 on usage or host errors", async () => {
     answer({ check: { ...check, status: "still_failing", failedAfter: 12, lastFailedRunId: "run_9", lastFailedAt: "2026-12-09T11:00:00.000Z" } });
     expect(await main(["verify", "--group", "abc123", "--since", "2h"])).toBe(1);
@@ -375,6 +380,20 @@ describe("formatVerify", () => {
     expect(formatVerify({ ...base, status: "better", latestRunFailed: false })).not.toContain("latest run failed");
     // Already part of the verdict, so it is not said twice.
     expect(formatVerify({ ...base, status: "still_failing", latestRunFailed: true })).not.toContain("The latest run failed this way.");
+  });
+
+  it("says runs recover when a retry saved every run since, without calling it a fresh failure", () => {
+    const text = formatVerify({ ...base, status: "recovered", runsBefore: 40, failedBefore: 10, runsAfter: 40, failedAfter: 10, recoveredBefore: 0, recoveredAfter: 10, latestRunFailed: true });
+    expect(text).toContain("Runs recover: the error still happens, but a retry saved every run that hit it since.");
+    expect(text).toContain("A retry saved 10 of those since, 0 before.");
+    expect(text).not.toContain("The latest run failed this way.");
+  });
+
+  it("says the fix held for a clean stretch before the failure came back", () => {
+    const text = formatVerify({ ...base, status: "came_back", runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60, returned: true });
+    expect(text).toContain("Came back: the fix held for a clean stretch, then it failed again at over half the earlier rate.");
+    expect(text).toContain("The first 90 runs since were clean, then 10 of 60 runs failed this way.");
+    expect(formatVerify({ ...base, status: "came_back", failedAfter: 4 })).toContain("Came back: the last 24 hours failed");
   });
 
   it("shows both the tool and the model when the step has both", () => {

@@ -4,14 +4,14 @@ export const DEFAULT_REDACTION_RULES = ["email", "phone", "credit_card", "api_ke
 
 export type RedactionRule = (typeof DEFAULT_REDACTION_RULES)[number];
 
-const PRIVATE_FIELD = /(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|signature|(?:^|[_-])sig)$/i;
+const PRIVATE_FIELD = /(?:password|passwd|passphrase|pwd|private[_-]?key|credentials?|secret|token|api[_-]?key|authorization|cookie|signature|(?:^|[_-])sig)$/i;
 
 const PATTERNS: Record<RedactionRule, { pattern: RegExp; replacement: string }> = {
   email: { pattern: /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,}/gi, replacement: "[REDACTED_EMAIL]" },
-  phone: { pattern: /(?:\+?\d[\d .()\-]{7,}\d)/g, replacement: "[REDACTED_PHONE]" },
+  phone: { pattern: /(?:\+?\(?\d[\d .()\-]{7,}\d)/g, replacement: "[REDACTED_PHONE]" },
   credit_card: { pattern: /(?:\d[ -]?){12,18}\d/g, replacement: "[REDACTED_CARD]" },
   api_key: {
-    pattern: /(?:(?:uncoil|tracify)_sk_[A-Za-z0-9_\-.]{8,}|api[_-]?key[A-Za-z0-9_\-.]{8,}|(?:sk|pk)[_-](?:live|test|proj|ant)[_-][A-Za-z0-9_\-.]{3,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-][A-Za-z0-9_\-.]{7,})/gi,
+    pattern: /(?:(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_(?:test|live)_[A-Za-z0-9]{16,})|(?:uncoil|tracify)_sk_[A-Za-z0-9_\-.]{8,}|api[_-]?key[A-Za-z0-9_\-.]{8,}|(?:sk|pk)[_-](?:live|test|proj|ant)[_-][A-Za-z0-9_\-.]{3,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-][A-Za-z0-9_\-.]{7,})/gi,
     replacement: "[REDACTED_API_KEY]",
   },
   ssn: { pattern: /\b\d{3}-\d{2}-\d{4}\b/g, replacement: "[REDACTED_SSN]" },
@@ -28,7 +28,7 @@ function applyRule(value: string, rule: RedactionRule) {
   if (rule === "api_key") {
     value = value.replace(/([?&][\w-]{0,40}(?:token|password|passwd|secret|key|sig|signature|credential)[\w-]{0,40}=)[^&\s"'#]+/gi, "$1[REDACTED_SECRET]");
     value = value.replace(pattern, replacement);
-    return value.replace(/(\b[\w-]{0,40}(?:password|passwd|secret|token|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
+    return value.replace(/(\b[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*["']?\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
   }
   return value.replace(pattern, replacement);
 }
@@ -36,9 +36,22 @@ function applyRule(value: string, rule: RedactionRule) {
 // The phone pattern also matches SSNs and card numbers. A phone match made up
 // only of SSNs and card numbers gets their labels; any other match is hidden
 // whole as a phone number, so it never leaves digits visible.
+// Calendar dates and short dotted versions (at most 9 digits, too few for a phone) are not phone numbers.
+function isDateOrVersion(match: string) {
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(match);
+  if (date) {
+    const [year, month, day] = [Number(date[1]), Number(date[2]), Number(date[3])];
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  }
+  return /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(match);
+}
+
 function redactPhones(value: string, rules: RedactionRule[]) {
   const specific = (["ssn", "credit_card"] as const).filter((rule) => rules.includes(rule));
   return value.replace(PATTERNS.phone.pattern, (match) => {
+    const tokens = match.trim().split(/\s+/);
+    if (tokens.every(isDateOrVersion)) return match;
     const labelled = specific.reduce(applyRule, match);
     return /\d/.test(labelled) ? PATTERNS.phone.replacement : labelled;
   });
@@ -116,6 +129,33 @@ const SHARE_PATTERNS: { pattern: RegExp; replacement: string }[] = [
   },
   { pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, replacement: "[REDACTED_IP]" },
 ];
+
+// Credential shapes scrubbed from text that is pasted into a coding agent. Each pattern matches a whole
+// credential, so scrubbing before clipping never leaves a usable prefix. Bounded quantifiers keep it linear.
+const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
+  [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|$)/g, "[REDACTED_PRIVATE_KEY]"],
+  [/\bBearer\s+(?!authentication failed\b)[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED_TOKEN]"],
+  // The scheme check sits right after the separator so backtracking over spaces cannot skip it; Bearer values are handled above and keep their scheme word.
+  [/(\bAuthorization["']?[ \t]*[:=](?![ \t]*["']?(?:Bearer\b|\[REDACTED))[ \t]*["']?)[^\r\n"'`&)\]}]+/gi, "$1[REDACTED_AUTH]"],
+  // An underscore is a word character, so \b would miss a credential glued to a name such as tool_0_<token>.
+  [/(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, "[REDACTED_GITHUB_TOKEN]"],
+  [/(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g, "[REDACTED_AWS_KEY_ID]"],
+  [/(?<![A-Za-z0-9])(?:gsk_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})/g, "[REDACTED_API_KEY]"],
+  [/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, "[REDACTED_JWT]"],
+  // rk_live_ keys are labelled by the API key rule below.
+  [/(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_test_[A-Za-z0-9]{16,})/g, "[REDACTED_STRIPE_SECRET]"],
+  [/(?<![A-Za-z0-9])(?:sk-ant-[\w-]{10,}|sk-[\w-]{16,}|(?:sk|rk)_live_[A-Za-z0-9]{10,}|xox[abposr]-[\w-]{10,}|AIza[\w-]{30,})/g, "[REDACTED_API_KEY]"],
+  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@:]{1,100}(?::[^\s/@]{0,200})?@/gi, "$1[REDACTED_USERINFO]@"],
+  // Only the value is replaced; the opening quote stays. A quoted value runs to its closing quote, an unquoted one to the end of the
+  // line or a quote, backtick or closing bracket, so spaces, commas and semicolons inside it do not end it early.
+  // The already-redacted check follows the separator directly so backtracking over spaces cannot skip it.
+  [/(\b[\w-]{0,40}(?:aws_?secret_?access_?key|passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?[ \t]*[:=][ \t]*["']?\d+(?!\w)))?|api[\s_-]?key|cookie)["']?[ \t]*[:=](?![ \t]*["'`]?\[REDACTED)[ \t]*(["'`]?))(?:(?<=")[^"\r\n]+|(?<=')[^'\r\n]+|(?<=`)[^`\r\n]+|[^\r\n&}\])"'`]+)/gi, "$1[REDACTED_SECRET]"],
+];
+
+/** Scrubs known credential formats (tokens, keys, JWTs, auth headers, key=value secrets, private keys, URL userinfo). */
+export function redactCredentials(value: string): string {
+  return CREDENTIAL_PATTERNS.reduce((out, [pattern, label]) => out.replace(pattern, label), value);
+}
 
 function redactShareString(value: string): string {
   const specific = SHARE_PATTERNS.reduce((current, { pattern, replacement }) => current.replace(pattern, replacement), value);

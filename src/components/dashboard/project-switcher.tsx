@@ -9,6 +9,7 @@ import { api } from "../../../convex/_generated/api";
 import { cn } from "@/lib/utils";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
 import { useSampleProjectHidden } from "@/lib/demo/sample-project-state";
+import { WorkspaceLine, WorkspaceMenuItems } from "./workspace-switcher";
 
 import {
   DropdownMenu,
@@ -145,7 +146,10 @@ export function ProjectSwitcher({
           ) : (
             <>
               <span className="flex size-5 shrink-0 items-center justify-center bg-[#f4d44d] text-[11px] font-semibold !text-[#090909]">{initials}</span>
-              <span className="truncate">{label}</span>
+              <span className="min-w-0 flex-1 text-left">
+                {synthetic ? null : <WorkspaceLine />}
+                <span className="block truncate leading-tight">{label}</span>
+              </span>
               <ChevronDown className="ml-auto size-4 shrink-0 opacity-60" />
             </>
           )}
@@ -208,6 +212,7 @@ export function ProjectSwitcher({
           <Plus className="size-4" />
           <span>New project</span>
         </DropdownMenuItem>
+        {synthetic ? null : <WorkspaceMenuItems onDone={() => setOpen(false)} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );

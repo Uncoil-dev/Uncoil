@@ -104,7 +104,7 @@ export function PricingClosing({ founding, interval = "monthly" }: { founding: b
           <Link href={go.href} className={primary("ink")}>
             <span aria-live="polite">{go.label}</span> <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
           </Link>
-          <Link href="/demo/project" className={secondary("ink")}>Open the live demo</Link>
+          <Link href={appHref("/demo/project")} className={secondary("ink")}>Open the live demo</Link>
         </div>
         {founding && <p className="mt-6 max-w-xl text-[15px] leading-6 text-[#eceae3]/75">Founding members: the first 20 paying teams get 40% off for as long as they stay. Use FOUNDING40 at checkout.</p>}
 

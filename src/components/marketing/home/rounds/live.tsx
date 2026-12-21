@@ -1,5 +1,6 @@
 "use client";
 
+import { appHref } from "@/lib/app-links";
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -114,7 +115,7 @@ export function Live() {
             <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80">
               Uncoil groups failures by cause and tells you when a rule trips and when it clears. You only step in to fix it.
             </p>
-            <Link href="/demo/project" className="mt-5 inline-flex min-h-11 items-center gap-2 text-[15px] underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
+            <Link href={appHref("/demo/project")} className="mt-5 inline-flex min-h-11 items-center gap-2 text-[15px] underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
               Open the demo <ArrowRight aria-hidden="true" className="size-4" />
             </Link>
           </div>

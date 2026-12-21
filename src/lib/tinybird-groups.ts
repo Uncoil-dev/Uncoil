@@ -1,5 +1,5 @@
 import { sqlString, tinybirdRows } from "./tinybird";
-import { failedRunIdsSql, uniqueSpans } from "./trace-list-sql.ts";
+import { failedRunIdsSql, spansWithRunIdentity } from "./trace-list-sql.ts";
 import type { GroupFilters, GroupKind } from "./group-filters";
 
 /** Sessions group steps by sessionId, users by endUserId. `other` is the id of the opposite kind. */
@@ -42,26 +42,29 @@ export function traceNameConditions(projectId: string, filters: Pick<GroupFilter
   return conditions;
 }
 
-function scope(projectId: string, kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "toMs" | "query" | "environment" | "evals" | "traceNames" | "excludedTraceNames">) {
+function rangeScope(projectId: string, filters: Pick<GroupFilters, "fromMs" | "toMs">) {
+  return `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)})`;
+}
+
+type ScopeFilters = Pick<GroupFilters, "fromMs" | "toMs" | "query" | "environment" | "evals" | "traceNames" | "excludedTraceNames">;
+
+/** Steps in range whose session or user id (filled in from their run) passes `identity`; by default, one is set. */
+function groupSpans(projectId: string, kind: GroupKind, filters: ScopeFilters, identity?: string) {
   const { key, other } = KEYS[kind];
-  const where = [
-    `projectId = '${sqlString(projectId)}'`,
-    `createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)})`,
-    `createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)})`,
-    `${key} != ''`,
-  ];
+  const where = [rangeScope(projectId, filters)];
   if (kind === "session") where.push(...traceNameConditions(projectId, filters));
   if (filters.environment) where.push(`environment = '${sqlString(filters.environment)}'`);
   // Eval runs (the SDK runner marks their root step with metadata `eval`) would crowd out real conversations.
   // Only root steps carry the mark, which keeps the lookup small. Only an explicit `false` hides them, so a session opened directly still shows everything.
   if (kind === "session" && filters.evals === false) {
-    where.push(`runId NOT IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)}) AND parentSpanId = '' AND JSONHas(metadata, 'eval'))`);
+    where.push(`runId NOT IN (SELECT runId FROM spans WHERE ${rangeScope(projectId, filters)} AND parentSpanId = '' AND JSONHas(metadata, 'eval'))`);
   }
+  const after = [identity ?? `${key} != ''`];
   if (filters.query) {
     const value = sqlString(filters.query);
-    where.push(`(positionCaseInsensitive(${key}, '${value}') > 0 OR positionCaseInsensitive(${other}, '${value}') > 0)`);
+    after.push(`(positionCaseInsensitive(${key}, '${value}') > 0 OR positionCaseInsensitive(${other}, '${value}') > 0)`);
   }
-  return where.join(" AND ");
+  return spansWithRunIdentity(where.join(" AND "), rangeScope(projectId, filters), after.join(" AND "));
 }
 
 function having(status: GroupFilters["status"]) {
@@ -104,8 +107,7 @@ function cleanRow(row: Record<string, unknown>): GroupRow {
 /** One page of sessions or users, the totals over every match (not just the page), and the environments to filter by. */
 export async function listGroups(projectId: string, kind: GroupKind, filters: GroupFilters) {
   const failed = failedCondition(projectId, filters);
-  const where = scope(projectId, kind, filters);
-  const grouped = `SELECT ${aggregate(kind, failed)} FROM ${uniqueSpans(where)} GROUP BY id ${having(filters.status)}`;
+  const grouped = `SELECT ${aggregate(kind, failed)} FROM ${groupSpans(projectId, kind, filters)} GROUP BY id ${having(filters.status)}`;
   const direction = filters.direction === "asc" ? "ASC" : "DESC";
   // The untagged row cannot match a text search or a status filter, so it only appears on the plain list.
   const wantsUntagged = kind === "user" && !filters.query && filters.status === "all";
@@ -117,12 +119,12 @@ export async function listGroups(projectId: string, kind: GroupKind, filters: Gr
       FROM (${grouped}) AS groupedRows`),
     // Environments inside the range, ignoring the environment filter itself so the choice never hides its alternatives.
     tinybirdRows<{ environment: string; groups: number }>(`
-      SELECT environment, uniqExact(${KEYS[kind].key}) AS groups FROM spans
-      WHERE ${scope(projectId, kind, { ...filters, environment: undefined })} AND environment != ''
+      SELECT environment, uniqExact(${KEYS[kind].key}) AS groups FROM ${groupSpans(projectId, kind, { ...filters, environment: undefined })}
+      WHERE environment != ''
       GROUP BY environment ORDER BY groups DESC LIMIT 20`),
     wantsUntagged ? tinybirdRows<Record<string, unknown>>(`
       SELECT uniqExact(runId) AS untaggedRuns, uniqExactIf(runId, ${failed}) AS untaggedFailed, sum(costUsd) AS untaggedCost
-      FROM ${uniqueSpans(scope(projectId, kind, filters).replace("endUserId != ''", "endUserId = ''"))}`) : Promise.resolve([]),
+      FROM ${groupSpans(projectId, kind, filters, "endUserId = ''")}`) : Promise.resolve([]),
   ]);
   const untaggedRow = untaggedRows[0];
   const untagged: UntaggedRuns | null = untaggedRow && num(untaggedRow.untaggedRuns) > 0
@@ -140,15 +142,16 @@ const DETAIL_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** One session or user over the last 90 days, however it was reached (list row, shared link, typed URL). */
 export async function groupDetail(projectId: string, kind: GroupKind, id: string, now = Date.now()) {
-  const failed = failedCondition(projectId, { fromMs: now - DETAIL_WINDOW_MS, toMs: now });
-  const where = scope(projectId, kind, { fromMs: now - DETAIL_WINDOW_MS, toMs: now }) + ` AND ${KEYS[kind].key} = '${sqlString(id)}'`;
-  const { other } = KEYS[kind];
+  const window = { fromMs: now - DETAIL_WINDOW_MS, toMs: now };
+  const failed = failedCondition(projectId, window);
+  const { key, other } = KEYS[kind];
+  const match = `${key} = '${sqlString(id)}'`;
   const [rows, siblings] = await Promise.all([
-    tinybirdRows<Record<string, unknown>>(`SELECT ${aggregate(kind, failed)} FROM ${uniqueSpans(where)} GROUP BY id`),
+    tinybirdRows<Record<string, unknown>>(`SELECT ${aggregate(kind, failed)} FROM ${groupSpans(projectId, kind, window, match)} GROUP BY id`),
     // A user's sessions, or a session's users, newest first.
     tinybirdRows<Record<string, unknown>>(`
       SELECT ${other} AS id, uniqExact(runId) AS runs, uniqExactIf(runId, ${failed}) AS failedRuns, sum(costUsd) AS totalCostUsd, max(createdAt) AS lastSeenAt
-      FROM ${uniqueSpans(`${where} AND ${other} != ''`)} GROUP BY id ORDER BY lastSeenAt DESC LIMIT 25`),
+      FROM ${groupSpans(projectId, kind, window, `${match} AND ${other} != ''`)} GROUP BY id ORDER BY lastSeenAt DESC LIMIT 25`),
   ]);
   const row = rows[0];
   return {

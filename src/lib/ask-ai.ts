@@ -4,6 +4,7 @@
  * model cites (s1, s2...) back to real step ids. Pure functions only, so it is easy to test.
  */
 
+import { findValueMismatch, partialChunk, startTime, toolCallOnly } from "./answer-grounding.ts";
 import { isMaskedText } from "./masked-text.ts";
 
 export type AskSpan = {
@@ -70,18 +71,6 @@ function clip(value: string | undefined) {
   if (!value || value === "{}" || value === "[]") return "";
   const text = neutralizeTags(redactSecrets(value)).replace(/\s+/g, " ").trim();
   return text.length > PAYLOAD_LIMIT ? `${text.slice(0, PAYLOAD_LIMIT)}… [cut]` : text;
-}
-
-function partialChunk(span: AskSpan) {
-  return Boolean(Number(span.isStreamChunk)) && span.streamFinal != null && !Number(span.streamFinal);
-}
-
-/** Start time in ms, or null when the step has no usable timestamp. */
-function startTime(span: AskSpan): number | null {
-  const value = span.createdAt?.trim();
-  if (!value) return null;
-  const parsed = Date.parse(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 /** Steps in start order with short labels s1, s2... so the model can cite them cheaply. */
@@ -174,67 +163,18 @@ export function resolveCitations(text: string, spans: AskSpan[]): AskAnswer {
   return { answer: text.trim(), stepIds: ids };
 }
 
-/** Model output that only asks for tool calls (OpenAI tool_calls, Anthropic tool_use blocks) and says nothing to the user. */
-function toolCallOnly(output: string) {
-  let value: unknown;
-  try { value = JSON.parse(output); } catch { return false; }
-  const call = (item: unknown) => !!item && typeof item === "object" && (/^(tool_use|tool_call|function_call|function)$/.test(String((item as { type?: unknown }).type)) || typeof (item as { function?: unknown }).function === "object");
-  if (Array.isArray(value)) return value.length > 0 && value.every(call);
-  if (!value || typeof value !== "object") return false;
-  const message = value as { content?: unknown; tool_calls?: unknown; function_call?: unknown };
-  const content = Array.isArray(message.content) ? message.content.filter((item) => !call(item)) : message.content;
-  return (!!message.tool_calls || !!message.function_call || (Array.isArray(message.content) && message.content.length > 0)) &&
-    (content == null || content === "" || (Array.isArray(content) && !content.length));
-}
-
-
-const UNIT_DAYS: Record<string, number> = { hour: 1 / 24, day: 1, week: 7 };
-const WORDS_IGNORED = new Set(["the", "a", "an", "of", "to", "for", "and", "or", "is", "are", "be", "within", "in", "on", "your", "you", "we", "our", "it", "this", "that", "with", "from", "by", "at", "as", "can", "will", "have", "has", "up", "after", "before", "day", "days", "week", "weeks", "hour", "hours", "month", "months", "year", "years", "policy", "allows", "allow"]);
-const SCOPE_WORDS = /\b(except|unless|excluding|exclude|only|if|when|depending|varies|may|members?|premium|enterprise|sale|damaged|custom|different|region|eu|uk|us|international|digital|subscription)\b/i;
-
-type Duration = { days: number | null; unit: string; amount: number; sentence: string; subject: Set<string> };
-
-/** Durations stated in a text, each with the words of its sentence that name what it applies to. */
-function durations(text: string): Duration[] {
-  const found: Duration[] = [];
-  for (const sentence of text.split(/(?<=[.!?\n])\s+/)) {
-    for (const match of sentence.matchAll(/\b(\d+(?:\.\d+)?)[\s-]*(hour|day|week|month|year)s?\b/gi)) {
-      const unit = match[2]!.toLowerCase();
-      const amount = Number(match[1]);
-      const subject = new Set((sentence.toLowerCase().match(/[a-z]{3,}/g) ?? []).map((word) => word.replace(/(ing|ed|es|s)$/, "")).filter((word) => !WORDS_IGNORED.has(word)));
-      found.push({ days: unit in UNIT_DAYS ? amount * UNIT_DAYS[unit]! : null, unit, amount, sentence: sentence.trim().slice(0, 200), subject });
-    }
-  }
-  return found;
-}
-
 /**
- * A cautious check on a run with no execution error: does the final answer state a time limit that differs from the one a tool
- * returned for the same rule? Returns a hedged note only when both sides state exactly one duration, share at least two subject
- * words, use units that can be compared, and neither sentence narrows the rule (exceptions, plans, regions). Otherwise null.
+ * A cautious check on a run with no execution error: does the final answer state a time limit or a price that differs
+ * from the one a tool returned for the same thing? Returns a hedged note only when `findValueMismatch` finds one.
  * A missing evaluation never counts as evidence by itself.
  */
 export function possibleLimitMismatch(spans: AskSpan[]): AskAnswer | null {
-  const labeled = labelSteps(spans).filter(({ span }) => !failed(span) && !span.timedOut && !partialChunk(span) && span.output?.trim() && !isMaskedText(span.output));
-  const answers = labeled.filter(({ span }) => /^(llm|llm_call|generation|chat)$/i.test(span.spanType ?? "") && !toolCallOnly(span.output!) && startTime(span) !== null);
-  const model = answers.at(-1);
-  if (!model) return null;
-  const said = durations(model.span.output!);
-  if (said.length !== 1) return null;
-  const claim = said[0]!;
-  const tools = labeled.filter(({ span }) => /^(tool|tool_call|function)$/i.test(span.spanType ?? "") && startTime(span) !== null && startTime(span)! < startTime(model.span)!);
-  const matches = tools.flatMap((item) => durations(item.span.output!).map((fact) => ({ item, fact })))
-    .filter(({ fact }) => [...fact.subject].filter((word) => claim.subject.has(word)).length >= 2);
-  if (matches.length !== 1) return null;
-  const { item, fact } = matches[0]!;
-  if (SCOPE_WORDS.test(fact.sentence) || SCOPE_WORDS.test(claim.sentence)) return null;
-  const comparable = fact.unit === claim.unit || (fact.days !== null && claim.days !== null);
-  if (!comparable) return null;
-  const equal = fact.unit === claim.unit ? fact.amount === claim.amount : Math.abs(fact.days! - claim.days!) < 1e-9;
-  if (equal) return null;
+  const mismatch = findValueMismatch(spans);
+  if (!mismatch) return null;
+  const label = labelSteps(spans).find(({ span }) => span === mismatch.tool)?.label ?? stepName(mismatch.tool);
   return {
-    answer: `Possible mismatch, not confirmed: ${item.label} returned "${fact.sentence}" and the final answer says "${claim.sentence}". They look like the same rule, but check the policy scope before treating the answer as wrong.`,
-    stepIds: [item.span.spanId, model.span.spanId],
+    answer: `Possible wrong answer, not confirmed: ${label} returned "${mismatch.toolSentence}" and the final answer says "${mismatch.answerSentence}". Check whether the answer used this result, and whether the rule has exceptions the tool text leaves out.`,
+    stepIds: [mismatch.tool.spanId, mismatch.answer.spanId],
   };
 }
 

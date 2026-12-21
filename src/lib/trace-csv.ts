@@ -1,5 +1,5 @@
 import { columnLabel, isMetaColumn, isKnownColumn, type TraceRowExtras } from "./trace-columns";
-import { parseTime, previewText, toCsv } from "../components/dashboard/tracing/format";
+import { parseTime, previewText, runRecovered, toCsv } from "../components/dashboard/tracing/format";
 export type ExportTrace = TraceRowExtras & {
   runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number;
   totalCostUsd: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
@@ -17,7 +17,7 @@ export function csvColumnLabel(id: string) {
 }
 export function csvColumnValue(id: string, row: ExportTrace): string | number {
   if (isMetaColumn(id)) return row.meta?.[id.slice(5)] ?? "";
-  if (id === "status") return Number(row.errorCount) > 0 ? "error" : "ok";
+  if (id === "status") return Number(row.errorCount) > 0 ? (runRecovered(row) ? "recovered" : "error") : "ok";
   if (id === "tokens") {
     const parts = [row.inputTokens, row.outputTokens].map((n) => Number(n ?? 0));
     return row.inputTokens == null && row.outputTokens == null || !parts.every(Number.isFinite) ? "" : parts[0] + parts[1];

@@ -1,5 +1,6 @@
 "use client";
 
+import { appHref } from "@/lib/app-links";
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -103,7 +104,7 @@ export function BrokeSimple() {
             ))}
           </ol>
           <Link
-            href="/demo/project"
+            href={appHref("/demo/project")}
             className="mt-10 inline-flex min-h-12 items-center gap-2 bg-[#090909] px-6 text-[15px] text-[#eceae3] shadow-[5px_5px_0_0_#f4d44d] transition-[transform,box-shadow] duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[8px_8px_0_0_#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]"
           >
             Open the demo <ArrowRight aria-hidden="true" className="size-4" />

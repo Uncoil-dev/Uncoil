@@ -17,7 +17,7 @@ import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
-import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
+import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
@@ -583,7 +583,9 @@ async function handlePost(request: NextRequest) {
     );
   }
 
-  const overPlanLimit = await planLimitResponse(project, requestedSpanCount);
+  const countedAt = new Date();
+  const reserved = { day: false, month: false };
+  const overPlanLimit = await planLimitResponse(project, requestedSpanCount, countedAt, reserved);
   if (overPlanLimit) return overPlanLimit;
 
   const projectDocId = project._id as Id<"projects">;
@@ -598,7 +600,10 @@ async function handlePost(request: NextRequest) {
     () => convex.mutation(api.projects.markApiKeyUsed, { projectId: projectDocId, apiKeyHash, lastUsedAt: now }),
     () => apiKeyProjectCache.delete(apiKeyHash),
   );
-  if (keyUse === "revoked") return Response.json({ error: "Invalid API key" }, { status: 401 });
+  if (keyUse === "revoked") {
+    await refundPlanUsage(project, requestedSpanCount, countedAt, reserved);
+    return Response.json({ error: "Invalid API key" }, { status: 401 });
+  }
 
   // Map OTel spans → internal span payloads
   const pending: SpanEvent[] = [];
@@ -744,6 +749,8 @@ async function handlePost(request: NextRequest) {
       if (failed > 0) await reportHandledError(`POST /api/otel follow-up queue (${failed} of ${followUps.length} spans)`, lastError);
     });
   };
+  // Only stored spans count against the plan: duplicates, dropped spans and spans the retry will resend are given back.
+  await refundPlanUsage(project, requestedSpanCount - stored.length, countedAt, reserved);
   if (storageError !== undefined) {
     queueFollowUps();
     await reportHandledError("POST /api/otel span storage", storageError);

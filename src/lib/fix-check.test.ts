@@ -59,6 +59,72 @@ describe("fixStatus", () => {
     expect(fixStatus(counts, { runs: 100, failed: 2 })).toBe("better");
   });
 
+  it("says recovered when every run that hit the error since the fix was saved by a retry", () => {
+    // Before: 10 of 40 runs ended on the error. After a retry was added: 10 of 40 still hit it, all recovered.
+    const counts = { runsBefore: 40, failedBefore: 10, runsAfter: 40, failedAfter: 10, recoveredBefore: 0, recoveredAfter: 10 };
+    expect(fixStatus({ ...counts, recoveredAfter: 0 })).toBe("still_failing");
+    expect(fixStatus(counts)).toBe("recovered");
+    expect(fixStatus(counts, { runs: 14, failed: 3, recovered: 3 })).toBe("recovered");
+    // One run since ended on it: not every run recovered, so the error verdict stands.
+    expect(fixStatus({ ...counts, recoveredAfter: 9 })).toBe("still_failing");
+  });
+
+  it("does not say recovered when runs already recovered before the fix, or with too little evidence", () => {
+    // Retries already saved most runs before: only 2 ended on the error, too few to show a change.
+    expect(fixStatus({ runsBefore: 40, failedBefore: 10, runsAfter: 40, failedAfter: 10, recoveredBefore: 8, recoveredAfter: 10 })).toBe("still_failing");
+    // Nothing changed: every run recovered before and after.
+    expect(fixStatus({ runsBefore: 40, failedBefore: 10, runsAfter: 40, failedAfter: 10, recoveredBefore: 10, recoveredAfter: 10 })).toBe("still_failing");
+    // Under 20 runs since, and a small baseline, keep their own verdicts.
+    expect(fixStatus({ runsBefore: 40, failedBefore: 10, runsAfter: 10, failedAfter: 3, recoveredBefore: 0, recoveredAfter: 3 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 40, failedBefore: 10, runsAfter: 10, failedAfter: 1, recoveredBefore: 0, recoveredAfter: 1 })).toBe("too_early");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 40, failedAfter: 10, recoveredBefore: 0, recoveredAfter: 10 })).toBe("still_failing");
+  });
+
+  it("says came back when the fix held for a clean stretch and then the failure returned, whatever the whole window averages", () => {
+    // 12 of 100 before. 150 runs since: the first 90 clean, then 10 of the next 60 failed: 6.7% overall, over half of 12%.
+    const counts = { runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60 };
+    expect(fixStatus({ ...counts, cleanRunsAfter: undefined, runsSinceReturn: undefined })).toBe("still_failing");
+    expect(fixStatus(counts)).toBe("came_back");
+    // Even when the whole window would read better: 4 of 200 since, all in the last 20 runs.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 200, failedAfter: 4, cleanRunsAfter: 180, runsSinceReturn: 20 })).toBe("came_back");
+  });
+
+  it("does not say came back for a slow steady decline, a short clean start, a single failure or a weak baseline", () => {
+    // Failures from the third run on, thinning out: no clean stretch.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 7, cleanRunsAfter: 2, runsSinceReturn: 148 })).toBe("better");
+    // 15 clean runs: too few to have called it fixed.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 15, runsSinceReturn: 135 })).toBe("still_failing");
+    // One failure after a long clean stretch is not a return.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 1, cleanRunsAfter: 149, runsSinceReturn: 1 })).toBe("better");
+    // The returned failures sit well under half the earlier rate.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 12, runsAfter: 400, failedAfter: 3, cleanRunsAfter: 100, runsSinceReturn: 300 })).toBe("better");
+    // 1 in 30 before: the clean stretch could never have shown a fix.
+    expect(fixStatus({ runsBefore: 30, failedBefore: 1, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60 })).toBe("still_failing");
+  });
+
+  it("counts exactly 3 expected failures as enough, though 3 in 147 is not exact as a decimal rate", () => {
+    expect(fixStatus({ runsBefore: 147, failedBefore: 3, runsAfter: 147, failedAfter: 0 })).toBe("fixed");
+    expect(fixStatus({ runsBefore: 147, failedBefore: 3, runsAfter: 146, failedAfter: 0 })).toBe("weak_baseline");
+    expect(fixStatus({ runsBefore: 147, failedBefore: 3, runsAfter: 149, failedAfter: 2, cleanRunsAfter: 147, runsSinceReturn: 2 })).toBe("came_back");
+    expect(fixStatus({ runsBefore: 147, failedBefore: 3, runsAfter: 149, failedAfter: 2, cleanRunsAfter: 146, runsSinceReturn: 3 })).toBe("still_failing");
+  });
+
+  it("holds the clean stretch boundaries with sparse traffic and a run a retry saved", () => {
+    // 5 of 40 before: 24 clean runs expect exactly 3 failures, and 2 of 32 since is exactly half the rate.
+    expect(fixStatus({ runsBefore: 40, failedBefore: 5, runsAfter: 56, failedAfter: 2, cleanRunsAfter: 24, runsSinceReturn: 32 })).toBe("came_back");
+    expect(fixStatus({ runsBefore: 40, failedBefore: 5, runsAfter: 56, failedAfter: 2, cleanRunsAfter: 23, runsSinceReturn: 33 })).toBe("better");
+    expect(fixStatus({ runsBefore: 40, failedBefore: 5, runsAfter: 57, failedAfter: 2, cleanRunsAfter: 24, runsSinceReturn: 33 })).toBe("better");
+    // 24 runs since the fix: 20 clean runs are enough, 19 are not.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 24, failedAfter: 2, cleanRunsAfter: 20, runsSinceReturn: 4 })).toBe("came_back");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 24, failedAfter: 2, cleanRunsAfter: 19, runsSinceReturn: 5 })).toBe("better");
+    // After a clean stretch, a retry saved one run and then two runs ended on the error: it came back.
+    const returned = { runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 3, recoveredBefore: 0, recoveredAfter: 1, cleanRunsAfter: 140, runsSinceReturn: 10 };
+    expect(fixStatus(returned)).toBe("came_back");
+    // Every run that hit it after the clean stretch was saved by a retry.
+    expect(fixStatus({ ...returned, recoveredAfter: 3 })).toBe("recovered");
+    expect(fixStatus({ ...returned, failedAfter: 1, recoveredAfter: 1, cleanRunsAfter: 149, runsSinceReturn: 1 })).toBe("recovered");
+  });
+
   it("never calls it fixed when the failure was not seen before the fix", () => {
     expect(fixStatus({ runsBefore: 100, failedBefore: 0, runsAfter: 100, failedAfter: 0 })).toBe("no_baseline");
     expect(fixStatus({ runsBefore: 0, failedBefore: 0, runsAfter: 100, failedAfter: 2 })).toBe("still_failing");
@@ -78,9 +144,9 @@ async function sql(query: string) {
   if (!res.ok) throw new Error(await res.text());
 }
 
-type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string };
+type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',1,0,'${s.model ?? ""}','${s.operation ?? "search"}','','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
+  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',1,0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
   await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
 }
 
@@ -252,6 +318,32 @@ describe.skipIf(!url)("recent recurrence", () => {
     expect(check).toMatchObject({ runsBefore: 30, failedBefore: 6, runsAfter: 212, failedAfter: 3, recent: { runs: 12, failed: 3, hours: 24 }, status: "came_back" });
   });
 
+  it("says came back when a fix held for 9 days and the failure then returned, though the whole window averages over half the old rate", async () => {
+    const project = P + "_returned";
+    const runs = (prefix: string, from: number, to: number, count: number, fails: (i: number) => boolean) => Array.from({ length: count }, (_, i) => ({
+      run: `${prefix}-${i}`, hoursAgo: from - ((from - to) * i) / count, ...(fails(i) ? { error: "returned timeout" } : {}),
+    }));
+    // Fix 16 days ago: 12 of 100 failed in the 16 days before. 9 clean days (90 runs), then 10 of the next 60 failed, none in the last day.
+    await insert([...runs("before", 767, 385, 100, (i) => i % 25 < 3), ...runs("clean", 383, 168, 90, () => false), ...runs("back", 166, 1, 60, (i) => i < 50 && i % 5 === 0)], project);
+    const group = (await errorGroupOfRun(project, "before-0"))!;
+    expect(await checkFix(project, group, NOW - 384 * HOUR, NOW)).toMatchObject({
+      runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60, recent: { failed: 0 }, status: "came_back", returned: true,
+    });
+  });
+
+  it("keeps a slow steady decline out of came back", async () => {
+    const project = P + "_decline";
+    const runs = (prefix: string, from: number, to: number, count: number, fails: (i: number) => boolean) => Array.from({ length: count }, (_, i) => ({
+      run: `${prefix}-${i}`, hoursAgo: from - ((from - to) * i) / count, ...(fails(i) ? { error: "decline timeout" } : {}),
+    }));
+    // Same baseline. Since the fix: 4 failures in the first 50 runs, 2 in the next 50, 1 in the last 50, the first on run 3.
+    const failing = new Set([2, 14, 26, 38, 60, 85, 120]);
+    await insert([...runs("before", 767, 385, 100, (i) => i % 25 < 3), ...runs("after", 383, 30, 150, (i) => failing.has(i))], project);
+    const group = (await errorGroupOfRun(project, "before-0"))!;
+    expect(await checkFix(project, group, NOW - 384 * HOUR, NOW)).toMatchObject({ failedAfter: 7, cleanRunsAfter: 2, status: "better" });
+    expect((await checkFix(project, group, NOW - 384 * HOUR, NOW)).returned).toBe(false);
+  });
+
   it("keeps the verdict on the whole window when the fix is under two days old", async () => {
     const project = P + "_recent_young";
     await insert([{ run: "before", hoursAgo: 15, error: "young timeout" }, { run: "after", hoursAgo: 5 }], project);
@@ -390,6 +482,48 @@ describe.skipIf(!url)("spans stored twice", () => {
     const twice = await checkFix(P + "_twice", (await errorGroupOfRun(P + "_twice", "b0"))!, NOW - 10 * HOUR, NOW);
     expect(twice).toEqual(once);
     expect(once).toMatchObject({ runsBefore: 3, failedBefore: 3, runsAfter: 21, failedAfter: 1, cohort: { others: 1 } });
+  });
+});
+
+describe.skipIf(!url)("recovered retries", () => {
+  it("counts runs a retry saved after the fix apart from runs that ended on the error", async () => {
+    const steps: Step[] = [];
+    // Before the fix (12 hours ago): 24 runs, every fourth ends on a search timeout.
+    for (let i = 0; i < 24; i++) {
+      const at = NOW - (23.5 - i * 0.45) * HOUR;
+      steps.push({ run: `rb${i}`, at, error: i % 4 === 0 ? "retry timeout" : undefined }, { run: `rb${i}`, at: at + 2000, spanType: i % 4 === 0 ? "error" : "run_end" });
+    }
+    // After: 24 runs, every fourth still times out once, then a retry succeeds and the run ends with run_end.
+    for (let i = 0; i < 24; i++) {
+      const at = NOW - (11.5 - i * 0.45) * HOUR;
+      steps.push({ run: `ra${i}`, at, error: i % 4 === 0 ? "retry timeout" : undefined }, { run: `ra${i}`, at: at + 1000 }, { run: `ra${i}`, at: at + 2000, spanType: "run_end" });
+    }
+    await insert(steps, P + "_retry");
+    const group = (await errorGroupOfRun(P + "_retry", "rb0"))!;
+    expect(await checkFix(P + "_retry", group, NOW - 12 * HOUR, NOW)).toMatchObject({
+      runsBefore: 24, failedBefore: 6, recoveredBefore: 0, runsAfter: 24, failedAfter: 6, recoveredAfter: 6, status: "recovered",
+    });
+  });
+});
+
+describe.skipIf(!url)("came back after a retry", () => {
+  it("raises no came-back alert for a run a retry saved or a run still going, and alerts once a run ends failed", async () => {
+    const project = P + "_alert";
+    const resolved = NOW - 6 * HOUR;
+    await insert([
+      { run: "old", hoursAgo: 8, error: "alert timeout" },
+      // Hit the error, then a retry finished the run.
+      { run: "saved", hoursAgo: 3, error: "alert timeout", parent: "root" }, { run: "saved", at: NOW - 3 * HOUR + 2000, spanType: "run_end" },
+      // Hit the error a minute ago and has not ended yet.
+      { run: "going", at: NOW - 60_000, error: "alert timeout", parent: "root" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "old"))!;
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toEqual([]);
+    // Ten minutes later the run is quiet and never recovered: it ended failed.
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW + 10 * 60_000)).toMatchObject([{ id: group, runId: "going" }]);
+    // A run whose own root step closed on the error counts at once.
+    await insert([{ run: "closed", at: NOW - 30_000, error: "alert timeout", parent: "root" }, { run: "closed", at: NOW - 20_000, spanType: "error" }], project);
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toMatchObject([{ id: group, runId: "closed" }]);
   });
 });
 

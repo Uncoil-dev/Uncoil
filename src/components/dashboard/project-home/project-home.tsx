@@ -14,7 +14,8 @@ import { formatCost, relativeTime } from "@/components/dashboard/tracing/format"
 import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
-import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, type FeedGroup, type FeedItem } from "./home-feed";
+import { limitFeed } from "./feed-limit";
+import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem } from "./home-feed";
 import { DayChart, LatestRuns, versionPins, type LatestRun } from "./day-chart";
 import { buildTiles, feedTag, latestVersions, topFailures, type DayStats, type Previous } from "./home-strip";
 
@@ -92,8 +93,8 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   }, [projectId, attempt, liveTick]);
 
   const items = useMemo(() => (data && since !== null
-    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [] })
-    : null), [data, since, alerts, projectId]);
+    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [], firstVisit: isFirstVisit(stored ?? null) })
+    : null), [data, since, alerts, projectId, stored]);
   const markSeen = () => { writeLocalStorage(seenKey(projectId), String(Date.now())); setNow(Date.now()); };
   const first = items?.find((item) => item.tone === "bad" || item.tone === "warn") ?? null;
   const rest = items?.filter((item) => item !== first) ?? null;
@@ -110,10 +111,10 @@ export function ProjectHome({ projectId }: { projectId: string }) {
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#1F242C] px-4 py-2.5">
         <h1 className="font-pixel text-xl tracking-[-0.02em]">Home</h1>
         <p className={`mr-auto min-w-0 truncate font-mono text-[11px] ${dim}`}>
-          {project?.name ?? " "}{since !== null ? ` · last here ${relativeTime(new Date(since).toISOString(), now)} · last 24 hours vs the day before` : ""}
+          {project?.name ?? " "}{since === null ? "" : isFirstVisit(stored ?? null) ? " · first visit · last 24 hours vs the day before" : ` · last here ${relativeTime(new Date(since).toISOString(), now)} · last 24 hours vs the day before`}
         </p>
         <button type="button" onClick={markSeen} disabled={!items?.length}
-          className="h-8 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none disabled:opacity-40">
+          className="h-8 max-sm:h-10 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none disabled:opacity-40">
           Mark all seen
         </button>
       </header>
@@ -147,7 +148,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
                 <h2 id="feed-title" className="text-[13px] font-medium">Since you were here {rest?.length ? <span className={dim}>{rest.length}</span> : null}</h2>
                 <span className={`hidden font-mono text-[11px] sm:inline ${dim}`}>problems first</span>
               </div>
-              <Feed items={rest} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} now={now} />
+              <Feed items={rest} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} now={now} projectId={projectId} />
             </section>
             {data ? (
               <RailPanel title="Latest runs" href={tracingHref(projectId, 1)} page="All runs">
@@ -189,15 +190,17 @@ function FirstThing({ item, loading, failed, retry, hasRuns, projectId }: { item
   );
 }
 
-function Feed({ items, failed, retry, now }: { items: FeedItem[] | null; failed: boolean; retry: () => void; now: number }) {
+function Feed({ items, failed, retry, now, projectId }: { items: FeedItem[] | null; failed: boolean; retry: () => void; now: number; projectId: string }) {
   if (failed) {
-    return <p className={`px-3 py-6 text-[13px] ${dim}`}>Could not load what changed. <button type="button" onClick={retry} className={rowLink}>Try again</button></p>;
+    return <p className={`px-3 py-6 text-[13px] ${dim}`}>Could not load what changed. <button type="button" onClick={retry} className={`${rowLink} inline-flex min-h-10 items-center`}>Try again</button></p>;
   }
   if (!items) return <div className="grid gap-2 p-3" aria-busy>{[0, 1, 2].map((i) => <div key={i} className="h-8 animate-pulse bg-[#111418]" />)}</div>;
   if (!items.length) return <p className={`px-3 py-5 text-[13px] ${dim}`}>Nothing else changed since you were last here.</p>;
+  const { shown, hidden } = limitFeed(items);
   return (
+    <>
     <ol>
-      {items.map((item) => (
+      {shown.map((item) => (
         <li key={item.id} className="grid grid-cols-[52px_minmax(0,1fr)_auto] items-baseline gap-x-3 border-t border-[#161A20] px-3 py-2 first:border-t-0 sm:grid-cols-[52px_minmax(0,1fr)_44px_auto]">
           <span className={`font-mono text-[10.5px] tracking-[0.08em] ${item.tone === "bad" ? "text-[#FF6B5E]" : dim}`}>{feedTag(item)}</span>
           <p className="min-w-0 text-[13px]"><span>{item.title.replace(/^[^:]+: /, "")}</span> <span className={dim}>· {item.detail}</span></p>
@@ -206,6 +209,8 @@ function Feed({ items, failed, retry, now }: { items: FeedItem[] | null; failed:
         </li>
       ))}
     </ol>
+    {hidden ? <p className={`border-t border-[#161A20] px-3 py-2.5 font-mono text-[11px] ${dim}`}>{hidden.toLocaleString()} more not shown. <Link href={tracingHref(projectId, 1)} className={rowLink}>Open Tracing</Link> to see every run.</p> : null}
+    </>
   );
 }
 

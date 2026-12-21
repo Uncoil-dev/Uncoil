@@ -10,7 +10,7 @@ import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
-import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
+import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
@@ -140,7 +140,9 @@ async function handlePost(request: NextRequest) {
     );
   }
 
-  const overPlanLimit = await planLimitResponse(project);
+  const countedAt = new Date();
+  const reserved = { day: false, month: false };
+  const overPlanLimit = await planLimitResponse(project, 1, countedAt, reserved);
   if (overPlanLimit) return overPlanLimit;
 
   // Free spans over the size cap are shortened, not refused, so a long prompt still shows up.
@@ -165,7 +167,10 @@ async function handlePost(request: NextRequest) {
     () => convex.mutation(api.projects.markApiKeyUsed, { projectId: projectDocId, apiKeyHash, lastUsedAt: now }),
     () => apiKeyProjectCache.delete(apiKeyHash),
   );
-  if (keyUse === "revoked") return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
+  if (keyUse === "revoked") {
+    await refundPlanUsage(project, 1, countedAt, reserved);
+    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
+  }
 
   const spanEvent: SpanEvent = {
         spanId: payload.spanId,
@@ -210,7 +215,10 @@ async function handlePost(request: NextRequest) {
   let claimed = false;
   try {
     claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
-    if (!claimed) return Response.json({ ok: true, spanId: payload.spanId, duplicate: true }, { status: 202, headers: rateLimitHeaders(ingestLimit, quota) });
+    if (!claimed) {
+      await refundPlanUsage(project, 1, countedAt, reserved);
+      return Response.json({ ok: true, spanId: payload.spanId, duplicate: true }, { status: 202, headers: rateLimitHeaders(ingestLimit, quota) });
+    }
   } catch {
     // Redis is unavailable: store the span rather than risk dropping it.
   }
@@ -278,6 +286,7 @@ async function handlePost(request: NextRequest) {
       }
       return Response.json({ ok: true, spanId: payload.spanId, storage: "development-fallback" }, { status: 202 });
     }
+    await refundPlanUsage(project, 1, countedAt, reserved);
     return Response.json(
       { error: "Span storage is temporarily unavailable. Retry this span.", code: "storage_unavailable" },
       { status: 503, headers: { "Retry-After": "5" } },

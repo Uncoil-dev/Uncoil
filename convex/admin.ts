@@ -2,7 +2,7 @@ import { inboxRows } from "../src/lib/browser-lead";
 import { query } from "./_generated/server";
 import { components } from "./_generated/api";
 import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
-import { attentionItems } from "./adminAttention";
+import { attentionItems, followUpLists } from "./adminAttention";
 import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { CAP, loadCustomerData } from "./adminCustomers";
@@ -28,36 +28,46 @@ export const overview = query({
     const dayAgo = new Date(now - 24 * 3600 * 1000).toISOString();
     const weekAgo = new Date(now - 7 * 24 * 3600 * 1000).toISOString();
 
-    const { projectDocs, internalOwners, runDocs, runsTruncated, alertDocs, ruleDocs, auditDocs } = await loadCustomerData(ctx);
+    const { projectDocs, internalDocs, latestRunAt, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, alertsTruncated, ruleDocs, auditDocs } = await loadCustomerData(ctx);
 
     const userPage = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
       model: "user",
       paginationOpts: { cursor: null, numItems: CAP + internalOwners.size },
       sortBy: { field: "createdAt", direction: "desc" },
     })) as { page: AuthUser[]; isDone: boolean };
-    const users = userPage.page.map((u) => ({
+    // Everyone, test accounts tagged. Totals, leads and follow-up lists use only the customers.
+    const everyone = userPage.page.map((u) => ({
       id: String(u.id ?? u._id ?? u.email),
       name: u.name,
       email: u.email,
       verified: u.emailVerified,
       signedUpAt: u.createdAt,
-    })).filter((u) => !internalOwners.has(u.id)).slice(0, CAP);
-    const userById = new Map(users.map((u) => [u.id, u]));
+      test: internalOwners.has(String(u.id ?? u._id ?? u.email)),
+    }));
+    const users = everyone.filter((u) => !u.test).slice(0, CAP);
+    const userById = new Map(everyone.map((u) => [u.id, u]));
     const projectsByOwner = new Map<string, number>();
     for (const p of projectDocs) {
       const ownerId = p.ownerId ?? p.clerkUserId;
       if (ownerId) projectsByOwner.set(ownerId, (projectsByOwner.get(ownerId) ?? 0) + 1);
     }
     const usersWithProjects = users.map((u) => ({ ...u, projectCount: projectsByOwner.get(u.id) ?? 0 }));
+    for (const p of internalDocs) {
+      const ownerId = p.ownerId ?? p.clerkUserId;
+      if (ownerId) projectsByOwner.set(ownerId, (projectsByOwner.get(ownerId) ?? 0) + 1);
+    }
+    const allUsers = everyone.map((u) => ({ ...u, projectCount: projectsByOwner.get(u.id) ?? 0 }));
     // Oldest real run per project (setup checks skipped), for time-to-first-trace.
     const firstRunAt = new Map<string, number>();
-    for (const p of projectDocs) {
+    const shownInternal = internalDocs.slice(0, 100);
+    for (const p of [...projectDocs, ...shownInternal]) {
       const early = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", p._id)).order("asc").take(5);
       const first = early.find((r) => !isSetupCheckRun(r.runId));
       if (first) firstRunAt.set(p._id, Date.parse(first.createdAt ?? first.startedAt));
     }
-    const projects = projectDocs.map((p) => ({
+    const toRow = (p: (typeof projectDocs)[number]) => ({
       id: p._id,
+      test: p.isInternalTest === true,
       name: p.name,
       plan: projectPlanTier(p, Date.now()),
       subscription: p.stripeSubscriptionStatus ?? null,
@@ -70,7 +80,9 @@ export const overview = query({
       owner: p.ownerId ?? p.clerkUserId ?? p.clerkOrgId ?? null,
       ownerEmail: userById.get(p.ownerId ?? p.clerkUserId ?? "")?.email ?? null,
       ownerName: userById.get(p.ownerId ?? p.clerkUserId ?? "")?.name ?? null,
-    }));
+    });
+    const projects = projectDocs.map(toRow);
+    const allProjects = [...projects, ...shownInternal.map(toRow)];
     const nameById = new Map(projectDocs.map((p) => [p._id as string, p.name]));
 
     const runs24h = runDocs.filter((r) => r.startedAt >= dayAgo);
@@ -112,6 +124,9 @@ export const overview = query({
       ...adminAuditDocs.map((a) => ({ id: String(a._id), actor: a.actorEmail, action: a.action, summary: a.summary, project: "Admin", createdAt: a.createdAt })),
     ].sort((x, y) => y.createdAt - x.createdAt).slice(0, 200);
 
+    // Real customers worth a message: signed up but never made a project, made one but sent nothing, or went quiet.
+    const followUp = followUpLists({ now, users: usersWithProjects, projects, latestRunAt });
+
     const planCounts: Record<string, number> = { free: 0, pro: 0, team: 0, enterprise: 0 };
     for (const p of projects) planCounts[p.plan] = (planCounts[p.plan] ?? 0) + 1;
 
@@ -140,8 +155,9 @@ export const overview = query({
     const attention = attentionItems({
       newLeads: leads.filter((l) => l.status === "new").length,
       pastDue: pastDue.length,
-      activeAlerts: alertDocs.filter((a) => (a.state ?? "active") === "active").length,
+      activeAlerts: openAlertCount,
       failedRuns24h: runs24h.filter((r) => r.status === "failed").length,
+      stuckCustomers: followUp.noFirstTrace.length + followUp.stopped.length,
       unverifiedSignups7d: users.filter((u) => !u.verified && u.signedUpAt >= now - 7 * DAY).length,
     });
 
@@ -149,7 +165,7 @@ export const overview = query({
       generatedAt: now,
       series,
       attention,
-      capped: { users: !userPage.isDone, projects: projectDocs.length >= CAP, runs: runsTruncated },
+      capped: { users: !userPage.isDone, projects: projectDocs.length >= CAP, runs: runsTruncated, alerts: alertsTruncated },
       totals: {
         users: users.length,
         verifiedUsers: users.filter((u) => u.verified).length,
@@ -162,7 +178,7 @@ export const overview = query({
         cost24hUsd: sum(runs24h, (r) => r.totalCostUsd),
         cost7dUsd: sum(runs7d, (r) => r.totalCostUsd),
         failed7d: runs7d.filter((r) => r.status === "failed").length,
-        activeAlerts: alertDocs.filter((a) => (a.state ?? "active") === "active").length,
+        activeAlerts: openAlertCount,
         alertRules: ruleDocs.length,
       },
       planCounts,
@@ -172,7 +188,10 @@ export const overview = query({
       newLeads: leads.filter((l) => l.status === "new").length,
       audit,
       users: usersWithProjects,
+      allUsers,
       projects,
+      allProjects,
+      followUp,
       usage,
       alerts,
       recentRuns,

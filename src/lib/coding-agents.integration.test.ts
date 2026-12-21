@@ -6,7 +6,8 @@ const url = process.env.CLICKHOUSE_URL;
 describe.skipIf(!url)("codingAgentSummary against ClickHouse", () => {
   const P = "proj_coding_agents_test";
   const run = async (sql: string) => {
-    const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", body: sql });
+    const headers = process.env.CLICKHOUSE_PASSWORD ? { Authorization: "Basic " + Buffer.from(`${process.env.CLICKHOUSE_USER ?? "default"}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64") } : undefined;
+    const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", headers, body: sql });
     if (!res.ok) throw new Error(await res.text());
   };
   type Step = { run: string; session: string; tags: string[]; type?: string; model?: string; tool?: string; cost?: number; tin?: number; tout?: number; meta?: string; err?: boolean; daysAgo?: number };

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import { initTargets } from "../src/integrations/auto";
 import * as sdk from "../src/index";
+import EsmOpenAI from "openai";
 import { init, uninit, wrapOpenAI, UncoilClient } from "../src/index";
 
 // init() patches the package's CommonJS build (the one `require` gets), so load that build here.
@@ -35,6 +36,12 @@ describe("init()", () => {
     expect(llms()).toHaveLength(2);
     expect(llms()[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
     expect(llms()[1]).toMatchObject({ inputTokens: 8, outputTokens: 3 });
+  });
+  it("traces the ES-module build on the very first call, without awaiting ready", async () => {
+    init({ client: telemetry });
+    await new EsmOpenAI({ apiKey: "fake", fetch: async () => json(completion) }).chat.completions.create({ model: "test-model", messages: [] });
+    expect(llms()).toHaveLength(1);
+    expect(llms()[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
   });
   it("does not record a call twice when the client is also wrapped", async () => {
     await init({ client: telemetry }).ready;

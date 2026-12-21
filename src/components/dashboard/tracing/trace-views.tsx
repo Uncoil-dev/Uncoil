@@ -66,7 +66,7 @@ function tickStep(totalMs: number, target = 6) {
 }
 
 function ZoomControls({ zoom, setZoom, min, max, fit }: { zoom: number; setZoom: (value: number) => void; min: number; max: number; fit: () => void }) {
-  const button = "flex h-6 w-6 items-center justify-center rounded text-[#8B93A1] hover:bg-[#1A1F27] hover:text-white disabled:opacity-30";
+  const button = "flex h-6 w-6 items-center justify-center rounded text-[#8B93A1] hover:bg-[#1A1F27] hover:text-white disabled:opacity-30 max-sm:h-10 max-sm:w-10";
   return (
     <div role="group" aria-label="Zoom" className="flex items-center gap-0.5">
       <button type="button" aria-label="Zoom out" className={button} disabled={zoom <= min + 1e-6} onClick={() => setZoom(Math.max(min, zoom / 1.5))}>−</button>
@@ -190,7 +190,7 @@ export function TraceTimeline({ rows, spans, totalMs, selectedId, isFailed, onSe
         <span className="hidden text-[11px] text-[#6B7380] sm:inline">Ctrl + scroll to zoom · drag to move</span>
         {critical && critical.ids.size > 0 ? (
           <button type="button" aria-pressed={showPath} onClick={() => setShowPath((on) => !on)} title="Mark the steps that set the run's duration; the rest could run late without slowing it"
-            className={`rounded px-1.5 py-0.5 text-[11px] ${showPath ? "bg-[#F4D44D] text-[#0B0D10]" : "bg-[#1A1F27] text-[#8B93A1] hover:text-white"}`}>Critical path</button>
+            className={`rounded px-1.5 py-0.5 text-[11px] max-sm:min-h-10 max-sm:px-3 ${showPath ? "bg-[#F4D44D] text-[#0B0D10]" : "bg-[#1A1F27] text-[#8B93A1] hover:text-white"}`}>Critical path</button>
         ) : null}
         <span className="font-mono text-[10px] text-[#6B7380]">{formatDuration(totalMs)} total</span>
       </div>
@@ -227,19 +227,19 @@ export function TraceTimeline({ rows, spans, totalMs, selectedId, isFailed, onSe
                       const area = event.currentTarget.closest("ol")!.getBoundingClientRect();
                       setHover({ text, top: event.clientY - area.top + 40, left: Math.max(8, event.clientX - area.left - 40) });
                     }}
-                    className={`group flex h-7 w-full items-center text-left ${selected ? "bg-[#161B22]" : "hover:bg-[#12161C]"}`}>
+                    className={`group flex h-7 w-full items-center text-left max-sm:h-10 ${selected ? "bg-[#161B22]" : "hover:bg-[#12161C]"}`}>
                     <span className={`sticky left-0 z-10 flex h-full shrink-0 items-center gap-1.5 border-r border-[#1F242C] pr-2 text-xs ${selected ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : "bg-[#0E1115] group-hover:bg-[#12161C]"} ${failed ? "text-[#FF8A8A]" : "text-[#C9CED6]"}`}
                       style={{ width: NAME_W, paddingLeft: 8 + Math.min(node.depth, 8) * 12 }}>
                       <TypeIcon type={span.spanType} failed={failed} size={12} /><span className="truncate">{node.name}</span>
                     </span>
                     <span className="relative h-full min-w-0 flex-1">
-                      <span className={`absolute top-1 flex h-5 items-center overflow-hidden rounded-[3px] font-mono text-[10px] font-medium text-[#0B0D10] ${inside ? "px-1.5" : ""} ${selected ? "outline outline-2 outline-offset-1 outline-[#F4D44D]" : ""} ${pathOn && !onPath ? "opacity-40" : ""} ${onPath ? "shadow-[0_2px_0_0_#F4D44D]" : ""}`}
+                      <span className={`absolute top-1 max-sm:top-2.5 flex h-5 items-center overflow-hidden rounded-[3px] font-mono text-[10px] font-medium text-[#0B0D10] ${inside ? "px-1.5" : ""} ${selected ? "outline outline-2 outline-offset-1 outline-[#F4D44D]" : ""} ${pathOn && !onPath ? "opacity-40" : ""} ${onPath ? "shadow-[0_2px_0_0_#F4D44D]" : ""}`}
                         data-critical={onPath ? (slowest ? "slowest" : "path") : undefined}
                         style={{ left: `${left}%`, width: `max(3px, ${barWidth}%)`, background: stepColor(span.spanType, failed) }}>
                         {inside ? <span className="truncate">{label}</span> : null}
                       </span>
                       {!inside ? (
-                        <span className="absolute top-1 flex h-5 items-center overflow-hidden text-ellipsis whitespace-nowrap px-1.5 font-mono text-[10px] text-[#8B93A1]"
+                        <span className="absolute top-1 max-sm:top-2.5 flex h-5 items-center overflow-hidden text-ellipsis whitespace-nowrap px-1.5 font-mono text-[10px] text-[#8B93A1]"
                           style={labelBefore ? { right: `calc(${100 - left}% + 2px)`, maxWidth: `calc(${left}% - 2px)` } : { left: `calc(${left + barWidth}% + 5px)`, maxWidth: `calc(${100 - left - barWidth}% - 5px)` }}>{label}</span>
                       ) : null}
                     </span>
@@ -450,7 +450,7 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fix }
         <div role="group" aria-label="Graph mode" className="flex rounded-sm border border-[#262C35] p-0.5 text-xs">
           {([["flow", "Flow", "What the agent did, in order: each distinct step once with its run count; loops show as arrows back"], ["expanded", "All steps", "Every step as its own card"], ["aggregated", "Grouped", "Repeated steps with the same name under the same parent are merged into one card (×N)"]] as const).map(([item, label, hint]) => (
             <button key={item} type="button" aria-pressed={mode === item} onClick={() => setMode(item)} title={hint}
-              className={`rounded-sm px-2 py-0.5 ${mode === item ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>{label}</button>
+              className={`rounded-sm px-2 py-0.5 max-sm:min-h-10 ${mode === item ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>{label}</button>
           ))}
         </div>
         <span className="hidden text-[11px] text-[#6B7380] sm:inline">Drag to pan · scroll or pinch to zoom · 0 to fit</span>

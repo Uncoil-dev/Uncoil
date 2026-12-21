@@ -3,7 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
-import { consumeRateLimit, returnRateLimit } from "@/lib/redis-cache";
+import { consumeRateLimit, reserveQuota, returnRateLimit } from "@/lib/redis-cache";
 
 /** Which usage counters a request was really charged on. */
 export type PlanReservation = { day: boolean; month: boolean };
@@ -23,7 +23,7 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
   try {
     const dayLimit = dailySpanLimit(project.planTier);
     if (dayLimit !== null) {
-      const daily = await consumeRateLimit(`ingest-day:${counter}:${month.toISOString().slice(0, 10)}`, spans, dayLimit, 2 * 24 * 3600);
+      const daily = await reserveQuota(`ingest-day:${counter}:${month.toISOString().slice(0, 10)}`, spans, dayLimit, 2 * 24 * 3600);
       if (daily.allowed) reserved.day = true;
       if (!daily.allowed) {
         void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free account hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`);
@@ -34,7 +34,7 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
         );
       }
     }
-    const monthly = await consumeRateLimit(`ingest-month:${counter}:${monthKey(month)}`, spans, spanLimit, 40 * 24 * 3600);
+    const monthly = await reserveQuota(`ingest-month:${counter}:${monthKey(month)}`, spans, spanLimit, 40 * 24 * 3600);
     if (monthly.allowed) { reserved.month = true; return null; }
     await refundPlanUsage(project, spans, month, reserved);
     const retryAfterSeconds = secondsUntilNextMonth(month);

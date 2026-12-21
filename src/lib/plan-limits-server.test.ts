@@ -20,7 +20,20 @@ const stubs: Record<string, string> = {
       const rule = globalThis.__deny.find((prefix) => key.startsWith(prefix));
       return { allowed: !rule };
     };
-    export const returnRateLimit = async (key, amount) => { globalThis.__returned.push({ key, amount }); };`,
+    // Same rules as the Redis script: reserve only when the whole amount fits, a refusal changes nothing, a return never goes below zero.
+    export const reserveQuota = async (key, amount, limit, window) => {
+      globalThis.__calls.push({ key, amount, limit, window });
+      if (globalThis.__redisDown) throw new Error("redis down");
+      if (globalThis.__deny.some((prefix) => key.startsWith(prefix))) return { allowed: false, used: limit, remaining: 0 };
+      const current = globalThis.__counters.get(key) ?? 0;
+      if (current + amount > limit) return { allowed: false, used: current, remaining: Math.max(0, limit - current) };
+      globalThis.__counters.set(key, current + amount);
+      return { allowed: true, used: current + amount, remaining: limit - current - amount };
+    };
+    export const returnRateLimit = async (key, amount) => {
+      globalThis.__returned.push({ key, amount });
+      if (globalThis.__counters.has(key)) globalThis.__counters.set(key, Math.max(0, globalThis.__counters.get(key) - amount));
+    };`,
 };
 const real: Record<string, string> = {
   "@/lib/plan-limits": new URL("./plan-limits.ts", import.meta.url).href,
@@ -44,6 +57,7 @@ const g = globalThis as unknown as {
   __mutations: unknown[][];
   __emails: { subject: string; to: string }[];
   __returned: { key: string; amount: number }[];
+  __counters: Map<string, number>;
 };
 const { planLimitResponse, recordRateLimitStrike, refundPlanUsage, usageCounterKey } = await import("./plan-limits-server.ts");
 const { FREE_DAILY_SPAN_LIMIT, ABUSE_STRIKE_LIMIT } = await import("./plan-limits.ts");
@@ -57,6 +71,7 @@ beforeEach(() => {
   g.__mutations = [];
   g.__emails = [];
   g.__returned = [];
+  g.__counters = new Map();
 });
 
 test("refundPlanUsage gives spans back to the counters that were charged, once", async () => {
@@ -194,4 +209,89 @@ test("usageCounterKey shares one counter per account and falls back to the proje
   assert.equal(usageCounterKey({ _id: "p1", ownerId: "user_1" }), "acct:user_1");
   assert.equal(usageCounterKey({ _id: "p2", ownerId: "user_1" }), "acct:user_1");
   assert.equal(usageCounterKey({ _id: "p1" }), "p1");
+});
+
+// Realistic counter rules: a refused request leaves the count alone, so the next small request still fits.
+const quotaOwner = { ...free, ownerId: "quota-owner" };
+const quotaAt = new Date("2026-12-10T12:00:00Z");
+const monthKeyFor = `ingest-month:acct:quota-owner:2026-12`;
+const dayKeyFor = `ingest-day:acct:quota-owner:2026-12-10`;
+const { enforcedSpanLimit, dailySpanLimit } = await import("./plan-limits.ts");
+const monthLimit = enforcedSpanLimit("free") as number;
+const dayLimit = dailySpanLimit("free") as number;
+
+test("monthly usage 99 of the limit: a batch of 2 is refused, then 1 span is still accepted", async () => {
+  g.__counters.set(monthKeyFor, monthLimit - 1);
+  const first = { day: false, month: false };
+  assert.equal((await planLimitResponse(quotaOwner, 2, quotaAt, first))?.status, 429);
+  assert.equal(g.__counters.get(monthKeyFor), monthLimit - 1, "a refused batch charges nothing");
+  assert.equal(g.__counters.get(dayKeyFor) ?? 0, 0, "and gives its daily charge back");
+  const second = { day: false, month: false };
+  assert.equal(await planLimitResponse(quotaOwner, 1, quotaAt, second), null);
+  assert.equal(g.__counters.get(monthKeyFor), monthLimit);
+  assert.deepEqual(second, { day: true, month: true });
+});
+
+test("daily usage one below the cap: a batch of 2 is refused, then 1 span is still accepted", async () => {
+  g.__counters.set(dayKeyFor, dayLimit - 1);
+  const res = await planLimitResponse(quotaOwner, 2, quotaAt, { day: false, month: false });
+  assert.equal(res?.status, 429);
+  assert.equal(((await res?.json()) as { code: string }).code, "daily_limit_reached");
+  assert.equal(g.__counters.get(dayKeyFor), dayLimit - 1);
+  assert.equal(g.__counters.get(monthKeyFor) ?? 0, 0);
+  assert.equal(await planLimitResponse(quotaOwner, 1, quotaAt, { day: false, month: false }), null);
+  assert.equal(g.__counters.get(dayKeyFor), dayLimit);
+});
+
+test("a request that exactly fills the allowance is accepted, the next span is refused", async () => {
+  g.__counters.set(dayKeyFor, dayLimit - 5);
+  assert.equal(await planLimitResponse(quotaOwner, 5, quotaAt, { day: false, month: false }), null);
+  assert.equal(g.__counters.get(dayKeyFor), dayLimit);
+  assert.equal((await planLimitResponse(quotaOwner, 1, quotaAt, { day: false, month: false }))?.status, 429);
+  assert.equal(g.__counters.get(dayKeyFor), dayLimit);
+});
+
+test("many refused requests leave usage unchanged", async () => {
+  g.__counters.set(monthKeyFor, monthLimit);
+  for (let i = 0; i < 5; i++) assert.equal((await planLimitResponse(quotaOwner, 3, quotaAt, { day: false, month: false }))?.status, 429);
+  assert.equal(g.__counters.get(monthKeyFor), monthLimit);
+  assert.equal(g.__counters.get(dayKeyFor) ?? 0, 0);
+});
+
+test("concurrent requests never push usage past the limit", async () => {
+  g.__counters.set(dayKeyFor, dayLimit - 10);
+  const results = await Promise.all(Array.from({ length: 25 }, () => planLimitResponse(quotaOwner, 1, quotaAt, { day: false, month: false })));
+  assert.equal(results.filter((r) => r === null).length, 10);
+  assert.equal(results.filter((r) => r?.status === 429).length, 15);
+  assert.equal(g.__counters.get(dayKeyFor), dayLimit);
+});
+
+test("a daily charge is returned when the monthly allowance refuses, and only that charge", async () => {
+  g.__counters.set(monthKeyFor, monthLimit);
+  g.__counters.set(dayKeyFor, 7);
+  const reserved = { day: false, month: false };
+  assert.equal((await planLimitResponse(quotaOwner, 2, quotaAt, reserved))?.status, 429);
+  assert.equal(g.__counters.get(dayKeyFor), 7);
+  assert.equal(g.__counters.get(monthKeyFor), monthLimit);
+  await refundPlanUsage(quotaOwner, 2, quotaAt, reserved);
+  assert.equal(g.__counters.get(dayKeyFor), 7, "nothing is left to give back");
+  assert.equal(g.__counters.get(monthKeyFor), monthLimit);
+});
+
+test("usage 100 with the counter down for a request, then refunds, stays 100", async () => {
+  g.__counters.set(monthKeyFor, 100);
+  g.__redisDown = true;
+  const warn = console.warn;
+  console.warn = () => {};
+  const reserved = { day: false, month: false };
+  try {
+    assert.equal(await planLimitResponse(quotaOwner, 1, quotaAt, reserved), null);
+  } finally {
+    console.warn = warn;
+    g.__redisDown = false;
+  }
+  await refundPlanUsage(quotaOwner, 1, quotaAt, reserved);
+  assert.equal(g.__counters.get(monthKeyFor), 100);
+  await refundPlanUsage(quotaOwner, 1, quotaAt, reserved);
+  assert.equal(g.__counters.get(monthKeyFor), 100, "a duplicate refund changes nothing");
 });

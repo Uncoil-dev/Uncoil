@@ -1,5 +1,6 @@
 import { MAX_RESOLVED_IN_QUERY, unresolvedGroupCondition } from "./error-group-resolution";
 import { ERROR_GROUP_ID, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
+import { ENDED_WITH_RUN_END } from "./trace-list-sql";
 
 /** Fewer runs than this after the fix are too few to call it. */
 export const MIN_RUNS_AFTER = 20;
@@ -8,7 +9,17 @@ const MAX_BEFORE_DAYS = 30;
 /** A check can start at most this many days back, so one call never scans a project's whole history. */
 export const MAX_SINCE_DAYS = 90;
 
-export type FixCounts = { runsBefore: number; failedBefore: number; runsAfter: number; failedAfter: number };
+/**
+ * Runs on each side of the fix, and how many of them hit the error. `recoveredBefore` and `recoveredAfter` count the
+ * runs that hit it but still ended with run_end because a retry saved them (the same rule as the trace list).
+ */
+export type FixCounts = {
+  runsBefore: number; failedBefore: number; runsAfter: number; failedAfter: number; recoveredBefore?: number; recoveredAfter?: number;
+  /** Runs since the fix that started before the first one that failed this way (all of them when none failed). */
+  cleanRunsAfter?: number;
+  /** Runs from the first one since the fix that failed this way onward. */
+  runsSinceReturn?: number;
+};
 /** The last stretch of the "after" window is checked on its own, so a failure that returned late is not averaged away. */
 export const RECENT_HOURS = 24;
 /** Fewer failures than this expected after the fix (at the earlier rate) cannot show a fix: a "fixed" would be noise. */
@@ -17,9 +28,9 @@ const MIN_EXPECTED_FAILURES = 3;
 export const MIN_BASELINE_RUNS = 20;
 export const MIN_BASELINE_FAILURES = 3;
 
-export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable";
-/** Runs that started in the last RECENT_HOURS, and how many failed this way. */
-export type RecentCounts = { runs: number; failed: number };
+export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable" | "recovered";
+/** Runs that started in the last RECENT_HOURS, how many failed this way, and how many of those a retry saved. */
+export type RecentCounts = { runs: number; failed: number; recovered?: number };
 import type { FixCohort } from "./fix-cohort";
 export { fixCohortLabel, type FixCohort } from "./fix-cohort";
 export type FixCheck = FixCounts & {
@@ -35,6 +46,8 @@ export type FixCheck = FixCounts & {
    * verdict: a check can read "better" while this is true.
    */
   latestRunFailed: boolean;
+  /** "came_back" because the fix held for a clean stretch and the failure then returned (not only the last day). */
+  returned?: boolean;
   /** Newest run that still failed this way after the fix. */
   lastFailedRunId: string | null;
   lastFailedAt: string | null;
@@ -48,21 +61,54 @@ export type FixCheck = FixCounts & {
  * expect even 3 failures after the fix, so no improvement can be shown. "no_baseline": it never failed this way before
  * the fix and has not since.
  *
- * Order of checks: no_baseline or still_failing when it never failed before; still_failing (2+ failures since at
- * half the earlier rate or more, however few runs); too_early (under 20 runs since); still_failing (any failure at
- * half the earlier rate or more; the comparison includes the half rate itself); came_back (2+ failures in the last
- * day at half the earlier rate or more); weak_baseline; then fixed or better. A small baseline therefore never hides a
- * recurrence, it only blocks the improvement verdicts.
+ * Order of checks: no_baseline or still_failing when it never failed before; came_back when the fix held for a
+ * clean stretch and the failure then returned (see returnedAfterCleanStretch), however the whole window averages;
+ * still_failing (2+ failures since at half the earlier rate or more, however few runs); too_early (under 20 runs
+ * since); still_failing (any failure at half the earlier rate or more; the comparison includes the half rate itself);
+ * came_back (2+ failures in the last day at half the earlier rate or more); weak_baseline; then fixed or better. A
+ * small baseline therefore never hides a recurrence, it only blocks the improvement verdicts.
+ *
+ * "recovered": the error still happens, but every run that hit it since the fix ended through a retry, and the same
+ * rules applied to runs that ended on the error would call it fixed. A retry added as the fix then reads as working
+ * instead of "still failing", while a baseline of runs that also recovered gives no such verdict.
  */
-export function fixStatus({ runsBefore, failedBefore, runsAfter, failedAfter }: FixCounts, recent?: RecentCounts): FixStatus {
+export function fixStatus(counts: FixCounts, recent?: RecentCounts): FixStatus {
+  const status = errorStatus(counts, recent);
+  const { failedAfter, recoveredAfter = 0, recoveredBefore = 0 } = counts;
+  if (failedAfter === 0 || recoveredAfter < failedAfter || !["better", "still_failing", "came_back"].includes(status)) return status;
+  const ended = { ...counts, failedBefore: counts.failedBefore - recoveredBefore, failedAfter: 0, cleanRunsAfter: counts.runsAfter, runsSinceReturn: 0 };
+  return errorStatus(ended, recent && { runs: recent.runs, failed: 0 }) === "fixed" ? "recovered" : status;
+}
+
+/**
+ * The fix held, then the failure returned: the runs from the fix to its first failure since would on their own have
+ * read "fixed" (20 or more runs, a solid baseline, at least 3 failures expected at the earlier rate), and from that
+ * first failure on, 2 or more runs failed at half the earlier rate or more. A slow steady decline has failures from
+ * early on, so it never has such a clean start.
+ */
+export function returnedAfterCleanStretch({ runsBefore, failedBefore, failedAfter, cleanRunsAfter, runsSinceReturn }: FixCounts) {
+  if (cleanRunsAfter === undefined || !runsSinceReturn || failedBefore === 0 || failedAfter < 2) return false;
+  const rateBefore = failedBefore / runsBefore;
+  const cleanWasFixed = cleanRunsAfter >= MIN_RUNS_AFTER && runsBefore >= MIN_BASELINE_RUNS && failedBefore >= MIN_BASELINE_FAILURES && expectsEnoughFailures(failedBefore, runsBefore, cleanRunsAfter);
+  return cleanWasFixed && failedAfter / runsSinceReturn >= rateBefore / 2;
+}
+
+function errorStatus(counts: FixCounts, recent?: RecentCounts): FixStatus {
+  const { runsBefore, failedBefore, runsAfter, failedAfter } = counts;
   if (failedBefore === 0) return failedAfter > 0 ? "still_failing" : "no_baseline";
+  if (returnedAfterCleanStretch(counts)) return "came_back";
   const rateBefore = failedBefore / runsBefore;
   if (failedAfter >= 2 && failedAfter / runsAfter >= rateBefore / 2) return "still_failing";
   if (runsAfter < MIN_RUNS_AFTER) return "too_early";
   if (failedAfter > 0 && failedAfter / runsAfter >= rateBefore / 2) return "still_failing";
   if (recent && recent.failed >= 2 && recent.failed / recent.runs >= rateBefore / 2) return "came_back";
-  if (runsBefore < MIN_BASELINE_RUNS || failedBefore < MIN_BASELINE_FAILURES || rateBefore * runsAfter < MIN_EXPECTED_FAILURES) return "weak_baseline";
+  if (runsBefore < MIN_BASELINE_RUNS || failedBefore < MIN_BASELINE_FAILURES || !expectsEnoughFailures(failedBefore, runsBefore, runsAfter)) return "weak_baseline";
   return failedAfter === 0 ? "fixed" : "better";
+}
+
+/** At the earlier rate, `runs` would expect at least MIN_EXPECTED_FAILURES failures. Whole counts keep the boundary exact (3/147 * 147 is under 3 as a float). */
+function expectsEnoughFailures(failedBefore: number, runsBefore: number, runs: number) {
+  return failedBefore * runs >= MIN_EXPECTED_FAILURES * runsBefore;
 }
 
 const GROUP_ID = /^[0-9a-f]{1,32}$/;
@@ -144,13 +190,13 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
     const recurring = num(recurrence?.n) > 0;
     return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0,
       runsAfter: num(recurrence?.total), failedAfter: num(recurrence?.n), status: recurring ? "still_failing" : "no_baseline",
-      latestRunFailed: num(recurrence?.latestFailed) > 0, lastFailedRunId: recurring ? recurrence.run : null, lastFailedAt: recurring ? iso(recurrence.at) : null };
+      latestRunFailed: num(recurrence?.latestFailed) > 0, returned: false, lastFailedRunId: recurring ? recurrence.run : null, lastFailedAt: recurring ? iso(recurrence.at) : null };
   }
   // A step with no tool, model or trace name says nothing about which task ran, so any run could be pooled with it.
   const cohortInfo = { environment: cohort.environment, traceName: cohort.traceName, ...operationParts(cohort.operation), others: num(cohort.cohorts) - 1 };
   if (!cohort.traceName && !cohort.operation) {
     return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0,
-      status: "not_comparable", cohort: cohortInfo, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null };
+      status: "not_comparable", cohort: cohortInfo, latestRunFailed: false, returned: false, lastFailedRunId: null, lastFailedAt: null };
   }
   const recentFrom = seconds(nowMs - RECENT_HOURS * 3_600_000);
   const wantsRecent = nowMs - sinceMs > 2 * RECENT_HOURS * 3_600_000;
@@ -160,26 +206,38 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
     SELECT
       countIf(NOT ${after}) AS runsBefore, countIf(NOT ${after} AND failed) AS failedBefore,
       countIf(${after}) AS runsAfter, countIf(${after} AND failed) AS failedAfter,
-      countIf(${recent}) AS runsRecent, countIf(${recent} AND failed) AS failedRecent,
+      countIf(NOT ${after} AND failed AND recovered) AS recoveredBefore, countIf(${after} AND failed AND recovered) AS recoveredAfter,
+      countIf(${recent}) AS runsRecent, countIf(${recent} AND failed) AS failedRecent, countIf(${recent} AND failed AND recovered) AS recoveredRecent,
       argMaxIf(runId, (lastFail, runId), ${after} AND failed) AS lastFailedRunId,
       maxIf(lastFail, ${after} AND failed) AS lastFailedAt,
-      argMaxIf(failed, (start, runId), ${after}) AS latestFailed
+      argMaxIf(failed, (start, runId), ${after}) AS latestFailed,
+      arrayCount(t -> t < minIf(start, ${after} AND failed), groupArrayIf(start, ${after})) AS cleanRunsAfter
     FROM (
       SELECT runId, min(createdAt) AS start, countIf(${matches} AND ${inCohort}) > 0 AS failed,
-        maxIf(createdAt, ${matches} AND ${inCohort}) AS lastFail
+        maxIf(createdAt, ${matches} AND ${inCohort}) AS lastFail,
+        -- Only read together with failed, which already means the run hit an error, so the run-end check alone matches the trace list's recovered rule.
+        ${ENDED_WITH_RUN_END} AS recovered
       FROM spans
       WHERE projectId = '${sqlString(projectId)}' AND ${window}
       GROUP BY runId
       HAVING countIf(${inCohort}) > 0
     )`);
-  const counts = { runsBefore: num(row?.runsBefore), failedBefore: num(row?.failedBefore), runsAfter: num(row?.runsAfter), failedAfter: num(row?.failedAfter) };
+  const runsAfter = num(row?.runsAfter), failedAfter = num(row?.failedAfter);
+  // With no failure since, minIf has no value and the clean stretch is every run since the fix.
+  const cleanRunsAfter = failedAfter > 0 ? num(row?.cleanRunsAfter) : runsAfter;
+  const counts = {
+    runsBefore: num(row?.runsBefore), failedBefore: num(row?.failedBefore), runsAfter, failedAfter,
+    recoveredBefore: num(row?.recoveredBefore), recoveredAfter: num(row?.recoveredAfter), cleanRunsAfter, runsSinceReturn: runsAfter - cleanRunsAfter,
+  };
   const failedSince = counts.failedAfter > 0 && row?.lastFailedRunId;
-  const recentCounts = wantsRecent ? { runs: num(row?.runsRecent), failed: num(row?.failedRecent) } : undefined;
+  const recentCounts = wantsRecent ? { runs: num(row?.runsRecent), failed: num(row?.failedRecent), recovered: num(row?.recoveredRecent) } : undefined;
+  const status = fixStatus(counts, recentCounts);
   return {
-    groupId, since: new Date(sinceMs).toISOString(), ...counts, status: fixStatus(counts, recentCounts),
+    groupId, since: new Date(sinceMs).toISOString(), ...counts, status,
     latestRunFailed: num(row?.latestFailed) > 0,
     ...(recentCounts && { recent: { ...recentCounts, hours: RECENT_HOURS } }),
     cohort: cohortInfo,
+    returned: status === "came_back" && returnedAfterCleanStretch(counts),
     lastFailedRunId: failedSince ? String(row.lastFailedRunId) : null,
     lastFailedAt: failedSince ? iso(String(row.lastFailedAt)) : null,
   };
@@ -261,25 +319,37 @@ export async function withFixChecks<T extends { id: string; resolved: boolean; c
 export const CAME_BACK_LOOKBACK_MS = 2 * 86_400_000;
 export type CameBack = { id: string; runId: string; seenAt: number; error: string };
 
+/** A run counts as finished once it has a closing root step, or once nothing has arrived for this long. */
+const QUIET_FINISH_MS = 5 * 60_000;
+
 /**
  * Resolved groups (resolve time in ms by group id) that failed again after their resolve time, each with the newest
- * run that hit it and a short error text. Only errors from the last two days are searched.
+ * run that hit it and a short error text. Only errors from the last two days are searched. A run counts only once it
+ * has finished without a retry saving it: a run still going may yet recover, and a run that ended with run_end did
+ * not fail, so neither raises a "came back" alert. Such a run is picked up by a later pass once it ends failed.
  */
 export async function cameBackGroups(projectId: string, resolvedAt: Record<string, number>, now = Date.now()): Promise<CameBack[]> {
   const watched = Object.fromEntries(Object.entries(resolvedAt).filter(([id]) => GROUP_ID.test(id)).slice(0, MAX_RESOLVED_IN_QUERY));
   const condition = unresolvedGroupCondition(watched, "id", "max(createdAt)");
   if (!condition) return [];
   const from = Math.max(Math.min(...Object.values(watched)), now - CAME_BACK_LOOKBACK_MS);
-  const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; runId: string; lastSeen: string }>(`
+  const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${seconds(from)})`;
+  const ids = Object.keys(watched).map((id) => `'${id}'`).join(",");
+  const finished = `(countIf(parentSpanId = '' AND spanType IN ('run_end', 'error')) > 0 OR max(createdAt) < toDateTime(${seconds(now - QUIET_FINISH_MS)}))`;
+  const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; latestRunId: string; lastSeen: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, if(toolName != '', toolName, modelId) AS tool, errorType,
-      substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS runId, max(createdAt) AS lastSeen
+      substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS latestRunId, max(createdAt) AS lastSeen
     FROM spans
-    WHERE projectId = '${sqlString(projectId)}' AND ${IS_ERROR} AND createdAt >= toDateTime(${seconds(from)})
-      AND ${ERROR_GROUP_ID} IN (${Object.keys(watched).map((id) => `'${id}'`).join(",")})
+    WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} IN (${ids})
+      AND runId IN (
+        SELECT runId FROM spans
+        WHERE ${scope} AND runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} IN (${ids}))
+        GROUP BY runId HAVING ${finished} AND NOT ${ENDED_WITH_RUN_END}
+      )
     GROUP BY id, tool, errorType
     HAVING ${condition}`);
   return rows.map((row) => ({
-    id: row.id, runId: row.runId, seenAt: Date.parse(iso(row.lastSeen)),
+    id: row.id, runId: row.latestRunId, seenAt: Date.parse(iso(row.lastSeen)),
     error: [row.tool, row.errorType, row.sample].filter(Boolean).join(" · "),
   }));
 }

@@ -19,7 +19,6 @@ import {
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
-import { WorkspaceSwitcher } from "./workspace-switcher";
 import { SidebarAccountMenu } from "@/components/dashboard/sidebar-account-menu";
 import { useFramed } from "@/components/dashboard/demo-cta";
 import { DashboardCommandMenu } from "@/components/dashboard/dashboard-command-menu";
@@ -396,7 +395,6 @@ export function DashboardSidebar({
       ) : null}
 
       <div className={cn("shrink-0 space-y-2 pb-2", showPanel ? "px-3" : "flex flex-col items-center")}>
-        {showPanel && !isSynthetic && !demo ? <WorkspaceSwitcher /> : null}
         <div inert={locked("project")} className={cn(isSynthetic && "captured-sidebar-project", locked("project") && LOCKED)}>
           <ProjectSwitcher isCollapsed={!showPanel} previewProjectName={previewProjectName} synthetic={isSynthetic || demo} />
         </div>

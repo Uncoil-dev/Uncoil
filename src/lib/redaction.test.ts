@@ -2,7 +2,70 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 
-import { DEFAULT_REDACTION_RULES, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
+import { DEFAULT_REDACTION_RULES, redactCredentials, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
+
+test("redactCredentials hides more token shapes and whole label values", () => {
+  const shapes = [
+    ["gsk", "A1b2C3d4E5f6G7h8I9j0K1l2M3"].join("_"),
+    ["hf", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"].join("_"),
+    ["npm", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"].join("_"),
+    ["glpat", "A1b2C3d4E5f6G7h8I9j0"].join("-"),
+    ["SG", "A1b2C3d4E5f6G7h8I9j0", "K1l2M3n4O5p6Q7r8S9t0"].join("."),
+    ["ya29", "A1b2C3d4E5f6G7h8I9j0K1l2"].join("."),
+  ];
+  for (const shape of shapes) assert.equal(redactCredentials(`x ${shape} y`).includes(shape.slice(5)), false, shape);
+  assert.equal(/horse|battery/.test(redactCredentials("password: correct horse battery")), false);
+  assert.equal(redactCredentials("Cookie: a=1; b=2").includes("b=2"), false);
+  assert.equal(redactCredentials("password: p@ss,word!").includes("word!"), false);
+  assert.equal(redactCredentials("password: abc def\nkept line"), "password: [REDACTED_SECRET]\nkept line");
+});
+
+test("redactCredentials hides credential shapes and keeps ordinary identifiers", () => {
+  const github = ["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("_");
+  const slack = ["xoxb", "123456789012", "abcdefghijklmnop"].join("-");
+  const out = redactCredentials(`run_42 gpt-5-mini ${github} ${slack} https://u:pw1234@host.test/x Authorization: Basic Zm9vOmJhcg== password=synthetic1`);
+  for (const secret of [github, slack, "pw1234", "Zm9vOmJhcg==", "synthetic1"]) assert.equal(out.includes(secret), false);
+  assert.ok(out.startsWith("run_42 gpt-5-mini "));
+  assert.ok(out.includes("host.test/x"));
+});
+
+test("redactCredentials and redactString hide Stripe webhook secrets and restricted keys", () => {
+  const webhook = ["whsec", "1234567890abcdefABCDEF"].join("_");
+  const testKey = ["rk", "test", "abcdefghijklmnop1234"].join("_");
+  const liveKey = ["rk", "live", "abcdefghijklmnop1234"].join("_");
+  const credentials = redactCredentials(`signature check failed for ${webhook}`);
+  assert.equal(credentials, "signature check failed for [REDACTED_STRIPE_SECRET]");
+  assert.equal(redactCredentials(`key ${testKey} and ${liveKey}`).includes("abcdefghijklmnop"), false);
+  for (const secret of [webhook, testKey, liveKey]) {
+    assert.equal(redactString(`failed for ${secret}`).includes(secret.slice(6)), false, secret);
+  }
+  // Ordinary words and short look-alikes stay readable.
+  const plain = "the whsec_short value, rk_test_short, work_test_environment and whsecret are fine";
+  assert.equal(redactCredentials(plain), plain);
+});
+
+test("redactCredentials hides pwd, passphrase, private_key and credential values", () => {
+  assert.equal(redactCredentials("login failed, pwd: S3cretValue1").includes("S3cretValue1"), false);
+  const phrase = redactCredentials("passphrase=correct horse\nkept line");
+  assert.equal(phrase, "passphrase=[REDACTED_SECRET]\nkept line");
+  assert.equal(redactCredentials('{"private_key": "abc123xyz"}').includes("abc123xyz"), false);
+  assert.equal(redactCredentials("credential=zzTopValue9").includes("zzTopValue9"), false);
+  assert.equal(redactCredentials("password=synthetic1"), "password=[REDACTED_SECRET]");
+  const record = redactRecord({ pwd: "S3cretValue1", passphrase: "correct horse", private_key: "abc", credential: "xyz", note: "ok" });
+  assert.deepEqual(record, { pwd: "[REDACTED_SECRET]", passphrase: "[REDACTED_SECRET]", private_key: "[REDACTED_SECRET]", credential: "[REDACTED_SECRET]", note: "ok" });
+});
+
+test("plural credential words are redacted, look-alike words are not", () => {
+  for (const input of ["db credentials=hunter2pass", "passwords: hunter2", "secrets=hunter2pass", "tokens: abc123xyz", "pwds=hunter2pass", "passphrases: hunter2pass"]) {
+    const value = input.split(/[:=]\s*/)[1];
+    assert.equal(redactCredentials(input).includes(value), false, input);
+    assert.equal(redactString(input).includes(value), false, input);
+  }
+  for (const plain of ["credentialing is slow", "credentialing=on", "the pwd command", "inputTokens: 123", "max_tokens=4096"]) {
+    assert.equal(redactCredentials(plain), plain);
+    assert.equal(redactString(plain), plain);
+  }
+});
 
 test("default rules cover every supported rule", () => {
   assert.deepEqual([...DEFAULT_REDACTION_RULES], ["email", "phone", "credit_card", "api_key", "ssn"]);
@@ -205,6 +268,13 @@ test("keeps deterministic diagnostic IDs and dates in ordinary text", () => {
     assert.equal(redactString(text), text);
     assert.equal(redactForShare(text), text);
   }
+});
+
+test("dates after a word character stay readable and phones stay masked", () => {
+  for (const text of ["trace-2026-01-01", "id_2026-01-01T10:20:30Z", "v1.12.123"]) assert.equal(redactString(text), text);
+  assert.equal(redactString("call (415) 555-0132 x"), "call [REDACTED_PHONE] x");
+  assert.equal(redactString("call +1 415 555 0132 x"), "call [REDACTED_PHONE] x");
+  assert.ok(redactString("trace-2026-99-99").includes("[REDACTED_PHONE]"));
 });
 
 test("keeps diagnostics beside sensitive values while masking secrets", () => {

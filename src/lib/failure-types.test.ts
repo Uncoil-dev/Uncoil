@@ -53,6 +53,12 @@ describe("classifyRun", () => {
     });
   });
 
+  it("types a run by the step that failed, not the run step the SDKs also mark failed", () => {
+    const root = span("root", { spanType: "error", toolName: "support-agent", errorType: "RateLimitError" });
+    const call = llm("call", { parentSpanId: "root", errorType: "RateLimitError" });
+    expect(classifyRun([root, call], { status: "failed" })).toMatchObject({ type: "model_call_failed", stepId: "call" });
+  });
+
   it("marks a run that completed after a tool error as recovered", () => {
     const result = classifyRun([tool("a", "search", { errorType: "HTTPError" }), tool("b", "search")], { status: "completed" });
     expect(result).toMatchObject({ type: "tool_error", recovered: true, stepId: "a" });
@@ -84,7 +90,14 @@ describe("classifyRun, types decided from the answer and the error text", () => 
 
   it("flags an answer that claims a refund no tool made", () => {
     const result = classifyRun([llm("a", { input: "refund me", output: "I've refunded your order." })], { status: "completed" });
-    expect(result).toMatchObject({ type: "claimed_without_doing", stepId: "a", recovered: false });
+    expect(result).toMatchObject({ type: "claimed_without_doing", stepId: "a", recovered: false, certainty: "suspected" });
+    expect(result?.evidence).toBe("The answer reports an action that the recorded steps do not confirm. No tool steps were recorded. Check whether tool tracing is enabled.");
+  });
+
+  it("keeps an action claim unconfirmed even when other tool steps were recorded", () => {
+    const result = classifyRun([tool("t", "get_order"), llm("a", { input: "refund me", output: "I've refunded your order." })], { status: "completed" });
+    expect(result).toMatchObject({ type: "claimed_without_doing", certainty: "suspected",
+      evidence: "The answer reports an action that the recorded steps do not confirm." });
   });
 
   it("does not flag a refund claim backed by a successful refund tool", () => {
@@ -104,5 +117,168 @@ describe("classifyRun, types decided from the answer and the error text", () => 
   it("flags an answer that leaks a social security number", () => {
     expect(classifyRun([llm("a", { output: "Your SSN on file is 123-45-6789." })], { status: "completed" })?.type).toBe("unsafe_answer");
     expect(classifyRun([llm("a", { output: "Part 123-45-6789 is back in stock." })], { status: "completed" })).toBeNull();
+  });
+});
+
+describe("classifyRun, answers that contradict a tool result", () => {
+  const run = (toolName: string, toolOutput: string, answer: string) =>
+    classifyRun([tool("t", toolName, { output: toolOutput }), llm("a", { output: answer })], { status: "completed" });
+
+  it("flags a return window that differs from the policy the tool returned, without confirming it", () => {
+    const result = run("search_kb", "Return policy: items can be returned within 14 days of delivery.", "You can return your item within 90 days of delivery.");
+    expect(result).toMatchObject({ type: "possible_wrong_answer", stepId: "a", relatedStepIds: ["t"], certainty: "suspected", recovered: false });
+    expect(result?.evidence).toBe("Not confirmed: search_kb returned one time limit and the final answer states a different one");
+  });
+
+  it("compares months with years, but never days with months", () => {
+    expect(run("search_kb", "Warranty: items are covered for 12 months.", "Your item is covered for 2 years.")?.type).toBe("possible_wrong_answer");
+    expect(run("search_kb", "Warranty: items are covered for 12 months.", "Your item is covered for 1 year.")).toBeNull();
+    expect(run("search_kb", "Warranty: items are covered for 1 month.", "Your item is covered for 30 days.")).toBeNull();
+  });
+
+  it("flags a price that differs from the price field a tool returned, and reads $49 as $49.00", () => {
+    expect(run("get_price", '{"price":"$49.00"}', "That item costs $19.")?.type).toBe("possible_wrong_answer");
+    expect(run("get_price", '{"price":"$49.00"}', "That item costs $49.")).toBeNull();
+    expect(run("get_price", '{"price":"€49.00"}', "That item costs $19.")).toBeNull();
+  });
+
+  it("leaves fees, discounts, quantities and narrowed rules alone", () => {
+    expect(run("get_price", '{"price":"$49.00"}', "With shipping it costs $54.")).toBeNull();
+    expect(run("get_price", '{"price":"$49.00"}', "Two of them cost $98.")).toBeNull();
+    expect(run("search_kb", "Items can be returned within 14 days of delivery.", "Premium members can return items within 90 days of delivery.")).toBeNull();
+  });
+
+  it("needs recorded, unmasked tool text that came before the answer", () => {
+    expect(run("search_kb", "Return policy: [redacted]", "You can return your item within 90 days of delivery.")).toBeNull();
+    const late = [llm("a", { output: "You can return your item within 90 days of delivery." }), tool("t", "search_kb", { output: "Return policy: items can be returned within 14 days of delivery." })];
+    expect(classifyRun(late, { status: "completed" })).toBeNull();
+  });
+});
+
+describe("classifyRun, answers that name a tool that never ran", () => {
+  const offer = (name: string) => JSON.stringify({ messages: [], tools: [{ type: "function", function: { name } }] });
+  const request = (name: string) => JSON.stringify({ tool_calls: [{ type: "function", function: { name, arguments: "{}" } }] });
+
+  it("flags a tool the answer says it called when no step for it exists, as suspected", () => {
+    const result = classifyRun([llm("a", { output: "I called track_package and it says your package was delivered." })], { status: "completed" });
+    expect(result).toMatchObject({ type: "claimed_tool_missing", stepId: "a", certainty: "suspected" });
+    expect(result?.evidence).toBe("Not confirmed: the answer says it used track_package, but no track_package step ran. No tool steps were recorded. Check whether tool tracing is enabled.");
+    expect(classifyRun([llm("a", { output: "I checked get_inventory and we have 12 in stock." })])?.type).toBe("claimed_tool_missing");
+    expect(classifyRun([llm("a", { output: "We queried `stock_levels` and it is in stock." })])?.type).toBe("claimed_tool_missing");
+  });
+
+  it("calls it verified only when the tool was offered and the recorded tool requests never asked for it", () => {
+    const spans = [
+      llm("plan", { input: offer("get_inventory"), output: request("search_catalog") }),
+      tool("t", "search_catalog", { output: "[]" }),
+      llm("a", { input: offer("get_inventory"), output: "I checked get_inventory and we have 12 in stock." }),
+    ];
+    expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "claimed_tool_missing", certainty: "verified",
+      evidence: "The answer says it used get_inventory, but the model never requested it and no get_inventory step ran" });
+    const asked = [llm("plan", { input: offer("get_inventory"), output: request("get_inventory") }), spans[2]!];
+    expect(classifyRun(asked, { status: "completed" })?.certainty).toBe("suspected");
+  });
+
+  it("stays quiet when the named tool ran, or the answer only mentions a tool without claiming to use it", () => {
+    expect(classifyRun([tool("t", "get_inventory", { output: "12" }), llm("a", { output: "I checked get_inventory and we have 12 in stock." })])).toBeNull();
+    expect(classifyRun([llm("a", { output: "You can call get_inventory yourself to see stock." })])).toBeNull();
+    expect(classifyRun([llm("a", { output: "I looked up your order and it is on its way." })])).toBeNull();
+  });
+});
+
+describe("classifyRun, links and IDs the model was never given", () => {
+  const ask = "Ship order 7 to me please.";
+  it("flags a tracking number that appears in no recorded input or step output", () => {
+    const result = classifyRun([llm("a", { input: ask, output: "Your shipping label is ready. Tracking number: 1Z999AA10123456784." })], { status: "completed" });
+    expect(result).toMatchObject({ type: "unsupported_reference", stepId: "a", certainty: "suspected",
+      evidence: "Not confirmed: the final answer gives an ID that is in nothing the model was given and no step returned" });
+  });
+
+  it("flags an ID no tool returned even when the answer input holds only the user message", () => {
+    const spans = [tool("t", "get_inventory", { output: '{"in_stock":90}' }), llm("a", { input: ask, output: "Done! Your tracking number is 1Z999AA10123456784." })];
+    expect(classifyRun(spans, { status: "completed" })?.type).toBe("unsupported_reference");
+    // A run end step that repeats the answer as its output is not a source for it.
+    const wrapped = [span("end", { spanType: "run_end", output: "Done! Your tracking number is 1Z999AA10123456784." }), ...spans];
+    expect(classifyRun(wrapped, { status: "completed" })?.type).toBe("unsupported_reference");
+  });
+
+  it("flags a source link no step fetched, when the answer input holds the tool results", () => {
+    const spans = [tool("t", "web_search", { output: "Result: https://example.com/a covers agent costs." }),
+      llm("a", { input: 'tool said: Result: https://example.com/a covers agent costs.', output: "See https://example.com/a and https://example.org/report-2025." })];
+    expect(classifyRun(spans, { status: "completed" })?.type).toBe("unsupported_reference");
+  });
+
+  it("stays quiet when the reference came from a step, or the evidence is missing", () => {
+    const tracked = [tool("t", "create_shipment", { output: '{"tracking":"1Z999AA10123456784"}' }),
+      llm("a", { input: 'Tool: {\\"tracking\\":\\"1Z999AA10123456784\\"}', output: "Tracking number: 1Z999AA10123456784." })];
+    expect(classifyRun(tracked, { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { output: "Tracking number: 1Z999AA10123456784." })], { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { input: "[redacted]", output: "Tracking number: 1Z999AA10123456784." })], { status: "completed" })).toBeNull();
+    // The answer input holds only the user message, so a link may come from an unrecorded system prompt.
+    const partial = [tool("t", "get_order", { output: '{"status":"created","carrier":"UPS"}' }), llm("a", { input: ask, output: "Details: https://example.com/orders/7" })];
+    expect(classifyRun(partial, { status: "completed" })).toBeNull();
+    const unrecorded = [tool("t", "get_order", { output: "" }), llm("a", { input: ask, output: "Tracking: 1Z999AA10123456784." })];
+    expect(classifyRun(unrecorded, { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { input: ask, output: "Order 7 ships on 2026-12-20 via GPT-4O." })], { status: "completed" })).toBeNull();
+  });
+
+  it("stays quiet when an undated tool result already holds the ID", () => {
+    const spans = [tool("t", "create_shipment", { output: '{"tracking":"1Z999AA10123456784"}', createdAt: undefined }),
+      llm("a", { input: ask, output: "Tracking number: 1Z999AA10123456784." })];
+    expect(classifyRun(spans, { status: "completed" })).toBeNull();
+  });
+});
+
+describe("classifyRun, retrieval steps count as tool results for the answer checks", () => {
+  it("compares the answer with a retrieval step's text", () => {
+    const spans = [span("r", { spanType: "retrieval", toolName: "retrieve_kb", output: "Returns are accepted within 14 days of delivery." }),
+      llm("a", { output: "You can return it within 90 days of delivery." })];
+    expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "possible_wrong_answer", relatedStepIds: ["r"] });
+  });
+});
+
+describe("classifyRun, answers given after every lookup found nothing", () => {
+  const search = (spanId: string, output: string) => span(spanId, { spanType: "retrieval", toolName: "vector_search", input: "Q3 revenue", output });
+  const answer = (output: string) => llm("a", { input: "What was revenue in Q3?", output });
+
+  it("flags specific figures after an empty search, and names the search", () => {
+    const result = classifyRun([search("s", "[]"), answer("Revenue was $4.2M in Q3, up 12% on Q2, with 318 new accounts.")], { status: "completed" });
+    expect(result).toMatchObject({ type: "answered_without_results", stepId: "a", certainty: "suspected", relatedStepIds: ["s"],
+      evidence: "Not confirmed: vector_search found nothing, but the final answer gives 4 figures that appear nowhere in the run" });
+    expect(classifyRun([search("s", '{"results":[]}'), answer("It grew 12% to 318 accounts.")])?.type).toBe("answered_without_results");
+  });
+
+  it("leaves answers that admit nothing was found, that repeat the question's figures, or that had any result", () => {
+    expect(classifyRun([search("s", "[]"), answer("I couldn't find Q3 numbers, so I can't give revenue for Q3 or 2026.")])).toBeNull();
+    expect(classifyRun([search("s", "0 results"), llm("a", { input: "Compare 2024 and 2025", output: "You asked about 2024 and 2025." })])).toBeNull();
+    expect(classifyRun([search("s", '[{"id":"d17","text":"Revenue 4.2M"}]'), answer("Revenue was $4.2M in Q3, up 12%.")])?.type).not.toBe("answered_without_results");
+    expect(classifyRun([search("s", "[]"), tool("t", "get_metrics", { output: '{"revenue":4.2}' }), answer("Revenue was $4.2M in Q3, up 12%.")])).toBeNull();
+  });
+
+  it("stays quiet when an undated tool result already holds the figures", () => {
+    const undated = tool("t", "get_metrics", { output: '{"revenue":"4.2M","growth":12}', createdAt: undefined });
+    expect(classifyRun([search("s", "[]"), undated, answer("Revenue was $4.2M in Q3, up 12% on Q2.")])).toBeNull();
+  });
+
+  it("does not read an empty recorded output as an empty search", () => {
+    expect(classifyRun([search("s", ""), answer("Revenue was $4.2M in Q3, up 12% on Q2.")])).toBeNull();
+  });
+});
+
+describe("classifyRun, cited sources nothing fetched", () => {
+  const ask = "Summarize the research on the effect.";
+  it("flags author-year sources that no step returned", () => {
+    const spans = [llm("sub", { input: ask, output: "  " }), llm("a", { input: ask, output: "Summary: three sources (Smith 2024, Lee 2023, Park 2025) agree the effect is about 12%." })];
+    expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "unsupported_reference", stepId: "a", certainty: "suspected",
+      evidence: "Not confirmed: the final answer gives a source that is in nothing the model was given and no step returned" });
+    expect(classifyRun([llm("a", { input: ask, output: "Garcia et al. 2022 found the same." })])?.type).toBe("unsupported_reference");
+  });
+
+  it("stays quiet when a step returned the source, or the year is only a date", () => {
+    const fetched = [tool("f", "web_fetch", { output: "Smith, J. (2024). Effects of retries. Lee and Park found similar results in 2023." }),
+      llm("a", { input: "Sources: Smith, J. (2024). Effects of retries. Lee and Park found similar results in 2023.", output: "Two sources (Smith 2024, Lee 2023) agree." })];
+    expect(classifyRun(fetched, { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { input: ask, output: "The rule changed (since March 2025) and applies from 2026." })])).toBeNull();
+    expect(classifyRun([llm("a", { input: ask, output: "Revenue grew in 2024 and Smith joined in 2025." })])).toBeNull();
   });
 });

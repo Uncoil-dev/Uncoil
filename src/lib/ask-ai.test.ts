@@ -233,3 +233,13 @@ test("the digest marks steps with no usable start time so the model cannot order
   assert.match(digest, /s1 llm[^\n]*\n(.*\n)*s2 tool "lookup" \| start=unknown/);
   assert.doesNotMatch(digest.split("\n").find((line) => line.startsWith("s1"))!, /start=unknown/);
 });
+
+test("a wrong-answer question on a clean run names the price the tool returned, hedged and with both steps", () => {
+  const run: AskSpan[] = [
+    { spanId: "price", spanType: "tool", toolName: "get_price", output: '{"price":"$49.00"}', createdAt: "2026-01-01T10:00:01Z" },
+    { spanId: "answer", spanType: "llm", output: "That item costs $19.", createdAt: "2026-01-01T10:00:02Z" },
+  ];
+  const result = quickAnswer("What went wrong?", run)!;
+  assert.match(result.answer, /^No step reported an execution error\..*Possible wrong answer, not confirmed: s1 returned "\{"price":"\$49\.00"\}" and the final answer says "That item costs \$19\."/);
+  assert.deepEqual(result.stepIds, ["price", "answer"]);
+});

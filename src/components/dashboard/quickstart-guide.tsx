@@ -20,8 +20,8 @@ type Lang = "python" | "typescript";
 
 type StepId = "method" | "gateway" | "install" | "instrument" | "key" | "verify";
 
-const STEP_INFO: Record<StepId, { label: string; title: string; hint: string }> = {
-  method: { label: "Start", title: "How do you want to connect?", hint: "Each takes about two minutes. Pick what suits you." },
+export const STEP_INFO: Record<StepId, { label: string; title: string; hint: string }> = {
+  method: { label: "Start", title: "How do you want to connect?", hint: "Pick what suits you." },
   gateway: { label: "Edit your client", title: "Point your AI client at Uncoil", hint: "Your OpenAI or Anthropic client gets Uncoil's address instead of the provider's, plus one header with your Uncoil key. Uncoil passes each call straight on to the provider, so your app works the same, and every call shows up here with its model, tokens and cost." },
   install: { label: "Install", title: "Install the library", hint: "One package, no config files." },
   instrument: { label: "Instrument", title: "Instrument your agent", hint: "Put this at the top of your agent's main file. Every model call it makes is then recorded." },
@@ -176,7 +176,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
         <motion.section key={`${current}-${mode}`} initial={reduce ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }} className="min-w-0 lg:min-h-[420px]">
           <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.18em] text-[#8B93A1]">
             <span>{`Part ${Math.min(step + 1, steps.length)} of ${steps.length} · ${info.label}`}</span>
-            <span>{arrived ? "Connected" : "About 2 minutes"}</span>
+            <span>{arrived ? "Connected" : null}</span>
           </div>
           <h2 className="mt-3 font-sans text-xl font-semibold leading-tight text-[#E6E9EE]">{info.title}</h2>
           <p className="mt-2 max-w-[60ch] font-sans text-[13px] leading-5 text-[#8B93A1]">{current === "key" && !apiKey ? NO_KEY_HINT : info.hint}</p>

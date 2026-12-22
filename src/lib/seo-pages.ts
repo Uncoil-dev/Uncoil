@@ -644,18 +644,18 @@ import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 const model = wrapLanguageModel({
   model: openai("gpt-4o-mini"),
-  middleware: uncoilMiddleware(),
+  middleware: uncoilMiddleware() as never,
 });`,
     steps: [
       { title: "Install", body: "The Uncoil SDK sits next to the AI SDK and the provider you already use.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai zod`, time: "1 min" },
       KEY_STEP,
-      { title: "Wrap the model", body: "wrapLanguageModel is part of the AI SDK. uncoilMiddleware records every generateText, streamText and generateObject call made with the wrapped model: input, output, tokens and errors.", language: "typescript", code: `import { openai } from "@ai-sdk/openai";
+      { title: "Wrap the model", body: "wrapLanguageModel is part of the AI SDK. uncoilMiddleware records every generateText, streamText and generateObject call made with the wrapped model: input, output, tokens and errors. The current SDK types do not match the AI SDK's middleware type, so TypeScript needs the \"as never\". Leave it out in plain JavaScript.", language: "typescript", code: `import { openai } from "@ai-sdk/openai";
 import { wrapLanguageModel } from "ai";
 import { uncoilMiddleware } from "@uncoil.dev/sdk";
 
 export const model = wrapLanguageModel({
   model: openai("gpt-4o-mini"),
-  middleware: uncoilMiddleware(),
+  middleware: uncoilMiddleware() as never,
 });`, time: "1 min" },
       { title: "Wrap the call in a run", body: "traceAgent turns one call into one run, so the model calls of a multi-step generation sit together in the trace.", language: "typescript", code: `import { generateText } from "ai";
 import { traceAgent } from "@uncoil.dev/sdk";
@@ -761,17 +761,63 @@ response = index.as_query_engine().query("What changed in the refund policy?")`,
     name: "AutoGen",
     title: "AutoGen tracing for multi-agent chats",
     description: "AutoGen tracing in Uncoil: conversations, tool execution and model calls in Uncoil with the Python SDK or OpenTelemetry.",
-    answer: "For AutoGen tracing in Uncoil, wrap the conversation in trace_agent and record each tool execution as a step, or send AutoGen's OpenTelemetry spans to Uncoil over OTLP.",
-    captures: ["One trace per conversation", "Tool execution per agent turn", "Model calls with tokens and cost", "Loops and failed turns"],
+    answer: "For AutoGen tracing in Uncoil, call uncoil.init(), pass your tools through trace_tools and wrap the conversation in trace_agent, or send AutoGen's OpenTelemetry spans to Uncoil over OTLP.",
+    captures: ["One trace per conversation", "Each tool you pass through trace_tools", "Model calls with tokens and cost", "Loops and failed turns"],
     language: "python",
     code: `import uncoil
+from autogen_agentchat.agents import AssistantAgent
+from autogen_agentchat.teams import RoundRobinGroupChat
+from autogen_ext.models.openai import OpenAIChatCompletionClient
 
 uncoil.init()  # records the OpenAI and Anthropic calls AutoGen makes
+
+async def get_order(order_id: str) -> str:
+    """Look up an order."""
+    return f"Order {order_id} has shipped"
+
+tools = uncoil.trace_tools({"get_order": get_order})
+
+support = AssistantAgent(
+    "support",
+    model_client=OpenAIChatCompletionClient(model="gpt-4o-mini"),
+    tools=list(tools.values()),
+    reflect_on_tool_use=True,
+)
+team = RoundRobinGroupChat([support], max_turns=1)
 
 @uncoil.trace_agent(name="autogen-team")
 async def run_team(task: str):
     with uncoil.span("team-run", type="agent", input=task):
         return await team.run(task=task)`,
+    steps: [
+      { title: "Install", body: "AutoGen's agent package, its OpenAI model client and the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk autogen-agentchat "autogen-ext[openai]"`, time: "1 min" },
+      KEY_STEP,
+      { title: "Switch tracing on and wrap your tools", body: "init() records the model calls. AutoGen runs your tools itself, so pass them through trace_tools before you give them to an agent. Each tool call is then a step with its input, output and error.", language: "python", code: `import uncoil
+from autogen_agentchat.agents import AssistantAgent
+from autogen_agentchat.teams import RoundRobinGroupChat
+from autogen_ext.models.openai import OpenAIChatCompletionClient
+
+uncoil.init()  # records the OpenAI and Anthropic calls AutoGen makes
+
+async def get_order(order_id: str) -> str:
+    """Look up an order."""
+    return f"Order {order_id} has shipped"
+
+tools = uncoil.trace_tools({"get_order": get_order})
+
+support = AssistantAgent(
+    "support",
+    model_client=OpenAIChatCompletionClient(model="gpt-4o-mini"),
+    tools=list(tools.values()),
+    reflect_on_tool_use=True,
+)
+team = RoundRobinGroupChat([support], max_turns=1)`, time: "2 min" },
+      { title: "Wrap the conversation", body: "trace_agent turns one team run into one trace.", language: "python", code: `@uncoil.trace_agent(name="autogen-team")
+async def run_team(task: str):
+    with uncoil.span("team-run", type="agent", input=task):
+        return await team.run(task=task)`, time: "1 min" },
+      verify("Your team run"),
+    ],
     troubleshooting: [
       {
         error: "AutoGen group chat never stops",
@@ -783,7 +829,7 @@ from autogen_agentchat.teams import RoundRobinGroupChat
 
 stop = TextMentionTermination("TERMINATE") | MaxMessageTermination(12)
 team = RoundRobinGroupChat([writer, critic], termination_condition=stop)`,
-        inUncoil: "Each turn's model call and tool execution is a step in one run, so you can see how many turns the chat took and which agent should have ended it.",
+        inUncoil: "Each turn's model call and each traced tool is a step in one run, so you can see how many turns the chat took and which agent should have ended it.",
       },
     ],
     doc: "python",
@@ -793,41 +839,48 @@ team = RoundRobinGroupChat([writer, critic], termination_condition=stop)`,
     slug: "mastra",
     name: "Mastra",
     title: "Trace Mastra agents and workflows",
-    description: "Trace Mastra agent runs and tool calls in Uncoil with the TypeScript SDK. Short setup with copy-paste code.",
-    answer: "To trace Mastra with Uncoil, wrap an agent call with traceAgent in the TypeScript SDK and wrap your tools with traceTools. The agent run and each tool call are recorded; model calls made inside Mastra are not.",
-    captures: ["One trace per agent run", "Tool calls wrapped with traceTools, with input and output", "Errors thrown inside the run"],
+    description: "Trace Mastra agents, workflows, model calls and tools in Uncoil with one exporter. Short TypeScript setup with copy-paste code.",
+    answer: "To trace Mastra with Uncoil, add UncoilMastraExporter to Mastra's observability config. Every agent run, workflow, model call and tool call is then recorded as one trace, with tokens and cost.",
+    captures: ["One trace per agent or workflow run", "Model calls with input, output, tokens and cost", "Tool calls with input and output", "Errors at the step where they happened"],
     language: "typescript",
-    code: `import { traceAgent } from "@uncoil.dev/sdk";
+    code: `import { Mastra } from "@mastra/core";
+import { Observability } from "@mastra/observability";
+import { UncoilMastraExporter } from "@uncoil.dev/sdk";
 
-const run = traceAgent(async (input: string) => {
-  const result = await mastraAgent.generate(input);
-  return result.text;
-}, { name: "mastra-agent" });`,
+export const mastra = new Mastra({
+  agents: { support }, // your own agents
+  observability: new Observability({
+    configs: {
+      default: { serviceName: "my-app", exporters: [new UncoilMastraExporter() as never] },
+    },
+  }),
+});`,
     steps: [
-      { title: "Install", body: "The Uncoil SDK sits next to Mastra.", language: "bash", code: `npm install @uncoil.dev/sdk @mastra/core`, time: "1 min" },
+      { title: "Install", body: "The exporter is in the Uncoil SDK. Mastra's own observability package runs it.", language: "bash", code: `npm install @uncoil.dev/sdk @mastra/core @mastra/observability`, time: "1 min" },
       KEY_STEP,
-      { title: "Wrap the agent call", body: "traceAgent turns one call into one run in Uncoil, with the run's timing, input, output and any error.", language: "typescript", code: `import { traceAgent } from "@uncoil.dev/sdk";
+      { title: "Add the exporter", body: "Put it in the config of the Mastra instance that holds your agents. The current SDK types do not match Mastra's exporter type, so TypeScript needs the \"as never\". Leave it out in plain JavaScript.", language: "typescript", code: `import { Mastra } from "@mastra/core";
+import { Observability } from "@mastra/observability";
+import { UncoilMastraExporter } from "@uncoil.dev/sdk";
 
-export const ask = traceAgent(async (input: string) => {
-  const result = await mastraAgent.generate(input);
-  return result.text;
-}, { name: "mastra-agent" });`, time: "1 min" },
-      { title: "Trace your tools", body: "traceTools wraps the execute function of each tool, so every call is its own step with input, output and time.", language: "typescript", code: `import { createTool } from "@mastra/core/tools";
-import { traceTools } from "@uncoil.dev/sdk";
-
-const tools = traceTools({
-  getOrder: createTool({ id: "getOrder", description: "Look up an order", execute: async (args) => fetchOrder(args) }),
-});
-
-// Pass the traced tools to your agent, for example new Agent({ ..., tools })`, time: "1 min" },
+export const mastra = new Mastra({
+  agents: { support }, // your own agents
+  observability: new Observability({
+    configs: {
+      default: { serviceName: "my-app", exporters: [new UncoilMastraExporter() as never] },
+    },
+  }),
+});`, time: "2 min" },
+      { title: "Call the agent through Mastra", body: "Get the agent from the mastra object, so its calls go through the exporter. An agent you call on its own is not traced.", language: "typescript", code: `const agent = mastra.getAgent("support");
+const result = await agent.generate("Where is order A1?");
+console.log(result.text);`, time: "1 min" },
       verify("Your agent"),
     ],
     notes: [
-      { title: "What is recorded", body: "The agent run and each tool you wrap with traceTools are recorded. Model calls made inside Mastra are not recorded by these steps." },
-      { title: "OpenTelemetry is not covered here", body: "This page covers the TypeScript SDK only. Sending Mastra's own OpenTelemetry spans to Uncoil is not part of these steps." },
+      { title: "Leave traceAgent and traceTools out", body: "The exporter already records the agent run and its tools. Wrapping the same agent with traceAgent or traceTools records them a second time." },
+      { title: "Keeping content out", body: "Pass captureInput: false or captureOutput: false to the exporter to record steps, tokens and errors without the text." },
     ],
-    doc: "typescript",
-    faq: [{ q: "Does Mastra work with the Uncoil TypeScript SDK?", a: "Yes. Mastra runs as ordinary server-side TypeScript, so traceAgent can wrap its calls and traceTools can wrap its tools. Model calls made inside Mastra are not recorded by these steps." }],
+    doc: "mastra",
+    faq: [{ q: "Are the model calls inside Mastra recorded?", a: "Yes. Each answer the agent generates is one model step with its input, output, model and tokens. If the agent used tools on the way, the tokens of all its calls to the model are added up on that step. Uncoil adds the cost for models with a known price." }],
   },
   {
     slug: "pydantic-ai",

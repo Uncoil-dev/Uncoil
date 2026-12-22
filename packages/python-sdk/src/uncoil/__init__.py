@@ -405,7 +405,7 @@ def _run_with_timeout(
     return result[0]
 
 
-# Clients with a background sender, flushed briefly at interpreter exit so short scripts keep their last spans.
+# Every client: flushed briefly at interpreter exit so short scripts keep their last spans, and reset in a forked child.
 _LIVE_CLIENTS: "weakref.WeakSet[UncoilClient]" = weakref.WeakSet()
 
 
@@ -426,6 +426,10 @@ def _flush_at_exit(timeout: float = 2) -> None:
 atexit.register(_flush_at_exit, 2)
 
 
+# HTTP clients a forked child got from its parent and must neither use nor close.
+_PARENT_HTTP: List[Any] = []
+
+
 def _reset_clients_after_fork() -> None:
     """In a forked child, drop spans the parent already owns so they are not sent twice, and let each client start its own sender."""
     _signals.reset_after_fork()
@@ -436,6 +440,11 @@ def _reset_clients_after_fork() -> None:
         live._signals = set()
         live._sender = None
         live._sender_lock = threading.Lock()
+        if live._http is not None:
+            # Open connections are shared with the parent, so an answer could reach the wrong process. The old client is
+            # kept, not closed: closing it could end the parent's connections.
+            _PARENT_HTTP.append(live._http)
+            live._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS)
 
 
 if hasattr(os, "register_at_fork"):
@@ -552,6 +561,7 @@ class UncoilClient:
         self._sender_lock = threading.Lock()
         self._signal_lock = threading.Lock()
         self._signals: "set[Future[None]]" = set()
+        _LIVE_CLIENTS.add(self)
         # Spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
         if self._spool:
@@ -701,7 +711,6 @@ class UncoilClient:
                     startup_failed = True
                 else:
                     self._sender = sender
-                    _LIVE_CLIENTS.add(self)
             if not startup_failed:
                 try:
                     self._queue.put_nowait((span, key, ticket))
@@ -939,7 +948,6 @@ class UncoilClient:
             # Reserve work before exposing it to flush.
             reservation: "Future[None]" = Future()
             self._signals.add(reservation)
-            _LIVE_CLIENTS.add(self)
         def finished(failed):
             with self._signal_lock:
                 self._signals.discard(reservation)

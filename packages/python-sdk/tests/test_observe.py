@@ -1,5 +1,6 @@
 import os
 import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import collections.abc
 import asyncio
 import json
@@ -142,6 +143,51 @@ def test_forked_child_does_not_resend_or_wait_on_the_parents_queued_spans():
     queued, flushed = os.read(read_end, 100).decode().split()
     os.close(read_end)
     assert (queued, flushed) == ("0", "True")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or not uncoil._HAS_HTTPX, reason="needs fork and httpx")
+def test_forked_children_do_not_share_the_parents_connection():
+    # On a shared connection, one child can read the cost answer meant for another run.
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # keeps the connection open between requests
+
+        def do_POST(self):
+            run_id = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["runId"]
+            seen.append((run_id, self.client_address))
+            answer = json.dumps({"allowed": True, "reason": run_id}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        client = UncoilClient(api_key="uncoil_sk_live_eu_test", host=f"http://127.0.0.1:{server.server_port}", spool=False)
+        for _ in range(2):
+            assert client._check_caps({}, "parent", None)["reason"] == "parent"
+        children = []
+        for index in range(4):
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    os._exit(0 if client._check_caps({}, f"child-{index}", None)["reason"] == f"child-{index}" else 1)
+                finally:
+                    os._exit(2)
+            children.append(pid)
+        assert [os.waitpid(pid, 0)[1] for pid in children] == [0, 0, 0, 0]
+        assert client._check_caps({}, "parent", None)["reason"] == "parent"
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert len({address for run_id, address in seen if run_id == "parent"}) == 1  # the parent keeps its connection
+    assert len({address for _, address in seen}) == 5
 
 
 def test_methods_do_not_record_self_or_cls_as_input(client):

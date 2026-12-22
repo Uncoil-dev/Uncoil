@@ -74,8 +74,8 @@ export const en: Copy = {
     annualOff: "Switch to annual and save 20%",
     noCard: "No card needed for Free. Prices in USD.",
     plans: {
-      free: { line: "Try it on a real agent.", features: ["Trace viewer", "Cost visibility", "Ready-made Ask AI questions", "Community support"] },
-      pro: { line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "Ask AI, any question", "Evaluations + datasets", "Prompt versions"] },
+      free: { line: "Try it on a real agent.", features: ["Trace viewer", "Cost visibility", "Ask AI, any question", "Community support"] },
+      pro: { line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "Evaluations + datasets", "Prompt versions"] },
       team: { line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "Priority support"] },
     },
     unlimited: "Unlimited",
@@ -137,7 +137,7 @@ export const en: Copy = {
         ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops in the SDK work on every plan."],
         ["Prompt versions", "Included", "Included", "Included", ""],
         ["Alerts (email + Slack)", "—", "Included", "Included", "Alerts stay off on Free."],
-        ["Ask AI", "Ready-made questions", "Any question", "Any question", ""],
+        ["Ask AI", "Any question", "Any question", "Any question", "A question about a run uses one AI check, or your own model key."],
         ["Release gates", "Included", "Included", "Included", ""],
         ["Collaboration + reviews", "Included", "Included", "Included", "Comments and reviews reach as many people as the plan has members."],
         ["Support", "Community", "Standard", "Priority", ""]

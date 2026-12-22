@@ -500,6 +500,15 @@ describe("steps written in groups", () => {
     for (const groupSize of [2, 4, 50]) expect(await totalsAfter(groupSize)).toEqual(single);
   });
 
+  test("sent again after a lost answer still say which step opened the run", async () => {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+    const group = ["a", "b"].map((spanId) => ({ projectId, runId: "r1", spanId, spanType: "llm", costUsd: 0, createdAt: "2026-01-02T00:00:00.000Z" }));
+    const write = () => t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: group });
+    expect(await write()).toEqual([true, false]);
+    expect(await write()).toEqual([true, false]);
+  });
+
   test("are refused without the server secret", async () => {
     const t = convexTest(schema, modules);
     await expect(t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret: "wrong", steps: [] })).rejects.toThrow();

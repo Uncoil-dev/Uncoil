@@ -18,18 +18,21 @@ export type SpanEvent = {
   persisted?: boolean;
 };
 
+/** Fits a number a sender gave into a whole-number column; ClickHouse refuses the whole insert otherwise. */
+const wholeNumber = (value: number | undefined, max = 2 ** 32 - 1) => Math.min(max, Math.max(0, Math.round(value ?? 0) || 0));
+
 function rowOf(span: SpanEvent): Parameters<typeof ingestSpan>[0] {
   return {
     spanId: span.spanId, runId: span.runId, projectId: span.projectId, spanType: span.spanType,
-    input: span.input, output: span.output, attachments: span.attachments ?? "[]", latencyMs: span.latencyMs,
+    input: span.input, output: span.output, attachments: span.attachments ?? "[]", latencyMs: wholeNumber(span.latencyMs, 2 ** 31 - 1),
     costUsd: span.costUsd, modelId: span.modelId, toolName: span.toolName, parentSpanId: span.parentSpanId,
     metadata: span.metadata as Record<string, unknown>, sessionId: span.sessionId ?? "", endUserId: span.endUserId ?? "",
     environment: span.environment ?? "", release: span.release ?? "", tags: span.tags ?? [], traceName: span.traceName ?? "",
-    inputTokens: span.inputTokens ?? 0, outputTokens: span.outputTokens ?? 0, ttftMs: span.ttftMs ?? 0,
-    retryCount: span.retryCount ?? 0, errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
-    isStreamChunk: span.isStreamChunk ?? false, streamSequence: span.streamSequence ?? 0, streamFinal: span.streamFinal ?? true,
+    inputTokens: wholeNumber(span.inputTokens), outputTokens: wholeNumber(span.outputTokens), ttftMs: wholeNumber(span.ttftMs),
+    retryCount: wholeNumber(span.retryCount, 2 ** 16 - 1), errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
+    isStreamChunk: span.isStreamChunk ?? false, streamSequence: wholeNumber(span.streamSequence), streamFinal: span.streamFinal ?? true,
     payloadFormat: span.payloadFormat ?? "json", stackTrace: span.stackTrace ?? "", timedOut: span.timedOut ?? false,
-    timeoutMs: span.timeoutMs ?? 0, createdAt: span.createdAt,
+    timeoutMs: wholeNumber(span.timeoutMs), createdAt: span.createdAt,
   };
 }
 
@@ -139,32 +142,47 @@ export async function persistSpan(span: SpanEvent) {
 /** Most spans one `persistSpans` call may take. Below the 100 span ids a run remembers, so a repeated write is still recognized. */
 export const MAX_SPANS_PER_WRITE = 50;
 
+/** Saves the rows with one insert, or one by one when ClickHouse cannot read a value in them. Returns the spans it refused, with the error. */
+async function storeRows(spans: SpanEvent[]) {
+  const refused = new Map<SpanEvent, unknown>();
+  try {
+    await ingestSpanRows(spans.map(rowOf));
+  } catch (error) {
+    if ((error as Error).cause !== 400) throw error;
+    await Promise.all(spans.map((span) => ingestSpanRows([rowOf(span)]).catch((reason) => refused.set(span, reason))));
+  }
+  return refused;
+}
+
 /**
  * Stores spans of one project together: one insert for the rows, one mutation for their runs and one for their sessions, each all or
  * nothing. The totals come out the same as with `persistSpan` on each span in order, and a retry continues where a failure left off.
  * `onRowStored` runs for each span whose row is saved, also when a summary write after it fails.
+ * When storage refuses the rows because of a value in one of them, the others are still saved. Returns the refused ones.
  */
 export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: SpanEvent) => void) {
   const remembered = await getStrings(spans.map(progressKeyOf));
   const progress = new Map<SpanEvent, Progress>();
   spans.forEach((span, index) => { if (remembered[index]) progress.set(span, remembered[index] as Progress); });
   const newRows = spans.filter((span) => !progress.has(span));
-  await ingestSpanRows(newRows.map(rowOf));
-  for (const span of newRows) progress.set(span, "row");
-  spans.forEach((span) => onRowStored?.(span));
+  const refused = await storeRows(newRows);
+  for (const span of newRows) if (!refused.has(span)) progress.set(span, "row");
+  const saved = spans.filter((span) => progress.has(span));
+  saved.forEach((span) => onRowStored?.(span));
   const serverSecret = process.env.EVALUATION_INTERNAL_SECRET ?? "";
   try {
-    const uncounted = spans.filter((span) => progress.get(span) === "row");
+    const uncounted = saved.filter((span) => progress.get(span) === "row");
     if (uncounted.length > 0) {
       const created = await retryOnConflict(() => getConvexClient().mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: uncounted.map(runStepOf) }), BATCH_WRITE_ATTEMPTS);
       uncounted.forEach((span, index) => progress.set(span, created[index] ? "new-run" : "run"));
     }
-    const inSession = spans.filter((span) => span.sessionId);
+    const inSession = saved.filter((span) => span.sessionId);
     if (inSession.length > 0) {
       await retryOnConflict(() => getConvexClient().mutation(api.sessions.upsertFromSpans, { serverSecret, steps: inSession.map((span) => sessionStepOf(span, progress.get(span) === "new-run")) }), BATCH_WRITE_ATTEMPTS);
     }
   } catch (error) {
-    await setStrings(spans.map((span) => [progressKeyOf(span), progress.get(span)!]), SPAN_PROGRESS_TTL_SECONDS);
+    await setStrings(saved.map((span) => [progressKeyOf(span), progress.get(span)!]), SPAN_PROGRESS_TTL_SECONDS);
     throw error;
   }
+  return refused;
 }

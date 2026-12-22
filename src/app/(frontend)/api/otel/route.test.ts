@@ -33,6 +33,7 @@ const stubs: Record<string, string> = {
       globalThis.__inFlight--;
       if (spans.some((span) => span.spanId.startsWith("storefail"))) throw new Error("ClickHouse down");
       for (const span of spans) globalThis.__sent.push({ data: span });
+      return new Map();
     };`,
   "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
   "@/lib/crash-report": `

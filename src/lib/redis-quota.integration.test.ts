@@ -8,7 +8,7 @@ const skip = url ? false : "UNCOIL_TEST_REDIS_URL is not set";
 if (url) process.env.REDIS_URL = url;
 else delete process.env.REDIS_URL;
 
-const { consumeBatchLimit, consumeRateLimit, reserveQuota, returnRateLimit } = await import("./redis-cache.ts");
+const { claimOnce, consumeBatchLimit, consumeRateLimit, extendClaim, getStrings, reserveQuota, returnRateLimit } = await import("./redis-cache.ts");
 after(async () => {
   // Close the shared client so the test process can exit.
   await (globalThis as { __uncoilRedisClient?: { isOpen: boolean; quit: () => Promise<unknown> } }).__uncoilRedisClient?.quit();
@@ -93,4 +93,15 @@ test("back-to-back full batches never average more than the limit", { skip }, as
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.ok(accepted >= 100 && accepted <= 30 * 4 + 50, `accepted ${accepted}`);
+});
+
+test("a claim keeps its value until it is extended, and an expired one is not brought back", { skip }, async () => {
+  const key = unique();
+  assert.equal(await claimOnce(key, 60, "storing"), true);
+  assert.equal(await claimOnce(key, 60, "storing"), false);
+  assert.deepEqual(await getStrings([key]), ["storing"]);
+  assert.equal(await extendClaim(key, 600), true);
+  assert.deepEqual(await getStrings([key]), ["1"]);
+  assert.ok((await ttlOf(key)) > 60);
+  assert.equal(await extendClaim(unique(), 600), false);
 });

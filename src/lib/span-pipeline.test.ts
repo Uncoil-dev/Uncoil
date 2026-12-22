@@ -29,7 +29,7 @@ const stubs: Record<string, string> = {
     export const setStrings = async (entries) => { for (const [key, value] of entries) values.set(key, value); };`,
   "@/lib/tinybird": `
     export const ingestSpan = async (row) => { globalThis.__calls.push(["ingest", row]); if (globalThis.__failRow) throw new Error("storage down"); };
-    export const ingestSpanRows = async (rows) => { if (!rows.length) return; globalThis.__calls.push(["ingest", rows]); if (globalThis.__failRow) throw new Error("storage down"); };`,
+    export const ingestSpanRows = async (rows) => { if (!rows.length) return; globalThis.__calls.push(["ingest", rows]); if (globalThis.__failRow) throw new Error("storage down"); if (rows.some((row) => row.spanId.startsWith("refused"))) throw new Error("cannot parse", { cause: 400 }); };`,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};
@@ -202,4 +202,17 @@ test("persistSpans saves nothing of a group whose rows failed, and all of it on 
   g.__calls = [];
   await persistSpans(group);
   assert.deepEqual(written(), [["rows", "f1", "f2"], ["agentRuns", "f1", "f2"]]);
+});
+
+test("persistSpans saves the rest of a group one by one when storage refuses a value, and returns the refused span", async () => {
+  const bad = makeSpan({ spanId: "refused", sessionId: "sess" });
+  const refused = await persistSpans([makeSpan({ spanId: "ok1", sessionId: "sess" }), bad, makeSpan({ spanId: "ok2" })]);
+  assert.deepEqual([...refused.keys()], [bad]);
+  assert.deepEqual(written(), [["rows", "ok1", "refused", "ok2"], ["rows", "ok1"], ["rows", "refused"], ["rows", "ok2"], ["agentRuns", "ok1", "ok2"], ["sessions", "ok1"]]);
+});
+
+test("rows hold whole numbers that fit their column, whatever the sender gave", async () => {
+  await persistSpans([makeSpan({ spanId: "numbers", ttftMs: 12.5, inputTokens: -1, outputTokens: NaN, retryCount: 70_000, timeoutMs: 1e12, latencyMs: 1e12 })]);
+  const [row] = g.__calls[0][1] as Span[];
+  assert.deepEqual([row.ttftMs, row.inputTokens, row.outputTokens, row.retryCount, row.timeoutMs, row.latencyMs], [13, 0, 0, 65_535, 4_294_967_295, 2_147_483_647]);
 });

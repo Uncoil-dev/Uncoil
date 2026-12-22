@@ -101,7 +101,9 @@ async function upsertRunSummary(
     .unique();
 
   if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) {
-    return { id: existing._id, created: false };
+    // The answer to the first write can get lost, so the step that opened the run is told so again. Only known while all its step ids are kept.
+    const opened = existing.recentSpanIds.length === existing.spanCount && existing.recentSpanIds[0] === args.spanId;
+    return { id: existing._id, created: opened };
   }
   await touchProjectActivity(ctx, args.projectId);
   const recentSpanIds = args.spanId

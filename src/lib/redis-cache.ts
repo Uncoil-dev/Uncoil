@@ -315,17 +315,17 @@ export async function setStringOnce(key: string, value: string): Promise<string 
 }
 
 /** Sets `key` only if it is not set yet. True when this call claimed it, false when it was already there. Throws without Redis. */
-export async function claimOnce(key: string, ttlSeconds: number): Promise<boolean> {
+export async function claimOnce(key: string, ttlSeconds: number, value = "1"): Promise<boolean> {
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");
-  return (await client.set(key, "1", { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
+  return (await client.set(key, value, { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
 }
 
-/** Gives a key set by `claimOnce` a new expiry. False when the key kept its old one; a failure is only logged. */
+/** Sets a key claimed by `claimOnce` to "1" with a new expiry. False when the key was gone or stayed as it was; a failure is only logged. */
 export async function extendClaim(key: string, ttlSeconds: number): Promise<boolean> {
   try {
     const client = await connectRedis();
-    return client ? Boolean(await client.expire(key, Math.max(1, Math.floor(ttlSeconds)))) : false;
+    return client ? (await client.set(key, "1", { XX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK" : false;
   } catch (error) {
     console.error("Failed to extend Redis claim:", error);
     return false;

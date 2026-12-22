@@ -32,6 +32,8 @@ const QUEUE_SEND_CONCURRENCY = 25;
 /** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
+/** Value of a claim whose span is not saved yet; `extendClaim` replaces it. */
+const STORING = "storing";
 /** An export that storage failed on has used its share of the per-minute limit, so sending it again is free this often within this time. */
 const PAID_RETRIES = 20;
 const PAID_RETRY_TTL_SECONDS = 10 * 60;
@@ -767,7 +769,9 @@ async function handlePost(request: NextRequest) {
   const unique = [...new Map(mapped.map((span) => [seenKeyOf(span), span])).entries()];
   const seen = await getStrings(unique.map(([key]) => key));
   const pending = unique.filter(([key], index) => !seen[index] && !storedUnremembered.has(key)).map(([, span]) => span);
-  let duplicates = mapped.length - pending.length;
+  /** Spans another request is storing, or was storing when its server stopped. They are looked at again at the end. */
+  const storedElsewhere = unique.filter((_, index) => seen[index] === STORING).map(([key]) => key);
+  const duplicates = mapped.length - pending.length;
 
   const countedAt = new Date();
   const reserved = { day: false, month: false };
@@ -828,25 +832,31 @@ async function handlePost(request: NextRequest) {
   /** Steps whose usage is saved, here or by another request, also when their run summary failed. */
   const usageSaved = new Set<SpanEvent>();
   let storageError: unknown;
+  /** Set when storage failed on a whole group, so the groups after it are not tried. */
+  let storageDown = false;
   /** Claims the spans no other request is storing, saves them together and remembers them. */
   const storeTogether = async (spans: SpanEvent[]) => {
     const claims = await Promise.all(spans.map(async (span): Promise<"ours" | "taken" | "untracked"> => {
       try {
-        return (await claimOnce(seenKeyOf(span), PENDING_SPAN_TTL_SECONDS)) ? "ours" : "taken";
+        return (await claimOnce(seenKeyOf(span), PENDING_SPAN_TTL_SECONDS, STORING)) ? "ours" : "taken";
       } catch {
         // Redis is unavailable: store the span rather than risk dropping it.
         return "untracked";
       }
     }));
     for (const span of spans.filter((_, index) => claims[index] === "taken")) {
-      duplicates++;
+      storedElsewhere.push(seenKeyOf(span));
       usageSaved.add(span);
     }
     const ours = spans.flatMap((span, index) => (claims[index] === "taken" ? [] : [{ span, key: seenKeyOf(span), claimed: claims[index] === "ours" }]));
     if (ours.length === 0) return;
     try {
-      await persistSpans(ours.map(({ span }) => span), (span) => usageSaved.add(span));
+      const refused = await persistSpans(ours.map(({ span }) => span), (span) => usageSaved.add(span));
+      if (refused.size > 0) storageError ??= refused.values().next().value;
+      // When nothing of a group gets in, the cause is more likely the storage than the spans.
+      storageDown = refused.size === ours.length;
       await Promise.all(ours.map(async ({ span, key, claimed }) => {
+        if (refused.has(span)) return claimed ? releaseClaim(key) : undefined;
         stored.push(span);
         if (claimed && (await extendClaim(key, SEEN_SPAN_TTL_SECONDS))) return;
         storedUnremembered.add(key);
@@ -855,10 +865,11 @@ async function handlePost(request: NextRequest) {
     } catch (error) {
       await Promise.all(ours.filter(({ claimed }) => claimed).map(({ key }) => releaseClaim(key)));
       storageError ??= error;
+      storageDown = true;
     }
   };
   // One group after another: every span adds to the same project counters, so groups side by side would only collide.
-  for (let start = 0; start < pending.length && storageError === undefined; start += MAX_SPANS_PER_WRITE) {
+  for (let start = 0; start < pending.length && !storageDown; start += MAX_SPANS_PER_WRITE) {
     await storeTogether(pending.slice(start, start + MAX_SPANS_PER_WRITE));
   }
   // Evaluations and failed-run alerts run in the background on spans that are already stored.
@@ -882,7 +893,9 @@ async function handlePost(request: NextRequest) {
   };
   // Only stored spans count against the plan: spans another request stored meanwhile and spans the retry will resend are given back.
   await refundPlanUsage(project, pending.length - stored.length, countedAt, reserved);
-  if (storageError !== undefined) {
+  // A request that was cut off leaves claims behind, so only a span whose claim says it is saved is answered as saved.
+  const unfinished = storageError === undefined && (await getStrings(storedElsewhere)).some((value) => value !== "1");
+  if (storageError !== undefined || unfinished) {
     const missing = new Set(pending.filter((span) => !usageSaved.has(span)));
     // Lets the retry in, which a big export would otherwise be refused because of its own first attempt.
     if (everyStepHasTime) await claimOnce(paidKey, PAID_RETRY_TTL_SECONDS)
@@ -894,7 +907,7 @@ async function handlePost(request: NextRequest) {
         .catch((error) => console.error("Steps that were not stored could not be forgotten:", error));
     }));
     queueFollowUps();
-    await reportHandledError("POST /api/otel span storage", storageError);
+    if (!unfinished) await reportHandledError("POST /api/otel span storage", storageError);
     return Response.json(
       { error: "Span storage is temporarily unavailable. Retry this export.", code: "storage_unavailable" },
       { status: 503, headers: { "Retry-After": "5" } },
@@ -903,7 +916,7 @@ async function handlePost(request: NextRequest) {
 
   queueFollowUps();
 
-  const accepted = stored.length + duplicates;
+  const accepted = duplicates + pending.length;
   if (isProtobuf) {
     return new Response(encodeTracesResponse(0) as BodyInit, {
       status: 200,

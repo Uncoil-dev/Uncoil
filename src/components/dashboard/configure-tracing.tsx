@@ -39,7 +39,7 @@ export function ConfigureTracing({ projectId }: { projectId: string }) {
   const keyShown = state?.apiKeyPrefix && state.apiKeyLast4 ? `${state.apiKeyPrefix}...${state.apiKeyLast4}` : null;
 
   return (
-    <div className="mx-auto grid max-w-3xl gap-6 text-[#E6E9EE]">
+    <div className="mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-6 text-[#E6E9EE]">
       <section className={`flex items-center gap-4 border px-5 py-4 ${state?.hasReceivedFirstSpan ? "border-[#5BE3A0]/40 bg-[#5BE3A0]/[0.06]" : "border-[#F4D44D]/40 bg-[#F4D44D]/[0.06]"}`} role="status" aria-live="polite">
         <span className="relative flex size-3 shrink-0" aria-hidden="true">
           {!state?.hasReceivedFirstSpan ? <span className="absolute inset-0 animate-ping bg-[#F4D44D] opacity-60 motion-reduce:animate-none" style={{ animationDuration: "2.4s" }} /> : null}
@@ -65,7 +65,7 @@ export function ConfigureTracing({ projectId }: { projectId: string }) {
         <Link href={`/dashboard/${projectId}/api-keys`} className="w-fit border border-[#262C35] px-3 py-2 font-mono text-[10px] uppercase tracking-widest !text-[#E6E9EE] no-underline hover:border-[#F4D44D]">Manage API keys →</Link>
       </section>
 
-      <section className="grid gap-4 border border-[#262C35] bg-[#0E1115] p-5">
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-4 border border-[#262C35] bg-[#0E1115] p-5">
         <div className="flex flex-wrap items-center gap-3">
           <p className="mr-auto font-mono text-[10px] uppercase tracking-[0.14em] text-[#8B93A1]">2 · Add it to your agent</p>
           <div role="group" aria-label="Language" className="flex border border-[#262C35]">

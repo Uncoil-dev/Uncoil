@@ -30,7 +30,7 @@ export function YourProjects({ projects, summaries, alerts, alertNotes }: {
             <th scope="col" className={`${head} hidden w-[200px] lg:table-cell`}>Last 24 hours</th>
             <th scope="col" className={`${head} w-[72px] text-right`}>Runs</th>
             <th scope="col" className={`${head} w-[64px] text-right`}>Failed</th>
-            <th scope="col" className={`${head} hidden w-[84px] text-right sm:table-cell`}>Spent</th>
+            <th scope="col" className={`${head} hidden w-[112px] text-right sm:table-cell lg:w-[164px]`}>Spent</th>
             <th scope="col" className={`${head} hidden w-[96px] text-right md:table-cell`}>Typical</th>
             <th scope="col" className={`${head} hidden w-[84px] text-right md:table-cell`}>Last run</th>
             <th scope="col" className={`${head} hidden w-[240px] sm:table-cell`}>Status</th>

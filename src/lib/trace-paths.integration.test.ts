@@ -79,7 +79,7 @@ describe.skipIf(!url)("unknown costs against ClickHouse", () => {
     expect(count(await getCostByModel(U), (row: { modelId: string }) => row.modelId)).toEqual({ secret: 1, local: 0, known: 0 });
     expect(count(await getCostByTool(U), (row: { toolName: string }) => row.toolName)).toEqual({ search: 1 });
     expect(count(await traceGroupComparison(U, range, "model"), (row: { key: string }) => row.key)).toEqual({ secret: 2, local: 0, known: 0 });
-    expect(count((await traceAgentPaths(U, range)).paths, (row: { steps: string[] }) => row.steps[0]!)).toEqual({ "llm_call:secret": 2, "llm_call:local": 0, "llm_call:known": 0 });
+    expect(count((await traceAgentPaths(U, range)).paths, (row: { steps: string[] }) => row.steps[0]!)).toEqual({ "llm:secret": 2, "llm:local": 0, "llm:known": 0 });
   });
 });
 

@@ -813,10 +813,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           {looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
         </form>
-        {/* Phones keep environment, range, Live and Refresh on one row that shares the width, so nothing scrolls sideways. */}
-        <div data-testid="trace-header-controls" className="contents max-sm:flex max-sm:w-full max-sm:flex-nowrap max-sm:items-center max-sm:gap-1.5">
+        {/* Phones keep environment, range, Live and Refresh on one row that shares the width; a fixed window gets its own row so its dates fit. */}
+        <div data-testid="trace-header-controls" className="contents max-sm:flex max-sm:w-full max-sm:flex-wrap max-sm:items-center max-sm:gap-1.5">
         <EnvironmentSwitch className="max-sm:min-w-0 max-sm:flex-[1.5]" projectId={projectId} value={decodeValues(query.environment).join(", ")} onChange={(environment) => update({ environment: environment ? encodeValues([environment]) : "" })} />
-        <TimeRangePicker className={query.from ? "max-sm:min-w-0 max-sm:flex-[2]" : "max-sm:min-w-0 max-sm:flex-[1.2]"} range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
+        <TimeRangePicker className={query.from ? "max-sm:order-1 max-sm:min-w-0 max-sm:basis-full" : "max-sm:min-w-0 max-sm:flex-[1.2]"} range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
           onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); update({ range: id, from: "", to: "" }); }}
           onCustom={pickWindow}
           onReset={() => { clearTimeWindow(projectId); update({ from: "", to: "" }); }} />

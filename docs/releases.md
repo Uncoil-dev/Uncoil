@@ -159,7 +159,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - None.
 
 ### Migrations
-- None.
+- Self-hosted installs that set a model key on the server need the same `EVALUATION_INTERNAL_SECRET` in the app and in Convex. AI features on that key are refused without it.
 
 ### Security and operations
 - Emails no longer stop when the main email provider hits its daily limit or is down: sign-up, password reset, invite and alert emails go out through a second provider (Brevo) instead.

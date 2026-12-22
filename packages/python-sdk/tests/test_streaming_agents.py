@@ -755,14 +755,18 @@ class SlowSender(UncoilClient):
 
 
 @pytest.mark.parametrize("make", [chunks, async_chunks])
-@pytest.mark.parametrize("flushes", [True, False])
+@pytest.mark.parametrize("flushes", ["in the agent", "after the agent", "in another request", "never"])
 def test_the_end_of_a_stream_waits_for_the_last_spans_only_when_the_route_flushed(make, flushes):
     client = SlowSender(0.05)
     ticks = []
 
     @uncoil.trace_agent(client=client)
     async def agent():
+        if flushes == "in the agent": uncoil.flush()
         return StreamingResponse(make())
+
+    async def other_request():
+        uncoil.flush()
 
     async def tick():
         while True:
@@ -770,8 +774,10 @@ def test_the_end_of_a_stream_waits_for_the_last_spans_only_when_the_route_flushe
             await asyncio.sleep(0.005)
 
     async def main():
+        other = asyncio.ensure_future(other_request()) if flushes == "in another request" else None
         response = await agent()
-        if flushes: uncoil.flush()
+        if flushes == "after the agent": uncoil.flush()
+        if other: await other
         ticker = asyncio.ensure_future(tick())
         body = [chunk async for chunk in response.body_iterator]
         arrived = list(client.arrived)
@@ -779,8 +785,9 @@ def test_the_end_of_a_stream_waits_for_the_last_spans_only_when_the_route_flushe
         return body, arrived
 
     body, arrived = asyncio.run(main())
-    assert body == ["a", "b"] and (arrived == ["search", "agent"]) is flushes
-    if flushes: assert len(ticks) > 5  # the event loop kept running
+    waits = flushes in ("in the agent", "after the agent")
+    assert body == ["a", "b"] and (arrived == ["search", "agent"]) is waits
+    if waits: assert len(ticks) > 5  # the event loop kept running
     client.flush()
 
 

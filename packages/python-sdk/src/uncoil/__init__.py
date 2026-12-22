@@ -28,7 +28,7 @@ from .version import __version__
 from .spool import Spool
 from . import _signals
 from ._collecting import Var, in_collection
-from ._streams import OpenStep, StreamStep, elapsed_ms, is_stream_function, restore, wrap_generator
+from ._streams import OpenStep, StreamStep, elapsed_ms, is_stream_function, note_flush, restore, wrap_generator
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -567,7 +567,6 @@ class UncoilClient:
         self._sender_lock = threading.Lock()
         self._set_aside: "collections.deque[Dict[str, Any]]" = collections.deque(maxlen=self.MAX_QUEUED_SPANS)
         self._queued = 0  # spans handed to the sender so far
-        self.flushes = 0  # flush() calls so far
         # Counted here because the queue that gevent puts in place of Python's has no such count to wait for.
         self._unsent = 0
         self._all_sent = threading.Condition()
@@ -794,7 +793,7 @@ class UncoilClient:
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""
-        self.flushes += 1
+        note_flush(self)
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         self._send_set_aside()
         with self._all_sent:

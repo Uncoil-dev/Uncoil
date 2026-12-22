@@ -120,6 +120,24 @@ class _Active:
                 pass  # a stream abandoned in the middle of an await is cleaned up in another context, which never held these values
 
 
+class _Flushes:
+    """The clients that were flushed since one step opened, by the code that opened it."""
+
+    def __init__(self) -> None:
+        self.clients: List[Any] = []
+
+
+# The steps this request (or thread) opened that may still turn into a stream. A flush() in another request has its own.
+_flushes: "Var[Tuple[weakref.ref[_Flushes], ...]]" = Var("uncoil_stream_flushes", default=())
+
+
+def note_flush(client: Any) -> None:
+    for reference in _flushes.get():
+        noted = reference()
+        if noted is not None and client not in noted.clients:
+            noted.clients.append(client)
+
+
 class OpenStep:
     """Runs a function inside a step, and can leave the step open when the function returned a stream that is read later."""
 
@@ -131,8 +149,11 @@ class OpenStep:
         self._before: List[Tuple["Var[Any]", Any]] = []
         self._opened: Any = None
         self._handed_over = False
+        self._flushes = _Flushes()
 
     def __enter__(self) -> "OpenStep":
+        # Left in place after the step, because a route can also call flush() between the agent's return and its own.
+        _flushes.set((*(known for known in _flushes.get() if known() is not None), weakref.ref(self._flushes)))
         self._before = [(var, var.set(var.get())) for var in self._variables]
         self._opened = self._step.__enter__()
         return self
@@ -181,7 +202,7 @@ class OpenStep:
         return value
 
     def _hand_over(self, generator: Any, stream: "_HandedOver") -> Any:
-        stream.adopt(self._opened)
+        stream.adopt(self._opened, self._flushes)
         self._handed_over = True
         traced = wrap_generator(lambda: generator, lambda args, kwargs: stream, inspect.isasyncgen(generator))()
         # A generator that is dropped before its first item never runs any code, so its step is ended from here.
@@ -195,9 +216,9 @@ class _HandedOver(StreamStep):
     _flushed = False
     _left = False
 
-    def adopt(self, opened: Any) -> None:
+    def adopt(self, opened: Any, flushes: _Flushes) -> None:
         self._opened = opened
-        self._flushes = opened.sender.flushes if opened.sender else 0
+        self._flushes = flushes
         self._saved = [var.get() for var in self._variables]
         self._last_item_at = time.time()
         if self._capture_output:
@@ -205,7 +226,7 @@ class _HandedOver(StreamStep):
 
     def __enter__(self) -> "StreamStep":
         self._started = True
-        self._flushed = bool(self._opened.sender) and self._opened.sender.flushes != self._flushes
+        self._flushed = self._opened.sender in self._flushes.clients
         return self
 
     def closed_by_reader(self) -> None:

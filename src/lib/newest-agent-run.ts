@@ -3,7 +3,7 @@ import { START_MS, STEP_TYPE, sqlString, tinybirdRows } from "./tinybird";
 import { uniqueSpans } from "./trace-list-sql";
 
 export type NewestAgentRun = {
-  runId: string; name: string; startedAt: string; steps: number; modelSteps: number;
+  runId: string; name: string; startedAt: string; endedAt: string; steps: number; modelSteps: number;
   /** Tool and retrieval steps: either one shows the user what their tool did. */
   toolSteps: number;
   /** The run is one bare model call the SDK gave its own run, because no agent run was open around it. */
@@ -93,8 +93,9 @@ export async function newestAgentRun(projectId: string, agent: AgentIdentity): P
   const loneSince = run.bareCall ? [] : runs.filter((other) => other.bareCall && other.startMs >= run!.startMs).slice(0, 20);
   if (loneSince.length > 1 && ranATool(await modelCalls(loneSince.map((other) => other.runId)))) run = runs[0];
   const { runId, name, startedAt, steps, modelSteps, toolSteps, bareCall } = run;
+  const endedAt = new Date(run.endMs).toISOString();
   const calls = toolSteps > 0 || modelSteps < 2 ? [] : await modelCalls([runId]);
-  return { runId, name, startedAt, steps, modelSteps, toolSteps, bareCall, missingTools: ranATool(calls) };
+  return { runId, name, startedAt, endedAt, steps, modelSteps, toolSteps, bareCall, missingTools: ranATool(calls) };
 }
 
 /** The newest run in the project from any agent, so the setup check can say what did arrive when the caller's own run did not. */

@@ -41,7 +41,7 @@ describe.skipIf(!process.env.CLICKHOUSE_URL)("newestAgentRun against ClickHouse"
     await add("older", 60, [llm(ask)]);
     await add("mine", 30, [llm(ask), { type: "tool", tool: "refund_issue" }, { type: "run_end" }]);
     await add("doctor_2", 5, [llm(ask)]);
-    expect(await newestAgentRun(P, ME)).toEqual({ runId: "mine", name: "support", startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), steps: 3, modelSteps: 1, toolSteps: 1, bareCall: false, missingTools: false });
+    expect(await newestAgentRun(P, ME)).toEqual({ runId: "mine", name: "support", startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), endedAt: new Date(NOW - 30_000 + 3).toISOString(), steps: 3, modelSteps: 1, toolSteps: 1, bareCall: false, missingTools: false });
   });
 
   const bare = [llm(ask), { type: "run_end", metadata: { implicitRoot: true } }];

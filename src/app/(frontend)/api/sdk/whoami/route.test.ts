@@ -37,8 +37,8 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 const { GET } = await import("./route");
 const { apiKeyProjectCache } = await import("@/lib/ingest-cache");
 
-const call = (authorization?: string, query = "") =>
-  GET({ url: `https://eu.cloud.uncoil.dev/api/sdk/whoami${query}`, headers: { get: () => authorization ?? null } } as never) as Promise<Response>;
+const call = (authorization?: string, query = "", runs?: string) =>
+  GET({ url: `https://eu.cloud.uncoil.dev/api/sdk/whoami${query}`, headers: { get: (name: string) => (name === "x-uncoil-runs" ? runs : authorization) ?? null } } as never) as Promise<Response>;
 
 describe("GET /api/sdk/whoami", () => {
   beforeEach(() => {
@@ -97,9 +97,9 @@ describe("GET /api/sdk/whoami", () => {
   });
 
   it("adds the newest agent run only when asked, and leaves it out when it cannot be read", async () => {
-    const ask = async (query = "?agentRun=1") => (await call("Bearer uncoil_sk_live_eu_abc", query)).json();
-    expect(await ask("?agentRun=1&run=a&run=b&agent=support")).toMatchObject({ projectId: "p1", agentRun: null, otherRun: { name: "billing" } });
-    expect(state.asked).toEqual({ runIds: ["a", "b"], name: "support" });
+    const ask = async (query = "?agentRun=1", runs?: string) => (await call("Bearer uncoil_sk_live_eu_abc", query, runs)).json();
+    expect(await ask("?agentRun=1&agent=support", "a,b%2C%20%C3%A9,%zz")).toMatchObject({ projectId: "p1", agentRun: null, otherRun: { name: "billing" } });
+    expect(state.asked).toEqual({ runIds: ["a", "b, é"], name: "support" });
     state.agentRun = { runId: "run_1", name: "support", steps: 7 };
     expect(await ask()).toMatchObject({ agentRun: { runId: "run_1", name: "support", projectId: "p1" }, otherRun: null });
     expect(await ask("")).not.toHaveProperty("agentRun");

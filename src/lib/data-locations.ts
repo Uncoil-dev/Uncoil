@@ -93,7 +93,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "OpenAI, or the AI key you add",
     place: "United States (OpenAI)",
     eu: "no",
-    note: "Only the run text a check or question needs, and only when you run one.",
+    note: "Only the run text a check or question needs, when you run one or switch on automatic checks. Some Ask AI answers go through OpenCode.",
   },
 ];
 

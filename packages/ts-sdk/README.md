@@ -36,7 +36,7 @@ export UNCOIL_API_KEY=uncoil_sk_live_...
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
-The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`.
+The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then records nothing. A wrong key, region or host never throws into your code: the client prints one warning (or calls `onError`), and your agent runs as usual.
 
 3. Call `init()` once at startup, then make a normal model call. Every OpenAI and Anthropic call is traced, with no client wrapping:
 

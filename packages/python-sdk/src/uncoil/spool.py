@@ -96,6 +96,11 @@ class Spool:
             # A read-only or full disk (serverless, locked-down containers) turns the spool off; sending goes on.
             self._broken = True
 
+    @property
+    def keeps_spans(self) -> bool:
+        """False once the disk turned out to be unusable."""
+        return not self._broken
+
     def write(self, span_id: str, line: str) -> None:
         """Keep a span on disk until ``done`` is called for it."""
         self._after_fork()

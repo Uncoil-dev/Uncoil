@@ -38,13 +38,15 @@ describe("regional cloud configuration", () => {
   });
 
   it("rejects a regional key configured for the wrong cloud", () => {
-    expect(() => new UncoilClient({ apiKey: "uncoil_sk_live_eu_example", region: "us" }))
-      .toThrow("belongs to EU");
+    const seen: string[] = [];
+    new UncoilClient({ apiKey: "uncoil_sk_live_eu_example", region: "us", onError: (error) => seen.push(error.message) });
+    expect(seen).toEqual([expect.stringContaining("belongs to EU")]);
   });
 
   it("assigns pre-region keys to the EU cloud", () => {
-    expect(() => new UncoilClient({ apiKey: "uncoil_sk_live_legacy", region: "us" }))
-      .toThrow("belongs to EU");
+    const seen: string[] = [];
+    new UncoilClient({ apiKey: "uncoil_sk_live_legacy", region: "us", onError: (error) => seen.push(error.message) });
+    expect(seen).toEqual([expect.stringContaining("belongs to EU")]);
   });
 });
 

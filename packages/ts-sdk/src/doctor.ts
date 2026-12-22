@@ -159,7 +159,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   }
   add({ id: "key", title: "API key", status: "ok", message: `Found ${maskKey(apiKey)}` });
 
-  try { new URL(host); } catch {
+  let webAddress = false;
+  try { webAddress = ["http:", "https:"].includes(new URL(host).protocol); } catch { /* handled below */ }
+  if (!webAddress) {
     add({ id: "region", title: "Region and host", status: "fail", message: `The host "${host}" is not a valid web address.`, hint: 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.' });
     return report();
   }
@@ -169,12 +171,11 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     return report();
   }
   const regionMessage = hostRegion ? `${hostRegion.toUpperCase()} · ${host}` : `Custom host · ${host}`;
-  // A misspelt UNCOIL_REGION is otherwise ignored silently and the key's own region is used instead.
   if (!options.region && envRegion && !wanted) {
-    add({ id: "region", title: "Region and host", status: "warn", message: `UNCOIL_REGION is "${envRegion}", which is not a region, so it was ignored. Using ${regionMessage}.`, hint: "Set UNCOIL_REGION to eu or us, or remove it to use the region your key belongs to." });
-  } else {
-    add({ id: "region", title: "Region and host", status: "ok", message: regionMessage });
+    add({ id: "region", title: "Region and host", status: "fail", message: `UNCOIL_REGION is "${envRegion}", which is not a region, so the SDK records nothing.`, hint: "Set UNCOIL_REGION to eu or us, or remove it to use the region your key belongs to." });
+    return report();
   }
+  add({ id: "region", title: "Region and host", status: "ok", message: regionMessage });
 
   const otlp = otlpProblems(host);
   if (otlp.length) {

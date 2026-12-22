@@ -43,9 +43,8 @@ describe("clear errors", () => {
     new UncoilClient({ apiKey: `  ${KEY}\n`, onError: (e) => seen.push(e) });
     expect(seen).toEqual([]);
   });
-  it("rejects a bad sample rate and bad host", () => {
+  it("rejects a bad sample rate", () => {
     expect(() => new UncoilClient({ apiKey: KEY, sampleRate: 2 })).toThrow(/0 to 1/);
-    expect(() => new UncoilClient({ apiKey: KEY, host: "not a url" })).toThrow(/valid web address/);
   });
   it("tells the app once when the key is rejected", async () => {
     mockFetch(401);

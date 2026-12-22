@@ -504,6 +504,7 @@ export class UncoilClient {
   private pending = new Set<Promise<unknown>>();
   private pendingAll = new Set<Promise<unknown>>();
   private spool: Spool | null = null;
+  private setupError?: UncoilError;
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
@@ -531,16 +532,18 @@ export class UncoilClient {
     }
     // With no region set, the key's own region picks the host, so a US key works without extra config.
     const keyRegion = apiKeyRegion(this.apiKey);
+    // A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
+    let problem: UncoilError | undefined;
     const requestedRegion = config.region ?? (readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'));
     if (requestedRegion !== undefined && requestedRegion !== "" && parseRegion(requestedRegion) === undefined) {
-      throw new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)');
+      problem = new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers, so nothing will be recorded.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them).');
     }
     const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
     const rawHost = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]);
     this.host = rawHost.slice(0, trailingEnd(rawHost, '/'));
     const selectedHostRegion = Object.entries(UNCOIL_REGION_HOSTS).find(([, host]) => host === this.host)?.[0] as UncoilRegion | undefined;
     if (keyRegion && selectedHostRegion && keyRegion !== selectedHostRegion) {
-      throw new UncoilError("region_mismatch", `Uncoil API key region mismatch: this key belongs to ${keyRegion.toUpperCase()}, but the client is configured for ${selectedHostRegion.toUpperCase()}.`, `Set region: "${keyRegion}" (or UNCOIL_REGION=${keyRegion}), or create a key in the ${selectedHostRegion.toUpperCase()} region.`);
+      problem ??= new UncoilError("region_mismatch", `Uncoil API key region mismatch: this key belongs to ${keyRegion.toUpperCase()}, but the client is configured for ${selectedHostRegion.toUpperCase()}, so nothing will be recorded.`, `Set region: "${keyRegion}" (or UNCOIL_REGION=${keyRegion}), or create a key in the ${selectedHostRegion.toUpperCase()} region.`);
     }
     this.projectId = config.projectId?.trim() || (readEnv('UNCOIL_PROJECT_ID') ?? '').trim() || undefined;
     this.release = resolveRelease(config.release);
@@ -554,7 +557,13 @@ export class UncoilClient {
     let validHost = false;
     try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
     if (!validHost) {
-      throw new UncoilError("bad_host", `The host "${this.host}" is not a valid web address.`, 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use region: "eu" or "us".');
+      problem ??= new UncoilError("bad_host", `The host "${this.host}" is not a valid web address, so nothing will be recorded.`, 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use region: "eu" or "us".');
+      this.host = UNCOIL_REGION_HOSTS[configuredRegion];
+    }
+    if (problem && enabled) {
+      this.setupError = problem;
+      this.apiKey = '';
+      this.report(problem);
     }
     const { protocol, hostname } = new URL(this.host);
     if (enabled && protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
@@ -769,6 +778,10 @@ export class UncoilClient {
 
   /** Resolve a prompt version labeled for an environment without redeploying application code. */
   async getPrompt(name: string, environment = "production", options: PromptResolutionOptions = {}): Promise<PromptResolution> {
+    if (this.setupError) {
+      if (options.fallback) return options.fallback;
+      throw this.setupError;
+    }
     if (!this.apiKey) throw new UncoilError("missing_key", "An Uncoil API key is required to resolve prompts.", "Set UNCOIL_API_KEY or pass apiKey to UncoilClient.");
     const key = `${name}:${environment}`;
     const cached = this.promptCache.get(key);
@@ -854,6 +867,7 @@ export class UncoilClient {
    */
   async guardHalt(runId: string, agent?: string): Promise<{ halted: boolean; scope?: "run" | "agent" | "project"; reason?: string; maxCostUsd?: number | null }> {
     if (this.disabled) return { halted: false };
+    if (this.setupError) throw this.setupError;
     if (!this.apiKey) throw new UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remoteKillSwitch off.");
     const query = new URLSearchParams({ runId, ...(agent ? { agent } : {}) });
     const response = await fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } });
@@ -1141,14 +1155,7 @@ export interface StepOptions {
 let defaultClientInstance: UncoilClient | undefined;
 /** The shared client used when no client is passed and no trace is active, so setup warnings print once. */
 export function defaultClient() {
-  if (defaultClientInstance) return defaultClientInstance;
-  try {
-    return (defaultClientInstance = new UncoilClient());
-  } catch (error) {
-    // Bad environment settings (host, region, key region) must not crash the app that only called span(): print the problem once and record nothing.
-    console.warn(`Uncoil Warning: ${error instanceof Error ? error.message : String(error)} Nothing will be recorded.`);
-    return (defaultClientInstance = new UncoilClient({ enabled: false, region: "eu", host: UNCOIL_REGION_HOSTS.eu }));
-  }
+  return (defaultClientInstance ??= new UncoilClient());
 }
 
 /**
@@ -1275,11 +1282,12 @@ function failedStepName(error: unknown): string | undefined {
   return error && typeof error === 'object' ? (error as Record<symbol, string | undefined>)[FAILED_STEP] : undefined;
 }
 
-/** Wrap a function so each call is recorded as a step, with its arguments and result. */
+/** Wrap a function so each call is recorded as a step, with its arguments and result. A wrapped method keeps its `this`. */
 export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, options: StepOptions & { name?: string; captureInput?: boolean } = {}) {
   const name = options.name || fn.name || 'step';
-  return (...args: A): Promise<R> =>
-    span(name, () => fn(...args), { ...options, input: options.captureInput === false ? undefined : args });
+  return function (this: unknown, ...args: A): Promise<R> {
+    return span(name, () => fn.apply(this, args), { ...options, input: options.captureInput === false ? undefined : args });
+  };
 }
 
 /**
@@ -1343,7 +1351,7 @@ function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: 
 /**
  * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
  * inside it hangs from. The root is sent as run_end (or error) when the call settles, or when the stream ends for an
- * agent written as an `async function*`.
+ * agent written as an `async function*`. A wrapped method keeps its `this`.
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGenerator<any, any, any>>(
   func: T,
@@ -1354,9 +1362,13 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
   const record = <R>(args: any[], fn: (step: Step) => R | Promise<R>) =>
     span<R>(name, fn, { type: 'agent', client, runId: createId(), root: true, input: args, maxSteps: config.maxSteps, guard: config.guard });
   if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {
-    return ((...args: any[]) => traceStream(func(...args) as AsyncGenerator, (body) => record(args, body))) as T;
+    return function (this: unknown, ...args: any[]) {
+      return traceStream(func.apply(this, args) as AsyncGenerator, (body) => record(args, body));
+    } as T;
   }
-  return ((...args: any[]) => record(args, () => func(...args))) as T;
+  return function (this: unknown, ...args: any[]) {
+    return record(args, () => func.apply(this, args));
+  } as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */

@@ -105,12 +105,14 @@ class TestUncoilClient:
         assert client.host == "https://us.cloud.uncoil.dev"
 
     def test_rejects_wrong_region_key(self):
-        with pytest.raises(ValueError, match="belongs to EU"):
-            UncoilClient(api_key="uncoil_sk_live_eu_example", region="us")
+        seen = []
+        UncoilClient(api_key="uncoil_sk_live_eu_example", region="us", on_error=seen.append)
+        assert [error.code for error in seen] == ["region_mismatch"] and "belongs to EU" in str(seen[0])
 
     def test_legacy_keys_belong_to_eu(self):
-        with pytest.raises(ValueError, match="belongs to EU"):
-            UncoilClient(api_key="uncoil_sk_live_legacy", region="us")
+        seen = []
+        UncoilClient(api_key="uncoil_sk_live_legacy", region="us", on_error=seen.append)
+        assert [error.code for error in seen] == ["region_mismatch"] and "belongs to EU" in str(seen[0])
 
     @patch(MOCK_TARGET)
     def test_ingest_sends_correct_payload(self, mock_http):

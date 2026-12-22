@@ -108,13 +108,9 @@ def test_odd_key_with_quotes_or_bearer_prefix_says_to_paste_only_the_key(value):
     assert "paste only the key itself" in seen[0].hint
 
 
-def test_bad_options_are_rejected_clearly():
+def test_a_sample_rate_outside_0_to_1_is_rejected_clearly():
     with pytest.raises(UncoilError, match="0 to 1"):
         UncoilClient(api_key=KEY, sample_rate=2)
-    with pytest.raises(UncoilError, match="valid web address"):
-        UncoilClient(api_key=KEY, host="nonsense")
-    with pytest.raises(UncoilError, match="region"):
-        UncoilClient(api_key=KEY, region="mars")
 
 
 def test_rejected_key_is_reported_once():
@@ -162,10 +158,59 @@ def test_host_from_the_environment_ignores_surrounding_whitespace(monkeypatch):
     assert UncoilClient(api_key=KEY, on_error=lambda e: None).host == UncoilClient.REGION_HOSTS["eu"]
 
 
-def test_key_from_another_region_than_the_configured_one_is_rejected():
-    with pytest.raises(UncoilError) as caught:
-        UncoilClient(api_key="uncoil_sk_live_us_abcdefghijklmnop", region="eu")
-    assert caught.value.code == "region_mismatch"
+BAD_SETUPS = [
+    ({"UNCOIL_HOST": "not a url"}, "bad_host"),
+    ({"UNCOIL_HOST": "localhost:3000"}, "bad_host"),
+    ({"UNCOIL_REGION": "us"}, "region_mismatch"),
+    ({"UNCOIL_REGION": "mars"}, "bad_region"),
+]
+
+
+@pytest.fixture
+def bad_setup(monkeypatch, request):
+    for name in ("UNCOIL_REGION", "UNCOIL_HOST", "TRACIFY_HOST", "TRACIFY_REGION", "UNCOIL_DISABLED"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    env, code = request.param
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    return code
+
+
+@pytest.mark.parametrize("bad_setup", BAD_SETUPS, indirect=True)
+def test_a_wrong_address_or_region_never_stops_the_agent(bad_setup, monkeypatch, capsys):
+    requests = []
+    monkeypatch.setattr("httpx.Client.request", lambda self, *args, **kwargs: requests.append(args))
+
+    @uncoil.trace_agent(name="support")
+    def agent(question):
+        with uncoil.span("lookup", type="tool"):
+            return f"answer to {question}"
+
+    assert agent("a") == "answer to a"
+    assert agent("b") == "answer to b"
+    assert uncoil.flush(5)
+    out = capsys.readouterr().out
+    assert out.count("Uncoil Warning:") >= 1 and "nothing will be recorded" in out and KEY not in out
+    assert requests == []
+
+    seen = []
+    client = UncoilClient(on_error=seen.append)
+    assert [error.code for error in seen] == [bad_setup]
+    # A prompt fallback still works, and a run that asked for the kill switch stops instead of running unchecked.
+    assert client.get_prompt("greeting", fallback={"content": "hi"}) == {"content": "hi"}
+    for ask in (lambda: client.guard_halt("run-1"), lambda: client.get_prompt("greeting")):
+        with pytest.raises(UncoilError) as caught:
+            ask()
+        assert caught.value.code == bad_setup
+    assert requests == []
+
+
+@pytest.mark.parametrize("bad_setup", BAD_SETUPS, indirect=True)
+def test_a_disabled_client_says_nothing_about_a_wrong_setup(bad_setup):
+    seen = []
+    assert UncoilClient(enabled=False, on_error=seen.append).guard_halt("run-1") == {"halted": False}
+    assert seen == []
 
 
 def test_blank_host_env_falls_back_to_the_region_host(monkeypatch):
@@ -630,5 +675,5 @@ def test_shared_client_with_a_bad_setup_keeps_the_app_running_and_warns_once(mon
     warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Uncoil Warning:")]
     assert len(warnings) == 1
     assert KEY not in warnings[0]
-    assert "Nothing will be recorded" in warnings[0]
+    assert "nothing will be recorded" in warnings[0]
     assert sent == []

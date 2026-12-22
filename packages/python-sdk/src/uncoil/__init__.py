@@ -416,12 +416,22 @@ def flush(timeout: Optional[float] = 10) -> bool:
     return all([live.flush(max(0.0, deadline - time.monotonic())) for live in list(_LIVE_CLIENTS)])
 
 
-def _flush_at_exit(timeout: float = 2) -> None:
-    """Flush only the clients that left flush_on_exit on, sharing one deadline."""
-    deadline = time.monotonic() + timeout
-    for live in list(_LIVE_CLIENTS):
-        if live.flush_on_exit:
-            live.flush(max(0.0, deadline - time.monotonic()))
+def _flush_at_exit(timeout: float = 2, limit: float = 10) -> None:
+    """Flush only the clients that left flush_on_exit on. Gives up after ``timeout`` seconds in which Uncoil accepted
+    nothing, so an unreachable server barely delays the exit, and after ``limit`` seconds in total."""
+    clients = [live for live in list(_LIVE_CLIENTS) if live.flush_on_exit]
+    waiting = clients
+    last = time.monotonic() + limit
+    deadline = min(time.monotonic() + timeout, last)
+    accepted = sum(live._accepted for live in clients)
+    while waiting and time.monotonic() < deadline:
+        waiting = [live for live in waiting if not live.flush(max(0.0, min(0.1, deadline - time.monotonic())))]
+        total = sum(live._accepted for live in clients)
+        if total != accepted:
+            accepted = total
+            deadline = min(time.monotonic() + timeout, last)
+    for live in waiting:
+        live._report_unsent()
 
 
 atexit.register(_flush_at_exit, 2)
@@ -492,6 +502,7 @@ class UncoilClient:
 
     def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, capture_images: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None, spool: Union[bool, str, None] = None):
         self.on_error = on_error
+        self._accepted = 0  # spans Uncoil has accepted; the flush at exit goes on while this grows
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
         self.capture_content = resolve_capture_content(capture_content)
@@ -516,9 +527,12 @@ class UncoilClient:
         self._redactor = build_redactor(**(redact or {}))
         key_region = self._api_key_region(self.api_key)
         # With no region set, the key's own region picks the host, so a US key works without extra config.
+        # A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
+        problem: Optional[UncoilError] = None
         selected_region = (region or (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION")) or key_region or "eu").strip().lower()
         if selected_region not in self.REGION_HOSTS:
-            raise UncoilError("bad_region", f"The region {selected_region!r} is not one Uncoil offers.", "Use region='eu' or region='us' (or set UNCOIL_REGION to one of them).")
+            problem = UncoilError("bad_region", f"The region {selected_region!r} is not one Uncoil offers, so nothing will be recorded.", "Use region='eu' or region='us' (or set UNCOIL_REGION to one of them).")
+            selected_region = key_region or "eu"
         configured_host = (host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip()
         self.host = ((host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip() or self.REGION_HOSTS[selected_region]).rstrip("/")
         try:
@@ -526,7 +540,8 @@ class UncoilClient:
         except ValueError:
             host_name = None
         if not host_name:
-            raise UncoilError("bad_host", f"The host {configured_host!r} is not a valid web address.", "Use a full address such as 'https://eu.cloud.uncoil.dev', or drop the host option and use region='eu' or 'us'.")
+            problem = problem or UncoilError("bad_host", f"The host {configured_host!r} is not a valid web address, so nothing will be recorded.", "Use a full address such as 'https://eu.cloud.uncoil.dev', or drop the host option and use region='eu' or 'us'.")
+            self.host = self.REGION_HOSTS[selected_region]
         parsed_host = urlsplit(self.host)
         if enabled and parsed_host.scheme == "http" and (parsed_host.hostname or "") not in ("localhost", "127.0.0.1", "::1"):
             # Leave out any user:password part so the warning never prints credentials.
@@ -534,7 +549,11 @@ class UncoilClient:
             self._report(UncoilError("insecure_host", f"The host {shown_host!r} uses http, so your API key is sent unencrypted.", "Use an https:// address. Plain http is only safe for local development on localhost."))
         host_region = next((key for key, value in self.REGION_HOSTS.items() if value == self.host), None)
         if key_region and host_region and key_region != host_region:
-            raise UncoilError("region_mismatch", f"Uncoil API key region mismatch: this key belongs to {key_region.upper()}, but the client is configured for {host_region.upper()}.", f"Set region='{key_region}' (or UNCOIL_REGION={key_region}), or create a key in the {host_region.upper()} region.")
+            problem = problem or UncoilError("region_mismatch", f"Uncoil API key region mismatch: this key belongs to {key_region.upper()}, but the client is configured for {host_region.upper()}, so nothing will be recorded.", f"Set region='{key_region}' (or UNCOIL_REGION={key_region}), or create a key in the {host_region.upper()} region.")
+        self._setup_error = problem if enabled else None
+        if self._setup_error:
+            self.api_key = ""
+            self._report(self._setup_error)
         self.project_id = project_id or (os.environ.get("UNCOIL_PROJECT_ID") or "").strip() or None
         self.release = resolve_release(release)
         self.environment = environment
@@ -739,6 +758,7 @@ class UncoilClient:
             accepted = False
             try:
                 accepted = self._post_span(span) is True
+                self._accepted += accepted
             except BaseException:
                 pass  # a failure while reporting (for example a closed stdout) or an exit request must not stop the sender and strand queued spans
             finally:
@@ -748,6 +768,18 @@ class UncoilClient:
                         self._spool.compact()
                 finally:
                     self._queue.task_done()
+
+    def _report_unsent(self) -> None:
+        """Say how many spans were still waiting when the program ended."""
+        unsent = self._queue.unfinished_tasks
+        if not unsent:
+            return
+        kept = self._spool is not None and self._spool.keeps_spans
+        fate = "They are saved on this machine and are sent the next time a program here uses the same API key." if kept else "They are lost."
+        try:
+            self._report(UncoilError("unsent_at_exit", f"The program ended before {unsent} {'span was' if unsent == 1 else 'spans were'} sent.", f"{fate} Call uncoil.flush(timeout=None) at the end of the script to wait for all of them."))
+        except Exception:
+            pass  # stdout may already be closed
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""
@@ -881,6 +913,8 @@ class UncoilClient:
         Raises when the answer cannot be read, so a guarded run stops rather than running unchecked."""
         if not self.enabled:
             return {"halted": False}
+        if self._setup_error:
+            raise self._setup_error
         if not self.api_key:
             raise UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remote_kill_switch off.")
         params = {"runId": run_id, **({"agent": agent} if agent else {})}
@@ -903,6 +937,8 @@ class UncoilClient:
         if cached and cached["expires_at"] > now:
             return cached["value"]
         try:
+            if self._setup_error:
+                raise self._setup_error
             response = (self._http.get if self._http else _requests_fallback.get)(f"{self.host}/api/prompts/{quote(name, safe='')}", headers={"Authorization": f"Bearer {self.api_key}"}, params={"environment": environment}, timeout=10)
             if response.status_code >= 400:
                 status = response.status_code
@@ -1223,12 +1259,7 @@ def _client(client: Optional[UncoilClient]) -> UncoilClient:
     if current is not None:
         return current
     if _default_client is None:
-        try:
-            _default_client = UncoilClient()
-        except UncoilError as error:
-            # Bad environment settings (host, region, key region) must not crash an app that only used the shared client: print the problem once and record nothing.
-            print(f"Uncoil Warning: {error} Nothing will be recorded.")
-            _default_client = UncoilClient(enabled=False, region="eu", host=UncoilClient.REGION_HOSTS["eu"])
+        _default_client = UncoilClient()
     return _default_client
 
 

@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, buildRedactor, sampleBucket } from "../src/index";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UncoilClient, UncoilError, buildRedactor, sampleBucket, span, traceAgent } from "../src/index";
 
 const make = (config: Record<string, unknown> = {}) => new UncoilClient({ apiKey: "test-key", onError: () => {}, ...config });
 const sampledOut = (client: UncoilClient, runId: string, data: Record<string, unknown> = {}) =>
@@ -24,29 +24,47 @@ describe("client config validation", () => {
     expect(() => make({ sampleRate: rate })).not.toThrow();
   });
 
-  it("rejects an invalid host", () => {
-    expect(() => make({ host: "not a url" })).toThrowError(expect.objectContaining({ code: "bad_host" }));
-  });
+  describe.each([
+    [{ UNCOIL_HOST: "not a url" }, "bad_host"],
+    [{ UNCOIL_HOST: "localhost:3000" }, "bad_host"],
+    [{ UNCOIL_HOST: "ftp://x" }, "bad_host"],
+    [{ UNCOIL_REGION: "us" }, "region_mismatch"],
+    [{ UNCOIL_REGION: "uk" }, "bad_region"],
+  ])("with %o", (env, code) => {
+    const apiKey = "uncoil_sk_live_eu_abc";
+    beforeEach(() => {
+      for (const name of ["UNCOIL_HOST", "UNCOIL_REGION", "TRACIFY_HOST", "TRACIFY_REGION", "UNCOIL_DISABLED"]) vi.stubEnv(name, undefined);
+      for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    });
+    afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-  it("rejects an unknown region option or UNCOIL_REGION value", () => {
-    expect(() => make({ region: "uk" })).toThrowError(expect.objectContaining({ code: "bad_region", hint: 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)' }));
-    const saved = process.env.UNCOIL_REGION;
-    process.env.UNCOIL_REGION = "uk";
-    try {
-      expect(() => make()).toThrowError(expect.objectContaining({ code: "bad_region" }));
-      expect(() => make({ region: "us" })).not.toThrow();
-    } finally {
-      if (saved === undefined) delete process.env.UNCOIL_REGION;
-      else process.env.UNCOIL_REGION = saved;
-    }
-  });
+    it("never stops the agent: warns, sends nothing and returns the answer", async () => {
+      const fetched = vi.fn(async () => new Response("{}"));
+      vi.stubGlobal("fetch", fetched);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const agent = traceAgent(async (question: string) => span("lookup", () => `answer to ${question}`), { apiKey, name: "support" });
+      await expect(agent("a")).resolves.toBe("answer to a");
+      await expect(agent("b")).resolves.toBe("answer to b");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toContain("nothing will be recorded");
+      expect(fetched).not.toHaveBeenCalled();
+    });
 
-  it("rejects a host without an http or https scheme", () => {
-    for (const host of ["localhost:3000", "ftp://x"]) {
-      expect(() => make({ host })).toThrowError(expect.objectContaining({ code: "bad_host" }));
-    }
-    expect(() => make({ host: "https://eu.cloud.uncoil.dev" })).not.toThrow();
-    expect(() => make({ host: "http://localhost:3000" })).not.toThrow();
+    it("keeps prompt fallbacks working and stops a run that asked for the kill switch", async () => {
+      const seen: string[] = [];
+      const client = new UncoilClient({ apiKey, onError: (error) => seen.push(error.code) });
+      expect(seen).toEqual([code]);
+      const fallback = { prompt: { id: "p", name: "greeting", type: "text" }, version: { id: "v", version: 1, content: "hi", variables: [], labels: [], createdAt: 0 } } as const;
+      await expect(client.getPrompt("greeting", "production", { fallback: fallback as never })).resolves.toBe(fallback);
+      await expect(client.getPrompt("greeting")).rejects.toMatchObject({ code });
+      await expect(client.guardHalt("run-1")).rejects.toMatchObject({ code });
+    });
+
+    it("says nothing when the client is turned off", async () => {
+      const onError = vi.fn();
+      await expect(new UncoilClient({ apiKey, enabled: false, onError }).guardHalt("run-1")).resolves.toEqual({ halted: false });
+      expect(onError).not.toHaveBeenCalled();
+    });
   });
 
   it("warns once about a plain http host, but not for https or loopback", () => {
@@ -79,10 +97,6 @@ describe("client config validation", () => {
     for (const host of ["https://uncoil.example.com//", "  https://uncoil.example.com/ \n"]) {
       expect((make({ host }) as unknown as { host: string }).host).toBe("https://uncoil.example.com");
     }
-  });
-
-  it("still rejects a key whose region disagrees with the configured one", () => {
-    expect(() => make({ apiKey: "uncoil_sk_live_us_abc", region: "eu" })).toThrowError(expect.objectContaining({ code: "region_mismatch" }));
   });
 
   it("reports a missing key once through onError", () => {

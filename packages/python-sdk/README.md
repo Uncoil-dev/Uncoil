@@ -27,7 +27,7 @@ On Windows PowerShell:
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
-The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch` when you create a `UncoilClient` yourself. The shared client used by `@observe` and `span` never raises into your code: it prints one warning and records nothing. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
+The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then records nothing. A wrong key, region or host never raises into your code: the client prints one warning (or calls `on_error`), and your agent runs as usual. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
 
 3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup and make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
 
@@ -479,7 +479,7 @@ The variable is read when the client is created. Spans sent this way carry `cont
 
 ## Sending spans in the background
 
-Spans are queued and sent from a background thread, so tracing never waits on the network. Spans still queued when the program exits get up to two seconds to send; pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
+Spans are queued and sent from a background thread, so tracing never waits on the network. When the program exits, queued spans are sent for up to 10 seconds, or until Uncoil accepts nothing for two seconds. If some are still waiting then, the SDK prints how many. Pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
 
 ```python
 uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.

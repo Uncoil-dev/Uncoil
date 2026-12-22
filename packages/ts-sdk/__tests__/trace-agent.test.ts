@@ -32,6 +32,23 @@ describe("traceAgent", () => {
     }
   });
 
+  it("keeps `this` for a wrapped class method, also one that streams", async () => {
+    const sent = recordFetch();
+    class Agent {
+      model = "small";
+      async run(question: string) { return `${this.model}: ${question}`; }
+      async *stream() { yield this.model; }
+    }
+    const agent = new Agent();
+    agent.run = traceAgent(agent.run, { apiKey, name: "run" });
+    agent.stream = traceAgent(agent.stream, { apiKey, name: "stream" });
+    await expect(agent.run("hi")).resolves.toBe("small: hi");
+    const items: string[] = [];
+    for await (const item of agent.stream()) items.push(item);
+    expect(items).toEqual(["small"]);
+    expect(sent.map((s) => [s.toolName, s.spanType])).toEqual([["run", "run_end"], ["stream", "run_end"]]);
+  });
+
   it("sends the root as run_end with the agent step type when the call resolves", async () => {
     const sent = recordFetch();
     await expect(traceAgent(async () => "done", { apiKey, name: "helper" })()).resolves.toBe("done");

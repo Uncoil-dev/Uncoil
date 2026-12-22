@@ -222,3 +222,51 @@ def test_a_forked_child_writes_its_own_spool_file(tmp_path, monkeypatch):
     spool.compact()
     assert spool.file != parent_file
     assert "parent-span" in open(parent_file).read() and "child-span" not in open(parent_file).read()
+
+
+EXIT_SCRIPT = """
+import time, uncoil, httpx
+class Slow:
+    left = {answers}
+    def post(self, *args, **kwargs):
+        if Slow.left <= 0:
+            time.sleep(60)
+        Slow.left -= 1
+        time.sleep(0.03)
+        return httpx.Response({status})
+client = uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", spool={spool!r})
+client._http = Slow()
+@uncoil.observe(type="tool", client=client)
+def quick(i):
+    return i
+for i in range(100):
+    quick(i)
+"""
+
+
+def run_exit_script(**options):
+    import subprocess
+    import sys
+    import time
+    started = time.monotonic()
+    done = subprocess.run([sys.executable, "-c", EXIT_SCRIPT.format(**{"spool": False, "status": 202, **options})], capture_output=True, text=True, timeout=40)
+    assert done.returncode == 0, done.stderr
+    return done.stdout, time.monotonic() - started
+
+
+def test_a_short_script_without_flush_sends_every_step_while_uncoil_keeps_answering():
+    out, _ = run_exit_script(answers=1000)  # 100 steps of 30 ms: past the two seconds an unreachable server gets
+    assert "before" not in out
+
+
+def test_a_script_that_ends_with_unsent_steps_says_so_and_does_not_hang(tmp_path):
+    out, seconds = run_exit_script(answers=20)
+    assert "The program ended before 80 spans were sent. They are lost." in out
+    assert seconds < 8
+    out, _ = run_exit_script(answers=20, spool=str(tmp_path))
+    assert "80 spans were sent. They are saved on this machine" in out
+
+
+def test_refused_steps_do_not_hold_up_the_end_of_a_script():
+    out, _ = run_exit_script(answers=1000, status=401)
+    assert "spans were sent" in out

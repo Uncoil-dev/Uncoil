@@ -110,7 +110,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     add("key", "API key", "ok", f"Found {mask_key(key)}")
 
     if wanted and wanted not in REGION_HOSTS:
-        add("region", "Region and host", "fail", f"The region {wanted!r} is not one Uncoil offers.", "Set UNCOIL_REGION to eu or us (or run with --region eu or us); the SDK refuses to start with any other value.")
+        add("region", "Region and host", "fail", f"The region {wanted!r} is not one Uncoil offers.", "Set UNCOIL_REGION to eu or us (or run with --region eu or us); the SDK records nothing with any other value.")
         return report()
     if not target.startswith(("http://", "https://")):
         add("region", "Region and host", "fail", f'The host "{target}" is not a valid web address.', 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.')

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { currentRunId, span, traceAgent, llmCall, GuardStopError } from "../src/index";
+import { currentRunId, flush, span, traceAgent, llmCall, GuardStopError } from "../src/index";
 
 const apiKey = "uncoil_sk_live_eu_test";
 
@@ -247,7 +247,7 @@ describe("traceAgent with a streamed Response", () => {
 
   it("records the size of a body that is not text", async () => {
     const sent = recordFetch();
-    const agent = traceAgent(async function chat() { return new Response(new Uint8Array([0, 255, 1]), { headers: { "Content-Type": "audio/mpeg" } }); }, { apiKey });
+    const agent = traceAgent(async function chat() { return new Response(new ReadableStream({ start: (c) => { c.enqueue(new Uint8Array([0, 255, 1])); c.close(); } }), { headers: { "Content-Type": "audio/mpeg" } }); }, { apiKey });
     await (await agent()).arrayBuffer();
     expect(oneRun(sent, [])).toMatchObject({ output: "[audio/mpeg, 3 bytes]" });
   });
@@ -307,15 +307,24 @@ describe("traceAgent with a streamed Response", () => {
   it("does not fail the run when the request it answers was aborted", async () => {
     const sent = recordFetch();
     const tab = new AbortController();
-    const agent = traceAgent(async function chat(request: Request) {
+    const agent = traceAgent(async function chat(_request: unknown, signal: AbortSignal) {
       return new Response(new ReadableStream({
-        start: (controller) => request.signal.addEventListener("abort", () => controller.error(request.signal.reason)),
+        start: (controller) => signal.addEventListener("abort", () => controller.error(signal.reason)),
       }));
     }, { apiKey });
-    const reading = (await agent(new Request("http://localhost/chat", { signal: tab.signal }))).text();
+    const open = await Promise.all([
+      agent(new Request("http://localhost/chat", { signal: tab.signal }), tab.signal), agent({ signal: tab.signal }, tab.signal), agent("hi", tab.signal),
+    ]);
+    const readings = Promise.allSettled(open.map((response) => response.text()));
     tab.abort();
-    await expect(reading).rejects.toMatchObject({ name: "AbortError" });
-    expect(oneRun(sent, [])).toMatchObject({ spanType: "run_end", metadata: { cancelled: true } });
+    for (const reading of await readings) expect(reading).toMatchObject({ status: "rejected", reason: { name: "AbortError" } });
+    expect(sent.map((s) => [s.spanType, (s.metadata as { cancelled?: boolean }).cancelled])).toEqual(Array(3).fill(["run_end", true]));
+    // A timeout is a failure, not a reader that left.
+    const timeout = new AbortController();
+    const late = (await agent("hi", timeout.signal)).text();
+    timeout.abort(new DOMException("too slow", "TimeoutError"));
+    await expect(late).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(sent[3]).toMatchObject({ spanType: "error", errorMessage: "too slow" });
   });
 
   it("keeps two answers read in turns apart", async () => {
@@ -329,9 +338,10 @@ describe("traceAgent with a streamed Response", () => {
 
   it("keeps the class of a framework's own Response", async () => {
     recordFetch();
+    const words = (list: string[]) => new ReadableStream({ start: (c) => { c.enqueue(encode(list.join(" "))); c.close(); } });
     class RouteResponse extends Response { mark() { return "ok"; } }
-    class Odd extends Response { constructor(readonly words: string[]) { super(words.join(" ")); } }
-    const route = await traceAgent(async () => new RouteResponse("hi", { status: 201 }), { apiKey })();
+    class Odd extends Response { constructor(list: string[]) { super(words(list)); } }
+    const route = await traceAgent(async () => new RouteResponse(words(["hi"]), { status: 201 }), { apiKey })();
     expect([route.mark(), route.status, await route.text()]).toEqual(["ok", 201, "hi"]);
     expect(await (await traceAgent(async () => new Odd(["a", "b"]), { apiKey })()).text()).toBe("a b");
   });
@@ -340,9 +350,66 @@ describe("traceAgent with a streamed Response", () => {
     const sent = recordFetch();
     const used = new Response("read");
     await used.text();
-    for (const response of [new Response(null, { status: 204 }), Response.redirect("http://localhost/"), Response.json({ ok: true }), used]) {
+    const whole = [
+      new Response(null, { status: 204 }), Response.redirect("http://localhost/"), Response.json({ ok: true }), used,
+      new Response("text"), new Response("<p>hi</p>", { headers: { "Content-Type": "text/html" } }), new Response(new Uint8Array(3)),
+      new Response(new Blob(["blob"])), new Response(new URLSearchParams("a=1")), new Response("{}", { headers: { "Content-Type": "application/problem+json" } }),
+    ];
+    for (const [i, response] of whole.entries()) {
       expect(await traceAgent(async () => response, { apiKey })()).toBe(response);
+      expect(sent[i]).toMatchObject({ spanType: "run_end" });
     }
-    expect(sent.map((s) => s.spanType)).toEqual(["run_end", "run_end", "run_end", "run_end"]);
+    expect(await whole[4]!.text()).toBe("text");
+    expect(sent).toHaveLength(whole.length);
+  });
+
+  it("sends the end of the run before the body ends when the route flushed before it returned", async () => {
+    const arrived: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      arrived.push(JSON.parse(init.body).spanType);
+      return new Response("{}");
+    });
+    const route = async (early: boolean) => {
+      const response = await traceAgent(chat, { apiKey })();
+      if (early) await flush();
+      return response.text();
+    };
+    expect(await route(true)).toBe("x1 x2");
+    expect(arrived[arrived.length - 1]).toBe("run_end");
+    arrived.length = 0;
+    await route(false);
+    expect(arrived).not.toContain("run_end"); // without an early flush the reader never waits for the network
+    await flush();
+    expect(arrived).toContain("run_end");
+  });
+
+  it("does not hold the end of the body for long when Uncoil hangs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      vi.stubGlobal("fetch", () => new Promise(() => {}));
+      const response = await traceAgent(chat, { apiKey })();
+      void flush();
+      const text = response.text();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await text).toBe("x1 x2");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("is cancelled, not failed, when the agent's stream breaks just before the body is cancelled", async () => {
+    const sent = recordFetch();
+    const tab = new AbortController();
+    const agent = traceAgent(async function chat(_messages: string[], signal: AbortSignal) {
+      return new Response(new ReadableStream({
+        start: (controller) => signal.addEventListener("abort", () => controller.error(signal.reason)),
+      }));
+    }, { apiKey });
+    const reader = (await agent([], tab.signal)).body!.getReader();
+    const reading = reader.read().catch(() => {});
+    tab.abort();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await reader.cancel().catch(() => {}); // rejects like the plain stream, which is already broken
+    await reading;
+    expect(oneRun(sent, [])).toMatchObject({ spanType: "run_end", metadata: { cancelled: true } });
   });
 });

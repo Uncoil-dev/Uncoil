@@ -152,9 +152,15 @@ export async function POST(request: Request) {
 
 The status, headers and bytes stay the same, and each chunk is passed on as it arrives. The run's output is the text of the
 body; for audio, images and other data it is the type and size. An error in the stream fails the run. When the reader leaves,
-the agent's stream is cancelled and the run ends as completed with `cancelled: true`. A body that nobody reads or cancels
-never ends its run. A response with the type `application/json` or without a body ends its run at once. On serverless, do not
-call `await flush()` before you return a streamed response: the run has not ended yet at that point.
+the agent's stream is cancelled and the run ends as completed with `cancelled: true`. A stream that nobody reads or cancels
+never ends its run.
+
+A route that calls `await flush()` before it returns the stream works too: the end of the answer then waits until the last
+steps are sent, for up to 2 seconds. The text itself is not delayed. With `after()` the reader never waits.
+
+A response that is not a stream ends its run at once: text, HTML, JSON, bytes, a `Blob`, a form or no body. In Bun these, apart
+from JSON and an empty body, end their run when the body has been read. A body passed on from `fetch` counts as a stream when
+its type is an event stream or JSON lines.
 
 ### Stop runaway loops
 

@@ -432,6 +432,10 @@ function isRetryableError(error: unknown, retryableErrors: string[]): boolean {
 }
 
 const pendingSends = new Set<Promise<unknown>>();
+/** Counts flush() calls, so a streamed answer can tell that its route sends its spans before it returns. */
+let flushCalls = 0;
+/** How long the end of such an answer may wait for the run's last spans. */
+const STREAM_END_WAIT_MS = 2_000;
 
 async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise<boolean> {
   if (sends.size === 0) return true;
@@ -457,6 +461,7 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
  * Resolves to false if sends are still in flight after `timeoutMs`.
  */
 export function flush(timeoutMs = 10_000): Promise<boolean> {
+  flushCalls++;
   return waitFor(pendingSends, timeoutMs);
 }
 
@@ -764,6 +769,7 @@ export class UncoilClient {
    * Resolves to false if sends are still in flight after `timeoutMs`.
    */
   flush(timeoutMs = 10_000): Promise<boolean> {
+    flushCalls++;
     return waitFor(this.pendingAll, timeoutMs);
   }
 
@@ -1340,10 +1346,27 @@ function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: 
   });
 }
 
-/** JSON is sent in one piece, so only other bodies count as a stream. */
+/**
+ * Whether a response still streams. Event streams and JSON lines do, and `application/json` counts as one piece. For the
+ * other types the body decides: text, bytes, a Blob or a form makes a byte stream, which can hand out a "byob" reader,
+ * and a plain ReadableStream cannot. Bun refuses that reader for every body, so there they all count as streams.
+ */
 function isStreamedResponse(value: unknown): value is Response {
-  return typeof Response === 'function' && value instanceof Response && value.body !== null && !value.bodyUsed && !value.body.locked
-    && !/^application\/json\s*(;|$)/i.test(value.headers.get('content-type') ?? '');
+  if (typeof Response !== 'function' || !(value instanceof Response) || !value.body || value.bodyUsed || value.body.locked) return false;
+  const type = value.headers.get('content-type') ?? '';
+  if (/event-stream|ndjson|jsonl|json-seq/i.test(type)) return true;
+  if (/^application\/json\s*(;|$)/i.test(type)) return false;
+  try {
+    value.body.getReader({ mode: 'byob' }).releaseLock();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a signal was aborted by someone leaving. A timeout, or an abort with the app's own error, is a failure. */
+function wasAborted(value: unknown) {
+  return typeof AbortSignal === 'function' && value instanceof AbortSignal && value.aborted && /abort/i.test(String(value.reason?.name));
 }
 
 /** The same response around another body. A framework's own class (NextResponse) is kept if its constructor takes a body. */
@@ -1371,16 +1394,29 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
   let text = '';
   let bytes = 0;
   let left = false;
+  let over = false;
+  let flushedBefore: boolean | undefined;
+  const flushesAtReturn = flushCalls;
   let reader: ReadableStreamDefaultReader<Uint8Array>;
   let settle!: (error?: { cause: unknown }) => void;
   const ended = new Promise<void>((resolve, reject) => { settle = (error) => error ? reject(error.cause) : resolve(); });
 
-  // Waits until the run is recorded, not until it is sent. How the run ended never changes what the reader gets.
-  const end = (error?: { cause: unknown }) => {
-    step.setOutput(isText ? text : `[${type}, ${bytes} bytes]`);
-    if (left) step.metadata.cancelled = true;
-    settle(left ? undefined : error);
-    return finished().then(() => {}, () => {});
+  // Waits until the run is recorded. How the run ended never changes what the reader gets.
+  const end = async (error?: { cause: unknown }) => {
+    if (!over) {
+      over = true;
+      step.setOutput(isText ? text : `[${type}, ${bytes} bytes]`);
+      if (left) step.metadata.cancelled = true;
+      settle(left ? undefined : error);
+    }
+    await finished().catch(() => {});
+    // A route that called flush() before it returned may be frozen once the body ends, so its last spans go first.
+    // Only what is waiting now: on a busy server new spans keep coming.
+    if (flushedBefore) {
+      const sends = new Set<Promise<unknown>>();
+      sends.add(Promise.allSettled([...pendingSends]).then(() => sends.clear()));
+      await waitFor(sends, STREAM_END_WAIT_MS);
+    }
   };
   const keep = (chunk: unknown) => {
     if (!(chunk instanceof Uint8Array)) return;
@@ -1391,12 +1427,14 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
 
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      flushedBefore ??= flushCalls !== flushesAtReturn;
       let result: ReadableStreamReadResult<Uint8Array>;
       try {
         result = await stepContext.run(context, () => reader.read());
       } catch (error) {
-        // A closed tab aborts the request, which can break the agent's stream before the body itself is cancelled.
-        left ||= args.some((arg) => typeof Request === 'function' && arg instanceof Request && arg.signal.aborted);
+        // A closed tab aborts the request, which can break the agent's stream just before the body itself is cancelled.
+        await sleep(0);
+        left ||= args.some((arg) => wasAborted(arg) || wasAborted((arg as { signal?: unknown } | undefined)?.signal));
         await end({ cause: error });
         throw error;
       }
@@ -1411,9 +1449,10 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
     },
     async cancel(reason) {
       left = true;
+      flushedBefore ??= flushCalls !== flushesAtReturn;
       const stopped = stepContext.run(context, () => reader.cancel(reason));
-      void end();
-      await stopped;
+      const recorded = end();
+      try { await stopped; } finally { await recorded; }
     },
   }, { highWaterMark: 0 });
 

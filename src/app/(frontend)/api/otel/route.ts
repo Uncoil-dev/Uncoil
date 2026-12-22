@@ -21,7 +21,7 @@ import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, getStrings, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
-import { TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
+import { countRepeatedCallsOnce, type ModelCall, TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
 import { getStoredUsage } from "@/lib/tinybird";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
@@ -199,6 +199,8 @@ function mapGenAiEvents(events: OtlpSpan["events"]): { input?: string; output?: 
 // `gen_ai.input.messages` / `gen_ai.output.messages` hold a JSON list of { role, parts: [{ type, content }] }.
 // Text parts become the same shape as GenAI events: one input message is its text, several a JSON list
 // of { role, content }; outputs are joined. Anything that does not parse is kept as sent.
+// With content capture off some exporters still send the list with only the type, id and tool name of each part.
+// That is the same as no text, except for a reply that names the tools it calls.
 function semconvMessages(value: string, isInput: boolean): string {
   let parsed: unknown;
   try {
@@ -212,7 +214,12 @@ function semconvMessages(value: string, isInput: boolean): string {
     const content = parts.map((part: { content?: unknown }) => (typeof part?.content === "string" ? part.content : "")).filter(Boolean).join("\n");
     return content ? [{ role: typeof message.role === "string" ? message.role : "user", content }] : [];
   });
-  if (messages.length === 0) return value;
+  if (messages.length === 0) {
+    const bareKeys = isInput ? ["type", "id", "name"] : ["type", "id"];
+    const bare = parsed.every((message: { parts?: unknown }) =>
+      Array.isArray(message?.parts) && message.parts.every((part) => Object.keys(part ?? {}).every((key) => bareKeys.includes(key))));
+    return bare ? "" : value;
+  }
   if (!isInput) return messages.map((message) => message.content).join("\n");
   return messages.length === 1 ? messages[0].content : JSON.stringify(messages);
 }
@@ -386,6 +393,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         break;
       case "gen_ai.input.messages": // GenAI semantic conventions 1.37+ (LiteLLM, newer OpenTelemetry instrumentations)
         input = semconvMessages(val, true);
+        if (val && !input) metadata.contentRecorded = false;
         break;
       case "gen_ai.completion":
       case "ai.output":
@@ -395,6 +403,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         break;
       case "gen_ai.output.messages":
         output = semconvMessages(val, false);
+        if (val && !output) metadata.contentRecorded = false;
         break;
       case "gen_ai.tool.call.arguments":
         input ??= val;
@@ -630,6 +639,8 @@ async function handlePost(request: NextRequest) {
   const agentsWithUsage = new Map<string, SpanEvent[]>();
   const parentsInRequest: [string, string][] = [];
   const traceBySpan = new Map<unknown, string>();
+  /** By trace and span id, so a step sent twice in one export is looked at once. */
+  const modelCalls = new Map<string, ModelCall>();
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
@@ -662,6 +673,8 @@ async function handlePost(request: NextRequest) {
         const isAgentStep = Boolean(attrs.spanType || attrs.toolName || attrs.modelId);
         if (!input && !output && !isRootSpan && !isAgentStep) continue;
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
+        // The same mark the SDKs set with content capture off, so the trace view says the text was not recorded.
+        if (isAgentStep && !input && !attrs.output && !fromEvents.output) attrs.metadata.contentRecorded = false;
 
         // Use traceId as runId (or a custom attribute override)
         const ownRunId = getAttr(otelSpan.attributes, "ai.run.id");
@@ -721,10 +734,18 @@ async function handlePost(request: NextRequest) {
         mapped.push(payload);
         // `ai.span.type` is set by hand, so usage on such a step is taken as its own.
         const isAgent = attrs.spanType === "internal" && getAttr(otelSpan.attributes, "ai.span.type") === undefined;
+        if (!isAgent && inputTokens + outputTokens > 0) {
+          modelCalls.set(`${otelSpan.traceId}:${otelSpan.spanId}`, {
+            step: payload, traceId: otelSpan.traceId, scope: scopeSpans.scope?.name ?? "",
+            responseId: getAttr(otelSpan.attributes, "gen_ai.response.id") ?? "",
+          });
+        }
         if (isAgent && inputTokens + outputTokens + cost.costUsd > 0) agentsWithUsage.set(runId, [...(agentsWithUsage.get(runId) ?? []), payload]);
       }
     }
   }
+
+  countRepeatedCallsOnce([...modelCalls.values()]);
 
   // Only new spans take up plan room, so resent or skipped ones cannot get an export refused near the limit.
   const seenKeyOf = (span: SpanEvent) => `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;

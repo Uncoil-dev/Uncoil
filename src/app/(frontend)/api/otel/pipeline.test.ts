@@ -256,3 +256,59 @@ test("a resend is recognized when a step was stored but could not be remembered"
   expect(services.stored.map((row) => row.spanId)).toEqual(["plan", "root", "lookup"]);
   expect(counted()).toEqual([3, 3]);
 });
+
+// One call reported by the framework and by the model client it uses, as Pydantic AI and the OpenAI instrumentation do.
+const reported = (spanId: string, parentSpanId: string, scope: string, responseId?: string, extra: Record<string, string> = {}, calls = 1) => {
+  const step = genAi(spanId, parentSpanId, "chat", calls);
+  const more = { ...(responseId ? { "gen_ai.response.id": responseId } : {}), ...extra };
+  return { scope, ...step, attributes: [...step.attributes, ...Object.entries(more).map(([key, stringValue]) => ({ key, value: { stringValue } }))] };
+};
+
+async function sendScoped(...spans: ReturnType<typeof reported>[]) {
+  const scopeSpans = spans.map(({ scope, ...step }) => ({ scope: { name: scope }, spans: [step] }));
+  const response = await POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: `Bearer ${sender}`, "content-type": "application/json" },
+    body: JSON.stringify({ resourceSpans: [{ scopeSpans }] }),
+  }) as never);
+  expect(response.status).toBe(202);
+}
+
+test.each([
+  ["nested, with the same response id", [reported("client", "framework", "openai", "r1"), reported("framework", "root", "pydantic", "r1")]],
+  ["side by side, with the same response id", [reported("client", "root", "openai", "r1"), reported("framework", "root", "langchain", "r1")]],
+  ["nested, without a response id", [reported("client", "framework", "openai"), reported("framework", "root", "pydantic", "r1")]],
+  ["by three instrumentations", [reported("client", "mid", "openai", "r1"), reported("mid", "framework", "langchain", "r1"), reported("framework", "root", "pydantic", "r1")]],
+  ["twice in one export", [reported("client", "framework", "openai", "r1"), reported("client", "framework", "openai", "r1"), reported("framework", "root", "pydantic", "r1")]],
+])("a model call reported %s is counted once", async (_case, spans) => {
+  await sendScoped(...spans);
+  expect(services.stored).toHaveLength(new Set(spans.map((step) => step.spanId)).size);
+  expect(services.stored.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(1000);
+  expect(storedCost()).toBeCloseTo(0.0075, 6);
+  const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
+  expect(row.totalCostUsd).toBeCloseTo(0.0075, 6);
+});
+
+test.each([
+  ["with different response ids", [reported("a", "root", "openai", "r1"), reported("b", "a", "pydantic", "r2")]],
+  ["side by side without response ids", [reported("a", "root", "openai"), reported("b", "root", "pydantic")]],
+  ["from one instrumentation", [reported("a", "root", "openai", "r1"), reported("b", "root", "openai", "r1")]],
+  ["in different traces", [reported("a", "root", "openai", "r1"), { ...reported("b", "root", "pydantic", "r1"), traceId: "t2" }]],
+])("two model calls %s both count", async (_case, spans) => {
+  await sendScoped(...spans);
+  expect(storedCost()).toBeCloseTo(0.015, 6);
+});
+
+test("a model call inside another with other usage keeps its own", async () => {
+  await sendScoped(reported("inner", "outer", "openai", undefined, {}, 2), reported("outer", "root", "pydantic"));
+  expect(storedCost()).toBeCloseTo(0.0225, 6);
+});
+
+test("a call reported twice keeps the cost its sender gave, then the step with text", async () => {
+  const cost = { "gen_ai.usage.cost": "0.02" };
+  await sendScoped(reported("client", "framework", "openai", "r1", cost), reported("framework", "root", "pydantic", "r1", { "gen_ai.prompt": "hi" }));
+  expect(services.stored.map((row) => [row.spanId, row.costUsd, row.metadata.costSource])).toEqual([["client", 0.02, undefined], ["framework", 0, undefined]]);
+  services.stored = [];
+  await sendScoped(reported("client2", "framework2", "openai", "r2"), reported("framework2", "root", "pydantic", "r2", { "gen_ai.prompt": "hi" }));
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client2", 0], ["framework2", 1000]]);
+});

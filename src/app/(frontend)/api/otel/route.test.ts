@@ -287,6 +287,30 @@ test("agent steps sent without their content are kept, and other empty steps are
   assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.costUsd, data.inputTokens]), [["model", 0.0075, 1000], ["tool", 0, 0], ["agent", 0, 0]]);
 });
 
+test("steps sent without their text are marked as not recorded", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const model = [attr("gen_ai.operation.name", "chat"), attr("gen_ai.request.model", "gpt-4o")];
+  const messages = (role: string, ...parts: object[]) => JSON.stringify([{ role, parts }]);
+  await exportSpans([
+    span({ spanId: "bare", parentSpanId: "root", attributes: model }),
+    span({ spanId: "failed", parentSpanId: "root", attributes: model, status: { code: 2, message: "rate limited" } }),
+    // Pydantic AI with content off sends the messages without their text.
+    span({ spanId: "answer", parentSpanId: "root", attributes: [...model, attr("gen_ai.input.messages", messages("user", { type: "text" })), attr("gen_ai.output.messages", messages("assistant", { type: "text" }))] }),
+    span({ spanId: "calls", parentSpanId: "root", attributes: [...model, attr("gen_ai.input.messages", messages("user", { type: "tool_call_response", id: "c1", name: "search" })), attr("gen_ai.output.messages", messages("assistant", { type: "tool_call", id: "c2", name: "refund" }))] }),
+    span({ spanId: "text", parentSpanId: "root", attributes: [...model, attr("ai.output", "hi")] }),
+    span({ spanId: "root" }),
+  ]);
+
+  assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.input, data.output, (data.metadata as { contentRecorded?: boolean }).contentRecorded]), [
+    ["bare", "", "", false],
+    ["failed", "", "rate limited", false],
+    ["answer", "", "", false],
+    ["calls", "", '[{"role":"assistant","parts":[{"type":"tool_call","id":"c2","name":"refund"}]}]', false],
+    ["text", "", "hi", undefined],
+    ["root", "", "", undefined],
+  ]);
+});
+
 test("indexed OpenInference and OpenLLMetry message attributes become input, output and tool calls", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   await exportSpans([

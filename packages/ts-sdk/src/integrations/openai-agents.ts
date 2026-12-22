@@ -10,6 +10,8 @@ type LiveSpan = {
   startedAt: number;
   /** Prompts, answers or tool inputs were seen here, so the runner has `traceIncludeSensitiveData` on. */
   hasContent?: boolean;
+  /** A model call ended without its prompt or answer, which is how the flag looks when it is off. */
+  contentWithheld?: boolean;
 };
 /** An agent run that failed, with the spans it ran inside. */
 type Failure = { error: Error; at: number; inside: Set<string> };
@@ -66,17 +68,29 @@ export class UncoilTracingProcessor {
     if (!own || !["function", "generation", "response"].includes(data.type)) return;
     // A tool's output can be the SDK's own error text, so only its input counts.
     const content = data.type === "function" ? [data.input] : [data.input, data._input, data.output, data._response];
-    if (!content.some((value) => value && value.length !== 0)) return;
-    own.hasContent = true;
+    const mark = content.some((value) => value && value.length !== 0) ? "hasContent" : "contentWithheld";
+    if (mark === "contentWithheld" && data.type === "function") return;
+    own[mark] = true;
     for (const [, live] of this.around(span)) {
       if (live.type === "function") return;
-      live.hasContent = true;
+      live[mark] = true;
     }
   }
 
   private contentAllowed(span: Value): boolean {
-    if (this.live.get(span.spanId)?.hasContent) return true;
-    if (["agent", "task"].includes(span.spanData?.type)) return false;
+    const own = this.live.get(span.spanId);
+    if (own?.hasContent) return true;
+    if (own?.type === "agent" || own?.type === "task") {
+      // Versions with task spans leave private text out of these errors themselves (from 0.14.3; task spans came in
+      // 0.14.0), so a run that failed before any model call can still say why.
+      if (own.contentWithheld) return false;
+      if (own.type === "task") return true;
+      for (const [, live] of this.around(span)) {
+        if (live.type === "function") return false;
+        if (live.type === "task") return true;
+      }
+      return false;
+    }
     for (const [, live] of this.around(span)) {
       if (live.type === "function") return false;
       if (live.type === "agent") return Boolean(live.hasContent);
@@ -99,16 +113,20 @@ export class UncoilTracingProcessor {
 
   /**
    * A trace has no error of its own, so its agent runs decide whether it failed. A failure stands until an agent run
-   * that started after it, or one that it ran inside, succeeds. One that was already going in parallel does not count.
+   * that started after it, or one that it ran inside, succeeds. One that was already going in parallel does not count,
+   * and neither do the handoffs and agents called inside it. Versions without task spans (before 0.14.0) do not tie a
+   * handoff to its run, so there it counts as a new agent run.
    */
   private noteOutcome(span: Value, error: Error | undefined) {
     const trace = this.traces.get(span.traceId);
     const own = this.live.get(span.spanId);
     if (!trace || !own || !["task", "agent"].includes(own.type)) return;
     // Older versions leave this bare message on the agent when an errorHandlers.maxTurns handler answered instead.
+    const around = [...this.around(span)];
+    const runStart = Math.min(own.startedAt, ...around.filter(([, live]) => ["task", "agent"].includes(live.type)).map(([, live]) => live.startedAt));
     const failed = error && span.error.message !== "Max turns exceeded";
-    trace.failures = trace.failures.filter((failure) => !failure.inside.has(span.spanId) && (failed || own.startedAt < failure.at));
-    if (failed) trace.failures.push({ error, at: ++this.clock, inside: new Set([...this.around(span)].map(([id]) => id)) });
+    trace.failures = trace.failures.filter((failure) => !failure.inside.has(span.spanId) && (failed || runStart < failure.at));
+    if (failed) trace.failures.push({ error, at: ++this.clock, inside: new Set(around.map(([id]) => id)) });
   }
 
   async start() {}

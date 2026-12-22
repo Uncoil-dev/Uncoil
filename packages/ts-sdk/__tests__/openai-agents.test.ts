@@ -140,6 +140,46 @@ describe("UncoilTracingProcessor", () => {
     expect(by("trace_1").spanType).toBe("error");
   });
 
+  it.each([
+    ["hands off", null],
+    ["calls an agent as a tool", { type: "function", name: "ask", input: "{}" }],
+  ])("keeps a failure when a parallel run %s after it", async (_, between) => {
+    const p = new UncoilTracingProcessor({ client: telemetry });
+    await begin(p);
+    const bad = span("k1", null, { type: "task", name: "bad" });
+    const good = span("k2", null, { type: "task", name: "good" });
+    await p.onSpanStart(bad);
+    await p.onSpanStart(good);
+    await p.onSpanEnd({ ...bad, error: boom });
+    if (between) await p.onSpanStart(span("f1", "k2", between));
+    await step(p, span("a2", between ? "f1" : "k2", { type: "agent", name: "second" }));
+    await p.onSpanEnd(good);
+    await p.onTraceEnd({ traceId: "trace_1" });
+    expect(by("trace_1").spanType).toBe("error");
+  });
+
+  it("shows why a run failed before any model call", async () => {
+    const p = new UncoilTracingProcessor({ client: telemetry });
+    await begin(p);
+    const task = span("k1", null, { type: "task", name: "flow" });
+    await p.onSpanStart(task);
+    await step(p, span("a1", "k1", { type: "agent", name: "bot" }), {}, boom);
+    await p.onSpanEnd({ ...task, error: boom });
+    await p.onTraceEnd({ traceId: "trace_1" });
+    for (const id of ["a1", "trace_1"]) expect(by(id).errorMessage).toBe("Error in agent run: Error: boom");
+  });
+
+  it("leaves the cause out inside a task too, once a model call came without its content", async () => {
+    const p = new UncoilTracingProcessor({ client: telemetry });
+    await begin(p);
+    const task = span("k1", null, { type: "task", name: "flow" });
+    await p.onSpanStart(task);
+    await step(p, span("m1", "k1", { type: "generation" }));
+    await p.onSpanEnd({ ...task, error: boom });
+    await p.onTraceEnd({ traceId: "trace_1" });
+    expect(by("trace_1").errorMessage).toBe("Error in agent run");
+  });
+
   it("completes the run when an agent copes with a failed agent it called as a tool", async () => {
     const p = new UncoilTracingProcessor({ client: telemetry });
     await begin(p);

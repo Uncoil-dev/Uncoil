@@ -73,7 +73,7 @@ function howToCheck(failing: FixPromptSpan, loopSentence: boolean, ruleCheck?: s
   if (loopSentence) lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
   if (ruleCheck) lines.push(clean(ruleCheck));
   else if (!loopSentence) lines.push(`Re-run this input with the recorded tool responses mocked and confirm ${name} no longer fails.`);
-  lines.push(`After ${RUNS_BEFORE_VERDICT} more runs, open the error group and press Check fix, or run \`uncoil verify\` with the run id below.`);
+  lines.push(`When the fix is live, save a note with the run id below: \`npx @uncoil.dev/sdk fix <run id> "what you changed"\`. After ${RUNS_BEFORE_VERDICT} more runs, \`npx @uncoil.dev/sdk verify <run id>\` compares the runs before and after it. Both work in Python projects too.`);
   return lines.map((line) => `- ${line}`).join("\n");
 }
 /** The rule-based cause and fix for this error, when a rule matches. Nothing is guessed when none does. */

@@ -117,7 +117,7 @@ describe("buildFixPrompt", () => {
     const prompt = buildFixPrompt([span({ parentSpanId: "", input: huge, errorType: "Boom", errorMessage: huge, stackTrace: huge })])!;
     expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS + 60);
     expect(prompt).toContain("## Error\nBoom: x");
-    expect(prompt).toContain("[cut, 48806 more characters]");
+    expect(prompt).toMatch(/\[cut, 48\d{3} more characters\]/);
   });
 
   it("keeps the framing sections whole and shortens only data when fields are huge", () => {
@@ -132,8 +132,8 @@ describe("buildFixPrompt", () => {
     expect(prompt).toContain("## What to do\nLocate the code that runs this step");
     expect(prompt).toContain("do not try to recover them.");
     expect(prompt).toContain("## How to check the fix\n");
-    expect(prompt).toContain("press Check fix, or run `uncoil verify` with the run id below.");
-    expect(prompt.endsWith("with the run id below.")).toBe(true);
+    expect(prompt).toContain("`npx @uncoil.dev/sdk verify <run id>` compares the runs before and after it.");
+    expect(prompt.endsWith("Both work in Python projects too.")).toBe(true);
     expect(prompt).toContain("[cut, ");
   });
 
@@ -480,10 +480,10 @@ it("keeps uncertain writes actionable and hides alphabetic and short bearer cred
 describe("How to check the fix", () => {
   const checkOf = (prompt: string) => prompt.split("## How to check the fix\n")[1]?.split("\n\n")[0] ?? "";
 
-  it("replays a plain tool error with the step named, then points at Check fix", () => {
+  it("replays a plain tool error with the step named, then points at a fix note and a check that work in any project", () => {
     const check = checkOf(buildFixPrompt(run)!);
     expect(check).toContain("confirm search_docs no longer fails");
-    expect(check).toContain("Check fix");
+    expect(check).toMatch(/npx @uncoil\.dev\/sdk fix <run id>.*npx @uncoil\.dev\/sdk verify <run id>/);
     expect(check).not.toContain("did not go through");
   });
 

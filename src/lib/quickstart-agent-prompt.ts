@@ -8,11 +8,11 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
   const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
   const login = `${loginCommand}${region === "us" ? " --region us" : ""}`;
   const install = python
-    ? "pip install \"uncoil-sdk[login]\" (use the project's own tool, such as uv or poetry, if it has one)"
+    ? "pip install \"uncoil-sdk[login]\" (in the project's own virtual environment, with its own tool, such as uv or poetry, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml."
     : "npm install @uncoil.dev/sdk (use the project's own package manager: npm, pnpm, yarn or bun)";
   const tracing = python
     ? "Call uncoil.init() once at startup, before the first model call:\n     import uncoil\n     uncoil.init()"
-    : 'Call init() once at startup, before the first model call. With the Vercel AI SDK skip this step, since init() does not see its calls:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;';
+    : 'Call init() once at startup, before the first model call. With the Vercel AI SDK or plain fetch skip this step, since init() does not see those calls:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;';
   const loadKey = python ? "" : " Next.js and Vite load .env.local on their own. For plain Node run scripts with: node --env-file=.env.local <file>.";
   const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
   const doctorPass = 'It must name the project under "Traces will land in". Its test trace is not my agent, so a pass does not finish the setup.';
@@ -20,12 +20,12 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
   // init() alone records each model call as its own run, which splits one agent run and leaves its tools out.
   const routes = python
     ? [
-        '- My own loop with openai or Anthropic: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, and run each tool inside: with uncoil.span("tool_name", type="tool"):',
+        '- My own loop with openai or Anthropic: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, and run each tool inside: with uncoil.span("tool_name", type="tool", input=args) as step: and call step.set_output(result) in it.',
         "- LangChain or LangGraph: uncoil.init() already groups the run. Change nothing.",
         "- OpenAI Agents SDK: remove uncoil.init() and call add_trace_processor(uncoil.openai_agents_processor()) once at startup, so no call is recorded twice.",
       ]
     : [
-        '- My own loop with openai or Anthropic: wrap the function that runs the agent with traceAgent(fn, { name: "my-agent" }), and run each tool with span("tool_name", fn, { type: "tool" }).',
+        '- My own loop with openai or Anthropic: wrap the function that runs the agent with traceAgent(fn, { name: "my-agent" }), and run each tool with span("tool_name", fn, { type: "tool", input: args }).',
         "- Vercel AI SDK: wrap the model with wrapLanguageModel({ model, middleware: uncoilMiddleware() }), the tools with traceTools(tools), and the agent function with traceAgent.",
         "- LangChain or LangGraph: remove init() and pass callbacks: [new UncoilLangGraphHandler()] when you invoke it, so no call is recorded twice.",
         "- OpenAI Agents SDK: remove init() and call addTraceProcessor(new UncoilTracingProcessor()) once at startup, so no call is recorded twice.",
@@ -40,20 +40,21 @@ This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hos
 1. Look at the project first: which model SDK does it use (openai, Anthropic, Vercel AI SDK, LangGraph, OpenAI Agents SDK or something else)? Tell me in one line.
 2. Install: ${install}
 3. Sign me in. Run: ${login}
-   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.
+   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. The command waits for me, so run it in the background. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.
 4. Check that .env.local is in .gitignore. Never print or commit it.${loadKey}
 5. Add tracing. ${tracing}
    Never put the key in browser or client code.
 6. Make one agent run show up as one run with its tool calls. Use the line that fits this project:
    ${routes.join("\n   ")}
-   - Another model library, such as LiteLLM: init() does not see its calls. Do the same as for my own loop, and run each model call inside a span with type "llm" too.
+   - Another model library, such as LiteLLM, or plain ${python ? "requests" : "fetch"}: init() does not see those calls. Do the same as for my own loop, and run each model call inside a span with type "llm" too. Set its model and tokens from the reply, or the cost is missing: ${python ? "step.set(model=..., input_tokens=..., output_tokens=...)" : "step.set({ model, inputTokens, outputTokens })"}
    - Another agent framework: follow https://www.uncoil.dev/docs/provider-integrations
 7. Run the agent once for real, on a task that uses a tool. Ask me first if that could send a message, spend money or change live data.
 8. Check the key and connection. Run: ${doctor}
-   ${doctorPass} If a line is marked ✗, fix the cause and run it again.
+   ${doctorPass} If a line is marked ✗, fix the cause and run it again. Ignore a hint to install a model library this project does not use.
 9. Check that the agent's own run arrived. Run: ${runs}
-   Setup is done only when the run from step 7 is there as one run and its spanCount covers its model calls and tool calls. If it is missing or split into several small runs, go back to step 6.
+   Setup is done only when the run from step 7 is there as one run (check its start time, older runs are listed too) and its spanCount covers its model calls and tool calls. If it is missing or split into several small runs, go back to step 6.
 10. Tell me which files you changed, the run's name and this link to see it: ${traceUrl}
+   Tell me too that UNCOIL_API_KEY has to be set where this app is hosted, because .env.local stays on this computer. My editor does not load that file either: to let you read my runs with the Uncoil trace tools, I start the editor with UNCOIL_API_KEY set.
    If step 9 did not pass, or you could not run the agent, tell me plainly that setup is not finished and why.`;
 }
 

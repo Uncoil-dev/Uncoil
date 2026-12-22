@@ -887,7 +887,9 @@ export function errorGroupLimit(value: number | undefined) {
  * no times are passed, so the page stays full.
  */
 export async function traceErrorGroups(projectId: string, filters: TraceListFilters, resolvedAt: ResolvedAtBySignature = {}, limit?: number) {
-  const { where, having, closedEarlier } = traceListClauses(projectId, filters);
+  // errorStepsSql already works out how each run ended, so failed-only is checked there instead of in a query of its own.
+  const { where, having: rowFilters, closedEarlier } = traceListClauses(projectId, { ...filters, failedOnly: undefined });
+  const having = filters.failedOnly ? `${rowFilters ? `${rowFilters} AND` : "HAVING"} NOT runRecovered AND NOT runRunning` : rowFilters;
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,

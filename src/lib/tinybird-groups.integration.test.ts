@@ -297,6 +297,9 @@ describe.skipIf(!url)("running, quiet and ended runs against ClickHouse", () => 
   it("says how many runs behind an error are still going, and shows a failed one as the example", async () => {
     const { groups } = await traceErrorGroups(project, filters());
     expect(groups).toMatchObject([{ traces: 12, recoveredTraces: 2, runningTraces: 4 }]);
+    // Failed only, alone and with a filter on the whole run.
+    expect((await traceErrorGroups(project, filters({ failedOnly: "1" }))).groups).toMatchObject([{ traces: 6, recoveredTraces: 0, runningTraces: 0 }]);
+    expect((await traceErrorGroups(project, filters({ failedOnly: "1", minLatencyMs: "80000000" }))).groups).toMatchObject([{ traces: 1, sampleRunId: "wrong-clock" }]);
     expect(failed).toContain(groups[0]!.sampleRunId);
   });
 });

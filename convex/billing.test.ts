@@ -500,8 +500,11 @@ test("Stripe ids reach only the queries the web server uses, not the ones pages 
     const admin = /owner|admin/.test(orgRole);
     expect(settings === null).toBe(!admin);
     const forServer = await person.query(api.projects.getProjectForAdmin, { projectId });
-    if (admin) expect(forServer).toMatchObject(ids);
-    else expect(forServer).toBeNull();
+    const { aiCheckLevelSubscriptionId, ...planIds } = ids;
+    // The plan's ids reach only the person who owns the project, so no other admin can open their billing portal.
+    if (!admin) expect(forServer).toBeNull();
+    else if (subject === "owner") expect(forServer).toMatchObject(ids);
+    else expect(forServer).toMatchObject({ aiCheckLevelSubscriptionId, ...Object.fromEntries(Object.keys(planIds).map((id) => [id, null])) });
     if (admin) expect(JSON.stringify(await person.query(api.projectData.exportProject, { projectId }))).not.toMatch(/_secret/);
   }
 });

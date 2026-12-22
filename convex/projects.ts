@@ -816,22 +816,28 @@ async function projectForAdmin(ctx: QueryCtx, projectId: Id<"projects">) {
   if (!project || !canAccessProject(project, identity)) return null;
   if (!canAdminProject(project, identity)) return null;
 
-  return { project, shown: { ...publicProject(project), canLockRetention: canLockRetention(project, identity) } };
+  return { identity, project, shown: { ...publicProject(project), canLockRetention: canLockRetention(project, identity) } };
 }
 
-/** For the web server's own routes: also holds the Stripe ids they need. Pages use getProjectSettings instead. */
+/**
+ * For the web server's own routes: also holds the Stripe ids they need. Pages use getProjectSettings instead.
+ * The ids of a plan bought for this project go only to the project's owner, whose plan it is, so another admin can
+ * never open that person's billing portal or pay with their saved card.
+ */
 export const getProjectForAdmin = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
     const found = await projectForAdmin(ctx, projectId);
     if (!found) return null;
-    const { project, shown } = found;
+    const { identity, project, shown } = found;
+    const plan = projectOwner(project) === identity.subject ? project : null;
     return {
       ...shown,
-      stripeCustomerId: project.stripeCustomerId ?? null,
-      stripeSubscriptionId: project.stripeSubscriptionId ?? null,
+      stripeCustomerId: plan?.stripeCustomerId ?? null,
+      stripeSubscriptionId: plan?.stripeSubscriptionId ?? null,
+      stripePriceId: plan?.stripePriceId ?? null,
+      // Any admin can change or stop the project's AI check level, and deleting the project ends it.
       aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
-      stripePriceId: project.stripePriceId ?? null,
     };
   },
 });

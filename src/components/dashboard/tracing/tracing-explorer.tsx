@@ -1,4 +1,5 @@
 "use client";
+import { UnpricedNote } from "../costs/unpriced-note";
 import { EXPORT_PAGE_SIZE, collectExportRows } from "./export-pages";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useStarred } from "./starred";
@@ -882,6 +883,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           </div>
 
           <StatsStrip stats={stats} loading={!data} onErrors={() => update({ status: "error" })} />
+          {stats?.unknownCostSteps && projectId !== DEMO_PROJECT_ID ? <div className="mx-4 mt-2 max-sm:mx-2"><UnpricedNote projectId={projectId} unknownSteps={stats.unknownCostSteps} /></div> : null}
 
           {/* Phones keep the chart behind the Chart toggle so the first screen shows traces. */}
           {chartMode ? null : <div className="max-sm:hidden"><TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} /></div>}

@@ -72,3 +72,24 @@ test("queue for review skips runs that are already queued", async () => {
   expect(await owner.mutation(api.batchActions.run, { projectId, action: "queue_review", filter })).toMatchObject({ affected: 2, skipped: 0 });
   expect(await owner.mutation(api.batchActions.run, { projectId, action: "queue_review", filter })).toMatchObject({ affected: 0, skipped: 2 });
 });
+
+test("myAccess says yes only where the server accepts the change", async () => {
+  const { t, owner, outsider, projectId } = await setup();
+  const as = (orgRole: string) => t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+  for (const [person, canChange, canAdmin, canPay] of [
+    [as("viewer"), false, false, false],
+    [as("annotator"), false, false, false],
+    [as("member"), true, false, false],
+    [as("admin"), true, true, false],
+    [t.withIdentity({ subject: "owner", orgId: "org", orgRole: "viewer" }), true, true, true],
+  ] as const) {
+    expect(await person.query(api.projects.myAccess, { projectId })).toEqual({ canChange, canAdmin, canPay });
+    const change = person.mutation(api.modelDefinitions.save, { projectId, prices: [] }).then(() => true, () => false);
+    expect(await change).toBe(canChange);
+    const rename = person.mutation(api.projects.updateProject, { projectId, name: "Test" }).then(() => true, () => false);
+    expect(await rename).toBe(canAdmin);
+  }
+  expect(await owner.query(api.projects.myAccess, { projectId })).toMatchObject({ canPay: true });
+  expect(await outsider.query(api.projects.myAccess, { projectId })).toBeNull();
+  expect(await t.query(api.projects.myAccess, { projectId })).toBeNull();
+});

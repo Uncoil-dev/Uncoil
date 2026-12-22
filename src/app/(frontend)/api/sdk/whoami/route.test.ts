@@ -98,8 +98,8 @@ describe("GET /api/sdk/whoami", () => {
 
   it("adds the newest agent run only when asked, and leaves it out when it cannot be read", async () => {
     const ask = async (query = "?agentRun=1") => (await call("Bearer uncoil_sk_live_eu_abc", query)).json();
-    expect(await ask("?agentRun=1&source=abc&agent=support")).toMatchObject({ projectId: "p1", agentRun: null, otherRun: { name: "billing" } });
-    expect(state.asked).toEqual({ source: "abc", name: "support" });
+    expect(await ask("?agentRun=1&run=a&run=b&agent=support")).toMatchObject({ projectId: "p1", agentRun: null, otherRun: { name: "billing" } });
+    expect(state.asked).toEqual({ runIds: ["a", "b"], name: "support" });
     state.agentRun = { runId: "run_1", name: "support", steps: 7 };
     expect(await ask()).toMatchObject({ agentRun: { runId: "run_1", name: "support", projectId: "p1" }, otherRun: null });
     expect(await ask("")).not.toHaveProperty("agentRun");

@@ -13,7 +13,7 @@ describe("pickAgentRun", () => {
     ["an agent run over a chat title written during it", [bare("title", 500), run("agent", 0)], "agent"],
     ["a lone call over an agent run from hours before", [bare("now", 120 * MINUTE), run("before", 0)], "now"],
     ["a lone call when every call of the agent run was recorded twice", [bare("b2", 600), bare("b1", 10), run("agent", 0, { modelSteps: 2 })], "b2"],
-    ["a lone call when the agent ran again without its wrapper", [bare("b4", 9000), bare("b3", 8000), bare("b2", 7000), bare("b1", 6000), run("agent", 0)], "b4"],
+    ["an agent run over a chat title and follow-up suggestions written after it", [bare("b2", 9000), bare("b1", 8000), run("agent", 0, { modelSteps: 2 })], "agent"],
   ])("picks %s", (_name, runs, expected) => {
     expect(pickAgentRun(runs)?.runId).toBe(expected);
   });

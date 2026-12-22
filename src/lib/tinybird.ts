@@ -130,8 +130,6 @@ export function clampDays(days: number, fallback = 30, maxDays = 365) {
 // The spans table stores DateTime at second precision. Keep the fractional part
 // alongside the row so two steps in one second can still be read in start order.
 export const START_MS = "uncoil.start_ms";
-/** Metadata key the SDK adds: a hash of the machine and project folder the step came from. Only the setup check reads it. */
-export const SOURCE = "uncoil.source";
 const STEP_ORDER = `tuple(createdAt, JSONExtractUInt(metadata, '${START_MS}'), spanId)`;
 
 function encodeSpan(span: Parameters<typeof ingestSpan>[0]) {
@@ -141,19 +139,17 @@ function encodeSpan(span: Parameters<typeof ingestSpan>[0]) {
 }
 
 function restorePrecision(span: SpanRow): SpanRow {
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(span.createdAt)) return span;
   const raw: unknown = span.metadata;
-  if (typeof raw === "string" && !raw.includes(START_MS) && !raw.includes(SOURCE)) return span;
+  if (typeof raw === "string" && !raw.includes(START_MS)) return span;
   try {
     const meta = typeof raw === "string" ? JSON.parse(raw) : raw;
     const ms = meta?.[START_MS];
-    const wholeSecond = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(span.createdAt);
-    const precise = wholeSecond && Number.isInteger(ms) && ms >= 1 && ms <= 999;
-    if (!precise && !Object.hasOwn(meta ?? {}, SOURCE)) return span;
+    if (!Number.isInteger(ms) || ms < 1 || ms > 999) return span;
     const metadata = { ...meta };
-    delete metadata[SOURCE];
-    if (precise) delete metadata[START_MS];
+    delete metadata[START_MS];
     return {
-      ...span, createdAt: precise ? span.createdAt + "." + String(ms).padStart(3, "0") : span.createdAt,
+      ...span, createdAt: span.createdAt + "." + String(ms).padStart(3, "0"),
       metadata: typeof raw === "string" ? JSON.stringify(metadata) : metadata,
     };
   } catch {
@@ -262,12 +258,11 @@ export async function getStoredSpanText(projectId: string, runId: string, spanId
   const data = await res.json();
   const row = (data.data as Array<{ input: string; output: string; metadata: string }>)[0];
   if (!row) return null;
-  // Storage and the SDK add internal keys to metadata; evaluators get only what the user recorded.
-  if (!row.metadata.includes(START_MS) && !row.metadata.includes(SOURCE)) return row;
+  // Storage adds an internal start-time key to metadata; evaluators get the metadata as it was sent.
+  if (!row.metadata.includes(START_MS)) return row;
   try {
     const metadata = JSON.parse(row.metadata);
     delete metadata[START_MS];
-    delete metadata[SOURCE];
     return { ...row, metadata: JSON.stringify(metadata) };
   } catch {
     return row;
@@ -738,7 +733,7 @@ async function withExtraColumns(projectId: string, filters: TraceListFilters, li
 export async function traceMetadataKeys(projectId: string, filters: Pick<TraceListFilters, "fromMs" | "toMs">) {
   const rows = await tinybirdRows<{ key: string; traces: number }>(`
     SELECT key, uniqExact(runId) AS traces FROM spans ARRAY JOIN JSONExtractKeys(metadata) AS key
-    WHERE ${rangeScope(projectId, filters)} AND key NOT IN ('${START_MS}', '${SOURCE}') AND metadata != '' AND metadata != '{}'
+    WHERE ${rangeScope(projectId, filters)} AND key != '${START_MS}' AND metadata != '' AND metadata != '{}'
     GROUP BY key ORDER BY traces DESC, key LIMIT 120`);
   return rows.filter((row) => metadataKey(row.key) !== null).map((row) => ({ key: row.key, traces: Number(row.traces) }));
 }

@@ -6,7 +6,7 @@ import { newestAgentRun, newestOtherRun } from "./newest-agent-run";
 import { deleteProjectAnalytics, ingestSpan } from "./tinybird";
 
 let P = "";
-const ME = { source: "my-folder" };
+const ME = { runIds: ["doctor_1", "test_trace_1", "onboarding-1", "doctor_2", "sample-1", "ancient", "older", "mine", "grouped", "chat-title", "follow-up", "ungrouped-now", "again-1", "again-2", "no-model", "failed-model", "silent-tool", "recorded-tool", "recorded-retrieval"] };
 const NOW = Date.now();
 type Step = { type: string; tool?: string; input?: unknown; output?: unknown; model?: string; metadata?: Record<string, unknown>; environment?: string };
 
@@ -15,7 +15,7 @@ async function add(runId: string, secondsAgo: number, steps: Step[]) {
   for (const [i, step] of steps.entries()) {
     await ingestSpan({
       spanId: `${runId}-${i}`, runId, projectId: P, spanType: step.type, input: JSON.stringify(step.input ?? ""), output: JSON.stringify(step.output ?? ""), attachments: "[]", latencyMs: 1, costUsd: 0,
-      modelId: step.model ?? "", toolName: step.tool ?? "", parentSpanId: "", metadata: { "uncoil.source": "my-folder", ...step.metadata }, sessionId: "", endUserId: "", environment: step.environment ?? "", release: "", tags: [], traceName: "support",
+      modelId: step.model ?? "", toolName: step.tool ?? "", parentSpanId: "", metadata: step.metadata ?? {}, sessionId: "", endUserId: "", environment: step.environment ?? "", release: "", tags: [], traceName: "support",
       inputTokens: 0, outputTokens: 0, ttftMs: 0, retryCount: 0, errorType: "", errorMessage: "", isStreamChunk: false, streamSequence: 0, streamFinal: true, payloadFormat: "json", stackTrace: "", timedOut: false, timeoutMs: 0,
       createdAt: new Date(NOW - secondsAgo * 1000 + i).toISOString(),
     } as Parameters<typeof ingestSpan>[0]);
@@ -54,6 +54,16 @@ describe.skipIf(!process.env.CLICKHOUSE_URL)("newestAgentRun against ClickHouse"
     expect(await newestAgentRun(P, ME)).toMatchObject({ runId: "ungrouped-now", bareCall: true });
   });
 
+  it("tells an agent that ran again without its wrapper from extra calls made after a good run", async () => {
+    await add("grouped", 60, [llm(ask), { type: "tool", tool: "lookup" }, llm(ask)]);
+    await add("chat-title", 50, bare);
+    await add("follow-up", 40, bare);
+    expect(await newestAgentRun(P, ME)).toMatchObject({ runId: "grouped" });
+    await add("again-1", 20, [{ ...llm(ask), output: [{ id: "call_9" }] }, bare[1]]);
+    await add("again-2", 10, [llm([...ask, { role: "tool", tool_call_id: "call_9", content: "shipped" }]), bare[1]]);
+    expect(await newestAgentRun(P, ME)).toMatchObject({ runId: "again-2", bareCall: true });
+  });
+
   it("counts model steps, so an agent run without any can be told apart", async () => {
     await add("no-model", 20, [{ type: "tool", tool: "lookup" }, { type: "run_end" }]);
     expect(await newestAgentRun(P, ME)).toMatchObject({ steps: 2, modelSteps: 0, toolSteps: 1 });
@@ -72,13 +82,13 @@ describe.skipIf(!process.env.CLICKHOUSE_URL)("newestAgentRun against ClickHouse"
   });
 
   it("does not take a run of another agent in the project for the caller's own", async () => {
-    await add("theirs", 5, [{ ...llm(ask), metadata: { "uncoil.source": "their-folder" } }]);
+    await add("theirs", 5, [llm(ask)]);
     expect(await newestAgentRun(P, ME)).toBeNull();
     expect(await newestAgentRun(P, {})).toBeNull();
     expect(await newestOtherRun(P)).toMatchObject({ name: "support" });
     await add("mine", 60, [llm(ask)]);
     expect(await newestAgentRun(P, ME)).toMatchObject({ runId: "mine" });
-    expect(await newestAgentRun(P, { source: "elsewhere", name: "support" })).toMatchObject({ runId: "theirs" });
+    expect(await newestAgentRun(P, { runIds: ["mine"], name: "support" })).toMatchObject({ runId: "theirs" });
     expect(await newestAgentRun(P, { name: "billing" })).toBeNull();
   });
 });

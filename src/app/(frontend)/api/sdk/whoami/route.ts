@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 /**
  * Tells the SDK which project a key belongs to, so `doctor` can say where traces will land and when the key last sent data.
  * With `?agentRun=1` it adds the newest run from the caller's own agent, which is what proves a setup works. The caller says
- * which agent that is with `source` (the folder hash its SDK stamps on every step) or `agent` (its name). When it has no run,
+ * which agent that is with `run` (ids of runs it made, up to 50) or `agent` (the name of its runs). When it has no run,
  * `agentRun` is null and `otherRun` names the newest run of any agent. Both are left out when they cannot be read, so the
  * caller never takes an error for a missing run.
  */
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
   if (params.get("agentRun") !== "1") return NextResponse.json(body, { headers });
   try {
     const projectId = String(project._id);
-    const run = await newestAgentRun(projectId, { source: params.get("source")?.slice(0, 64), name: params.get("agent")?.slice(0, 200) });
+    const run = await newestAgentRun(projectId, { runIds: params.getAll("run").slice(0, 50).map((id) => id.slice(0, 200)), name: params.get("agent")?.slice(0, 200) });
     const other = run ? null : await newestOtherRun(projectId);
     // A send-only key may learn that a run arrived, but not what the run is called.
     const hidden = scopeAllows(project.apiKeyScope, "read") ? {} : { name: "" };

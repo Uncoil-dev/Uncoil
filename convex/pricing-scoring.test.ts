@@ -20,8 +20,8 @@ test("checkPrices rejects bad lists", () => {
   assert.match(checkPrices([price("a", 1, 10_001)]) ?? "", /between 0/);
   assert.match(checkPrices([price("a", Number.NaN)]) ?? "", /between 0/);
   assert.match(checkPrices([{ ...price("a"), note: "n".repeat(201) }]) ?? "", /200/);
-  const many = Array.from({ length: 51 }, (_, i) => price(`m${i}`));
-  assert.match(checkPrices(many) ?? "", /at most 50/);
+  const many = Array.from({ length: 101 }, (_, i) => price(`m${i}`));
+  assert.match(checkPrices(many) ?? "", /at most 100/);
 });
 
 test("a blank price field is flagged instead of being saved as free", () => {
@@ -62,6 +62,36 @@ test("newer models get their own suggested rate, not an older model's that share
   assert.deepEqual(rate("gpt-6-luna"), [0.1, 0.5]);
   assert.deepEqual(rate("claude-fable-5-2"), [8, 40]);
   assert.deepEqual(rate("gemini-4-argon"), [4, 20]);
+});
+
+test("list prices cover current and dotted model names at their own rate", () => {
+  const rate = (id: string) => {
+    const found = findListPrice(id, LIST_PRICES);
+    return found && [found.inputPerM, found.outputPerM];
+  };
+  assert.deepEqual(rate("claude-sonnet-4-5-20250929"), [3, 15]);
+  assert.deepEqual(rate("claude-opus-4-5-20251101"), [5, 25]);
+  assert.deepEqual(rate("claude-opus-4-20250514"), [15, 75]);
+  assert.deepEqual(rate("claude-opus-4-1-20250805"), [15, 75]);
+  assert.deepEqual(rate("claude-opus-5-6"), [4, 20]);
+  assert.deepEqual(rate("claude-sonnet-5-6"), [2, 10]);
+  assert.deepEqual(rate("anthropic/claude-haiku-4.5"), [1, 5]);
+  assert.deepEqual(rate("claude-opus-5.6"), [4, 20]);
+  assert.deepEqual(rate("gpt-5.1-2025-11-13"), [1.25, 10]);
+  assert.deepEqual(rate("gpt-5.2"), [1.75, 14]);
+  assert.deepEqual(rate("gpt-5.2-pro"), [21, 168]);
+  assert.equal(rate("claude-opus-4.9"), null);
+});
+
+test("suggested prices do not give a newer or pro model an older model's rate", () => {
+  for (const { pattern, inputPerM, outputPerM } of SUGGESTED_PRICES) {
+    const list = findListPrice(pattern, LIST_PRICES);
+    assert.deepEqual([list?.inputPerM, list?.outputPerM], [inputPerM, outputPerM], pattern);
+  }
+  // "Start from common prices" adds every suggestion, so it must leave room for a project's own models.
+  assert.ok(SUGGESTED_PRICES.length <= 60);
+  assert.equal(findPrice("claude-opus-5.6", SUGGESTED_PRICES)?.pattern, "claude-opus-5-6");
+  assert.equal(findPrice("gpt-5.2-pro", SUGGESTED_PRICES)?.pattern, "gpt-5.2-pro");
 });
 
 test("findPrice matches Bedrock ids with region and vendor prefixes", () => {

@@ -6,11 +6,12 @@ export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: numbe
 /** Input tokens a provider served from (read) or wrote to (write) its prompt cache. Both are part of the step's input tokens. */
 export type CacheTokens = { read: number; write: number };
 
-export const MAX_MODEL_PRICES = 50;
+export const MAX_MODEL_PRICES = 100;
 export const MAX_PRICE_PER_M = 10_000;
 
 /** Well-known list prices offered as one-click starting points. They are never applied unless the project saves them. */
 export const SUGGESTED_PRICES: ModelPrice[] = [
+  { pattern: "gpt-6.3-astra", inputPerM: 8, outputPerM: 40 },
   { pattern: "gpt-6.2-astra", inputPerM: 8, outputPerM: 40 },
   { pattern: "gpt-6.2-sol", inputPerM: 2, outputPerM: 10 },
   { pattern: "gpt-6.1-terra", inputPerM: 1, outputPerM: 5 },
@@ -22,9 +23,15 @@ export const SUGGESTED_PRICES: ModelPrice[] = [
   { pattern: "gpt-5.6-terra", inputPerM: 2, outputPerM: 12 },
   { pattern: "gpt-5.6-luna", inputPerM: 0.2, outputPerM: 1.2 },
   { pattern: "gpt-5.5", inputPerM: 5, outputPerM: 30 },
+  { pattern: "gpt-5.5-pro", inputPerM: 30, outputPerM: 180 },
+  { pattern: "gpt-5.4-pro", inputPerM: 30, outputPerM: 180 },
   { pattern: "gpt-5.4-mini", inputPerM: 0.75, outputPerM: 4.5 },
   { pattern: "gpt-5.4-nano", inputPerM: 0.2, outputPerM: 1.25 },
   { pattern: "gpt-5.4", inputPerM: 2.5, outputPerM: 15 },
+  { pattern: "gpt-5.3-codex", inputPerM: 1.75, outputPerM: 14 },
+  { pattern: "gpt-5.2-pro", inputPerM: 21, outputPerM: 168 },
+  { pattern: "gpt-5.2", inputPerM: 1.75, outputPerM: 14 },
+  { pattern: "gpt-5.1", inputPerM: 1.25, outputPerM: 10 },
   { pattern: "gpt-5-nano", inputPerM: 0.05, outputPerM: 0.4 },
   { pattern: "gpt-5-mini", inputPerM: 0.25, outputPerM: 2 },
   { pattern: "gpt-5", inputPerM: 1.25, outputPerM: 10 },
@@ -35,13 +42,18 @@ export const SUGGESTED_PRICES: ModelPrice[] = [
   { pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 },
   { pattern: "claude-fable-5-2", inputPerM: 8, outputPerM: 40 },
   { pattern: "claude-fable-5", inputPerM: 10, outputPerM: 50 },
+  { pattern: "claude-opus-5-6", inputPerM: 4, outputPerM: 20 },
   { pattern: "claude-opus-5-5", inputPerM: 4, outputPerM: 20 },
   { pattern: "claude-opus-5", inputPerM: 5, outputPerM: 25 },
   { pattern: "claude-sonnet-5", inputPerM: 2, outputPerM: 10 },
+  { pattern: "claude-sonnet-5-6", inputPerM: 2, outputPerM: 10 },
   { pattern: "claude-haiku-5-5", inputPerM: 0.1, outputPerM: 0.5, note: "Prompts over 100K tokens cost $0.50 in, $2.50 out" },
   { pattern: "claude-opus-4-8", inputPerM: 5, outputPerM: 25 },
   { pattern: "claude-opus-4-7", inputPerM: 5, outputPerM: 25 },
+  { pattern: "claude-opus-4-6", inputPerM: 5, outputPerM: 25 },
+  { pattern: "claude-opus-4-5", inputPerM: 5, outputPerM: 25 },
   { pattern: "claude-sonnet-4-6", inputPerM: 3, outputPerM: 15 },
+  { pattern: "claude-sonnet-4-5", inputPerM: 3, outputPerM: 15 },
   { pattern: "claude-haiku-4-5", inputPerM: 1, outputPerM: 5 },
   { pattern: "gemini-4-carbon", inputPerM: 4, outputPerM: 20 },
   { pattern: "gemini-4-argon", inputPerM: 4, outputPerM: 20 },
@@ -107,6 +119,11 @@ export function idCandidates(modelId: string | undefined): string[] {
   for (const candidate of [...candidates]) {
     const bare = candidate.replace(BEDROCK_PREFIX, "");
     if (bare !== candidate && bare) candidates.push(bare);
+  }
+  // Gateways such as OpenRouter write Claude versions with a dot ("claude-haiku-4.5") where Anthropic uses a dash.
+  for (const candidate of [...candidates]) {
+    const dashed = candidate.replace(/^(claude-[a-z]+-\d+)\.(\d+)/, "$1-$2");
+    if (dashed !== candidate) candidates.push(dashed);
   }
   return candidates;
 }

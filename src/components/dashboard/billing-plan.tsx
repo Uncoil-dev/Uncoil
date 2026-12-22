@@ -13,7 +13,7 @@ import { cn, formatCurrency } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
 import { keptRunsLine } from "@/lib/retention";
-import { trialDaysFor } from "@/lib/checkout-trial";
+import { TRIAL_DAYS } from "@/lib/checkout-trial";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
@@ -81,7 +81,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   const usage = useMonthlyUsage(projectId);
 
   // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
-  const account = useQuery(api.billing.getMyBillingAccount, {});
+  const account = useQuery(api.billing.getMyPlan, {});
 
   const kept = useQuery(api.keptRuns.keptRunUsage, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
 
@@ -128,7 +128,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
         action={
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={adminButtonPrimary}>Change plan</button>
-            {account?.stripeCustomerId ? <PortalButton projectId={projectId} /> : null}
+            {account?.hasCustomer ? <PortalButton projectId={projectId} /> : null}
             <div className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
               <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
               <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Annual −20%</button>
@@ -143,7 +143,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
               plan={plan}
               current={plan.id === currentPlan}
               interval={annual ? "annual" : "monthly"}
-              hasSubscription={Boolean(account?.stripeSubscriptionId)}
+              hasSubscription={account?.hasSubscription ?? false}
               onChoose={() => setDialogPlan(plan.id)}
             />
           ))}
@@ -159,8 +159,8 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           initialInterval={annual ? "annual" : "monthly"}
           projectId={projectId}
           usedSpans={usage?.spans}
-          trialDays={trialDaysFor(account ?? null)}
-          hasSubscription={Boolean(account?.stripeSubscriptionId)}
+          trialDays={account && !account.trialAvailable ? 0 : TRIAL_DAYS}
+          hasSubscription={account?.hasSubscription ?? false}
           onPortal={() => void openPortal(projectId)}
         />
       ) : null}

@@ -28,26 +28,36 @@ export const attachCustomer = mutation({
   },
 });
 
-/** The signed-in person's plan and Stripe ids, for checkout, the portal and the billing page. */
-export const getMyBillingAccount = query({
+async function myBillingAccount(ctx: QueryCtx) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return null;
+  let account = await billingAccountFor(ctx, identity.subject);
+  // A plan bought for one project before plans moved to the account still counts until its next Stripe event moves it.
+  const legacy = account?.stripeSubscriptionId ? null : (await ownedProjects(ctx, identity.subject)).find((project) => project.stripeSubscriptionId);
+  if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy), stripeCustomerId: account?.stripeCustomerId ?? legacy.stripeCustomerId };
+  return {
+    ownerId: identity.subject,
+    planTier: projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now()),
+    stripeCustomerId: account?.stripeCustomerId ?? null,
+    stripeSubscriptionId: account?.stripeSubscriptionId ?? null,
+    stripeSubscriptionStatus: account?.stripeSubscriptionStatus ?? null,
+    cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false,
+    subscriptionCurrentPeriodEnd: account?.subscriptionCurrentPeriodEnd ?? null,
+    trialAvailable: trialDaysFor(account) > 0,
+  };
+}
+
+/** The signed-in person's plan and Stripe ids, for the web server's checkout, portal and claim routes. Pages use getMyPlan. */
+export const getMyBillingAccount = query({ args: {}, handler: myBillingAccount });
+
+/** The signed-in person's plan as the billing and checkout pages show it, without the Stripe ids. */
+export const getMyPlan = query({
   args: {},
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
-    let account = await billingAccountFor(ctx, identity.subject);
-    // A plan bought for one project before plans moved to the account still counts until its next Stripe event moves it.
-    const legacy = account?.stripeSubscriptionId ? null : (await ownedProjects(ctx, identity.subject)).find((project) => project.stripeSubscriptionId);
-    if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy), stripeCustomerId: account?.stripeCustomerId ?? legacy.stripeCustomerId };
-    return {
-      ownerId: identity.subject,
-      planTier: projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now()),
-      stripeCustomerId: account?.stripeCustomerId ?? null,
-      stripeSubscriptionId: account?.stripeSubscriptionId ?? null,
-      stripeSubscriptionStatus: account?.stripeSubscriptionStatus ?? null,
-      cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false,
-      subscriptionCurrentPeriodEnd: account?.subscriptionCurrentPeriodEnd ?? null,
-      trialAvailable: trialDaysFor(account) > 0,
-    };
+    const account = await myBillingAccount(ctx);
+    if (!account) return null;
+    const { stripeCustomerId, stripeSubscriptionId, ...shown } = account;
+    return { ...shown, hasCustomer: Boolean(stripeCustomerId), hasSubscription: Boolean(stripeSubscriptionId) };
   },
 });
 

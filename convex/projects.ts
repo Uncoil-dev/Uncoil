@@ -5,6 +5,7 @@ import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
+import { INTERNAL_TEST_SENDS_NOTHING } from "../src/lib/internal-test";
 import { action, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -365,6 +366,7 @@ function validateRuntimePolicy(policy: {
   };
 }
 
+/** What every member of the project may see. Stripe ids stay out: see getProjectForAdmin. */
 function publicProject(project: Doc<"projects">) {
   return {
     _id: project._id,
@@ -377,12 +379,8 @@ function publicProject(project: Doc<"projects">) {
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
     planTier: projectPlanTier(project, Date.now()),
-    stripeCustomerId: project.stripeCustomerId ?? null,
-    stripeSubscriptionId: project.stripeSubscriptionId ?? null,
     stripeSubscriptionStatus: project.stripeSubscriptionStatus ?? null,
     aiCheckLevel: project.aiCheckLevel ?? 0,
-    aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
-    stripePriceId: project.stripePriceId ?? null,
     subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd ?? null,
     cancelAtPeriodEnd: project.cancelAtPeriodEnd ?? false,
     clientName: project.clientName ?? null,
@@ -810,18 +808,38 @@ export const getProjectById = query({
   },
 });
 
+async function projectForAdmin(ctx: QueryCtx, projectId: Id<"projects">) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return null;
+
+  const project = await ctx.db.get(projectId);
+  if (!project || !canAccessProject(project, identity)) return null;
+  if (!canAdminProject(project, identity)) return null;
+
+  return { project, shown: { ...publicProject(project), canLockRetention: canLockRetention(project, identity) } };
+}
+
+/** For the web server's own routes: also holds the Stripe ids they need. Pages use getProjectSettings instead. */
 export const getProjectForAdmin = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
-
-    const project = await ctx.db.get(projectId);
-    if (!project || !canAccessProject(project, identity)) return null;
-    if (!canAdminProject(project, identity)) return null;
-
-    return { ...publicProject(project), canLockRetention: canLockRetention(project, identity) };
+    const found = await projectForAdmin(ctx, projectId);
+    if (!found) return null;
+    const { project, shown } = found;
+    return {
+      ...shown,
+      stripeCustomerId: project.stripeCustomerId ?? null,
+      stripeSubscriptionId: project.stripeSubscriptionId ?? null,
+      aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
+      stripePriceId: project.stripePriceId ?? null,
+    };
   },
+});
+
+/** The project as an admin's settings page shows it. Null for anyone who is not an admin. */
+export const getProjectSettings = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => (await projectForAdmin(ctx, projectId))?.shown ?? null,
 });
 
 /** Locks or unlocks both retention windows. Locked, only an organization admin can change them. */
@@ -1235,7 +1253,8 @@ export const sendTestAlert = action({
       throw new Error("Project not found or access denied");
     }
 
-    const address = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    const { address, internalTest } = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    if (internalTest) throw new Error(INTERNAL_TEST_SENDS_NOTHING);
     const label = { slack: "Slack", teams: "Teams", discord: "Discord" }[channel];
     if (!address) throw new Error(`Add a ${label} webhook URL before sending a test alert`);
     const connected = `Project ${project.name} is connected to this ${label} channel.`;

@@ -56,10 +56,10 @@ export function redactString(value: string, rules?: string[]) {
 
 const MAX_NESTED_JSON = 8;
 
-function redactText(value: string, selected: RedactionRule[], diagnostics: boolean, hint?: NumberHint, depth = 0, reasons = false): string {
+function redactText(value: string, selected: RedactionRule[], diagnostics: boolean, hint?: NumberHint, depth = 0, reasons = false, decode = reasons): string {
   if (depth < MAX_NESTED_JSON) {
     const rules: JsonRules = {
-      clean: (text, field) => redactText(text, selected, diagnostics, field, depth + 1, reasons),
+      clean: (text, field) => redactText(text, selected, diagnostics, field, depth + 1, reasons, decode),
       isTokenList: (key) => selected.includes("api_key") && TOKEN_LIST.test(key),
       looksLikeCredential,
       isReason: (text) => reasons && isReason(text),
@@ -68,7 +68,7 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
     const json = redactJson(value, rules, hint);
     if (json !== undefined) return json;
   }
-  if (reasons && depth < MAX_NESTED_JSON && value.includes("%")) value = redactEncoded(value, (text) => redactText(text, selected, diagnostics, hint, depth + 1, reasons));
+  if (decode && /[%+]/.test(value)) value = redactEncoded(value, (text) => redactText(text, selected, diagnostics, hint, depth + 1, reasons, false));
   // Whole credentials go first, so the email and phone rules cannot take a piece out of the middle of one.
   if (selected.includes("api_key")) value = redactCredentialShapes(value);
   return selected.reduce((current, rule) => {
@@ -81,6 +81,7 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
 
 const ENCODED = /(?:%[0-9a-f]{2})+/gi;
 const MAX_ENCODINGS = 5;
+const CARD_WITH_PLUSES = /\d{4}\+\d{4,6}\+\d{4,5}/;
 // In a decoded piece the start of the query string can be missing, so the name alone marks a signature.
 const SIGNATURE = /(?<![\w-])([\w-]{0,40}(?:signature|credential|[_-]sig)=)(?!\[REDACTED)[^&\s"'#]+/gi;
 
@@ -95,17 +96,22 @@ function decodeOnce(text: string) {
   });
 }
 
-/** Cleans words written in URL encoding. A word with something to hide is shown decoded and cleaned; every other word stays as it was sent. */
+/**
+ * Cleans words written in URL encoding. A word with something to hide is shown decoded and cleaned; every other word stays as it was sent.
+ * `clean` must not decode again, or a word with many layers would take time that grows with each one.
+ */
 function redactEncoded(value: string, clean: (text: string) => string) {
   return value.replace(/[^\s"'`<>]+/g, (word) => {
-    if (!word.includes("%")) return word;
+    if (!word.includes("%") && !CARD_WITH_PLUSES.test(word)) return word;
     let decoded = word;
-    for (let i = 0; i < MAX_ENCODINGS; i++) {
+    for (let i = 0; i <= MAX_ENCODINGS; i++) {
       const next = decodeOnce(decoded);
       if (next === decoded) break;
+      // Nothing ordinary is encoded this often, and what is inside cannot be checked.
+      if (i === MAX_ENCODINGS) return SECRET_MASK;
       decoded = next;
     }
-    if (decoded === word) return word;
+    if (decoded === word && !CARD_WITH_PLUSES.test(word)) return word;
     const once = clean(decoded).replace(SIGNATURE, `$1${SECRET_MASK}`);
     // Forms write a space as a plus.
     const spaced = once.replace(/\+/g, " ");

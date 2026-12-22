@@ -631,10 +631,10 @@ test("an error is cleaned the same way when its text is URL encoded", () => {
   for (const text of [
     "404 for url: https://api.example.com/users?email=ann.lee%40example.org&page=2", `GET /x?u=${encodeURIComponent(`postgres://svc:${HIDDEN}@db`)}`, `h=${encodeURIComponent(`Authorization: Bearer ${HIDDEN}`)}`,
     `h=Authorization%3A+Bearer+${HIDDEN}`, `next=X-Amz-Signature%3D${HIDDEN}`, `body=${encodeURIComponent(JSON.stringify({ password: HIDDEN }))}`, `u=${twice("https://a.example/?email=ann.lee@example.org")}`,
-    `{"error":{"url":"https://a.example/?email=ann.lee%40example.org"}}`, `x=${encodeURIComponent(`password=${HIDDEN}`)}%E2%8`, "tel=%2B1%20415%20555%200143",
+    `{"error":{"url":"https://a.example/?email=ann.lee%40example.org"}}`, `x=${encodeURIComponent(`password=${HIDDEN}`)}%E2%8`, "tel=%2B1%20415%20555%200143", "q=4242+4242+4242+4242", `x=${twice(twice(twice(`password=${HIDDEN}`)))}`,
   ]) {
     const out = redactErrorText(text);
-    assert.ok(![HIDDEN, "ann.lee", "555"].some((secret) => out.includes(secret)), out);
+    assert.ok(![HIDDEN, "ann.lee", "555", "4242"].some((secret) => out.includes(secret)), out);
     assert.match(out, /REDACTED/);
     assert.equal(redactErrorText(out), out);
   }
@@ -645,7 +645,7 @@ test("an error is cleaned the same way when its text is URL encoded", () => {
   assert.equal(redactErrorText("error=password%20is%20required"), "error=password is required");
   assert.equal(redactErrorText("msg=token%3A%20expired"), "msg=token: expired");
   const start = performance.now();
-  for (const text of ["%25".repeat(20_000), "a%40".repeat(20_000), `${"%2525".repeat(4_000)}40`, "x".repeat(60_000) + "%"]) redactErrorText(text);
+  for (const text of ["%25".repeat(20_000), "a%40".repeat(20_000), `${"%2525".repeat(4_000)}40`, "x".repeat(60_000) + "%", "%" + "25".repeat(125_000), `a%${"25".repeat(20)}40b `.repeat(5_000)]) redactErrorText(text);
   assert.ok(performance.now() - start < 3000, `took ${performance.now() - start} ms`);
 });
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { planEnded } from "@/lib/plan-status";
 import { getStripe, stripePriceIds } from "@/lib/stripe";
 import { createAccountCustomer, hasRunningPlan, keepOnlyCheckout } from "@/lib/stripe-checkout";
 import { getDeploymentRegion } from "@/lib/regions";
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
     if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
     if (project.ownerId && project.ownerId !== account.ownerId) return NextResponse.json({ error: "Only the person who created this project can pay for its plan. A plan covers that person's projects." }, { status: 403 });
   }
-  if (account?.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled") {
+  if (account?.stripeSubscriptionId && !planEnded(account.stripeSubscriptionStatus)) {
     return NextResponse.json({ error: "Manage the existing subscription in the billing portal" }, { status: 409 });
   }
   const price = stripePriceIds[body.plan][body.interval];

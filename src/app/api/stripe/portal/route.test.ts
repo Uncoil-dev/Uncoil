@@ -27,9 +27,10 @@ describe("POST /api/stripe/portal", () => {
     expect((await POST(post({ projectId: "p1" }))).status).toBe(503);
   });
 
-  it("requires a project id", async () => {
-    expect((await POST(post({}))).status).toBe(400);
-    expect(portalCreate).not.toHaveBeenCalled();
+  it("opens the person's own portal without a project and returns to the Projects page", async () => {
+    query.mockResolvedValueOnce({ ownerId: "user_1", stripeCustomerId: "cus_account" });
+    expect((await POST(post({}))).status).toBe(200);
+    expect(portalCreate).toHaveBeenCalledWith({ customer: "cus_account", return_url: "https://uncoil.dev/dashboard/projects" });
   });
 
   it("answers 403 and opens no portal when the caller has no admin access to the project", async () => {

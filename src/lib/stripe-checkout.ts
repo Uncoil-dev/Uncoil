@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
+import { planEnded } from "@/lib/plan-status";
 
-const ENDED = new Set<string>(["canceled", "incomplete_expired"]);
 // AI check levels are subscriptions of their own beside the plan, so they never stand in for one.
 const isPlan = (item: { metadata: Stripe.Metadata | null }) => item.metadata?.kind !== "ai_checks_level";
 
@@ -13,7 +13,7 @@ export async function createAccountCustomer(stripe: Stripe, ownerId: string, reg
 /** Whether Stripe has a plan for this customer that has not ended. Our own copy lags until Stripe's events arrive. */
 export async function hasRunningPlan(stripe: Stripe, customer: string) {
   for await (const subscription of stripe.subscriptions.list({ customer, status: "all", limit: 100 })) {
-    if (isPlan(subscription) && !ENDED.has(subscription.status)) return true;
+    if (isPlan(subscription) && !planEnded(subscription.status)) return true;
   }
   return false;
 }

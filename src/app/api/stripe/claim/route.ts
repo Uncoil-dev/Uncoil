@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { getStripe, isCancelling, planForSubscription } from "@/lib/stripe";
+import { planEnded } from "@/lib/plan-status";
+import { getStripe } from "@/lib/stripe";
+import { syncPlan } from "@/lib/stripe-sync";
 import { getDeploymentRegion } from "@/lib/regions";
 
 /** Pay-first checkout: link a paid, unclaimed Stripe session to the account of the person who just signed in. */
@@ -25,7 +27,7 @@ export async function POST(request: Request) {
     // Opening the link again after it worked is fine; anyone else gets refused.
     if (subscription.metadata.ownerId === account.ownerId) return NextResponse.json({ ok: true });
     if (subscription.metadata.ownerId || subscription.metadata.projectId) return NextResponse.json({ error: "This payment is already linked to an account" }, { status: 409 });
-    if (account.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled") return NextResponse.json({ error: "Your account already has a plan" }, { status: 409 });
+    if (account.stripeSubscriptionId && !planEnded(account.stripeSubscriptionStatus)) return NextResponse.json({ error: "Your account already has a plan" }, { status: 409 });
     const customerId = String(session.customer);
     const syncSecret = process.env.STRIPE_SYNC_SECRET;
     const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
@@ -34,18 +36,8 @@ export async function POST(request: Request) {
     // Mark it claimed first so a second request cannot reuse the same payment.
     await stripe.subscriptions.update(subscription.id, { metadata: { ownerId: account.ownerId, guest: "" } });
     await stripe.customers.update(customerId, { metadata: { ownerId: account.ownerId, uncoilRegion: getDeploymentRegion() } });
-    const item = subscription.items.data[0];
-    await new ConvexHttpClient(convexUrl).mutation(api.billing.syncSubscription, {
-      syncSecret,
-      ownerId: account.ownerId,
-      stripeCustomerId: customerId,
-      stripeSubscriptionId: subscription.id,
-      status: subscription.status,
-      stripePriceId: item?.price.id,
-      planTier: await planForSubscription(stripe, subscription),
-      currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
-      cancelAtPeriodEnd: isCancelling(subscription),
-    });
+    const result = await syncPlan({ stripe, client: new ConvexHttpClient(convexUrl), syncSecret }, subscription.id);
+    if (result === "guest" || !result.synced) throw new Error(`Claimed subscription ${subscription.id} did not reach the account`);
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("Stripe claim failed", error);

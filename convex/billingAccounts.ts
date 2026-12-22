@@ -1,6 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { components } from "./_generated/api";
+import { planEnded } from "../src/lib/plan-status";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 /** The person a project's usage and plan count against: its creator. */
@@ -85,6 +86,11 @@ export async function ensureBillingAccount(ctx: MutationCtx, ownerId: string) {
   return (await ctx.db.get(id))!;
 }
 
+/** Whether a project's own old plan can move to the account: only when the account has no other plan that still runs. */
+export function canAdoptPlan(account: Doc<"billingAccounts"> | null, project: Doc<"projects">) {
+  return !account?.stripeSubscriptionId || planEnded(account.stripeSubscriptionStatus) || account.stripeSubscriptionId === project.stripeSubscriptionId;
+}
+
 /**
  * Moves a subscription that was bought for one project (before plans moved to the account) onto its owner's account.
  * Only when the account has no plan of its own: a second old paid project keeps its subscription where it is, so
@@ -95,8 +101,7 @@ export async function adoptProjectSubscription(ctx: MutationCtx, project: Doc<"p
   const ownerId = projectOwner(project);
   if (!ownerId) return null;
   const account = await ensureBillingAccount(ctx, ownerId);
-  const accountPaid = account.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled";
-  if (project.stripeSubscriptionId && accountPaid && account.stripeSubscriptionId !== project.stripeSubscriptionId) {
+  if (project.stripeSubscriptionId && !canAdoptPlan(account, project)) {
     console.error(JSON.stringify({ event: "billing.second_project_subscription", ownerId, projectId: project._id, subscription: project.stripeSubscriptionId }));
     return null;
   }

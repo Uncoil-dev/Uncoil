@@ -1,6 +1,7 @@
 import Stripe from "stripe";
 import { convexTest } from "convex-test";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import authSchema from "../../../../../convex/betterAuth/schema";
 import schema from "../../../../../convex/schema";
 
 /*
@@ -89,6 +90,7 @@ async function reset() {
   messages = [];
   beforeRead = beforeSave = undefined;
   t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("../../../../../convex/betterAuth/**/*.ts"));
   await t.run((ctx) => ctx.db.insert("projects", { name: "Bot", clerkUserId: "owner", ownerId: "owner" } as never));
 }
 

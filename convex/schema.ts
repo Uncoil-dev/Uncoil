@@ -28,6 +28,13 @@ export default defineSchema({
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),
     pastDueSince: v.optional(v.number()),
+    // The plan of an owner of the project's workspace, when someone else made the project. Kept beside the project's own
+    // plan above, so the project falls back to that one when this ends. Read through coveringPlan and projectPlanTier.
+    workspacePlan: v.optional(v.object({
+      ownerId: v.string(),
+      planTier: v.union(v.literal("pro"), v.literal("team"), v.literal("enterprise")),
+      pastDueSince: v.optional(v.number()),
+    })),
     stripePriceId: v.optional(v.string()),
     subscriptionCurrentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
@@ -93,6 +100,7 @@ export default defineSchema({
     .index("by_clerkOrgId", ["clerkOrgId"])
     .index("by_clerkUserId", ["clerkUserId"])
     .index("by_ownerId", ["ownerId"])
+    .index("by_workspacePlanOwner", ["workspacePlan.ownerId"])
     .index("by_slug", ["slug"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"])

@@ -15,6 +15,7 @@ import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
 import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
+import { isWorkspaceOwner } from "../membership";
 
 const authFunctions: AuthFunctions = internal.endedMemberships;
 
@@ -26,6 +27,12 @@ export const authComponent = createClient<DataModel, typeof schema>(
     authFunctions,
     triggers: {
       member: {
+        onCreate: async (ctx, member) => {
+          if (isWorkspaceOwner(member)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId: member.organizationId });
+        },
+        onUpdate: async (ctx, member, before) => {
+          if (isWorkspaceOwner(member) !== isWorkspaceOwner(before)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId: member.organizationId });
+        },
         onDelete: async (ctx, { organizationId, userId }) => {
           await ctx.runMutation(internal.endedMemberships.record, { organizationId, userId });
         },

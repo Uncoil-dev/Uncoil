@@ -17,3 +17,7 @@ export async function membershipEnded(ctx: QueryCtx, organizationId: string, use
     .withIndex("by_organizationId_and_userId", (q) => q.eq("organizationId", organizationId).eq("userId", userId)).first();
   return row !== null;
 }
+
+export function isWorkspaceOwner(member: { role?: string } | null) {
+  return (member?.role ?? "").split(",").some((role) => role.trim() === "owner");
+}

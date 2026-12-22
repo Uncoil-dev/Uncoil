@@ -8,7 +8,7 @@ import { enforcedSpanLimit, monthKey, usageLevel } from "../src/lib/plan-limits"
 import { trialLine } from "../src/lib/checkout-trial";
 import { planById } from "../src/lib/pricing-plans";
 import { siteBase } from "./alertMessages";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { coveringPlan, projectPlanTier } from "../src/lib/past-due-grace";
 import { isInternalProject } from "../src/lib/internal-test";
 
 const RUN_SCAN_LIMIT = 20_000;
@@ -27,7 +27,8 @@ export const pageToCheck = internalQuery({
     const due: Due[] = [];
     for (const project of page.page) {
       const tier = projectPlanTier(project, Date.now());
-      const ownerId = await projectContact(ctx, project);
+      // The person who pays for the plan is told, since only they can change it.
+      const ownerId = coveringPlan(project, Date.now())?.ownerId ?? await projectContact(ctx, project);
       if (!ownerId || tier === "enterprise" || isInternalProject(project)) continue;
       const free = tier === "free";
       if (free ? project.usagePausedMonth === month : project.usageReachedMonth === month) continue;

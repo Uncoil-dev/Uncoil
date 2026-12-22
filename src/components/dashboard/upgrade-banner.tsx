@@ -43,14 +43,15 @@ export function UpgradeBanner({ projectId }: { projectId: string }) {
           : over
             ? "New data will pause soon. Upgrade to keep everything coming in."
             : "Upgrade before you run out."}
+        {usage.paidByOwner ? " Only the workspace owner can upgrade it." : ""}
         {usage.planTier === "free" ? ` ${trialLine()}.` : ""}
       </span>
-      <Link
+      {usage.paidByOwner ? null : <Link
         href={next ? pricingCheckoutHref(next, "monthly", projectId) : "/contact"}
         className="inline-flex items-center gap-2 bg-black px-3 py-2 uppercase tracking-[0.12em] text-white hover:bg-black/85"
       >
         {next ? `Upgrade to ${planById(next).name}` : "Talk to us"} <ArrowRight className="size-3.5" />
-      </Link>
+      </Link>}
     </div>
   );
 }

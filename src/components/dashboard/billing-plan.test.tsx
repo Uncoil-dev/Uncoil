@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CheckoutButton, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
+import { CheckoutButton, PlanCard, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
 import { addedFeatures, dueLines, planAction, planTiles } from "./change-plan-dialog";
 
 describe("CheckoutButton", () => {
@@ -9,6 +9,16 @@ describe("CheckoutButton", () => {
     const html = renderToStaticMarkup(createElement(CheckoutButton, { projectId: "p1", plan: "team", interval: "monthly" }));
     expect(html).toContain("Choose Team");
     expect(html).not.toContain("Choose team");
+  });
+});
+
+describe("PlanCard", () => {
+  const card = (paidByOwner: boolean) => renderToStaticMarkup(createElement(PlanCard, { plan: buildPlanCards("monthly")[2], current: false, interval: "monthly", hasSubscription: false, paidByOwner, onChoose: () => {} }));
+
+  it("sells nothing on a project the workspace owner pays for", () => {
+    expect(card(false)).toContain("Choose Team");
+    expect(card(true)).toContain("Ask the workspace owner");
+    expect(card(true)).not.toContain("<button");
   });
 });
 

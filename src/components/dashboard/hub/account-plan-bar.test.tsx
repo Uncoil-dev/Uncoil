@@ -5,7 +5,7 @@ import { DeletePlanNoticeView } from "../delete-plan-notice";
 import { AccountPlanBarView } from "./account-plan-bar";
 
 type Usage = Parameters<typeof AccountPlanBarView>[0]["usage"];
-const paidWithoutProject = { planTier: "pro", spans: 0, truncated: false, projects: 0, maxProjects: 3, status: "active", billingProjectId: null, hasCustomer: true, hasSubscription: true, cancelAtPeriodEnd: false } as Usage;
+const paidWithoutProject = { planTier: "pro", spans: 0, truncated: false, projects: 0, maxProjects: 3, status: "active", billingProjectId: null, hasCustomer: true, hasSubscription: true, cancelAtPeriodEnd: false, workspaceTier: null } as Usage;
 const bar = (usage: Partial<Usage> = {}, justPaid = false) => renderToStaticMarkup(createElement(AccountPlanBarView, { usage: { ...paidWithoutProject, ...usage }, justPaid }));
 
 describe("the plan bar without a project", () => {
@@ -30,6 +30,11 @@ describe("the plan bar without a project", () => {
     expect(overdue).not.toContain('href="/pricing"');
     expect(overdue).toContain("your paid plan stays on");
   });
+});
+
+it("tells a teammate which plan the open workspace's projects are on", () => {
+  expect(bar({ planTier: "free", hasSubscription: false, workspaceTier: "team" })).toContain("on its owner&#x27;s Team plan");
+  expect(bar({ planTier: "free", hasSubscription: false })).not.toContain("workspace");
 });
 
 describe("the delete box", () => {

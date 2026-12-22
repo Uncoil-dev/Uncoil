@@ -69,7 +69,7 @@ describe("POST /api/stripe/checkout", () => {
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 
-  const account = (over: Record<string, unknown> = {}) => ({ ownerId: "user_1", stripeCustomerId: null, stripeSubscriptionId: null, stripeSubscriptionStatus: null, trialAvailable: true, ...over });
+  const account = (over: Record<string, unknown> = {}) => ({ ownerId: "user_1", stripeCustomerId: null, stripeSubscriptionId: null, stripeSubscriptionStatus: null, trialAvailable: true, canPayForPlan: true, ...over });
 
   it("refuses a second subscription on an account that already has an active one", async () => {
     query.mockResolvedValue(account({ stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", stripeCustomerId: "cus_1" }));
@@ -97,9 +97,22 @@ describe("POST /api/stripe/checkout", () => {
   });
 
   it("refuses a signed-in admin paying from a project someone else created", async () => {
-    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else" });
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else", workspacePlanOwnerId: null, canPayForPlan: false });
     const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(res.status).toBe(403);
+    expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("lets a workspace owner pay from a project a teammate created", async () => {
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "teammate", workspacePlanOwnerId: null, canPayForPlan: true });
+    expect((await POST(post({ projectId: "p1", plan: "team", interval: "monthly" }))).status).toBe(200);
+  });
+
+  it("does not sell a teammate a plan for a project the workspace owner's plan covers", async () => {
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "user_1", workspacePlanOwnerId: "boss", canPayForPlan: true });
+    const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/already covers this project/);
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 

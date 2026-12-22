@@ -1,10 +1,11 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { components } from "./_generated/api";
+import { isWorkspaceOwner } from "./membership";
 import { planEnded } from "../src/lib/plan-status";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { TIER_RANK, coveringPlan, effectivePlanTier, projectPlanTier } from "../src/lib/past-due-grace";
 
-/** The person a project's usage and plan count against: its creator. */
+/** The person a project belongs to: its creator. Their own plan covers it, unless projectPayer names someone else. */
 export function projectOwner(project: Pick<Doc<"projects">, "ownerId" | "clerkUserId">) {
   return project.ownerId ?? project.clerkUserId;
 }
@@ -21,6 +22,17 @@ export async function ownedProjects(ctx: QueryCtx, ownerId: string) {
   return [...byOwner, ...legacy.filter((project) => !seen.has(project._id) && projectOwner(project) === ownerId)];
 }
 
+/** The person whose plan a project runs on and whose monthly spans it uses: a workspace owner whose plan covers it, else its creator. */
+export function projectPayer(project: Doc<"projects">, now: number) {
+  return coveringPlan(project, now)?.ownerId ?? projectOwner(project);
+}
+
+/** Every project that runs on a person's plan and shares its monthly spans: their own, and the ones teammates made in workspaces they own. */
+export async function planProjects(ctx: QueryCtx, ownerId: string, now: number) {
+  const covered = await ctx.db.query("projects").withIndex("by_workspacePlanOwner", (q) => q.eq("workspacePlan.ownerId", ownerId)).collect();
+  return [...(await ownedProjects(ctx, ownerId)), ...covered].filter((project) => projectPayer(project, now) === ownerId);
+}
+
 /** Plan fields every project of the account carries, so limits, gates and the billing page read one value per project. */
 export function planFields(account: Doc<"billingAccounts"> | null) {
   return {
@@ -33,18 +45,17 @@ export function planFields(account: Doc<"billingAccounts"> | null) {
   } as const;
 }
 
-const TIER_RANK: Record<string, number> = { free: 0, pro: 1, team: 2, enterprise: 3 };
-
 /**
  * The plan a person's new projects count against: the account's plan, or a better plan one of their projects still
  * carries (a plan bought for a project before plans moved to the account, or one set on a project by an admin), so the
- * project cap matches the plan the dashboard shows. Returns the tier and the plan fields a new project starts with.
+ * project cap matches the plan the dashboard shows. A workspace owner's plan on one of those projects is left out: it
+ * is not the person's own. Returns the tier and the plan fields a new project starts with.
  */
 export function creatorPlan(account: Doc<"billingAccounts"> | null, owned: readonly Doc<"projects">[], now: number) {
   let tier = projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, now);
   let fields: ReturnType<typeof planFields> = planFields(account);
   for (const project of owned) {
-    const projectTier = projectPlanTier(project, now);
+    const projectTier = effectivePlanTier(project.planTier, project.pastDueSince, now);
     if ((TIER_RANK[projectTier] ?? 0) <= (TIER_RANK[tier] ?? 0)) continue;
     tier = projectTier;
     fields = { ...planFields(null), planTier: project.planTier ?? "free", pastDueSince: project.pastDueSince, subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd };
@@ -52,12 +63,67 @@ export function creatorPlan(account: Doc<"billingAccounts"> | null, owned: reado
   return { tier, fields };
 }
 
-/** Copies the account's plan onto all of its projects. */
+/** Copies the account's plan onto all of its projects, and onto the projects of every workspace the person owns. */
 export async function copyPlanToProjects(ctx: MutationCtx, account: Doc<"billingAccounts">) {
   const fields = planFields(account);
   const projects = await ownedProjects(ctx, account.ownerId);
   for (const project of projects) await ctx.db.patch(project._id, { ...fields, updatedAt: Date.now() });
-  return projects;
+  await copyPlanToWorkspaces(ctx, account.ownerId);
+}
+
+/** Refreshes the projects of every workspace a person owns. */
+export async function copyPlanToWorkspaces(ctx: MutationCtx, ownerId: string) {
+  const { page } = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
+    model: "member",
+    where: [{ field: "userId", value: ownerId }],
+    paginationOpts: { cursor: null, numItems: 200 },
+  })) as { page: { organizationId: string; role?: string }[] };
+  for (const member of page) if (isWorkspaceOwner(member)) await refreshWorkspacePlan(ctx, member.organizationId);
+}
+
+/** The billing accounts of a workspace's owners. */
+async function ownerAccounts(ctx: QueryCtx, organizationId: string) {
+  const { page: members } = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
+    model: "member",
+    where: [{ field: "organizationId", value: organizationId }],
+    paginationOpts: { cursor: null, numItems: 200 },
+  })) as { page: { userId: string; role?: string }[] };
+  const accounts = await Promise.all(members.filter(isWorkspaceOwner).map((owner) => billingAccountFor(ctx, owner.userId)));
+  return accounts.filter((account) => account !== null);
+}
+
+/**
+ * The workspace owner's plan that covers a project made by `creatorId`: the best paid plan among the owners. On a tie
+ * the creator's own account comes first, then the one that covers the project already, so its usage does not hop
+ * between accounts. Undefined when no owner pays, or when the creator is that owner and their own plan covers it.
+ */
+function pickWorkspacePlan(accounts: Doc<"billingAccounts">[], creatorId: string | undefined, current: string | undefined, now: number): Doc<"projects">["workspacePlan"] {
+  const rank = (account: Doc<"billingAccounts">) => TIER_RANK[effectivePlanTier(account.planTier, account.pastDueSince, now)];
+  const first = (account: Doc<"billingAccounts">) => (account.ownerId === creatorId ? 2 : account.ownerId === current ? 1 : 0);
+  const [best] = [...accounts].sort((a, b) => rank(b) - rank(a) || first(b) - first(a));
+  if (!best || !best.planTier || best.planTier === "free" || rank(best) === 0 || best.ownerId === creatorId) return undefined;
+  return { ownerId: best.ownerId, planTier: best.planTier, ...(best.pastDueSince === undefined ? {} : { pastDueSince: best.pastDueSince }) };
+}
+
+/** The workspace owner's plan a person's new project in this workspace would get. */
+export async function workspacePlanFor(ctx: QueryCtx, organizationId: string, creatorId: string, now: number) {
+  return pickWorkspacePlan(await ownerAccounts(ctx, organizationId), creatorId, undefined, now);
+}
+
+/**
+ * Writes the workspace owner's plan onto the workspace's projects, or takes it off. Runs when an owner's plan changes,
+ * when someone becomes or stops being an owner, and once a day. Personal projects are in no workspace, so none is touched.
+ */
+export async function refreshWorkspacePlan(ctx: MutationCtx, organizationId: string) {
+  const now = Date.now();
+  const accounts = await ownerAccounts(ctx, organizationId);
+  const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).collect();
+  for (const project of projects) {
+    const had = project.workspacePlan;
+    const next = pickWorkspacePlan(accounts, projectOwner(project), had?.ownerId, now);
+    if (had?.ownerId === next?.ownerId && had?.planTier === next?.planTier && had?.pastDueSince === next?.pastDueSince) continue;
+    await ctx.db.patch(project._id, { workspacePlan: next, updatedAt: now });
+  }
 }
 
 /**
@@ -67,15 +133,9 @@ export async function copyPlanToProjects(ctx: MutationCtx, account: Doc<"billing
  */
 export async function workspaceTiers(ctx: QueryCtx, organizationId: string) {
   const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).take(200);
-  const { page: members } = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
-    model: "member",
-    where: [{ field: "organizationId", value: organizationId }],
-    paginationOpts: { cursor: null, numItems: 200 },
-  })) as { page: { userId: string; role?: string }[] };
-  const owners = members.filter((member) => (member.role ?? "").split(",").some((role) => role.trim() === "owner"));
-  const accounts = await Promise.all(owners.map((owner) => billingAccountFor(ctx, owner.userId)));
+  const accounts = await ownerAccounts(ctx, organizationId);
   const now = Date.now();
-  return [...projects, ...accounts].map((row) => projectPlanTier({ planTier: row?.planTier, pastDueSince: row?.pastDueSince }, now));
+  return [...projects, ...accounts].map((row) => effectivePlanTier(row.planTier, row.pastDueSince, now));
 }
 
 /** The person's account, made on first use. */

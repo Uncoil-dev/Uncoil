@@ -180,3 +180,40 @@ test("the last step opens a session in the workspace once per code, and a link t
   expect((await finish(linkCode, `uncoil_saml_link=${"t".repeat(40)}`)).headers.get("location")).toBe("/sign-in?sso=link_needed");
   delete process.env.BETTER_AUTH_SECRET;
 });
+
+test.each(["viewer", "annotator", "member", "admin", "owner"])("a person invited as %s keeps that role through company sign-in, now and on later sign-ins", async (role) => {
+  const { t, orgId, owner, user, create, now, signIn, memberRole } = await setup();
+  // Eight more members and this invitation fill the Team plan's ten seats.
+  for (let i = 0; i < 8; i++) await create("member", { organizationId: orgId, userId: (await user(`p${i}@acme.com`)).id, role: "member", createdAt: now });
+  const invite = { organizationId: orgId, email: "invited@acme.com", role, status: "pending", expiresAt: now + 86_400_000, createdAt: now, inviterId: owner.id };
+  const inviteId = await create("invitation", invite);
+  const { userId } = (await signIn("Invited@acme.com", { nameId: "okta-1" })) as { userId: string };
+  expect(await memberRole(userId)).toBe(role);
+  expect(((await t.query(components.betterAuth.adapter.findOne, { model: "invitation", where: [{ field: "_id", value: inviteId }] } as never)) as { status: string }).status).toBe("accepted");
+  expect(await signIn("new@acme.com")).toEqual({ error: "workspace_full" });
+  // Someone already in the workspace keeps their role, even with a newer invitation waiting.
+  await create("invitation", { ...invite, role: role === "admin" ? "viewer" : "admin" });
+  expect(await signIn("invited@acme.com", { nameId: "okta-1" })).toEqual({ userId, organizationId: orgId });
+  expect(await memberRole(userId)).toBe(role);
+});
+
+test("a person with their own account who links company sign-in keeps the role they have", async () => {
+  const { orgId, owner, user, create, now, signIn, memberRole } = await setup();
+  const viewer = await user("viewer@acme.com");
+  await create("member", { organizationId: orgId, userId: viewer.id, role: "viewer", createdAt: now });
+  await create("invitation", { organizationId: orgId, email: "viewer@acme.com", role: "admin", status: "pending", expiresAt: now + 86_400_000, createdAt: now, inviterId: owner.id });
+  await viewer.as.mutation(api.samlSso.createLinkIntent, { organizationId: orgId, tokenHash: TOKEN_HASH });
+  expect(await signIn("viewer@acme.com", { sessionUserId: viewer.id, linkTokenHash: TOKEN_HASH })).toEqual({ userId: viewer.id, organizationId: orgId });
+  expect(await memberRole(viewer.id)).toBe("viewer");
+});
+
+test("an expired, cancelled, declined, other-workspace or other-address invitation gives no role through company sign-in", async () => {
+  const { orgId, owner, create, now, signIn, memberRole } = await setup();
+  const otherOrg = await create("organization", { name: "Other", slug: "other", createdAt: now });
+  const invite = { organizationId: orgId, email: "dev@acme.com", role: "admin", status: "pending", expiresAt: now + 86_400_000, createdAt: now, inviterId: owner.id };
+  for (const change of [{ expiresAt: now - 1 }, { status: "canceled" }, { status: "rejected" }, { organizationId: otherOrg }, { email: "someone@acme.com" }]) {
+    await create("invitation", { ...invite, ...change });
+  }
+  const { userId } = (await signIn("dev@acme.com")) as { userId: string };
+  expect(await memberRole(userId)).toBe("member");
+});

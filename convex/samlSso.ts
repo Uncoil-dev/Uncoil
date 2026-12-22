@@ -4,7 +4,7 @@ import { components, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { seatRefusal } from "./billing";
 import { workspaceTiers } from "./billingAccounts";
-import { currentUser, membership, ownInvitations } from "./domainJoin";
+import { addMember, currentUser, membership, ownInvitations } from "./domainJoin";
 import { requireServer } from "./serverAuth";
 import { emailDomain } from "../src/lib/email-domains";
 import { hashLoginCode } from "../src/lib/login-code-hash";
@@ -251,11 +251,7 @@ export const completeLogin = internalMutation({
     }
     if (!(await membership(ctx, organizationId, userId))) {
       if (await seatRefusal(ctx, organizationId, invitations.length)) return { error: "workspace_full" };
-      await ctx.runMutation(adapter.create, { input: { model: "member", data: { organizationId, userId, role: "member", createdAt: now } } });
-      // Their own open invitations are used up by this seat.
-      for (const invite of invitations) {
-        await ctx.runMutation(adapter.updateOne, { input: { model: "invitation", where: [{ field: "_id", value: invite._id }], update: { status: "accepted" } } });
-      }
+      await addMember(ctx, organizationId, userId, invitations);
     }
     return { userId, organizationId };
   },

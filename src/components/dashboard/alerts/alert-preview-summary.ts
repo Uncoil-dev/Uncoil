@@ -7,11 +7,9 @@ export function previewSummary(preview: AlertPreview, rule: { metric: string; th
   const where = rule.environment ? ` in environment "${rule.environment}"` : "";
   const note = preview.truncated ? " Only the newest 2,000 runs are checked, so this is less than 7 days." : "";
   const times = `This rule would have gone off ${preview.fires} ${preview.fires === 1 ? "time" : "times"} ${period}.`;
-  if (preview.runs === 0) {
-    const none = `No runs${where} ${period}`;
-    // Silence is exactly what a "no data" rule watches for, so it can go off without any runs.
-    return rule.metric === "minutes_without_runs" ? `${none}. ${times}${note}` : `${none}, so there is nothing to preview yet.${note}`;
-  }
+  // Silence is exactly what a "no data" rule watches for, so say both that there were none and what it would have done.
+  if (preview.runs === 0 && rule.metric === "minutes_without_runs") return `No runs${where} ${period}. ${times}${note}`;
+  if (preview.runs === 0 && preview.fires === 0) return `No runs${where} ${period}, so there is nothing to preview yet.${note}`;
   if (preview.fires > 0) return `${times}${note}`;
   const why = preview.peak > rule.threshold && rule.minRuns
     ? `It went over the limit, but never with at least ${rule.minRuns} runs in the window`

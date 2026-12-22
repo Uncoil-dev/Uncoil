@@ -13,28 +13,30 @@ import { Button, Notice, card, cleanError, eyebrow, field } from "./settings-kit
 const body = "max-w-2xl text-[13px] leading-6 text-[#8B93A1]";
 
 /** The Members tab of a project's settings: where its people are managed, or the way to share a personal project. */
-export function ProjectWorkspacePanel({ projectId, projectName, inWorkspace }: { projectId: string; projectName: string; inWorkspace: boolean }) {
+export function ProjectWorkspacePanel({ projectId, projectName, workspaceId }: { projectId: string; projectName: string; workspaceId: string | null }) {
   const id = projectId as Id<"projects">;
-  const targets = useQuery(api.projectMoves.targets, inWorkspace ? "skip" : { projectId: id });
-  const [picked, setPicked] = useState<{ organizationId: string; name: string } | null>(null);
-  const [movedTo, setMovedTo] = useState("");
+  const targets = useQuery(api.projectMoves.targets, workspaceId ? "skip" : { projectId: id });
+  const { data: active } = authClient.useActiveOrganization();
+  const [pickedId, setPickedId] = useState<string | null>(null);
 
-  if (inWorkspace) return <div className="settings-embed mt-5 space-y-4">
-    {movedTo ? <Notice text={`Moved. Everyone in ${movedTo} can open ${projectName} now.`} /> : null}
-    <p className={body}>Everyone in this project&apos;s workspace can open it. Invite people and manage roles in <Link className="text-[#E6E9EE] underline underline-offset-4 hover:text-[#F4D44D]" href="/dashboard/organization-settings">workspace settings</Link>.</p>
+  if (workspaceId) return <div className="settings-embed mt-5">
+    <p className={body}>Everyone in {active?.id === workspaceId ? <strong className="text-[#E6E9EE]">{active.name}</strong> : "this project's workspace"} can open this project. Invite people and manage roles in <Link className="text-[#E6E9EE] underline underline-offset-4 hover:text-[#F4D44D]" href="/dashboard/organization-settings">workspace settings</Link>.</p>
   </div>;
   if (!targets) return <p className={`mt-5 ${body}`}>{targets === undefined ? "Loading…" : "Only this project's owner can open it."}</p>;
 
+  // With one workspace there is nothing to pick, so its review opens right away, also after creating the first one.
+  const picked = targets.length === 1 ? targets[0] : targets.find((target) => target.organizationId === pickedId);
+
   return <div className="settings-embed mt-5 space-y-5">
-    <p className={body}>This is a personal project, so only you can open it. To share it, move it into a workspace. You can pick any workspace where you are an owner or admin.</p>
-    {targets.length ? <div role="group" aria-label="Workspace to move to" className="flex flex-wrap gap-2">
-      {targets.map((target) => <button key={target.organizationId} type="button" aria-pressed={picked?.organizationId === target.organizationId} onClick={() => setPicked(target)} className={`border px-4 py-3 text-left font-mono text-[12px] text-[#E6E9EE] transition-colors hover:border-[#F4D44D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] ${picked?.organizationId === target.organizationId ? "border-[#F4D44D]" : "border-[#262C35]"}`}>{target.name}</button>)}
-    </div> : <NewWorkspace onCreated={setPicked} />}
-    {picked ? <MoveReview key={picked.organizationId} projectId={id} projectName={projectName} target={picked} onCancel={() => setPicked(null)} onMoved={() => setMovedTo(picked.name)} /> : null}
+    <p className={body}>This is a personal project, so only you can open it. To share it, move it into a workspace where you are an owner or admin.</p>
+    {targets.length > 1 ? <div role="group" aria-label="Workspace to move to" className="flex flex-wrap gap-2">
+      {targets.map((target) => <button key={target.organizationId} type="button" aria-pressed={pickedId === target.organizationId} onClick={() => setPickedId(target.organizationId)} className={`border px-4 py-3 text-left font-mono text-[12px] text-[#E6E9EE] transition-colors hover:border-[#F4D44D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] ${pickedId === target.organizationId ? "border-[#F4D44D]" : "border-[#262C35]"}`}>{target.name}</button>)}
+    </div> : targets.length === 0 ? <NewWorkspace /> : null}
+    {picked ? <MoveReview key={picked.organizationId} projectId={id} projectName={projectName} target={picked} /> : null}
   </div>;
 }
 
-function NewWorkspace({ onCreated }: { onCreated: (workspace: { organizationId: string; name: string }) => void }) {
+function NewWorkspace() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -44,9 +46,10 @@ function NewWorkspace({ onCreated }: { onCreated: (workspace: { organizationId: 
     if (!trimmed || busy) return;
     setBusy(true);
     const result = await runTeamCall(() => authClient.organization.create({ name: trimmed, slug: workspaceSlug(trimmed) }), "Could not create the workspace.");
+    // On success the new workspace shows up in the list above and replaces this form.
+    if (!result.error) return;
     setBusy(false);
-    if (!result.data) return setProblem(result.error ?? "Could not create the workspace.");
-    onCreated({ organizationId: result.data.id, name: trimmed });
+    setProblem(result.error);
   }
 
   return <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void create(); }}>
@@ -60,7 +63,7 @@ function NewWorkspace({ onCreated }: { onCreated: (workspace: { organizationId: 
 }
 
 /** What changes and who gains access, shown before the move. */
-export function MoveReview({ projectId, projectName, target, onCancel, onMoved }: { projectId: Id<"projects">; projectName: string; target: { organizationId: string; name: string }; onCancel: () => void; onMoved: () => void }) {
+export function MoveReview({ projectId, projectName, target }: { projectId: Id<"projects">; projectName: string; target: { organizationId: string; name: string } }) {
   const review = useQuery(api.projectMoves.review, { projectId, organizationId: target.organizationId });
   const moveProject = useMutation(api.projectMoves.move);
   const [busy, setBusy] = useState(false);
@@ -71,7 +74,6 @@ export function MoveReview({ projectId, projectName, target, onCancel, onMoved }
     setProblem("");
     try {
       await moveProject({ projectId, organizationId: target.organizationId });
-      onMoved();
     } catch (error) {
       setProblem(cleanError(error, "The project could not be moved. Try again."));
       setBusy(false);
@@ -103,9 +105,6 @@ export function MoveReview({ projectId, projectName, target, onCancel, onMoved }
     </ul>
     {review.nameTaken ? <div className="mt-4"><Notice text={`${target.name} already has a project called "${projectName}". Rename this one under General first.`} bad /></div> : null}
     {problem ? <div className="mt-4"><Notice text={problem} bad /></div> : null}
-    <div className="mt-5 flex flex-wrap gap-2">
-      <Button tone="primary" disabled={busy || review.nameTaken} onClick={() => void move()}>{busy ? "Moving…" : `Move to ${target.name}`}</Button>
-      <Button disabled={busy} onClick={onCancel}>Cancel</Button>
-    </div>
+    <Button tone="primary" className="mt-5" disabled={busy || review.nameTaken} onClick={() => void move()}>{busy ? "Moving…" : `Move to ${target.name}`}</Button>
   </section>;
 }

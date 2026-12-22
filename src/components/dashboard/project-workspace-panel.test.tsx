@@ -7,13 +7,13 @@ import type { Id } from "../../../convex/_generated/dataModel";
 
 const state = vi.hoisted(() => ({ result: undefined as unknown }));
 vi.mock("convex/react", () => ({ useQuery: () => state.result, useMutation: () => vi.fn() }));
-vi.mock("@/lib/auth-client", () => ({ authClient: { organization: {} } }));
+vi.mock("@/lib/auth-client", () => ({ authClient: { organization: {}, useActiveOrganization: () => ({ data: { id: "o1", name: "Acme" } }) } }));
 
 import { MoveReview, ProjectWorkspacePanel } from "./project-workspace-panel";
 
 const review = (result: unknown) => {
   state.result = result;
-  return renderToStaticMarkup(createElement(MoveReview, { projectId: "p1" as Id<"projects">, projectName: "Bot", target: { organizationId: "o1", name: "Acme" }, onCancel: () => {}, onMoved: () => {} }));
+  return renderToStaticMarkup(createElement(MoveReview, { projectId: "p1" as Id<"projects">, projectName: "Bot", target: { organizationId: "o1", name: "Acme" } }));
 };
 const moveButton = (html: string) => /<button[^>]*>Move to Acme<\/button>/.exec(html)?.[0];
 
@@ -33,7 +33,8 @@ describe("moving a project into a workspace", () => {
 
   it("points to workspace settings for a project that is already in a workspace", () => {
     state.result = undefined;
-    const html = renderToStaticMarkup(createElement(ProjectWorkspacePanel, { projectId: "p1", projectName: "Bot", inWorkspace: true }));
+    const html = renderToStaticMarkup(createElement(ProjectWorkspacePanel, { projectId: "p1", projectName: "Bot", workspaceId: "o1" }));
+    expect(html).toContain("Acme");
     expect(html).toContain("/dashboard/organization-settings");
     expect(html).not.toContain("Create workspace");
   });

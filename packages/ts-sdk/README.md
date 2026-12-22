@@ -505,6 +505,8 @@ Spans survive crashes and outages. In Node.js 20.16 and later each span is kept 
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
 
+When a run goes over your plan's spans per minute, the rest wait in memory (up to 1,000) and are sent when the minute is over; `onError` gets one `rate_limited` error. `flush()` returns `false` at once when that pause is longer than its timeout, and a script that ends does not wait for it: those spans stay in the spool file for the next start.
+
 When a project reaches its monthly or daily plan limit, `onError` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sampleRate` does not lift a plan limit.
 
 A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` or `::1`) reports an `insecure_host` error once, because the API key would travel unencrypted. The client keeps working.

@@ -385,8 +385,15 @@ const COST_CHECK_TIMEOUT_MS = 5_000;
 const ROUNDING_USD = 1e-9;
 /** Runs, days and users whose spend one client remembers; the least recently used is dropped past this. */
 const MAX_OWN_SPEND_PERIODS = 1_000;
-/** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
+/** Most spans one client keeps waiting or in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
+/** Requests one client has open at once, and how many of them for the same run. Uncoil adds up a run one span at a time, so more of them only get in each other's way. */
+const MAX_OPEN_REQUESTS = 100;
+const MAX_OPEN_REQUESTS_PER_RUN = 16;
+/** How often one span is offered again after "too many requests". After that it stays on disk for the next start. */
+const MAX_RATE_LIMIT_RETRIES = 10;
+/** The rate limit is counted per minute, so no pause for it needs to be longer. */
+const MAX_RATE_LIMIT_PAUSE_MS = 60_000;
 /** Most tags, and longest tag, the ingest route accepts on one span. */
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 64;
@@ -432,10 +439,19 @@ function isRetryableError(error: unknown, retryableErrors: string[]): boolean {
   return false;
 }
 
+/** A span that waits for its turn to be sent. `done` is called once, when Uncoil took it or it was given up on. */
+type WaitingSpan = { body: string; spanId: string; runId: string; name: string; refusals: number; accepted?: boolean; done: (accepted: boolean) => void };
+
 const pendingSends = new Set<Promise<unknown>>();
+/** For each span send, the time before which its client sends nothing because Uncoil asked for a pause (0 when it is sending). */
+const heldUntil = new WeakMap<Promise<unknown>, () => number>();
+/** Waiting flushes, called when a client starts such a pause. */
+const pauseListeners = new Set<() => void>();
 
 async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise<boolean> {
   if (sends.size === 0) return true;
+  const deadline = Date.now() + timeoutMs;
+  let onPause = () => {};
   let timer: ReturnType<typeof setTimeout> | undefined;
   // setTimeout fires immediately for Infinity or anything above 2^31-1 ms, so cap the wait at the largest delay it accepts.
   const delay = Number.isNaN(timeoutMs) ? 0 : Math.min(timeoutMs, 2_147_483_647);
@@ -446,8 +462,15 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
       while (sends.size > 0) await Promise.allSettled([...sends]);
       return true as const;
     })();
-    return await Promise.race([drained, timedOut]);
+    // When nothing more can be sent before the deadline, waiting for it would only hold up the app.
+    const held = new Promise<false>((resolve) => {
+      onPause = () => { if (sends.size > 0 && [...sends].every((send) => (heldUntil.get(send)?.() ?? 0) > deadline)) resolve(false); };
+    });
+    pauseListeners.add(onPause);
+    onPause();
+    return await Promise.race([drained, held, timedOut]);
   } finally {
+    pauseListeners.delete(onPause);
     clearTimeout(timer);
   }
 }
@@ -455,7 +478,7 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
 /**
  * Wait until every span sent by any Uncoil client so far has finished sending.
  * Call it before a short script or serverless request handler returns.
- * Resolves to false if sends are still in flight after `timeoutMs`.
+ * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that.
  */
 export function flush(timeoutMs = 10_000): Promise<boolean> {
   return waitFor(pendingSends, timeoutMs);
@@ -644,18 +667,30 @@ export class UncoilClient {
     return true;
   }
 
-  /** Spans are dropped without a request until this time, after a 429 that said when to retry. */
-  private ingestPausedUntil = 0;
+  /** Spans are dropped without a request until this time, after a 429 that said the plan is used up. */
+  private planUsedUpUntil = 0;
+  /** Spans wait until this time, after a 429 that said too many arrived this minute. */
+  private pausedUntil = 0;
+  private wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  private waiting: WaitingSpan[] = [];
+  private openRequests = 0;
+  private openRequestsByRun = new Map<string, number>();
 
-  private async checkIngestResponse(response: Response) {
-    if (response.ok) return;
+  /** Reports what went wrong. Resolves to true when the span was refused only because too many arrived this minute, so it should be sent again. */
+  private async checkIngestResponse(response: Response): Promise<boolean> {
+    if (response.ok) return false;
     const status = response.status;
     if (status === 429) {
-      // Every rejected request counts toward pausing the key, so wait out Retry-After (at most an hour) instead of sending more.
+      // Every rejected request counts toward pausing the key, so wait out Retry-After instead of sending more.
       const header = response.headers.get("Retry-After")?.trim();
       let retryAfter = header ? Number(header) : NaN;
       if (header && Number.isNaN(retryAfter)) retryAfter = (Date.parse(header) - Date.now()) / 1000;
-      if (Number.isFinite(retryAfter) && retryAfter > 0) this.ingestPausedUntil = Date.now() + Math.min(retryAfter, 3600) * 1000;
+      const pauseMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 0;
+      if (await this.reportPlanLimit(response.clone())) {
+        this.planUsedUpUntil = Date.now() + Math.min(pauseMs, 3_600_000);
+        return false;
+      }
+      this.pausedUntil = Date.now() + Math.min(pauseMs || 1000, MAX_RATE_LIMIT_PAUSE_MS);
     }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.
     // Read a clone so later handlers can still read the body.
@@ -669,15 +704,15 @@ export class UncoilClient {
     else if (status === 402) this.report(new UncoilError("plan_limit", "Your Uncoil plan's limit has been reached, so new spans are not being recorded (402).", "Check usage on the billing page and upgrade your plan, or wait for the limit to reset.", status));
     else if (status === 403) this.report(new UncoilError("forbidden", `This API key is not allowed to send data (403${reason}).`, "Check that the key belongs to the project you expect and has not been disabled.", status));
     else if (status === 413) this.report(new UncoilError("payload_too_large", "Uncoil did not accept a span because it was too large (413).", "Shorten very large inputs or outputs, or set captureContent: false to send only metadata.", status));
-    else if (status === 429 && (await this.reportPlanLimit(response))) return;
-    else if (status === 429) this.report(new UncoilError("rate_limited", "Uncoil is receiving too much data from this app (429).", "Lower the volume with sampleRate (for example 0.2), or upgrade your plan.", status));
+    else if (status === 429) this.report(new UncoilError("rate_limited", "This project reached its spans per minute limit (429), so Uncoil is getting the rest more slowly.", "Waiting spans are sent again when the minute is over. To stay under the limit, lower the volume with sampleRate (for example 0.2) or upgrade your plan.", status));
     else if (status >= 500) this.report(new UncoilError("server_error", `Uncoil had a problem on its side (${status}).`, "Your app is not affected; data from this moment may be missing. Check the status page if it keeps happening.", status));
     else this.report(new UncoilError("rejected", `Uncoil did not accept a span (${status}${reason}).`, "Update the SDK to the latest version; if it still happens, contact support.", status));
+    return status === 429;
   }
 
   async ingest(data: SpanData) {
     if (!this.apiKey) return;
-    if (Date.now() < this.ingestPausedUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": sends are paused after a 429`); return; }
+    if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
 
     const context = stepContext.getStore();
     const spanId = data.spanId || createId();
@@ -719,57 +754,102 @@ export class UncoilClient {
       return;
     }
 
-    this.log(`sending span "${span.toolName ?? span.spanType}" to ${this.ingestUrl} (${this.pending.size} in flight)`);
     const settle = signals.register(signals.scope(this.host, this.projectId, this.apiKey, span.runId ?? ""), span.spanId, !span.parentSpanId && (span.spanType === "run_end" || span.spanType === "error"));
-    try {
-      const doFetch = () => fetch(this.ingestUrl, {
-        method: 'POST',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body,
-      });
-      // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
-      const fetchOnce = () => doFetch().catch(async (err) => {
-        if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err;
-        await sleep(1000);
-        return doFetch();
-      });
-      const send = fetchOnce().then(async (response) => {
-        // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
-        if (response.status === 502 || response.status === 503 || response.status === 504) {
-          await sleep(retryAfterMs(response.headers.get("Retry-After")));
-          response = await doFetch();
-        }
-        this.log(`ingest responded with status ${response.status}`);
-        // After a final answer the span leaves the disk copy; the others are tried again on the next start.
-        if (isFinalStatus(response.status)) this.spool?.done(span.spanId);
-        settle(response.ok);
-        return this.checkIngestResponse(response);
-      }).catch((err) => { settle(false); this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")); });
-      const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, spanId: span.spanId, spool: this.spool };
-      if (this.flushOnExit) unsentSpans.add(unsent);
-      this.pending.add(send);
-      this.pendingAll.add(send);
-      pendingSends.add(send);
-      send.finally(() => {
+    const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, spanId: span.spanId, spool: this.spool, heldUntil: () => this.pausedUntil };
+    if (this.flushOnExit) unsentSpans.add(unsent);
+    let finish = () => {};
+    const send = new Promise<void>((resolve) => { finish = resolve; });
+    this.pending.add(send);
+    this.pendingAll.add(send);
+    pendingSends.add(send);
+    heldUntil.set(send, () => (this.openRequests === 0 ? this.pausedUntil : 0));
+    this.waiting.push({
+      body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0,
+      done: (accepted) => {
+        settle(accepted);
         unsentSpans.delete(unsent);
         this.pending.delete(send);
         this.pendingAll.delete(send);
         pendingSends.delete(send);
         if (this.pending.size === 0) this.spool?.compact();
+        finish();
+      },
+    });
+    this.sendWaiting();
+  }
+
+  /** Starts as many waiting spans as may be open at once, oldest first. During a pause it only sets a timer for the end of it. */
+  private sendWaiting() {
+    const now = Date.now();
+    if (now < this.planUsedUpUntil) {
+      // Uncoil refuses all of them until the plan resets; they stay on disk for a later start.
+      for (const span of this.waiting.splice(0)) span.done(false);
+      return;
+    }
+    if (now < this.pausedUntil) {
+      if (this.openRequests === 0) for (const listener of [...pauseListeners]) listener();
+      clearTimeout(this.wakeTimer);
+      this.wakeTimer = setTimeout(() => this.sendWaiting(), this.pausedUntil - now);
+      // The timer alone does not keep a finished script running for up to a minute.
+      (this.wakeTimer as { unref?: () => void }).unref?.();
+      return;
+    }
+    for (let i = 0; i < this.waiting.length && this.openRequests < MAX_OPEN_REQUESTS;) {
+      const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
+      if (open >= MAX_OPEN_REQUESTS_PER_RUN) { i++; continue; }
+      const [span] = this.waiting.splice(i, 1);
+      this.openRequests++;
+      this.openRequestsByRun.set(span.runId, open + 1);
+      void this.post(span).catch(() => false).then((again) => {
+        this.openRequests--;
+        const left = (this.openRequestsByRun.get(span.runId) ?? 1) - 1;
+        if (left > 0) this.openRequestsByRun.set(span.runId, left);
+        else this.openRequestsByRun.delete(span.runId);
+        if (again && ++span.refusals <= MAX_RATE_LIMIT_RETRIES) this.waiting.unshift(span);
+        else span.done(span.accepted === true);
+        this.sendWaiting();
       });
-    } catch {
-      settle(false);
-      // Ignore errors in telemetry
+    }
+  }
+
+  /** Sends one span. Resolves to true when it should be sent again after a pause. */
+  private async post(span: WaitingSpan): Promise<boolean> {
+    this.log(`sending span "${span.name}" to ${this.ingestUrl} (${this.openRequests} in flight)`);
+    const doFetch = async () => fetch(this.ingestUrl, {
+      method: 'POST',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: {
+        'Authorization': `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: span.body,
+    });
+    try {
+      // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
+      let response = await doFetch().catch(async (err) => {
+        if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err;
+        await sleep(1000);
+        return doFetch();
+      });
+      // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        await sleep(retryAfterMs(response.headers.get("Retry-After")));
+        response = await doFetch();
+      }
+      this.log(`ingest responded with status ${response.status}`);
+      // After a final answer the span leaves the disk copy; the others are tried again on the next start.
+      if (isFinalStatus(response.status)) this.spool?.done(span.spanId);
+      span.accepted = response.ok;
+      return await this.checkIngestResponse(response);
+    } catch (err) {
+      this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."));
+      return false;
     }
   }
 
   /**
    * Wait until the spans this client has sent have finished sending.
-   * Resolves to false if sends are still in flight after `timeoutMs`.
+   * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that.
    */
   flush(timeoutMs = 10_000): Promise<boolean> {
     return waitFor(this.pendingAll, timeoutMs);

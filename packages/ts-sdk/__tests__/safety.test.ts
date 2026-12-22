@@ -94,37 +94,24 @@ describe("clear errors", () => {
     expect(String(warn.mock.calls[0][0])).toContain("too large");
     expect(String(warn.mock.calls[0][0])).toContain("captureContent: false");
   });
-  it("stops sending until Retry-After has passed after a 429", async () => {
-    const calls = vi.fn(async () => Response.json({ error: "Ingestion rate limit exceeded.", code: "rate_limit_exceeded", retryAfterSeconds: 30 }, { status: 429, headers: { "Retry-After": "30" } }));
+  it.each([
+    ["seconds", () => "0.2"],
+    ["an HTTP date", () => new Date(Date.now() + 1500).toUTCString()],
+  ])("sends nothing until a Retry-After given as %s has passed, then sends every span that waited", async (_name, retryAfter) => {
+    let open = false;
+    const calls = vi.fn(async () => open ? Response.json({ ok: true }, { status: 202 }) : Response.json({ error: "Ingestion rate limit exceeded.", code: "rate_limit_exceeded" }, { status: 429, headers: { "Retry-After": retryAfter() } }));
     vi.stubGlobal("fetch", calls);
-    const now = vi.spyOn(Date, "now");
-    now.mockReturnValue(1_000_000);
-    const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
     await client.ingest({ spanType: "llm_call", runId: "r1" });
     await flush();
     await client.ingest({ spanType: "llm_call", runId: "r1" });
     await flush();
     expect(calls).toHaveBeenCalledTimes(1);
-    now.mockReturnValue(1_031_000);
-    await client.ingest({ spanType: "llm_call", runId: "r1" });
-    await flush();
-    expect(calls).toHaveBeenCalledTimes(2);
-  });
-  it("pauses sends after a 429 whose Retry-After is an HTTP date", async () => {
-    const calls = vi.fn(async () => Response.json({ error: "Ingestion rate limit exceeded." }, { status: 429, headers: { "Retry-After": "Thu, 01 Jan 2026 00:00:30 GMT" } }));
-    vi.stubGlobal("fetch", calls);
-    const now = vi.spyOn(Date, "now");
-    now.mockReturnValue(Date.parse("2026-01-01T00:00:00Z"));
-    const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
-    await client.ingest({ spanType: "llm_call", runId: "r1" });
-    await flush();
-    await client.ingest({ spanType: "llm_call", runId: "r1" });
-    await flush();
-    expect(calls).toHaveBeenCalledTimes(1);
-    now.mockReturnValue(Date.parse("2026-01-01T00:00:31Z"));
-    await client.ingest({ spanType: "llm_call", runId: "r1" });
-    await flush();
-    expect(calls).toHaveBeenCalledTimes(2);
+    open = true;
+    expect(await client.flush()).toBe(true);
+    expect(calls).toHaveBeenCalledTimes(3);
+    expect(seen.map((e) => e.code)).toEqual(["rate_limited"]);
   });
   it("explains a paused key and how to replace it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "This API key was paused.", code: "key_paused" }, { status: 403 })));
@@ -279,30 +266,43 @@ describe("error message size", () => {
   });
 });
 
+/** A host whose answers are held back until `open` is called. */
+function closedHost() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => { open = resolve; });
+  const calls = vi.fn(async (_url: string, _init?: unknown) => { await opened; return new Response("{}", { status: 200 }); });
+  vi.stubGlobal("fetch", calls);
+  return { calls, open };
+}
+
 describe("in-flight limit", () => {
   it("drops spans beyond the limit once and sends again after sends finish", async () => {
-    const release: Array<() => void> = [];
-    const calls = vi.fn(() => new Promise<Response>((resolve) => { release.push(() => resolve(new Response("{}", { status: 200 }))); }));
-    vi.stubGlobal("fetch", calls);
+    const { calls, open } = closedHost();
     const seen: UncoilError[] = [];
     const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
     for (let i = 0; i < MAX_IN_FLIGHT_SPANS + 5; i++) await client.ingest({ spanType: "llm_call", runId: "r" });
-    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
     expect(seen.map((e) => e.code)).toEqual(["queue_full"]);
-    release.forEach((r) => r());
+    open();
     expect(await client.flush()).toBe(true);
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
     await client.ingest({ spanType: "llm_call", runId: "r" });
-    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS + 1);
-    release.forEach((r) => r());
     expect(await client.flush()).toBe(true);
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS + 1);
   });
-});
-
-describe("in-flight limit", () => {
+  it("opens a few requests per run and does not let a busy run hold up another one", async () => {
+    const { calls, open } = closedHost();
+    const client = new UncoilClient({ apiKey: KEY });
+    for (let i = 0; i < 50; i++) await client.ingest({ spanType: "llm_call", runId: "busy" });
+    await client.ingest({ spanType: "llm_call", runId: "other" });
+    expect(calls).toHaveBeenCalledTimes(17);
+    for (let i = 0; i < 200; i++) await client.ingest({ spanType: "llm_call", runId: `r${i}` });
+    expect(calls).toHaveBeenCalledTimes(100);
+    open();
+    expect(await client.flush()).toBe(true);
+    expect(calls).toHaveBeenCalledTimes(251);
+  });
   it("keeps memory bounded when 200,000 spans meet a host that never answers", async () => {
-    const release: Array<() => void> = [];
-    const calls = vi.fn(() => new Promise<Response>((resolve) => { release.push(() => resolve(new Response("{}", { status: 200 }))); }));
-    vi.stubGlobal("fetch", calls);
+    const { calls, open } = closedHost();
     const seen: UncoilError[] = [];
     const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
     const rejections: unknown[] = [];
@@ -313,13 +313,60 @@ describe("in-flight limit", () => {
     for (let i = 0; i < 200_000; i++) await client.ingest({ spanType: "llm_call", runId: "r", input: "x" });
     await flush();
     process.off("unhandledRejection", onRejection);
-    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
     expect(seen.filter((e) => e.code === "queue_full").length).toBeGreaterThan(0);
     expect(rejections).toEqual([]);
     expect(process.memoryUsage().heapUsed - before).toBeLessThan(150 * 1024 * 1024);
-    release.forEach((r) => r());
+    open();
     expect(await client.flush()).toBe(true);
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
   }, 60_000);
+});
+
+describe("spans over the per-minute limit", () => {
+  /** Takes `limit` spans per window like the ingest route, then answers 429 until the window is over. */
+  function limitedHost(limit: number, windowMs: number, code = "rate_limit_exceeded") {
+    const host = { ids: [] as string[], refused: 0 };
+    let opened = 0, used = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+      const now = Date.now();
+      if (now - opened >= windowMs) { opened = now; used = 0; }
+      if (++used <= limit) { host.ids.push(JSON.parse(init.body).spanId); return Response.json({ ok: true }, { status: 202 }); }
+      host.refused++;
+      return Response.json({ code }, { status: 429, headers: { "Retry-After": String((opened + windowMs - now) / 1000) } });
+    }));
+    return host;
+  }
+  it("wait and each arrive once, without knocking again and again", async () => {
+    const host = limitedHost(60, 400);
+    const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
+    const ids = Array.from({ length: 200 }, (_, i) => `s${i}`);
+    for (const spanId of ids) await client.ingest({ spanType: "tool", runId: "r", spanId });
+    expect(await client.flush()).toBe(true);
+    expect([...host.ids].sort()).toEqual([...ids].sort());
+    expect(host.refused).toBeLessThanOrEqual(4 * 16);
+  });
+  it("do not hold up a flush that is shorter than the pause", async () => {
+    limitedHost(1, 1500);
+    const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
+    for (let i = 0; i < 5; i++) await client.ingest({ spanType: "tool", runId: "r" });
+    const started = Date.now();
+    expect(await client.flush(1000)).toBe(false);
+    expect(await flushAll(500)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(400);
+    limitedHost(100, 1500);
+    expect(await client.flush()).toBe(true);
+  });
+  it("are given up on when the plan is used up", async () => {
+    const host = limitedHost(0, 30_000, "plan_limit_reached");
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    for (let i = 0; i < 40; i++) await client.ingest({ spanType: "tool", runId: "r" });
+    expect(await client.flush()).toBe(true);
+    await client.ingest({ spanType: "tool", runId: "r" });
+    expect(await client.flush()).toBe(true);
+    expect(host.refused).toBeLessThanOrEqual(16);
+    expect(seen.map((e) => e.code)).toEqual(["plan_limit_reached"]);
+  });
 });
 
 describe("redaction", () => {
@@ -611,7 +658,7 @@ describe("a process that ends early", () => {
       request.on("end", () => {
         const { spanId, spanType } = JSON.parse(body);
         received.set(spanId, { spanType, authorization: request.headers.authorization });
-        if (status) response.writeHead(status).end("{}");
+        if (status) response.writeHead(status, { "Retry-After": "30" }).end("{}");
       });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -658,6 +705,13 @@ describe("a process that ends early", () => {
     expect(result.received).toHaveLength(901);
     expect(result.tookMs).toBeLessThan(6_000);
   }, 40_000);
+
+  it.each([["runs out of work", ""], ["calls process.exit()", "process.exit(0)"]])("does not wait out a rate limit when a script %s, and keeps the steps on disk", async (_name, ending) => {
+    const result = await runScript(ending && `setTimeout(() => { ${ending} }, 300)`, { status: 429, steps: 50 });
+    expect(result).toMatchObject({ code: 0, onDisk: 51 });
+    expect(result.received.length).toBeLessThanOrEqual(16);
+    expect(result.tookMs).toBeLessThan(3_000);
+  }, 15_000);
 
   it("runs code preloaded through NODE_OPTIONS once", async () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-preload-"));

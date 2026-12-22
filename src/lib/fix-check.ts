@@ -151,11 +151,15 @@ const seconds = (ms: number) => Math.floor(ms / 1000);
 const num = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const iso = (value: string) => new Date(`${value.replace(" ", "T")}Z`).toISOString();
 
-/** Error group of a run's first failing step, or null when the run has none. */
+/**
+ * Error group of a run's first failing step, or null when the run has none. A step that failed only because a step
+ * inside it did (the agent around a tool) is skipped, as in the error group list: every run reaches the agent.
+ */
 export async function errorGroupOfRun(projectId: string, runId: string) {
+  const run = `projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}'`;
   const [row] = await tinybirdRows<{ id: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id FROM spans
-    WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' AND ${IS_ERROR}
+    WHERE ${run} AND ${IS_ERROR} AND spanId NOT IN (SELECT parentSpanId FROM spans WHERE ${run} AND ${IS_ERROR})
     ORDER BY createdAt, spanId LIMIT 1`);
   return row?.id ?? null;
 }

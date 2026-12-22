@@ -643,6 +643,17 @@ describe.skipIf(!url)("a new project with a handful of runs", () => {
     ])).toMatchObject({ runsAfter: 0, runsWithoutStep: 2, status: "too_early" });
   });
 
+  it("checks the step that failed, not the agent around it that ended on the same error in the same second", async () => {
+    const project = `${P}_new_outer`;
+    const failed = (run: string, at: number): Step[] => [
+      { run, at, operation: "agent", spanType: "error", error: "outer timeout" }, { run, at, operation: "refund", parent: `${run}-0`, error: "outer timeout" },
+    ];
+    await insert(failed("b1", ago(8)), project);
+    // This run ended before the refund step: no evidence for the fix.
+    await insert([{ run: "a1", at: ago(1), operation: "agent", spanType: "run_end" }], project);
+    expect(await checkFix(project, (await errorGroupOfRun(project, "b1"))!, ago(3), NOW)).toMatchObject({ runsAfter: 0, runsWithoutStep: 1, cohort: { toolName: "refund" } });
+  });
+
   it("counts runs where the step now fails with a different error", async () => {
     expect(await check("changed", [{ run: "a0", at: ago(2), error: "bad argument" }, { run: "a1", at: ago(1) }])).toMatchObject({
       runsAfter: 2, failedAfter: 0, otherErrorsAfter: 1, status: "too_early", runsNeeded: 19,

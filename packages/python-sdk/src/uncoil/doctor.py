@@ -12,6 +12,7 @@ from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
 from ._cli import Parser
+from .region import region_of_host
 from .version import __version__
 
 REGION_HOSTS = {
@@ -115,7 +116,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     if not target.startswith(("http://", "https://")):
         add("region", "Region and host", "fail", f'The host "{target}" is not a valid web address.', 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.')
         return report()
-    host_region = next((k for k, v in REGION_HOSTS.items() if v == target), None)
+    host_region = region_of_host(target, REGION_HOSTS)
     if found and host_region and found != host_region:
         add("region", "Region and host", "fail", f"This key belongs to {found.upper()}, but you are pointing at {host_region.upper()}.", f"Set UNCOIL_REGION={found} (or run with --region {found}), or create a key in the {host_region.upper()} region.")
         return report()

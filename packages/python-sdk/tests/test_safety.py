@@ -162,6 +162,9 @@ BAD_SETUPS = [
     ({"UNCOIL_HOST": "not a url"}, "bad_host"),
     ({"UNCOIL_HOST": "localhost:3000"}, "bad_host"),
     ({"UNCOIL_REGION": "us"}, "region_mismatch"),
+    ({"UNCOIL_HOST": "https://US.cloud.uncoil.dev"}, "region_mismatch"),
+    ({"UNCOIL_HOST": "https://us.cloud.uncoil.dev:443"}, "region_mismatch"),
+    ({"UNCOIL_HOST": "https://us.cloud.uncoil.dev./api"}, "region_mismatch"),
     ({"UNCOIL_REGION": "mars"}, "bad_region"),
 ]
 

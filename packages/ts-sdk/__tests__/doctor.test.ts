@@ -131,6 +131,7 @@ describe("setup checker", () => {
     mockFetch();
     const report = await runDoctor({ apiKey: KEY, region: "us" });
     expect(status(report, "region")).toBe("fail");
+    expect(status(await runDoctor({ apiKey: KEY, host: "https://US.cloud.uncoil.dev:443/api" }), "region")).toBe("fail");
     expect(calls).toHaveLength(0);
   });
   it("fails when UNCOIL_HOST is not a web address", async () => {

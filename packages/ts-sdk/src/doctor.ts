@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
+import { regionOfHost } from "./region";
 
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
 
@@ -165,7 +166,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     add({ id: "region", title: "Region and host", status: "fail", message: `The host "${host}" is not a valid web address.`, hint: 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.' });
     return report();
   }
-  const hostRegion = (Object.entries(UNCOIL_REGION_HOSTS).find(([, value]) => value === host)?.[0]) as UncoilRegion | undefined;
+  const hostRegion = regionOfHost(host, UNCOIL_REGION_HOSTS);
   if (found && hostRegion && found !== hostRegion) {
     add({ id: "region", title: "Region and host", status: "fail", message: `This key belongs to ${found.toUpperCase()}, but you are pointing at ${hostRegion.toUpperCase()}.`, hint: `Set UNCOIL_REGION=${found} (or run with --region ${found}), or create a key in the ${hostRegion.toUpperCase()} region.` });
     return report();

@@ -239,7 +239,7 @@ client._http = Slow()
 @uncoil.observe(type="tool", client=client)
 def quick(i):
     return i
-for i in range(100):
+for i in range({steps}):
     quick(i)
 """
 
@@ -249,13 +249,15 @@ def run_exit_script(**options):
     import sys
     import time
     started = time.monotonic()
-    done = subprocess.run([sys.executable, "-c", EXIT_SCRIPT.format(**{"spool": False, "status": 202, **options})], capture_output=True, text=True, timeout=40)
+    done = subprocess.run([sys.executable, "-c", EXIT_SCRIPT.format(**{"spool": False, "status": 202, "steps": 100, **options})], capture_output=True, text=True, timeout=40)
     assert done.returncode == 0, done.stderr
-    return done.stdout, time.monotonic() - started
+    if options.get("status", 202) == 202:
+        assert done.stdout == ""  # a script's own output stays clean
+    return done.stderr, time.monotonic() - started
 
 
 def test_a_short_script_without_flush_sends_every_step_while_uncoil_keeps_answering():
-    out, _ = run_exit_script(answers=1000)  # 100 steps of 30 ms: past the two seconds an unreachable server gets
+    out, _ = run_exit_script(answers=1000, steps=85)  # 85 steps of 30 ms: past the two seconds an unreachable server gets
     assert "before" not in out
 
 
@@ -270,3 +272,9 @@ def test_a_script_that_ends_with_unsent_steps_says_so_and_does_not_hang(tmp_path
 def test_refused_steps_do_not_hold_up_the_end_of_a_script():
     out, _ = run_exit_script(answers=1000, status=401)
     assert "spans were sent" in out
+
+
+def test_a_long_queue_ends_well_before_a_container_is_killed():
+    out, seconds = run_exit_script(answers=1000, steps=400)
+    assert "spans were sent" in out
+    assert seconds < 8

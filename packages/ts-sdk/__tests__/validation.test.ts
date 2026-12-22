@@ -29,6 +29,9 @@ describe("client config validation", () => {
     [{ UNCOIL_HOST: "localhost:3000" }, "bad_host"],
     [{ UNCOIL_HOST: "ftp://x" }, "bad_host"],
     [{ UNCOIL_REGION: "us" }, "region_mismatch"],
+    [{ UNCOIL_HOST: "https://US.cloud.uncoil.dev" }, "region_mismatch"],
+    [{ UNCOIL_HOST: "https://us.cloud.uncoil.dev:443" }, "region_mismatch"],
+    [{ UNCOIL_HOST: "https://us.cloud.uncoil.dev./api" }, "region_mismatch"],
     [{ UNCOIL_REGION: "uk" }, "bad_region"],
   ])("with %o", (env, code) => {
     const apiKey = "uncoil_sk_live_eu_abc";

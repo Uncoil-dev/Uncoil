@@ -20,6 +20,7 @@ import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from .region import region_of_host
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, count_step, _limit as _current_limit
 from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
@@ -416,9 +417,10 @@ def flush(timeout: Optional[float] = 10) -> bool:
     return all([live.flush(max(0.0, deadline - time.monotonic())) for live in list(_LIVE_CLIENTS)])
 
 
-def _flush_at_exit(timeout: float = 2, limit: float = 10) -> None:
+def _flush_at_exit(timeout: float = 2, limit: float = 5) -> None:
     """Flush only the clients that left flush_on_exit on. Gives up after ``timeout`` seconds in which Uncoil accepted
-    nothing, so an unreachable server barely delays the exit, and after ``limit`` seconds in total."""
+    nothing, so an unreachable server barely delays the exit, and after ``limit`` seconds in total. The total stays well under the
+    10 seconds container hosts usually wait before they kill a process, so the app's own cleanup still runs."""
     clients = [live for live in list(_LIVE_CLIENTS) if live.flush_on_exit]
     waiting = clients
     last = time.monotonic() + limit
@@ -547,7 +549,7 @@ class UncoilClient:
             # Leave out any user:password part so the warning never prints credentials.
             shown_host = f"http://{parsed_host.netloc.rpartition('@')[2]}"
             self._report(UncoilError("insecure_host", f"The host {shown_host!r} uses http, so your API key is sent unencrypted.", "Use an https:// address. Plain http is only safe for local development on localhost."))
-        host_region = next((key for key, value in self.REGION_HOSTS.items() if value == self.host), None)
+        host_region = region_of_host(self.host, self.REGION_HOSTS)
         if key_region and host_region and key_region != host_region:
             problem = problem or UncoilError("region_mismatch", f"Uncoil API key region mismatch: this key belongs to {key_region.upper()}, but the client is configured for {host_region.upper()}, so nothing will be recorded.", f"Set region='{key_region}' (or UNCOIL_REGION={key_region}), or create a key in the {host_region.upper()} region.")
         self._setup_error = problem if enabled else None
@@ -770,16 +772,20 @@ class UncoilClient:
                     self._queue.task_done()
 
     def _report_unsent(self) -> None:
-        """Say how many spans were still waiting when the program ended."""
+        """Say how many spans were still waiting when the program ended. Goes to stderr, so it never mixes with what a script prints."""
         unsent = self._queue.unfinished_tasks
         if not unsent:
             return
         kept = self._spool is not None and self._spool.keeps_spans
         fate = "They are saved on this machine and are sent the next time a program here uses the same API key." if kept else "They are lost."
+        error = UncoilError("unsent_at_exit", f"The program ended before {unsent} {'span was' if unsent == 1 else 'spans were'} sent.", f"{fate} Call uncoil.flush(timeout=None) at the end of the script to wait for all of them.")
         try:
-            self._report(UncoilError("unsent_at_exit", f"The program ended before {unsent} {'span was' if unsent == 1 else 'spans were'} sent.", f"{fate} Call uncoil.flush(timeout=None) at the end of the script to wait for all of them."))
+            if self.on_error:
+                self.on_error(error)
+            else:
+                print(f"Uncoil Warning: {error}", file=sys.stderr)
         except Exception:
-            pass  # stdout may already be closed
+            pass  # a faulty handler or a closed stderr must not disturb the exit
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""

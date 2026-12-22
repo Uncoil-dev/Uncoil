@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages } from "./images";
 import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
@@ -477,6 +478,7 @@ function isLatencyAbort(error: unknown): boolean {
 
 export class UncoilClient {
   protected apiKey: string;
+  private setupError?: UncoilError;
   protected host: string;
   protected ingestUrl: string;
   protected projectId?: string;
@@ -504,7 +506,6 @@ export class UncoilClient {
   private pending = new Set<Promise<unknown>>();
   private pendingAll = new Set<Promise<unknown>>();
   private spool: Spool | null = null;
-  private setupError?: UncoilError;
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
@@ -541,7 +542,7 @@ export class UncoilClient {
     const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
     const rawHost = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]);
     this.host = rawHost.slice(0, trailingEnd(rawHost, '/'));
-    const selectedHostRegion = Object.entries(UNCOIL_REGION_HOSTS).find(([, host]) => host === this.host)?.[0] as UncoilRegion | undefined;
+    const selectedHostRegion = regionOfHost(this.host, UNCOIL_REGION_HOSTS);
     if (keyRegion && selectedHostRegion && keyRegion !== selectedHostRegion) {
       problem ??= new UncoilError("region_mismatch", `Uncoil API key region mismatch: this key belongs to ${keyRegion.toUpperCase()}, but the client is configured for ${selectedHostRegion.toUpperCase()}, so nothing will be recorded.`, `Set region: "${keyRegion}" (or UNCOIL_REGION=${keyRegion}), or create a key in the ${selectedHostRegion.toUpperCase()} region.`);
     }

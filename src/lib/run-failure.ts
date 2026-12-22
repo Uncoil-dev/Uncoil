@@ -1,6 +1,6 @@
 import { failedStepIds } from "./failed-steps";
 import { failureFingerprint } from "@/lib/failure-fingerprint";
-import { redactString } from "@/lib/redaction";
+import { redactErrorText } from "@/lib/redaction";
 import type { SpanRow } from "@/lib/tinybird";
 
 type FailureSpan = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage">;
@@ -27,7 +27,7 @@ export function summarizeFailure(spans: FailureSpan[], redactionRules?: string[]
     seen.add(parent.spanId);
     parentChain.unshift(stepName(parent));
   }
-  const message = failed.errorMessage ? redactString(String(failed.errorMessage), redactionRules?.length ? redactionRules : undefined).slice(0, MESSAGE_LIMIT) : null;
+  const message = failed.errorMessage ? redactErrorText(String(failed.errorMessage), redactionRules?.length ? redactionRules : undefined).slice(0, MESSAGE_LIMIT) : null;
   return {
     stepId: failed.spanId,
     stepName: stepName(failed),

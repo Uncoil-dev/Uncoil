@@ -1,4 +1,7 @@
 import { redactNumericParts } from "./diagnostic-tokens.ts";
+import { redactJson, type JsonRules } from "./redaction-json.ts";
+import { nameHint, neighbourHint, redactAllNumbers, redactCards, redactPhones, type NumberHint } from "./redaction-numbers.ts";
+import { isReason, looksLikeCredential, REASON_CODE, redactSecretFields, SECRET_MASK } from "./redaction-secrets.ts";
 
 export const DEFAULT_REDACTION_RULES = ["email", "phone", "credit_card", "api_key", "ssn"] as const;
 
@@ -6,85 +9,102 @@ export type RedactionRule = (typeof DEFAULT_REDACTION_RULES)[number];
 
 const PRIVATE_FIELD = /(?:password|passwd|passphrase|pwd|private[_-]?key|credentials?|secret|token|api[_-]?key|authorization|cookie|signature|(?:^|[_-])sig)$/i;
 
-const PATTERNS: Record<RedactionRule, { pattern: RegExp; replacement: string }> = {
+const PATTERNS: Record<Exclude<RedactionRule, "phone" | "credit_card">, { pattern: RegExp; replacement: string }> = {
   email: { pattern: /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,}/gi, replacement: "[REDACTED_EMAIL]" },
-  phone: { pattern: /(?:\+?\(?\d[\d .()\-]{7,}\d)/g, replacement: "[REDACTED_PHONE]" },
-  credit_card: { pattern: /(?:\d[ -]?){12,18}\d/g, replacement: "[REDACTED_CARD]" },
   api_key: {
-    pattern: /(?:(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_(?:test|live)_[A-Za-z0-9]{16,})|(?:uncoil|tracify)_sk_[A-Za-z0-9_\-.]{8,}|api[_-]?key[A-Za-z0-9_\-.]{8,}|(?:sk|pk)[_-](?:live|test|proj|ant)[_-][A-Za-z0-9_\-.]{3,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-][A-Za-z0-9_\-.]{7,})/gi,
+    // A code such as api_key_not_found names the problem and is kept.
+    pattern: new RegExp(String.raw`(?:(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_(?:test|live)_[A-Za-z0-9]{16,})|(?:uncoil|tracify)_sk_[A-Za-z0-9_\-.]{8,}|api[_-]?key(?!${REASON_CODE})[A-Za-z0-9_\-.]{8,}|(?:sk|pk)[_-](?:live|test|proj|ant)[_-][A-Za-z0-9_\-.]{3,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-][A-Za-z0-9_\-.]{7,})`, "gi"),
     replacement: "[REDACTED_API_KEY]",
   },
   ssn: { pattern: /\b\d{3}-\d{2}-\d{4}\b/g, replacement: "[REDACTED_SSN]" },
 };
+
+const SECRET_NAME = /(?:^|_)(?:passwords?|passwd|passphrases?|passcodes?|pwds?|secrets?|secret_(?:values?|strings?)|password_values?|(?:smtp|db|mail|email)_?pass|jwts?|bearer|credentials?|creds|cookies?|authorization|(?:api|private|secret|access|signing|encryption)_?keys?|(?:access|auth|refresh|bearer|session|api|id)_tokens)$/;
+
+/** Reads a field name in any spelling: apiKeys, API-KEYS and "api keys" are the same name. */
+function isSecretName(name: string) {
+  return SECRET_NAME.test(name.slice(-80).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/_$/, ""));
+}
+
+// "tokens" can be usage counts, split-up text or credentials, so inside it only credential-like strings are hidden.
+const TOKEN_LIST = /(?:^|[^a-z])tokens$|Tokens$/i;
 
 function normalizeRules(rules: string[] | undefined): RedactionRule[] {
   const selected = DEFAULT_REDACTION_RULES.filter((rule) => rules?.includes(rule));
   return selected.length ? selected : [...DEFAULT_REDACTION_RULES];
 }
 
-function applyRule(value: string, rule: RedactionRule) {
+function applyRule(value: string, rule: RedactionRule, selected: RedactionRule[] = [rule], hint?: NumberHint, reasons = false): string {
+  if (rule === "credit_card") return redactCards(value, hint);
+  if (rule === "phone") {
+    const specific = (["ssn", "credit_card"] as const).filter((name) => selected.includes(name));
+    return redactPhones(value, (match) => specific.reduce((current, name) => applyRule(current, name), match), hint);
+  }
   if (rule === "email" && !value.includes("@")) return value;
   const { pattern, replacement } = PATTERNS[rule];
   if (rule === "api_key") {
     value = value.replace(/([?&][\w-]{0,40}(?:token|password|passwd|secret|key|sig|signature|credential)[\w-]{0,40}=)[^&\s"'#]+/gi, "$1[REDACTED_SECRET]");
     value = value.replace(pattern, replacement);
-    return value.replace(/(\b[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*["']?\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
+    return redactSecretFields(value, reasons);
   }
   return value.replace(pattern, replacement);
-}
-
-// The phone pattern also matches SSNs and card numbers. A phone match made up
-// only of SSNs and card numbers gets their labels; any other match is hidden
-// whole as a phone number, so it never leaves digits visible.
-// Calendar dates and short dotted versions (at most 9 digits, too few for a phone) are not phone numbers.
-function isDateOrVersion(match: string) {
-  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(match);
-  if (date) {
-    const [year, month, day] = [Number(date[1]), Number(date[2]), Number(date[3])];
-    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-    return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
-  }
-  return /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(match);
-}
-
-function redactPhones(value: string, rules: RedactionRule[]) {
-  const specific = (["ssn", "credit_card"] as const).filter((rule) => rules.includes(rule));
-  return value.replace(PATTERNS.phone.pattern, (match) => {
-    const tokens = match.trim().split(/\s+/);
-    if (tokens.every(isDateOrVersion)) return match;
-    const labelled = specific.reduce(applyRule, match);
-    return /\d/.test(labelled) ? PATTERNS.phone.replacement : labelled;
-  });
 }
 
 export function redactString(value: string, rules?: string[]) {
   return redactText(value, normalizeRules(rules), true);
 }
 
-function redactText(value: string, selected: RedactionRule[], diagnostics: boolean) {
+const MAX_NESTED_JSON = 8;
+
+function redactText(value: string, selected: RedactionRule[], diagnostics: boolean, hint?: NumberHint, depth = 0, reasons = false): string {
+  if (depth < MAX_NESTED_JSON) {
+    const rules: JsonRules = {
+      clean: (text, field) => redactText(text, selected, diagnostics, field, depth + 1, reasons),
+      isTokenList: (key) => selected.includes("api_key") && TOKEN_LIST.test(key),
+      looksLikeCredential,
+      isReason: (text) => reasons && isReason(text),
+      secret: (key, text, isNumber) => selected.includes("api_key") && isSecretField(key, text, isNumber, reasons) ? SECRET_MASK : undefined,
+    };
+    const json = redactJson(value, rules, hint);
+    if (json !== undefined) return json;
+  }
+  // Whole credentials go first, so the email and phone rules cannot take a piece out of the middle of one.
+  if (selected.includes("api_key")) value = redactCredentialShapes(value);
   return selected.reduce((current, rule) => {
-    const apply = (part: string) => rule === "phone" ? redactPhones(part, selected) : applyRule(part, rule);
+    const apply = (part: string) => applyRule(part, rule, selected, hint, reasons);
     return diagnostics && (rule === "phone" || rule === "credit_card" || rule === "ssn")
       ? redactNumericParts(current, apply)
       : apply(current);
   }, value);
 }
 
+// Asks the plain-text rule about a short stand-in, so JSON fields and "name: value" text agree on what is a secret.
+function isSecretField(key: string, value: string | null, isNumber: boolean, reasons: boolean) {
+  if (value === "" || (value !== null && reasons && isReason(value))) return false;
+  if (isSecretName(key)) return true;
+  if (value === null && /tokens$/i.test(key)) return false;
+  const sample = value !== null && (isNumber || /^\d+$/.test(value)) ? "1" : "x";
+  const text = `"${key.slice(-80)}":"${sample}"`;
+  return redactSecretFields(text) !== text;
+}
+
 export function redactRecord(value: Record<string, unknown>, rules?: string[], depth = 0): Record<string, unknown> {
   const selected = normalizeRules(rules);
   const ancestors = new WeakSet<object>();
-  function clean(item: unknown, level: number, arrays: number, sensitive: boolean): unknown {
+  function clean(item: unknown, level: number, arrays: number, sensitive: boolean, hint?: NumberHint, tokens = false): unknown {
     if (sensitive && selected.includes("api_key") && item != null) return SECRET_MASK;
     if (arrays > 32) return "[REDACTED_DEEP]";
-    if (typeof item === "string") return redactText(item, selected, !sensitive);
+    if (tokens && typeof item === "string" && looksLikeCredential(item)) return SECRET_MASK;
+    if (typeof item === "string") return redactText(item, selected, !sensitive, sensitive ? "personal" : hint);
     if (!item || typeof item !== "object") return item;
     if (level > 8) return "[REDACTED_DEEP]";
     if (ancestors.has(item)) return "[REDACTED_CYCLE]";
     ancestors.add(item);
     try {
-      if (Array.isArray(item)) return item.map((entry) => clean(entry, level, arrays + 1, sensitive));
+      if (Array.isArray(item)) return item.map((entry) => clean(entry, level, arrays + 1, sensitive, hint, tokens));
+      const around = neighbourHint(Object.entries(item)) ?? hint;
       return Object.fromEntries(Object.entries(item).map(([key, entry]) => [
-        key, clean(entry, level + 1, arrays, sensitive || PRIVATE_FIELD.test(key)),
+        key, clean(entry, level + 1, arrays, sensitive || PRIVATE_FIELD.test(key) || isSecretName(key), nameHint(key, around), tokens || (selected.includes("api_key") && TOKEN_LIST.test(key))),
       ]));
     } finally {
       ancestors.delete(item);
@@ -98,13 +118,25 @@ export function redactPayload(value: unknown, rules?: string[]) {
   return redactString(typeof value === "string" ? value : JSON.stringify(value ?? ""), rules);
 }
 
-// Name affixes are capped at 40 characters so a long run of word characters cannot
-// cause quadratic backtracking.
+/** Cleans text that is known to be an error: sentences that say what is wrong with a secret field stay readable. */
+export function redactErrorText(value: string, rules?: string[]) {
+  return redactText(value, normalizeRules(rules), true, undefined, 0, true);
+}
+
+/**
+ * Cleans what a failed step says about its error. Secrets and personal data are hidden; codes, field names,
+ * order numbers and the reason stay readable.
+ */
+export function redactError<T extends { errorType: string; errorMessage: string; stackTrace: string }>(error: T, rules?: string[]): T {
+  // A plain class name or code is not checked: nothing in it can be a value.
+  const errorType = /^[A-Za-z_$.]*$/.test(error.errorType) ? error.errorType : redactErrorText(error.errorType, rules);
+  return { ...error, errorType, errorMessage: redactErrorText(error.errorMessage, rules), stackTrace: redactErrorText(error.stackTrace, rules) };
+}
+
 // Stricter pass for public share pages. Specific secret shapes are masked first so
 // the broad default rules (phone, card) never see or half-mask them.
 const SHARE_MAX_DEPTH = 8;
 const SENSITIVE_KEY = /secret|token|password|passwd|api[_-]?key|authorization|cookie/i;
-const SECRET_MASK = "[REDACTED_SECRET]";
 
 const SHARE_PATTERNS: { pattern: RegExp; replacement: string }[] = [
   {
@@ -122,21 +154,18 @@ const SHARE_PATTERNS: { pattern: RegExp; replacement: string }[] = [
     pattern: /([?&](?:[\w-]{0,40}(?:token|password|passwd|secret|key|sig|signature)[\w-]{0,40})=)[^&\s"'#]+/gi,
     replacement: `$1${SECRET_MASK}`,
   },
-  {
-    // Plain-text "name: value" or "name=value" where the name looks like a credential.
-    pattern: /((?:secret|password|passwd|api[_-]?key|auth[_-]?token|access[_-]?token)[\w-]{0,40}\s*[:=]\s*)(?!\[REDACTED)[^\s"',;&]+/gi,
-    replacement: `$1${SECRET_MASK}`,
-  },
   { pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, replacement: "[REDACTED_IP]" },
 ];
 
+// Names with more words after the secret one ("secret_for_app: x") are read as secrets on share pages only.
+const SHARE_LABEL = /((?:secret|password|passwd|api[_-]?key|auth[_-]?token|access[_-]?token)[\w-]{0,40}\s*[:=]\s*)(?!\[REDACTED)[^\s"',;&]+/gi;
+
 // Credential shapes scrubbed from text that is pasted into a coding agent. Each pattern matches a whole
 // credential, so scrubbing before clipping never leaves a usable prefix. Bounded quantifiers keep it linear.
-const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
+// The shapes are recognised by the credential itself and are hidden at ingest too.
+const CREDENTIAL_SHAPES: Array<[RegExp, string]> = [
   [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|$)/g, "[REDACTED_PRIVATE_KEY]"],
-  [/\bBearer\s+(?!authentication failed\b)[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED_TOKEN]"],
-  // The scheme check sits right after the separator so backtracking over spaces cannot skip it; Bearer values are handled above and keep their scheme word.
-  [/(\bAuthorization["']?[ \t]*[:=](?![ \t]*["']?(?:Bearer\b|\[REDACTED))[ \t]*["']?)[^\r\n"'`&)\]}]+/gi, "$1[REDACTED_AUTH]"],
+  [/\bBearer\s+(?![a-z_]+=["\s]|(?:auth|authentication|authorization|token|scheme|header|realm|error|is|was|not|and|or|missing|required|invalid|expired)\b(?![\w.~+/=-]*\d))[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED_TOKEN]"],
   // An underscore is a word character, so \b would miss a credential glued to a name such as tool_0_<token>.
   [/(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, "[REDACTED_GITHUB_TOKEN]"],
   [/(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g, "[REDACTED_AWS_KEY_ID]"],
@@ -144,43 +173,66 @@ const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
   [/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, "[REDACTED_JWT]"],
   // rk_live_ keys are labelled by the API key rule below.
   [/(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_test_[A-Za-z0-9]{16,})/g, "[REDACTED_STRIPE_SECRET]"],
-  [/(?<![A-Za-z0-9])(?:sk-ant-[\w-]{10,}|sk-[\w-]{16,}|(?:sk|rk)_live_[A-Za-z0-9]{10,}|xox[abposr]-[\w-]{10,}|AIza[\w-]{30,})/g, "[REDACTED_API_KEY]"],
-  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@:]{1,100}(?::[^\s/@]{0,200})?@/gi, "$1[REDACTED_USERINFO]@"],
+  [/(?<![A-Za-z0-9])(?:sk-ant-[\w-]{10,}|sk-[\w-]{16,}|(?:uncoil_|tracify_)?(?:sk|rk)_live_[A-Za-z0-9]{10,}|xox[abposr]-[\w-]{10,}|AIza[\w-]{30,})/g, "[REDACTED_API_KEY]"],
+  // These links are the credential: anyone who has one can post with it.
+  [/(\bhooks\.slack(?:-gov)?\.com\/)[^\s"'<>]+/gi, "$1[REDACTED_SECRET]"],
+  [/(\bdiscord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/)[\w-]+/gi, "$1[REDACTED_SECRET]"],
+  [/(\bapi\.telegram\.org\/(?:file\/)?bot)[\w:-]+/gi, "$1[REDACTED_SECRET]"],
+  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)(?!git@)(?:[^\s/@:]{1,100}(?::[^\s/@]{0,200})?|:[^\s/@]{1,200})@/gi, "$1[REDACTED_USERINFO]@"],
+];
+
+const CREDENTIAL_LABELS: Array<[RegExp, string]> = [
+  // The scheme check sits right after the separator so backtracking over spaces cannot skip it; Bearer values are handled above and keep their scheme word.
+  [/(\bAuthorization["']?[ \t]*[:=](?![ \t]*["']?(?:Bearer\b|\[REDACTED))[ \t]*["']?)[^\r\n"'`&)\]}]+/gi, "$1[REDACTED_AUTH]"],
   // Only the value is replaced; the opening quote stays. A quoted value runs to its closing quote, an unquoted one to the end of the
   // line or a quote, backtick or closing bracket, so spaces, commas and semicolons inside it do not end it early.
   // The already-redacted check follows the separator directly so backtracking over spaces cannot skip it.
   [/(\b[\w-]{0,40}(?:aws_?secret_?access_?key|passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?[ \t]*[:=][ \t]*["']?\d+(?!\w)))?|api[\s_-]?key|cookie)["']?[ \t]*[:=](?![ \t]*["'`]?\[REDACTED)[ \t]*(["'`]?))(?:(?<=")[^"\r\n]+|(?<=')[^'\r\n]+|(?<=`)[^`\r\n]+|[^\r\n&}\])"'`]+)/gi, "$1[REDACTED_SECRET]"],
 ];
 
+function redactCredentialShapes(value: string): string {
+  return CREDENTIAL_SHAPES.reduce((out, [pattern, label]) => out.replace(pattern, label), value);
+}
+
 /** Scrubs known credential formats (tokens, keys, JWTs, auth headers, key=value secrets, private keys, URL userinfo). */
 export function redactCredentials(value: string): string {
-  return CREDENTIAL_PATTERNS.reduce((out, [pattern, label]) => out.replace(pattern, label), value);
+  return CREDENTIAL_LABELS.reduce((out, [pattern, label]) => out.replace(pattern, label), redactCredentialShapes(value));
 }
 
 function redactShareString(value: string): string {
-  const specific = SHARE_PATTERNS.reduce((current, { pattern, replacement }) => current.replace(pattern, replacement), value);
-  return redactString(specific);
+  const specific = redactCredentialShapes(SHARE_PATTERNS.reduce((current, { pattern, replacement }) => current.replace(pattern, replacement), value));
+  const named = redactSecretFields(specific).replace(SHARE_LABEL, `$1${SECRET_MASK}`);
+  return DEFAULT_REDACTION_RULES.reduce((current, rule) => {
+    if (rule !== "phone" && rule !== "credit_card" && rule !== "ssn") return applyRule(current, rule);
+    const label = (match: string) => applyRule(applyRule(match, "ssn"), "credit_card");
+    return redactNumericParts(current, (part) => rule === "phone" ? redactAllNumbers(part, label) : applyRule(part, rule));
+  }, named);
 }
 
-function redactShareValue(value: unknown, depth: number): unknown {
+/** `payload` is true inside JSON text a customer sent, where a long whole number can be a phone too. */
+function redactShareValue(value: unknown, depth: number, payload = false): unknown {
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       try {
-        return JSON.stringify(redactShareValue(JSON.parse(trimmed), depth + 1));
+        return JSON.stringify(redactShareValue(JSON.parse(trimmed), depth + 1, true));
       } catch {
         // Not JSON: fall through to plain string masking.
       }
     }
     return redactShareString(value);
   }
+  if (payload && typeof value === "number" && Number.isInteger(value)) {
+    const masked = redactShareString(String(Math.abs(value)));
+    return masked === String(Math.abs(value)) ? value : masked;
+  }
   if (!value || typeof value !== "object") return value;
   if (depth > SHARE_MAX_DEPTH) return "[REDACTED_DEEP]";
-  if (Array.isArray(value)) return value.map((entry) => redactShareValue(entry, depth + 1));
+  if (Array.isArray(value)) return value.map((entry) => redactShareValue(entry, depth + 1, payload));
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
-      SENSITIVE_KEY.test(key) && item !== null && item !== undefined ? SECRET_MASK : redactShareValue(item, depth + 1),
+      (SENSITIVE_KEY.test(key) || isSecretName(key)) && item !== null && item !== undefined ? SECRET_MASK : redactShareValue(item, depth + 1, payload),
     ]),
   );
 }

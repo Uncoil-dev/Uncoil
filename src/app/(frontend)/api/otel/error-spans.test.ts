@@ -119,6 +119,21 @@ test("an exception event supplies the error type, message and stack trace of a f
   assert.equal(data.output, "429 too many requests");
 });
 
+test("secrets in a failed span's status and exception are hidden before it is stored", async () => {
+  const secret = "Vk3mirror" + "Canary81";
+  await exportSpans([
+    span({
+      spanId: "call",
+      parentSpanId: "root",
+      attributes: [{ key: "ai.input", value: { stringValue: "hi" } }],
+      status: { code: 2, message: `order_id 9912345678 refused for jane@example.com, password='${secret}'` },
+      events: [{ name: "exception", attributes: [{ key: "exception.stacktrace", value: { stringValue: `login(password='${secret}')` } }] }],
+    }),
+  ]);
+  assert.ok(!JSON.stringify(g.__sent[0].data).includes(secret));
+  assert.equal(g.__sent[0].data.errorMessage, "order_id 9912345678 refused for [REDACTED_EMAIL], password='[REDACTED_SECRET]'");
+});
+
 test("status.message wins over the exception message", async () => {
   await exportSpans([
     span({

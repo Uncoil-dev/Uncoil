@@ -520,10 +520,15 @@ export type TraceListRow = {
 const ERROR_TOOL = `if(toolName != '', toolName, modelId)`;
 // The first 120 characters of the error message with the parts that change between occurrences (urls, emails, ids,
 // paths, quoted values, long tokens, numbers) replaced, so similar failures group together. Regexes avoid backslashes
-// so they read the same in JS and ClickHouse literals.
-const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(
+// so they read the same in JS and ClickHouse literals. A value hidden at ingest reads the same as the value it hides, so
+// a failure stored before and after hiding stays in one group.
+const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(
   substring(errorMessage, 1, 600),
   '[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]"<>]+', '<url>'),
+  '[[]REDACTED_EMAIL[]]', '<email>'),
+  '[[]REDACTED_(PHONE|CARD)[]]', '<id>'),
+  '[[]REDACTED_SSN[]]', '<n>-<n>-<n>'),
+  '[[]REDACTED_[A-Z_]+[]]', '<token>'),
   '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}', '<email>'),
   '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '<id>'),
   '(~|[.]{1,2})?(/[^/[:space:]"(),:;<>]+){2,}/?', '<path>'),

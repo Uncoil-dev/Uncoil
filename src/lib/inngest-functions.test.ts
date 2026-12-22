@@ -181,17 +181,17 @@ test("an explicit site URL wins over the client URL, without its trailing slash"
   assert.equal(convexSiteUrl({ NEXT_PUBLIC_CONVEX_URL: "http://127.0.0.1:3210", NEXT_PUBLIC_CONVEX_SITE_URL: "http://127.0.0.1:3211/" }), "http://127.0.0.1:3211");
 });
 
-test("a failed-run alert carries the step's own error, so the failure email can show it", async () => {
+test("a failed-run alert carries the step's own error without its secrets", async () => {
   const sends = (globalThis as unknown as { __sends: { sent: { data: { message: string } }[]; failNext: boolean } }).__sends ??= { sent: [], failNext: false };
   Object.assign(sends, { sent: [], failNext: false });
   const env = process.env;
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "", EVALUATION_INTERNAL_SECRET: "" };
   try {
-    await processSpan.handler({ event: { data: { spanId: "s9", runId: "run-9", projectDocId: "p9", spanType: "error", toolName: "rerun_task", errorType: "WarehouseError", errorMessage: "Warehouse PLANT_WH is suspended", persisted: true } }, step });
+    await processSpan.handler({ event: { data: { spanId: "s9", runId: "run-9", projectDocId: "p9", spanType: "error", toolName: "rerun_task", errorType: "WarehouseError", errorMessage: "Warehouse PLANT_WH is suspended, password=" + "Vk3mirrorCanary81", persisted: true } }, step });
   } finally {
     process.env = env;
   }
-  assert.equal(sends.sent.at(-1)?.data.message, "WarehouseError: Warehouse PLANT_WH is suspended");
+  assert.equal(sends.sent.at(-1)?.data.message, "WarehouseError: Warehouse PLANT_WH is suspended, password=[REDACTED_SECRET]");
 });
 
 test("a slim follow-up event is graded on the span text read back from storage", async () => {

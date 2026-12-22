@@ -15,7 +15,7 @@ import { LIST_PRICES } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, redactError, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
@@ -674,6 +674,12 @@ async function handlePost(request: NextRequest) {
         const cost = resolveCost(repeatsChildUsage ? 0 : attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
+        const reported = {
+          errorType: isErrorSpan ? exception?.type || "otel_error" : "",
+          errorMessage: isErrorSpan ? errorText : "",
+          stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
+        };
+
         const payload: SpanEvent = {
           spanId: otelSpan.spanId,
           runId,
@@ -703,13 +709,11 @@ async function handlePost(request: NextRequest) {
           outputTokens,
           ttftMs: attrs.ttftMs ?? Number(attrs.metadata.ttftMs ?? 0),
           retryCount: attrs.retryCount ?? Number(attrs.metadata.retryCount ?? 0),
-          errorType: isErrorSpan ? exception?.type || "otel_error" : "",
-          errorMessage: isErrorSpan ? errorText : "",
+          ...(redactionEnabled ? redactError(reported, redactionRules) : reported),
           isStreamChunk: attrs.isStreamChunk ?? false,
           streamSequence: attrs.streamSequence ?? 0,
           streamFinal: attrs.streamFinal ?? true,
           payloadFormat: attrs.payloadFormat ?? "json",
-          stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
           // Every step is stamped with its start time; the run's finish time is worked out from start plus latency.

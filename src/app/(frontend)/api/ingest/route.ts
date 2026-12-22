@@ -9,7 +9,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, redactError, redactPayload, redactRecord } from "@/lib/redaction";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
@@ -172,6 +172,11 @@ async function handlePost(request: NextRequest) {
     return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
+  const reported = {
+    errorType: payload.errorType ?? String(payload.metadata?.errorType ?? ""),
+    errorMessage: payload.errorMessage ?? String(payload.metadata?.errorMessage ?? ""),
+    stackTrace: payload.stackTrace ?? String(payload.metadata?.stackTrace ?? ""),
+  };
   const spanEvent: SpanEvent = {
         spanId: payload.spanId,
         runId: payload.runId,
@@ -197,13 +202,11 @@ async function handlePost(request: NextRequest) {
         outputTokens: payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0),
         ttftMs: payload.ttftMs ?? Number(payload.metadata?.ttftMs ?? payload.metadata?.timeToFirstTokenMs ?? 0),
         retryCount: payload.retryCount ?? Number(payload.metadata?.retryCount ?? payload.metadata?.attempt ?? 0),
-        errorType: payload.errorType ?? String(payload.metadata?.errorType ?? ""),
-        errorMessage: payload.errorMessage ?? String(payload.metadata?.errorMessage ?? ""),
+        ...(redactionEnabled ? redactError(reported, redactionRules) : reported),
         isStreamChunk: payload.isStreamChunk ?? Boolean(payload.metadata?.isStreamChunk),
         streamSequence: payload.streamSequence ?? Number(payload.metadata?.streamSequence ?? 0),
         streamFinal: payload.streamFinal ?? Boolean(payload.metadata?.streamFinal ?? true),
         payloadFormat: payload.payloadFormat ?? "json",
-        stackTrace: payload.stackTrace ?? String(payload.metadata?.stackTrace ?? ""),
         timedOut: payload.timedOut ?? Boolean(payload.metadata?.timedOut),
         timeoutMs: payload.timeoutMs ?? Number(payload.metadata?.timeoutMs ?? 0),
         createdAt: payload.createdAt,
@@ -253,26 +256,26 @@ async function handlePost(request: NextRequest) {
             runId: payload.runId,
             projectId: String(projectDocId),
             spanType: payload.spanType,
-            input: jsonString(payload.input),
-            output: jsonString(payload.output),
-            attachments: JSON.stringify(payload.attachments ?? []),
+            input: spanEvent.input,
+            output: spanEvent.output,
+            attachments: spanEvent.attachments ?? "[]",
             latencyMs: payload.latencyMs,
             costUsd: payload.costUsd ?? 0,
             modelId: payload.modelId ?? "",
             toolName: payload.toolName ?? "",
             parentSpanId: payload.parentSpanId ?? "",
-            metadata: payload.metadata ?? {},
+            metadata: spanEvent.metadata,
             inputTokens: payload.inputTokens ?? 0,
             outputTokens: payload.outputTokens ?? 0,
             ttftMs: payload.ttftMs ?? 0,
             retryCount: payload.retryCount ?? 0,
-            errorType: payload.errorType ?? "",
-            errorMessage: payload.errorMessage ?? "",
+            errorType: spanEvent.errorType,
+            errorMessage: spanEvent.errorMessage,
             isStreamChunk: payload.isStreamChunk ?? false,
             streamSequence: payload.streamSequence ?? 0,
             streamFinal: payload.streamFinal ?? true,
             payloadFormat: payload.payloadFormat ?? "json",
-            stackTrace: payload.stackTrace ?? "",
+            stackTrace: spanEvent.stackTrace,
             timedOut: payload.timedOut ?? false,
             timeoutMs: payload.timeoutMs ?? 0,
             createdAt: payload.createdAt,

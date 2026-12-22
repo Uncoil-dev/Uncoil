@@ -289,3 +289,24 @@ it("masks deeply nested metadata before persistence and honors disabled redactio
   await call(body);
   expect(vi.mocked(persistSpan).mock.calls[1][0].metadata).toEqual(metadata);
 });
+
+it("masks the error message and stack trace before persistence and honors disabled redaction", async () => {
+  const secret = "Vk3mirror" + "Canary81";
+  const error = { errorType: "http_401", errorMessage: `order_id 9912345678 refused, password='${secret}'`, stackTrace: `login(password='${secret}')` };
+  for (const sent of [error, { metadata: error }]) {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
+    state.seen.clear();
+    vi.mocked(persistSpan).mockReset();
+    vi.mocked(inngest.send).mockReset();
+    const body = JSON.stringify({ ...span, spanType: "error", ...sent });
+    expect((await call(body)).status).toBe(202);
+    expect(vi.mocked(persistSpan).mock.calls[0][0]).toMatchObject({
+      errorType: "http_401", errorMessage: "order_id 9912345678 refused, password='[REDACTED_SECRET]'", stackTrace: "login(password='[REDACTED_SECRET]')",
+    });
+    expect(JSON.stringify([vi.mocked(persistSpan).mock.calls, vi.mocked(inngest.send).mock.calls])).not.toContain(secret);
+    state.seen.clear();
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled: false };
+    await call(body);
+    expect(vi.mocked(persistSpan).mock.calls[1][0]).toMatchObject(error);
+  }
+});

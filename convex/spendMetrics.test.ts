@@ -48,9 +48,10 @@ test("weekly summary lists the five costliest runs of the week with links", () =
   runs.push({ runId: "free", status: "completed" as const, totalCostUsd: 0, startedAt: at(1), primaryModel: "a" });
   const s = buildWeeklySummary(runs, now);
   expect(s.topRuns.map((r) => r.runId)).toEqual(["run 6", "run 5", "run 4", "run 3", "run 2"]);
-  const email = renderSummaryEmail("Demo", s, [], "https://x.test/dashboard/p1");
+  const email = renderSummaryEmail("Demo", s, [], "https://x.test/dashboard/p1", 3);
   expect(email.text).toContain("https://x.test/dashboard/p1/runs/run%206");
   expect(email.html).toContain('href="https://x.test/dashboard/p1/runs/run%206"');
+  for (const body of [email.text, email.html]) expect(body).toContain("You get this every Thursday.");
 });
 
 test("weekly summary says how many runs the Spend Guard stopped, and stays silent at zero", () => {

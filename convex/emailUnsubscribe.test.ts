@@ -63,7 +63,7 @@ test("the email carries the link and the one-click headers reach the provider", 
   const link = unsubscribeUrl("https://example.convex.site/", "tok");
   expect(link).toBe("https://example.convex.site/email/unsubscribe?t=tok");
   const summary = buildWeeklySummary([], Date.now());
-  const email = renderSummaryEmail("Test", summary, [], "https://x.test/d", link);
+  const email = renderSummaryEmail("Test", summary, [], "https://x.test/d", 0, link);
   expect(email.text).toContain(link);
   expect(email.html).toContain(`href="${link}"`);
 

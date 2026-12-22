@@ -88,7 +88,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
                   <button type="button" disabled={busy} onClick={() => void run(() => persist(false), "Weekly summary turned off.")} className="h-8 border border-[#262C35] px-3 text-[#8B93A1] hover:text-[#E6E9EE] disabled:opacity-50">Turn off</button>
                 </>
               ) : (
-                <button type="button" disabled={busy} onClick={() => void run(() => persist(true), "Weekly summary turned on. The first one arrives next Monday.")} className="h-8 bg-[#F4D44D] px-4 font-bold text-[#090909] disabled:opacity-50">Turn on</button>
+                <button type="button" disabled={busy} onClick={() => void run(() => persist(true), `Weekly summary turned on. The first one arrives next ${DAYS[day]}.`)} className="h-8 bg-[#F4D44D] px-4 font-bold text-[#090909] disabled:opacity-50">Turn on</button>
               )}
               <button type="button" disabled={busy} onClick={() => void run(async () => { await persist(data.enabled); await sendTest({ projectId: id }); }, "Test sent. It can take a minute to arrive.")} className="h-8 border border-[#262C35] px-3 text-[#E6E9EE] hover:border-[#4A5260] disabled:opacity-50">Send me a test now</button>
             </div>

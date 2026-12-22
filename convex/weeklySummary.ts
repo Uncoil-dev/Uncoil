@@ -148,8 +148,8 @@ export const content = internalQuery({
   handler: async (ctx, { summaryId }) => {
     const settings = await ctx.db.get(summaryId);
     if (!settings || isInternalProject(await ctx.db.get(settings.projectId))) return null;
-    const { projectId, emailTo, slackUrl } = settings;
-    return { projectId, settings: { emailTo, slackUrl }, budgets: await budgetLines(ctx, projectId, Date.now()), ...(await header(ctx, projectId)) };
+    const { projectId, emailTo, slackUrl, sendDay = DEFAULT_SEND_DAY } = settings;
+    return { projectId, settings: { emailTo, slackUrl, sendDay }, budgets: await budgetLines(ctx, projectId, Date.now()), ...(await header(ctx, projectId)) };
   },
 });
 
@@ -192,7 +192,7 @@ export const deliver = internalAction({
     const sends: Promise<unknown>[] = [];
     if (data.settings.emailTo.length > 0) {
       const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("weekly", summaryId));
-      const email = renderSummaryEmail(data.projectName, summary, data.budgets, data.dashboardUrl, link);
+      const email = renderSummaryEmail(data.projectName, summary, data.budgets, data.dashboardUrl, data.settings.sendDay, link);
       sends.push(sendEmail({
         to: data.settings.emailTo,
         ...email,

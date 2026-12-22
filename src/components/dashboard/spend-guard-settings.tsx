@@ -58,7 +58,7 @@ export function SpendGuardSettings({ projectId }: { projectId: string }) {
       <div className={`${box} flex items-center justify-between gap-4`}>
         <span>
           <span className="block font-mono text-sm text-[#E6E9EE]">{stopped ? "Every agent is stopped" : "Agents may run"}</span>
-          <span className="block text-[13px] text-[#8B93A1]">{stopped ? "New steps in guarded runs stop until you turn this off." : "Turn on to stop every guarded run in this project at its next step."}</span>
+          <span className="block text-[13px] text-[#8B93A1]">{stopped ? "New steps in guarded runs stop until this is turned off." : canChange ? "Turn on to stop every guarded run in this project at its next step." : "The stop switch is off."}</span>
         </span>
         {canChange ? <Switch on={stopped} label="Stop every agent" onToggle={() => void (stopped ? run(() => clear({ projectId: id, scope: "project" }), "Agents may run again") : run(() => stop({ projectId: id }), "Every agent is stopped"))} /> : null}
       </div>

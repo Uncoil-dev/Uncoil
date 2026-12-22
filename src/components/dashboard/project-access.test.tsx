@@ -68,7 +68,7 @@ describe("pages leave out what the person may not do", () => {
     ["Weekly summary", <WeeklySummaryPanel key="p" projectId="p" />, ["Save changes", "Turn off", "Send me a test now", "Remove saved Slack link"], viewer, developer, CHANGE],
     ["Automations", <AutomationsWorkspace key="p" projectId="p" />, ["Turn on", "Run rule Page me", "Edit Page me", "Delete Page me"], viewer, developer, CHANGE],
     ["New automation", <NewAutomationForm key="p" projectId="p" />, ["Turn on"], viewer, developer, CHANGE],
-    ["Spend guard", <SpendGuardSettings key="p" projectId="p" />, ["Stop every agent", "Save cap", "Let it run"], viewer, developer, CHANGE],
+    ["Spend guard", <SpendGuardSettings key="p" projectId="p" />, ["Stop every agent", "Turn on to stop", "Save cap", "Let it run"], viewer, developer, CHANGE],
     ["Model prices", <UncoilModelDefinitions key="p" projectId="p" />, ["Add price", "Save prices", "Remove gpt-x"], viewer, developer, CHANGE],
     ["Scores", <UncoilScoreConfigs key="p" projectId="p" />, ["Edit grounded", "Remove grounded", "Add score type"], viewer, developer, CHANGE],
     ["Batch actions", <UncoilBatchActions key="p" projectId="p" />, ["Review and run"], viewer, developer, CHANGE],

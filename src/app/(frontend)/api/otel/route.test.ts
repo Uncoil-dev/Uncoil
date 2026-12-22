@@ -354,6 +354,22 @@ test("requests that only look like health checks are kept", async () => {
   assert.deepEqual(runs, ["agent", "call", "model-test", "named", "patients", "posted"].map((id) => `otel_${id}`));
 });
 
+test("health checks of another service are kept", async () => {
+  const check = (traceId: string, step: Record<string, unknown>) => [
+    span({ traceId, spanId: `${traceId}-step`, parentSpanId: `${traceId}-root`, ...step }),
+    span({ traceId, spanId: `${traceId}-root`, name: "GET /health/readiness", kind: 2, attributes: [
+      { key: "http.request.method", value: { stringValue: "GET" } }, { key: "http.route", value: { stringValue: "/health/readiness" } },
+    ] }),
+  ];
+  await exportSpans([
+    ...check("database", { name: "SELECT 1", status: { code: 2, message: "connection refused" }, attributes: [{ key: "db.system", value: { stringValue: "postgresql" } }] }),
+    ...check("own-names", { name: "warm up", attributes: [{ key: "acme.step", value: { stringValue: "index" } }, { key: "code.function.name", value: { stringValue: "acme.health.warm_up" } }] }),
+    ...check("events-only", { name: "chat", events: [{ name: "gen_ai.user.message", timeUnixNano: "1700000000000000000", attributes: [{ key: "content", value: { stringValue: "hi" } }] }] }),
+  ]);
+  const runs = [...new Set(g.__sent.map((event) => event.data.runId))].sort();
+  assert.deepEqual(runs, ["otel_database", "otel_events-only", "otel_own-names"]);
+});
+
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
   for (const rawBody of ["null", "[]", "42"]) {
     const request = new Request("https://uncoil.test/api/otel", {

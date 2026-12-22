@@ -135,7 +135,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - In the Developers menu, the "Open the quickstart" card now opens the quickstart guide instead of the docs home.
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
-- Health checks of a LiteLLM proxy (`/health/liveliness`, `/health/liveness` and `/health/readiness`) no longer show up as runs or count toward your plan. Model calls through the proxy are kept as before, and so is LiteLLM's `/health`, because it sends paid test calls to your models.
+- Health checks of a LiteLLM proxy (`/health/liveliness`, `/health/liveness` and `/health/readiness`) no longer show up as runs or count toward your plan. Model calls through the proxy are kept as before, and so is LiteLLM's `/health`, because it sends paid test calls to your models. Health checks of your own services on the same addresses are kept.
 
 ### SDK changes
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.

@@ -61,6 +61,7 @@ describe("ApiKeysView", () => {
 
   it("says a new project key leaves the extra keys working, and that a pause stops them all", () => {
     expect(view({ choosing: true })).toContain("Extra keys keep working");
+    expect(view({ paused: true, pausedKey: "the project key (ending ab12)" })).toContain("The calls came from the project key (ending ab12)");
     expect(view({ paused: true })).toContain("This pauses every key of the project");
   });
 

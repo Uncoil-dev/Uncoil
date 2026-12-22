@@ -42,6 +42,8 @@ export default defineSchema({
     apiKeyStatus: v.optional(v.union(v.literal("active"), v.literal("revoked"), v.literal("paused"))),
     apiKeyPausedAt: v.optional(v.number()),
     apiKeyPauseReason: v.optional(v.string()),
+    /** Which key set off the pause, as shown to people: its name and last four characters. */
+    apiKeyPausedKey: v.optional(v.string()),
     apiKeyCreatedAt: v.optional(v.number()),
     // What the key may do; unset means full access, so keys made before scopes keep working.
     apiKeyScope: v.optional(apiKeyScopeValidator),

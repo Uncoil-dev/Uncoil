@@ -155,7 +155,10 @@ test("a pause set off by one key stops every key of the project until it is lift
     expect(await t.query(api.projects.getProjectByApiKey, { apiKeyHash })).toBeNull();
     expect(await t.query(api.projects.isApiKeyPaused, { apiKeyHash })).toBe(true);
   }
+  const pausedKey = async () => (await owner.query(api.projects.getProjectById, { projectId }))?.apiKeyPausedKey;
+  expect(await pausedKey()).toMatch(/^the extra key ".+" \(ending .+\)$/);
   await owner.mutation(api.projects.resumeApiKey, { projectId });
+  expect(await pausedKey()).toBeNull();
   for (const apiKeyHash of ["h", "x"]) expect(await t.query(api.projects.getProjectByApiKey, { apiKeyHash })).not.toBeNull();
 });
 

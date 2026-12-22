@@ -1,6 +1,6 @@
 import { mutation, query } from "./functions";
 import { v } from "convex/values";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { historyPlanTier } from "../src/lib/held-history";
 import { canAdminProject } from "./projects";
 
 /** Purges cached Convex records older than the requested cutoff.
@@ -16,7 +16,7 @@ export function isJobAuthorized(jobSecret: string | undefined) {
   return diff === 0;
 }
 
-/** One page of projects with the plan and own retention setting; the job works out the days (src/lib/retention.ts). */
+/** One page of projects with their own retention setting and the plan whose history they keep, which for 30 days after a drop is the earlier plan. The job works out the days (src/lib/retention.ts). */
 export const listProjectsForRetention = query({
   args: { jobSecret: v.string(), cursor: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, { jobSecret, cursor }) => {
@@ -26,7 +26,7 @@ export const listProjectsForRetention = query({
     const projects = [];
     for (const project of page.page) {
       const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
-      projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null });
+      projects.push({ projectId: project._id, planTier: historyPlanTier(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null });
     }
     return { projects, continueCursor: page.isDone ? null : page.continueCursor };
   },

@@ -37,6 +37,8 @@ export default defineSchema({
       planTier: v.union(v.literal("team"), v.literal("enterprise")),
       pastDueSince: v.optional(v.number()),
     })),
+    // Set when the project's plan drops: the plan it had, whose longer history is not deleted before `until`. Read through heldHistory.
+    heldHistory: v.optional(v.object({ planTier: v.union(v.literal("pro"), v.literal("team"), v.literal("enterprise")), until: v.number() })),
     stripePriceId: v.optional(v.string()),
     subscriptionCurrentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),

@@ -1,6 +1,6 @@
 import { redactNumericParts } from "./diagnostic-tokens.ts";
 import { redactJson, type JsonRules } from "./redaction-json.ts";
-import { nameHint, neighbourHint, redactAllNumbers, redactCards, redactPhones, type NumberHint } from "./redaction-numbers.ts";
+import { nameHint, neighbourHint, redactAllNumbers, redactCards, redactPlusCards, redactPhones, type NumberHint } from "./redaction-numbers.ts";
 import { isReason, looksLikeCredential, REASON_CODE, redactSecretFields, SECRET_MASK } from "./redaction-secrets.ts";
 
 export const DEFAULT_REDACTION_RULES = ["email", "phone", "credit_card", "api_key", "ssn"] as const;
@@ -68,7 +68,7 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
     const json = redactJson(value, rules, hint);
     if (json !== undefined) return json;
   }
-  if (decode && /[%+]/.test(value)) value = redactEncoded(value, selected.includes("api_key"), reasons, (text) => redactText(text, selected, diagnostics, hint, depth + 1, reasons, false));
+  if (decode && /[%+]/.test(value)) value = redactEncoded(value, selected, reasons, (text) => redactText(text, selected, diagnostics, hint, depth + 1, reasons, false));
   // Whole credentials go first, so the email and phone rules cannot take a piece out of the middle of one.
   if (selected.includes("api_key")) value = redactCredentialShapes(value);
   return selected.reduce((current, rule) => {
@@ -86,7 +86,6 @@ const ENCODED_WORD = /[^\s"'`<>]+(?:'(?![,\])}]|:')[^\s"'`<>]+)*/g;
 const MAX_ENCODINGS = 5;
 // "pwd=x" is the shortest text with something to hide. Skipping shorter words keeps a long list of them fast.
 const MIN_SECRET = 5;
-const CARD_WITH_PLUSES = /\d{4}\+\d{4,6}\+\d{4,5}/;
 // In a decoded piece the start of the query string can be missing, so the name alone marks a signature.
 const SIGNATURE = /(?<![\w-])([\w-]{0,40}(?:signature|credential|[_-]sig)=)(?!\[REDACTED)[^&\s"'#]+/gi;
 
@@ -97,11 +96,13 @@ function decodeOnce(text: string) {
 /**
  * Cleans words written in URL encoding. A word with something to hide is shown decoded and cleaned; every other word stays as it was sent.
  * `clean` must not decode again, or a word with many layers would take time that grows with each one.
- * `secrets` is false in a project that hides personal data only.
  */
-function redactEncoded(value: string, secrets: boolean, reasons: boolean, clean: (text: string) => string) {
+function redactEncoded(value: string, selected: RedactionRule[], reasons: boolean, clean: (text: string) => string) {
+  const secrets = selected.includes("api_key");
+  // Without an escape a plus can be a sum, such as 1200+3400+5600, so only a valid card is hidden.
+  const plain = (word: string) => selected.includes("credit_card") ? redactPlusCards(word) : word;
   return value.replace(ENCODED_WORD, (word) => {
-    if (!word.includes("%") && !CARD_WITH_PLUSES.test(word)) return word;
+    if (!word.includes("%")) return plain(word);
     let decoded = word;
     for (let i = 0; i <= MAX_ENCODINGS; i++) {
       const next = decodeOnce(decoded);
@@ -110,7 +111,8 @@ function redactEncoded(value: string, secrets: boolean, reasons: boolean, clean:
       if (i === MAX_ENCODINGS) return SECRET_MASK;
       decoded = next;
     }
-    if (decoded.length < MIN_SECRET || (decoded === word && !CARD_WITH_PLUSES.test(word))) return word;
+    if (decoded === word) return plain(word);
+    if (decoded.length < MIN_SECRET) return word;
     // Forms write a space as a plus. In a cookie list or before a quoted value it cannot be part of the secret.
     decoded = decoded.replace(/;\+|[:=,]\+(?=["'`{[(])/g, (match) => `${match[0]} `);
     const cleaned = clean(decoded);
@@ -248,7 +250,7 @@ export function redactCredentials(value: string): string {
 }
 
 function redactShareString(value: string): string {
-  return redactSharePlain(/[%+]/.test(value) ? redactEncoded(value, true, false, redactSharePlain) : value);
+  return redactSharePlain(/[%+]/.test(value) ? redactEncoded(value, [...DEFAULT_REDACTION_RULES], false, redactSharePlain) : value);
 }
 
 function redactSharePlain(value: string): string {

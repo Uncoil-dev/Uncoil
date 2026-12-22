@@ -87,6 +87,50 @@ function isCard(digits: string) {
   return digits.length >= 13 && digits.length <= 19 && (/^(?:[2-6]|81|82|9792)/.test(digits) || /^1\d{14}$/.test(digits)) && passesLuhn(digits);
 }
 
+/** Hides a card that a form wrote with a plus for each space. */
+export function redactPlusCards(text: string): string {
+  return text.replace(/(?<!\d)(?:\d{4}\+\d{4}\+\d{4}\+\d{4}|\d{4}\+\d{6}\+\d{4,5})(?!\d)/g, (run) => isCard(run.replaceAll("+", "")) ? CARD_MASK : run);
+}
+
+/** Reads a run of digits once, so that asking about any stretch of it takes one step however long the run is. */
+function readDigits(run: string) {
+  // The checksum doubles every second digit from the end, so there is one running total for each way to start.
+  const plain = new Uint32Array(run.length + 1);
+  const shifted = new Uint32Array(run.length + 1);
+  const digits = new Uint8Array(run.length);
+  const starts = new Uint32Array(run.length + 1);
+  const firsts = new Uint32Array(run.length + 1);
+  let count = 0;
+  let groups = 0;
+  let inGroup = false;
+  for (let at = 0; at < run.length; at++) {
+    const digit = run.charCodeAt(at) - 48;
+    if (digit < 0) {
+      inGroup = false;
+      continue;
+    }
+    if (!inGroup) {
+      starts[groups] = at;
+      firsts[groups++] = count;
+      inGroup = true;
+    }
+    const doubled = digit > 4 ? digit * 2 - 9 : digit * 2;
+    digits[count] = digit;
+    plain[count + 1] = plain[count] + (count % 2 ? doubled : digit);
+    shifted[count + 1] = shifted[count] + (count % 2 ? digit : doubled);
+    count++;
+  }
+  firsts[groups] = count;
+  const isCardAt = (from: number, length: number) => {
+    if (length < 13 || length > 19) return false;
+    const [a, b] = [digits[from], digits[from + 1]];
+    const network = (a >= 2 && a <= 6) || (a === 8 && (b === 1 || b === 2)) || (a === 1 && length === 15) || (a === 9 && b === 7 && digits[from + 2] === 9 && digits[from + 3] === 2);
+    const totals = (from + length) % 2 ? plain : shifted;
+    return network && (totals[from + length] - totals[from]) % 10 === 0;
+  };
+  return { count, groups, starts, firsts, isCardAt };
+}
+
 const CARD_GROUPS = /^(?:\d{4}([ -])\d{4}\1\d{4}\1\d{4}|\d{4}([ -])\d{6}\2\d{4,5})$/;
 
 /** An unquoted number in JSON-like text needs quotes around its mask. */
@@ -100,24 +144,27 @@ export function redactCards(text: string, field?: NumberHint): string {
     if (/^\d+$/.test(run) && /\d\.$/.test(text.slice(Math.max(0, start - 2), start))) return run;
     // Marketplace order numbers (3-7-7) are never written like a card.
     if (/^\d{3}-\d{7}-\d{7}$/.test(run)) return run;
-    const groups = [...run.matchAll(/\d+/g)].map((group) => ({ digits: group[0], from: group.index!, to: group.index! + group[0].length }));
+    // `starts` is where each group of digits begins in the run, `firsts` which digit of the run it begins with.
+    const { count: total, groups, starts, firsts, isCardAt } = readDigits(run);
+    const endOf = (group: number) => group + 1 < groups ? starts[group + 1] - 1 : run.length;
     let output = "";
     let done = 0;
     // A card can follow other digits, so every stretch of whole groups is checked.
-    for (let i = 0; i < groups.length; i++) {
-      let digits = "";
-      for (let j = i; j < groups.length && digits.length < 19; j++) {
-        digits += groups[j].digits;
-        const { from } = groups[i];
-        const { to } = groups[j];
-        if (digits.length < 13 || (!isCard(digits) && !(groups[i].digits.length === 4 && digits.length < 17 && CARD_GROUPS.test(run.slice(from, to))))) continue;
-        output += run.slice(done, from) + mask(CARD_MASK, text, start + from, start + to);
-        done = to;
+    let shortest = 0;
+    for (let i = 0; i < groups; i++) {
+      const first = firsts[i];
+      while (shortest < groups && firsts[shortest + 1] - first < 13) shortest++;
+      for (let j = Math.max(i, shortest); j < groups && (j === i || firsts[j] - first < 19); j++) {
+        const count = firsts[j + 1] - first;
+        const grouped = firsts[i + 1] - first === 4 && count < 17 && CARD_GROUPS.test(run.slice(starts[i], endOf(j)));
+        if (!grouped && !isCardAt(first, count)) continue;
+        output += run.slice(done, starts[i]) + mask(CARD_MASK, text, start + starts[i], start + endOf(j));
+        done = endOf(j);
         i = j;
         break;
       }
     }
-    if (!done && run.replace(/\D/g, "").length <= 19 && textHint(text, start, start + run.length, field) === "card") return mask(CARD_MASK, text, start, start + run.length);
+    if (!done && total <= 19 && textHint(text, start, start + run.length, field) === "card") return mask(CARD_MASK, text, start, start + run.length);
     return output + run.slice(done);
   });
 }
@@ -144,10 +191,17 @@ const CLOCK_NUMBER = /^1[5-9]\d{8}(?:\d{3}|\d{6}|\d{9})?$/;
 const CODE_BEFORE = /(?<![A-Za-z])(?:[A-Z][A-Z0-9]{2,}|PO|SO|SN|ID|TX)[-_#]$/;
 const US_PHONE = /^(?:1-)?[2-9]\d{2}-[2-9]\d{2}-\d{4}$/;
 
+/** The digits of a token without its separators. No rule for phones asks about more than 40, so reading stops there. */
+function firstDigits(token: string) {
+  let digits = "";
+  for (let at = 0; at < token.length && digits.length < 40; at++) if (/\d/.test(token[at])) digits += token[at];
+  return digits;
+}
+
 function looksLikePhone(token: string, text: string, start: number, field: NumberHint) {
   if (token.startsWith("+")) return true;
   const hint = textHint(text, start, start + token.length, field);
-  const digits = token.replace(/\D/g, "");
+  const digits = firstDigits(token);
   if (/^\(?\d+$/.test(token)) {
     if (hint === "personal") return true;
     if (hint === "other" || hint === "joined") return false;

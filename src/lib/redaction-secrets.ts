@@ -5,6 +5,8 @@ export const SECRET_MASK = "[REDACTED_SECRET]";
 
 const KEY_KINDS = "(?:private|secret|access|signing|encryption|api)";
 const NAMES = `passwords?|passwd|passphrases?|passcodes?|pwds?|(?:smtp|db|mail|email)[_-]?pass|password[_-]?values?|${KEY_KINDS}[_-]?keys?|credentials?|creds|secrets?|secret[_-]?(?:values?|strings?)|tokens?|cookies?|authorization|jwts?|bearer`;
+// Every rule for named secrets needs one of these words, and most text has none.
+const SECRET_WORD = /pass|pwd|key|cred|secret|token|cookie|authorization|jwt|bearer|curl/i;
 const ESC = String.fromCharCode(27);
 // Terminal colours that Node prints around values.
 const COLOUR = `${ESC}\\[[\\d;]{0,12}m`;
@@ -201,6 +203,7 @@ function redactNamedValues(text: string, reasons: boolean) {
  * `reasons` is for error text: sentences that say what is wrong stay readable. Elsewhere such words can be a passphrase.
  */
 export function redactSecretFields(text: string, reasons = false): string {
+  if (!SECRET_WORD.test(text)) return text;
   let output = "";
   let done = 0;
   const hide = (from: number, to: number, mask = SECRET_MASK) => {

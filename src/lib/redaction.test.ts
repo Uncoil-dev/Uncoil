@@ -710,6 +710,35 @@ test("harmless URLs and percent signs in stored text stay as they were sent", ()
   assert.equal(redactString(list), "['https://a.example/x%20y','https://b.example/?e=[REDACTED_EMAIL]']");
 });
 
+test("a sum written with pluses stays, and a card written with pluses is hidden", () => {
+  for (const clean of [redactString, redactErrorText, (text: string) => redactForShare(text), (text: string) => JSON.parse(redactPayload({ expression: text })).expression as string]) {
+    for (const sum of ["1200+3400+5600", "2024+2025+2026", "1024+2048+4096+8192", "1200+3400+5600%"]) assert.equal(clean(sum), sum);
+    assert.equal(clean("q=4242+4242+4242+4242&x=1200+3400+5600"), "q=[REDACTED_CARD]&x=1200+3400+5600");
+    assert.equal(clean("q=3782+822463+10005"), "q=[REDACTED_CARD]");
+  }
+  assert.equal(redactString("q=4242+4242+4242+4242", ["email"]), "q=4242+4242+4242+4242");
+});
+
+test("a card inside a long run of digits is still found", () => {
+  const run = `${"1-".repeat(500)}4242-4242-4242-4242${"-1".repeat(500)}`;
+  assert.ok(!redactString(run).includes("4242"));
+  assert.ok(!redactForShare(run).includes("4242"));
+});
+
+// These took 2 to 5 seconds per MB when every group of digits was read again for each start.
+test("very long runs of digits and dates are cleaned in linear time", () => {
+  for (const part of ["1-", "1%2D", "1 ", "1", "1--", "2026-01-01 ", "12345678901234567 "]) {
+    for (const end of ["", "%41"]) {
+      const text = part.repeat(Math.ceil(4_000_000 / part.length)) + end;
+      for (const clean of [redactString, redactForShare]) {
+        const start = performance.now();
+        clean(text);
+        assert.ok(performance.now() - start < 5000, `${part}${end} took ${Math.round(performance.now() - start)}ms`);
+      }
+    }
+  }
+});
+
 test("a project that hides only emails keeps the rest of an encoded URL", () => {
   const url = `https://a.example/?X-Amz-Signature%3D${HIDDEN}%20ok`;
   assert.equal(redactString(url, ["email"]), url);

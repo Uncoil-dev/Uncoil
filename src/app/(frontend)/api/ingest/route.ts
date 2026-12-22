@@ -19,7 +19,7 @@ import { LIST_PRICES } from "@/lib/list-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
-import { validatePayload } from "@/lib/ingest-payload";
+import { validatePayload, withoutFalseRunFailure } from "@/lib/ingest-payload";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
@@ -94,7 +94,7 @@ async function handlePost(request: NextRequest) {
   if (!validation.ok) {
     return Response.json({ error: validation.error }, { status: 422 });
   }
-  let payload = validation.payload;
+  let payload = withoutFalseRunFailure(validation.payload);
 
   const convex = getConvexClient();
   const apiKeyHash = hashApiKey(apiKey);

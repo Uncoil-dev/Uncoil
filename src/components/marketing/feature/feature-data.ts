@@ -47,7 +47,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
   "cost-dashboard": {
     name: "Cost dashboard",
     headline: "Know where the money went.",
-    lead: "Spend by day, run, model and tool, with retries and fallbacks counted on their own. Find the call that doubled the bill and open the run behind it.",
+    lead: "Spend by day, model, tool, agent and user. Find the call that doubled the bill and open the run behind it.",
     run: { key: "Each column is what a step cost.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer cost more than twice any other step."] },
     demo: [COSTS, TRACES],
     story: "From a bigger bill to the reason.",
@@ -57,7 +57,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
       ["bars", "Spend over time", "Daily spend and tokens for any date range, with the runs behind every bar."],
       ["chip", "Cost per model", "Calls, speed and total cost for each model, so an expensive default stands out."],
       ["wrench", "Cost per tool", "Tool activity next to model usage, for agents where outside calls take most of the time."],
-      ["retry", "Retries on their own", "What retries and fallbacks cost is kept apart from the first attempt."],
+      ["retry", "Repeated calls marked", "A run that makes the same call again says so at the top, so a loop is easy to spot."],
     ],
   },
   failures: {
@@ -105,7 +105,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
       ["dataset", "Test sets with versions", "Inputs, expected answers and real runs from production, kept as versions."],
       ["check", "Checks in code or by a model", "Each one returns a number, a yes or no, a label or text, with its reasoning."],
       ["flask", "Before release and live", "The same checks run over a test set and over live runs."],
-      ["bubble", "Review and alerts", "Failed cases queue up for a person to label, and alerts fire when scores cross a line."],
+      ["bubble", "Review and alerts", "Failed cases queue up for a person to label, and an alert shows in the project when scores cross a line."],
     ],
   },
 };

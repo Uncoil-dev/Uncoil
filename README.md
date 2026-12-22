@@ -157,7 +157,7 @@ Already using a framework or provider? One line of setup is usually enough. Each
 | Vercel AI SDK | `wrapLanguageModel({ model, middleware: uncoilMiddleware() })` | [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk) |
 | OpenAI Agents SDK, CrewAI, Pydantic AI | `uncoil.init()` plus `@uncoil.trace_agent` | [OpenAI Agents](https://www.uncoil.dev/integrations/openai-agents-sdk) · [CrewAI](https://www.uncoil.dev/integrations/crewai) · [Pydantic AI](https://www.uncoil.dev/integrations/pydantic-ai) |
 | Mastra | `traceAgent()` | [Mastra](https://www.uncoil.dev/integrations/mastra) |
-| Anything with OpenTelemetry | OTLP over HTTP (JSON) | [OpenTelemetry](https://www.uncoil.dev/docs/integrations) |
+| Anything with OpenTelemetry | OTLP over HTTP (protobuf or JSON) | [OpenTelemetry](https://www.uncoil.dev/docs/integrations) |
 
 All guides: [uncoil.dev/integrations](https://www.uncoil.dev/integrations). Runnable starters: [TypeScript](packages/ts-sdk/templates) and [Python](packages/python-sdk/templates).
 

@@ -2,7 +2,7 @@ import type { Integration } from "@/components/marketing/company/integration-gri
 
 /** Adapters shown on the public integrations page. Each entry must be something the SDKs, the OTLP endpoint or a documented alert channel actually supports. */
 export const integrations: Integration[] = [
-  { name: "OpenTelemetry (OTLP)", description: "Ingest spans through the standard OTLP HTTP JSON protocol. Any OTel-instrumented library or exporter works out of the box.", badge: "Native", category: "Tracing" },
+  { name: "OpenTelemetry (OTLP)", description: "Ingest spans through OTLP over HTTP, as protobuf or JSON. Works with any OTel exporter that sends traces over HTTP.", badge: "Native", category: "Tracing" },
   { name: "OpenLLMetry", description: "Drop-in LLM observability instrumentation for OpenAI, Anthropic, Cohere, and more.", badge: "Compatible", category: "Tracing" },
   { name: "LangChain", description: "Trace LangChain agents, chains, and tool calls through the Python SDK callback handler, which `init()` registers automatically.", category: "Frameworks" },
   { name: "LangGraph", description: "Trace LangGraph graph runs, node steps and tool calls through the Python or TypeScript SDK.", category: "Frameworks" },

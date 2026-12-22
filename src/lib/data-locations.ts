@@ -86,7 +86,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "PostHog and Google Analytics",
     place: "United States",
     eu: "no",
-    note: "Page visits and clicks. Off until you accept it in the cookie banner.",
+    note: "Page visits and clicks. Microsoft Clarity also records scrolling and mouse movement. All of it is off until you accept it in the cookie banner.",
   },
   {
     what: "AI checks and AI answers",

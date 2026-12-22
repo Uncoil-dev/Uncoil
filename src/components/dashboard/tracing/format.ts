@@ -284,13 +284,13 @@ export function listPriced(metadata: string | object | null | undefined): boolea
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "list";
 }
 
-/** True when the step used tokens but no price is known for its model, so its cost is unknown rather than zero. */
+/** True when the step's cost is unknown rather than zero: no price is known for its model, or its cost function gave no usable number. */
 export function unpriced(metadata: string | object | null | undefined): boolean {
   const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "none";
 }
 
-export const NO_PRICE_NOTE = "No price for this model yet. Save one under Settings, Model Definitions.";
+export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model Definitions, or check the cost function in your code.";
 
 export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
 

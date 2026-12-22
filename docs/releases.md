@@ -153,6 +153,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Python SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `capture_content=False` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.
 - Python SDK: `uncoil tail` prints the runs from the last hour, then each new run as it arrives, with the first error under a failed run. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs: setting `UNCOIL_DISABLED=1` (or `enabled: false` / `enabled=False` on the client) turns the client into a no-op for staging, tests and CI. Your code still runs; nothing is sent and no warnings are printed.
+- A cost function that returns NaN or Infinity no longer makes the step disappear. Both SDKs send the step and warn once, ingest accepts steps from older SDKs too, and the trace shows "cost unknown". When the step has token counts and the model has a price, that price is used.
 
 ### Breaking changes
 - None.

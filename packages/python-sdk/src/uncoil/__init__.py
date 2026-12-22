@@ -770,6 +770,8 @@ class UncoilClient:
             found = True
         if bad(span.get("costUsd")):
             del span["costUsd"]
+            # Ingest shows such a step as "cost unknown" instead of $0.
+            span["metadata"] = {**(span.get("metadata") or {}), "costUnknown": True}
             found = True
         for key in ("inputTokens", "outputTokens", "ttftMs", "retryCount", "streamSequence", "timeoutMs"):
             if bad(span.get(key)):
@@ -1071,10 +1073,11 @@ class UncoilClient:
 
                     result = _run_with_timeout(attempt_call, timeout)
                     latency_ms = int((time.time() - start_time) * 1000)
-                    cost_usd = calculate_cost(result, current_model) if calculate_cost else 0
+                    # None when the function gave no usable number (NaN, infinite, None): the cost is unknown, not $0.
+                    cost_usd = _finite_number(calculate_cost(result, current_model), False, self) if calculate_cost else 0
 
                     # Report actual cost to server
-                    if policy.enforcement_mode == "enforce" and cost_usd > 0:
+                    if policy.enforcement_mode == "enforce" and cost_usd:
                         self._check_cost(run_id, cost_usd, end_user_id)
 
                     self.ingest(
@@ -1093,6 +1096,7 @@ class UncoilClient:
                             "orchestrationIsFallback": is_fallback,
                             "orchestrationFallbackReason": fallback_reason,
                             "orchestrationFinal": True,
+                            **({"costUnknown": True} if cost_usd is None else {}),
                             "orchestrationFailOpen": self._last_fail_open,
                             "orchestrationPolicy": json.dumps(policy.to_dict()),
                         },
@@ -1205,6 +1209,10 @@ class Span:
             if value is not None:
                 number = _finite_number(value, as_int)
                 if number is not None: self.fields[key] = number
+                if key == "costUsd":
+                    # Ingest shows such a step as "cost unknown" instead of $0.
+                    if number is not None: self.metadata.pop("costUnknown", None)
+                    elif key not in self.fields: self.metadata["costUnknown"] = True
         self.metadata.update(metadata)
         return self
 
@@ -1541,7 +1549,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
         costUsd=cost if cost is not None else 0,
         latencyMs=latency_ms,
         **_overrides(session_id, end_user_id, environment, release, tags, trace_name),
-        metadata=metadata or {},
+        metadata={**(metadata or {}), **({"costUnknown": True} if cost is None else {})},
         **extra,
     )
 

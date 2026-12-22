@@ -304,6 +304,9 @@ function capMetadata(metadata: Record<string, unknown>): Record<string, unknown>
   return capped;
 }
 
+/** Costs and counts ingest accepts: finite and not negative. */
+const isUsableNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
 /** Email lengths are capped at the address limits (64 local, 255 domain) so a long run of address characters cannot make the match quadratic. */
 const PII_PATTERNS: RegExp[] = [
   /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g,
@@ -671,6 +674,9 @@ export class UncoilClient {
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
     const imageScan = this.captureContent ? extractImages(data.input, { keep: this.captureImages }) : undefined;
+    // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
+    const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
+    if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
     const built = {
       ...data,
       ...(imageScan?.images.length ? { attachments: [...(data.attachments ?? []), ...imageScan.images] } : {}),
@@ -679,7 +685,8 @@ export class UncoilClient {
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
-      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) }),
+      ...(badCost ? { costUsd: undefined } : {}),
+      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) }),
       input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
@@ -972,7 +979,7 @@ export class UncoilClient {
           if (latencyTimer) clearTimeout(latencyTimer);
 
           // Report actual cost to server
-          if (policy.enforcementMode === "enforce" && costUsd > 0) {
+          if (policy.enforcementMode === "enforce" && isUsableNumber(costUsd) && costUsd > 0) {
             await this.checkCost(runId, costUsd);
           }
 
@@ -1076,8 +1083,14 @@ export class Step {
     const measured = { inputTokens, outputTokens, costUsd, ttftMs };
     for (const [key, value] of Object.entries(measured) as [keyof typeof measured, number | undefined][]) {
       if (value === undefined) continue;
-      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) this.fields[key] = value;
-      else this.report?.(new UncoilError("bad_number", `step.set ignored ${key}=${String(value)} on "${this.name}"; the server only accepts finite numbers of at least 0.`, "Pass a finite, non-negative number, or leave the field out."));
+      if (isUsableNumber(value)) {
+        this.fields[key] = value;
+        if (key === 'costUsd') delete this.metadata.costUnknown;
+        continue;
+      }
+      // Ingest shows such a step as "cost unknown" instead of $0.
+      if (key === 'costUsd' && this.fields.costUsd === undefined) this.metadata.costUnknown = true;
+      this.report?.(new UncoilError("bad_number", `step.set ignored ${key}=${String(value)} on "${this.name}"; the server only accepts finite numbers of at least 0.`, "Pass a finite, non-negative number, or leave the field out."));
     }
     Object.assign(this.metadata, metadata);
     return this;

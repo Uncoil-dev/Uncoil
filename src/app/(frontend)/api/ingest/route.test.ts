@@ -187,6 +187,26 @@ describe("POST /api/ingest rejections", () => {
     expect(local.metadata).not.toHaveProperty("costSource");
   });
 
+  it("keeps a step whose cost is not a number and marks the cost unknown instead of $0", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const manyKeys = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, i]));
+    const bodies = [
+      { ...span, costUsd: Number.NaN }, // JSON.stringify turns NaN into null, as SDK 0.8.1 does
+      { ...span, costUsd: 0, metadata: { ...manyKeys, costUnknown: true } },
+      { ...span, costUsd: Number.NaN, modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500 },
+      { ...span, costUsd: 0 },
+    ];
+    for (const [i, body] of bodies.entries()) expect((await call(JSON.stringify({ ...body, spanId: `nan${i}` }))).status).toBe(202);
+    const [fromNull, fromMark, priced, zero] = vi.mocked(persistSpan).mock.calls.map(([event]) => event);
+    for (const event of [fromNull, fromMark]) {
+      expect(event.costUsd).toBe(0);
+      expect(event.metadata).toMatchObject({ costSource: "none" });
+    }
+    expect(priced.costUsd).toBeCloseTo(0.0105);
+    expect(priced.metadata).toMatchObject({ costSource: "list" });
+    expect(zero.metadata ?? {}).not.toHaveProperty("costSource");
+  });
+
   it("prices the cache reads and writes in the SDK's usage object at the cache rates", async () => {
     vi.mocked(persistSpan).mockClear();
     const usage = { input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 100, output_tokens: 500 };

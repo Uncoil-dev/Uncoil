@@ -226,6 +226,24 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     assert [e.code for e in errors] == ["bad_number"]
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), None])
+def test_a_step_whose_cost_is_not_a_number_is_sent_with_its_cost_unknown(client, bad):
+    calls = []
+    policy = uncoil.RuntimePolicy(enforcement_mode="enforce")
+    client.orchestrate(policy=policy, call=lambda model, token: calls.append(model) or "ok", model="m", calculate_cost=lambda result, model: bad)
+    uncoil.llm_call("p", "r", "m", bad, 5, client=client)
+    with uncoil.span("step", client=client) as step:
+        step.set(cost_usd=float("nan"))
+    orchestrated, called, stepped = client.sent
+    assert calls == ["m"]  # a bad cost never makes the model call run again
+    for sent in (orchestrated, called, stepped):
+        assert not sent.get("costUsd") and sent["metadata"]["costUnknown"] is True
+    with uncoil.span("corrected", client=client) as step:
+        step.set(cost_usd=float("nan"))
+        step.set(cost_usd=0.2)
+    assert client.sent[-1]["costUsd"] == 0.2 and "costUnknown" not in client.sent[-1]["metadata"]
+
+
 def test_trace_agent_identity_applies_to_every_step_with_a_shared_client(client):
     @uncoil.trace_agent(client=client, name="answer", session_id="s9", end_user_id="u9", tags=["t"])
     def answer():

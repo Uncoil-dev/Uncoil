@@ -90,6 +90,8 @@ async function handlePost(request: NextRequest) {
     return Response.json({ error: "Request body must be a JSON object describing one span" }, { status: 422 });
   }
 
+  // Read before validation, which keeps only the first 100 metadata keys.
+  const costUnknown = body.costUsd === null || (body.metadata as { costUnknown?: unknown } | null | undefined)?.costUnknown === true;
   const validation = validatePayload(body);
   if (!validation.ok) {
     return Response.json({ error: validation.error }, { status: 422 });
@@ -154,7 +156,9 @@ async function handlePost(request: NextRequest) {
   const now = Date.now();
   // A cost the SDK sent always wins. A step with tokens but no cost is priced from the project's own prices, then from
   // public list prices; a list-priced step is marked so the dashboard can say the figure is a list price.
-  const cost = resolveCost(payload.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata));
+  // A cost the SDK could not work out (NaN, infinite) is stored as unknown, unless tokens and a price can fill it in.
+  const reportedCost = costUnknown && !payload.costUsd ? Number.NaN : payload.costUsd ?? undefined;
+  const cost = resolveCost(reportedCost, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata));
   payload.costUsd = cost.costUsd;
   if (payload.metadata || cost.source === "list" || cost.source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
   const redactionEnabled = project.redactionEnabled !== false;

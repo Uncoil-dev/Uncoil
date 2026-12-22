@@ -223,7 +223,7 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2 max-sm:flex-wrap pl-[19px] font-mono text-[11px] text-[#8B93A1]">
             <span>{formatDuration(span.latencyMs)}</span>
-            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unpriced(span.metadata) ? <span title={NO_PRICE_NOTE}>no price yet</span> : null}
+            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unpriced(span.metadata) ? <span title={NO_PRICE_NOTE}>cost unknown</span> : null}
             {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
             {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
           </span>
@@ -769,7 +769,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""],
     ["Fresh input", cached ? num(split.fresh) : ""], ["Cache read", split.cacheRead ? num(split.cacheRead) : ""], ["Cache write", split.cacheWrite ? num(split.cacheWrite) : ""],
     ["Cache hit", cached && split.cacheHitPct !== null ? `${split.cacheHitPct}% of input` : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
-    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unpriced(span.metadata) ? "no price yet" : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
+    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unpriced(span.metadata) ? "cost unknown" : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;
   return (

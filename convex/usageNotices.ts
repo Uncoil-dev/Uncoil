@@ -28,10 +28,13 @@ export const pageToCheck = internalQuery({
     const page = await ctx.db.query("projects").paginate({ numItems: 50, cursor });
     const budget = { runs: USAGE_FALLBACK_RUN_BUDGET };
     const due: Due[] = [];
+    // Projects of a limit already handled on this page, so an owner with many projects is read once.
+    const seen = new Set<Id<"projects">>();
     for (const project of page.page) {
       const ownerId = projectOwner(project);
-      if (!ownerId || isInternalProject(project)) continue;
+      if (!ownerId || seen.has(project._id) || isInternalProject(project)) continue;
       const { tier, projects } = await spanPool(ctx, project, now);
+      for (const shared of projects) seen.add(shared._id);
       if (tier === "enterprise" || projects.find((shared) => !isInternalProject(shared))?._id !== project._id) continue;
       const free = tier === "free";
       const told = (field: MonthField) => projects.some((shared) => shared[field] === month);
@@ -138,7 +141,7 @@ export function usagePausedEmail(item: { name: string; projectId: string; projec
   const who = usedBy(item);
   const pro = planById("pro");
   const billingUrl = `${SITE}/dashboard/${item.projectId}/billing`;
-  const headline = `${who.headline} used all ${free.spans} free spans this month, so new data is paused.`;
+  const headline = `${who.headline} reached the limit of ${free.spans} free spans this month, so new data is paused.`;
   const detail = `Runs sent from now on are not saved until the month resets. Pro is $${pro.monthly} a month for ${pro.spans} spans and saves new data straight away.`;
   return {
     subject: `New data for ${who.several ? "your Uncoil projects" : `"${item.name}"`} is paused until next month`,

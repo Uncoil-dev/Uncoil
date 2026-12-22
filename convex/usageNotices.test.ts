@@ -150,7 +150,7 @@ test("a Free account paused by two projects together gets one paused email", asy
   await t.action(internal.usageNotices.checkAll, {});
   await t.action(internal.usageNotices.checkAll, {});
   expect(mails().map((mail) => [mail.to, mail.subject])).toEqual([[["two@example.com"], "New data for your Uncoil projects is paused until next month"]]);
-  expect(mails()[0].text).toContain("Your 2 projects together have used all 50k free spans");
+  expect(mails()[0].text).toContain("Your 2 projects together have reached the limit of 50k free spans");
 });
 
 test("the account's plan limits all its projects; a paid project without an account row counts alone", async () => {

@@ -37,7 +37,7 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
     const monthly = await reserveQuota(`ingest-month:${counter}:${monthKey(month)}`, spans, spanLimit, 40 * 24 * 3600);
     if (monthly.allowed) { reserved.month = true; return null; }
     await refundPlanUsage(project, spans, month, reserved);
-    if ((project.planTier ?? "free") === "free") void reportPausedAccount(project, counter);
+    if ((project.planTier ?? "free") === "free") await reportPausedAccount(project, counter);
     const retryAfterSeconds = secondsUntilNextMonth(month);
     return Response.json(
       { error: planLimitMessage(spanLimit, project.planTier), code: "plan_limit_reached", limit: spanLimit, retryAfterSeconds, upgradeUrl: UPGRADE_URL },

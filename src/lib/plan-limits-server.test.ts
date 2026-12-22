@@ -116,7 +116,6 @@ test("a request refused on the monthly limit gives its daily charge back", async
 test("a Free account refused at the monthly limit is reported for its paused email, a paid or daily refusal is not", async () => {
   g.__deny = ["ingest-month:"];
   await planLimitResponse({ ...free, ownerId: "o1" }, 1);
-  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(g.__mutations.map(([name, args]) => [name, (args as { projectId: string }).projectId]), [["reportPaused", "p1"]]);
   assert.deepEqual(g.__calls.filter((c) => c.key === "paused-notice:acct:o1").map((c) => [c.limit, c.window]), [[1, 3600]]);
   g.__deny = ["ingest-month:", "paused-notice:"];
@@ -125,7 +124,6 @@ test("a Free account refused at the monthly limit is reported for its paused ema
   await planLimitResponse({ _id: "p2", planTier: "pro", ownerId: "o2" }, 1);
   g.__deny = ["ingest-day:"];
   await planLimitResponse({ ...free, ownerId: "o3" }, 1);
-  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(g.__mutations.length, 1);
 });
 

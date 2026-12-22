@@ -7,20 +7,24 @@ import { ArrowRight } from "lucide-react";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { trialLine } from "@/lib/checkout-trial";
-import { usageLevel } from "@/lib/plan-limits";
+import { dayLimitComesFirst, dayUsageLevel, dayUsageSentence, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
+import { useDayUsage } from "@/hooks/use-day-usage";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
-/** Shows a calm heads-up near the plan's monthly span limit, and a clear upgrade prompt once it is passed. */
+/** Shows a calm heads-up near the plan's monthly span limit or the Free daily one, and a clear upgrade prompt once it is passed. */
 export function UpgradeBanner({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const tab = useSearchParams().get("tab");
   const { isAuthenticated } = useConvexAuthReadiness();
   const usage = useMonthlyUsage(projectId, isAuthenticated);
+  const day = useDayUsage(projectId, usage?.planTier);
 
   if (!usage || usage.planTier === "enterprise" || pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"))) return null;
   const plan = planById(usage.planTier as PlanId);
-  const level = usageLevel(usage.spans, usage.planTier);
+  const monthLevel = usageLevel(usage.spans, usage.planTier);
+  const daySentence = dayLimitComesFirst(monthLevel, day) ? dayUsageSentence(day, new Date()) : null;
+  const level = daySentence ? dayUsageLevel(day) : monthLevel;
   if (level === "ok") return null;
   const ratio = usage.spans / plan.spanLimit;
 
@@ -37,8 +41,10 @@ export function UpgradeBanner({ projectId }: { projectId: string }) {
       }`}
     >
       <span>
-        {message}{" "}
-        {level === "blocked"
+        {daySentence ?? message}{" "}
+        {daySentence
+          ? null
+          : level === "blocked"
           ? "New data is paused until next month or an upgrade."
           : over
             ? "New data will pause soon. Upgrade to keep everything coming in."

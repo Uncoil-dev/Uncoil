@@ -45,6 +45,7 @@ const stubs: Record<string, string> = {
     };
     export const extendClaim = async () => true;
     export const getStrings = async (keys) => keys.map((key) => globalThis.__claims.has(key) ? "1" : null);
+    export const updateString = async (key, ttl, change) => { change(null); };
     export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;

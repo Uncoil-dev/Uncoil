@@ -25,6 +25,7 @@ const stubs: Record<string, string> = {
     export const claimOnce = async () => true;
     export const getStrings = async (keys) => keys.map(() => null);
     export const extendClaim = async () => true;
+    export const updateString = async (key, ttl, change) => { change(null); };
     export const releaseClaim = async () => undefined;`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;

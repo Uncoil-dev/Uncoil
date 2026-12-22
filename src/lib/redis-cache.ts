@@ -299,6 +299,29 @@ export async function extendClaim(key: string, ttlSeconds: number): Promise<bool
   }
 }
 
+const UPDATE_ATTEMPTS = 20;
+
+/**
+ * Replaces a string value with what `change` makes of it, in one step: when another request wrote the key in between,
+ * `change` runs again on the new value. Throws without Redis, or when the key stays contended.
+ */
+export async function updateString(key: string, ttlSeconds: number, change: (current: string | null) => string) {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
+    const current = await client.get(key);
+    const replaced = await client.eval(
+      `if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+       redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+       return 1`,
+      { keys: [key], arguments: [current ?? "", change(current), String(Math.max(1, Math.floor(ttlSeconds)))] },
+    );
+    if (Number(replaced) === 1) return;
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * 10));
+  }
+  throw new Error("Redis key stayed contended");
+}
+
 /** Drops a key set by `claimOnce`; a failure is only logged. */
 export async function releaseClaim(key: string) {
   try {

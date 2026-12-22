@@ -19,9 +19,10 @@ import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/reda
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
-import { claimOnce, consumeRateLimit, extendClaim, getStrings, releaseClaim } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, getStrings, releaseClaim, updateString } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
-import { countRepeatedCallsOnce, type ModelCall, TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
+import { TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
+import { type CallReport, countCallsOnce, forgetSteps } from "@/lib/otel-repeated-calls";
 import { getStoredUsage } from "@/lib/tinybird";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
@@ -33,6 +34,8 @@ const STORE_SPANS_PER_RUN_CONCURRENCY = 4;
 /** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
+/** How long the model calls of a trace are remembered, to recognize a second report of the same call. */
+const REPORTED_CALLS_TTL_SECONDS = 60 * 60;
 /**
  * Spans this server stored while Redis could not remember them, oldest first. An exporter that sends them again
  * soon after is still recognized; the list is bounded and is lost on a restart.
@@ -639,8 +642,7 @@ async function handlePost(request: NextRequest) {
   const agentsWithUsage = new Map<string, SpanEvent[]>();
   const parentsInRequest: [string, string][] = [];
   const traceBySpan = new Map<unknown, string>();
-  /** By trace and span id, so a step sent twice in one export is looked at once. */
-  const modelCalls = new Map<string, ModelCall>();
+  const modelCalls = new Map<SpanEvent, { traceId: string; report: CallReport }>();
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
@@ -735,17 +737,19 @@ async function handlePost(request: NextRequest) {
         // `ai.span.type` is set by hand, so usage on such a step is taken as its own.
         const isAgent = attrs.spanType === "internal" && getAttr(otelSpan.attributes, "ai.span.type") === undefined;
         if (!isAgent && inputTokens + outputTokens > 0) {
-          modelCalls.set(`${otelSpan.traceId}:${otelSpan.spanId}`, {
-            step: payload, traceId: otelSpan.traceId, scope: scopeSpans.scope?.name ?? "",
+          const startMs = nanoToMs(otelSpan.startTimeUnixNano);
+          modelCalls.set(payload, { traceId: otelSpan.traceId, report: {
+            spanId: otelSpan.spanId, parentSpanId: payload.parentSpanId, scope: scopeSpans.scope?.name ?? "",
             responseId: getAttr(otelSpan.attributes, "gen_ai.response.id") ?? "",
-          });
+            models: [...new Set([modelId, getAttr(otelSpan.attributes, "gen_ai.request.model") ?? ""])].filter(Boolean),
+            startMs, endMs: startMs + payload.latencyMs, tokens: `${inputTokens}:${outputTokens}`,
+            priced: cost.source === "unpriced" ? 0 : cost.source === "list" ? 1 : 2, hasText: Boolean(input || output),
+          } });
         }
         if (isAgent && inputTokens + outputTokens + cost.costUsd > 0) agentsWithUsage.set(runId, [...(agentsWithUsage.get(runId) ?? []), payload]);
       }
     }
   }
-
-  countRepeatedCallsOnce([...modelCalls.values()]);
 
   // Only new spans take up plan room, so resent or skipped ones cannot get an export refused near the limit.
   const seenKeyOf = (span: SpanEvent) => `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
@@ -758,6 +762,37 @@ async function handlePost(request: NextRequest) {
   const reserved = { day: false, month: false };
   const overPlanLimit = await planLimitResponse(project, pending.length, countedAt, reserved);
   if (overPlanLimit) return overPlanLimit;
+
+  // A call that two instrumentations report is counted on one of their steps.
+  const callsByTrace = new Map<string, Map<string, { step: SpanEvent; report: CallReport }>>();
+  for (const [, step] of unique) {
+    const call = modelCalls.get(step);
+    if (!call) continue;
+    const calls = callsByTrace.get(call.traceId) ?? new Map();
+    callsByTrace.set(call.traceId, calls.set(step.spanId, { step, report: call.report }));
+  }
+  const callsKeyOf = (traceId: string) => `otel-calls:${projectDocId}:${traceId}`;
+  await Promise.all([...callsByTrace].map(async ([traceId, calls]) => {
+    const reports = [...calls.values()].map(({ report }) => report);
+    // Without Redis, reports are still matched inside this export.
+    let { verdicts } = countCallsOnce(null, reports);
+    await updateString(callsKeyOf(traceId), REPORTED_CALLS_TTL_SECONDS, (state) => {
+      const next = countCallsOnce(state, reports);
+      verdicts = next.verdicts;
+      return next.state;
+    }).catch(() => undefined);
+    for (const [spanId, { step }] of calls) {
+      const { tokens, cost } = verdicts.get(spanId)!;
+      if (!tokens) Object.assign(step, { inputTokens: 0, outputTokens: 0 });
+      if (!cost) step.costUsd = 0;
+      if (!tokens && !cost) {
+        // The counted step says where the cost came from, or that its price is unknown.
+        const metadata = { ...(step.metadata as Record<string, unknown>) };
+        delete metadata.costSource;
+        step.metadata = metadata;
+      }
+    }
+  }));
 
   // Model calls end before the agent around them, so earlier exports may hold steps of the same run.
   if (agentsWithUsage.size > 0) {
@@ -782,6 +817,7 @@ async function handlePost(request: NextRequest) {
   for (const span of pending) byRun.set(span.runId, [...(byRun.get(span.runId) ?? []), span]);
   const runs = [...byRun.values()];
   const stored: SpanEvent[] = [];
+  const storedElsewhere = new Set<SpanEvent>();
   let storageError: unknown;
   const storeOnce = async (span: SpanEvent) => {
     const seenKey = seenKeyOf(span);
@@ -790,6 +826,7 @@ async function handlePost(request: NextRequest) {
       claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
       if (!claimed) {
         duplicates++;
+        storedElsewhere.add(span);
         return;
       }
     } catch {
@@ -836,6 +873,13 @@ async function handlePost(request: NextRequest) {
   // Only stored spans count against the plan: spans another request stored meanwhile and spans the retry will resend are given back.
   await refundPlanUsage(project, pending.length - stored.length, countedAt, reserved);
   if (storageError !== undefined) {
+    const done = new Set([...stored, ...storedElsewhere]);
+    const missing = new Set(pending.filter((span) => !done.has(span)));
+    await Promise.all([...callsByTrace].map(async ([traceId, calls]) => {
+      const spanIds = new Set([...calls].filter(([, { step }]) => missing.has(step)).map(([spanId]) => spanId));
+      if (spanIds.size === 0) return;
+      await updateString(callsKeyOf(traceId), REPORTED_CALLS_TTL_SECONDS, (state) => forgetSteps(state, spanIds)).catch(() => undefined);
+    }));
     queueFollowUps();
     await reportHandledError("POST /api/otel span storage", storageError);
     return Response.json(

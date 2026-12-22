@@ -8,7 +8,7 @@ type StoredRow = { spanId: string; runId: string; parentSpanId: string; createdA
 // The route, the span pipeline, the plan limits and the Convex run summary run for real here; only the services behind them are replaced.
 const services = vi.hoisted(() => ({
   convex: null as unknown, stored: [] as StoredRow[], storageDownFor: "", trackingDown: false, lookupDown: false, storing: Promise.resolve(), problems: [] as string[],
-  counters: new Map<string, number>(), claims: new Set<string>(),
+  counters: new Map<string, number>(), claims: new Set<string>(), values: new Map<string, string>(),
 }));
 vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
@@ -37,6 +37,16 @@ vi.mock("@/lib/redis-cache", () => ({
     if (services.trackingDown) throw new Error("tracking down");
     return !services.claims.has(key) && Boolean(services.claims.add(key));
   },
+  // Like Redis: a write that lost a race is worked out again on the new value.
+  updateString: async (key: string, _ttl: number, change: (current: string | null) => string) => {
+    if (services.trackingDown) throw new Error("tracking down");
+    for (;;) {
+      const current = services.values.get(key) ?? null;
+      const next = change(current);
+      await Promise.resolve();
+      if ((services.values.get(key) ?? null) === current) return void services.values.set(key, next);
+    }
+  },
   extendClaim: async () => !services.trackingDown, releaseClaim: async (key: string) => { services.claims.delete(key); },
 }));
 
@@ -60,14 +70,16 @@ const answer = span("answer", "root", 1500, 3800);
 let t: ReturnType<typeof convexTest>;
 let sender = "";
 let keys = 0;
-beforeEach(async () => {
+beforeEach(freshProject);
+
+async function freshProject() {
   t = convexTest(schema, import.meta.glob("../../../../../convex/**/*.ts"));
   services.convex = t;
-  Object.assign(services, { stored: [], storageDownFor: "", trackingDown: false, lookupDown: false, storing: Promise.resolve(), problems: [], counters: new Map(), claims: new Set() });
+  Object.assign(services, { stored: [], storageDownFor: "", trackingDown: false, lookupDown: false, storing: Promise.resolve(), problems: [], counters: new Map(), claims: new Set(), values: new Map() });
   // The route remembers keys between requests, so each test sends with its own.
   sender = `uncoil_sk_live_eu_duration_${++keys}`;
   await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: hashApiKey(sender), apiKeyStatus: "active" }));
-});
+}
 
 afterEach(() => expect(services.problems).toEqual([]));
 
@@ -186,7 +198,7 @@ test.each([
   ["that both sent their model call", [m1, loop, agent], [m1, loop, agent]],
 ])("two traces in one run %s each keep their own usage", async (_case, first, second) => {
   for (const exports of [[[...turn("a", ...first), ...turn("b", ...second)]], [turn("a", ...first), turn("b", ...second)]]) {
-    Object.assign(services, { stored: [], claims: new Set() });
+    Object.assign(services, { stored: [], claims: new Set(), values: new Map() });
     for (const batch of exports) await send(...batch);
     expect(services.stored.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(2000);
     expect(services.stored.reduce((sum, row) => sum + row.costUsd, 0)).toBeCloseTo(0.015, 6);
@@ -265,13 +277,17 @@ const reported = (spanId: string, parentSpanId: string, scope: string, responseI
 };
 
 async function sendScoped(...spans: ReturnType<typeof reported>[]) {
+  expect(await postScoped(...spans)).toBe(202);
+}
+
+async function postScoped(...spans: ReturnType<typeof reported>[]) {
   const scopeSpans = spans.map(({ scope, ...step }) => ({ scope: { name: scope }, spans: [step] }));
   const response = await POST(new Request("https://uncoil.test/api/otel", {
     method: "POST",
     headers: { authorization: `Bearer ${sender}`, "content-type": "application/json" },
     body: JSON.stringify({ resourceSpans: [{ scopeSpans }] }),
   }) as never);
-  expect(response.status).toBe(202);
+  return response.status;
 }
 
 test.each([
@@ -280,13 +296,88 @@ test.each([
   ["nested, without a response id", [reported("client", "framework", "openai"), reported("framework", "root", "pydantic", "r1")]],
   ["by three instrumentations", [reported("client", "mid", "openai", "r1"), reported("mid", "framework", "langchain", "r1"), reported("framework", "root", "pydantic", "r1")]],
   ["twice in one export", [reported("client", "framework", "openai", "r1"), reported("client", "framework", "openai", "r1"), reported("framework", "root", "pydantic", "r1")]],
-])("a model call reported %s is counted once", async (_case, spans) => {
-  await sendScoped(...spans);
-  expect(services.stored).toHaveLength(new Set(spans.map((step) => step.spanId)).size);
-  expect(services.stored.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(1000);
+])("a model call reported %s is counted once, in one export or several, in any order", async (_case, spans) => {
+  const alone = spans.map((step) => [step]);
+  const ways: (() => Promise<unknown>)[] = [
+    () => sendScoped(...spans),
+    async () => { for (const batch of alone) await sendScoped(...batch); },
+    async () => { for (const batch of [...alone].reverse()) await sendScoped(...batch); },
+    () => Promise.all(alone.map((batch) => sendScoped(...batch))),
+  ];
+  for (const send of ways) {
+    await freshProject();
+    await send();
+    expect(services.stored).toHaveLength(new Set(spans.map((step) => step.spanId)).size);
+    expect(services.stored.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(1000);
+    expect(storedCost()).toBeCloseTo(0.0075, 6);
+    // A resend changes nothing.
+    await send();
+    const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
+    expect(row.totalCostUsd).toBeCloseTo(0.0075, 6);
+  }
+});
+
+// LangChain sends no response id for a streamed call; the client inside it runs a little shorter.
+const timed = (step: ReturnType<typeof reported>, startMs: number, endMs: number) => ({ ...step, startTimeUnixNano: `${START + startMs}000000`, endTimeUnixNano: `${START + endMs}000000` });
+const streamed = (n: number, at: number) => [timed(reported(`client${n}`, "root", "openai", `r${n}`), at + 5, at + 90), timed(reported(`chain${n}`, "root", "langchain"), at, at + 100)];
+
+test.each([
+  ["one call", 1, streamed(1, 0)],
+  ["three calls in a row", 3, [...streamed(1, 0), ...streamed(2, 100), ...streamed(3, 200)]],
+  ["four calls side by side", 4, [0, 2, 4, 6].flatMap((at, n) => streamed(n, at))],
+  ["a call next to one made without the framework", 2, [...streamed(1, 0), timed(reported("other", "root", "openai", "r9"), 1, 50)]],
+])("streamed side by side reports of %s are matched one to one", async (_case, calls, spans) => {
+  for (const batches of [[spans], spans.map((step) => [step]), spans.map((step) => [step]).reverse()]) {
+    Object.assign(services, { stored: [], claims: new Set(), values: new Map() });
+    for (const batch of batches) await sendScoped(...batch);
+    expect(storedCost()).toBeCloseTo(calls * 0.0075, 6);
+  }
+});
+
+const client = reported("client", "framework", "openai", "r1");
+const framework = reported("framework", "root", "pydantic", "r1");
+
+test.each([["client", "framework"], ["framework", "client"]])("when storing the %s step fails, the call is still counted once after the retry", async (down, other) => {
+  const [failing, working] = down === "client" ? [client, framework] : [framework, client];
+  services.storageDownFor = down;
+  expect(await postScoped(failing)).toBe(503);
+  await sendScoped(working);
+  services.storageDownFor = "";
+  await sendScoped(failing);
+  await sendScoped(working);
+  expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([[other, 1000], [down, 0]]);
   expect(storedCost()).toBeCloseTo(0.0075, 6);
-  const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
-  expect(row.totalCostUsd).toBeCloseTo(0.0075, 6);
+});
+
+test("a step that failed after its call was left to it counts the call on the retry", async () => {
+  let failStoring = () => {};
+  services.storing = new Promise<void>((_resolve, reject) => { failStoring = () => reject(new Error("storage down")); });
+  const first = postScoped(client);
+  await vi.waitFor(() => expect(services.claims.size).toBe(1));
+  const second = postScoped(framework);
+  await vi.waitFor(() => expect(services.claims.size).toBe(2));
+  failStoring();
+  expect(await Promise.all([first, second])).toEqual([503, 503]);
+  services.storing = Promise.resolve();
+  services.problems.splice(0);
+  await sendScoped(framework);
+  await sendScoped(client);
+  expect(storedCost()).toBeCloseTo(0.0075, 6);
+});
+
+test("a cost only the second report knows is not lost", async () => {
+  const unpriced = { "gen_ai.request.model": "in-house-model" };
+  const bare = (step: ReturnType<typeof reported>) => ({ ...step, attributes: step.attributes.map((attr) => attr.key in unpriced ? { key: attr.key, value: { stringValue: "in-house-model" } } : attr) });
+  await sendScoped(bare(client));
+  await sendScoped(bare(reported("framework", "root", "pydantic", "r1", { "gen_ai.usage.cost": "0.02" })));
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens, row.costUsd])).toEqual([["client", 1000, 0], ["framework", 0, 0.02]]);
+});
+
+test("without Redis the reports of one export are still matched", async () => {
+  services.trackingDown = true;
+  await sendScoped(reported("client3", "framework3", "openai", "r3"), reported("framework3", "root", "pydantic", "r3"));
+  expect(storedCost()).toBeCloseTo(0.0075, 6);
 });
 
 test.each([

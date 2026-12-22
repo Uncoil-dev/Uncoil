@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The route runs with its real key parsing, region check and hashing. Only Convex and the rate
 // limiter are stubbed.
-const state = vi.hoisted(() => ({ limited: false, project: null as unknown, lookups: [] as string[], limits: [] as string[], agentRun: null as unknown }));
+const state = vi.hoisted(() => ({ limited: false, project: null as unknown, lookups: [] as string[], limits: [] as string[], agentRun: null as unknown, asked: null as unknown }));
 
 vi.mock("convex/_generated/api", () => ({ api: { projects: { getProjectByApiKey: "getProjectByApiKey" } } }));
 vi.mock("@/lib/cli-login", () => ({
@@ -14,7 +14,9 @@ vi.mock("@/lib/cli-login", () => ({
 }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: async () => undefined }));
 vi.mock("@/lib/newest-agent-run", () => ({
-  newestAgentRun: async (projectId: string) => {
+  newestOtherRun: async () => ({ name: "billing", startedAt: "2026-01-01T00:00:00Z" }),
+  newestAgentRun: async (projectId: string, agent: unknown) => {
+    state.asked = agent;
     if (state.agentRun instanceof Error) throw state.agentRun;
     return state.agentRun && { ...(state.agentRun as object), projectId };
   },
@@ -96,9 +98,10 @@ describe("GET /api/sdk/whoami", () => {
 
   it("adds the newest agent run only when asked, and leaves it out when it cannot be read", async () => {
     const ask = async (query = "?agentRun=1") => (await call("Bearer uncoil_sk_live_eu_abc", query)).json();
-    expect(await ask()).toMatchObject({ projectId: "p1", agentRun: null });
+    expect(await ask("?agentRun=1&source=abc&agent=support")).toMatchObject({ projectId: "p1", agentRun: null, otherRun: { name: "billing" } });
+    expect(state.asked).toEqual({ source: "abc", name: "support" });
     state.agentRun = { runId: "run_1", name: "support", steps: 7 };
-    expect(await ask()).toMatchObject({ agentRun: { runId: "run_1", name: "support", projectId: "p1" } });
+    expect(await ask()).toMatchObject({ agentRun: { runId: "run_1", name: "support", projectId: "p1" }, otherRun: null });
     expect(await ask("")).not.toHaveProperty("agentRun");
     state.agentRun = new Error("analytics down");
     const failed = await ask();
@@ -111,6 +114,8 @@ describe("GET /api/sdk/whoami", () => {
     state.agentRun = { runId: "run_1", name: "support", steps: 7 };
     const body = await (await call("Bearer uncoil_sk_live_eu_abc", "?agentRun=1")).json();
     expect(body.agentRun).toMatchObject({ runId: "run_1", name: "" });
+    state.agentRun = null;
+    expect((await (await call("Bearer uncoil_sk_live_eu_abc", "?agentRun=1")).json()).otherRun).toMatchObject({ name: "" });
   });
 
   it("stops honouring a revoked key once the 30 second cache window ends", async () => {

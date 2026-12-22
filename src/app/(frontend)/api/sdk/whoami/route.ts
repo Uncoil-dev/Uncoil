@@ -4,15 +4,17 @@ import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/
 import { lookupProjectByKeyHash } from "@/lib/api-key-auth";
 import { overLimit, requestIp } from "@/lib/cli-login";
 import { reportHandledError } from "@/lib/crash-report";
-import { newestAgentRun } from "@/lib/newest-agent-run";
+import { newestAgentRun, newestOtherRun } from "@/lib/newest-agent-run";
 import { scopeAllows } from "../../../../../../convex/apiKeyAccess.ts";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Tells the SDK which project a key belongs to, so `doctor` can say where traces will land and when the key last sent data.
- * With `?agentRun=1` it adds the newest run from the project's own agent (null when there is none), which is what proves a
- * setup works. The field is left out when it cannot be read, so the caller never takes an error for a missing run.
+ * With `?agentRun=1` it adds the newest run from the caller's own agent, which is what proves a setup works. The caller says
+ * which agent that is with `source` (the folder hash its SDK stamps on every step) or `agent` (its name). When it has no run,
+ * `agentRun` is null and `otherRun` names the newest run of any agent. Both are left out when they cannot be read, so the
+ * caller never takes an error for a missing run.
  */
 export async function GET(request: NextRequest) {
   const header = request.headers.get("authorization");
@@ -27,12 +29,15 @@ export async function GET(request: NextRequest) {
   if (!project) return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
   const body = { projectId: String(project._id), projectName: project.name, planTier: project.planTier, lastUsedAt: project.apiKeyLastUsedAt ?? null };
   const headers = { "Cache-Control": "no-store" };
-  if (new URL(request.url).searchParams.get("agentRun") !== "1") return NextResponse.json(body, { headers });
+  const params = new URL(request.url).searchParams;
+  if (params.get("agentRun") !== "1") return NextResponse.json(body, { headers });
   try {
-    const run = await newestAgentRun(String(project._id));
-    // A send-only key may learn that its agent's run arrived, but not what the run is called.
-    const agentRun = run && !scopeAllows(project.apiKeyScope, "read") ? { ...run, name: "" } : run;
-    return NextResponse.json({ ...body, agentRun }, { headers });
+    const projectId = String(project._id);
+    const run = await newestAgentRun(projectId, { source: params.get("source")?.slice(0, 64), name: params.get("agent")?.slice(0, 200) });
+    const other = run ? null : await newestOtherRun(projectId);
+    // A send-only key may learn that a run arrived, but not what the run is called.
+    const hidden = scopeAllows(project.apiKeyScope, "read") ? {} : { name: "" };
+    return NextResponse.json({ ...body, agentRun: run && { ...run, ...hidden }, otherRun: other && { ...other, ...hidden } }, { headers });
   } catch (error) {
     await reportHandledError("GET /api/sdk/whoami", error);
     return NextResponse.json(body, { headers });

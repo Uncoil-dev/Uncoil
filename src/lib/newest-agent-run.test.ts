@@ -13,6 +13,7 @@ describe("pickAgentRun", () => {
     ["an agent run over a chat title written during it", [bare("title", 500), run("agent", 0)], "agent"],
     ["a lone call over an agent run from hours before", [bare("now", 120 * MINUTE), run("before", 0)], "now"],
     ["a lone call when every call of the agent run was recorded twice", [bare("b2", 600), bare("b1", 10), run("agent", 0, { modelSteps: 2 })], "b2"],
+    ["a lone call when the agent ran again without its wrapper", [bare("b4", 9000), bare("b3", 8000), bare("b2", 7000), bare("b1", 6000), run("agent", 0)], "b4"],
   ])("picks %s", (_name, runs, expected) => {
     expect(pickAgentRun(runs)?.runId).toBe(expected);
   });
@@ -43,6 +44,7 @@ describe("ranATool", () => {
   const history = [{ role: "user", content: "where is it" }, request, result, { role: "assistant", content: "Shipped." }, ask];
   it.each([
     ["a safety check, then a reply whose history holds an earlier result", [call([ask]), call(history)]],
+    ["a title from the first message, then a reply whose history starts with it", [call([history[0]], "Order status"), call(history)]],
     ["two calls over the same history", [call(history), call(history, "Done.")]],
     ["no tools at all", [call([ask]), call([ask, { role: "assistant", content: "ok" }, ask])]],
     ["a search the provider ran itself", [call([ask], { content: [{ type: "server_tool_use", id: "srvtoolu_1" }] }), call([ask, { role: "assistant", content: [{ type: "web_search_tool_result", tool_use_id: "srvtoolu_1" }] }])]],

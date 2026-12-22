@@ -139,8 +139,9 @@ async function upsertRunSummary(
   // Runs stored before errorCount existed count their earlier failure as one error.
   const priorErrors = existing.errorCount ?? (existing.status === "failed" ? 1 : 0);
   const errorCount = isFailed ? priorErrors + 1 : existing.errorCount;
+  // A run_end wins a tie: a run can close in the same millisecond as the last error inside it.
   const isLaterTerminal =
-    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt);
+    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt || (isCompleted && finishedAt === existing.finishedAt));
   const nextStatus =
     existing.status === "cancelled"
       ? existing.status

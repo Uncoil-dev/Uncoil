@@ -152,7 +152,9 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
 
 /** Types for runs that raised no error but still went wrong, judged from the final model answer. */
 function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
-  const answer = [...spans].reverse().find(isModel);
+  // A step sent without its content is not an empty answer, so the last model step with text recorded is judged first.
+  const models = [...spans].reverse().filter(isModel);
+  const answer = models.find((s) => Boolean(s.input || s.output)) ?? models[0];
   if (!answer) return null;
   const text = (answer.output ?? "").trim();
   const facetSpans = spans.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));

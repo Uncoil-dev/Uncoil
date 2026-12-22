@@ -132,8 +132,10 @@ describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
     step("f1child", "f1", "error", "f1root", 50);
     step("f2ok", "f2", "tool", "f2root", 50, "mixed", "b");
     step("f2root", "f2", "error", "", 900, "mixed", "b");
-    step("r1err", "r1", "error", "r1root", 50);
-    step("r1end", "r1", "run_end", "", 900);
+    // The root runs from 0.900 s to 2.950 s and the error inside it from 1.150 s to 2.250 s. Starts are stored in whole
+    // seconds, so by start plus latency the root ends at 2.050 s, before the error at 2.100 s.
+    step("r1err", "r1", "error", "r1root", 1100, "mixed", "a", second - 29);
+    step("r1end", "r1", "run_end", "", 2050);
     step("r2err", "r2", "error", "r2root", 50);
     step("r2end", "r2", "run_end", "", 900);
     step("clean", "clean", "run_end", "", 100);

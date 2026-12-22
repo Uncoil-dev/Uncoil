@@ -277,10 +277,12 @@ test("agent steps sent without their content are kept, and other empty steps are
   await exportSpans([
     span({ spanId: "model", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500")] }),
     span({ spanId: "tool", parentSpanId: "root", attributes: [attr("tool.name", "search")] }),
+    span({ spanId: "agent", parentSpanId: "root", attributes: [attr("gen_ai.operation.name", "invoke_agent"), attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500")] }),
     span({ spanId: "http", parentSpanId: "root", kind: 3, attributes: [attr("http.request.method", "GET")] }),
   ]);
 
-  assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.costUsd]), [["model", 0.0075], ["tool", 0]]);
+  // The agent step repeats the usage of the model call inside it, so only the model call is counted.
+  assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.costUsd, data.inputTokens]), [["model", 0.0075, 1000], ["tool", 0, 0], ["agent", 0, 0]]);
 });
 
 test("indexed OpenInference and OpenLLMetry message attributes become input, output and tool calls", async () => {

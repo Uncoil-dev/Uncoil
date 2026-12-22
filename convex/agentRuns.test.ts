@@ -112,6 +112,14 @@ describe("a run's status follows its last terminal span", () => {
     expect(await t.run((ctx) => ctx.db.query("agentRuns").first())).toMatchObject({ status: "completed", errorCount: 1, finishedAt: "2026-01-01T00:00:10.000Z" });
   });
 
+  test("a run_end in the same millisecond as an error inside the run completes it, in either order", async () => {
+    for (const order of [["error", "run_end"], ["run_end", "error"]]) {
+      const { send, run } = await setup();
+      for (const type of order) await send(type, 5);
+      expect(await run()).toMatchObject({ status: "completed", errorCount: 1 });
+    }
+  });
+
   test("a delivered-again error span is counted once", async () => {
     const { send, run } = await setup();
     await send("error", 1);

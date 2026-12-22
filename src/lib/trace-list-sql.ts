@@ -12,8 +12,11 @@ export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs
  * (up to the run itself) as failed, so a failed step whose own child failed is the same failure and is not counted.
  */
 export const ERROR_COUNT_EXPR = `arrayCount(id -> NOT has(groupArrayIf(parentSpanId, ${IS_ERROR}), id), groupArrayIf(spanId, ${IS_ERROR}))`;
-/** The run's closing step that ends last is run_end, not error. Part of RECOVERED_EXPR, for queries that already know the run hit an error. */
-export const ENDED_WITH_RUN_END = `(argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs, spanType IN ('run_end', 'error')) = 'run_end')`;
+/**
+ * The run's closing step is run_end, not error. Part of RECOVERED_EXPR, for queries that already know the run hit an error.
+ * A closing root wins over the steps inside it: createdAt is stored in whole seconds, so end times alone can order the two wrongly.
+ */
+export const ENDED_WITH_RUN_END = `(argMaxIf(spanType, tuple(parentSpanId = '', toUnixTimestamp(createdAt) * 1000 + latencyMs), spanType IN ('run_end', 'error')) = 'run_end')`;
 /**
  * A run that hit errors but whose closing step that ends last is run_end: a retry saved it. This is the same rule
  * as the stored run summary, so the trace list and the run page agree. A run with no closing step yet stays failed.

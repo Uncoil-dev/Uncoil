@@ -660,10 +660,12 @@ async function handlePost(request: NextRequest) {
         const runId = getAttr(otelSpan.attributes, "ai.run.id")
           ?? `otel_${otelSpan.traceId}`;
 
-        const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
-        const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
+        // An agent step reports the usage of the model calls inside it, so one kept without content adds no tokens or cost of its own.
+        const repeatsChildUsage = !input && !output && !isRootSpan && attrs.spanType === "internal";
+        const inputTokens = repeatsChildUsage ? 0 : attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
+        const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
+        const cost = resolveCost(repeatsChildUsage ? 0 : attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
         const payload: SpanEvent = {

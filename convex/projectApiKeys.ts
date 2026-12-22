@@ -6,6 +6,15 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
  * Everything that turns a key into a project goes through `projectForKeyHash`.
  */
 
+/** Extra keys a project may have, on every plan. Quotas count per project, so more keys never mean more data. */
+export const MAX_EXTRA_KEYS = 10;
+const MAX_KEY_NAME = 60;
+
+/** A key name on one line and within the length limit; empty when nothing is left. */
+export function cleanKeyName(name: string) {
+  return name.replace(/\s+/g, " ").trim().slice(0, MAX_KEY_NAME).trim();
+}
+
 /** Last-used times are shown to the minute at best, so they are written at most this often. */
 const LAST_USED_INTERVAL_MS = 10 * 60_000;
 

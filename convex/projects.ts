@@ -12,7 +12,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
-import { lastKeyUse, projectForKeyHash, recordKeyUse } from "./projectApiKeys";
+import { cleanKeyName, lastKeyUse, MAX_EXTRA_KEYS, projectForKeyHash, recordKeyUse } from "./projectApiKeys";
 
 type DeploymentRegion = "eu" | "us";
 
@@ -716,7 +716,7 @@ export const pauseApiKeyForAbuse = mutation({
       actorId: "system",
       action: "api_key.paused",
       resource: "apiKey",
-      summary: `API key paused automatically: ${args.reason}`,
+      summary: `API keys paused automatically, set off by the key ending ${project.apiKeyLast4 ?? "unknown"}: ${args.reason}`,
       createdAt: now,
     });
     const ownerId = projectOwner(project);
@@ -1211,6 +1211,63 @@ export const rotateApiKey = mutation({
     const scopeNote = args.scope && args.scope !== "full" ? `, ${args.scope} only` : "";
     const expiryNote = args.expiresInDays ? `, expires in ${args.expiresInDays} days` : "";
     return rotateProjectKey(ctx, project, identity, `Project API key rotated${scopeNote}${expiryNote}`, undefined, { scope: args.scope, expiresInDays: args.expiresInDays });
+  },
+});
+
+/** The project's extra keys, newest first, for its admins. Never includes a hash. Null for anyone else. */
+export const listExtraKeys = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && (await ctx.db.get(projectId));
+    if (!project || !canAccessProject(project, identity) || !canAdminProject(project, identity)) return null;
+    const keys = await ctx.db.query("projectApiKeys").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(MAX_EXTRA_KEYS);
+    return keys.map((key) => ({
+      _id: key._id,
+      name: key.name,
+      apiKeyPrefix: key.prefix,
+      apiKeyLast4: key.last4,
+      scope: key.scope ?? ("full" as const),
+      expiresAt: key.expiresAt ?? null,
+      createdAt: key.createdAt,
+      createdByEmail: key.createdByEmail ?? null,
+      lastUsedAt: key.lastUsedAt ?? null,
+    }));
+  },
+});
+
+/** The extra key and its project, for someone who may manage them. */
+async function extraKeyForAdmin(ctx: MutationCtx, keyId: Id<"projectApiKeys">) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new Error("Not authenticated");
+  const key = await ctx.db.get(keyId);
+  const project = key && (await ctx.db.get(key.projectId));
+  if (!key || !project || !canAccessProject(project, identity)) throw new Error("Key not found or access denied");
+  if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+  return { key, identity };
+}
+
+export const renameExtraKey = mutation({
+  args: { keyId: v.id("projectApiKeys"), name: v.string() },
+  handler: async (ctx, args) => {
+    const { key, identity } = await extraKeyForAdmin(ctx, args.keyId);
+    const name = cleanKeyName(args.name);
+    if (!name) throw new ConvexError({ code: "name_required", message: "Give the key a name." });
+    if (name === key.name) return null;
+    await ctx.db.patch(key._id, { name });
+    await ctx.db.insert("auditLogs", { projectId: key.projectId, actorId: identity.subject, actorEmail: identity.email, action: "api_key.renamed", resource: "apiKey", summary: `API key "${key.name}" (ending ${key.last4}) renamed to "${name}"`, createdAt: Date.now() });
+    return null;
+  },
+});
+
+/** Stops one extra key. The main key and the other extra keys keep working. */
+export const revokeExtraKey = mutation({
+  args: { keyId: v.id("projectApiKeys") },
+  handler: async (ctx, args) => {
+    const { key, identity } = await extraKeyForAdmin(ctx, args.keyId);
+    await ctx.db.delete(key._id);
+    await ctx.db.insert("auditLogs", { projectId: key.projectId, actorId: identity.subject, actorEmail: identity.email, action: "api_key.revoked", resource: "apiKey", summary: `API key "${key.name}" (ending ${key.last4}) revoked`, createdAt: Date.now() });
+    return null;
   },
 });
 

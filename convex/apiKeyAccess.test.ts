@@ -185,3 +185,34 @@ test("the export has no trace of key hashes", async () => {
   expect(await owner.query(api.projectData.exportTables, {})).not.toContain("projectApiKeys");
   await expect(owner.query(api.projectData.exportPage, { projectId, table: "projectApiKeys", cursor: null })).rejects.toThrow("Unknown table");
 });
+
+test("an admin lists, renames and revokes an extra key, and the page never gets its hash", async () => {
+  const { t, projectId, owner, keyId } = await withExtra({});
+  const listed = await owner.query(api.projects.listExtraKeys, { projectId });
+  expect(listed).toMatchObject([{ _id: keyId, scope: "full", lastUsedAt: null }]);
+  expect(Object.keys(listed![0])).not.toContain("hash");
+
+  await owner.mutation(api.projects.renameExtraKey, { keyId, name: "  Work \n laptop  " });
+  expect((await owner.query(api.projects.listExtraKeys, { projectId }))![0].name).toBe("Work laptop");
+  await expect(owner.mutation(api.projects.renameExtraKey, { keyId, name: "   " })).rejects.toThrow("Give the key a name");
+
+  await owner.mutation(api.projects.revokeExtraKey, { keyId });
+  expect(await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "x" })).toBeNull();
+  expect(await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "h" })).not.toBeNull();
+  const actions = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).map((log) => log.action);
+  expect(actions).toEqual(["api_key.renamed", "api_key.revoked"]);
+});
+
+test("only a project admin can see or change extra keys", async () => {
+  const { t, projectId, keyId } = await withExtra({});
+  await t.run((ctx) => ctx.db.patch(projectId, { clerkOrgId: "org_1" }));
+  const member = t.withIdentity({ subject: "m", tokenIdentifier: "t|m", org_id: "org_1", org_role: "org:member" });
+  const stranger = t.withIdentity({ subject: "s", tokenIdentifier: "t|s" });
+  for (const caller of [t, stranger, member]) {
+    expect(await caller.query(api.projects.listExtraKeys, { projectId })).toBeNull();
+    await expect(caller.mutation(api.projects.renameExtraKey, { keyId, name: "Mine now" })).rejects.toThrow();
+    await expect(caller.mutation(api.projects.revokeExtraKey, { keyId })).rejects.toThrow();
+  }
+  await expect(member.mutation(api.projects.revokeExtraKey, { keyId })).rejects.toThrow("Admin access required");
+  expect(await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "x" })).not.toBeNull();
+});

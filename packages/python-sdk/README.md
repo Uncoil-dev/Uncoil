@@ -130,10 +130,12 @@ except uncoil.StepLimitError:
 ### Spend Guard: cost cap, loop stop, kill switch
 
 Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
-wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph and Claude Agent integrations count too. LangGraph and Claude Agent runs are stopped on their own (for Claude, pass `hooks=tracer.hooks()` as shown below). OpenAI Agents runs need the hook below. A run that finished anyway keeps its answer.
+wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, smolagents, LlamaIndex and Claude Agent integrations count too. LangGraph, smolagents and Claude Agent runs are stopped on their own (for Claude, pass `hooks=tracer.hooks()` as shown below). OpenAI Agents runs need the hook below. LlamaIndex runs cannot be stopped from its tracing: check `uncoil.current_guard().stopped` between your own calls. A run that finished anyway keeps its answer, unless another agent in the same run was stopped.
 
 Dollar caps on Claude agents need `calculate_cost` on the tracer. Claude reports the full output token count of a turn
 only with `include_partial_messages=True`; its own `max_budget_usd` option is a good second cap.
+A Claude turn counts once your code reads it from `watch()`, so a slow reader can miss a cost or token cap. After a
+failed tool Claude starts one more model turn, and the run ends at the next tool call.
 
 The OpenAI Agents SDK ignores errors from tracing processors, so raise the stop from its run hooks. Without them a
 limit is recorded and a warning printed, but the run goes on and returns its answer. A repeated tool call is noticed

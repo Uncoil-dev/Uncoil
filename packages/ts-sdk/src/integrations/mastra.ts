@@ -167,8 +167,9 @@ export class UncoilMastraExporter {
     // Finished although the guard had stopped the run: Mastra never got the signal, or the last model call was already
     // done. Its answer is real. An agent called by a tool of the stopped agent says nothing about the outer run.
     const reason = span.attributes?.finishReason;
-    if (span.type === "model_generation" && guard.stopped && !error && reason && reason !== "aborted" && !this.insideTool(parent)) {
-      guard.noteOutran("llm", "Set defaultOptions: mastraGuard on the Mastra agent, or spread mastraGuard() into the options of the call, so the run can be stopped.");
+    if (span.type === "model_generation" && guard.stopped && !error && reason && !this.insideTool(parent)) {
+      if (reason === "aborted") guard.noteObeyed();
+      else guard.noteOutran("llm", "Set defaultOptions: mastraGuard on the Mastra agent, or spread mastraGuard() into the options of the call, so the run can be stopped.");
     }
   }
 

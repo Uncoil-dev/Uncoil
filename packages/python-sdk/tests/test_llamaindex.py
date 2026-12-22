@@ -61,6 +61,15 @@ def test_calls_inside_trace_agent_join_that_run(recorder):
     assert llm["runId"] == root["runId"] and llm["parentSpanId"] == root["spanId"]
 
 
+def test_a_limit_warns_and_keeps_the_answer(recorder, capsys):
+    @uncoil.trace_agent(client=recorder, guard=uncoil.GuardPolicy(max_steps=2))
+    def agent(): return [UsageLLM().complete(str(i)).text for i in range(4)]
+
+    assert agent() == ["hi 0", "hi 1", "hi 2", "hi 3"]
+    assert "LlamaIndex cannot be stopped" in capsys.readouterr().err
+    assert len([s for s in recorder.sent if s["spanType"] == "llm_call"]) == 4
+
+
 def test_instrumenting_twice_records_each_step_once(recorder):
     uncoil.llamaindex_instrument(client=recorder)
     UsageLLM().complete("q")

@@ -47,7 +47,9 @@ class Observation:
         is_tool = scope.get("type") == "tool_call"
         self.guard_step = GuardStep(scope.get("name") if is_tool and scope.get("name") else "%s.%s" % (provider, model or "call"), "tool" if is_tool else "llm", input_data, scope.get("late_input", False))
         # Some frameworks drop errors raised in their tracing hooks, so there a guard stop is noted instead of raised.
+        # `how_to_stop` replaces the advice printed when the framework then keeps going.
         self.report_only = scope.get("report_only", False)
+        self.how_to_stop = scope.get("how_to_stop")
         self.reserved = 0
         try:
             if self.guard: self.reserved = self.guard.before_step(self.guard_step)
@@ -143,7 +145,7 @@ class Observation:
             if error is not None:
                 self.data["metadata"] = with_error_code(self.data["metadata"], error)
         if self.guard:
-            if self.report_only and error is None and not cancelled: self.guard.note_outran()
+            if self.report_only and error is None and not cancelled: self.guard.note_outran(*([self.how_to_stop] if self.how_to_stop else []))
             self.guard.after_step(self.guard_step, dict(cost_usd=self.data.get("costUsd"), input_tokens=self.data.get("inputTokens"), output_tokens=self.data.get("outputTokens"),
                                                          output=result, error=error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error=vague_error), self.reserved)
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"

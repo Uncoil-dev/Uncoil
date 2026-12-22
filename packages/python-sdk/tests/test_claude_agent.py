@@ -128,7 +128,7 @@ class FakeAgent:
             refused = await self.hook("PreToolUse", tool_name="Bash", tool_input=self.command(i), tool_use_id=f"tool_{i}")
             if refused.get("hookSpecificOutput", {}).get("permissionDecision") != "deny":
                 self.tools_run += 1
-                if self.error: refused = refused or await self.hook("PostToolUseFailure", error=self.error, tool_use_id=f"tool_{i}")
+                if self.error: await self.hook("PostToolUseFailure", error=self.error, tool_use_id=f"tool_{i}")  # the CLI ignores the answer
                 else: refused = refused or await self.hook("PostToolUse", tool_response="ok", tool_use_id=f"tool_{i}")
             yield sdk.UserMessage(content="tool result")
             if refused:
@@ -190,8 +190,33 @@ def test_only_real_loops_are_stopped():
     same = lambda i: {"command": "status"}
     assert guarded(uncoil.GuardPolicy(), turns=8, command=same)["answer"] == "the answer"
     assert guarded(uncoil.GuardPolicy(), turns=14, command=same)["stop"].receipt["reason"] == "repeated_action"
-    assert guarded(uncoil.GuardPolicy(), error="Exit code 1")["answer"] == "the answer"
-    assert guarded(uncoil.GuardPolicy(), error="Exit code 1\ndisk full")["stop"].receipt["reason"] == "repeated_error"
+    assert guarded(uncoil.GuardPolicy(), error="File does not exist.")["answer"] == "the answer"
+    assert guarded(uncoil.GuardPolicy(), command=same, error="File does not exist.")["stop"].receipt["reason"] == "repeated_error"
+
+
+def test_a_limit_reached_at_a_failed_tool_stops_at_the_next_tool_call(capsys):
+    outcome = guarded(uncoil.GuardPolicy(max_steps=2), error="disk full")
+    assert outcome["stop"].receipt["reason"] == "max_steps"
+    assert (outcome["fake"].model_calls, outcome["fake"].tools_run) == (2, 1)
+    assert outcome["root"]["errorType"] == "GuardStopError"
+    assert "hooks" not in capsys.readouterr().err
+
+
+def test_a_finished_agent_does_not_hide_the_stop_of_the_next_one():
+    recorder = Recorder()
+
+    async def ask(name, wait=0.0):
+        tracer = UncoilClaudeAgent(client=recorder)
+        async for message in tracer.watch(FakeAgent(tracer, 0).query(), name):
+            if isinstance(message, sdk.AssistantMessage) and wait: await asyncio.sleep(wait)
+
+    @uncoil.trace_agent(client=recorder, name="agent", guard=uncoil.GuardPolicy(max_duration_ms=100))
+    async def agent():
+        await ask("first", wait=0.2)
+        await ask("second")
+    with pytest.raises(uncoil.GuardStopError): run(agent())
+    roots = {s["input"]: s["spanType"] for s in recorder.sent if s.get("input") in ("first", "second")}
+    assert roots == {"first": "run_end", "second": "error"}
 
 
 def test_final_token_counts_from_partial_messages_count_once():

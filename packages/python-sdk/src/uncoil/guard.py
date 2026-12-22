@@ -301,6 +301,7 @@ class SpendGuard:
         self._tool_window: List[Dict[str, Any]] = []
         self._recorded = 0
         self._outran = False  # a step reported by a framework finished after the stop, so the framework never saw it
+        self._obeyed = False  # a framework ended an agent because of the stop
         self._checkpoint: Any = None
         self._receipt: Optional[Dict[str, Any]] = None
         self._would_stop: Optional[Dict[str, Any]] = None  # dry run: the first stop the guard would have made
@@ -327,11 +328,16 @@ class SpendGuard:
             self._outran = True
         if how_to_stop: print(f"Uncoil Spend Guard: a limit was reached, but the agent framework was not stopped by it. {how_to_stop}", file=sys.stderr)
 
+    def note_obeyed(self) -> None:
+        """A framework ended an agent because of the stop, so the run ends as stopped even if another agent in it finished."""
+        with self._lock:
+            if self._receipt: self._obeyed = True
+
     @property
     def ran_past_stop(self) -> bool:
         """True when a stop never reached the agent framework, so the run went on and its answer is real. A kill
         switch always ends the run as stopped."""
-        return self._outran and self._receipt is not None and self._receipt["primitive"] != "kill_switch"
+        return self._outran and not self._obeyed and self._receipt is not None and self._receipt["primitive"] != "kill_switch"
 
     def close(self) -> None:
         """The run has ended: it no longer receives kill switch calls."""

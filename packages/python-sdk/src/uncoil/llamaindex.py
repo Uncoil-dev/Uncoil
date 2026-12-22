@@ -12,6 +12,9 @@ from . import current_run_id, current_span_id
 
 _KINDS = (("LLM", "llm_call"), ("Retriever", "retrieval"), ("Tool", "tool_call"), ("Embedding", "retrieval"))
 
+# LlamaIndex drops every error raised in its span handlers, so a guard stop cannot reach it from here.
+_HOW_TO_STOP = "LlamaIndex cannot be stopped from its tracing. Check uncoil.current_guard().stopped between your own calls."
+
 
 def _kind(name):
     owner = name.split(".")[0]
@@ -48,7 +51,7 @@ class UncoilSpanHandler(BaseSpanHandler):
             step = Observation("llamaindex", "", _inputs(bound_args), self.options, dict(
                 run_id=parent.data["runId"] if parent else current_run_id() if outer else str(uuid.uuid4()),
                 span_id=str(uuid.uuid4()), parent_span_id=parent.data["spanId"] if parent else current_span_id() if outer else None,
-                root=parent is None and not outer, type=_kind(name), name=name))
+                root=parent is None and not outer, type=_kind(name), name=name, report_only=True, how_to_stop=_HOW_TO_STOP))
             self._steps[id_] = step
         return step
 

@@ -138,7 +138,7 @@ try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) t
 ### Spend Guard: cost cap, loop stop, kill switch
 
 Pass `guard` to `traceAgent` and every step, wrapped model call and wrapped tool call in the run is checked
-in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too. LangGraph and Claude Agent runs are stopped on their own (for Claude, pass the hooks as shown under [Provider integrations](#provider-integrations)). OpenAI Agents and Mastra runs need one more line from you, because they ignore errors from tracing code. A run that finished anyway keeps its answer.
+in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too. LangGraph and Claude Agent runs are stopped on their own (for Claude, pass the hooks as shown under [Provider integrations](#provider-integrations)). OpenAI Agents and Mastra runs need one more line from you, because they ignore errors from tracing code. A run that finished anyway keeps its answer, unless another agent in the same run was stopped.
 
 For Mastra, set `mastraGuard` on each agent. It aborts the next model call and skips the next tool call:
 
@@ -154,6 +154,8 @@ can all run before the limit is seen.
 
 Dollar caps on Mastra and Claude agents need `calculateCost` on the exporter or on `UncoilClaudeAgent`. Claude reports the
 full output token count of a turn only with `includePartialMessages: true`; its own `maxBudgetUsd` option is a good second cap.
+A Claude turn counts once your code reads it from `watch()`, so a slow reader can miss a cost or token cap. After a failed
+tool Claude starts one more model turn, and the run ends at the next tool call.
 
 The OpenAI Agents SDK ignores errors from tracing processors, so give it the guard's signal. Without it a limit is
 recorded and a warning printed, but the run goes on and returns its answer:

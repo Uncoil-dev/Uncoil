@@ -284,6 +284,8 @@ export class SpendGuard {
   private recorded = 0;
   /** Set when a step reported by a framework finished after the stop, which means the framework never saw the stop. */
   private outran?: "llm" | "tool";
+  /** Set when a framework ended an agent because of the stop. */
+  private obeyed = false;
   private lastCheckpoint?: unknown;
   private receipt?: GuardReceipt;
   /** Dry run: the first stop the guard would have made. The run is never stopped. */
@@ -376,13 +378,16 @@ export class SpendGuard {
     if (this.outran !== "llm") this.outran = type === "llm" ? "llm" : "tool";
   }
 
+  /** A framework ended an agent because of the stop, so the run ends as stopped even if another agent in it finished. */
+  noteObeyed() { if (this.receipt) this.obeyed = true; }
+
   /**
    * True when a stop never reached the agent framework, so the run went on and `result` is its real answer.
    * A model call that finished after the stop proves it. A tool can also finish while the run is being cancelled,
    * so then there has to be a result as well. A kill switch always ends the run as stopped.
    */
   ranPastStop(result?: unknown): boolean {
-    return this.receipt !== undefined && this.receipt.primitive !== "kill_switch" && (this.outran === "llm" || (this.outran === "tool" && result !== undefined));
+    return this.receipt !== undefined && !this.obeyed && this.receipt.primitive !== "kill_switch" && (this.outran === "llm" || (this.outran === "tool" && result !== undefined));
   }
 
   /** Save the latest state worth keeping; it is attached to the receipt if the run is stopped. */

@@ -6,9 +6,6 @@ type Value = Record<string, any>;
 /** One model turn. The SDK sends a message per content block, all with the same id. */
 type Turn = { step: Observation; text: string; error?: Error; usage: Value; costUsd: number; tokens: number };
 
-/** An exit code alone says nothing about the cause: `grep` without a match reads like any other failure. */
-const isVague = (error: string) => /^(error: )?((command failed with )?exit code:? \d+)?\.?$/i.test(error.trim());
-
 /**
  * Tracing for the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`). Pass `hooks()` in the query options and
  * wrap the message stream with `watch()`:
@@ -21,7 +18,8 @@ const isVague = (error: string) => /^(error: )?((command failed with )?exit code
  * stays an optional dependency. Use one instance per query.
  *
  * Inside a guarded `traceAgent` run the hooks also enforce the Spend Guard: once a limit is reached, the next tool
- * call is denied or the next model turn is not started, and the Agent SDK ends the query.
+ * call is denied or the next model turn is not started, and the Agent SDK ends the query. After a failed tool the
+ * Agent SDK always starts one more model turn, so the query then ends at the tool call after it.
  */
 export class UncoilClaudeAgent {
   readonly runId = globalThis.crypto.randomUUID();
@@ -34,6 +32,8 @@ export class UncoilClaudeAgent {
   private hooked = false;
   /** A limit was reached and the Agent SDK was told to stop. */
   private refused = false;
+  /** A limit was reached, but there are no hooks to tell the Agent SDK. */
+  private unheard = false;
   private turns = new Map<string, Turn>();
   private open?: Turn;
   /** The message being streamed, per subagent, when partial messages are on. */
@@ -79,10 +79,11 @@ export class UncoilClaudeAgent {
       }),
       PostToolUseFailure: on("PostToolUseFailure", (input, id) => {
         const step = this.take(id ?? input.tool_use_id);
-        // An interrupt is the user stopping the tool, not the tool failing.
+        // Many failures read the same whatever the cause ("Exit code 1", "File does not exist"), so only the same call
+        // failing again counts as a repeat. An interrupt is the user stopping the tool, not the tool failing.
         if (input.is_interrupt) step?.finish(undefined, undefined, true);
-        else step?.finish(undefined, new Error(input.error || "Tool failed"), false, { vagueError: isVague(String(input.error ?? "")) });
-        this.checkNextTurn();
+        else step?.finish(undefined, new Error(input.error || "Tool failed"), false, { vagueError: true });
+        // Nothing is checked here: the Agent SDK ignores `continue: false` after a failure. The next tool call is checked.
       }),
       Stop: on("Stop", () => { if (!this.watching) this.root?.finish(""); }),
     };
@@ -91,7 +92,10 @@ export class UncoilClaudeAgent {
   /** `continue: false` ends the query, but a tool about to run is only skipped when it is denied as well. */
   private refuse(event: string, input: Value, stop: GuardStopError): Value {
     // In a subagent this only ends the subagent: the main agent is stopped at its own next hook.
-    if (!input.agent_id) this.refused = true;
+    if (!input.agent_id) {
+      this.refused = true;
+      this.guard?.noteObeyed();
+    }
     const deny = { hookEventName: event, permissionDecision: "deny", permissionDecisionReason: stop.message };
     return { continue: false, stopReason: stop.message, ...(event === "PreToolUse" ? { hookSpecificOutput: deny } : {}) };
   }
@@ -124,7 +128,7 @@ export class UncoilClaudeAgent {
         } catch { /* Telemetry cannot change agent behavior. */ }
         // Without hooks() nothing can stop the query. The limit is still noted, and the next turn prints a warning.
         if (!this.hooked && m?.type === "user" && !m.parent_tool_use_id) {
-          try { this.checkNextTurn(); } catch { this.refused = true; }
+          try { this.checkNextTurn(); } catch { this.unheard = true; }
         }
         yield message;
       }
@@ -156,7 +160,7 @@ export class UncoilClaudeAgent {
       if (!m.parent_tool_use_id) {
         this.closeTurn();
         this.open = turn;
-        if (this.refused) this.guard?.noteOutran("llm", "Pass hooks: uncoil.hooks() in the options of query(), so the Claude agent can be stopped.");
+        if (this.unheard) this.guard?.noteOutran("llm", "Pass hooks: uncoil.hooks() in the options of query(), so the Claude agent can be stopped.");
       }
     }
     turn.text += (message.content ?? []).filter((block: Value) => block?.type === "text").map((block: Value) => block.text).join("");
@@ -204,7 +208,7 @@ export class UncoilClaudeAgent {
     const guard = this.guard;
     // A limit that passed while the last turn was finishing (the time limit) refused nothing, so the answer stands.
     if (guard?.stopped && !this.refused && !m.is_error) guard.noteOutran("llm", null);
-    if (guard?.stopped && this.refused && !guard.ranPastStop()) root.finish(undefined, new GuardStopError(guard.stopped));
+    if (guard?.stopped && this.refused) root.finish(undefined, new GuardStopError(guard.stopped));
     else if (m.is_error) root.finish(undefined, new Error(m.errors?.length ? m.errors.join("; ") : m.subtype));
     else root.finish(m.result ?? "");
   }

@@ -1,5 +1,4 @@
 """Optional Claude Agent SDK integration: tool hooks plus the message stream."""
-import re
 import uuid
 try:
     import anyio  # the Agent SDK depends on it
@@ -8,9 +7,6 @@ except ImportError as error:
     raise ImportError("Install uncoil-sdk[claude-agent] to use Claude Agent SDK tracing") from error
 from .guard import GuardStep, GuardStopError, _current as _current_guard
 from .integrations import Observation
-
-# An exit code alone says nothing about the cause: `grep` without a match reads like any other failure.
-_VAGUE = re.compile(r"^(error: )?((command failed with )?exit code:? \d+)?\.?$", re.I)
 
 
 class _Turn:
@@ -23,7 +19,8 @@ class UncoilClaudeAgent:
     """Traces one agent run. Pass `hooks()` to ClaudeAgentOptions and wrap the message stream with `watch()`.
 
     Inside a guarded run the hooks also enforce the Spend Guard: once a limit is reached, the next tool call is denied
-    or the next model turn is not started, and the Agent SDK ends the query."""
+    or the next model turn is not started, and the Agent SDK ends the query. After a failed tool the Agent SDK always
+    starts one more model turn, so the query then ends at the tool call after it."""
     def __init__(self, **options):
         self.options = options
         self.run_id, self.root_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -33,6 +30,7 @@ class UncoilClaudeAgent:
         self.guard = None  # the guard of the run the query was made in: the SDK may call the hooks outside it
         self.hooked = False
         self.refused = False  # a limit was reached and the Agent SDK was told to stop
+        self.unheard = False  # a limit was reached, but there are no hooks to tell the Agent SDK
         self.turns = {}
         self.open = None
         self.streaming = {}  # the message being streamed, per subagent, when partial messages are on
@@ -61,7 +59,9 @@ class UncoilClaudeAgent:
 
     def _refuse(self, data):
         # In a subagent this only ends the subagent: the main agent is stopped at its own next hook.
-        if not data.get("agent_id"): self.refused = True
+        if data.get("agent_id"): return
+        self.refused = True
+        self.guard.note_obeyed()
 
     def _next_turn(self, data):
         """The hook output that lets the next model turn start, or ends the query."""
@@ -97,10 +97,12 @@ class UncoilClaudeAgent:
         await self._settle()
         step = self.tools.pop(tool_use_id or data.get("tool_use_id"), None)
         if step:
-            # An interrupt is the user stopping the tool, not the tool failing.
+            # Many failures read the same whatever the cause ("Exit code 1", "File does not exist"), so only the same call
+            # failing again counts as a repeat. An interrupt is the user stopping the tool, not the tool failing.
             if data.get("is_interrupt"): step.finish(cancelled=True)
-            else: step.finish(error=RuntimeError(data.get("error") or "Tool failed"), vague_error=bool(_VAGUE.match(str(data.get("error") or "").strip())))
-        return self._next_turn(data)
+            else: step.finish(error=RuntimeError(data.get("error") or "Tool failed"), vague_error=True)
+        # Nothing is checked here: the Agent SDK ignores `continue_: False` after a failure. The next tool call is checked.
+        return {}
 
     async def _stop(self, data, tool_use_id, context):
         if not self.watching and self.root: self.root.finish("")
@@ -118,7 +120,9 @@ class UncoilClaudeAgent:
                 elif isinstance(message, ResultMessage): self._result(message)
                 elif isinstance(getattr(message, "event", None), dict): self._partial(message)
                 # Without hooks() nothing can stop the query. The limit is still noted, and the next turn prints a warning.
-                elif not self.hooked and isinstance(message, UserMessage) and message.parent_tool_use_id is None: self._next_turn({})
+                elif not self.hooked and isinstance(message, UserMessage) and message.parent_tool_use_id is None:
+                    try: self._check_next_turn()
+                    except GuardStopError: self.unheard = True
                 yield message
         except GeneratorExit: raise
         except BaseException as error:
@@ -141,7 +145,7 @@ class UncoilClaudeAgent:
             if message.parent_tool_use_id is None:
                 self._close_turn()
                 self.open = turn
-                if self.refused and self.guard: self.guard.note_outran("Pass hooks=tracer.hooks() in ClaudeAgentOptions, so the Claude agent can be stopped.")
+                if self.unheard and self.guard: self.guard.note_outran("Pass hooks=tracer.hooks() in ClaudeAgentOptions, so the Claude agent can be stopped.")
         turn.text += "".join(block.text for block in message.content if isinstance(block, TextBlock))
         if message.error: turn.error = RuntimeError(str(message.error))
         self._add_usage(turn, message.usage, message.model, message.stop_reason, new)
@@ -182,6 +186,6 @@ class UncoilClaudeAgent:
         stopped = self.guard.stopped if self.guard else None
         # A limit that passed while the last turn was finishing (the time limit) refused nothing, so the answer stands.
         if stopped and not self.refused and not message.is_error: self.guard.note_outran(None)
-        if stopped and self.refused and not self.guard.ran_past_stop: root.finish(error=GuardStopError(stopped))
+        if stopped and self.refused: root.finish(error=GuardStopError(stopped))
         elif message.is_error: root.finish(error=RuntimeError("; ".join(message.errors or []) or message.subtype))
         else: root.finish(message.result or "")

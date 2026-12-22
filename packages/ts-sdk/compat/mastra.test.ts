@@ -106,4 +106,13 @@ describe("Mastra agent with the Uncoil exporter", () => {
     else expect(await run()).toBe("the answer");
     expect(provider.requests).toHaveLength(helper ? 2 : 5);
   });
+
+  it("ends as stopped when one agent was stopped, even if one without mastraGuard finished", async () => {
+    const lookupCall = (n: number) => ({ kind: "tools" as const, calls: [{ name: "lookup", args: { q: `q${n}` } }] });
+    provider.reset(lookupCall(1), lookupCall(2), { kind: "text", text: "first answer" }, { kind: "text", text: "second answer" });
+    const [loose, guarded] = [{}, { defaultOptions: mastraGuard }].map((extra) => build({ lookup }, extra, { calculateCost: () => 1 }));
+    const run = traceAgent(async () => [(await loose.generate("go")).text, (await guarded.generate("go")).text], { client: ingest.client(), guard: { maxCostUsd: 2 } } as any);
+    await expect(run()).rejects.toMatchObject({ name: "GuardStopError", reason: "max_cost_usd" });
+    expect(provider.requests).toHaveLength(3);
+  });
 });

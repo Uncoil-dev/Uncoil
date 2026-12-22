@@ -93,8 +93,9 @@ describe("Spend Guard on a Claude agent", () => {
         let answer = await hook("PreToolUse", { ...id, tool_name: "Bash", tool_input: input(i) });
         if (answer.hookSpecificOutput?.permissionDecision !== "deny") {
           seen.toolsRun++;
-          const after = await (options.error ? hook("PostToolUseFailure", { ...id, error: options.error }) : hook("PostToolUse", { ...id, tool_response: "ok" }));
-          if (answer.continue !== false) answer = after;
+          // The CLI ignores the answer to PostToolUseFailure.
+          if (options.error) await hook("PostToolUseFailure", { ...id, error: options.error });
+          else answer = await hook("PostToolUse", { ...id, tool_response: "ok" });
         }
         yield { type: "user", parent_tool_use_id: null, message: { content: [] } };
         if (answer.continue === false) return yield success("");
@@ -139,8 +140,31 @@ describe("Spend Guard on a Claude agent", () => {
     const input = () => ({ command: "status" });
     expect((await run({}, 8, { input })).answer).toBe("the answer");
     expect((await run({}, 14, { input })).stop?.reason).toBe("repeated_action");
-    expect((await run({}, 5, { error: "Exit code 1" })).answer).toBe("the answer");
-    expect((await run({}, 5, { error: "Exit code 1\ndisk full" })).stop?.reason).toBe("repeated_error");
+    expect((await run({}, 5, { error: "File does not exist." })).answer).toBe("the answer");
+    expect((await run({}, 5, { input, error: "File does not exist." })).stop?.reason).toBe("repeated_error");
+  });
+
+  it("stops at the next tool call when a limit is reached at a failed tool", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const outcome = await run({ maxSteps: 2 }, 5, { error: "disk full" });
+    expect(outcome).toMatchObject({ stop: { reason: "max_steps" }, modelCalls: 2, toolsRun: 1, root: { errorType: "GuardStopError" } });
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("hooks"));
+  });
+
+  it("ends as stopped when one agent was refused, even if another one finished", async () => {
+    const ask = async (name: string, wait: number) => {
+      const agent = new UncoilClaudeAgent({ client: telemetry });
+      const hooks = agent.hooks();
+      async function* query() {
+        const refused = (await hooks.UserPromptSubmit[0].hooks[0]({})).continue === false;
+        if (!refused) { await new Promise((resolve) => setTimeout(resolve, wait)); yield assistant(name, "answer"); }
+        yield { type: "result", subtype: "success", is_error: false, result: refused ? "" : "answer" };
+      }
+      await drain(agent.watch(query(), name));
+    };
+    const guarded = traceAgent(async () => { await ask("first", 60); await ask("second", 0); }, { apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", guard: { maxDurationMs: 30 } });
+    await expect(guarded()).rejects.toMatchObject({ name: "GuardStopError", reason: "max_duration_ms" });
+    expect(Object.fromEntries(records.filter((r) => ["first", "second"].includes(r.input)).map((r) => [r.input, r.spanType]))).toEqual({ first: "run_end", second: "error" });
   });
 
   it("uses the final token counts of partial messages", async () => {

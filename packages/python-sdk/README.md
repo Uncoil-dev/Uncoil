@@ -479,10 +479,10 @@ The variable is read when the client is created. Spans sent this way carry `cont
 
 ## Sending spans in the background
 
-Spans are queued and sent from a background thread, so tracing never waits on the network. When the program exits, queued spans are sent for up to 5 seconds, or until Uncoil accepts nothing for two seconds. If some are still waiting then, the SDK prints how many. Pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
+Spans are queued and sent from up to 8 background threads, so tracing never waits on the network. When a run goes over your plan's spans per minute, the rest wait and are sent when the minute is over; `on_error` gets one `rate_limited` error. A program that ends during that pause does not wait for it. When the program exits, queued spans are sent for up to 5 seconds, or until Uncoil accepts nothing for two seconds. If some are still waiting then, the SDK prints how many. Pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
 
 ```python
-uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.
+uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting, at once when the pause for the per-minute limit is longer than the timeout.
 ```
 
 Spans survive crashes and outages. Each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool="/path"` to choose the folder, and `spool=False` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.

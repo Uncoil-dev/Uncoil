@@ -428,6 +428,9 @@ def _flush_at_exit(timeout: float = 2, limit: float = 5) -> None:
     accepted = sum(live._accepted for live in clients)
     while waiting and time.monotonic() < deadline:
         waiting = [live for live in waiting if not live.flush(max(0.0, min(0.1, deadline - time.monotonic())))]
+        if all(live._held_until(deadline) for live in waiting):
+            break  # Uncoil asked for a longer pause than the exit may take
+        time.sleep(0.01)  # flush returns at once during a short pause
         total = sum(live._accepted for live in clients)
         if total != accepted:
             accepted = total
@@ -451,8 +454,10 @@ def _reset_clients_after_fork() -> None:
         live._signal_lock = threading.Lock()
         live._own_spend_lock = threading.Lock()
         live._signals = set()
-        live._sender = None
+        live._senders = set()
         live._sender_lock = threading.Lock()
+        live._finish_lock = threading.Lock()
+        live._posting = 0
         if live._http is not None:
             # Open connections are shared with the parent, so an answer could reach the wrong process. The old client is
             # kept, not closed: closing it could end the parent's connections.
@@ -480,6 +485,10 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
                 os.environ[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
 
 
+# What _post_span returns for a span that was refused only because too many arrived this minute.
+_SEND_AGAIN = object()
+
+
 def _retry_after_seconds(response: Any, cap: float = 5.0) -> float:
     """Seconds to wait before retrying, from the Retry-After header (a number or an HTTP date): default 1, at most ``cap``."""
     raw = (getattr(response, "headers", None) or {}).get("Retry-After", 1)
@@ -497,6 +506,12 @@ class UncoilClient:
     # Spans waiting to be sent; when full, new spans are dropped instead of slowing the app.
     MAX_QUEUED_SPANS = 1000
     SENDER_IDLE_SECONDS = 5
+    # One thread sends until this many spans wait for each thread; then another one helps, so a short script is not held up by the
+    # round trip of every span. More than this many at once slows Uncoil down when they all belong to one run.
+    MAX_SENDERS = 8
+    SPANS_PER_SENDER = 10
+    # How often one span is offered again after "too many requests". After that it stays on disk for the next start.
+    MAX_RATE_LIMIT_RETRIES = 10
     REGION_HOSTS = {
         "eu": "https://eu.cloud.uncoil.dev",
         "us": "https://us.cloud.uncoil.dev",
@@ -578,9 +593,11 @@ class UncoilClient:
         self._own_spend_lock = threading.Lock()
         self._prompt_cache: Dict[str, Any] = {}
         self._queue: "queue.Queue[tuple[Dict[str, Any], _signals.Scope, Future[bool]]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
-        self._sender: Optional[threading.Thread] = None
-        self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
+        self._senders: "set[threading.Thread]" = set()
+        self._paused_until = 0.0  # monotonic time before which the senders hold back after a 429
+        self._posting = 0  # requests under way
         self._sender_lock = threading.Lock()
+        self._finish_lock = threading.Lock()
         self._signal_lock = threading.Lock()
         self._signals: "set[Future[None]]" = set()
         _LIVE_CLIENTS.add(self)
@@ -673,7 +690,7 @@ class UncoilClient:
         elif status == 403:
             self._report(UncoilError("forbidden", f"This API key is not allowed to send data (403{reason}).", "Check that the key belongs to the project you expect and has not been disabled.", status))
         elif status == 429:
-            self._report(UncoilError("rate_limited", "Uncoil is receiving too much data from this app (429).", "Lower the volume with sample_rate (for example 0.2), or upgrade your plan.", status))
+            self._report(UncoilError("rate_limited", "This project reached its spans per minute limit (429), so Uncoil is getting the rest more slowly.", "Waiting spans are sent again when the minute is over. To stay under the limit, lower the volume with sample_rate (for example 0.2) or upgrade your plan.", status))
         elif status == 413:
             self._report(UncoilError("payload_too_large", "A span was over the size limit and was not accepted (413).", "Shorten large inputs or outputs, or set capture_content=False to send spans without their content.", status))
         elif status >= 500:
@@ -723,16 +740,16 @@ class UncoilClient:
         ticket = _signals.register(key, span.get("spanId"), not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"))
         startup_failed = False
         with self._sender_lock:
-            # The thread check also restarts the sender in a forked child.
-            if self._sender is None or not self._sender.is_alive():
+            self._senders = {sender for sender in self._senders if sender.is_alive()}
+            busy = len(self._senders)
+            if busy == 0 or (busy < self.MAX_SENDERS and self._queue.qsize() >= busy * self.SPANS_PER_SENDER):
                 try:
                     sender = threading.Thread(target=self._send_queued, name="uncoil-sender", daemon=True)
                     sender.start()
                 except Exception:
-                    self._sender = None
-                    startup_failed = True
+                    startup_failed = busy == 0
                 else:
-                    self._sender = sender
+                    self._senders.add(sender)
             if not startup_failed:
                 try:
                     self._queue.put_nowait((span, key, ticket))
@@ -747,29 +764,36 @@ class UncoilClient:
         self._report(UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil, so new ones are dropped.", "Check your network and the host setting, or lower the volume with sample_rate."))
 
     def _send_queued(self):
-        # The sender stops after a few idle seconds, so clients that are no longer used do not keep a thread.
+        # A sender stops after a few idle seconds, so clients that are no longer used do not keep a thread.
         while True:
             try:
                 span, key, ticket = self._queue.get(timeout=self.SENDER_IDLE_SECONDS)
             except queue.Empty:
                 with self._sender_lock:
                     if self._queue.empty():
-                        self._sender = None
+                        self._senders.discard(threading.current_thread())
                         return
                 continue
             accepted = False
             try:
-                accepted = self._post_span(span) is True
-                self._accepted += accepted
+                answer = self._post_span(span)
+                for _ in range(self.MAX_RATE_LIMIT_RETRIES):
+                    if answer is not _SEND_AGAIN:
+                        break
+                    answer = self._post_span(span)  # waits out the pause first
+                accepted = answer is True
             except BaseException:
                 pass  # a failure while reporting (for example a closed stdout) or an exit request must not stop the sender and strand queued spans
             finally:
                 _signals.settle(key, ticket, accepted)
-                try:
-                    if self._spool and self._queue.unfinished_tasks == 1:
-                        self._spool.compact()
-                finally:
-                    self._queue.task_done()
+                # One at a time, so exactly one sender sees that it finished the last span.
+                with self._finish_lock:
+                    self._accepted += accepted
+                    try:
+                        if self._spool and self._queue.unfinished_tasks == 1:
+                            self._spool.compact()
+                    finally:
+                        self._queue.task_done()
 
     def _report_unsent(self) -> None:
         """Say how many spans were still waiting when the program ended. Goes to stderr, so it never mixes with what a script prints."""
@@ -787,15 +811,20 @@ class UncoilClient:
         except Exception:
             pass  # a faulty handler or a closed stderr must not disturb the exit
 
+    def _held_until(self, moment: float) -> bool:
+        """True when nothing can be sent before ``moment``: Uncoil asked for a pause and no request is under way."""
+        return self._paused_until > moment and not self._posting
+
     def flush(self, timeout: Optional[float] = 10) -> bool:
-        """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""
+        """Wait for send attempts and spool cleanup. Returns False on timeout, or at once when Uncoil asked for a pause that is
+        longer than ``timeout``; ``None`` waits until every span was sent or given up on."""
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         with self._queue.all_tasks_done:
             while self._queue.unfinished_tasks:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                if remaining <= 0 or self._held_until(deadline):
                     return False
-                self._queue.all_tasks_done.wait(min(remaining, threading.TIMEOUT_MAX))
+                self._queue.all_tasks_done.wait(min(remaining, 0.25))
         with self._signal_lock:
             signals = list(self._signals)
         for signal in signals:
@@ -805,12 +834,15 @@ class UncoilClient:
                 return False
         return True
 
-    def _post_span(self, span: Dict[str, Any]):
-        """Send one span from the background sender; a 503 is retried once after Retry-After (default 1s, at most 5s)."""
+    def _post_span(self, span: Dict[str, Any]) -> Any:
+        """Send one span from a background sender; a 503 is retried once after Retry-After (default 1s, at most 5s).
+        Returns whether Uncoil took it, or ``_SEND_AGAIN`` when Uncoil is getting spans too fast."""
+        wait = self._paused_until - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)  # runs on a sender thread, so the app is never held up
+        with self._finish_lock:
+            self._posting += 1
         try:
-            wait = self._paused_until - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)  # runs on the sender thread, so the app is never held up
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json"
@@ -832,13 +864,17 @@ class UncoilClient:
                 self._spool.done(span.get("spanId", ""))
             if status == 429:
                 if self._report_plan_limit(response):
-                    return
-                # Repeated 429s pause the key, so hold the next send until Retry-After has passed.
-                self._paused_until = time.monotonic() + _retry_after_seconds(response, 30.0)
+                    return False
+                # Repeated 429s pause the key, so every sender holds back until Retry-After has passed. The limit is per minute.
+                self._paused_until = time.monotonic() + _retry_after_seconds(response, 60.0)
             self._check_response(status, response)
-            return 200 <= status < 300
+            return _SEND_AGAIN if status == 429 else 200 <= status < 300
         except Exception as e:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))
+            return False
+        finally:
+            with self._finish_lock:
+                self._posting -= 1
 
     def _clean_numbers(self, span: Dict[str, Any]):
         """Clamp a negative or non-finite latencyMs to 0 and drop other negative or non-finite numbers (costUsd, token counts, timings), which the server would reject."""

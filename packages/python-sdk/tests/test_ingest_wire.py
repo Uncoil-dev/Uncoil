@@ -232,8 +232,8 @@ class Slow:
         if Slow.left <= 0:
             time.sleep(60)
         Slow.left -= 1
-        time.sleep(0.03)
-        return httpx.Response({status})
+        time.sleep({delay})
+        return httpx.Response({status}, headers={{"Retry-After": "30"}})
 client = uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", spool={spool!r})
 client._http = Slow()
 @uncoil.observe(type="tool", client=client)
@@ -249,7 +249,7 @@ def run_exit_script(**options):
     import sys
     import time
     started = time.monotonic()
-    done = subprocess.run([sys.executable, "-c", EXIT_SCRIPT.format(**{"spool": False, "status": 202, "steps": 100, **options})], capture_output=True, text=True, timeout=40)
+    done = subprocess.run([sys.executable, "-c", EXIT_SCRIPT.format(**{"spool": False, "status": 202, "steps": 100, "delay": 0.03, **options})], capture_output=True, text=True, timeout=40)
     assert done.returncode == 0, done.stderr
     if options.get("status", 202) == 202:
         assert done.stdout == ""  # a script's own output stays clean
@@ -270,11 +270,94 @@ def test_a_script_that_ends_with_unsent_steps_says_so_and_does_not_hang(tmp_path
 
 
 def test_refused_steps_do_not_hold_up_the_end_of_a_script():
-    out, _ = run_exit_script(answers=1000, status=401)
+    out, _ = run_exit_script(answers=1000, status=401, steps=900)
     assert "spans were sent" in out
+
+
+def test_a_quick_script_gets_199_steps_in_before_it_ends():
+    out, seconds = run_exit_script(answers=1000, steps=199, delay=0.08)  # one at a time this takes 16 seconds
+    assert "before" not in out
+    assert seconds < 6
+
+
+def test_a_script_does_not_wait_at_exit_for_a_pause_that_outlasts_it():
+    out, seconds = run_exit_script(answers=1000, status=429)
+    assert "The program ended before 100 spans were sent" in out
+    assert seconds < 2.5
 
 
 def test_a_long_queue_ends_well_before_a_container_is_killed():
-    out, seconds = run_exit_script(answers=1000, steps=400)
+    out, seconds = run_exit_script(answers=1000, steps=900, delay=0.1)
     assert "spans were sent" in out
     assert seconds < 8
+
+
+class LimitedServer:
+    """Takes ``limit`` spans per window like the ingest route, then answers 429 until the window is over."""
+
+    def __init__(self, limit, window, code="rate_limit_exceeded"):
+        import time
+        self.now, self.limit, self.window, self.code = time.monotonic, limit, window, code
+        self.lock, self.opened, self.used = threading.Lock(), 0.0, 0
+        self.ids, self.refused = [], 0
+
+    def post(self, url, headers=None, json=None, **kwargs):
+        import httpx
+        with self.lock:
+            now = self.now()
+            if now - self.opened >= self.window:
+                self.opened, self.used = now, 0
+            self.used += 1
+            if self.used <= self.limit:
+                self.ids.append(json["spanId"])
+                return httpx.Response(202)
+            self.refused += 1
+            return httpx.Response(429, headers={"Retry-After": str(self.window - (now - self.opened))}, json={"code": self.code})
+
+
+def limited_client(server, spool):
+    seen = []
+    client = UncoilClient(api_key=KEY, spool=spool, on_error=seen.append)
+    client._http = server
+    return client, seen
+
+
+def test_steps_over_the_per_minute_limit_wait_and_each_arrives_once(tmp_path):
+    server = LimitedServer(limit=60, window=1.0)
+    client, seen = limited_client(server, str(tmp_path))
+    ids = [f"s{i}" for i in range(200)]
+    for span_id in ids:
+        client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
+    assert client.flush(20)
+    assert sorted(server.ids) == sorted(ids)
+    assert server.refused <= 4 * client.MAX_SENDERS  # waiting spans do not keep knocking, which would pause a Free key
+    assert [e.code for e in seen] == ["rate_limited"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_flush_returns_at_once_when_the_pause_is_longer_than_its_timeout(tmp_path):
+    import time
+    client, _ = limited_client(LimitedServer(limit=1, window=30.0), str(tmp_path))
+    for i in range(5):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    started = time.monotonic()
+    assert client.flush(10) is False
+    assert time.monotonic() - started < 2
+
+
+def test_a_used_up_plan_is_not_asked_again_for_the_same_step(tmp_path):
+    server = LimitedServer(limit=0, window=30.0, code="plan_limit_reached")
+    client, seen = limited_client(server, str(tmp_path))
+    client.ingest(spanId="s1", runId="r", spanType="tool", input="x")
+    assert client.flush(5)
+    assert server.refused == 1 and [e.code for e in seen] == ["plan_limit_reached"]
+
+
+def test_a_few_steps_are_still_sent_in_order(tmp_path):
+    server = LimitedServer(limit=1000, window=30.0)
+    client, _ = limited_client(server, str(tmp_path))
+    ids = [f"s{i}" for i in range(9)]
+    for span_id in ids:
+        client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
+    assert client.flush(5)
+    assert server.ids == ids

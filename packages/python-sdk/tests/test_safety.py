@@ -643,14 +643,14 @@ def test_memory_stays_bounded_when_the_host_never_answers():
             client.ingest(spanType="llm_call", runId="r", input="x")
         grown = tracemalloc.get_traced_memory()[0] - before
         assert client._queue.qsize() <= client.MAX_QUEUED_SPANS
-        assert len(posts) <= 1
+        assert len(posts) <= client.MAX_SENDERS
         assert any(e.code == "queue_full" for e in seen)
         assert grown < 50 * 1024 * 1024
     finally:
         tracemalloc.stop()
         release.set()
     assert client.flush(timeout=30)
-    assert threading.active_count() <= threads_before + 1
+    assert threading.active_count() <= threads_before + client.MAX_SENDERS
 
 @pytest.mark.parametrize("env", [
     {"UNCOIL_HOST": "not a url"},

@@ -1,5 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { labelProjectRuns, runSummaryFromSpans, LABEL_BATCH, MAX_BATCHES } from "./run-labels";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { inngest } from "@/lib/inngest";
+import { labelProjectRuns, labelRunsNow, projectsToLabel, runSummaryFromSpans, LABEL_BATCH, MAX_BATCHES } from "./run-labels";
+
+const redis = vi.hoisted(() => ({ values: new Map<string, string>(), up: true }));
+vi.mock("@/lib/redis-cache", () => ({
+  getStrings: async (keys: string[]) => keys.map((key) => (redis.up ? redis.values.get(key) ?? null : null)),
+  setStrings: async () => {},
+  claimOnce: async (key: string) => {
+    if (!redis.up) throw new Error("REDIS_URL is not set");
+    return !redis.values.has(key) && Boolean(redis.values.set(key, "1"));
+  },
+}));
+const counts = vi.hoisted(() => ({ rows: [] as { projectId: string; steps: number }[] }));
+vi.mock("@/lib/tinybird", () => ({ projectStepCounts: async () => counts.rows }));
+beforeEach(() => { redis.values.clear(); redis.up = true; });
 
 const at = (second: number) => new Date(Date.UTC(2026, 11, 9, 12, 0, second)).toISOString();
 
@@ -18,36 +32,52 @@ describe("runSummaryFromSpans", () => {
   });
 });
 
+const run = (runId: string, steps = 1, ready = true) => ({ runId, steps, ready });
+const okSpans = async (runId: string) => [{ spanId: runId, spanType: "tool_call", toolName: "search", output: "ok", createdAt: at(0) }];
+
 describe("labelProjectRuns", () => {
-  it("labels each listed run once and saves them in one batch", async () => {
+  it("labels the ready runs with the step count they were listed with, and leaves the others waiting", async () => {
     const saved: string[][] = [];
     let asked = 0;
     const result = await labelProjectRuns("p1", {
-      runIds: async (limit) => { asked = limit; return ["r1", "r2", "empty"]; },
-      spans: async (runId) => (runId === "empty" ? [] : [{ spanId: `${runId}-a`, spanType: "tool_call", toolName: "search", errorType: "HTTPError", createdAt: at(0) }]),
-      save: async (rows) => { saved.push(rows.map((row) => `${row.runId}:${row.failureType}:${row.status}`)); },
+      runs: async (limit) => { asked = limit; return [run("r1", 4), run("deleted"), run("open", 2, false)]; },
+      spans: async (runId) => (runId === "deleted" ? [] : [{ spanId: `${runId}-a`, spanType: "tool_call", toolName: "search", errorType: "HTTPError", createdAt: at(0) }]),
+      save: async (rows) => { saved.push(rows.map((row) => `${row.runId}:${row.failureType}:${row.status}:${row.steps}`)); },
     });
-    expect(asked).toBe(LABEL_BATCH);
-    expect(result).toEqual({ labelled: 2 });
-    expect(saved).toEqual([["r1:tool_error:failed", "r2:tool_error:failed"]]);
+    expect(asked).toBe(LABEL_BATCH * MAX_BATCHES);
+    expect(saved).toEqual([["r1:tool_error:failed:4"]]);
+    expect(result).toEqual({ labelled: 1, settled: false });
   });
 
-  it("keeps taking full batches until one comes back short, up to the cap", async () => {
-    let calls = 0;
-    const full = Array.from({ length: LABEL_BATCH }, (_, i) => `r${i}`);
-    const deps = {
-      runIds: async () => (++calls < 3 ? full : ["last"]),
-      spans: async (runId: string) => [{ spanId: runId, spanType: "tool_call", toolName: "search", output: "ok", createdAt: at(0) }],
-      save: async () => {},
-    };
-    expect(await labelProjectRuns("p1", deps)).toEqual({ labelled: 2 * LABEL_BATCH + 1 });
-    calls = 0;
-    expect((await labelProjectRuns("p1", { ...deps, runIds: async () => { calls++; return full; } })).labelled).toBe(MAX_BATCHES * LABEL_BATCH);
-    expect(calls).toBe(MAX_BATCHES);
+  it("saves a batch at a time and is settled only when the whole list fitted in one pass", async () => {
+    const sizes: number[] = [];
+    const deps = (n: number) => ({ runs: async () => Array.from({ length: n }, (_, i) => run(`r${i}`)), spans: okSpans, save: async (rows: unknown[]) => { sizes.push(rows.length); } });
+    expect(await labelProjectRuns("p1", deps(LABEL_BATCH + 1))).toEqual({ labelled: LABEL_BATCH + 1, settled: true });
+    expect(sizes).toEqual([LABEL_BATCH, 1]);
+    expect((await labelProjectRuns("p1", deps(LABEL_BATCH * MAX_BATCHES))).settled).toBe(false);
   });
 
   it("lets a failed save throw so the runs stay unlabelled and are picked up next pass", async () => {
-    const deps = { runIds: async () => ["r1"], spans: async () => [], save: async () => { throw new Error("Could not save run labels: 500"); } };
+    const deps = { runs: async () => [run("r1")], spans: okSpans, save: async () => { throw new Error("Could not save run labels: 500"); } };
     await expect(labelProjectRuns("p1", deps)).rejects.toThrow(/500/);
+  });
+});
+
+describe("when labelling runs", () => {
+  it("skips a project whose steps did not change since it was settled, and none without Redis", async () => {
+    counts.rows = [{ projectId: "idle", steps: 10 }, { projectId: "grown", steps: 11 }, { projectId: "new", steps: 1 }];
+    redis.values.set("labels:settled:idle", "10").set("labels:settled:grown", "10");
+    expect((await projectsToLabel()).map((project) => project.projectId)).toEqual(["grown", "new"]);
+    redis.up = false;
+    expect(await projectsToLabel()).toHaveLength(3);
+  });
+
+  it("queues one job however often an open page asks, and never throws", async () => {
+    const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+    await labelRunsNow("p1");
+    await labelRunsNow("p1");
+    expect(send).toHaveBeenCalledTimes(1);
+    redis.up = false;
+    await expect(labelRunsNow("p1")).resolves.toBeUndefined();
   });
 });

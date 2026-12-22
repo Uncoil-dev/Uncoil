@@ -1,7 +1,7 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, ENDED_WITH_RUN_END, RECOVERED_EXPR, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -83,6 +83,7 @@ export const RUN_LABELS_DDL = [
   "    `wastedAfterFailureUsd` Float64 DEFAULT 0,",
   "    `timeToFailMs` UInt32 DEFAULT 0,",
   "    `classifierVersion` UInt16 DEFAULT 1,",
+  "    `steps` UInt32 DEFAULT 0,",
   "    `updatedAt` DateTime DEFAULT now()",
   ")",
   "ENGINE = ReplacingMergeTree(updatedAt)",
@@ -91,12 +92,17 @@ export const RUN_LABELS_DDL = [
   "TTL createdAt + toIntervalDay(365)",
 ].join("\n");
 
-/** Creates the run_labels table when it is missing; does nothing when it exists. */
+/** Adds the step count to a table created before it existed. Its old rows read 0 steps, so every run in them is labelled once more. */
+export const RUN_LABELS_ADD_STEPS = "ALTER TABLE run_labels ADD COLUMN IF NOT EXISTS `steps` UInt32 DEFAULT 0 AFTER `classifierVersion`";
+
+/** Creates the run_labels table, or the column an older one lacks; does nothing when both exist. */
 export async function ensureRunLabelsTable() {
-  const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
-    method: "POST", headers: clickhouseHeaders(), body: RUN_LABELS_DDL, cache: "no-store",
-  });
-  if (!res.ok) throw new Error(`Could not create run_labels: ${res.status}`);
+  for (const body of [RUN_LABELS_DDL, RUN_LABELS_ADD_STEPS]) {
+    const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+      method: "POST", headers: clickhouseHeaders(), body, cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`Could not create run_labels: ${res.status}`);
+  }
 }
 
 /** A delete from run_labels before the table exists has nothing to remove, so it counts as done. */
@@ -948,22 +954,55 @@ export async function backfillRuns(projectId: string, fromMs: number, toMs: numb
   return { rows, total: total ? Number(total[0]?.total ?? 0) : rows.length };
 }
 
-/** Projects with steps in the last hour: the ones that may have runs waiting for a failure label. */
-export async function projectsWithRecentRuns() {
-  const rows = await tinybirdRows<{ projectId: string }>(`SELECT DISTINCT projectId FROM spans WHERE createdAt > now() - INTERVAL 1 HOUR LIMIT 5000`);
-  return rows.map((row) => row.projectId);
+/** How many step rows each project has stored. Reads only the first key column, so it stays cheap on a large table. */
+export async function projectStepCounts() {
+  const rows = await tinybirdRows<{ projectId: string; stepCount: string | number }>(`SELECT projectId, count() AS stepCount FROM spans GROUP BY projectId`);
+  return rows.map((row) => ({ projectId: row.projectId, steps: Number(row.stepCount) }));
 }
 
-/** Runs from the last day that have been quiet for 5 minutes and have no failure label yet, oldest first. */
-export async function unlabelledFinishedRunIds(projectId: string, limit: number) {
+/**
+ * Runs with more stored steps than their label was made from: never labelled, or grown since. Counting steps rather
+ * than comparing times also catches imported runs and late steps, whose own times can be long past.
+ * `ready` runs can be labelled: they closed at least 10 seconds ago (so their last steps have arrived) or have been
+ * quiet for 5 minutes. A run that goes on after that grows, and is labelled again. `failed` is the rule in runSummaryFromSpans.
+ */
+function runsToLabelSql(projectId: string, sinceMs?: number) {
   const project = `projectId = '${sqlString(projectId)}'`;
-  const rows = await tinybirdRows<{ runId: string }>(`
-    SELECT runId FROM spans WHERE ${project} AND createdAt > now() - INTERVAL 1 DAY
-      AND runId NOT IN (SELECT runId FROM run_labels WHERE ${project})
-    GROUP BY runId HAVING max(createdAt) < now() - INTERVAL 5 MINUTE
-    ORDER BY min(createdAt), runId
+  return `(SELECT runId, stepCount, startedAt, ready, failed, labelledStatus FROM (
+      SELECT runId, count() AS stepCount, min(createdAt) AS startedAt,
+        max(createdAt) < now() - INTERVAL 5 MINUTE OR (countIf(spanType IN ('run_end', 'error')) > 0 AND max(createdAt) < now() - INTERVAL 10 SECOND) AS ready,
+        countIf(${IS_ERROR} OR timedOut) > 0 AND NOT ${ENDED_WITH_RUN_END} AS failed
+      FROM spans WHERE ${project}${sinceMs === undefined ? "" : ` AND createdAt >= toDateTime(${Math.floor(sinceMs / 1000)})`} GROUP BY runId
+    ) AS stored LEFT ANY JOIN (
+      SELECT runId, max(steps) AS labelledSteps, argMax(status, (steps, updatedAt)) AS labelledStatus FROM run_labels WHERE ${project} GROUP BY runId
+    ) AS labels USING (runId) WHERE stepCount > labelledSteps)`;
+}
+
+export type RunToLabel = { runId: string; steps: number; ready: boolean };
+
+/** Runs waiting for a label, the ready ones first and newest first, so a large import never holds up today's failures. */
+export async function runsToLabel(projectId: string, limit: number): Promise<RunToLabel[]> {
+  const rows = await tinybirdRows<{ runId: string; stepCount: string | number; ready: number }>(`
+    SELECT runId, stepCount, ready FROM ${runsToLabelSql(projectId)}
+    ORDER BY ready DESC, startedAt DESC, runId
     LIMIT ${Math.max(1, Math.floor(limit))}`);
-  return rows.map((row) => row.runId);
+  return rows.map((row) => ({ runId: row.runId, steps: Number(row.stepCount), ready: Boolean(Number(row.ready)) }));
+}
+
+/**
+ * Runs started in the window that the failure counts miss: all of them, and those that failed. A run already counted
+ * as failed is left out, and so is a healthy one that only has more healthy steps. `ready` is every run that can be labelled now.
+ */
+export type PendingLabels = { runs: number; failed: number; ready: number };
+
+async function readPendingLabels(projectId: string, fromMs: number, toMs: number): Promise<PendingLabels> {
+  // A run that started in the window has no step before it, so older steps need not be read. A run still going without an error is not waiting for anything.
+  const missedFailure = "(failed AND labelledStatus != 'failed')";
+  const [row] = await tinybirdRows<Record<"waiting" | "waitingFailed" | "waitingReady", string | number>>(`
+    SELECT countIf(${missedFailure} OR (ready AND labelledStatus = '')) AS waiting, countIf(${missedFailure}) AS waitingFailed, countIf(ready) AS waitingReady
+    FROM ${runsToLabelSql(projectId, fromMs)}
+    WHERE startedAt >= toDateTime(${Math.floor(fromMs / 1000)}) AND startedAt < toDateTime(${Math.floor(toMs / 1000)})`);
+  return { runs: Number(row?.waiting ?? 0), failed: Number(row?.waitingFailed ?? 0), ready: Number(row?.waitingReady ?? 0) };
 }
 
 export type FailureImpactRow = {
@@ -975,13 +1014,14 @@ export type FailureImpactRow = {
  * Impact of each failure type between `fromMs` and `toMs`, with the run count for the period of the same length
  * just before it, and runs per hour (spans up to two days) or per day for each type. The row with an empty
  * failureType holds runs with no failure type (most of them did not fail), so shares can be taken of all runs.
+ * `pending` counts the runs these figures do not cover yet.
  */
 export async function failureImpact(projectId: string, fromMs: number, toMs: number) {
   try {
     return await readFailureImpact(projectId, fromMs, toMs);
   } catch (error) {
-    // The labels table is created by the first labelling sweep; before that the page shows an empty list instead of an error.
-    if (!/UNKNOWN_TABLE/.test(String(error))) throw error;
+    // The labelling sweep creates the labels table and its newest column; a page opened before that does it here.
+    if (!/UNKNOWN_TABLE|UNKNOWN_IDENTIFIER/.test(String(error))) throw error;
     await ensureRunLabelsTable();
     return readFailureImpact(projectId, fromMs, toMs);
   }
@@ -994,7 +1034,7 @@ async function readFailureImpact(projectId: string, fromMs: number, toMs: number
   const cur = `createdAt >= ${at(fromMs)}`;
   const bucket = span <= 2 * 86_400_000 ? "toStartOfHour(createdAt)" : "toStartOfDay(createdAt)";
   const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
-  const [types, series] = await Promise.all([
+  const [types, series, pending] = await Promise.all([
     // Aliases differ from the column names: ClickHouse would otherwise read `replied` inside a later aggregate as the alias.
     tinybirdRows<Record<string, string | number>>(`
       SELECT failureType, countIf(${cur}) AS runCount, countIf(${cur} AND status = 'failed') AS failedRunCount, countIf(${cur} AND status = 'recovered') AS recoveredRuns,
@@ -1006,8 +1046,10 @@ async function readFailureImpact(projectId: string, fromMs: number, toMs: number
     tinybirdRows<{ bucket: string; failureType: string; runs: string | number }>(`
       SELECT ${bucket} AS bucket, failureType, count() AS runs FROM run_labels FINAL
       WHERE ${scope} AND ${cur} AND failureType != '' GROUP BY bucket, failureType ORDER BY bucket, failureType`),
+    readPendingLabels(projectId, fromMs, toMs),
   ]);
   return {
+    pending,
     types: types.map((row) => ({
       failureType: String(row.failureType), runs: num(row.runCount), failed: num(row.failedRunCount), recovered: num(row.recoveredRuns), users: num(row.userCount),
       replied: num(row.repliedRuns), frustrated: num(row.frustratedRuns), costUsd: num(row.totalCost),

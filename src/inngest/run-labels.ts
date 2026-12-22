@@ -2,15 +2,16 @@ import { inngest } from "@/lib/inngest";
 import { recordJobRun } from "@/lib/job-health";
 import { timeMs } from "@/lib/failure-types";
 import { runLabelRow, type LabelSpan, type RunLabelRow } from "@/lib/run-labels";
-import { ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectsWithRecentRuns, unlabelledFinishedRunIds } from "@/lib/tinybird";
+import { getStrings, claimOnce, setStrings } from "@/lib/redis-cache";
+import { ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectStepCounts, runsToLabel, type RunToLabel } from "@/lib/tinybird";
 
 export const RUN_LABEL_EVENT = "uncoil/runs.label";
-/** Runs labelled per project in one pass; the next pass, five minutes later, picks up the rest. */
+/** Runs labelled and saved together. */
 export const LABEL_BATCH = 200;
 const GUARD_PRIMITIVES = new Set(["cost_cap", "loop_stop", "kill_switch"]);
 
 type JobSpan = LabelSpan & { metadata?: string | Record<string, unknown> | null; latencyMs?: number };
-/** Most batches one pass takes for a project, so a burst is worked off without one project holding the job. */
+/** Most batches one pass takes for a project, so one project cannot hold the job; the next pass picks up the rest. */
 export const MAX_BATCHES = 5;
 
 /** Span metadata is stored as a JSON string; older rows or tests may hand over the object itself. */
@@ -24,7 +25,7 @@ function metadataOf(span: JobSpan): Record<string, unknown> {
   }
 }
 export type LabelDeps = {
-  runIds: (limit: number) => Promise<string[]>;
+  runs: (limit: number) => Promise<RunToLabel[]>;
   spans: (runId: string) => Promise<JobSpan[]>;
   save: (rows: RunLabelRow[]) => Promise<void>;
 };
@@ -46,24 +47,30 @@ export function runSummaryFromSpans(spans: JobSpan[]) {
 }
 
 /**
- * Labels a project's finished, unlabelled runs a batch at a time, saving each batch in one insert, until a
- * batch comes back short or MAX_BATCHES have run. A run with no steps left gets no row and is not asked for again.
+ * Labels a project's waiting runs, newest first, saving a batch at a time so a failure keeps the batches before it.
+ * `settled` is true when nothing is left waiting, not even a run that is still going.
  */
 export async function labelProjectRuns(projectId: string, deps: LabelDeps) {
+  const limit = LABEL_BATCH * MAX_BATCHES;
+  const waiting = await deps.runs(limit);
+  const ready = waiting.filter((run) => run.ready);
   let labelled = 0;
-  for (let batch = 0; batch < MAX_BATCHES; batch++) {
-    const runIds = await deps.runIds(LABEL_BATCH);
+  for (let start = 0; start < ready.length; start += LABEL_BATCH) {
     const rows: RunLabelRow[] = [];
-    for (const runId of runIds) {
+    for (const { runId, steps } of ready.slice(start, start + LABEL_BATCH)) {
       const spans = await deps.spans(runId);
-      if (spans.length) rows.push(runLabelRow(projectId, runId, spans, runSummaryFromSpans(spans)));
+      // The count is the one from the list: a step stored since then makes the run wait again.
+      if (spans.length) rows.push(runLabelRow(projectId, runId, spans, runSummaryFromSpans(spans), steps));
     }
     await deps.save(rows);
     labelled += rows.length;
-    if (runIds.length < LABEL_BATCH || !rows.length) break;
   }
-  return { labelled };
+  return { labelled, settled: ready.length === waiting.length && waiting.length < limit };
 }
+
+/** The project's step count when nothing was left to label. While it stands, the sweep skips the project. */
+const settledKey = (projectId: string) => `labels:settled:${projectId}`;
+const SETTLED_TTL_SECONDS = 24 * 60 * 60;
 
 export const labelRuns = inngest.createFunction(
   {
@@ -73,22 +80,45 @@ export const labelRuns = inngest.createFunction(
   },
   async ({ event, step }) => {
     const projectId = String(event.data.projectId);
-    return step.run("label", () => labelProjectRuns(projectId, {
-      runIds: (limit) => unlabelledFinishedRunIds(projectId, limit),
-      spans: (runId) => getSpansForRun(runId, projectId),
-      save: insertRunLabels,
-    }));
+    return step.run("label", async () => {
+      const result = await labelProjectRuns(projectId, {
+        runs: (limit) => runsToLabel(projectId, limit),
+        spans: (runId) => getSpansForRun(runId, projectId),
+        save: insertRunLabels,
+      });
+      if (result.settled && event.data.steps !== undefined) await setStrings([[settledKey(projectId), String(event.data.steps)]], SETTLED_TTL_SECONDS);
+      return result;
+    });
   },
 );
 
-/** Every five minutes, asks each project with recent steps to label its finished runs. */
+/** Projects whose stored steps changed since nothing was left to label. Without Redis that is every project. */
+export async function projectsToLabel() {
+  const projects = await projectStepCounts();
+  const settled = await getStrings(projects.map(({ projectId }) => settledKey(projectId)));
+  return projects.filter(({ steps }, i) => settled[i] !== String(steps));
+}
+
+/**
+ * Labels a project's runs now rather than at the next sweep, because someone has its Failures page open.
+ * At most once per 15 seconds per project; if it cannot be queued, the sweep still does the work.
+ */
+export async function labelRunsNow(projectId: string) {
+  try {
+    if (await claimOnce(`labels:asked:${projectId}`, 15)) await inngest.send({ name: RUN_LABEL_EVENT, data: { projectId } });
+  } catch (error) {
+    console.warn("Run labelling could not be queued:", error);
+  }
+}
+
+/** Every five minutes, asks each project with new steps to label its runs. */
 export const labelRunsSweep = inngest.createFunction(
   { id: "label-runs-sweep", name: "Queue run labelling", retries: 1, triggers: [{ cron: "*/5 * * * *" }] },
   async ({ step }) => {
     // The label table is additive and created on first use, so no hand-run migration is needed.
     await step.run("ensure-table", ensureRunLabelsTable);
-    const projects = await step.run("list-projects", projectsWithRecentRuns);
-    if (projects.length) await step.sendEvent("queue-labels", projects.map((projectId) => ({ name: RUN_LABEL_EVENT, data: { projectId } })));
+    const projects = await step.run("list-projects", projectsToLabel);
+    if (projects.length) await step.sendEvent("queue-labels", projects.map((data) => ({ name: RUN_LABEL_EVENT, data })));
     await recordJobRun("label-runs-sweep");
     return { queued: projects.length };
   },

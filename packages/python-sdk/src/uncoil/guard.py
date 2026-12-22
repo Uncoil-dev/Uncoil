@@ -1,6 +1,5 @@
 """Spend Guard: hard limits enforced in code around every step of an agent run. Checks run before a step
 starts and raise a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped."""
-import contextvars
 import json
 import math
 import re
@@ -10,6 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
+from ._collecting import Var
 
 TRAIL_SIZE = 10
 MAX_PERIOD = 4
@@ -167,7 +167,7 @@ _lock = threading.RLock()
 _active: "set[SpendGuard]" = set()
 _killed_agents: Dict[str, str] = {}
 _killed_everything: Optional[str] = None
-_current: "contextvars.ContextVar[Optional[SpendGuard]]" = contextvars.ContextVar("uncoil_guard", default=None)
+_current: "Var[Optional[SpendGuard]]" = Var("uncoil_guard", default=None)
 
 
 def current_guard() -> Optional["SpendGuard"]:

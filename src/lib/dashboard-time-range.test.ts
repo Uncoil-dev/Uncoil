@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { withRememberedEnvironment } from "./dashboard-environment";
-import { readTimeRange, withRememberedTimeRange, writeTimeRange } from "./dashboard-time-range";
+import { addressQuery, withRememberedEnvironment } from "./dashboard-environment";
+import { clearTimeWindow, readTimeRange, withRememberedTimeRange, writeTimeRange } from "./dashboard-time-range";
 
 function memory() {
   const map = new Map<string, string>();
@@ -36,6 +36,27 @@ describe("time range carried between Tracing, Costs and Failures", () => {
     expect(readTimeRange("a", store)).toEqual({});
     store.setItem("uncoil.timeRange.a", "not json");
     expect(readTimeRange("a", store)).toEqual({});
+  });
+
+  it("goes back to the picked preset when a window is closed, and stores no page default", () => {
+    const store = memory();
+    writeTimeRange("a", { from: "1000", to: "2000" }, store);
+    clearTimeWindow("a", store);
+    expect(readTimeRange("a", store)).toEqual({});
+    writeTimeRange("a", { range: "7d" }, store);
+    writeTimeRange("a", { from: "1000", to: "2000" }, store);
+    clearTimeWindow("a", store);
+    expect(readTimeRange("a", store)).toEqual({ range: "7d" });
+  });
+
+  it("keeps all environments in the address while another one is remembered", () => {
+    const store = memory();
+    expect(addressQuery("a", { range: "7d" }, store)).toEqual({ range: "7d" });
+    store.setItem("uncoil.environment.a", "staging");
+    const written = addressQuery("a", { range: "7d" }, store);
+    expect(written).toEqual({ range: "7d", environment: "all" });
+    expect(withRememberedEnvironment("a", written, store)).toEqual({ range: "7d" });
+    expect(addressQuery("a", { environment: "production" }, store)).toEqual({ environment: "production" });
   });
 
   it("drops the remembered environment for a link that asks for all of them", () => {

@@ -21,8 +21,8 @@ import { MeaningResults } from "./meaning-results";
 import { FeedbackCell, failedCheckLabel, failedChecksFor, useFeedback, type FeedbackState } from "./feedback";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
 import { EnvironmentSwitch } from "../environment-switch";
-import { withRememberedEnvironment } from "@/lib/dashboard-environment";
-import { withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
+import { addressQuery, withRememberedEnvironment, withoutAllEnvironments } from "@/lib/dashboard-environment";
+import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { traceShortcut } from "./shortcuts";
 import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { ColumnsMenu, DEFAULT_COLUMNS, columnLabel, extraCell, extraIdsFor, isKnownColumn, metaKeysFor, orderColumns, type TraceRowExtras } from "./trace-columns";
@@ -342,13 +342,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     if (intent && previous && !previous.trace && query.trace) {
       try { saveListScroll(window.sessionStorage, locationKey(window), document.getElementById("trace-rows")?.scrollTop ?? 0); } catch {}
     }
-    syncTraceUrl(window, query, previous, intent);
-  }, [query, pushIntent]);
+    syncTraceUrl(window, addressQuery(projectId, query), previous && addressQuery(projectId, previous), intent);
+  }, [query, pushIntent, projectId]);
 
   // Back and Forward: the address bar is authoritative. Rebuild the state from it without writing history again.
   useEffect(() => {
     function onPopState() {
-      const next: TraceQuery = { range: "90d", ...currentUrlQuery() };
+      const next: TraceQuery = { range: "90d", ...withoutAllEnvironments(currentUrlQuery()) };
       pushIntent.clear();
       if (!next.trace) { try { pendingScroll.current = takeListScroll(window.sessionStorage, locationKey(window)); } catch { pendingScroll.current = null; } }
       setQuery(next);
@@ -819,7 +819,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         <TimeRangePicker className={query.from ? "max-sm:min-w-0 max-sm:flex-[2]" : "max-sm:min-w-0 max-sm:flex-[1.2]"} range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
           onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); update({ range: id, from: "", to: "" }); }}
           onCustom={pickWindow}
-          onReset={() => { writeTimeRange(projectId, { range: query.range }); update({ from: "", to: "" }); }} />
+          onReset={() => { clearTimeWindow(projectId); update({ from: "", to: "" }); }} />
         <LiveToggle className="max-sm:min-w-0 max-sm:flex-1" live={live} fixedWindow={Boolean(query.from || query.to)} onToggle={() => { if (!live) setNow(Date.now()); setLive(!live); }} />
         <button type="button" onClick={() => setNow(Date.now())} className="h-8 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] max-sm:h-10 max-sm:min-w-10 max-sm:flex-1 max-sm:truncate max-sm:px-1.5">Refresh</button>
         </div>

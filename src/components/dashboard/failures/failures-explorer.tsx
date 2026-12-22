@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { RANGES, TimeRangePicker } from "@/components/dashboard/tracing/time-range-picker";
-import { withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
+import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
 import { FailuresError } from "./failures-error";
 import { failureChart, failureImpactView, type FailureSort } from "@/lib/failure-impact-view";
@@ -115,7 +115,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
         <TimeRangePicker range={range ?? "24h"} from={custom?.from} to={custom?.to} now={now}
           onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); setCustom(null); setRange(id); }}
           onCustom={(from, to) => { const picked = { from, to: Math.min(to, Date.now()) }; writeTimeRange(projectId, { from: String(picked.from), to: String(picked.to) }); setCustom(picked); }}
-          onReset={() => { writeTimeRange(projectId, { range: range ?? undefined }); setCustom(null); }} />
+          onReset={() => { clearTimeWindow(projectId); setCustom(null); }} />
         <button type="button" disabled={Boolean(custom)} aria-pressed={!paused && !custom} title={custom ? "A fixed time window does not update live" : paused ? "Resume live updates" : "Pause live updates"}
           onClick={() => { const next = !paused; setPaused(next); try { window.localStorage.setItem(LIVE_STORAGE, next ? "paused" : "live"); } catch {} }}
           className="flex h-7 max-sm:h-10 items-center gap-1.5 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-50">

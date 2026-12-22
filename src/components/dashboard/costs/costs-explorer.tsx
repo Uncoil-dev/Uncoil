@@ -4,7 +4,7 @@ import { PageTitle } from "@/components/dashboard/page-title";
 import { FirstTraceEmpty } from "../first-trace-empty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
-import { withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
+import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { useActivityPoll } from "@/hooks/use-activity-poll";
@@ -202,7 +202,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           <TimeRangePicker range={query.range ?? DEFAULT_RANGE} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
             onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); update({ range: id, from: "", to: "" }); }}
             onCustom={(from, to) => { const current = Date.now(); const picked = { from: String(from), to: String(Math.min(to, current)) }; setNow(current); writeTimeRange(projectId, picked); update(picked); }}
-            onReset={() => { writeTimeRange(projectId, { range: query.range }); update({ from: "", to: "" }); }} />
+            onReset={() => { clearTimeWindow(projectId); update({ from: "", to: "" }); }} />
           <button type="button" aria-pressed={isLive} onClick={toggleLive} disabled={fixedWindow}
             title={fixedWindow ? "Live updates are off for a fixed window" : isLive ? "Spend updates automatically. Click to pause." : "Paused. Click to resume live updates."}
             className="flex h-8 max-sm:h-10 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">
@@ -227,12 +227,14 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
 
       {loading ? (
         <div className="grid gap-px p-4" aria-busy="true"><div className="h-40 animate-pulse bg-[#111418]" /><div className="mt-4 h-56 animate-pulse bg-[#111418]" /></div>
-      ) : empty && !activeFilters.length ? (
+      ) : empty && !activeFilters.length && !query.range && !fixedWindow ? (
         <FirstTraceEmpty projectId={projectId} sample={<SampleCosts />} eyebrow="Costs" showSnippet={false} title="See what your agent spends" description="Costs show up here as soon as your agent sends traces with model calls: spend per model, per day and per tool." />
       ) : empty ? (
-        <div className="m-4"><EmptyNotice art="filtered" title="No spend in this window" description={activeFilters.length ? "No recorded steps match these filters in this time range." : "Costs appear here as soon as your agent sends traces with model calls."}
+        <div className="m-4"><EmptyNotice art="filtered" title="No spend in this window" description={activeFilters.length ? "No recorded steps match these filters in this time range." : "No model calls were recorded in this time range."}
           {...(activeFilters.length
             ? { action: "Clear filters and show 90 days", onClick: () => update({ ...Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])), range: "90d", from: "", to: "" }) }
+            : fixedWindow || range.ms < 30 * 86_400_000
+            ? { action: "Show last 30 days", onClick: () => { setNow(Date.now()); writeTimeRange(projectId, { range: "30d" }); update({ range: "30d", from: "", to: "" }); } }
             : { action: "Open quickstart", href: `/dashboard/${encodeURIComponent(projectId)}/quickstart` })} /></div>
       ) : data && totals && series ? (
         <main className="grid grid-cols-[minmax(0,1fr)]">

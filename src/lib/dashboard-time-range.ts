@@ -25,8 +25,8 @@ function storage(): Storage | null {
 
 /** A preset such as "7d", or a fixed window in ms. Anything else is treated as nothing picked. */
 function clean({ range, from, to }: TimeChoice): TimeChoice {
-  if (from && to && /^\d+$/.test(from) && /^\d+$/.test(to)) return { from, to };
-  return range && /^\d+[mhd]$/.test(range) ? { range } : {};
+  const preset = range && /^\d+[mhd]$/.test(range) ? { range } : {};
+  return from && to && /^\d+$/.test(from) && /^\d+$/.test(to) ? { ...preset, from, to } : preset;
 }
 
 export function readTimeRange(projectId: string, store: Storage | null = storage()): TimeChoice {
@@ -38,15 +38,23 @@ export function readTimeRange(projectId: string, store: Storage | null = storage
   }
 }
 
-/** Remembers what the person picked; an empty choice forgets it, so each page shows its own default again. */
+/**
+ * Remembers what the person picked; an empty choice forgets it, so each page shows its own default again.
+ * A fixed window keeps the preset picked before it, which is what closing the window goes back to.
+ */
 export function writeTimeRange(projectId: string, choice: TimeChoice, store: Storage | null = storage()) {
-  const kept = clean(choice);
+  const kept = clean(choice.from ? { range: readTimeRange(projectId, store).range, ...choice } : choice);
   try {
     if (Object.keys(kept).length) store?.setItem(timeRangeStorageKey(projectId), JSON.stringify(kept));
     else store?.removeItem(timeRangeStorageKey(projectId));
   } catch {
     // Storage can be blocked; each page then shows its own default.
   }
+}
+
+/** Closing a fixed window goes back to the preset picked before it; a page default is never stored as a pick. */
+export function clearTimeWindow(projectId: string, store: Storage | null = storage()) {
+  writeTimeRange(projectId, { range: readTimeRange(projectId, store).range }, store);
 }
 
 /**

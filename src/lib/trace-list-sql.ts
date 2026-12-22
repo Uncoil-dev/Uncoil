@@ -31,11 +31,11 @@ const EARLIER_START_SECONDS = 86_400;
 /**
  * Steps are stored at the time they start, so a range can hold the steps of a run while its closing step, which started
  * before the range, is left out. This gives those runs with the type of the closing step that ends last. `project`
- * limits the steps to one project. A run longer than a day before the range began is not looked up.
+ * limits the steps to one project. A run that started more than `lookBackSeconds` before the range is not looked up.
  */
-export function closedEarlierSql(project: string, fromMs: number) {
+export function closedEarlierSql(project: string, fromMs: number, lookBackSeconds = EARLIER_START_SECONDS) {
   const from = Math.floor(fromMs / 1000);
-  return `(SELECT runId, argMax(spanType, ${END_MS}) FROM spans WHERE ${project} AND createdAt >= toDateTime(${Math.max(0, from - EARLIER_START_SECONDS)}) AND createdAt < toDateTime(${from})
+  return `(SELECT runId, argMax(spanType, ${END_MS}) FROM spans WHERE ${project} AND createdAt >= toDateTime(${Math.max(0, from - lookBackSeconds)}) AND createdAt < toDateTime(${from})
     AND ${CLOSES_RUN} AND ${END_MS} >= ${from * 1000} GROUP BY runId)`;
 }
 

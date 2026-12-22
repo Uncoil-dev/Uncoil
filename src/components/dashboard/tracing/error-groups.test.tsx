@@ -126,6 +126,8 @@ describe("ErrorGroupsPanel", () => {
     expect(fixCheckLine(base, clock)).toContain("Lower error rate");
     expect(fixCheckLine(base, clock)).toContain("The latest run failed this way.");
     expect(fixCheckLine({ ...base, latestRunFailed: false }, clock)).not.toContain("latest run");
+    expect(fixCheckLine({ ...base, status: "too_early", failedAfter: 0, latestRunFailed: false, runningAfter: 1 }, clock)).toContain("1 run that hit it is still running.");
+    expect(fixCheckLine({ ...base, status: "too_early", runsBefore: 0, failedAfter: 0, latestRunFailed: false, runningAfter: 2 }, clock)).toMatch(/^Error seen again .* 2 runs that hit it are still running\./);
     expect(fixCheckLine({ ...base, status: "weak_baseline", runsBefore: 4, failedBefore: 1 }, clock)).toContain("The latest run failed this way.");
     expect(fixCheckLine({ ...base, status: "still_failing" }, clock)).not.toContain("The latest run failed this way.");
   });

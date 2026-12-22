@@ -68,6 +68,8 @@ export interface VerifyResult {
   /** Runs since the fix before the first one that failed this way, and runs from that one on. Missing from older servers. */
   cleanRunsAfter?: number;
   runsSinceReturn?: number;
+  /** Runs since the fix that hit the error and are still running, in none of the other counts. Missing from older servers. */
+  runningAfter?: number;
   /** came_back because the fix held for a clean stretch and the failure then returned. */
   returned?: boolean;
   /** The newest run since the fix failed this way, whatever the status. Missing from older servers. */
@@ -111,7 +113,7 @@ export function formatVerify(result: VerifyResult): string {
     fixed: "Fixed: no run has failed this way since.",
     better: "Better: it still happens, but less than half as often.",
     still_failing: "Still failing.",
-    too_early: "Too early to tell: fewer than 20 runs since.",
+    too_early: result.runningAfter ? `Too early to tell: ${result.runningAfter} ${result.runningAfter === 1 ? "run that hit it is" : "runs that hit it are"} still running.` : "Too early to tell: fewer than 20 runs since.",
     no_baseline: "Nothing to compare: it did not fail this way before either.",
     came_back: result.returned ? "Came back: the fix held for a clean stretch, then it failed again at over half the earlier rate." : "Came back: the last 24 hours failed at over half the earlier rate.",
     weak_baseline: "Cannot tell: the earlier rate rests on under 20 earlier runs or under 3 earlier failures, or is too low to expect 3 failures since the fix.",

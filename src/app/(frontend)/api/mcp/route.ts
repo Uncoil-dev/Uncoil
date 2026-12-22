@@ -49,7 +49,7 @@ const TOOLS = [
   },
   {
     name: "check_fix",
-    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early, no_baseline, came_back (failing again in the last day, or after a clean stretch since the fix, with returned true), weak_baseline (earlier rate rests on under 20 runs or 3 failures), not_comparable or recovered (it still happens, but every run since got past it, for example through a retry), and latestRunFailed (the newest run failed this way, whatever the status).",
+    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early, no_baseline, came_back (failing again in the last day, or after a clean stretch since the fix, with returned true), weak_baseline (earlier rate rests on under 20 runs or 3 failures), not_comparable or recovered (it still happens, but every run since got past it, for example through a retry), latestRunFailed (the newest run failed this way, whatever the status), and runningAfter (runs since the fix that hit the error and are still running: with any of them the answer is too_early instead of fixed, so check again when they end).",
     inputSchema: { type: "object", properties: { runId: { type: "string" }, group: { type: "string" }, since: { type: "string", description: "2h, 7d, a date, or a release name" } } },
   },
   {

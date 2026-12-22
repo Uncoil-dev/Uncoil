@@ -74,13 +74,14 @@ export function fixCheckLine(check: FixCheck, clock: number) {
   const since = relativeTime(check.since, clock);
   const cohort = fixCohortLabel(check);
   if (check.status === "not_comparable") return `Cannot compare. The failing step names no trace and no tool or model, so no runs can be matched to it.${cohort ? ` ${cohort}` : ""}`;
+  const running = check.runningAfter ? ` ${compactNumber(check.runningAfter)} ${check.runningAfter === 1 ? "run that hit it is" : "runs that hit it are"} still running.` : "";
   if (!check.runsBefore || check.status === "no_baseline") {
-    return check.failedAfter
-      ? `Error seen again since resolution ${since}. No comparable baseline.`
+    return check.failedAfter || check.runningAfter
+      ? `Error seen again since resolution ${since}.${running} No comparable baseline.`
       : "No comparable baseline. Check the workflow, environment and operation.";
   }
   if (!check.runsAfter) {
-    return `Insufficient evidence. No runs matching this setup since resolution ${since}. The tool may have been removed or renamed, or the setup changed. Baseline: ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)} runs hit this error.${cohort ? ` ${cohort}` : ""}`;
+    return `Insufficient evidence. No runs matching this setup since resolution ${since}. The tool may have been removed or renamed, or the setup changed. Baseline: ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)} runs hit this error.${running}${cohort ? ` ${cohort}` : ""}`;
   }
   const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", weak_baseline: "Earlier baseline too small to tell", recovered: "Runs recover" }[check.status];
   const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" && check.status !== "recovered" ? " The latest run failed this way." : "";
@@ -89,7 +90,7 @@ export function fixCheckLine(check: FixCheck, clock: number) {
     ? ` The first ${compactNumber(check.cleanRunsAfter)} runs were clean, then ${compactNumber(check.failedAfter)} of the next ${compactNumber(check.runsSinceReturn)} hit it.`
     : "";
   const recent = check.recent ? ` Last ${check.recent.hours} hours: ${compactNumber(check.recent.failed)} of ${compactNumber(check.recent.runs)}.` : "";
-  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${saved}${returned}${latest}${recent}${cohort ? ` ${cohort}` : ""}`;
+  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${running}${saved}${returned}${latest}${recent}${cohort ? ` ${cohort}` : ""}`;
 }
 function CopyMessage({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

@@ -14,7 +14,7 @@ _TARGETS = [
     ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "stream"]),
 ]
 
-_undo = []
+_undo: List[Any] = []
 _langchain_handler = None
 
 
@@ -24,7 +24,9 @@ def _inside_langchain():
         return False
     try:
         from langchain_core.runnables.config import var_child_runnable_config
-        return var_child_runnable_config.get() is not None
+        from .langgraph import model_call_active
+        # A chat model called on its own has no parent runnable, but its handler is mid-call.
+        return var_child_runnable_config.get() is not None or model_call_active.get()
     except ImportError:
         return False
 

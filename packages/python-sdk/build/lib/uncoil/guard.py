@@ -6,6 +6,7 @@ import math
 import re
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
@@ -24,7 +25,7 @@ class GuardStep:
 @dataclass
 class RemoteKillSwitch:
     """A kill switch held outside this process, refreshed in the background."""
-    # Asks whether this run is halted: returns {"halted": bool, "scope": ..., "reason": ...}. Raising counts as a failed check.
+    # Asks whether this run is halted: returns {"halted": bool, "scope": ..., "reason": ...}, and may add "max_cost_usd", a project-wide cost cap per run (the run applies the lower of it and its own cap). Raising counts as a failed check.
     check: Callable[[], Dict[str, Any]]
     refresh_ms: float = 2000  # how often to ask
     max_stale_ms: float = 10000  # stop the run when no check has succeeded for this long (fail closed)
@@ -36,6 +37,9 @@ class GuardPolicy:
     max_tokens: Optional[int] = None  # hard ceiling on input plus output tokens
     max_steps: Optional[int] = None  # hard ceiling on guarded steps (model calls, tool calls, nested steps)
     max_duration_ms: Optional[float] = None  # hard ceiling on wall-clock time
+    max_cost_per_user_usd: Optional[float] = None  # dollars one end user may spend across runs in this process within user_window_ms
+    user_window_ms: float = 86_400_000  # rolling window for max_cost_per_user_usd (24 hours)
+    max_cost_per_session_usd: Optional[float] = None  # dollars one session may spend across runs in this process
     # Cost reserved for a step before it runs. Defaults to the most expensive model call so far for type "llm", else 0.
     estimate_cost_usd: Optional[Callable[[GuardStep], float]] = None
     # None or a dict (max_repeats, window) keeps loop stop on; False turns it off.
@@ -69,6 +73,8 @@ _UNITS = {
     "max_cost_usd": lambda n: f"${round(n, 4):g}",
     "max_duration_ms": lambda n: f"{round(n):g} ms",
     "max_tokens": lambda n: f"{n:g} tokens",
+    "user_cap": lambda n: f"${round(n, 4):g}",
+    "session_cap": lambda n: f"${round(n, 4):g}",
     "max_steps": lambda n: f"{n:g} steps",
 }
 
@@ -212,11 +218,55 @@ def resume_all() -> None:
         _killed_agents.clear()
 
 
+MAX_TRACKED = 1000
+
+
+class _SpendLedger:
+    """Spend per key as (time, dollars) entries. The least recently used key is evicted past MAX_TRACKED, so memory stays bounded."""
+
+    def __init__(self) -> None:
+        self._map: "OrderedDict[str, List[tuple]]" = OrderedDict()
+
+    def total(self, key: str, window_ms: float, now: float) -> float:
+        with _lock:
+            entries = self._map.get(key)
+            if entries is None:
+                return 0.0
+            self._map.move_to_end(key)
+            return sum(cost for at, cost in entries if now - at < window_ms)
+
+    def add(self, key: str, cost: float, window_ms: float, now: float) -> None:
+        with _lock:
+            kept = [e for e in self._map.get(key, []) if now - e[0] < window_ms]
+            kept.append((now, cost))
+            self._map[key] = kept
+            self._map.move_to_end(key)
+            if len(self._map) > MAX_TRACKED:
+                self._map.popitem(last=False)
+
+    def clear(self) -> None:
+        with _lock:
+            self._map.clear()
+
+
+_user_spend = _SpendLedger()
+_session_spend = _SpendLedger()
+
+
+def reset_guard_spend() -> None:
+    """Forget all per-user and per-session spend, for tests and processes that reset state."""
+    _user_spend.clear()
+    _session_spend.clear()
+
+
 class SpendGuard:
-    def __init__(self, policy: Optional[GuardPolicy] = None, run_id: Optional[str] = None, agent: Optional[str] = None):
+    def __init__(self, policy: Optional[GuardPolicy] = None, run_id: Optional[str] = None, agent: Optional[str] = None,
+                 user_id: Optional[str] = None, session_id: Optional[str] = None):
         self.policy = policy or GuardPolicy()
         self.run_id = run_id
         self.agent = agent
+        self.user_id = user_id or None
+        self.session_id = session_id or None
         self.stopped_event = threading.Event()  # set when the guard stops the run, so in-flight work can watch it
         self._lock = threading.RLock()
         self._started_at = _now_ms()
@@ -231,6 +281,7 @@ class SpendGuard:
         self._receipt: Optional[Dict[str, Any]] = None
         self._would_stop: Optional[Dict[str, Any]] = None  # dry run: the first stop the guard would have made
         self._remote_ok_at = 0.0
+        self._remote_cap: Optional[float] = None
         self._timer: Optional[threading.Timer] = None
         # Set when the run ends: background checks and the deadline timer must not stop a finished run.
         self._closed = False
@@ -286,6 +337,8 @@ class SpendGuard:
 
     def _refresh(self, first: bool = False) -> None:
         remote = self.policy.remote
+        if remote is None:
+            return
         began = _now_ms()
         try:
             answer = remote.check()
@@ -295,6 +348,9 @@ class SpendGuard:
             self._remote_ok_at = _now_ms()
             if self._closed:
                 return
+            cap = answer.get("max_cost_usd") if answer else None
+            # A failed check never reaches this line, so the last cap seen stays in force.
+            self._remote_cap = cap if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap > 0 else None
             if answer and answer.get("halted"):
                 self.kill(answer.get("reason") or "Stopped by kill switch.", answer.get("scope"))
         except Exception as error:
@@ -342,12 +398,21 @@ class SpendGuard:
                 reserve = p.estimate_cost_usd(step) if p.estimate_cost_usd else self._max_step_cost if step.type == "llm" else 0
                 if isinstance(reserve, bool) or not isinstance(reserve, (int, float)) or not math.isfinite(reserve) or reserve < 0:
                     raise ValueError(f"estimate_cost_usd returned {reserve!r}")
-                if p.max_cost_usd is not None:
+                max_cost = p.max_cost_usd if self._remote_cap is None else min(p.max_cost_usd if p.max_cost_usd is not None else math.inf, self._remote_cap)
+                if max_cost is not None:
                     projected = self._cost + self._reserved + reserve
-                    if self._cost >= p.max_cost_usd or (reserve > 0 and projected > p.max_cost_usd):
-                        self._limit(step, "max_cost_usd", p.max_cost_usd, projected, "The next step could take the run over its cost cap.")
+                    if self._cost >= max_cost or (reserve > 0 and projected > max_cost):
+                        self._limit(step, "max_cost_usd", max_cost, projected, "The next step could take the run over its cost cap.")
                 if p.max_tokens is not None and self._tokens >= p.max_tokens:
                     self._limit(step, "max_tokens", p.max_tokens, self._tokens, "The run has used its token budget.")
+                if p.max_cost_per_user_usd is not None and self.user_id is not None:
+                    spent = _user_spend.total(self.user_id, p.user_window_ms, _now_ms())
+                    if spent >= p.max_cost_per_user_usd:
+                        self._limit(step, "user_cap", p.max_cost_per_user_usd, spent, "This user has used up their spend allowance.")
+                if p.max_cost_per_session_usd is not None and self.session_id is not None:
+                    spent = _session_spend.total(self.session_id, math.inf, _now_ms())
+                    if spent >= p.max_cost_per_session_usd:
+                        self._limit(step, "session_cap", p.max_cost_per_session_usd, spent, "This session has used up its spend allowance.")
                 primitive = "loop_stop"
                 self._check_loop(step)
                 self._steps += 1
@@ -379,6 +444,12 @@ class SpendGuard:
             self._reserved = max(0.0, self._reserved - reserved)
             self._cost += cost
             self._max_step_cost = max(self._max_step_cost, cost)
+            if cost:
+                now = _now_ms()
+                if self.user_id is not None and self.policy.max_cost_per_user_usd is not None:
+                    _user_spend.add(self.user_id, cost, self.policy.user_window_ms, now)
+                if self.session_id is not None and self.policy.max_cost_per_session_usd is not None:
+                    _session_spend.add(self.session_id, cost, math.inf, now)
             for key in ("input_tokens", "output_tokens"):
                 value = result.get(key)
                 self._tokens += int(value) if isinstance(value, (int, float)) and math.isfinite(value) else 0

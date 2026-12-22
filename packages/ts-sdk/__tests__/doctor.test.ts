@@ -8,7 +8,7 @@ import { formatReport, maskKey, runDoctor } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 /** A healthy newest run, as the server reports it. */
-const agentRun = (extra: Record<string, unknown> = {}) => ({ runId: "run_1", name: "support", startedAt: new Date(Date.now() - 120_000).toISOString(), steps: 7, toolSteps: 3, bareCall: false, missingTools: false, ...extra });
+const agentRun = (extra: Record<string, unknown> = {}) => ({ runId: "run_1", name: "support", startedAt: new Date(Date.now() - 120_000).toISOString(), steps: 7, modelSteps: 3, toolSteps: 3, bareCall: false, missingTools: false, ...extra });
 const whoamiUrl = (url: string) => new URL(url).pathname === "/api/sdk/whoami";
 let calls: Array<{ url: string; init?: any }> = [];
 function mockFetch(ingestStatus = 200, reach: "ok" | "down" = "ok") {
@@ -58,17 +58,18 @@ describe("setup checker", () => {
   };
   it.each([
     ["no run from the agent", null, "No run from your own agent"],
-    ["a server that cannot say", undefined, "Could not confirm"],
+    ["a server that cannot say", undefined, "could not say", "could not look for your agent's run"],
     ["an old run", agentRun({ startedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() }), "too old"],
     ["one agent run split into bare model calls", agentRun({ bareCall: true, steps: 2 }), "single model call"],
     ["a tool that ran without a step", agentRun({ missingTools: true, toolSteps: 0 }), "no tool step was recorded"],
-  ])("does not pass on %s, even though the key and the test trace work", async (_name, run, message) => {
+    ["an agent run with no model call in it", agentRun({ modelSteps: 0 }), "without any model call"],
+  ])("does not pass on %s, even though the key and the test trace work", async (_name, run, message, closing = "Setup is not finished") => {
     for (const send of [true, false]) {
       const { report, agent, text } = await against(run, send);
       expect(report.ok).toBe(false);
       expect(agent).toMatchObject({ id: "agent", status: "fail", message: expect.stringContaining(message) });
       expect(agent.hint).toMatch(/run your agent/i);
-      expect(text).toContain("Setup is not finished");
+      expect(text).toContain(closing);
       expect(text).not.toContain("All good");
     }
   });

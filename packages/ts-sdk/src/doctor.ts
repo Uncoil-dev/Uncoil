@@ -82,9 +82,11 @@ function errorText(error: unknown) {
 }
 
 /** The newest run from the project's own agent, as `/api/sdk/whoami?agentRun=1` returns it. Setup checks and test traces never count. */
-interface AgentRun { runId: string; name: string; startedAt: string; steps: number; bareCall: boolean; missingTools: boolean }
+interface AgentRun { runId: string; name: string; startedAt: string; steps: number; modelSteps: number; bareCall: boolean; missingTools: boolean }
 
 const GUIDE_URL = "https://uncoil.dev/docs/provider-integrations";
+const CANNOT_CHECK = "This server could not say whether a run from your own agent has arrived.";
+const HOW_TO_RECORD_MODEL = `Call init() once at startup, before the OpenAI or Anthropic client is used. For the Vercel AI SDK wrap the model with uncoilMiddleware(), since init() does not see its calls. Other libraries: ${GUIDE_URL}. Then run your agent and this check again.`;
 const HOW_TO_GROUP = `Wrap the function that runs your agent with traceAgent(), and each tool call with span(name, fn, { type: "tool" }). For the Vercel AI SDK use uncoilMiddleware(), traceTools() and traceAgent(). Other frameworks: ${GUIDE_URL}. Then run your agent and this check again.`;
 
 function ago(ms: number) {
@@ -100,7 +102,7 @@ function ago(ms: number) {
  */
 function agentCheck(run: AgentRun | null | undefined, libraries: string[], now = Date.now()): DoctorCheck {
   const fail = (message: string, hint: string): DoctorCheck => ({ id: "agent", title: "Your agent", status: "fail", message, hint });
-  if (run === undefined) return fail("Could not confirm that a run from your own agent has arrived.", "Run your agent once and look for its run on the Tracing page of your dashboard. The test trace above is not from your agent.");
+  if (run === undefined) return fail(CANNOT_CHECK, "Run your agent once, then `npx @uncoil.dev/sdk runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it.");
   if (run === null) {
     const vercel = libraries.includes("ai") ? "You have the Vercel AI SDK installed, and init() does not see its calls: wrap the model with uncoilMiddleware(), the tools with traceTools() and the agent function with traceAgent(). " : "";
     return fail("No run from your own agent has arrived in the last 7 days. The test trace does not count.", `Run your agent once, then run this check again. ${vercel}If it still finds nothing: the agent never calls the SDK or exits before it flushes, it runs with a different UNCOIL_API_KEY, tracing is switched off, or the library you call needs its own setup (${GUIDE_URL}).`);
@@ -109,6 +111,7 @@ function agentCheck(run: AgentRun | null | undefined, libraries: string[], now =
   const seen = `${run.name ? `"${run.name}"` : run.runId}, ${ago(age)}, ${run.steps} step${run.steps === 1 ? "" : "s"}`;
   if (!(age <= 24 * 60 * 60 * 1000)) return fail(`The newest run from your agent is too old to prove this setup (${seen}).`, "Run your agent once, then run this check again.");
   if (run.bareCall) return fail(`The newest run is a single model call, not an agent run (${seen}). An agent that makes several calls is split into several runs this way, and its tools and their failures are missing.`, HOW_TO_GROUP);
+  if (run.modelSteps === 0) return fail(`Your agent's newest run arrived without any model call in it (${seen}), so its prompts, costs and model errors are missing.`, HOW_TO_RECORD_MODEL);
   if (run.missingTools) return fail(`Your agent used a tool in its newest run, but no tool step was recorded (${seen}), so a failing tool would not show.`, HOW_TO_GROUP);
   return { id: "agent", title: "Your agent", status: "ok", message: `Newest run: ${seen}. Check that this is the run you just made.` };
 }
@@ -291,7 +294,8 @@ export function formatReport(report: DoctorReport) {
   }
   const failed = report.checks.filter((check) => check.status === "fail").map((check) => check.id);
   const connected = failed.length === 1 && failed[0] === "agent";
-  lines.push("", report.ok ? "All good. A run from your own agent arrived." : connected ? "Setup is not finished. The key and connection work, but your agent is not confirmed; see the Fix line above." : "Something needs fixing; see the Fix lines above.");
+  const cannotCheck = connected && report.checks.some((check) => check.message === CANNOT_CHECK);
+  lines.push("", report.ok ? "All good. A run from your own agent arrived." : cannotCheck ? "The key and connection work, but this check could not look for your agent's run. Confirm it with the Fix line above." : connected ? "Setup is not finished. The key and connection work, but your agent is not confirmed; see the Fix line above." : "Something needs fixing; see the Fix lines above.");
   lines.push("", `Not seeing your traces? Work through the checklist: ${TROUBLESHOOTING_URL}`);
   return lines.join("\n");
 }

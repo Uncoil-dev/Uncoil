@@ -80,6 +80,11 @@ def _error_text(error: BaseException) -> str:
 
 
 GUIDE_URL = "https://uncoil.dev/docs/provider-integrations"
+CANNOT_CHECK = "This server could not say whether a run from your own agent has arrived."
+HOW_TO_RECORD_MODEL = (
+    "Call uncoil.init() once at startup, before the OpenAI or Anthropic client is used. LiteLLM is not seen by uncoil.init(): put its calls in "
+    f'uncoil.span(name, type="llm"). Other libraries: {GUIDE_URL}. Then run your agent and this check again.'
+)
 HOW_TO_GROUP = (
     'Put @uncoil.trace_agent(name="my-agent") on the function that runs your agent, and run each tool inside uncoil.span(name, type="tool"). '
     f"For the OpenAI Agents SDK use uncoil.openai_agents_processor() instead of uncoil.init(). Other frameworks: {GUIDE_URL}. Then run your agent and this check again."
@@ -97,7 +102,7 @@ def _ago(seconds: float) -> str:
 def _agent_check(who: Optional[Dict[str, Any]]) -> Tuple[str, str, Optional[str]]:
     """Status, message and hint of the last check. It passes only on a run from the user's own agent, recorded as one run with its tools."""
     if not who or "agentRun" not in who:
-        return "fail", "Could not confirm that a run from your own agent has arrived.", "Run your agent once and look for its run on the Tracing page of your dashboard. The test trace above is not from your agent."
+        return "fail", CANNOT_CHECK, "Run your agent once, then `uncoil runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it."
     run = who["agentRun"]
     if not run:
         litellm = "You have LiteLLM installed, and uncoil.init() does not see its calls: put them in uncoil.span(name, type=\"llm\") inside a function with @uncoil.trace_agent. " if importlib.util.find_spec("litellm") else ""
@@ -112,6 +117,8 @@ def _agent_check(who: Optional[Dict[str, Any]]) -> Tuple[str, str, Optional[str]
         return "fail", f"The newest run from your agent is too old to prove this setup ({seen}).", "Run your agent once, then run this check again."
     if run.get("bareCall"):
         return "fail", f"The newest run is a single model call, not an agent run ({seen}). An agent that makes several calls is split into several runs this way, and its tools and their failures are missing.", HOW_TO_GROUP
+    if run.get("modelSteps") == 0:
+        return "fail", f"Your agent's newest run arrived without any model call in it ({seen}), so its prompts, costs and model errors are missing.", HOW_TO_RECORD_MODEL
     if run.get("missingTools"):
         return "fail", f"Your agent used a tool in its newest run, but no tool step was recorded ({seen}), so a failing tool would not show.", HOW_TO_GROUP
     return "ok", f"Newest run: {seen}. Check that this is the run you just made.", None
@@ -230,6 +237,8 @@ def format_report(result: Dict[str, Any]) -> str:
     failed = [check["id"] for check in result["checks"] if check["status"] == "fail"]
     if result["ok"]:
         lines.append("All good. A run from your own agent arrived.")
+    elif failed == ["agent"] and any(check["message"] == CANNOT_CHECK for check in result["checks"]):
+        lines.append("The key and connection work, but this check could not look for your agent's run. Confirm it with the Fix line above.")
     elif failed == ["agent"]:
         lines.append("Setup is not finished. The key and connection work, but your agent is not confirmed; see the Fix line above.")
     else:

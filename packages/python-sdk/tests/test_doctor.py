@@ -10,7 +10,7 @@ KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
 def agent_run(minutes=2, **extra):
     """A healthy newest run, as the server reports it."""
     started = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"runId": "run_1", "name": "support", "startedAt": started, "steps": 7, "toolSteps": 3, "bareCall": False, "missingTools": False, **extra}
+    return {"runId": "run_1", "name": "support", "startedAt": started, "steps": 7, "modelSteps": 3, "toolSteps": 3, "bareCall": False, "missingTools": False, **extra}
 
 
 @pytest.fixture(autouse=True)
@@ -90,10 +90,11 @@ def test_skips_the_project_check_when_the_server_does_not_say(calls):
 @pytest.mark.parametrize("send", [True, False])
 @pytest.mark.parametrize("extra,message", [
     ({"agentRun": None}, "No run from your own agent"),
-    ({}, "Could not confirm"),
+    ({}, "could not say"),
     ({"agentRun": agent_run(minutes=3 * 1440)}, "too old"),
     ({"agentRun": agent_run(bareCall=True, steps=2)}, "single model call"),
     ({"agentRun": agent_run(missingTools=True, toolSteps=0)}, "no tool step was recorded"),
+    ({"agentRun": agent_run(modelSteps=0)}, "without any model call"),
 ])
 def test_does_not_pass_without_a_whole_run_from_the_agent(calls, extra, message, send):
     calls.fake(whoami={"projectId": "proj_1", "projectName": "My agent", **extra})
@@ -102,7 +103,7 @@ def test_does_not_pass_without_a_whole_run_from_the_agent(calls, extra, message,
     assert not result["ok"] and agent["id"] == "agent" and agent["status"] == "fail"
     assert message in agent["message"] and "run your agent" in agent["hint"].lower()
     text = doctor.format_report(result)
-    assert "Setup is not finished" in text and "All good" not in text
+    assert ("Setup is not finished" if extra else "could not look for your agent's run") in text and "All good" not in text
     assert doctor.main(["--key", KEY] + ([] if send else ["--no-send"])) == 1
 
 

@@ -5,7 +5,7 @@ import { LIST_PRICES } from "./list-prices.ts";
 export type TokenPrice = { inputPerM: number; outputPerM: number };
 /** One provider request: the text it sends and the longest answer it allows. `price` overrides the public list price. */
 export type AiCall = { model: string; input: string[]; maxOutputTokens: number; price?: TokenPrice };
-export type AiOutcome = { usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number } | null; status?: number };
+export type AiOutcome = { usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number } | null; status?: number; /** The answer stopped before its end, so any token counts are only a part. */ cutShort?: boolean };
 
 /** Longest answer an AI judge may write on Uncoil's key. A normal grade is about a tenth of this. */
 export const JUDGE_MAX_OUTPUT_TOKENS = 1000;
@@ -26,8 +26,11 @@ export const HIGHEST_LIST_PRICE: TokenPrice = {
   outputPerM: Math.max(...LIST_PRICES.map((price) => price.outputPerM)),
 };
 
+/** Old versions that cost more than the current model of the same name, which is the price they would be given. */
+const DEARER_VERSION = /(^|[/.])gpt-4o-2024-05-13$/i;
+
 export function listPrice(model: string): TokenPrice | undefined {
-  return findListPrice(model, LIST_PRICES) ?? undefined;
+  return DEARER_VERSION.test(model.trim()) ? undefined : findListPrice(model, LIST_PRICES) ?? undefined;
 }
 
 /** Dollars per million tokens equals millionths of a dollar per token. */
@@ -53,11 +56,13 @@ export function totalMaxCostMicroUsd(calls: AiCall[]): number | null {
 
 const known = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value) && value >= 0;
 
-/** What a finished call cost. A call that gives no token counts (a timeout, a broken stream, an error) is counted at its most. */
+/** What a finished call cost. A call that gives no full token counts (a timeout, a broken stream, an error) is counted at its most. */
 export function costMicroUsd(call: AiCall, outcome: AiOutcome): number {
   if (outcome.status !== undefined && NOT_BILLED.has(outcome.status)) return 0;
+  if (outcome.cutShort) return maxCostMicroUsd(call) ?? 0;
   const { inputTokens, outputTokens, costUsd } = outcome.usage ?? {};
-  if (known(costUsd)) return Math.ceil(costUsd * 1_000_000);
+  // Some gateways send a cost of 0 when they do not know it, so a zero falls through to the token counts.
+  if (known(costUsd) && costUsd > 0) return Math.ceil(costUsd * 1_000_000);
   const rate = call.price ?? listPrice(call.model);
   if (rate && known(inputTokens) && known(outputTokens)) return price(rate, inputTokens, outputTokens);
   return maxCostMicroUsd(call) ?? 0;

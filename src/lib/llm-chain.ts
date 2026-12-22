@@ -125,6 +125,7 @@ function textPiece(event: unknown) {
 function streamChat(provider: "openai" | "alt", url: string, label: string, apiKey: string, model: string, prompt: Prompt, onText: (piece: string) => void, attempt: Attempt = FIRST): Promise<LlmAttempt> {
   return tracedProviderCall<LlmAttempt>({ provider: PROVIDER_NAME[provider], model, operation: label, streaming: true, ...attempt }, async () => {
   let usage: Usage = {};
+  let finished = false;
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -146,6 +147,7 @@ function streamChat(provider: "openai" | "alt", url: string, label: string, apiK
     let text = "";
     const take = (event: unknown) => {
       usage = streamUsage(usage, event);
+      finished ||= Boolean((event as { choices?: Array<{ finish_reason?: string | null }> } | null)?.choices?.[0]?.finish_reason);
       const piece = textPiece(event);
       if (piece) { text += piece; onText(piece); }
     };
@@ -158,10 +160,10 @@ function streamChat(provider: "openai" | "alt", url: string, label: string, apiK
       for (const event of parsed.events) take(event);
     }
     for (const event of sseEvents(`${buffer}\n`).events) take(event);
-    return { value: { text: text.trim() }, usage, status: response.status, failure: text.trim() ? undefined : "empty" };
+    return { value: { text: text.trim() }, usage, status: response.status, cutShort: !finished, failure: text.trim() ? undefined : "empty" };
   } catch (error) {
     console.error(`${label} stream failed:`, provider, error instanceof Error ? error.name : "unknown");
-    return { value: { text: "", failure: "error" }, usage, failure: requestFailure(error) };
+    return { value: { text: "", failure: "error" }, usage, cutShort: true, failure: requestFailure(error) };
   }
   });
 }

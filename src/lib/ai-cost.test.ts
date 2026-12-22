@@ -19,6 +19,11 @@ describe("the most a call can cost", () => {
     expect(totalMaxCostMicroUsd([call, { ...call, model: "gpt-5.5-pro" }])).toBeNull();
   });
 
+  it("is unknown for an old version that costs more than the model it is named after", () => {
+    expect(maxCostMicroUsd({ ...call, model: "gpt-4o-2024-08-06" })).toBe(maxCostMicroUsd({ ...call, model: "gpt-4o" }));
+    for (const model of ["gpt-4o-2024-05-13", "openai/GPT-4o-2024-05-13"]) expect(maxCostMicroUsd({ ...call, model })).toBeNull();
+  });
+
   it("uses a stand-in price no listed model is above", () => {
     for (const price of LIST_PRICES) {
       expect(price.inputPerM).toBeLessThanOrEqual(HIGHEST_LIST_PRICE.inputPerM);
@@ -30,6 +35,7 @@ describe("the most a call can cost", () => {
 describe("what a call cost", () => {
   it("uses the provider's own cost when it gives one, and never trusts a broken number", () => {
     expect(costMicroUsd(call, { status: 200, usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.002 } })).toBe(2000);
+    expect(costMicroUsd({ ...call, model: "gpt-4o" }, { status: 200, usage: { inputTokens: 1000, outputTokens: 100, costUsd: 0 } })).toBe(3500);
     for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1]) expect(costMicroUsd(call, { status: 200, usage: { inputTokens: bad, outputTokens: 1, costUsd: bad } })).toBe(maxCostMicroUsd(call));
   });
 });

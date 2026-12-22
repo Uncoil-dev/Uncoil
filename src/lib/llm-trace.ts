@@ -14,7 +14,7 @@ export type Usage = { inputTokens?: number; outputTokens?: number; costUsd?: num
 export type AttemptRole = "first" | "retry" | "fallback";
 export type CallInfo = { provider: string; model: string; operation?: string; role?: AttemptRole; attempt?: number; streaming?: boolean; keySource?: "server" | "project" };
 /** What a provider request produced. `failure` names a provider-side problem; the value is returned to the caller unchanged. */
-export type ProviderOutcome<T> = { value: T; usage: Usage | null; status?: number; failure?: string };
+export type ProviderOutcome<T> = { value: T; usage: Usage | null; status?: number; failure?: string; cutShort?: boolean };
 type Sink = { ingest(span: SpanData): unknown };
 type Operation = { runId: string; spanId: string; name: string };
 

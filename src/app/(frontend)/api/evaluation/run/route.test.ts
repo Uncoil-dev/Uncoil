@@ -4,6 +4,9 @@ import { NextRequest } from "next/server";
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 
+const settle = vi.fn<(name: unknown, args: { holdId: string; microUsd: number }) => Promise<null>>(async () => null);
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: settle }) }));
+
 const { POST } = await import("./route");
 
 function post(raw: string) {
@@ -24,5 +27,20 @@ describe("POST /api/evaluation/run", () => {
     const response = await post(JSON.stringify({ projectId: "p1", jobId: 3 }));
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: "jobId must be a non-empty string" });
+  });
+
+  it("caps the answer at the length its reserved cost is based on, and books the real cost", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true }) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }));
+    vi.stubGlobal("fetch", model);
+    const evaluators = [{ evaluator: { _id: "e1", type: "llm_judge", criteria: "Polite" }, version: { version: 1, config: { scoreType: "numeric" } } }];
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async (_name: unknown, args: object) => ("jobId" in args ? { job: { prompt: "Say hi" }, items: [{ _id: "i1", input: "hi" }], evaluators } : null)), mutation: vi.fn(async () => ({ ok: true, holdId: "h1" })) });
+    await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    const sent = model.mock.calls.map(([, init]) => JSON.parse(init.body).max_tokens);
+    // The candidate answer, then the judge.
+    expect(sent).toEqual([2048, 1000]);
+    expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(2).fill(expect.objectContaining({ holdId: "h1", microUsd: 210 })));
   });
 });

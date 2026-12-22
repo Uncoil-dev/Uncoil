@@ -103,6 +103,26 @@ describe("the monthly budget for free AI", () => {
     expect(await spent()).toBe(most * 5);
   });
 
+  test("counts a stream in full when it stops early, even after it sent some token counts", async () => {
+    const event = (finish_reason: string | null) => `data: ${JSON.stringify({ choices: [{ delta: { content: "half" }, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 4 } })}\n\n`;
+    const ask = async (reply: () => Response) => {
+      vi.stubGlobal("fetch", async () => reply());
+      const before = await spent();
+      const ai = await start();
+      const most = await spent() - before;
+      if (ai.ok) await ai.run(() => streamWithFallback("Test", keys, models, prompt, () => {}));
+      return { most, booked: await spent() - before };
+    };
+    expect((await ask(() => new Response(event("stop")))).booked).toBe(4);
+    const cut = await ask(() => new Response(event(null)));
+    expect(cut.booked).toBe(cut.most);
+    const broken = await ask(() => {
+      let pulls = 0;
+      return new Response(new ReadableStream({ pull(controller) { if (pulls++) controller.error(new Error("reset")); else controller.enqueue(new TextEncoder().encode(event(null))); } }, { highWaterMark: 0 }));
+    });
+    expect(broken.booked).toBe(broken.most);
+  });
+
   test("a request the provider turned away costs nothing", async () => {
     vi.stubGlobal("fetch", async () => Response.json({ error: { message: "slow down" } }, { status: 429 }));
     await ask();
@@ -170,6 +190,18 @@ describe("the monthly budget for free AI", () => {
     await t.run((ctx) => ctx.db.insert("aiCheckUsage", { projectId, day: utcDay(Date.now()), used: FREE_AI_CHECKS_PER_DAY - 1 }));
     expect((await start({ projectId, check: true })).ok).toBe(true);
     expect(await start({ projectId, check: true })).toMatchObject({ ok: false, reason: "checks" });
+  });
+
+  test("with no project open, a caller with a paid project is not held to the budget", async () => {
+    await spend(BUDGET);
+    await project();
+    expect(await start()).toMatchObject({ ok: false, reason: "budget" });
+    const freeProject = await project();
+    await project({ planTier: "pro" });
+    expect((await start()).ok).toBe(true);
+    expect((await start({ convex: t.withIdentity({ subject: "owner" }) as never })).ok).toBe(true);
+    // An open Free project still counts as free use, and so do visitors and other accounts.
+    for (const input of [{ projectId: freeProject }, { projectId: "not-an-id" }, { convex: t as never }, { convex: t.withIdentity({ subject: "outsider", orgId: "elsewhere" }) as never }]) expect(await start(input)).toMatchObject({ ok: false, reason: "budget" });
   });
 
   test("someone else's paid project does not lift the budget", async () => {

@@ -9,6 +9,7 @@ const stubs: Record<string, string> = {
   "convex/_generated/api": `export const api = { projects: { getProjectById: "getProjectById" }, evaluators: { startAi: "startAi" }, freeAiBudget: { settle: "settle" } };`,
   "@/lib/auth-server": `export const isAuthenticated = async () => true;`,
   "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({ query: async () => globalThis.__meaning.project, mutation: async () => globalThis.__meaning.grant });`,
+  "./convex.ts": `export const getConvexClient = () => ({ mutation: async (_name, args) => { globalThis.__meaning.settled.push(args); } });`,
   "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "@/lib/tinybird": `
     export const FACET_KEYS = ["traceName"];
@@ -31,7 +32,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type State = { project: unknown; traces: Array<{ runId: string; input: string; hasError: boolean }>; counters: Map<string, number>; cache: Map<string, string>; embedded: string[][]; redisDown?: boolean; grant: unknown };
+type State = { project: unknown; traces: Array<{ runId: string; input: string; hasError: boolean }>; counters: Map<string, number>; cache: Map<string, string>; embedded: string[][]; redisDown?: boolean; grant: unknown; settled: Array<{ holdId: string; microUsd: number }> };
 const g = globalThis as unknown as { __meaning: State };
 const { GET } = await import("./route.ts");
 
@@ -66,6 +67,7 @@ beforeEach(() => {
     cache: new Map(),
     embedded: [],
     grant: { ok: true, holdId: null },
+    settled: [],
   };
 });
 
@@ -109,6 +111,14 @@ test("makes no embedding call when the shared budget for free AI is used up, and
   assert.equal(status, 429);
   assert.match(String(body.error), /paused until the 1st.*Word search still works/);
   assert.equal(g.__meaning.embedded.length, 0);
+});
+
+test("books what the embedding call cost in the shared budget for free AI", async () => {
+  g.__meaning.grant = { ok: true, holdId: "h1" };
+  await call("refund request");
+  assert.equal(g.__meaning.settled.length, 1);
+  assert.equal(g.__meaning.settled[0].holdId, "h1");
+  assert.ok(g.__meaning.settled[0].microUsd > 0);
 });
 
 test("without an OpenAI key the search says it is off instead of calling out", async () => {

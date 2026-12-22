@@ -18,6 +18,12 @@ function canAccess(project: Doc<"projects">, identity: { subject: string; tokenI
   const id = orgId(identity);
   return Boolean(id && project.clerkOrgId === id) || project.clerkUserId === identity.subject;
 }
+async function callerProjects(ctx: QueryCtx, identity: { subject: string }) {
+  const id = orgId(identity);
+  return id
+    ? await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", id)).order("desc").take(50)
+    : await ctx.db.query("projects").withIndex("by_clerkUserId", (q) => q.eq("clerkUserId", identity.subject)).order("desc").take(50);
+}
 async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
@@ -358,8 +364,8 @@ export const takeAiCheck = internalMutation({
 
 /**
  * Used by the web server before every AI call on Uncoil's model key. With `check` the call takes one of the project's
- * AI checks. Without it only the shared budget applies, and only when no paid plan the caller belongs to covers the
- * call: a missing or unreachable project counts as free use.
+ * AI checks. Without it only the shared budget applies, and only when no paid plan covers the call: the open
+ * project's plan or, with no project open, any paid project of the caller. Everything else counts as free use.
  */
 export const startAi = mutation({
   args: { serverSecret: v.string(), projectId: v.optional(v.string()), check: v.boolean(), maxMicroUsd },
@@ -373,8 +379,8 @@ export const startAi = mutation({
     }
     const now = Date.now();
     const identity = await ctx.auth.getUserIdentity();
-    const project = projectId && identity ? await ctx.db.get(projectId) : null;
-    if (project && identity && canAccess(project, identity) && !project.isInternalTest && aiCheckDailyLimit(projectPlanTier(project, now)) === null) return PAID;
+    const projects = !identity ? [] : args.projectId ? [projectId && await ctx.db.get(projectId)] : await callerProjects(ctx, identity);
+    if (identity && projects.some((project) => project && canAccess(project, identity) && !project.isInternalTest && aiCheckDailyLimit(projectPlanTier(project, now)) === null)) return PAID;
     return holdFreeBudget(ctx, args.maxMicroUsd, now);
   },
 });

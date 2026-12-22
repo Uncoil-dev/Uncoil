@@ -17,7 +17,7 @@ const steps: Step[] = [
 const faqs: Faq[] = [
   { q: "I pay a flat monthly plan. Why show API prices?", a: "On a Claude or ChatGPT plan you pay a fixed fee, so this shows what the same work would cost through the API. It is the fairest way to compare sessions, spot the expensive habits, and decide whether a plan or the API is cheaper for you." },
   { q: "Where are my session files on Windows?", a: "Claude Code: C:\\Users\\<you>\\.claude\\projects, one folder per project. Codex: C:\\Users\\<you>\\.codex\\sessions. Both folders are hidden by default, so paste the path into the file picker." },
-  { q: "How are cache reads and writes priced?", a: "Cache reads use each model's cached input price. Claude cache writes are priced at 1.25 times the input price, the five-minute cache rate. Codex reports cached input inside its input count, so it is split out and priced at the cached rate." },
+  { q: "How are cache reads and writes priced?", a: "Cache reads use each model's cached input price. Cache writes cost 1.25 times the input price on Claude models and on OpenAI models from GPT-5.6 on, and 2 times when Claude keeps them for an hour. Codex counts cached tokens inside its input count, so they are split out and never counted twice." },
   { q: "What if my model is not in your price list?", a: "Its calls are listed but not added to the cost, and the summary says how many were left out. We never guess a price." },
   { q: "Is my session sent anywhere?", a: "No. The file is read by your browser and nothing leaves the page. Session files hold your code and prompts, so treat them as private when you share results." },
 ];

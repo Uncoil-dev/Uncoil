@@ -3,6 +3,7 @@
  * works out what each prompt cost at API list prices. Runs in the browser.
  */
 
+import { cacheWritePrices, costFromTokens } from "../../../convex/modelPricing.ts";
 import { models, type Model } from "./models.ts";
 
 export type Agent = "claude-code" | "codex" | "unknown";
@@ -14,6 +15,8 @@ export type Call = {
   freshInput: number;
   cacheRead: number;
   cacheWrite: number;
+  /** The part of cacheWrite that Claude keeps for an hour, which costs more. */
+  cacheWriteLong?: number;
   output: number;
   subagent: boolean;
 };
@@ -51,9 +54,6 @@ export type SessionReport = {
   findings: Finding[];
   skippedLines: number;
 };
-
-/** Anthropic bills a five-minute cache write at 1.25 times the input price. */
-export const CACHE_WRITE_FACTOR = 1.25;
 
 function ms(value: unknown): number | undefined {
   if (typeof value !== "string") return undefined;
@@ -138,6 +138,7 @@ function parseClaude(lines: Line[]): Turn[] {
         call.freshInput = num(message.usage.input_tokens);
         call.cacheRead = num(message.usage.cache_read_input_tokens);
         call.cacheWrite = num(message.usage.cache_creation_input_tokens);
+        call.cacheWriteLong = num((message.usage.cache_creation as Record<string, unknown> | undefined)?.ephemeral_1h_input_tokens);
         call.output = num(message.usage.output_tokens);
       }
       for (const part of Array.isArray(message.content) ? message.content : []) {
@@ -187,9 +188,11 @@ function parseCodex(lines: Line[]): Turn[] {
       const total = num(info?.total_token_usage?.total_tokens);
       if (total !== 0 && total === lastTotal) continue;
       lastTotal = total;
+      // Codex counts tokens read from and written to the cache inside its input count.
       const input = num(last.input_tokens);
-      const cached = Math.min(input, num(last.cached_input_tokens));
-      turn.calls.push({ id: `call-${turns.length}-${turn.calls.length}`, model, freshInput: input - cached, cacheRead: cached, cacheWrite: 0, output: num(last.output_tokens), subagent: false });
+      const cacheRead = Math.min(input, num(last.cached_input_tokens));
+      const cacheWrite = Math.min(input - cacheRead, num(last.cache_write_input_tokens));
+      turn.calls.push({ id: `call-${turns.length}-${turn.calls.length}`, model, freshInput: input - cacheRead - cacheWrite, cacheRead, cacheWrite, output: num(last.output_tokens), subagent: false });
     } else if (line.type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call" || p.type === "local_shell_call")) {
       turn.tools.push(String(p.name ?? p.type));
     } else if (line.type === "event_msg" && /_end$/.test(String(p.type ?? "")) && typeof p.exit_code === "number" && p.exit_code !== 0) {
@@ -215,9 +218,9 @@ export function priceFor(raw: string | undefined): Model | undefined {
 export function callPrice(call: Call): number | undefined {
   const m = priceFor(call.model);
   if (!m) return undefined;
-  const cached = m.cached ?? m.input;
-  const writeRate = m.provider === "Anthropic" ? m.input * CACHE_WRITE_FACTOR : m.input;
-  return (call.freshInput * m.input + call.cacheRead * cached + call.cacheWrite * writeRate + call.output * m.output) / 1e6;
+  const price = { pattern: m.id, inputPerM: m.input, outputPerM: m.output, cacheReadPerM: m.cached, ...cacheWritePrices(m.id, m.input) };
+  const input = call.freshInput + call.cacheRead + call.cacheWrite;
+  return costFromTokens(price, input, call.output, { read: call.cacheRead, write: call.cacheWrite, writeLong: call.cacheWriteLong });
 }
 
 function pct(part: number, whole: number) {

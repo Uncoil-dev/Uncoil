@@ -56,6 +56,27 @@ test("Codex: a repeated token count is not billed twice and cached input is spli
   assert.equal(r.models[0].pricedAs, m.name);
 });
 
+test("Codex: cache writes are part of the input and cost 1.25 times the input price from GPT-5.6 on", () => {
+  const session = (model: string) => analyzeSession(jsonl([
+    { type: "event_msg", payload: { type: "task_started" } },
+    { type: "turn_context", payload: { model } },
+    { type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 100_000, cached_input_tokens: 60_000, cache_write_input_tokens: 30_000, output_tokens: 1000 }, total_token_usage: { total_tokens: 101_000 } } } },
+  ]));
+  const r = session("gpt-5.6-sol");
+  assert.deepEqual([r.totals.freshInput, r.totals.cacheRead, r.totals.cacheWrite], [10_000, 60_000, 30_000]);
+  // $5 in, $0.50 cached, $6.25 cache write and $30 out per million
+  assert.ok(Math.abs(r.totals.cost - 0.2975) < 1e-9, String(r.totals.cost));
+  // $2.50 in, $0.25 cached and $15 out per million, with no separate cache write price
+  assert.ok(Math.abs(session("gpt-5.4").totals.cost - 0.13) < 1e-9);
+});
+
+test("Claude Code: cache writes kept for an hour cost twice the input price", () => {
+  const usage = { input_tokens: 0, cache_creation_input_tokens: 1_000_000, cache_creation: { ephemeral_5m_input_tokens: 400_000, ephemeral_1h_input_tokens: 600_000 }, output_tokens: 0 };
+  const r = analyzeSession(jsonl([{ type: "user", message: { content: "hi" } }, { type: "assistant", message: { id: "x", model: "claude-sonnet-4-6", content: [], usage } }]));
+  const { input } = getModel("claude-sonnet-4-6")!;
+  assert.ok(Math.abs(r.totals.cost - input * (0.4 * 1.25 + 0.6 * 2)) < 1e-9);
+});
+
 test("model ids are matched on whole name parts and unknown models are never guessed", () => {
   assert.equal(priceFor("claude-opus-4-8-20261001")?.id, "claude-opus-4-8");
   assert.equal(priceFor("gpt-5.4-mini")?.id, "gpt-5.4-mini");

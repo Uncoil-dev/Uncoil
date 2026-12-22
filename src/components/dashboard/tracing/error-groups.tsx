@@ -71,6 +71,8 @@ const FIX_TONE: Record<FixCheck["status"], string> = {
 
 const plural = (n: number, word: string) => `${compactNumber(n)} ${word}${n === 1 ? "" : "s"}`;
 
+const savedElsewhere = (check: FixCheck) => (check.recoveredElsewhere ? ` A retry saved ${check.recoveredElsewhere === check.failedElsewhere ? "all" : compactNumber(check.recoveredElsewhere)} of those.` : "");
+const elsewhere = (check: FixCheck) => (check.failedElsewhere ? ` ${plural(check.failedElsewhere, "run")} failed the same way in another setup.${savedElsewhere(check)}` : "");
 const otherErrors = (check: FixCheck) => (check.otherErrorsAfter ? ` ${compactNumber(check.otherErrorsAfter)} failed at the same step with a different error.` : "");
 
 /** Too few runs for a verdict: what has been seen since the fix, and what would settle it. */
@@ -92,31 +94,30 @@ export function fixCheckLine(check: FixCheck, clock: number) {
   const cohort = fixCohortLabel(check);
   if (check.status === "not_comparable") return `Cannot compare. The failing step names no trace and no tool or model, so no runs can be matched to it.${cohort ? ` ${cohort}` : ""}`;
   if (!check.runsBefore || check.status === "no_baseline") {
-    return check.failedAfter || check.failedElsewhere
+    return check.failedAfter || (check.failedElsewhere && check.status === "still_failing")
       ? `Error seen again since resolution ${since}. No comparable baseline.`
       : `Nothing to compare. This error did not happen in the stretch right before resolution ${since}, and has not since.`;
   }
   const setup = cohort ? ` ${cohort}` : "";
   const before = `${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}`;
-  if (!check.runsAfter && check.failedElsewhere) {
-    return `Still failing · ${plural(check.failedElsewhere, "run")} since resolution ${since} failed the same way in another setup. Before: ${before} runs hit this error.${setup}`;
+  if (!check.runsAfter && check.failedElsewhere && check.status === "still_failing") {
+    return `Still failing · ${plural(check.failedElsewhere, "run")} since resolution ${since} failed the same way in another setup.${savedElsewhere(check)} Before: ${before} runs hit this error.${setup}`;
   }
   if (!check.runsAfter && check.runsWithoutStep) {
-    return `Not tested yet · ${plural(check.runsWithoutStep, "run")} since resolution ${since}, but none reached the step that failed. Run the input that failed before, or check whether the step was removed or renamed. Before: ${before} runs hit this error.${setup}`;
+    return `Not tested yet · ${plural(check.runsWithoutStep, "run")} since resolution ${since}, but none reached the step that failed. Run the input that failed before, or check whether the step was removed or renamed. Before: ${before} runs hit this error.${elsewhere(check)}${setup}`;
   }
   if (!check.runsAfter) {
-    return `Not tested yet · no runs since resolution ${since}. Run the input that failed before to check the fix. Before: ${before} runs hit this error.${setup}`;
+    return `Not tested yet · no runs since resolution ${since}. Run the input that failed before to check the fix. Before: ${before} runs hit this error.${elsewhere(check)}${setup}`;
   }
   const recent = check.recent ? ` Last ${check.recent.hours} hours: ${compactNumber(check.recent.failed)} of ${compactNumber(check.recent.runs)}.` : "";
-  if (check.status === "too_early" || check.status === "weak_baseline") return `${unprovenLine(check, since, before)}${recent}${setup}`;
-  const elsewhere = check.failedElsewhere ? ` ${plural(check.failedElsewhere, "run")} failed the same way in another setup.` : "";
+  if (check.status === "too_early" || check.status === "weak_baseline") return `${unprovenLine(check, since, before)}${elsewhere(check)}${recent}${setup}`;
   const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", recovered: "Runs recover" }[check.status];
   const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" && check.status !== "recovered" ? " The latest run failed this way." : "";
   const saved = check.recoveredAfter ? ` A retry saved ${check.recoveredAfter === check.failedAfter ? "every one" : compactNumber(check.recoveredAfter)} of the runs since, ${compactNumber(check.recoveredBefore ?? 0)} before.` : "";
   const returned = check.returned && check.cleanRunsAfter !== undefined && check.runsSinceReturn
     ? ` The first ${compactNumber(check.cleanRunsAfter)} runs were clean, then ${compactNumber(check.failedAfter)} of the next ${compactNumber(check.runsSinceReturn)} hit it.`
     : "";
-  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${saved}${returned}${latest}${elsewhere}${otherErrors(check)}${recent}${cohort ? ` ${cohort}` : ""}`;
+  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${saved}${returned}${latest}${elsewhere(check)}${otherErrors(check)}${recent}${cohort ? ` ${cohort}` : ""}`;
 }
 function CopyMessage({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

@@ -632,6 +632,9 @@ describe.skipIf(!url)("answers that must not read as fixed", () => {
     const saved = (list: Step[]) => list.flatMap((step) => [step, { ...step, error: undefined, spanType: "run_end" }]);
     const steps = [...runs("b", 10, 9, 3, { error }), ...saved(runs("a", 20, 0.9, 0.1, { error })), ...saved(runs("s", 2, 0.5, 0.1, { error, environment: "staging" }))];
     expect(await check("retry_all", "b0", steps)).toMatchObject({ failedElsewhere: 2, status: "recovered" });
+    const once = saved([{ run: "s", hoursAgo: 0.2, error, environment: "staging" }]);
+    expect(await check("retry_one", "b0", [...runs("b", 10, 9, 3, { error }), ...runs("a", 20, 0.9, 0.1), ...once])).toMatchObject({ failedAfter: 0, failedElsewhere: 1, recoveredElsewhere: 1, status: "recovered", runsNeeded: null });
+    expect(await check("retry_early", "b0", [...runs("b", 10, 9, 3, { error }), ...runs("a", 3, 0.9, 0.1), ...once])).toMatchObject({ failedElsewhere: 1, recoveredElsewhere: 1, status: "too_early", runsNeeded: 17 });
     expect(await check("retry_some", "b0", [...steps, { run: "dead", hoursAgo: 0.2, error, environment: "staging" }])).toMatchObject({ failedElsewhere: 3, status: "still_failing" });
   });
 

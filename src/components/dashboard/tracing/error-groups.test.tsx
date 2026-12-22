@@ -172,6 +172,14 @@ describe("ErrorGroupsPanel", () => {
       expect(fixCheckLine({ ...elsewhere, runsAfter: 20 }, clock)).toContain("Still failing · 0 of 20 runs in the checked setup hit this error since resolution 5m ago, previously 3 of 4. 5 runs failed the same way in another setup.");
       expect(fixCheckLine({ ...elsewhere, runsBefore: 0, failedBefore: 0, runsAfter: 0 }, clock)).toContain("Error seen again");
     });
+    it("names runs a retry saved in another setup without calling it still failing", () => {
+      const saved = { ...few, failedElsewhere: 1, recoveredElsewhere: 1 };
+      expect(fixCheckLine({ ...saved, status: "recovered", runsAfter: 400, runsNeeded: null }, clock)).toMatch(/^Runs recover · 0 of 400 .* 1 run failed the same way in another setup\. A retry saved all of those\./);
+      for (const check of [saved, { ...saved, runsAfter: 0, runsWithoutStep: 0 }, { ...saved, runsAfter: 0, runsWithoutStep: 2 }]) {
+        expect(fixCheckLine(check, clock)).toContain("A retry saved all of those.");
+        expect(fixCheckLine(check, clock)).not.toContain("Still failing");
+      }
+    });
     it("says when the error had already stopped before the fix", () => {
       expect(fixCheckLine({ ...few, status: "weak_baseline", runsBefore: 19, failedBefore: 5, runsAfter: 20, runsNeeded: 8, quietRunsBefore: 14 }, clock)).toContain("It had already stayed away for the last 14 runs before.");
     });

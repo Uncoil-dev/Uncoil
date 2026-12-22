@@ -410,6 +410,7 @@ describe("formatVerify", () => {
     expect(formatVerify({ ...few, runsAfter: 0, runsWithoutStep: 0 })).toContain("Not tested yet: no runs since.");
     expect(formatVerify({ ...few, otherErrorsAfter: 1 })).toContain("1 of 3 runs since failed at the same step with a different error.");
     expect(formatVerify({ ...few, status: "still_failing", runsAfter: 0, failedElsewhere: 5, runsNeeded: null })).toContain("Still failing.\n5 runs since failed this way in another setup.");
+    expect(formatVerify({ ...few, status: "recovered", runsAfter: 400, failedElsewhere: 1, recoveredElsewhere: 1, runsNeeded: null })).toContain("1 run since failed this way in another setup. A retry saved all of those.");
     expect(formatVerify({ ...few, status: "weak_baseline", runsBefore: 19, failedBefore: 5, runsAfter: 20, runsNeeded: 8, quietRunsBefore: 14 })).toContain("It had already stayed away for the last 14 runs before.");
     // An older server sends no runsNeeded: the earlier wording stays.
     expect(formatVerify({ ...few, runsNeeded: undefined })).toContain("Too early to tell: fewer than 20 runs since.");

@@ -76,6 +76,8 @@ export interface VerifyResult {
   runsWithoutStep?: number;
   /** Runs since the fix that failed this way in a setup other than the compared one. Any of them rules out "fixed". Missing from older servers. */
   failedElsewhere?: number;
+  /** Of those, how many a retry saved. */
+  recoveredElsewhere?: number;
   /** Only when the last 30 days were compared: runs right before the fix, after the last failure. */
   quietRunsBefore?: number;
   /** came_back because the fix held for a clean stretch and the failure then returned. */
@@ -151,7 +153,7 @@ export function formatVerify(result: VerifyResult): string {
     ? `The first ${result.cleanRunsAfter} runs since were clean, then ${rate(result.failedAfter, result.runsSinceReturn)} failed this way.`
     : "";
   const saved = result.recoveredAfter ? `A retry saved ${result.recoveredAfter} of those since, ${result.recoveredBefore ?? 0} before.` : "";
-  const elsewhere = result.failedElsewhere ? `${result.failedElsewhere} run${result.failedElsewhere === 1 ? "" : "s"} since failed this way in another setup.` : "";
+  const elsewhere = result.failedElsewhere ? `${result.failedElsewhere} run${result.failedElsewhere === 1 ? "" : "s"} since failed this way in another setup.${result.recoveredElsewhere ? ` A retry saved ${result.recoveredElsewhere === result.failedElsewhere ? "all" : result.recoveredElsewhere} of those.` : ""}` : "";
   const other = result.otherErrorsAfter ? `${rate(result.otherErrorsAfter, result.runsAfter)} since failed at the same step with a different error.` : "";
   const recent = result.recent ? `Last ${result.recent.hours} hours: ${rate(result.recent.failed, result.recent.runs)} failed this way.` : "";
   const cohort = result.cohort;

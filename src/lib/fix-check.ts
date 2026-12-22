@@ -84,6 +84,8 @@ export type FixCheck = FixCounts & {
   runsWithoutStep?: number;
   /** Runs since the fix that failed this way in a setup other than the compared one. Any of them rules out "fixed". */
   failedElsewhere?: number;
+  /** Of those, how many a retry saved. */
+  recoveredElsewhere?: number;
   /**
    * The newest run since the fix (in the compared setup) failed this way. An observed fact that does not depend on the
    * verdict: a check can read "better" while this is true.
@@ -200,13 +202,17 @@ function operationParts(operation: string) {
 export async function checkFix(projectId: string, groupId: string, sinceMs: number, nowMs = Date.now()): Promise<FixCheck> {
   const check = await compareSetup(projectId, groupId, sinceMs, nowMs);
   // Without a setup to compare, every run in the project was counted already.
-  if (!check.cohort) return { ...check, failedElsewhere: 0 };
+  if (!check.cohort) return { ...check, failedElsewhere: 0, recoveredElsewhere: 0 };
   const elsewhere = await failuresElsewhere(projectId, groupId, sinceMs, nowMs, check);
-  if (!elsewhere.runs) return { ...check, failedElsewhere: 0 };
-  const keeps = check.status === "better" || check.status === "came_back" || (check.status === "recovered" && elsewhere.recovered === elsewhere.runs);
+  if (!elsewhere.runs) return { ...check, failedElsewhere: 0, recoveredElsewhere: 0 };
+  // A retry that saved every one of them reads as in the compared setup: the error still happens, but no run ends on it.
+  const saved = elsewhere.recovered === elsewhere.runs;
+  const status = saved ? (check.status === "fixed" ? "recovered" : check.status)
+    : check.status === "better" || check.status === "came_back" ? check.status : "still_failing";
   const newer = !check.lastFailedAt || elsewhere.at > check.lastFailedAt;
   return {
-    ...check, failedElsewhere: elsewhere.runs, runsNeeded: null, status: keeps ? check.status : "still_failing", returned: keeps && check.returned,
+    ...check, status, failedElsewhere: elsewhere.runs, recoveredElsewhere: elsewhere.recovered,
+    runsNeeded: status === "too_early" || status === "weak_baseline" ? check.runsNeeded : null,
     ...(newer && { lastFailedRunId: elsewhere.run, lastFailedAt: elsewhere.at }),
   };
 }

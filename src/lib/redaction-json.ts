@@ -112,7 +112,9 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
       const closed = frame;
       frame = closed.parent!;
       // A validation error lists what is wrong with a secret field, not the secret.
-      const masked = closed.hidden && !(closed.values > 0 && closed.onlyReasons);
+      // An empty object or list has nothing to hide, and being empty is often the clue.
+      const isEmpty = nextChar(text, closed.from + 1) === char;
+      const masked = closed.hidden && !isEmpty && !(closed.values > 0 && closed.onlyReasons);
       if (masked) {
         leaves.length = closed.leaves;
         leaves.push({ from: closed.from, to: at + 1, key: closed.key, frame, masked: true });

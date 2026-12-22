@@ -633,6 +633,17 @@ test("words that explain an error can be a passphrase in any other text", () => 
   }
 });
 
+test("an empty object or list under a secret name stays, and nothing in a filled or cut one does", () => {
+  for (const text of ['{"cookies":[],"rows":[]}', '{"token":{},"password":[ ]}', '{"log":"{\\"token\\":{}}"}']) {
+    assert.equal(redactPayload(text), text);
+    assert.equal(redactErrorText(text), text);
+  }
+  for (const text of [
+    `{"password":[[],"${HIDDEN}"]}`, `{"password":{"a":{},"b":"${HIDDEN}"}}`, `{"password":{"${HIDDEN}":null}}`, `{"password":{"${HIDDEN}":[]}}`,
+    `{"password":[{},{"v":"${HIDDEN}`, `{"password":{"${HIDDEN}`, `{"password":[],"token":["${HIDDEN}`, `{"password":[[],["${HIDDEN}"]… [truncated 9 chars]`,
+  ]) assert.ok(!redactPayload(text).includes(HIDDEN), redactPayload(text));
+});
+
 test("secrets named in an ordinary sentence are hidden", () => {
   for (const text of [
     `401 {"error":{"message":"Incorrect API key provided: ${HIDDEN}. You can find it"}}`, `invalid token ${HIDDEN}`, `password ${HIDDEN} was rejected`, `password "${HIDDEN}" is wrong`,

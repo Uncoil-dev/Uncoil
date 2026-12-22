@@ -91,7 +91,7 @@ export function AboutWhy() {
         <div>
           <h2 id="about-why" className={H2}>Agents fail quietly.</h2>
           <p className={`mt-8 max-w-xl text-black/75 ${BODY}`}>
-            A run ends, the log looks fine, and the step that actually went wrong is a few lines up with nothing pointing at it. I wanted to see that step, so I built something that shows it.
+            A run ends, the log looks fine, and the step that actually went wrong is a few lines up with nothing pointing at it. I wanted every step in front of me, so I built something that shows them.
           </p>
           <div className="mt-8 flex w-fit border-2 border-[#090909]" role="group" aria-label="Show the run as">
             {(["log", "step"] as const).map((v) => (

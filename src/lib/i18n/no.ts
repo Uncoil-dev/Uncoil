@@ -18,7 +18,7 @@ export const no: Copy = {
     badge: "TypeScript SDK v0.4.0 · OpenAI, Anthropic og LangGraph",
     heroA: "Se agenten din",
     heroB: "tenke.",
-    lede: "Uncoil gjør hver agentkjøring om til et kart du kan lese. Hvert modellkall, verktøykall, nytt forsøk og hver krone, koblet sammen, så du ser nøyaktig hvor det gikk galt.",
+    lede: "Uncoil gjør hver agentkjøring om til et kart du kan lese. Hvert modellkall, verktøykall, nytt forsøk og hver krone, koblet sammen, så du ser nøyaktig hvilket steg som feilet.",
     ctaPrimary: "Start gratis",
     ctaSecondary: "Se demoen",
     works: "Fungerer med",
@@ -27,7 +27,7 @@ export const no: Copy = {
     steps: [
       ["Pakk inn", "Pakk inn agentens startpunkt én gang. Alt annet fungerer som før."],
       ["Kjør", "Kjør som vanlig. Hvert modellkall, verktøykall og nytt forsøk registreres som en span."],
-      ["Les", "Åpne kjøringen som et kart. Se hvilket steg som gikk galt, hva det kostet og hvorfor."],
+      ["Les", "Åpne kjøringen som et kart. Se hvilket steg som feilet, feilmeldingen og hva kjøringen kostet."],
     ],
     seeEyebrow: "Det du ser",
     seeTitle: "Hvert steg, med kvittering.",

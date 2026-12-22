@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://www.uncoil.dev"><img src="docs/images/readme-banner.png" alt="Uncoil: see where your AI agent went wrong" width="100%"></a>
+  <a href="https://www.uncoil.dev"><img src="docs/images/readme-banner.png" alt="Uncoil: see where your AI agent failed" width="100%"></a>
 </p>
 
 <p align="center">

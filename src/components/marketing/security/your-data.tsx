@@ -194,7 +194,7 @@ export function YourData() {
             <Card icon="download" title="Download everything" text="Settings, then Data. One JSON file with every trace, step, score, alert, comment, prompt and dataset." className="md:col-span-4">
               {({ play }) => <ExportFile play={play} />}
             </Card>
-            <Card icon="erase" title="Delete a project" text="Type the name and DELETE. Trace storage is cleared first; if that fails, nothing is deleted. Then every record goes and the key stops working." className="md:col-span-2">
+            <Card icon="erase" title="Delete a project" text="Type the name and DELETE. Trace storage is cleared first; if that fails, nothing is deleted. Then its records go and the key stops working. Payment records stay." className="md:col-span-2">
               {(p) => <DeleteProject {...p} />}
             </Card>
             <Card icon="person" title="Erase one person" text="Find their runs by end user id or session id, check the count, confirm. Kept runs go too; the audit log notes it without the id." className="md:col-span-2">
@@ -203,7 +203,7 @@ export function YourData() {
             <Card icon="server" title="Backups roll off" text={`Backups are not kept past ${BACKUP_DAYS} days, so deleted data is gone from them within ${BACKUP_DAYS} days.`} className="md:col-span-2">
               {({ play }) => <Backups play={play} />}
             </Card>
-            <Card icon="clock" title="Clean-up, every day" text="Data older than your plan keeps is deleted every day and cannot be brought back." className="md:col-span-2">
+            <Card icon="clock" title="Clean-up, every day" text="Runs, steps, scores and sessions older than your plan keeps are deleted every day. Alerts, comments and AI check results stay until you delete the project." className="md:col-span-2">
               {({ play }) => <Retention play={play} />}
             </Card>
           </div>

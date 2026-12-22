@@ -47,7 +47,8 @@ const PROJECT_TABLES = {
 
 /**
  * Tables removed on delete but never exported: they hold share tokens, webhook addresses, or
- * derived model output rather than the customer's own records.
+ * derived model output rather than the customer's own records. Two tables with a projectId stay out on purpose:
+ * aiCheckTopups holds payment records, and deviceLogins rows are cleared within the hour after they expire.
  */
 const PURGE_ONLY_TABLES = {
   sharedTraces: "by_projectId_and_runId",
@@ -65,13 +66,23 @@ const PURGE_ONLY_TABLES = {
   keptRuns: "by_projectId_and_keepUntil",
   // When data last arrived, for live dashboard refresh.
   projectActivity: "by_projectId",
+  // AI-written causes, fix notes and setup warnings can quote the project's own text.
+  errorGroupExplanations: "by_projectId_and_signature",
+  fixes: "by_projectId_and_fingerprint",
+  setupNotices: "by_projectId",
+  // Counters and send times, of no use once the project is gone.
+  failureEmails: "by_projectId",
+  monthlySpans: "by_projectId_and_monthStart",
+  aiCheckUsage: "by_projectId_and_day",
+  aiCheckMonthlyUsage: "by_projectId_and_month",
+  aiCheckDaily: "by_projectId_and_day",
 } as const;
 
 type ExportableTable = keyof typeof PROJECT_TABLES;
 type ProjectTable = ExportableTable | keyof typeof PURGE_ONLY_TABLES;
 const TABLE_INDEXES: Record<ProjectTable, string> = { ...PROJECT_TABLES, ...PURGE_ONLY_TABLES };
 const TABLE_NAMES = Object.keys(PROJECT_TABLES) as ExportableTable[];
-const PURGE_NAMES = Object.keys(TABLE_INDEXES) as ProjectTable[];
+export const PURGE_NAMES = Object.keys(TABLE_INDEXES) as ProjectTable[];
 const NOT_EXPORTED: ExportableTable[] = ["analyticsStatsCache", "runSpanCache", "costCounters", "llmConnections"];
 const EXPORT_TABLES = TABLE_NAMES.filter((name) => !NOT_EXPORTED.includes(name));
 

@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
+import { PURGE_NAMES } from "./projectData";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -115,6 +116,28 @@ test("delete also clears share links, alert history, budgets, halts, summaries, 
   for (const table of ["sharedTraces", "alertDeliveries", "alertQuietHours", "costBudgets", "guardHalts", "weeklySummaries", "topicMaps", "topics", "traceSummaries", "scoreConfigs", "resolvedErrorGroups"] as const) {
     expect(await t.run((ctx) => ctx.db.query(table).collect()), table).toHaveLength(0);
   }
+});
+
+test("delete clears every table that holds project rows, except payment records and short-lived sign-in codes", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("errorGroupExplanations", { projectId, signature: "sig", cause: "customer text", fix: "f", createdAt: 0 });
+    await ctx.db.insert("fixes", { projectId, fingerprint: "fp", note: "customer text", createdAt: 0 });
+    await ctx.db.insert("setupNotices", { projectId, kind: "no_data", subject: "", message: "m", createdAt: 0 });
+    await ctx.db.insert("failureEmails", { projectId, sentAt: 0 });
+    await ctx.db.insert("monthlySpans", { projectId, monthStart: "2026-01-01", spans: 1, complete: true });
+    await ctx.db.insert("aiCheckUsage", { projectId, day: "2026-01-01", used: 1 });
+    await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month: "2026-01", used: 1 });
+    await ctx.db.insert("aiCheckDaily", { projectId, day: "2026-01-01", judge: 1, tests: 0 });
+  });
+  await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
+  await t.finishAllScheduledFunctions(() => {});
+
+  const kept = ["aiCheckTopups", "deviceLogins"];
+  const withProject = Object.entries(schema.tables).filter(([, table]) => "projectId" in ((table.validator as { fields?: object }).fields ?? {})).map(([name]) => name);
+  expect(withProject.length).toBeGreaterThan(40);
+  expect(withProject.filter((name) => !(PURGE_NAMES as string[]).includes(name)).sort()).toEqual(kept);
+  for (const name of PURGE_NAMES) expect(await t.run((ctx) => ctx.db.query(name).collect()), name).toHaveLength(0);
 });
 
 test("stored model keys are deleted with the project and never exported", async () => {

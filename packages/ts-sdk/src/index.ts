@@ -1283,16 +1283,80 @@ export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, 
 }
 
 /**
- * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
- * inside it hangs from. The root is sent as run_end (or error) when the call settles.
+ * Keep one run open while an async generator agent is read. Its code runs inside the run only between a call to `next`
+ * and the next `yield`, so what the reader does in between, or another stream, never lands in it.
  */
-export function traceAgent<T extends (...args: any[]) => Promise<any>>(
+function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: Step) => Promise<void>) => Promise<void>): AsyncGenerator<any, any, any> {
+  const items: unknown[] = [];
+  let run: { ready: Promise<void>; end: (error?: { cause: unknown }) => Promise<void> } | undefined;
+  let context: ReturnType<typeof currentTraceContext>;
+  let root: Step;
+
+  const start = () => {
+    let settle!: (error?: { cause: unknown }) => void;
+    const ended = new Promise<void>((resolve, reject) => { settle = (error) => error ? reject(error.cause) : resolve(); });
+    let finished!: Promise<void>;
+    const ready = new Promise<void>((resolve, reject) => {
+      finished = open((step) => {
+        // Set now and filled as items pass, so a stream that is stopped early still shows what it sent.
+        step.setOutput(items);
+        context = currentTraceContext();
+        root = step;
+        resolve();
+        return ended;
+      });
+      finished.catch(reject);
+    });
+    run = { ready, end: (error) => { settle(error); return finished; } };
+  };
+
+  const forward = async (call: () => Promise<IteratorResult<any, any>>, readerLeft = false) => {
+    // A stream closed before its first item never ran the agent, so there is no run to record.
+    if (!run) return call();
+    await run.ready;
+    let result: IteratorResult<any, any>;
+    try {
+      result = await stepContext.run(context!, call);
+    } catch (error) {
+      await run.end({ cause: error });
+      throw error;
+    }
+    if (!result.done) {
+      // Items past this count could never fit in the recorded output, so a long stream is not kept in memory.
+      if (items.length < MAX_PAYLOAD_CHARS) items.push(result.value);
+    } else if (readerLeft) {
+      root!.metadata.cancelled = true;
+      await run.end().catch(() => {}); // recorded on the run; a reader that already left gets no error
+    } else {
+      await run.end();
+    }
+    return result;
+  };
+
+  return Object.assign(Object.create(Object.getPrototypeOf(stream)), {
+    next: (...value: [] | [unknown]) => { if (!run) start(); return forward(() => stream.next(...value)); },
+    return: (value: unknown) => forward(() => stream.return(value), true),
+    throw: (error: unknown) => forward(() => stream.throw(error)),
+  });
+}
+
+/**
+ * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
+ * inside it hangs from. The root is sent as run_end (or error) when the call settles, or when the stream ends for an
+ * agent written as an `async function*`.
+ */
+export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGenerator<any, any, any>>(
   func: T,
   config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy | 'safe' } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
-  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, input: args, maxSteps: config.maxSteps, guard: config.guard })) as T;
+  const record = <R>(args: any[], fn: (step: Step) => R | Promise<R>) =>
+    span<R>(name, fn, { type: 'agent', client, runId: createId(), root: true, input: args, maxSteps: config.maxSteps, guard: config.guard });
+  if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {
+    return ((...args: any[]) => traceStream(func(...args) as AsyncGenerator, (body) => record(args, body))) as T;
+  }
+  return ((...args: any[]) => record(args, () => func(...args))) as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */

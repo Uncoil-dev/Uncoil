@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { span, traceAgent, llmCall } from "../src/index";
+import { currentRunId, span, traceAgent, llmCall, GuardStopError } from "../src/index";
 
 const apiKey = "uncoil_sk_live_eu_test";
 
@@ -110,5 +110,93 @@ describe("traceAgent maxSteps", () => {
     await traceAgent(async () => { await span("a", () => 1); await span("b", () => 2); }, { apiKey, maxSteps: 2 })();
     await traceAgent(async () => { for (let i = 0; i < 20; i++) await span("c", () => i); }, { apiKey })();
     expect(sent.some((s) => s.toolName === "loop_aborted")).toBe(false);
+  });
+});
+
+describe("traceAgent with an async generator", () => {
+  const steps = async function* answer(name = "x") {
+    await span(`${name}-model`, () => "reply", { type: "llm" });
+    yield `${name}1`;
+    await span(`${name}-search`, () => "doc", { type: "tool" });
+    yield `${name}2`;
+    return "end";
+  };
+  /** Check that everything sent is one run with these steps under one root, and return the root. */
+  const oneRun = (sent: Array<Record<string, unknown>>, names: string[]) => {
+    const root = sent[sent.length - 1]!;
+    expect(sent.map((s) => s.toolName)).toEqual([...names, "answer"]);
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
+    for (const step of sent.slice(0, -1)) expect(step.parentSpanId).toBe(root.spanId);
+    return root;
+  };
+
+  it("is one run for the whole stream", async () => {
+    const sent = recordFetch();
+    const seen: string[] = [];
+    for await (const item of traceAgent(steps, { apiKey })()) {
+      seen.push(item);
+      expect(currentRunId()).toBe("unknown");
+    }
+    expect(seen).toEqual(["x1", "x2"]);
+    expect(oneRun(sent, ["x-model", "x-search"])).toMatchObject({ spanType: "run_end", output: '["x1","x2"]' });
+  });
+
+  it("ends the run when the reader stops early", async () => {
+    const sent = recordFetch();
+    for await (const _ of traceAgent(steps, { apiKey })()) break;
+    expect(oneRun(sent, ["x-model"])).toMatchObject({ spanType: "run_end", output: '["x1"]', metadata: { cancelled: true } });
+  });
+
+  it("fails the run when a tool breaks halfway, and rethrows the same error", async () => {
+    const sent = recordFetch();
+    const error = new TypeError("search is down");
+    const agent = traceAgent(async function* answer() {
+      yield 1;
+      await span("search", () => { throw error; }, { type: "tool" });
+    }, { apiKey })();
+    await agent.next();
+    await expect(agent.next()).rejects.toBe(error);
+    expect(oneRun(sent, ["search"])).toMatchObject({ spanType: "error", errorMessage: "search is down" });
+  });
+
+  it("keeps two streams read in turns apart", async () => {
+    const sent = recordFetch();
+    const agent = traceAgent(steps, { apiKey });
+    const [a, b] = [agent("a"), agent("b")];
+    for (let i = 0; i < 3; i++) { await a.next(); await b.next(); }
+    const runs = [...new Set(sent.map((s) => s.runId))].map((id) => sent.filter((s) => s.runId === id).map((s) => s.toolName));
+    expect(runs).toEqual([["a-model", "a-search", "answer"], ["b-model", "b-search", "answer"]]);
+  });
+
+  it("passes next, throw, return and the return value through like the plain generator", async () => {
+    recordFetch();
+    const plain = async function* answer(): AsyncGenerator<string, string, string> {
+      const got = yield "start";
+      try { yield got; } catch (error) { yield `caught ${error}`; }
+      try { yield "last"; } finally { yield "cleanup"; }
+      return "end";
+    };
+    const drive = async (g: AsyncGenerator<string, string, string>) =>
+      [await g.next(), await g.next("hi"), await g.throw("k"), await g.next(), await g.return("left"), await g.next(), await g.next()];
+    const traced = traceAgent(plain, { apiKey });
+    expect(await drive(traced())).toEqual(await drive(plain()));
+    // Several reads asked for at once are answered in order.
+    const queued = traced();
+    expect(await Promise.all([queued.next(), queued.next("two")])).toEqual([{ value: "start", done: false }, { value: "two", done: false }]);
+    await queued.return("");
+  });
+
+  it("records nothing for a stream that is closed before it is read", async () => {
+    const sent = recordFetch();
+    await traceAgent(steps, { apiKey })().return("end");
+    expect(sent).toEqual([]);
+  });
+
+  it("applies the guard to the whole stream", async () => {
+    const sent = recordFetch();
+    const agent = traceAgent(steps, { apiKey, guard: { maxSteps: 1 } })();
+    await agent.next();
+    await expect(agent.next()).rejects.toBeInstanceOf(GuardStopError);
+    expect(sent[sent.length - 1]).toMatchObject({ toolName: "answer", spanType: "error", errorType: "GuardStopError" });
   });
 });

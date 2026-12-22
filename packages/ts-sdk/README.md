@@ -119,6 +119,19 @@ message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage). Inp
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
+### Agents that stream
+
+An agent written as an `async function*` stays one run until its stream ends, with every model call and tool inside it:
+
+```ts
+export const answer = traceAgent(async function* (question: string) {
+  for await (const chunk of streamModel(question)) yield chunk;
+});
+```
+
+If the reader stops early (`break`, or `return()` on the stream), the run ends as completed with what was sent so far and
+`cancelled: true` in its metadata. Compile to ES2018 or newer, so the function is still an async generator when it runs.
+
 ### Stop runaway loops
 
 Pass `maxSteps` to `traceAgent` to cap how many steps one run may start (nested steps count). When the

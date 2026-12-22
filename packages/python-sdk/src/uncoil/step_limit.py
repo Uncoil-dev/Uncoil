@@ -30,10 +30,6 @@ def open_limit(max_steps: Optional[int]) -> "contextvars.Token":
     return _limit.set(StepLimit(max_steps) if valid else None)  # type: ignore[arg-type]
 
 
-def close_limit(token: "contextvars.Token") -> None:
-    _limit.reset(token)
-
-
 def count_step() -> Optional[StepLimit]:
     """Count one more step. Raises StepLimitError once the run has started more than its limit."""
     limit = _limit.get()

@@ -108,6 +108,21 @@ message. Concurrent runs (threads or asyncio tasks) stay in separate traces. Inp
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
+### Agents that stream
+
+A function that streams its answer with `yield` works the same way, async or not. The run stays open until the stream
+ends, with every model call and tool inside it, also when a web framework such as FastAPI reads the stream:
+
+```python
+@uncoil.trace_agent()
+def answer(question):
+    for chunk in stream_model(question):
+        yield chunk
+```
+
+If the reader stops early, the run ends as completed with what was sent so far and `cancelled: true` in its metadata.
+Decorate the function that has the `yield` in it: a function that only returns another generator ends its run at once.
+
 ### Stop runaway loops
 
 Pass `max_steps` to `trace_agent` to cap how many steps one run may start (nested steps count). When the next

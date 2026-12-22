@@ -21,11 +21,12 @@ from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from .release import resolve_release
-from .step_limit import StepLimitError, open_limit, close_limit, count_step
+from .step_limit import StepLimitError, open_limit, count_step, _limit as _current_limit
 from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
 from .spool import Spool
 from . import _signals
+from ._streams import StreamStep, elapsed_ms, restore, wrap_generator
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -1353,7 +1354,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         try:
             reserved = guard_state.before_step(guard_step)
         except GuardStopError as stop:
-            if run_token is not None: _current_run.reset(run_token)
+            if run_token is not None: restore(_current_run, run_token, run_id)
             _mark_failed_step(stop, name)
             raise
     guard_token = _current_guard.set(guard_state) if root else None
@@ -1362,10 +1363,13 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         deadline = threading.Timer(guard.max_duration_ms / 1000, guard_state.enforce_deadline)
         deadline.daemon = True
         deadline.start()
-    client_token = _current_client.set(_client(client))
-    trace_token = _current_trace.set(name if root else _current_trace.get())
+    step_client = _client(client)
+    client_token = _current_client.set(step_client)
+    trace_name = name if root else _current_trace.get()
+    trace_token = _current_trace.set(trace_name)
     span_token = _current_span.set(current.id)
     limit_token = open_limit(max_steps) if root else None
+    limit = _current_limit.get()
     started = time.time()
     error: Optional[BaseException] = None
     try:
@@ -1391,11 +1395,11 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             raise error
         raise
     finally:
-        _current_span.reset(span_token)
+        restore(_current_span, span_token, current.id)
         payload: Dict[str, Any] = {
             "spanId": current.id, "spanType": current.span_type, "toolName": current.name,
             "input": current.input, "output": current.output if error is None else str(error),
-            "latencyMs": int((time.time() - started) * 1000), "costUsd": 0,
+            "latencyMs": elapsed_ms(started), "costUsd": 0,
             "createdAt": datetime.fromtimestamp(started, timezone.utc).isoformat().replace("+00:00", "Z"), "metadata": current.metadata,
             **current.fields,
         }
@@ -1421,13 +1425,17 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             if guard_state and root:
                 guard_state.close()
             if guard_token is not None:
-                _current_guard.reset(guard_token)
+                restore(_current_guard, guard_token, guard_state)
             if limit_token is not None:
-                close_limit(limit_token)
+                restore(_current_limit, limit_token, limit)
             if run_token is not None:
-                _current_run.reset(run_token)
-            _current_client.reset(client_token)
-            _current_trace.reset(trace_token)
+                restore(_current_run, run_token, run_id)
+            restore(_current_client, client_token, step_client)
+            restore(_current_trace, trace_token, trace_name)
+
+
+# What a stream puts in place while its own code runs; see _streams.py.
+_STREAM_VARIABLES = (_current_run, _last_run, _current_span, _current_client, _current_trace, _trace_fields, _current_guard, _current_limit)
 
 
 def _describer(func: Callable[..., Any], capture_input: bool = True) -> Callable[[tuple, Dict[str, Any]], Any]:
@@ -1460,27 +1468,10 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
         describe = _describer(func, capture_input)
 
         # A generator function returns at once, so the step must stay open until the stream is consumed.
-        if inspect.isasyncgenfunction(func):
-            @functools.wraps(func)
-            async def asyncgen_wrapper(*args, **kwargs):
-                items: List[Any] = []
-                with span(step_name, type=type, input=describe(args, kwargs), client=client) as step:
-                    async for item in func(*args, **kwargs):
-                        items.append(item)
-                        yield item
-                    if capture_output: step.set_output(items)
-            return cast(_F, asyncgen_wrapper)
-
-        if inspect.isgeneratorfunction(func):
-            @functools.wraps(func)
-            def gen_wrapper(*args, **kwargs):
-                items: List[Any] = []
-                with span(step_name, type=type, input=describe(args, kwargs), client=client) as step:
-                    for item in func(*args, **kwargs):
-                        items.append(item)
-                        yield item
-                    if capture_output: step.set_output(items)
-            return cast(_F, gen_wrapper)
+        if inspect.isgeneratorfunction(func) or inspect.isasyncgenfunction(func):
+            def open_stream(args, kwargs):
+                return StreamStep(span(step_name, type=type, input=describe(args, kwargs), client=client), _STREAM_VARIABLES, {}, MAX_PAYLOAD_CHARS, capture_output)
+            return cast(_F, wrap_generator(func, open_stream))
 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)
@@ -1532,19 +1523,19 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 client = UncoilClient(environment=environment, release=release, deployment_id=deployment_id, session_id=session_id, end_user_id=end_user_id, tags=tags)
             return client
 
-        # An async generator function returns at once, so the trace must stay open until the stream is consumed.
-        if inspect.isasyncgenfunction(func):
-            @functools.wraps(func)
-            async def asyncgen_wrapper(*args, **kwargs):
+        # A generator function returns at once, so the trace must stay open until the stream is consumed.
+        if inspect.isgeneratorfunction(func) or inspect.isasyncgenfunction(func):
+            @contextlib.contextmanager
+            def open_run(args, kwargs):
                 run_id = str(uuid.uuid4())
                 _last_run.set(run_id)
-                items: List[Any] = []
-                with span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
-                    async for item in func(*args, **kwargs):
-                        items.append(item)
-                        yield item
-                    step.set_output(items)
-            return cast(_F, asyncgen_wrapper)
+                root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
+                try:
+                    with StreamStep(root, _STREAM_VARIABLES, {_trace_fields: trace_fields}, MAX_PAYLOAD_CHARS) as stream:
+                        yield stream
+                finally:
+                    _last_run.set(run_id)
+            return cast(_F, wrap_generator(func, open_run))
 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)

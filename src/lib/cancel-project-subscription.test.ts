@@ -5,13 +5,13 @@ const active = { status: "active", cancel_at_period_end: false };
 const client = (state: { status: string; cancel_at_period_end: boolean; cancel_at?: number | null }) => ({ retrieve: vi.fn(async () => state), update: vi.fn(async (): Promise<unknown> => ({})) });
 
 describe("cancelProjectSubscription", () => {
-  beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); });
+  beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); vi.spyOn(console, "warn").mockImplementation(() => {}); });
   afterEach(() => { vi.restoreAllMocks(); });
 
   it("turns off renewal at period end for the project's subscription", async () => {
     const subscriptions = client(active);
     expect(await cancelProjectSubscription({ subscriptions }, "sub_fake123", "proj1")).toBe(true);
-    expect(subscriptions.update).toHaveBeenCalledWith("sub_fake123", { cancel_at_period_end: true });
+    expect(subscriptions.update).toHaveBeenCalledWith("sub_fake123", { cancel_at_period_end: true }, expect.objectContaining({ timeout: 10_000 }));
   });
 
   it("leaves a subscription alone that has ended or is already set to end", async () => {

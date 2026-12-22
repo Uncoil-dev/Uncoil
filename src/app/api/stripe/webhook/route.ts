@@ -4,6 +4,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getStripe, isCancelling, planForPrice } from "@/lib/stripe";
+import { cancelProjectSubscription } from "@/lib/cancel-project-subscription";
 import { getDeploymentRegion } from "@/lib/regions";
 import { aiCheckLevelForCents } from "@/lib/ai-check-packs";
 import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
@@ -94,6 +95,9 @@ export async function POST(request: Request) {
         level: aiCheckLevelForCents(subscription.items.data[0]?.price.unit_amount) || (AI_CHECK_LEVELS as readonly number[]).find((level) => level === Number(subscription.metadata.level)) || 0,
         eventCreated: event.created,
       });
+      if (result.projectDeleted && !(await cancelProjectSubscription(stripe, subscription.id, subscription.metadata.projectId))) {
+        return new NextResponse("Subscription of a deleted project could not be stopped", { status: 500 });
+      }
       if (!result.synced) return skippedMissingProject(event);
       // A second level bought for the same project (two checkouts at once) is cancelled so only one bills.
       if (result.cancelDuplicate) await cancelIgnoringGone(stripe, result.cancelDuplicate);

@@ -53,26 +53,27 @@ async function setup() {
   state.subscriptions = Object.fromEntries(["sub_account", "sub_level", "sub_extra"].map((id) => [id, { status: "active", cancel_at_period_end: false }]));
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   state.client = owner;
+  const setAccount = (set: object) => t.run(async (ctx) => { const account = await ctx.db.query("billingAccounts").first(); await ctx.db.patch(account!._id, set); });
   const viaRoute = (name = "Acme") => deleteProjectCompletely(projectId, name, "DELETE", (async (_url: string, init: RequestInit) =>
     POST(new Request("https://uncoil.dev/x", init) as never, { params: Promise.resolve({ projectId }) })) as typeof fetch);
   const left = async () => ({
     project: (await t.run((ctx) => ctx.db.get(projectId))) !== null,
     traces: state.traces.has(projectId),
     renewing: Object.keys(state.subscriptions).filter((id) => !state.subscriptions[id].cancel_at_period_end),
-    listed: (await t.run((ctx) => ctx.db.query("projectDeletions").collect())).length,
+    unfinished: (await t.run((ctx) => ctx.db.query("projectDeletions").collect())).filter((row) => !row.finishedAt).length,
   });
   const job = (later = 0) => finishProjectDeletions(t as never, SECRET, Date.now() + later);
-  return { t, projectId, owner, viaRoute, left, job };
+  return { t, projectId, owner, setAccount, viaRoute, left, job };
 }
-const untouched = { project: true, traces: true, renewing: ["sub_account", "sub_level", "sub_extra"], listed: 0 };
+const untouched = { project: true, traces: true, renewing: ["sub_account", "sub_level", "sub_extra"], unfinished: 0 };
 
 test("a delete button stops the project's subscriptions, clears its traces and keeps the account's own plan", async () => {
   const { viaRoute, left, job } = await setup();
   await viaRoute();
-  expect(await left()).toEqual({ project: false, traces: false, renewing: ["sub_account"], listed: 1 });
+  expect(await left()).toEqual({ project: false, traces: false, renewing: ["sub_account"], unfinished: 1 });
   expect(state.traces.has("other")).toBe(true);
   expect(await job(HOUR)).toBe(0);
-  expect((await left()).listed).toBe(0);
+  expect((await left()).unfinished).toBe(0);
 });
 
 test("nothing is deleted when Stripe cannot be reached or the name is wrong", async () => {
@@ -103,24 +104,55 @@ test("a project whose AI check level was stopped earlier can still be deleted", 
 test("a deletion that reached only the database is finished by the daily job, which keeps trying until both are done", async () => {
   const { owner, projectId, left, job } = await setup();
   await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
-  expect(await left()).toMatchObject({ project: false, traces: true, listed: 1 });
+  expect(await left()).toMatchObject({ project: false, traces: true, unfinished: 1 });
 
   state.down.add("stripe");
   expect(await job(HOUR)).toBe(1);
-  expect(await left()).toMatchObject({ traces: false, renewing: ["sub_account", "sub_level", "sub_extra"], listed: 1 });
+  expect(await left()).toMatchObject({ traces: false, renewing: ["sub_account", "sub_level", "sub_extra"], unfinished: 1 });
 
   state.down.clear();
   // A step that was still on its way when the traces were cleared.
   state.traces.add(projectId);
   expect(await job(HOUR)).toBe(0);
-  expect(await left()).toEqual({ project: false, traces: false, renewing: ["sub_account"], listed: 0 });
+  expect(await left()).toEqual({ project: false, traces: false, renewing: ["sub_account"], unfinished: 0 });
 });
 
 test("a fresh deletion stays listed, since steps can still arrive for a while", async () => {
   const { viaRoute, left, job } = await setup();
   await viaRoute();
   expect(await job()).toBe(0);
-  expect((await left()).listed).toBe(1);
+  expect((await left()).unfinished).toBe(1);
+});
+
+test.each(["canceled", "incomplete_expired"])("an old plan moves to an account whose own plan is %s and keeps running", async (status) => {
+  const { t, viaRoute, left, setAccount } = await setup();
+  await setAccount({ stripeSubscriptionStatus: status });
+  await viaRoute();
+  expect((await left()).renewing).toEqual(["sub_account", "sub_extra"]);
+  expect((await t.run((ctx) => ctx.db.query("billingAccounts").first()))?.stripeSubscriptionId).toBe("sub_extra");
+});
+
+test("the daily job leaves a plan alone that the account has started using since the deletion", async () => {
+  const { viaRoute, left, job, setAccount } = await setup();
+  await viaRoute();
+  // The account's own plan ended, the old one took its place, and its owner turned renewal back on.
+  await setAccount({ stripeSubscriptionId: "sub_extra" });
+  state.subscriptions.sub_extra.cancel_at_period_end = false;
+  state.subscriptions.sub_level.cancel_at_period_end = false;
+  expect(await job(HOUR)).toBe(0);
+  expect(await left()).toMatchObject({ renewing: ["sub_account", "sub_extra"], unfinished: 0 });
+});
+
+test("a finished deletion is remembered for a month, so a level paid for at the last moment is recognised", async () => {
+  vi.stubEnv("STRIPE_SYNC_SECRET", "sync_xxxxxxxxxxxx");
+  const { t, projectId, viaRoute, job } = await setup();
+  const latePayment = () => t.mutation(api.billing.setAiCheckLevel, { syncSecret: "sync_xxxxxxxxxxxx", projectId, stripeSubscriptionId: "sub_late", status: "active", level: 20_000 });
+  await viaRoute();
+  await job(HOUR);
+  await job(29 * 24 * HOUR);
+  expect(await latePayment()).toEqual({ synced: false, projectDeleted: true });
+  await job(30 * 24 * HOUR);
+  expect(await latePayment()).toEqual({ synced: false, projectDeleted: false });
 });
 
 test("only project admins can read what would be stopped, and only the job can list or finish deletions", async () => {
@@ -130,8 +162,9 @@ test("only project admins can read what would be stopped, and only the job can l
   expect(await as("org:member")).toBeNull();
   expect(await as("org:admin", "elsewhere")).toBeNull();
   await expect(t.query(api.retention.listProjectDeletions, { jobSecret: "wrong", cursor: null })).rejects.toThrow("unauthorized");
+  await expect(t.query(api.retention.isPlanInUse, { jobSecret: "wrong", stripeSubscriptionId: "sub_extra" })).rejects.toThrow("unauthorized");
   const deletionId = await t.run((ctx) => ctx.db.insert("projectDeletions", { deletedProjectId: projectId, subscriptionIds: [], deletedAt: 0 }));
-  await expect(t.mutation(api.retention.completeProjectDeletion, { jobSecret: "wrong", deletionId })).rejects.toThrow("unauthorized");
+  await expect(t.mutation(api.retention.settleProjectDeletion, { jobSecret: "wrong", deletionId, forget: true })).rejects.toThrow("unauthorized");
 });
 
 test("no screen or route deletes a project through the database alone", () => {

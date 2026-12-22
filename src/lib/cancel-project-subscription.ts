@@ -1,10 +1,14 @@
 type SubscriptionState = { status: string; cancel_at_period_end: boolean; cancel_at?: number | null };
+type RequestOptions = { timeout: number; maxNetworkRetries: number };
 type SubscriptionsClient = {
   subscriptions: {
-    retrieve: (id: string) => Promise<SubscriptionState>;
-    update: (id: string, params: { cancel_at_period_end: boolean }) => Promise<unknown>;
+    retrieve: (id: string, params: object, options: RequestOptions) => Promise<SubscriptionState>;
+    update: (id: string, params: { cancel_at_period_end: boolean }, options: RequestOptions) => Promise<unknown>;
   };
 };
+
+/** Someone is waiting on the delete button, and Stripe's own default is 80 seconds per try. */
+const QUICK: RequestOptions = { timeout: 10_000, maxNetworkRetries: 1 };
 
 /** Stripe no longer has this subscription. Asking with a key for the wrong mode gives the same code, so that is told apart. */
 function isGone(error: unknown) {
@@ -24,15 +28,19 @@ export async function cancelProjectSubscription(
 ): Promise<boolean> {
   try {
     if (!stripe) throw new Error("Stripe is not configured");
-    const current = await stripe.subscriptions.retrieve(subscriptionId);
+    const current = await stripe.subscriptions.retrieve(subscriptionId, {}, QUICK);
     // A project keeps the id of a level its owner stopped earlier, and Stripe refuses changes to an ended subscription.
     const ended = current.status === "canceled" || current.status === "incomplete_expired";
     if (!ended && !current.cancel_at_period_end && current.cancel_at == null) {
-      await stripe.subscriptions.update(subscriptionId, { cancel_at_period_end: true });
+      await stripe.subscriptions.update(subscriptionId, { cancel_at_period_end: true }, QUICK);
     }
     return true;
   } catch (error) {
-    if (isGone(error)) return true;
+    if (isGone(error)) {
+      // Logged because a key for another Stripe account gives the same answer.
+      console.warn(JSON.stringify({ event: "project_delete.subscription_unknown_to_stripe", projectId, subscriptionId }));
+      return true;
+    }
     console.error(
       JSON.stringify({
         event: "project_delete.subscription_cancel_failed",

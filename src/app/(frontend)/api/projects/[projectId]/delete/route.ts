@@ -50,7 +50,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     await convex.mutation(api.projects.deleteProject, { projectId: id, confirmationName: body.confirmationName, confirmationWord: body.confirmationWord });
   } catch (error) {
     console.error("Project deletion failed:", error);
-    return NextResponse.json({ error: `The traces were cleared, but the project could not be deleted.${billingNote} Try again.` }, { status: 500 });
+    return NextResponse.json({ error: `The traces were cleared, but deleting the project did not go through.${billingNote} Reload the page: if the project is still there, try again.` }, { status: 500 });
   }
   return NextResponse.json({ ok: true });
 }

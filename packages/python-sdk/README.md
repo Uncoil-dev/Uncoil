@@ -127,7 +127,8 @@ fire for it. A timeout inside the agent's own code raises `TimeoutError` and fai
 A normal generator that nobody reads any more can show as running until Python cleans it up; that wait is not counted in its
 duration.
 
-An agent that returns a stream made elsewhere stays one run too: a generator, or a FastAPI or Starlette `StreamingResponse`.
+An agent that returns a stream made elsewhere stays one run too: a generator, a FastAPI or Starlette `StreamingResponse`, a
+Flask `Response` with a streamed body, or a Django `StreamingHttpResponse`.
 
 ```python
 @app.post("/chat")
@@ -143,6 +144,19 @@ answer is sent fails the run, and a closed browser tab cancels the agent's work 
 the answer, call `uncoil.flush()` before you return the stream, as in any other handler: the end of the answer then waits
 until the run's last spans are sent, for up to 2 seconds. The chunks are not delayed. If the reader leaves early nothing waits,
 so there those spans are only sent if the app runs again.
+
+Flask and Django work the same way, in sync and async views:
+
+```python
+@app.post("/chat")
+@uncoil.trace_agent()
+def chat():
+    return Response(stream_model(request.json["question"]), mimetype="text/event-stream")
+```
+
+A Flask view may also return the generator itself, alone or with a status and headers. After `uncoil.flush()`, a normal (not
+async) Flask or Django answer is not held up at all: its last spans are waited for when the server closes the response. Files
+from `send_file` and `FileResponse` are left alone, and their run ends at once.
 
 ### Stop runaway loops
 

@@ -8,8 +8,12 @@ import threading
 import time
 import types
 
+import django.conf
+import flask
 import pytest
+from django.http import FileResponse, StreamingHttpResponse
 from starlette.responses import JSONResponse, StreamingResponse
+from werkzeug.test import create_environ
 
 import uncoil
 from uncoil import GuardPolicy, GuardStopError, UncoilClient
@@ -798,3 +802,172 @@ def test_the_end_of_a_stream_does_not_wait_long_for_a_slow_network_and_not_at_al
         next(stream)
         stream.close() if leave else list(stream)
         assert time.monotonic() - started < longest
+
+
+django.conf.settings.configure()
+
+
+def flask_response(body):
+    return flask.Response(body, 201, {"x-a": "1"}, mimetype="text/event-stream")
+
+
+def django_response(body):
+    return StreamingHttpResponse(body, status=201, headers={"x-a": "1", "Content-Type": "text/event-stream"})
+
+
+def serve_wsgi(response, count=None):
+    """Read a Flask or Django response the way a web server does: all of it or `count` pieces, and then always close it."""
+    body = response(create_environ(), lambda *_: None) if isinstance(response, flask.Response) else response
+    pieces = []
+    try:
+        if count != 0:
+            for piece in body:
+                pieces.append(piece)
+                if len(pieces) == count: break
+    except ValueError as error:
+        pieces.append(str(error))
+    finally:
+        body.close()
+    return response.status_code, sorted(response.headers.items()), pieces
+
+
+wsgi = pytest.mark.parametrize("respond", [flask_response, django_response])
+
+
+@both
+@wsgi
+@pytest.mark.parametrize("fail", [False, True])
+def test_a_flask_or_django_response_is_one_run_and_reads_the_same(client, kind, respond, fail):
+    made_here = []
+
+    def view():
+        made_here.append(respond(chunks(fail=fail)))
+        return made_here[-1]
+
+    response = returning_agent(client, kind, view)()
+    assert response is made_here[0]
+    nothing_left_open()
+    answer = serve_wsgi(response)
+    assert answer == serve_wsgi(view()) and answer[2] == ([b"a", "search is down"] if fail else [b"a", b"b"])
+    root = one_run(client, "plan", "search")
+    assert (root["spanType"], root["output"]) == (("error", "search is down") if fail else ("run_end", "ab"))
+    assert "cancelled" not in root["metadata"]
+    nothing_left_open()
+
+
+class LibraryStream:
+    """A stream object of a library: no generator, and with a close() of its own that records a step."""
+
+    def __init__(self):
+        self.left, self.closed = ["a", "b"], []
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if not self.left: raise StopIteration
+        return self.left.pop(0)
+
+    def close(self):
+        self.closed.append(uncoil.current_run_id())
+
+
+@wsgi
+@pytest.mark.parametrize("count", [0, 1, None])
+def test_the_body_of_a_flask_or_django_response_is_closed_once(client, respond, count):
+    body = LibraryStream()
+    response = returning_agent(client, "sync", lambda: respond(body))()
+    assert serve_wsgi(response, count)[2] == [b"a", b"b"][:count]
+    root = one_run(client, "plan")
+    assert root["spanType"] == "run_end" and root["output"] == "ab"[:count]
+    assert root["metadata"].get("cancelled") == (None if count is None else True)
+    # A stream that was left early is closed while its run is still open.
+    assert body.closed == ["unknown" if count is None else root["runId"]]
+    nothing_left_open()
+
+
+@wsgi
+def test_a_visitor_that_leaves_stops_everything_the_agent_was_reading(client, respond):
+    log = []
+
+    def model():
+        try:
+            while True: yield "a"
+        finally:
+            log.append("closed")
+
+    response = returning_agent(client, "sync", lambda: respond(token for token in model()))()
+    gc.disable()
+    try:
+        try:
+            raise OSError("broken pipe")  # what the server is dealing with when it closes the body
+        except OSError:
+            serve_wsgi(response, 1)
+        assert log == ["closed"]
+    finally:
+        gc.enable()
+    assert one_run(client, "plan")["metadata"]["cancelled"] is True
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_a_django_response_with_an_async_body_is_one_run(client, fail):
+    async def read(response):
+        pieces = []
+        try:
+            async for piece in response: pieces.append(piece)
+        except ValueError as error:
+            pieces.append(str(error))
+        return pieces
+
+    def body():
+        return async_chunks(fail=fail)
+
+    response = returning_agent(client, "async", lambda: django_response(body()))()
+    assert asyncio.run(read(response)) == asyncio.run(read(django_response(body())))
+    root = one_run(client, "plan", "search")
+    assert (root["spanType"], root["output"]) == (("error", "search is down") if fail else ("run_end", "ab"))
+
+
+@pytest.mark.parametrize("more", [(201,), ({"x-a": "1"},), (201, {"x-a": "1"})])
+def test_a_flask_view_may_return_its_stream_with_a_status_and_headers(client, more):
+    app = flask.Flask(__name__)
+
+    @app.route("/")
+    @uncoil.trace_agent(client=client)
+    def agent():
+        return (chunks(), *more)
+
+    answer = app.test_client().get("/")
+    assert answer.data == b"ab" and answer.status_code == (201 if 201 in more else 200)
+    assert answer.headers.get("x-a") == ("1" if more[-1] != 201 else None)
+    root = one_run(client, "search")
+    assert root["spanType"] == "run_end" and json.loads(root["output"]) == ["a", "b"]
+
+
+def test_a_tuple_with_a_generator_outside_flask_is_left_as_it_is(client):
+    made_here = (chunks(), 1)
+    assert returning_agent(client, "sync", lambda: made_here)() is made_here
+    assert one_run(client, "plan")["spanType"] == "run_end"
+
+
+def test_a_file_that_the_server_sends_itself_is_left_as_it_is(client):
+    with flask.Flask(__name__).test_request_context():
+        response = returning_agent(client, "sync", lambda: flask.send_file(__file__))()
+    assert type(response.response).__name__ == "FileWrapper"
+    response.close()
+    made_here = FileResponse(open(__file__, "rb"))
+    body = made_here._iterator
+    assert returning_agent(client, "sync", lambda: made_here)()._iterator is body
+    made_here.close()
+    assert [s["spanType"] for s in client.sent if not s.get("parentSpanId")] == ["run_end", "run_end"]
+
+
+@wsgi
+def test_a_flask_or_django_answer_is_complete_before_the_last_spans_are_waited_for(respond):
+    client = SlowSender(0.05)
+    response = uncoil.trace_agent(client=client, name="agent")(lambda: respond(chunks()))()
+    client.flush()
+    body = response.iter_encoded() if isinstance(response, flask.Response) else response
+    assert list(body) == [b"a", b"b"] and client.arrived == []
+    response.close()
+    assert client.arrived == ["search", "agent"]

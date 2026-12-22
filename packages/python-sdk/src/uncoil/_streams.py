@@ -87,7 +87,13 @@ class StreamStep:
         # end of the stream and not a failure of the agent.
         if isinstance(error[1], (GeneratorExit, asyncio.CancelledError)):
             self._opened.metadata["cancelled"] = True
-            error = (GeneratorExit, GeneratorExit(), None)
+            left = GeneratorExit()
+            try:
+                with self.active():
+                    return self._step.__exit__(GeneratorExit, left, None)
+            finally:
+                # Before Python 3.11 this error and its frames keep each other alive, and with them what the agent was reading.
+                left.__traceback__ = left.__context__ = None
         with self.active():
             return self._step.__exit__(*error)
 
@@ -138,22 +144,39 @@ class OpenStep:
         return None
 
     def result(self, value: Any) -> Any:
-        """Record what the function returned, and return what the caller gets. A generator, or a FastAPI or Starlette response
-        with a streamed body, keeps the step open until it was read. The response stays the same object."""
+        """Record what the function returned, and return what the caller gets. A generator, or a FastAPI, Starlette, Flask or
+        Django response with a streamed body, keeps the step open until it was read. The response stays the same object."""
+        returned = self._stream(value)
+        # A Flask view may also return its body with a status or headers: `return tokens(), 200, {"Content-Type": "text/plain"}`.
+        if returned is None and type(value) is tuple and value and _in_flask_request():
+            body = self._stream(value[0])
+            if body is not None: returned = (body, *value[1:])
+        if returned is None:
+            if self._capture_output: self._opened.set_output(value)
+            return value
+        return returned
+
+    def _stream(self, value: Any) -> Any:
+        """What the caller gets instead of a stream, with the step left open, or None when this is no stream."""
         # An old-style coroutine is a generator too, but it is awaited and not read.
         if inspect.isasyncgen(value) or inspect.isgenerator(value) and not inspect.isawaitable(value):
             return self._hand_over(value, _HandedOver(self._step, self._variables, {}, self._max_items, self._capture_output))
-        body = _streamed_body(value)
-        if body is None:
-            if self._capture_output: self._opened.set_output(value)
-            return value
+        found = _streamed_body(value)
+        if found is None: return None
+        body, content_type, replace = found
         try:
-            value.body_iterator = body
+            replace(body)
         except Exception:  # a response class of the app that does not let its body be replaced is left as it is
-            return value
-        stream = _HandedOverBody(self._step, self._variables, {}, self._max_items, self._capture_output)
-        stream.media_type = value.headers.get("content-type") or ""
-        value.body_iterator = self._hand_over(body if inspect.isasyncgen(body) else _as_generator(body), stream)
+            return None
+        settings: Any = (self._step, self._variables, {}, self._max_items, self._capture_output)
+        if hasattr(body, "__aiter__"):
+            stream = _HandedOverBody(*settings)
+            traced = self._hand_over(body if inspect.isasyncgen(body) else _as_generator(body), stream)
+        else:
+            stream = closed = _ClosedBody(*settings)
+            traced = _Body(body, self._hand_over(body if inspect.isgenerator(body) else _as_normal_generator(body), stream), closed)
+        stream.media_type = content_type or ""
+        replace(traced)
         return value
 
     def _hand_over(self, generator: Any, stream: "_HandedOver") -> Any:
@@ -205,6 +228,7 @@ class _HandedOver(StreamStep):
     def dropped(self) -> None:
         # Python calls this before it closes a generator, so one that has started is left to end its own step.
         if not self._started:
+            self._started = True
             self.closed_by_reader()
             try:
                 self.__exit__(GeneratorExit, GeneratorExit(), None)
@@ -241,13 +265,90 @@ class _HandedOverBody(_HandedOver):
         return super().__exit__(*error)
 
 
-def _streamed_body(value: Any) -> Any:
-    """The body of a Starlette (and so FastAPI) response that is sent in pieces, or None."""
-    responses = sys.modules.get("starlette.responses")
-    if responses is None or not isinstance(value, responses.Response):
-        return None
-    body = getattr(value, "body_iterator", None)
-    return body if hasattr(body, "__aiter__") else None
+class _ClosedBody(_HandedOverBody):
+    """The same for a body that is closed by the web server, which happens after the reader got the end of the answer. So that
+    is where the last spans are waited for."""
+
+    def unsent(self) -> Iterator[float]:
+        return iter(())
+
+    def unsent_at_close(self) -> Iterator[float]:
+        yield from super().unsent()
+        self._flushed = False  # a second close does not wait again
+
+
+class _Body:
+    """The body of a Flask or Django response. The server reads it, and always closes it: after the last item, when the reader
+    left, and when it read nothing at all, as for a HEAD request."""
+
+    def __init__(self, source: Any, traced: Any, stream: _ClosedBody):
+        self._source = source
+        self._traced = traced
+        self._stream = stream
+
+    def __iter__(self) -> "_Body":
+        return self
+
+    def __next__(self) -> Any:
+        return next(self._traced)
+
+    def close(self) -> None:
+        stream = self._stream
+        try:
+            # A generator that was being read is closed through its wrapper, which records what its cleanup raises.
+            close = None if stream._started and inspect.isgenerator(self._source) else getattr(self._source, "close", None)
+            if close is not None:
+                with stream.active():
+                    close()
+        finally:
+            self._traced.close()
+            stream.dropped()
+        if not _in_event_loop():
+            for pause in stream.unsent_at_close(): time.sleep(pause)
+
+
+def _loaded(module: str, name: str) -> Any:
+    """Something from a package the app has already imported, or None. The SDK itself never imports a web framework."""
+    return getattr(sys.modules.get(module), name, None)
+
+
+def _in_flask_request() -> bool:
+    has_request_context = _loaded("flask", "has_request_context")
+    return has_request_context is not None and has_request_context()
+
+
+def _streamed_body(value: Any) -> Optional[Tuple[Any, Optional[str], Callable[[Any], None]]]:
+    """For a response that is sent in pieces: its body, its content type, and a function that puts another body in place."""
+    starlette = _loaded("starlette.responses", "Response")  # also FastAPI
+    if starlette is not None and isinstance(value, starlette):
+        body = getattr(value, "body_iterator", None)
+        if not hasattr(body, "__aiter__"): return None
+        return body, value.headers.get("content-type"), functools.partial(setattr, value, "body_iterator")
+
+    werkzeug = _loaded("werkzeug.wrappers", "Response")  # Flask
+    if werkzeug is not None and isinstance(value, werkzeug):
+        body = value.response
+        # A file is handed to the server as it is, which may send it without reading it in Python.
+        if not value.is_streamed or value.direct_passthrough and not inspect.isgenerator(body): return None
+        return body, value.headers.get("content-type"), functools.partial(setattr, value, "response")
+
+    django = _loaded("django.http.response", "StreamingHttpResponse")
+    if django is not None and isinstance(value, django):
+        body = getattr(value, "_iterator", None)
+        if body is None or getattr(value, "file_to_stream", None) is not None: return None  # a file, as above
+
+        def replace(new: Any) -> None:
+            value.streaming_content = new
+            # Django keeps a list of what to close. The old body is closed by the new one, while its step is still open.
+            closers, close = getattr(value, "_resource_closers", []), getattr(body, "close", None)
+            if close in closers: closers.remove(close)
+        return body, value.get("Content-Type"), replace
+    return None
+
+
+def _as_normal_generator(source: Any) -> Any:
+    for item in source:
+        yield item
 
 
 async def _as_generator(source: Any) -> Any:

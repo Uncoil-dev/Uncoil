@@ -374,8 +374,8 @@ async for message in tracer.watch(query(prompt="Hello", options=options), prompt
 
 Tool hooks record each tool call; each assistant turn is a model call with its token usage; the final result carries the run's cost and turn count. A stopped stream marks open steps cancelled.
 
-Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create` APIs,
-including streams; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async
+Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create`, `parse` and `stream`,
+including streams that are stopped early; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async
 context managers, text streams and final messages. Close streams when stopping early. Raw-response
 calls (`with_raw_response.create` for OpenAI chat, Responses and embeddings, and for Anthropic messages) are
 traced too, and you still get the raw response back. Other convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.

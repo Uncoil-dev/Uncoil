@@ -4,12 +4,12 @@ import importlib
 import warnings
 from typing import Any, List
 
-from .integrations import _inside_wrapped, _traced_call
+from .integrations import _inside_wrapped, _traced_call, _traced_stream_helper
 
 # (provider, module, class, methods) - the provider SDKs stay optional; missing ones are skipped.
 _TARGETS = [
-    ("openai", "openai.resources.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["create", "parse"]),
-    ("openai", "openai.resources.responses", ["Responses", "AsyncResponses"], "responses", ["create", "parse"]),
+    ("openai", "openai.resources.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["create", "parse", "stream"]),
+    ("openai", "openai.resources.responses", ["Responses", "AsyncResponses"], "responses", ["create", "parse", "stream"]),
     ("anthropic", "anthropic.resources.messages", ["Messages", "AsyncMessages"], "messages", ["create", "stream"]),
     ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "stream"]),
 ]
@@ -41,6 +41,8 @@ def _patch(provider, cls, base, method, options):
     def patched(self, *args, **kwargs):
         if _inside_wrapped.get() or _inside_langchain():
             return original(self, *args, **kwargs)
+        if provider == "openai" and method == "stream":
+            return _traced_stream_helper(provider, path, self, original, args, kwargs, options)
         return _traced_call(provider, path, functools.partial(original, self), args, kwargs, options)
 
     patched._uncoil = True

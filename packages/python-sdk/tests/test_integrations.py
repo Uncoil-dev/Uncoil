@@ -4,6 +4,7 @@ import httpx2 as httpx
 import pytest
 from openai import OpenAI, AsyncOpenAI
 from anthropic import Anthropic, AsyncAnthropic
+from pydantic import BaseModel
 import uncoil
 from test_steps import Recorder
 
@@ -368,3 +369,121 @@ async def test_google_genai_async_client_calls_are_traced():
     assert llms(recorder)[0]['output'] == 'a'
     seen = [c async for c in await client.aio.models.generate_content_stream(model='m', contents='x')]
     assert len(seen) == 2 and llms(recorder)[1]['output'] == 'ab'
+
+
+def response_events():
+    text=dict(type='output_text',text='',annotations=[])
+    item=dict(type='message',id='m1',role='assistant',status='in_progress',content=[])
+    return [dict(type='response.created',sequence_number=0,response=dict(RESPONSE,status='in_progress',output=[],usage=None)),dict(type='response.output_item.added',sequence_number=1,output_index=0,item=item),dict(type='response.content_part.added',sequence_number=2,output_index=0,item_id='m1',content_index=0,part=text),dict(type='response.output_text.delta',sequence_number=3,output_index=0,item_id='m1',content_index=0,delta='hello',logprobs=[]),dict(type='response.completed',sequence_number=4,response=dict(RESPONSE,output=[dict(item,status='completed',content=[dict(text,text='hello')])]))]
+
+def stream_helper(kind, client):
+    """`client.chat.completions.stream(...)`, the same under `client.beta`, or `client.responses.stream(...)`."""
+    if kind=='responses': return client.responses.stream(model='test-model',input='hi')
+    return (client.beta if kind=='beta' else client).chat.completions.stream(model='test-model',messages=[dict(role='user',content='hi')])
+def helper_events(kind): return response_events() if kind=='responses' else chat_events()
+def seen(stream): return [event.type for event in stream]
+
+HELPERS=pytest.mark.parametrize('kind',['chat','beta','responses'])
+SETUPS=pytest.mark.parametrize('setup',['wrap','init','both'])
+def set_up(setup, raw, recorder):
+    if setup!='wrap': uncoil.init(client=recorder)
+    return raw if setup=='init' else uncoil.wrap_openai(raw,client=recorder)
+
+@pytest.fixture(autouse=True)
+def switched_off():
+    yield
+    uncoil.uninit()
+
+@HELPERS
+@SETUPS
+def test_openai_stream_helper_is_recorded_once_and_unchanged(kind,setup):
+    recorder=Recorder(); http=lambda: httpx.Client(transport=streaming_transport(helper_events(kind) if kind=='responses' else helper_events(kind)[:1]))
+    with stream_helper(kind,OpenAI(api_key='test',http_client=http())) as plain: expected=(type(plain),seen(plain))
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(helper_events(kind))))
+    with stream_helper(kind,set_up(setup,raw,recorder)) as stream:
+        # The usage chunk is counted but not turned into an event the caller never asked for.
+        assert (type(stream),seen(stream))==expected
+        final=stream.get_final_response().output_text if kind=='responses' else stream.get_final_completion().choices[0].message.content
+    row,=llms(recorder)
+    assert final=='hello' and row['output']=='hello' and row['modelId']=='test-model' and 'errorType' not in row
+    assert row['inputTokens']>0 and row['outputTokens']>0
+    raw.close()
+
+def test_openai_stream_helper_keeps_usage_the_caller_asked_for():
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    with uncoil.wrap_openai(raw,client=recorder).chat.completions.stream(model='test-model',messages=[],stream_options=dict(include_usage=True)) as stream:
+        assert stream.get_final_completion().usage.total_tokens==11
+    assert llms(recorder)[0]['inputTokens']==8
+    raw.close()
+
+@HELPERS
+@SETUPS
+def test_openai_stream_helper_left_early_ends_when_the_block_ends(kind,setup):
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(helper_events(kind))))
+    with stream_helper(kind,set_up(setup,raw,recorder)) as stream: next(stream)
+    row,=llms(recorder)
+    assert row['errorType']=='AbortError' and row['metadata']['cancelled'] is True
+    raw.close()
+
+@HELPERS
+@SETUPS
+def test_openai_stream_helper_error_is_recorded_and_raised(kind,setup):
+    recorder=Recorder(); raw=OpenAI(api_key='test',max_retries=0,http_client=httpx.Client(transport=transport(dict(error=dict(message='bad')),400)))
+    with pytest.raises(Exception) as error:
+        with stream_helper(kind,set_up(setup,raw,recorder)): pass
+    row,=llms(recorder)
+    assert error.value.status_code==400 and row['errorType']=='BadRequestError' and row['metadata']['cancelled'] is False
+    raw.close()
+
+@HELPERS
+@SETUPS
+@pytest.mark.asyncio
+async def test_async_openai_stream_helper(kind,setup):
+    recorder=Recorder(); raw=AsyncOpenAI(api_key='test',http_client=httpx.AsyncClient(transport=streaming_transport(helper_events(kind))))
+    client=set_up(setup,raw,recorder)
+    async with stream_helper(kind,client) as stream: assert [event async for event in stream]
+    async with stream_helper(kind,client) as stream:
+        async for _ in stream: break
+    whole,early=llms(recorder)
+    assert whole['output']=='hello' and whole['inputTokens']>0 and 'errorType' not in whole
+    assert early['metadata']['cancelled'] is True
+    await raw.close()
+
+def test_openai_stream_helper_stays_in_its_run_and_counts_as_a_step():
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    client=uncoil.wrap_openai(raw,client=recorder)
+    @uncoil.trace_agent(client=recorder,name='agent',guard=uncoil.GuardPolicy(max_steps=1))
+    def agent():
+        for _ in range(2):
+            with stream_helper('chat',client) as stream: stream.until_done()
+    with pytest.raises(uncoil.GuardStopError): agent()
+    row,=llms(recorder)
+    assert {span['runId'] for span in recorder.sent}=={row['runId']}
+    raw.close()
+
+@pytest.mark.parametrize('text,reason',[('{"text": "he','length'),('not json','stop')])
+def test_openai_stream_helper_parse_failure_is_the_calls_own_error(text,reason):
+    class Answer(BaseModel): text: str
+    chunk=lambda delta,finish: dict(chat_events()[0],choices=[dict(index=0,delta=delta,finish_reason=finish)])
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport([chunk(dict(content=text),None),chunk({},reason),chat_events()[1]])))
+    with pytest.raises(Exception) as raised:
+        with uncoil.wrap_openai(raw,client=recorder).chat.completions.stream(model='test-model',messages=[],response_format=Answer) as stream: stream.until_done()
+    row,=llms(recorder)
+    assert type(raised.value).__name__==row['errorType'] and row['metadata']['cancelled'] is False
+    assert row['output']==text and row['metadata']['finishReason']==reason
+    raw.close()
+
+def test_openai_stream_helper_ends_as_cancelled_when_the_callers_own_code_fails():
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    with pytest.raises(KeyError):
+        with stream_helper('chat',uncoil.wrap_openai(raw,client=recorder)) as stream:
+            for _ in stream: raise KeyError('mine')
+    row,=llms(recorder)
+    assert row['errorType']=='AbortError' and row['output']=='hello'
+    raw.close()
+
+def test_openai_stream_helper_reading_a_stored_response_is_not_a_new_call():
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(response_events())))
+    with uncoil.wrap_openai(raw,client=recorder).responses.stream(response_id='r1') as stream: assert seen(stream)[-1]=='response.completed'
+    assert recorder.sent==[]
+    raw.close()

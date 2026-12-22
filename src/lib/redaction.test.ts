@@ -756,6 +756,17 @@ test("text that only starts like JSON is cleaned in time that grows with its len
   }
 });
 
+test("long lists of short texts are cleaned quickly", () => {
+  for (const items of [["a"], ["The", " quick", " fox", ",", " don't", "\n", " 12"], ["hello there"], ["item-42"], ["env:prod"]]) {
+    const value = Array.from({ length: 200_000 }, (_, i) => items[i % items.length]);
+    for (const clean of [() => redactPayload(value), () => redactErrorText(JSON.stringify(value)), () => redactRecord({ value }), () => redactForShare({ value })]) {
+      const start = performance.now();
+      clean();
+      assert.ok(performance.now() - start < 1500, `${items[0]} took ${Math.round(performance.now() - start)}ms`);
+    }
+  }
+});
+
 test("a JSON text cut off at any point is still read as JSON", () => {
   const whole = JSON.stringify({ a: [1, -2.5e+3, true, null, "x\"\\\n\u0001é"], password: HIDDEN, b: { c: false, d: [] } });
   for (let end = 1; end < whole.length; end++) {
@@ -768,16 +779,16 @@ test("a JSON text cut off at any point is still read as JSON", () => {
   for (const text of ['{"a":01}', '{"a":"\\x"}', "[1,]", '{"a" 1}', "[1}", "{a:1}", "[1] x"]) assert.equal(redactString(text), text);
 });
 
-test("encoded words past the limit are still cleaned", () => {
-  const texts = [`password=${HIDDEN}`, `{"password": "${HIDDEN}"}`, `{'password': '${HIDDEN}'}`, `Authorization: Bearer ${HIDDEN}`, `X-Amz-Signature=${HIDDEN}`, `Cookie: a=b; sid=${HIDDEN}`, "ann.lee@example.org", "+1 415 555 0143", "4242 4242 4242 4242"];
-  for (const plain of texts) for (const encoded of [encodeURIComponent(plain), new URLSearchParams({ x: plain }).toString().slice(2), encodeURIComponent(encodeURIComponent(plain))]) {
-    const url = `https://a.example/cb?x=${encoded}&page=2`;
-    for (const clean of [redactString, redactErrorText]) {
-      const output = clean(url, undefined, { words: 0 });
-      assert.ok(![HIDDEN, "ann.lee", "0143", "4242"].some((secret) => output.includes(secret)), `${url} gave ${output}`);
-    }
+test("a text with encoded words past the limit is hidden whole", () => {
+  for (const text of [`postgres://u:Vk3%2520${HIDDEN}@db/x`, `token%3D api_key%253a%2520${HIDDEN}`, `curl -u%20bob:Vk3%20${HIDDEN}`, `call 4155550143 my%20phone`, `a+b%2Bc ${HIDDEN}`]) {
+    for (const clean of [redactString, redactErrorText]) assert.equal(clean(text, undefined, { words: 0 }), "[REDACTED_SECRET]");
+    assert.deepEqual(redactRecord({ url: text, id: "order 7" }, undefined, 0, { words: 0 }), { url: "[REDACTED_SECRET]", id: "order 7" });
+    assert.equal(redactPayload({ url: text, id: "order 7" }, undefined, { words: 0 }), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
   }
-  assert.equal(redactString("see https://a.example/red%20shoes", undefined, { words: 0 }), "see https://a.example/red shoes");
+  // Nothing here is encoded, so it is cleaned as usual.
+  assert.equal(redactString("100% of order-7 is 1+2", undefined, { words: 0 }), "100% of order-7 is 1+2");
+  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { words: 1 }), "[REDACTED_SECRET]");
+  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { words: 2 }), "a%20bc.example d%20ef.example");
   const limit = encodedLimit();
   const before = limit.words;
   redactPayload({ rows: ["a%40b.example", "c%20d.example"] }, undefined, limit);

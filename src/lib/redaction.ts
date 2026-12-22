@@ -1,7 +1,7 @@
 import { redactNumericParts } from "./diagnostic-tokens.ts";
 import { isWholeJson, redactJson, type JsonRules } from "./redaction-json.ts";
 import { nameHint, neighbourHint, redactAllNumbers, redactCards, redactPlusCards, redactPhones, type NumberHint } from "./redaction-numbers.ts";
-import { isReason, looksLikeCredential, REASON_CODE, redactSecretFields, SECRET_MASK } from "./redaction-secrets.ts";
+import { isReason, looksLikeCredential, REASON_CODE, redactSecretFields, SECRET_MASK, SECRET_WORD } from "./redaction-secrets.ts";
 
 export const DEFAULT_REDACTION_RULES = ["email", "phone", "credit_card", "api_key", "ssn"] as const;
 
@@ -56,6 +56,15 @@ export function redactString(value: string, rules?: string[], limit?: EncodedLim
 
 const MAX_NESTED_JSON = 8;
 
+// The shortest text any rule can hide something in is "pwd=x".
+const MIN_SECRET = 5;
+// Every rule needs a digit, a symbol, one of the secret names or a longer run of letters, so ordinary words can skip them all.
+const PLAIN_WORDS = /^(?:[A-Za-z.,!?']{0,14}[ \n])*[A-Za-z.,!?']{0,14}$/;
+const nothingToHide = (text: string) => text.length < MIN_SECRET || (PLAIN_WORDS.test(text) && !SECRET_WORD.test(text));
+
+// Text such as "item-42" or "env:prod" is too short for a number, a key or an email to fit.
+const SHORT_CODE = /^[\w:./ ,#-]{0,8}$/;
+
 /** How many more encoded words are checked one by one. */
 export type EncodedLimit = { words: number };
 /** Pass the same limit to every call for one request, so many short texts cost no more than one long text. */
@@ -64,6 +73,7 @@ export const encodedLimit = (): EncodedLimit => ({ words: 20_000 });
 const NOT_ENCODED = null;
 
 function redactText(value: string, selected: RedactionRule[], diagnostics: boolean, hint?: NumberHint, depth = 0, reasons = false, encoded: EncodedLimit | null = encodedLimit()): string {
+  if (nothingToHide(value) || (SHORT_CODE.test(value) && !SECRET_WORD.test(value))) return value;
   if (depth < MAX_NESTED_JSON) {
     const rules: JsonRules = {
       clean: (text, field) => redactText(text, selected, diagnostics, field, depth + 1, reasons, encoded),
@@ -91,8 +101,6 @@ const ENCODED = /(?:%[0-7][0-9a-f]|%(?:c[2-9a-f]|d[0-9a-f])%[89ab][0-9a-f]|%(?:e
 // JavaScript leaves single quotes as they are, so a quote inside encoded text does not end the word. One that closes a list item or a field does.
 const ENCODED_WORD = /[^\s"'`<>]+(?:'(?![,\])}]|:')[^\s"'`<>]+)*/g;
 const MAX_ENCODINGS = 5;
-// "pwd=x" is the shortest text with something to hide. Skipping shorter words keeps a long list of them fast.
-const MIN_SECRET = 5;
 // In a decoded piece the start of the query string can be missing, so the name alone marks a signature.
 const SIGNATURE = /(?<![\w-])([\w-]{0,40}(?:signature|credential|[_-]sig)=)(?!\[REDACTED)[^&\s"'#]+/gi;
 
@@ -103,14 +111,16 @@ function decodeOnce(text: string) {
 /**
  * Cleans words written in URL encoding. A word with something to hide is shown decoded and cleaned; every other word stays as it was sent.
  * `clean` must not decode again, or a word with many layers would take time that grows with each one.
- * Past the limit every encoded word is shown decoded, so the caller's one pass over the whole text cleans it.
+ * Past the limit the whole text is hidden, because a word that was not checked can also be what explains its neighbours.
  */
 function redactEncoded(value: string, selected: RedactionRule[], reasons: boolean, limit: EncodedLimit, clean: (text: string) => string) {
   const secrets = selected.includes("api_key");
   const hideSignature = (text: string) => secrets ? text.replace(SIGNATURE, `$1${SECRET_MASK}`) : text;
   // Without an escape a plus can be a sum, such as 1200+3400+5600, so only a valid card is hidden.
   const plain = (word: string) => selected.includes("credit_card") ? redactPlusCards(word) : word;
-  return value.replace(ENCODED_WORD, (word) => {
+  let isPastLimit = false;
+  const cleaned = value.replace(ENCODED_WORD, (word) => {
+    if (isPastLimit) return word;
     if (!word.includes("%")) return plain(word);
     let decoded = word;
     for (let i = 0; i <= MAX_ENCODINGS; i++) {
@@ -122,8 +132,11 @@ function redactEncoded(value: string, selected: RedactionRule[], reasons: boolea
     }
     if (decoded === word) return plain(word);
     if (decoded.length < MIN_SECRET) return word;
-    // A plus can be a space or part of a secret, which one pass cannot tell apart.
-    if (limit.words-- <= 0) return decoded.includes("+") ? SECRET_MASK : hideSignature(decoded);
+    if (limit.words <= 0) {
+      isPastLimit = true;
+      return word;
+    }
+    limit.words--;
     // Forms write a space as a plus. In a cookie list or before a quoted value it cannot be part of the secret.
     decoded = decoded.replace(/;\+|[:=,]\+(?=["'`{[(])/g, (match) => `${match[0]} `);
     const once = hideSignature(clean(decoded));
@@ -136,6 +149,7 @@ function redactEncoded(value: string, selected: RedactionRule[], reasons: boolea
     // "password%20is%20required" holds no value, but its code letters look like one to the plain-text rule.
     return secrets && /\s/.test(decoded) && redactSecretFields(word, reasons) !== word ? decoded : word;
   });
+  return isPastLimit ? SECRET_MASK : cleaned;
 }
 
 // Asks the plain-text rule about a short stand-in, so JSON fields and "name: value" text agree on what is a secret.
@@ -260,6 +274,7 @@ export function redactCredentials(value: string): string {
 }
 
 function redactShareString(value: string, limit: EncodedLimit): string {
+  if (nothingToHide(value)) return value;
   return redactSharePlain(/[%+]/.test(value) ? redactEncoded(value, [...DEFAULT_REDACTION_RULES], false, limit, redactSharePlain) : value);
 }
 

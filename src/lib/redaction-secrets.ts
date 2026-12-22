@@ -6,7 +6,7 @@ export const SECRET_MASK = "[REDACTED_SECRET]";
 const KEY_KINDS = "(?:private|secret|access|signing|encryption|api)";
 const NAMES = `passwords?|passwd|passphrases?|passcodes?|pwds?|(?:smtp|db|mail|email)[_-]?pass|password[_-]?values?|${KEY_KINDS}[_-]?keys?|credentials?|creds|secrets?|secret[_-]?(?:values?|strings?)|tokens?|cookies?|authorization|jwts?|bearer`;
 // Every rule for named secrets needs one of these words, and most text has none.
-const SECRET_WORD = /pass|pwd|key|cred|secret|token|cookie|authorization|jwt|bearer|curl/i;
+export const SECRET_WORD = /pass|pwd|key|cred|secret|token|cookie|authorization|jwt|bearer|curl/i;
 const ESC = String.fromCharCode(27);
 // Terminal colours that Node prints around values.
 const COLOUR = `${ESC}\\[[\\d;]{0,12}m`;

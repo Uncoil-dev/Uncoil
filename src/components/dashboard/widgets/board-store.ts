@@ -6,7 +6,6 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { moveWidget } from "@/lib/widget-utils";
-import { useProjectAccess } from "../project-access";
 import type { WidgetConfig, WidgetLayout } from "../../../../convex/dashboardWidgetConfig";
 
 export type Scores = FunctionReturnType<typeof api.evaluation.scoreMetrics> | undefined;
@@ -30,9 +29,8 @@ export type BoardStore = {
   reset: (boardId: string) => Promise<void>;
 };
 
-export function useConvexBoards(projectId: string): BoardStore {
+export function useConvexBoards(projectId: string, { canChange, known }: { canChange: boolean; known: boolean }): BoardStore {
   const typed = projectId as Id<"projects">;
-  const { canChange, known } = useProjectAccess(projectId);
   const dashboards = useQuery(api.dashboards.list, { projectId: typed });
   const scores = useQuery(api.evaluation.scoreMetrics, { projectId: typed });
   const create = useMutation(api.dashboards.create);

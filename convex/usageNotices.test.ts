@@ -211,13 +211,17 @@ test("a Free account that hits the daily limit is emailed once a month, across i
   expect(mails()).toHaveLength(1);
   await hitDayLimit(t, [fresh], Date.parse("2027-01-02T00:00:00Z"));
   expect(mails()).toHaveLength(2);
+  // A December refusal that arrives late neither sends again nor makes room for a second January email.
+  await hitDayLimit(t, [fresh], Date.parse("2026-12-31T23:59:59Z"));
+  await hitDayLimit(t, [fresh], Date.parse("2027-01-03T00:00:00Z"));
+  expect(mails()).toHaveLength(2);
 });
 
 test("the daily limit email never goes to someone with a plan, a trial or a late payment, or who switched it off", async () => {
   vi.useFakeTimers({ now: HIT });
   vi.stubEnv("CONVEX_SITE_URL", "https://site.example");
   const { t, mails } = withMail();
-  const account = async (address: string, row: { planTier?: "free" | "pro"; stripeSubscriptionStatus?: string; pastDueSince?: number }) => {
+  const account = async (address: string, row: { planTier?: "free" | "pro"; stripeSubscriptionId?: string; stripeSubscriptionStatus?: string; pastDueSince?: number }) => {
     const owner = await addOwner(t, address, [{ spans: 1 }]);
     await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: owner.ownerId, updatedAt: 1, ...row }));
     return owner;
@@ -226,6 +230,9 @@ test("the daily limit email never goes to someone with a plan, a trial or a late
   const trial = await account("trial@example.com", { planTier: "pro", stripeSubscriptionStatus: "trialing" });
   const unsynced = await account("unsynced@example.com", { planTier: "free", stripeSubscriptionStatus: "trialing" });
   const late = await account("late@example.com", { planTier: "pro", stripeSubscriptionStatus: "past_due", pastDueSince: HIT - 30 * 86_400_000 });
+  const unknownPrice = await account("price@example.com", { planTier: "free", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active" });
+  const unknownLate = await account("price-late@example.com", { planTier: "free", stripeSubscriptionId: "sub_2", stripeSubscriptionStatus: "past_due" });
+  const justPaid = await account("just-paid@example.com", { planTier: "free", stripeSubscriptionId: "sub_3" });
   const mixed = await addOwner(t, "mixed@example.com", [{ spans: 1 }, { spans: 1, planTier: "pro" }]);
   const off = await addOwner(t, "off@example.com", [{ spans: 1 }]);
   await t.run((ctx) => ctx.db.insert("notificationPreferences", { userKey: `https://site.example|${off.ownerId}`, operational: false, product: false, updatedAt: 1 }));
@@ -233,14 +240,17 @@ test("the daily limit email never goes to someone with a plan, a trial or a late
   await t.run((ctx) => ctx.db.patch(paused.ids[0], { usagePausedMonth: "2026-12" }));
   const internalTest = await addOwner(t, "internal@example.com", [{ spans: 1 }]);
   await t.run((ctx) => ctx.db.patch(internalTest.ids[0], { isInternalTest: true }));
-  await hitDayLimit(t, [paid, trial, unsynced, late, mixed, off, paused, internalTest].map((owner) => owner.ids[0]));
+  await hitDayLimit(t, [paid, trial, unsynced, late, unknownPrice, unknownLate, justPaid, mixed, off, paused, internalTest].map((owner) => owner.ids[0]));
   expect(mails()).toEqual([]);
 
-  const cancelled = await account("cancelled@example.com", { planTier: "free", stripeSubscriptionStatus: "canceled" });
-  await t.run(async (ctx) => {
-    const row = await ctx.db.query("billingAccounts").withIndex("by_ownerId", (q) => q.eq("ownerId", cancelled.ownerId)).unique();
-    await ctx.db.patch(row!._id, { stripeSubscriptionId: "sub_old" });
-  });
+  // Upgraded after the refusal, before the email left.
+  const upgraded = await addOwner(t, "upgraded@example.com", [{ spans: 1 }]);
+  await t.mutation(api.usageNotices.reportDayLimit, { serverSecret: "secret", projectId: upgraded.ids[0], at: HIT });
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: upgraded.ownerId, planTier: "pro", updatedAt: 1 }));
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(mails()).toEqual([]);
+
+  const cancelled = await account("cancelled@example.com", { planTier: "free", stripeSubscriptionId: "sub_old", stripeSubscriptionStatus: "canceled" });
   await hitDayLimit(t, cancelled.ids);
   expect(mails().map((mail) => mail.to)).toEqual([["cancelled@example.com"]]);
   expect(mails()[0].text).not.toContain("days are free");
@@ -258,4 +268,20 @@ test("near the day's email cap the daily limit email waits, and goes out at a la
   await hitDayLimit(t, ids);
   await hitDayLimit(t, ids);
   expect(mails()).toHaveLength(1);
+});
+
+test("a refused daily limit email is tried again, but not when a provider timed out and may have sent it", async () => {
+  vi.useFakeTimers({ now: HIT });
+  const { t, mails } = withMail();
+  let resend: () => Response = () => new Response("{}", { status: 422 });
+  vi.mocked(globalThis.fetch).mockImplementation(async (url) => String(url).includes("brevo") ? new Response("{}", { status: 400 }) : String(url).endsWith("/usage") ? new Response("{}", { status: 404 }) : resend());
+  vi.stubEnv("BREVO_API_KEY", "brevo_test");
+  const { ids } = await addOwner(t, "retry@example.com", [{ spans: 1 }]);
+  await hitDayLimit(t, ids);
+  expect(mails()).toHaveLength(1);
+  resend = () => { throw new Error("timeout"); };
+  await hitDayLimit(t, ids);
+  expect(mails()).toHaveLength(2);
+  await hitDayLimit(t, ids);
+  expect(mails()).toHaveLength(2);
 });

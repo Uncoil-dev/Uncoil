@@ -61,7 +61,7 @@ const g = globalThis as unknown as {
   __deny: string[];
   __redisDown: boolean;
   __mutations: unknown[][];
-  __emails: { subject: string; to: string }[];
+  __emails: { subject: string; to: string; priority?: string }[];
   __returned: { key: string; amount: number }[];
   __counters: Map<string, number>;
 };
@@ -136,6 +136,7 @@ test("a daily refusal asks for its own email once an hour per account, with the 
   g.__counters.set("ingest-day:acct:o1:2026-12-31", FREE_DAILY_SPAN_LIMIT);
   for (const _id of ["p1", "p2", "p1"]) assert.equal((await planLimitResponse({ ...free, _id, ownerId: "o1" }, 1, at))?.status, 429);
   assert.deepEqual(g.__mutations.map(([name, args]) => [name, (args as { projectId: string }).projectId, (args as { at: number }).at]), [["reportDayLimit", "p1", at.getTime()]]);
+  assert.deepEqual(g.__emails.map((mail) => mail.priority), ["routine", "routine"], "our own note leaves the day's last sends to sign-in mail");
   await planLimitResponse({ _id: "p3", planTier: "pro", ownerId: "o1" }, 1, at);
   assert.equal(g.__mutations.length, 1);
 });
@@ -226,6 +227,7 @@ test("recordRateLimitStrike pauses the key and alerts once over the strike limit
   assert.equal((g.__mutations[0][1] as { apiKeyHash: string }).apiKeyHash, "hash");
   assert.equal(g.__emails.length, 1);
   assert.match(g.__emails[0].subject, /paused/);
+  assert.equal(g.__emails[0].priority, "account");
 });
 
 test("recordRateLimitStrike swallows counter failures", async () => {

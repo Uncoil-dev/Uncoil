@@ -207,13 +207,23 @@ export const sendPaused = internalAction({
   handler: (ctx, { month, ...item }) => tellOwner(ctx, { ...item, kind: "paused", tier: "free", spans: planById("free").spanLimit }, month),
 });
 
-/** True when this person pays for a plan, is on a trial, or has a late payment, on their account or on a project of their own. */
+/**
+ * True when this person pays for a plan, is on a trial, or has a late payment, on their account or on a project of their own.
+ * The tier alone is not enough: it stays "free" while a new subscription has no status yet, or when its price is not recognised.
+ */
 async function hasPlan(ctx: QueryCtx, ownerId: string) {
   const account = await billingAccountFor(ctx, ownerId);
-  return [account, ...(await ownedProjects(ctx, ownerId))].some((row) => row && ((row.planTier ?? "free") !== "free" || row.stripeSubscriptionStatus === "trialing"));
+  return [account, ...(await ownedProjects(ctx, ownerId))].some((row) => {
+    if (!row) return false;
+    if ((row.planTier ?? "free") !== "free") return true;
+    return row.stripeSubscriptionStatus ? ["active", "trialing", "past_due"].includes(row.stripeSubscriptionStatus) : Boolean(row.stripeSubscriptionId);
+  });
 }
 
 const dayLimitRow = (ctx: QueryCtx, ownerId: string) => ctx.db.query("dayLimitEmails").withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId)).unique();
+
+/** True when this month's email is taken. A later stored month counts too, for a refusal reported just after the month turned. */
+const dayLimitTaken = (row: { month: string } | null, month: string) => row !== null && row.month >= month;
 
 /**
  * Called by ingest when it refuses a Free account's data at the daily limit; `at` is when that request came in. Emails the owner at
@@ -228,7 +238,7 @@ export const reportDayLimit = mutation({
     const ownerId = project ? projectOwner(project) : undefined;
     if (!project || !ownerId || isInternalProject(project)) return null;
     const month = monthKey(new Date(at));
-    if ((await dayLimitRow(ctx, ownerId))?.month === month) return null;
+    if (dayLimitTaken(await dayLimitRow(ctx, ownerId), month)) return null;
     const { projects } = await spanPool(ctx, project, at);
     if (projects.some((shared) => shared.usagePausedMonth === month)) return null;
     if (await hasPlan(ctx, ownerId)) return null;
@@ -238,12 +248,12 @@ export const reportDayLimit = mutation({
   },
 });
 
-/** Takes the account's one daily limit email of the month before sending. False when it was already taken. */
+/** Takes the account's one daily limit email of the month before sending. False when it was already taken, or when the owner has a plan by now. */
 export const claimDayLimit = internalMutation({
   args: { ownerId: v.string(), month: v.string() },
   handler: async (ctx, { ownerId, month }) => {
     const row = await dayLimitRow(ctx, ownerId);
-    if (row?.month === month) return false;
+    if (dayLimitTaken(row, month) || (await hasPlan(ctx, ownerId))) return false;
     if (row) await ctx.db.patch(row._id, { month });
     else await ctx.db.insert("dayLimitEmails", { ownerId, month });
     return true;
@@ -278,8 +288,8 @@ export const sendDayLimit = internalAction({
       });
       if (result.ok) return;
       console.error("[usage-notices] daily limit email not sent", projectId, result.error);
-      // After a timeout the email may still have gone out, so only a clear refusal frees the month.
-      if (result.held || result.status !== undefined) await ctx.runMutation(internal.usageNotices.releaseDayLimit, { ownerId, month });
+      // After a timeout the email may still have gone out, so the month stays taken.
+      if (!result.maybeSent) await ctx.runMutation(internal.usageNotices.releaseDayLimit, { ownerId, month });
     } catch (error) {
       console.error("[usage-notices] daily limit email failed", projectId, error);
     }

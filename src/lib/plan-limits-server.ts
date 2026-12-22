@@ -2,6 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
+import type { EmailPriority } from "../../convex/emailProviders";
 import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
 import { consumeRateLimit, peekRateLimit, reserveQuota, returnRateLimit } from "@/lib/redis-cache";
 
@@ -26,7 +27,7 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
       const daily = await reserveQuota(`ingest-day:${counter}:${month.toISOString().slice(0, 10)}`, spans, dayLimit, 2 * 24 * 3600);
       if (daily.allowed) reserved.day = true;
       if (!daily.allowed) {
-        void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free account hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`);
+        void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free account hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`, "routine");
         await reportDayLimit(project, counter, month, spanLimit);
         const retryAfterSeconds = secondsUntilNextDay(month);
         return Response.json(
@@ -124,8 +125,8 @@ export async function recordRateLimitStrike(project: { _id: unknown; planTier?: 
   }
 }
 
-/** Emails the Uncoil team once per project and event, so we notice a spike before the database does. Never throws. */
-async function alertUncoilOnce(project: { _id: unknown; name?: string }, event: string, what: string) {
+/** Emails the Uncoil team once per project and event, so we notice a spike before the database does. Routine ones leave the day's last sends to sign-in mail. Never throws. */
+async function alertUncoilOnce(project: { _id: unknown; name?: string }, event: string, what: string, priority: EmailPriority = "account") {
   try {
     const first = await consumeRateLimit(`abuse-alert:${String(project._id)}:${event}`, 1, 1, 2 * 24 * 3600);
     if (!first.allowed) return;
@@ -137,6 +138,7 @@ async function alertUncoilOnce(project: { _id: unknown; name?: string }, event: 
       text: `${what}.\n\nProject: ${label}\nTime: ${new Date().toISOString()}\n\nSee it in the admin page: https://eu.cloud.uncoil.dev/admin`,
       html: `<p>${what}.</p><p>Project: ${label}<br>Time: ${new Date().toISOString()}</p><p><a href="https://eu.cloud.uncoil.dev/admin">Open the admin page</a></p>`,
       idempotencyKey: `abuse-alert-${String(project._id)}-${event}`,
+      priority,
     });
   } catch (error) {
     console.warn("Abuse alert email could not be sent:", error);

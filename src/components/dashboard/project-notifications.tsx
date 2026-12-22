@@ -36,7 +36,7 @@ export type Destination = { name: string; connected: boolean };
 
 export function NotificationsView({ projectId, destinations, prefs, onChange }: { projectId: string; destinations: Destination[]; prefs: EmailPrefs; onChange: (next: EmailPrefs) => void }) {
   const emails: { key: EmailKey; title: string; text: string }[] = [
-    { key: "operational", title: "Setup help", text: "Welcome, setup, first-trace and important account messages." },
+    { key: "operational", title: "Setup help", text: "Welcome, setup, first-trace and important account messages. This includes the email you get when the Free daily limit stops new data." },
     { key: "product", title: "Product updates", text: "Occasional feature and release notes." },
   ];
   return (

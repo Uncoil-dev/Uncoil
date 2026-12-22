@@ -740,7 +740,7 @@ test("very long runs of digits and dates are cleaned in linear time", () => {
 });
 
 test("text that only starts like JSON is cleaned in time that grows with its length", () => {
-  for (const part of ["{1token%2B ", "%2B {1token", "{1%41 ", "[1token%2B ", "{%22a%22:t%2B ", "[tru%65x ", "sig=2026-12-22%22", "%7B123412342026-12-22-"]) {
+  for (const part of ["{1token%2B ", "%2B {1token", "{1%41 ", "[1token%2B ", "{%22a%22:t%2B ", "[nul%6cx ", "sig=2026-12-22%22", "%7B123412342026-12-22-"]) {
     const text = part.repeat(Math.ceil(400_000 / part.length));
     for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) {
       const start = performance.now();

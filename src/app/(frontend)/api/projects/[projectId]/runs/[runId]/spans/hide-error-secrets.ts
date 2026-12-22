@@ -1,9 +1,9 @@
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { redactError } from "@/lib/redaction";
+import { redactError, redactPayload } from "@/lib/redaction";
 
-export type ErrorText = { errorType?: string; errorMessage?: string; stackTrace?: string };
+export type ErrorText = { errorType?: string; errorMessage?: string; stackTrace?: string; output?: string };
 type Privacy = { enabled: boolean; rules?: string[] };
 
 // An open run is read every few seconds, so the project's choice is kept for a minute.
@@ -31,12 +31,16 @@ function clean<T extends ErrorText>(span: T, rules?: string[]): T {
   if (!span.errorType && !span.errorMessage && !span.stackTrace) return span;
   const { errorType = "", errorMessage = "", stackTrace = "" } = span;
   const hidden = redactError({ errorType, errorMessage, stackTrace }, rules);
-  return hidden.errorType === errorType && hidden.errorMessage === errorMessage && hidden.stackTrace === stackTrace ? span : { ...span, ...hidden };
+  // SDKs repeat the error as the failed step's output.
+  const output = span.output ? redactPayload(span.output, rules) : span.output;
+  const same = hidden.errorType === errorType && hidden.errorMessage === errorMessage && hidden.stackTrace === stackTrace && output === span.output;
+  return same ? span : { ...span, ...hidden, output };
 }
 
 /**
- * Hides secrets in the errors of steps that were stored before errors were cleaned on arrival. What is stored stays as
- * it is. A project that turned hiding off sees its errors as sent. The project is only looked up when there is
+ * Hides secrets in the errors, and the outputs, of failed steps that were stored before errors were cleaned on arrival.
+ * What is stored stays as it is. Other steps are left alone, because cleaning every payload on each read of a large run
+ * is slow. A project that turned hiding off sees its errors as sent. The project is only looked up when there is
  * something to hide.
  */
 export async function hideErrorSecrets<T extends ErrorText>(projectId: string, spans: T[]): Promise<T[]> {

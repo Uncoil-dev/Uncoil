@@ -116,7 +116,7 @@ test("opening a trace right after this session loaded the project's list reads s
 
 describe("errors stored with a readable secret", () => {
   const secret = "Tr0ub4dor-9x";
-  const failed = { ...span("a", 1), input: "kept", errorType: "AuthError", errorMessage: `login failed: password=${secret} for order 1182`, stackTrace: `File app.py\nlogin(password="${secret}")` };
+  const failed = { ...span("a", 1), input: "kept", output: `password=${secret}`, errorType: "AuthError", errorMessage: `login failed: password=${secret} for order 1182`, stackTrace: `File app.py\nlogin(password="${secret}")` };
   // Each test uses its own project, because a project's choice is remembered for a minute.
   const open = (projectId: string, search = "") => GET(new NextRequest(`https://uncoil.test/api/projects/${projectId}/runs/r1/spans${search}`), { params: Promise.resolve({ projectId, runId: "r1" }) });
   const project = (settings: object | Error) => query.mockImplementation(async (_ref, args) => {
@@ -156,7 +156,7 @@ describe("errors stored with a readable secret", () => {
   });
 
   test("cost no project lookup when there is nothing to hide", async () => {
-    vi.mocked(getSpansForRun).mockResolvedValue([{ ...failed, errorMessage: "order_id is required", stackTrace: "" }] as never);
+    vi.mocked(getSpansForRun).mockResolvedValue([{ ...failed, errorMessage: "order_id is required", stackTrace: "", output: "order_id is required" }] as never);
     await open("clean");
     expect(query).toHaveBeenCalledTimes(1);
   });

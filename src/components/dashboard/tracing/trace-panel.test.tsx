@@ -323,7 +323,7 @@ describe("stepFixPrompt", () => {
     const fix = stepFixPrompt(run, "send_email", "search_docs");
     expect(fix?.stepId).toBe("send_email");
     expect(fix?.prompt).toContain("SMTPError: mailbox full");
-    expect(fix?.prompt).not.toContain("404 on docs");
+    expect(fix?.prompt.split("## Error\n")[1].split("\n\n")[0]).toBe("SMTPError: mailbox full");
   });
 
   it("keeps the first problem when the selected step is recovered or did not fail", () => {

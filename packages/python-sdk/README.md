@@ -121,7 +121,11 @@ def answer(question):
 ```
 
 If the reader stops early, the run ends as completed with what was sent so far and `cancelled: true` in its metadata.
-Decorate the function that has the `yield` in it: a function that only returns another generator ends its run at once.
+A timeout around the code that reads an async stream, such as `asyncio.wait_for`, looks the same, so failure alerts do not
+fire for it. A timeout inside the agent's own code raises `TimeoutError` and fails the run.
+
+A normal generator that nobody reads any more can show as running until Python cleans it up; that wait is not counted in its
+duration. Decorate the function that has the `yield` in it: a function that only returns another generator ends its run at once.
 
 ### Stop runaway loops
 

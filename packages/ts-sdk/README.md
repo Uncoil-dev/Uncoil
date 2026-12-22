@@ -130,7 +130,9 @@ export const answer = traceAgent(async function* (question: string) {
 ```
 
 If the reader stops early (`break`, or `return()` on the stream), the run ends as completed with what was sent so far and
-`cancelled: true` in its metadata. Compile to ES2018 or newer, so the function is still an async generator when it runs.
+`cancelled: true` in its metadata. A stream that is dropped without either never ends its run. Wrap the function that has the
+`yield` in it: a function that only returns a stream made elsewhere ends its run at once. `observe()` does not cover async
+generators. Compile to ES2018 or newer, so the function is still an async generator when it runs.
 
 ### Stop runaway loops
 

@@ -9,13 +9,13 @@ import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, type ModelPri
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, usd } from "./settings-kit";
 import { toPrice, toRow, withCommonPrices, type PriceRow } from "@/lib/model-price-rows";
 
-const COLUMNS = "grid min-w-[900px] grid-cols-[1.6fr_repeat(5,1fr)_1.2fr_36px] gap-2";
+const COLUMNS = "grid min-w-[760px] grid-cols-[1.6fr_repeat(5,1fr)_1.2fr_36px] gap-2";
 const PRICE_FIELDS = [
   { key: "inputPerM", head: "Input $ / 1M", label: "Input price per million tokens", placeholder: "0.15" },
   { key: "outputPerM", head: "Output $ / 1M", label: "Output price per million tokens", placeholder: "0.60" },
   { key: "cacheReadPerM", head: "Cache read", label: "Cache read price per million tokens", placeholder: "as input" },
   { key: "cacheWritePerM", head: "Cache write", label: "Cache write price per million tokens", placeholder: "as input" },
-  { key: "cacheWriteLongPerM", head: "Long cache write", label: "Long cache write price per million tokens", placeholder: "as write" },
+  { key: "cacheWriteLongPerM", head: "Long write", label: "Long cache write price per million tokens", placeholder: "as write" },
 ] as const;
 
 /** Prices a project sets for its own models. A step that arrives with tokens but no cost is priced from this list. */
@@ -70,7 +70,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
         </PanelHeading>
 
         <div className="overflow-x-auto">
-          <div className={`${COLUMNS} pb-2`}>
+          <div className={`${COLUMNS} items-end pb-2`}>
             {["Model name starts with", ...PRICE_FIELDS.map((item) => item.head), "Note", ""].map((head) => <span key={head} className={eyebrow}>{head}</span>)}
           </div>
           {rows.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] text-[#8B93A1]">No prices yet. Add the models you use, or start from common prices below.</p> : null}

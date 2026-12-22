@@ -90,6 +90,7 @@ test("Claude requests leave out the fields its OpenAI-format endpoint refuses", 
   const messages = [{ role: "user" as const, content: "hi" }];
   const options = { temperature: 0, json: true };
   assert.deepEqual(ownChatBody("claude-haiku-5-5", messages, options), { model: "claude-haiku-5-5", messages });
+  assert.deepEqual(ownChatBody("us.anthropic.claude-haiku-5-5", messages, options), { model: "us.anthropic.claude-haiku-5-5", messages });
   assert.deepEqual(ownChatBody("anthropic/claude-haiku-5.5", messages, options), { model: "anthropic/claude-haiku-5.5", messages });
   assert.deepEqual(ownChatBody("gpt-6-luna", messages, options), { model: "gpt-6-luna", messages, response_format: { type: "json_object" } });
   assert.deepEqual(ownChatBody("gpt-4o-mini", messages, options), { model: "gpt-4o-mini", messages, temperature: 0, response_format: { type: "json_object" } });

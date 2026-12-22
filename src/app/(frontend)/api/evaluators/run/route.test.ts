@@ -3,6 +3,8 @@ import { NextRequest } from "next/server";
 
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
+const own = vi.hoisted(() => ({ current: null as object | null }));
+vi.mock("@/lib/project-llm", async (original) => ({ ...await original<object>(), getProjectLlm: async () => own.current }));
 
 const { POST } = await import("./route");
 
@@ -39,5 +41,16 @@ describe("POST /api/evaluators/run", () => {
     expect(response.status).toBe(429);
     expect((await response.json()).error).toContain("Add your own AI key");
     expect(openAi).not.toHaveBeenCalled();
+  });
+
+  it("does not repeat what the provider said when the call ran on the customer's own key", async () => {
+    own.current = { provider: "custom", model: "m", baseUrl: "https://own.example/v1", apiKey: "own-key-123" };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "Incorrect key: own-key-123" } }, { status: 401 })));
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite" })), mutation: vi.fn() });
+    const response = await post(valid);
+    vi.unstubAllGlobals();
+    own.current = null;
+    expect(response.status).toBe(401);
+    expect((await response.json()).error).toBe("The model connection's key was rejected. Check the key in Project settings.");
   });
 });

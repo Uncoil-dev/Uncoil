@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { ownChatBody } from "@/lib/llm-providers";
+import { ownChatBody, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
 
@@ -31,14 +31,16 @@ export async function POST(request: NextRequest) {
   const promptVersion = setup.promptVersion;
   await traceOperation("Experiment", async () => { for (const item of setup.items) {
     const startedAt = Date.now();
+    let failure = "Provider request failed";
     try {
       const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify(ownChatBody(model, [{ role: "user", content: compilePrompt(promptVersion.content, item.input) }], { temperature: 0.2 })) }));
-      if (!response.ok) throw new Error(data.error?.message || "Provider request failed");
+      if (!response.ok) { failure = own ? ownKeyErrorMessage(response.status) : data.error?.message || failure; throw new Error(failure); }
       const output = data.choices?.[0]?.message?.content || "";
       await convex.mutation(api.experiments.recordResult, { projectId: body.projectId as never, experimentId: body.experimentId as never, datasetItemId: item._id, output, latencyMs: Date.now() - startedAt, costUsd: 0 });
       results.push({ itemId: item._id, ok: true });
-    } catch (error) {
-      await convex.mutation(api.experiments.recordResult, { projectId: body.projectId as never, experimentId: body.experimentId as never, datasetItemId: item._id, output: "", latencyMs: Date.now() - startedAt, costUsd: 0, error: error instanceof Error ? error.message : "Provider request failed" });
+    } catch {
+      // Only `failure` is stored: a raw error can repeat the key that was sent.
+      await convex.mutation(api.experiments.recordResult, { projectId: body.projectId as never, experimentId: body.experimentId as never, datasetItemId: item._id, output: "", latencyMs: Date.now() - startedAt, costUsd: 0, error: failure });
       results.push({ itemId: item._id, ok: false });
     }
   } }, { items: setup.items.length });

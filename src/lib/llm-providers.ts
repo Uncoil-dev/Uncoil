@@ -72,7 +72,7 @@ export function ownConnectionModel(provider: string, connectionModel: string | n
 }
 
 export function isClaudeModel(model: string) {
-  return /(^|\/)claude-/i.test(model);
+  return /(^|[/.])claude-/i.test(model);
 }
 
 type ChatMessage = { role: "system" | "user"; content: string };

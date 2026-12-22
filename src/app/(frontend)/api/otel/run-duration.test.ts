@@ -36,21 +36,21 @@ const lookup = span("lookup", "plan", 400, 900);
 const answer = span("answer", "root", 1500, 3800);
 
 let t: ReturnType<typeof convexTest>;
-let apiKey = "";
+let sender = "";
 let keys = 0;
 beforeEach(async () => {
   t = convexTest(schema, import.meta.glob("../../../../../convex/**/*.ts"));
   services.convex = t;
   services.stored = [];
   // The route remembers keys between requests, so each test sends with its own.
-  apiKey = `uncoil_sk_live_eu_duration_${++keys}`;
-  await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: hashApiKey(apiKey), apiKeyStatus: "active" }));
+  sender = `uncoil_sk_live_eu_duration_${++keys}`;
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: hashApiKey(sender), apiKeyStatus: "active" }));
 });
 
 async function send(...spans: object[]) {
   const response = await POST(new Request("https://uncoil.test/api/otel", {
     method: "POST",
-    headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${sender}`, "content-type": "application/json" },
     body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }),
   }) as never);
   expect(response.status).toBe(202);

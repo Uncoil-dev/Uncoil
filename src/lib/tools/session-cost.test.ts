@@ -56,6 +56,29 @@ test("Codex: a repeated token count is not billed twice and cached input is spli
   assert.equal(r.models[0].pricedAs, m.name);
 });
 
+test("Codex: the newest session files show the prompt and what failed", () => {
+  const item = (value: object) => ({ timestamp: "2026-12-22T10:00:02Z", type: "event_msg", payload: { type: "item_completed", turn_id: "t", item: value } });
+  const command = { type: "CommandExecution", source: "unified_exec_startup" };
+  const r = analyzeSession(jsonl([
+    { timestamp: "2026-12-22T10:00:00Z", type: "session_meta", payload: { id: "s" } },
+    { timestamp: "2026-12-22T10:00:01Z", type: "event_msg", payload: { type: "task_started", turn_id: "t" } },
+    { timestamp: "2026-12-22T10:00:01Z", type: "turn_context", payload: { model: "gpt-5.6-sol" } },
+    item({ type: "UserMessage", content: [{ type: "mention", text: "notes.md" }, { type: "text", text: "Fix the build" }] }),
+    { timestamp: "2026-12-22T10:00:02Z", type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "c" } },
+    item({ ...command, status: "failed", exit_code: 3 }),
+    item({ ...command, status: "completed", exit_code: 0 }),
+    item({ type: "McpToolCall", status: "failed" }),
+    item({ ...command, source: "user_shell", status: "failed", exit_code: 9 }),
+    item({ type: "UserMessage", content: [{ type: "text", text: "Only the tests" }] }),
+    { timestamp: "2026-12-22T10:00:03Z", type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 1000, output_tokens: 10 }, total_token_usage: { total_tokens: 1010 } } } },
+    { timestamp: "2026-12-22T10:00:04Z", type: "event_msg", payload: { type: "task_started", turn_id: "u" } },
+    { timestamp: "2026-12-22T10:00:04Z", type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 1000, output_tokens: 10 }, total_token_usage: { total_tokens: 2020 } } } },
+    item({ ...command, status: "failed", exit_code: -1 }),
+  ]));
+  assert.deepEqual(r.turns.map((turn) => turn.prompt), ["Fix the build", ""], "a message sent while Codex works belongs to the same prompt");
+  assert.deepEqual(r.turns.map((turn) => turn.failedTools), [3, 0], "a command the person typed is not the agent's, and a late failure belongs to the prompt that started it");
+});
+
 test("Codex: cache writes are part of the input and cost 1.25 times the input price from GPT-5.6 on", () => {
   const session = (model: string) => analyzeSession(jsonl([
     { type: "event_msg", payload: { type: "task_started" } },

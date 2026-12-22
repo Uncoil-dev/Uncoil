@@ -158,6 +158,7 @@ function parseClaude(lines: Line[]): Turn[] {
 
 function parseCodex(lines: Line[]): Turn[] {
   const turns: Turn[] = [];
+  const byId = new Map<unknown, Turn>();
   let turn: Turn | undefined;
   let model: string | undefined;
   let lastTotal = -1;
@@ -168,6 +169,7 @@ function parseCodex(lines: Line[]): Turn[] {
     if (line.type === "turn_context" && typeof p.model === "string") model = p.model;
     if (line.type === "event_msg" && p.type === "task_started") {
       turn = newTurn(turns, "", at);
+      if (p.turn_id) byId.set(p.turn_id, turn);
       started = true;
       continue;
     }
@@ -180,6 +182,13 @@ function parseCodex(lines: Line[]): Turn[] {
     }
     if (!turn) continue;
     if (at !== undefined) turn.endedAt = at;
+    if (line.type === "event_msg" && p.type === "item_completed") {
+      // Codex 0.150 and newer log prompts and results this way instead of user_message and *_end events.
+      const item = (p.item ?? {}) as Record<string, unknown>;
+      if (item.type === "UserMessage" && Array.isArray(item.content)) turn.prompt ||= textOf(item.content.filter((part) => part?.type === "text")).trim();
+      else if (item.source !== "user_shell" && ((typeof item.exit_code === "number" && item.exit_code !== 0) || item.status === "failed" || item.status === "declined")) (byId.get(p.turn_id) ?? turn).failedTools++;
+      continue;
+    }
     if (line.type === "event_msg" && p.type === "token_count") {
       const info = p.info as { last_token_usage?: Record<string, unknown>; total_token_usage?: Record<string, unknown> } | null | undefined;
       const last = info?.last_token_usage;

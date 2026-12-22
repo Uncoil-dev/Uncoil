@@ -1,4 +1,6 @@
+import asyncio
 import importlib
+import json
 import sys
 
 import pytest
@@ -85,3 +87,144 @@ def test_model_spans_count_toward_the_cost_cap_and_the_run_ends_as_stopped():
     finally:
         agents_tracing.set_trace_processors([])
     assert any(s.get("toolName") == "guard_stop" for s in recorder.sent)
+
+
+# How a trace ends. `fake_run` opens spans the way the Agents SDK does: an error passes through the open agent span.
+
+@pytest.fixture
+def old_sdk(monkeypatch):
+    """Before 0.18.3 the Agents SDK left private text in agent errors when `trace_include_sensitive_data` was off."""
+    monkeypatch.setattr("uncoil.openai_agents._AGENT_ERRORS_ARE_SAFE", False)
+
+
+async def fake_run(name="bot", error=None, sensitive=True, steps=1, inside=None, mark=True):
+    """One agent run with model calls, and a tool that runs `inside`. With `mark` the SDK puts the error on the agent."""
+    with agents_tracing.agent_span(name) as agent:
+        for _ in range(steps):
+            await asyncio.sleep(0)
+            text = {"input": [{"role": "user", "content": "q"}], "output": [{"content": "a"}]} if sensitive else {}
+            with agents_tracing.generation_span(model="m-1", **text):
+                pass
+        if inside:
+            with agents_tracing.function_span("ask", input="{}" if sensitive else None):
+                await inside()
+        if error:
+            if mark: agent.set_error({"message": "Error in agent run", "data": {"error": str(error)}})
+            raise error
+
+
+def ended(recorder):
+    root, = [s for s in recorder.sent if not s.get("parentSpanId")]
+    return root
+
+
+def traced(work):
+    async def main():
+        with agents_tracing.trace("flow"):
+            await work()
+    return asyncio.run(main())
+
+
+@pytest.mark.parametrize("mark", [True, False])
+def test_a_crashed_run_is_a_failed_run_also_when_the_sdk_leaves_the_error_off_the_agent(run, mark):
+    recorder, processor = run
+    with pytest.raises(ValueError):
+        traced(lambda: fake_run(error=ValueError("order missing"), mark=mark))
+    root, agent = ended(recorder), next(s for s in recorder.sent if s["toolName"] == "bot")
+    assert root["spanType"] == "error" and root["errorType"] == "ValueError"
+    assert "order missing" in root["errorMessage"] and "order missing" in agent["errorMessage"]
+    assert processor.steps == processor.open == processor.runs == {}
+
+
+@pytest.mark.parametrize("mark", [True, False])
+def test_private_text_stays_out_of_errors_when_sensitive_data_is_off(run, old_sdk, mark):
+    recorder, _ = run
+    with pytest.raises(ValueError):
+        traced(lambda: fake_run(error=ValueError("SECRET"), sensitive=False, mark=mark))
+    assert ended(recorder)["spanType"] == "error" and ended(recorder)["errorType"] == "ValueError"
+    assert "SECRET" not in json.dumps(recorder.sent)
+
+
+def test_a_failed_tool_shows_its_cause_only_when_tool_inputs_are_allowed(run, old_sdk):
+    recorder, _ = run
+    for given in ('{"id": 7}', None):
+        with agents_tracing.trace("flow"), agents_tracing.agent_span("bot"):
+            with agents_tracing.function_span("charge", input=given) as tool:
+                tool.set_error({"message": "Error running tool", "data": {"error": "SECRET"}})
+    assert [s["errorMessage"] for s in recorder.sent if s["toolName"] == "charge"] == ["Error running tool: SECRET", "Error running tool"]
+
+
+def test_an_agent_called_as_a_tool_does_not_unlock_the_text_of_its_caller(run, old_sdk):
+    recorder, _ = run
+    with pytest.raises(ValueError):
+        traced(lambda: fake_run(error=ValueError("SECRET"), sensitive=False, inside=lambda: fake_run("sub")))
+    assert ended(recorder)["spanType"] == "error" and "SECRET" not in json.dumps(recorder.sent)
+
+
+async def swallow(*work):
+    await asyncio.gather(*work, return_exceptions=True)
+
+
+def test_an_agent_that_works_next_to_a_failed_one_does_not_hide_the_failure(run):
+    recorder, _ = run
+    bad = lambda: fake_run("bad", ValueError("bad broke"))
+    traced(lambda: swallow(bad(), fake_run("good", steps=5)))
+    traced(lambda: swallow(bad(), fake_run("main", steps=5, inside=lambda: fake_run("sub"))))
+    roots = [s for s in recorder.sent if not s.get("parentSpanId")]
+    assert [(s["spanType"], s["errorType"]) for s in roots] == [("error", "ValueError")] * 2
+
+
+def test_two_traces_side_by_side_keep_their_own_result(run):
+    recorder, _ = run
+
+    async def one(name, error=None):
+        with agents_tracing.trace(name):
+            await fake_run(name, error, steps=3)
+
+    asyncio.run(swallow(one("bad", ValueError("bad broke")), one("good")))
+    assert {s["toolName"]: s["spanType"] for s in recorder.sent if not s.get("parentSpanId")} == {"bad": "error", "good": "run_end"}
+
+
+def test_a_failure_the_code_recovered_from_does_not_fail_the_run(run):
+    recorder, _ = run
+
+    async def retry():
+        try:
+            await fake_run(error=ValueError("first"))
+        except ValueError:
+            await fake_run()
+
+    async def broken_sub():
+        await swallow(fake_run("sub", ValueError("sub broke")))
+
+    traced(retry)
+    traced(lambda: fake_run("main", inside=broken_sub))
+    try:
+        raise KeyError("an older error")
+    except KeyError:
+        traced(fake_run)
+    assert [s["spanType"] for s in recorder.sent if not s.get("parentSpanId")] == ["run_end"] * 3
+
+
+def test_an_error_in_the_code_around_the_agents_fails_the_run(run):
+    recorder, _ = run
+
+    async def work():
+        await fake_run()
+        raise ValueError("could not save")
+
+    with pytest.raises(ValueError):
+        traced(work)
+    assert (ended(recorder)["errorType"], ended(recorder)["errorMessage"]) == ("ValueError", "could not save")
+
+
+def test_a_run_stopped_by_a_timeout_is_a_failed_run(run):
+    recorder, _ = run
+
+    async def main():
+        with agents_tracing.trace("flow"):
+            await fake_run(inside=lambda: asyncio.sleep(10))
+
+    with pytest.raises(asyncio.TimeoutError):
+        asyncio.run(asyncio.wait_for(main(), 0.05))
+    assert (ended(recorder)["spanType"], ended(recorder)["errorType"]) == ("error", "CancelledError")

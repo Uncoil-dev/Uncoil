@@ -119,13 +119,14 @@ class Observation:
             self.finish(error=RuntimeError(message or (event["message"] if isinstance(event.get("message"), str) else None) or "Provider stream failed"))
         return text
 
-    def finish(self, output=None, error=None, cancelled=False, ended_at=None):
+    def finish(self, output=None, error=None, cancelled=False, ended_at=None, reader_left=False):
+        """End the step. `cancelled` records a failure; `reader_left` a stream that nobody reads any more, which is not one."""
         if self.ended: return
         self.ended = True
         self.data["latencyMs"] = elapsed_ms(self.started, ended_at)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
         self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.calls if self.calls is not None else streamed
-        self.data["metadata"]["cancelled"] = cancelled
+        self.data["metadata"]["cancelled"] = cancelled or reader_left
         if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.
             self.data["tags"] = [*(getattr(self.client, "tags", None) or []), "truncated"]

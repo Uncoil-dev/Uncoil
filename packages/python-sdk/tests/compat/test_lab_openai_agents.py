@@ -165,3 +165,72 @@ def test_provider_error_surfaces_and_the_run_still_ends(sdk):
     assert client.flush(10) and not ingest.rejected
     spans = ingest.single_run()
     assert any("upstream exploded" in (s.get("errorMessage") or "") or s.get("errorType") for s in spans)
+
+
+def looping(provider):
+    """An agent that calls its tool until the turn limit stops it."""
+    provider.queue(*[tool("again", {}, f"call_{i}", 5, 1) for i in range(2)])
+
+    @function_tool
+    def again() -> str:
+        return "more"
+
+    return Agent(name="loop", instructions="x", tools=[again], model="mock-1")
+
+
+async def read(agent, stop=False, **options):
+    streamed = Runner.run_streamed(agent, "go", **options)
+    async for _ in streamed.stream_events():
+        if stop:
+            streamed.cancel()
+            break
+    await asyncio.sleep(0.05)
+    return streamed.final_output
+
+
+def root_of(ingest, client):
+    assert client.flush(10) and not ingest.rejected
+    return next(s for s in ingest.single_run() if not s.get("parentSpanId"))
+
+
+@pytest.mark.parametrize("streamed", [True, False])
+def test_the_turn_limit_fails_the_run(sdk, streamed):
+    provider, ingest, client = sdk
+    agent = looping(provider)
+    with pytest.raises(agents.MaxTurnsExceeded):
+        run(read(agent, max_turns=2) if streamed else Runner.run(agent, "go", max_turns=2))
+    root = root_of(ingest, client)
+    assert root["spanType"] == "error" and root["errorType"] == "MaxTurnsExceeded"
+
+
+@pytest.mark.parametrize("streamed", [True, False])
+def test_a_turn_limit_answered_by_a_handler_is_a_finished_run(sdk, streamed):
+    provider, ingest, client = sdk
+    options = dict(max_turns=2, error_handlers={"max_turns": lambda _: agents.RunErrorHandlerResult(final_output="out of steps", include_in_history=False)})
+    agent = looping(provider)
+    if streamed:
+        assert run(read(agent, **options)) == "out of steps"
+    else:
+        assert run(Runner.run(agent, "go", **options)).final_output == "out of steps"
+    assert root_of(ingest, client)["spanType"] == "run_end"
+
+
+def test_a_streamed_run_its_reader_cancels_is_finished_and_cancelled(sdk):
+    provider, ingest, client = sdk
+    provider.queue(text("hello", 5, 1))
+    run(read(Agent(name="chat", instructions="x", model="mock-1"), stop=True))
+    root = root_of(ingest, client)
+    assert root["spanType"] == "run_end" and root["metadata"]["cancelled"] is True
+
+
+@pytest.mark.parametrize("streamed", [True, False])
+def test_a_crashed_run_is_failed_without_private_text_when_that_is_off(sdk, streamed):
+    provider, ingest, client = sdk
+    from mock_provider import fail
+    provider.queue(fail(500, "SECRET prompt"))
+    agent = Agent(name="boom", instructions="x", model="mock-1")
+    config = agents.RunConfig(trace_include_sensitive_data=False)
+    with pytest.raises(Exception):
+        run(read(agent, run_config=config) if streamed else Runner.run(agent, "hi", run_config=config))
+    root = root_of(ingest, client)
+    assert root["spanType"] == "error" and "SECRET" not in json.dumps(ingest.single_run())

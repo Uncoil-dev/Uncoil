@@ -175,8 +175,8 @@ function FirstThing({ item, loading, failed, retry, hasRuns, projectId }: { item
       <div className={head}><h2 className="text-[13px] font-medium">{item ? "Do this first" : "All clear"}</h2></div>
       <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3 shadow-[inset_3px_0_0_#F4D44D]">
         <div className="min-w-0 flex-1 basis-[320px]">
-          <h3 id="first-title" className="text-[15px] font-medium">{body.title}</h3>
-          <p className={`mt-1 text-[12.5px] leading-relaxed ${dim}`}>{body.detail}</p>
+          <h3 id="first-title" className="text-[15px] font-medium [overflow-wrap:anywhere]">{body.title}</h3>
+          <p className={`mt-1 text-[12.5px] leading-relaxed [overflow-wrap:anywhere] ${dim}`}>{body.detail}</p>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {body.actions.map((a, i) => (

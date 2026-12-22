@@ -3,6 +3,7 @@ import { internalAction, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { runAlertSlackPayload, runAlertTeamsPayload, siteBase } from "./alertMessages";
 import { isInternalProject } from "../src/lib/internal-test";
+import { alertPath } from "../src/lib/alert-link";
 
 const SITE = siteBase(process.env.SITE_URL);
 
@@ -36,7 +37,7 @@ export const deliver = internalAction({
   args: { projectId: v.id("projects"), runId: v.string(), type: v.string(), message: v.string() },
   handler: async (ctx, args) => {
     const { slack, teams } = await ctx.runQuery(internal.chatAlerts.webhooksForProject, { projectId: args.projectId });
-    const alert = { label: args.type.replace(/_/g, " "), message: args.message, runUrl: `${SITE}/dashboard/${args.projectId}/runs/${args.runId}` };
+    const alert = { label: args.type.replace(/_/g, " "), message: args.message, runUrl: SITE + alertPath(args.projectId, args.runId, Date.now()) };
     await Promise.all([
       slack ? post("Slack", slack, runAlertSlackPayload(alert)) : null,
       teams ? post("Teams", teams, runAlertTeamsPayload(alert)) : null,

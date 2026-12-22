@@ -181,12 +181,11 @@ http.route({
     const backfillId = body.backfillEvaluatorId;
     const bundle = (await ctx.runQuery(internal.evaluationEngine.getExecutionBundle, { projectId })).filter((item) => !backfillId || item.evaluator._id === backfillId);
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
-    if (!bundle.some((item) => backfillId || item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
+    if (!bundle.some((item) => backfillId || item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
     const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl) : null;
     const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
     const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
-    const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
       const config = item.version.config;
       if (!backfillId) {
@@ -235,9 +234,7 @@ http.route({
           // Grades on the project's own key cost Uncoil nothing; their provider bills them.
           costUsd = ownJudge ? 0 : judgeCost(model, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
         }
-        const persisted = await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey });
-        const resultId = persisted.resultId;
-        monitorAlerts.push(...persisted.alerts);
+        const { resultId } = await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey });
         outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status });
       } catch (error) {
         const failureStatus = gradeFailureStatus(error);
@@ -245,7 +242,7 @@ http.route({
         outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus });
       }
     }
-    return Response.json({ ok: true, evaluated: outputs.length, results: outputs, alerts: monitorAlerts });
+    return Response.json({ ok: true, evaluated: outputs.length, results: outputs });
   }),
 });
 

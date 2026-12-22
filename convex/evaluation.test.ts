@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { afterEach, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { latestChecks } from "./evaluation";
 import schema from "./schema";
@@ -252,4 +252,101 @@ test("latestChecks ignores span scores, thumbs and non boolean scores", () => {
   const score = (extra: Record<string, unknown>) => ({ name: "n", dataType: "boolean", value: false, source: "api", createdAt: 1, ...extra }) as unknown as Doc<"scores">;
   const result = latestChecks([score({ name: "a", spanId: "s1" }), score({ name: "feedback" }), score({ name: "num", dataType: "numeric", value: 0 }), score({ name: "b" })]);
   expect(result).toEqual({ failed: ["b"], passed: [], incomplete: false });
+});
+
+/** A project with chat channels, a rule that wants "id" in every output, and a monitor on that rule's scores. */
+async function monitored(monitor: Partial<Doc<"evaluationMonitors">>) {
+  const { t, projectId, owner } = await setup();
+  await t.run((ctx) => ctx.db.patch(projectId, {
+    slackWebhookUrl: "https://hooks.slack.com/services/T0/B0/x",
+    teamsWebhookUrl: "https://example.webhook.office.com/webhookb2/x",
+    discordWebhookUrl: "https://discord.com/api/webhooks/1/x",
+  }));
+  await owner.mutation(api.evaluationEngine.createEvaluator, { projectId, name: "has-id", type: "code", criteria: "contains:id", target: "trace", scoreType: "boolean", rule: "contains:id", sampleRate: 1, enabledOnline: true });
+  await owner.mutation(api.evaluationEngine.createMonitor, { projectId, name: "ids missing", scoreName: "has-id", aggregation: "count", threshold: 2, recoveryThreshold: 0, windowMinutes: 15, minSamples: 1, severity: "critical", ...monitor });
+  const grade = (traceId: string, output: string) => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "s3cret" }, body: JSON.stringify({ projectId, traceId, spanId: "s1", input: "", output }) });
+  const alerts = () => t.run((ctx) => ctx.db.query("alerts").collect());
+  return { t, projectId, grade, alerts };
+}
+
+function stubChat(respond: () => Response = () => new Response("ok")) {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T12:01:00.000Z"));
+  vi.stubEnv("EVALUATION_INTERNAL_SECRET", "s3cret");
+  const posts: Array<{ host: string; body: string }> = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => { posts.push({ host: new URL(url).host, body: String(init.body) }); return respond(); }));
+  return posts;
+}
+
+const CHAT_HOSTS = ["discord.com", "example.webhook.office.com", "hooks.slack.com"];
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+test("a monitor crossing its line posts once to Slack, Teams and Discord, also when the job is retried", async () => {
+  const posts = stubChat();
+  const { t, projectId, grade, alerts } = await monitored({});
+  await grade("t1", "nothing");
+  await grade("t2", "nothing");
+  // The whole job runs again, and one more bad score lands in the same window.
+  await grade("t2", "nothing");
+  await grade("t3", "nothing");
+  // A web app from before the server sent these itself still hands the alert back.
+  for (const { runId, type, message, triggeredAt } of await alerts()) await t.mutation(api.alerts.createFromServer, { serverSecret: "s3cret", projectId, runId, type, message, triggeredAt });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+  expect((await alerts()).map((alert) => alert.type)).toEqual(["evaluation_monitor"]);
+  expect(posts.map((post) => post.host).sort()).toEqual(CHAT_HOSTS);
+  for (const post of posts) {
+    expect(post.body).toContain("ids missing crossed 2 with 2 samples");
+    // There is no run behind a monitor, so the link opens the traces from that hour.
+    expect(post.body).toContain(`/dashboard/${projectId}/tracing?from=`);
+    expect(post.body).not.toContain("/runs/");
+  }
+});
+
+test("a chat channel that refuses the message is not tried again", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const posts = stubChat(() => new Response("down", { status: 500 }));
+  const { t, grade } = await monitored({ threshold: 1 });
+  await grade("t1", "nothing");
+  await grade("t1", "nothing");
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(posts.map((post) => post.host).sort()).toEqual(CHAT_HOSTS);
+  vi.restoreAllMocks();
+});
+
+test("scores going back and forth over the line post one crossing and one recovery per window", async () => {
+  const posts = stubChat();
+  // Over at half bad, back to normal at a quarter bad. In between it is still over.
+  const { t, grade, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });
+  const outputs = ["bad", "id", "id", "id", "bad", "bad", "bad", "id", "id", "id", "id", "id", "id", "id", "id"];
+  for (const [i, output] of outputs.entries()) await grade(`t${i}`, output);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await alerts()).map((alert) => alert.type)).toEqual(["evaluation_monitor", "evaluation_monitor_recovery"]);
+  expect(posts).toHaveLength(6);
+
+  // The next window starts fresh, so a new crossing is a new message.
+  vi.setSystemTime(new Date("2026-01-01T12:31:00.000Z"));
+  await grade("later", "bad");
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(posts).toHaveLength(9);
+});
+
+test("a score exactly on the line, or an average with a low recovery line, still alerts", async () => {
+  stubChat();
+  const onTheLine = await monitored({ aggregation: "failure_rate", threshold: 1, recoveryThreshold: undefined });
+  await onTheLine.grade("t1", "bad");
+  expect((await onTheLine.alerts()).map((alert) => alert.type)).toEqual(["evaluation_monitor"]);
+  // The form keeps recovery at 0.03 when "Numeric average" is picked.
+  const average = await monitored({ aggregation: "average", threshold: 0.7, recoveryThreshold: 0.03 });
+  const { evaluatorId, jobId } = await average.t.run(async (ctx) => ({
+    evaluatorId: (await ctx.db.query("evaluators").first())!._id,
+    jobId: await ctx.db.insert("evaluationJobs", { projectId: average.projectId, mode: "online", status: "running", itemCount: 0, completedCount: 0, failedCount: 0, createdBy: "system", createdAt: Date.now() }),
+  }));
+  await average.t.mutation(internal.evaluationEngine.persistExecutionResult, { projectId: average.projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: "t1", value: 0.4, dataType: "numeric", status: "failed", dedupeKey: "t1" });
+  expect((await average.alerts()).map((alert) => alert.type)).toEqual(["evaluation_monitor"]);
 });

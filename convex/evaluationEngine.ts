@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { recordAlert } from "./alerts";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
 
@@ -396,9 +397,8 @@ export const persistExecutionResult = internalMutation({
   },
   handler: async (ctx, args) => {
     const duplicate = await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first();
-    if (duplicate) return { resultId: duplicate._id, alerts: [] };
+    if (duplicate) return { resultId: duplicate._id };
     const now = Date.now();
-    const notifications: Array<{ projectId: Id<"projects">; runId: string; type: string; message: string; triggeredAt: string }> = [];
     const resultId = await ctx.db.insert("evaluationResults", { ...args, explanation: args.explanation?.slice(0, 4000), error: args.error?.slice(0, 2000), createdAt: now });
     const job = await ctx.db.get(args.jobId);
     if (job) await ctx.db.patch(args.jobId, { itemCount: Math.max(job.itemCount, job.completedCount + 1), completedCount: job.completedCount + 1, failedCount: job.failedCount + (args.status === "failed" || args.status === "error" ? 1 : 0), status: "completed", completedAt: now });
@@ -423,28 +423,23 @@ export const persistExecutionResult = internalMutation({
       const measured = monitor.aggregation === "failure_rate" ? failedCount / matching.length : monitor.aggregation === "average" && numericValues.length ? numericValues.reduce((sum, value) => sum + value, 0) / numericValues.length : monitor.aggregation === "count" ? failedCount : failedCount / matching.length;
       const breached = monitor.aggregation === "count" ? measured >= monitor.threshold : monitor.aggregation === "average" ? measured <= monitor.threshold : measured >= monitor.threshold;
       const prior = await ctx.db.query("evaluationMonitorState").withIndex("by_monitorId", (q) => q.eq("monitorId", monitor._id)).first();
-      const stateId = prior?._id ?? await ctx.db.insert("evaluationMonitorState", { projectId: args.projectId, monitorId: monitor._id, breached, measured, sampleCount: matching.length, updatedAt: now });
-      await ctx.db.replace(stateId, { projectId: args.projectId, monitorId: monitor._id, breached, measured, sampleCount: matching.length, updatedAt: now });
       const recoveryThreshold = monitor.recoveryThreshold ?? monitor.threshold;
-      const recovered = monitor.aggregation === "average" ? measured >= recoveryThreshold : measured <= recoveryThreshold;
-      if (!breached || recovered) {
-        if (recovered && breached) await ctx.db.patch(stateId, { breached: false, measured, sampleCount: matching.length, updatedAt: now });
-        if (prior?.breached && recovered) {
-          const alert = { projectId: args.projectId, runId: `eval-monitor-recovery:${monitor._id}:${now}`, type: "evaluation_monitor_recovery", message: `${monitor.name} recovered at ${measured.toFixed(3)} with ${matching.length} samples.`, triggeredAt: new Date(now).toISOString() };
-          await ctx.db.insert("alerts", alert);
-          notifications.push(alert);
-        }
-        continue;
-      }
+      const recovered = !breached && (monitor.aggregation === "average" ? measured >= recoveryThreshold : measured <= recoveryThreshold);
+      // Between the two lines a monitor that was over stays over until it reaches the recovery line.
+      const state = { projectId: args.projectId, monitorId: monitor._id, breached: breached || (prior?.breached === true && !recovered), measured, sampleCount: matching.length, updatedAt: now };
+      if (prior) await ctx.db.replace(prior._id, state);
+      else await ctx.db.insert("evaluationMonitorState", state);
+
+      // recordAlert saves the alert and sends it in the same transaction, and does nothing for an id it already has.
+      // The window number in the id means one message of each kind per window, however often the score crosses.
       const bucket = Math.floor(now / (monitor.windowMinutes * 60_000));
-      const runId = `eval-monitor:${monitor._id}:${bucket}`;
-      const existingAlert = await ctx.db.query("alerts").withIndex("by_runId", (q) => q.eq("runId", runId)).first();
-      if (!existingAlert) {
-        const alert = { projectId: args.projectId, runId, type: "evaluation_monitor", message: `${monitor.name} crossed ${monitor.threshold} with ${matching.length} samples (${measured.toFixed(3)}).`, triggeredAt: new Date(now).toISOString() };
-        await ctx.db.insert("alerts", alert);
-        notifications.push(alert);
+      const triggeredAt = new Date(now).toISOString();
+      if (breached) {
+        await recordAlert(ctx, { projectId: args.projectId, runId: `eval-monitor:${monitor._id}:${bucket}`, type: "evaluation_monitor", message: `${monitor.name} crossed ${monitor.threshold} with ${matching.length} samples (${measured.toFixed(3)}).`, triggeredAt });
+      } else if (prior?.breached && recovered) {
+        await recordAlert(ctx, { projectId: args.projectId, runId: `eval-monitor-recovery:${monitor._id}:${bucket}`, type: "evaluation_monitor_recovery", message: `${monitor.name} recovered at ${measured.toFixed(3)} with ${matching.length} samples.`, triggeredAt });
       }
     }
-    return { resultId, alerts: notifications };
+    return { resultId };
   },
 });

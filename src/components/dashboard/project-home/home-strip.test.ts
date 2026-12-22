@@ -17,7 +17,7 @@ describe("home strip", () => {
     const tiles = buildTiles({ projectId: "p1", stats, previous: { traces: 1045, costUsd: 32.46 }, openProblems: 3, newProblems: 1, lastRun: "15s ago" });
     expect(tiles.map((t) => t.page)).toEqual(["Tracing", "Tracing", "Costs", "Tracing", "Failures", "Tracing"]);
     expect(tiles[1]).toMatchObject({ value: "22", note: "2% of runs", bad: true });
-    expect(tiles[1].href).toContain("status=error");
+    expect(tiles[1].href).toContain("failedOnly=1");
     expect(tiles[4]).toMatchObject({ href: "/dashboard/p1/failures", note: "1 new since you left" });
     expect(tiles[0].bad).toBeUndefined();
   });

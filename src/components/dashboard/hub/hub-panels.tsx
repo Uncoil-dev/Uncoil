@@ -33,7 +33,7 @@ export function firstAcross(projects: Project[], summaries: Map<string, HubProje
     return {
       title: `${worst.name}: ${worst.s.failed24h} failed run${worst.s.failed24h === 1 ? "" : "s"} in 24 hours`,
       detail: `That is ${Math.max(1, Math.round((100 * worst.s.failed24h) / Math.max(worst.s.runs24h, worst.s.failed24h)))}% of its ${worst.s.runs24h.toLocaleString()} runs.`,
-      actions: [{ label: "Open the failed runs", href: tracingHref(worst._id, 1, { status: "error" }) }, open(worst._id, worst.name)],
+      actions: [{ label: "Open the failed runs", href: tracingHref(worst._id, 1, { failedOnly: "1" }) }, open(worst._id, worst.name)],
     };
   }
   const stopped = named.find((p) => p.s.runs24h === 0 && p.s.prevRuns24h > 0);

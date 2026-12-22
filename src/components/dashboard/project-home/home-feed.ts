@@ -84,7 +84,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firstVis
     items.push({ id: "older", at: Math.max(...ranked.slice(3).map((g) => parseTime(g.lastSeen))), tone: "warn",
       title: `${ranked.length - 3} more older problem${ranked.length - 3 === 1 ? "" : "s"} still happening`,
       detail: ranked.slice(3, 6).map((g) => `${g.tool} (${plural(count(g.traces), "run")})`).join(", "),
-      actions: [{ label: "Open failed runs", href: runs({ status: "error" }) }] });
+      actions: [{ label: "Open failed runs", href: runs({ failedOnly: "1" }) }] });
   }
 
   for (const agent of versions) {

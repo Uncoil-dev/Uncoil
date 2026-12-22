@@ -23,7 +23,7 @@ describe("firstAcross", () => {
     const busy = new Map([["p1", s({ runs24h: 100, failed24h: 2 })], ["p2", s({ runs24h: 40, failed24h: 10 })], ["p3", s({ prevRuns24h: 30 })]]);
     const worst = firstAcross(projects, busy, [], now);
     expect(worst?.title).toBe("research-agent: 10 failed runs in 24 hours");
-    expect(worst?.actions[0].href).toBe("/dashboard/p2/tracing?status=error&range=24h");
+    expect(worst?.actions[0].href).toBe("/dashboard/p2/tracing?failedOnly=1&range=24h");
     const quiet = new Map([["p1", s({ runs24h: 100 })], ["p3", s({ prevRuns24h: 30 })]]);
     expect(firstAcross(projects, quiet, [], now)?.title).toBe("refund-agent stopped sending runs");
     expect(firstAcross(projects, new Map([["p1", s({ runs24h: 100 })]]), [], now)).toBeNull();

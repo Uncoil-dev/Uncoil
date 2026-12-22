@@ -5,7 +5,7 @@ import { seatRefusal } from "./billing";
 import { emailDomain, isPublicEmailDomain } from "../src/lib/email-domains";
 
 type AuthUser = { email: string; emailVerified?: boolean };
-type Invitation = { _id: string; email: string; status: string; expiresAt?: number };
+type Invitation = { _id: string; email: string; status: string; role?: string | null; createdAt?: number; expiresAt?: number };
 type Member = { role?: string };
 
 /** The signed-in user, with the company domain of their email when it is confirmed and not a free mail provider. */
@@ -51,6 +51,23 @@ export async function ownInvitations(ctx: QueryCtx, organizationId: string, emai
   })) as { page: Invitation[] }).page;
   const now = Date.now();
   return page.filter((invite) => invite.status === "pending" && (invite.expiresAt === undefined || invite.expiresAt > now));
+}
+
+/**
+ * Seats someone who is not in the workspace yet. An open invitation of theirs decides the role (the newest one, if there
+ * are several) and is used up. Without one they join as a member.
+ */
+export async function addMember(ctx: MutationCtx, organizationId: string, userId: string, invitations: Invitation[]) {
+  const newest = [...invitations].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+  const { adapter } = components.betterAuth;
+  await ctx.runMutation(adapter.create, {
+    input: { model: "member", data: { organizationId, userId, role: newest?.role || "member", createdAt: Date.now() } },
+  });
+  for (const invite of invitations) {
+    await ctx.runMutation(adapter.updateOne, {
+      input: { model: "invitation", where: [{ field: "_id", value: invite._id }], update: { status: "accepted" } },
+    });
+  }
 }
 
 /** The join-by-domain setting for a workspace, for its owners and admins only. */
@@ -121,7 +138,7 @@ export const listJoinable = query({
   },
 });
 
-/** Joins a workspace as a member. Every rule is checked again here: confirmed company email, matching domain, not a member yet, a free seat. */
+/** Joins a workspace, with the role from an open invitation or else as a member. Every rule is checked again here: confirmed company email, matching domain, not a member yet, a free seat. */
 export const joinByDomain = mutation({
   args: { organizationId: v.string() },
   handler: async (ctx, { organizationId }) => {
@@ -135,14 +152,7 @@ export const joinByDomain = mutation({
     if (await seatRefusal(ctx, organizationId, invitations.length)) {
       throw new ConvexError({ code: "workspace_full", message: "This workspace has no free seats. Ask one of its admins to make room." });
     }
-    await ctx.runMutation(components.betterAuth.adapter.create, {
-      input: { model: "member", data: { organizationId, userId: user.userId, role: "member", createdAt: Date.now() } },
-    });
-    for (const invite of invitations) {
-      await ctx.runMutation(components.betterAuth.adapter.updateOne, {
-        input: { model: "invitation", where: [{ field: "_id", value: invite._id }], update: { status: "accepted" } },
-      });
-    }
+    await addMember(ctx, organizationId, user.userId, invitations);
     return { joined: true };
   },
 });

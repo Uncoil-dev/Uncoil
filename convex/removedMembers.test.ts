@@ -150,6 +150,21 @@ test("removal ends access to the workspace and leaves the person's other workspa
   expect([await s.opens(there, otherProject), await s.opens(there, s.projectId)]).toEqual([true, false]);
 });
 
+test("a project someone moved into the workspace stays there when they are removed", async () => {
+  const s = await setup();
+  await s.invite(s.orgId, "dev@acme.com", "admin");
+  await s.companySignIn("dev@acme.com");
+  const dev = await s.userId("dev@acme.com");
+  const moved = await s.t.run((ctx) => ctx.db.insert("projects", { name: "Brought along", clerkUserId: dev, ownerId: dev }));
+  const personal = s.t.withIdentity({ subject: dev });
+  await personal.mutation(api.projectMoves.move, { projectId: moved, organizationId: s.orgId });
+  await s.remove("dev@acme.com");
+  expect([await s.opens(personal, moved), await s.opens(s.holding(dev, s.orgId, "admin"), moved)]).toEqual([false, false]);
+  const boss = await s.userId("boss@acme.com");
+  expect(await s.opens(s.holding(boss, s.orgId, "owner"), moved)).toBe(true);
+  expect(await s.t.run((ctx) => ctx.db.get(moved))).toMatchObject({ clerkOrgId: s.orgId, ownerId: dev });
+});
+
 test.each(["company sign-in", "email domain", "invitation link"])("a new invitation lets a removed person back in with the invited role: %s", async (way) => {
   const s = await setup();
   const first = await s.companySignIn("dev@acme.com");

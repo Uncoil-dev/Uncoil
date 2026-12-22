@@ -113,14 +113,19 @@ async function coveredParts(page: Page, name: string) {
 for (const size of [{ width: 360, height: 640 }, { width: 390, height: 664 }]) {
   test(`the privacy banner leaves Start free clear on a ${size.width}px phone`, async ({ page }) => {
     await page.setViewportSize(size);
+    // No slide-in, so the banner is measured where it comes to rest.
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
     const banner = page.getByRole("dialog", { name: "Privacy" });
     await expect(banner).toBeVisible({ timeout: 30_000 });
     // Both answers stay on the banner's first view, at the same size.
-    const refuse = await banner.getByRole("button", { name: "Only necessary" }).boundingBox();
-    const accept = await banner.getByRole("button", { name: "Accept all" }).boundingBox();
-    expect(refuse?.height).toBe(accept?.height);
-    expect(refuse?.width).toBe(accept?.width);
+    const refuse = banner.getByRole("button", { name: "Only necessary" });
+    const accept = banner.getByRole("button", { name: "Accept all" });
+    await expect(refuse).toBeInViewport({ ratio: 1 });
+    await expect(accept).toBeInViewport({ ratio: 1 });
+    const [refuseBox, acceptBox] = [await refuse.boundingBox(), await accept.boundingBox()];
+    expect(refuseBox?.height).toBe(acceptBox?.height);
+    expect(refuseBox?.width).toBe(acceptBox?.width);
     expect(await coveredParts(page, "Start free")).toEqual([]);
   });
 }

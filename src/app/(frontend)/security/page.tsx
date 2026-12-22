@@ -28,7 +28,7 @@ const answers = [
   { q: "Data kept in the EU", yes: true, a: "Account data sits in Ireland. Traces, the event queue and the cache sit in Lauterbourg, France." },
   { q: "Audit log", yes: true, a: "Project settings has an Audit log tab with who changed what, and when." },
   { q: "Self-hosting", yes: true, a: "The code is MIT licensed and the docs show how to run it yourself." },
-  { q: "Admin actions checked on the server", yes: true, a: "Only owners and admins can change a project's settings, replace its key or delete it. The server checks this, not only the page." },
+  { q: "Admin actions checked on the server", yes: true, a: "Only owners and admins can replace a project's key or delete it. The server checks this, not only the page." },
   { q: "Sign in with Google or GitHub", yes: true, a: "So your company's own two-step sign-in applies." },
   { q: "SSO with SAML", yes: true, a: "On the Team plan: Okta, Microsoft Entra, Google Workspace or any SAML 2.0 provider, for your company email domain. OIDC is not built." },
   { q: "SOC 2 or ISO 27001 report", yes: false, a: "No audit has been done, so there is no report to send." },

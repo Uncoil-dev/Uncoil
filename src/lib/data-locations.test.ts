@@ -114,7 +114,7 @@ describe("security page promises", () => {
     expect(page).toContain("on by default");
   });
 
-  it("claims encryption at rest only for the account data and backups whose providers document it", () => {
+  it("uses the same encryption wording on every page", () => {
     const files = [
       "../app/(frontend)/security/page.tsx",
       "../app/(frontend)/privacy/page.tsx",

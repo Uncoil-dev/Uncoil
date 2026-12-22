@@ -204,9 +204,10 @@ describe("POST /api/ingest rejections", () => {
     await call(JSON.stringify({ ...step, spanId: "s3", spanType: "run_end" }));
     await call(JSON.stringify({ ...step, spanId: "s4", tags: ["codex"] }));
     await call(JSON.stringify({ ...step, spanId: "s5", metadata: { provider: "mastra" } }));
+    await call(JSON.stringify({ ...step, spanId: "s7", tags: ["usage-import"], metadata: { source: "usage-csv" } }));
     state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), modelPrices: [{ pattern: "gpt-6.3-astra", inputPerM: 8, outputPerM: 40 }] };
     await call(JSON.stringify({ ...step, spanId: "s6" }));
-    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([4.86, 4.86, 2.44, 2.44, 2.44, 2.44]);
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([4.86, 4.86, 2.44, 2.44, 2.44, 2.44, 2.44]);
   });
 
   it("rejects with 401 when the last-used write reports the key is revoked", async () => {

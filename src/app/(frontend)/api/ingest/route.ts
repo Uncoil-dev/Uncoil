@@ -42,10 +42,10 @@ function jsonString(value: unknown) {
 /**
  * Some steps add up the tokens of several model calls, so only the steps of a single call can get a long prompt rate. A run's
  * closing step counts as one call when it carries that call's own usage. The Codex integrations send a whole turn as one
- * model step, and Mastra sends every step of a generation as one.
+ * model step, Mastra sends every step of a generation as one, and a row of an imported usage CSV can be a whole day.
  */
 function isOneModelCall({ spanType, tags, metadata }: { spanType: string; tags?: string[]; metadata?: Record<string, unknown> }): boolean {
-  if (tags?.includes("codex") || metadata?.provider === "mastra") return false;
+  if (tags?.includes("codex") || metadata?.provider === "mastra" || metadata?.source === "usage-csv") return false;
   return spanType === "llm_call" || spanType === "error" || metadata?.usage !== undefined;
 }
 

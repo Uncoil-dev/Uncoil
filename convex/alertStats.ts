@@ -26,8 +26,10 @@ const BACKFILL_MS = 32 * DAY;
 const MAX_SPEND_ROWS = 15_000;
 /** Runs read per backfill step. Run documents are large, so a step stays far below the 16 MB read limit. */
 export const BACKFILL_PAGE = 1_000;
-/** Most a single read loads, about half of what one function may read. */
-const MAX_READ_CHARS = 8_000_000;
+/** Most one table's counters may take in a single read. Two of these and the waiting events stay under the 16 MB read limit. */
+const MAX_READ_CHARS = 7_000_000;
+/** Most the waiting events may take, about 6,000 steps. */
+const MAX_WAITING_CHARS = 1_500_000;
 /** Events added to the counters per step. */
 const FOLD_PAGE = 1_000;
 /** Events this fresh wait for the next check, so adding them up never collides with steps arriving right now. */
@@ -155,14 +157,12 @@ async function write(ctx: MutationCtx, projectId: Id<"projects">, changes: Chang
   }
 }
 
-/** Counters for a list of changes, built in memory. */
+/** Counters for a list of changes, built in memory. Durations are left to byMinute. */
 function countChanges(changes: Change[], now: number) {
   return byRow(changes, now).map(({ environment, start, changes }) => {
     const row = emptyRow();
     for (const change of changes) if (!change.durations) applyTo(row, change);
-    const durations: Doc<"alertDurations">["minutes"] = [];
-    addDurations(durations, changes.filter((change) => change.durations));
-    return { environment, start, ...row, durations };
+    return { environment, start, ...row };
   });
 }
 
@@ -303,25 +303,32 @@ export async function loadStats(ctx: QueryCtx, projectId: Id<"projects">, since:
         durations.push(row);
       }
     }
-    // Steps that arrived since the last check.
-    const waiting = await ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(FOLD_PAGE);
-    const fresh = countChanges(waiting.flatMap((event) => event.changes), Date.now());
-    rows.push(...fresh);
-    durations.push(...fresh.map((row) => ({ ...row, minutes: row.durations })));
+    // Steps not added up yet, newest first so that a cut leaves out the oldest.
+    const waiting: Doc<"alertEvents">[] = [];
+    size = 0;
+    for await (const event of ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc")) {
+      if ((size += JSON.stringify(event).length) > MAX_WAITING_CHARS) { completeSince = Math.max(completeSince, event._creationTime); break; }
+      waiting.push(event);
+    }
+    const fresh = waiting.reverse().flatMap((event) => event.changes);
+    rows.push(...countChanges(fresh, Date.now()));
+    return { minutes: byMinute(rows, durations, withDurations ? fresh : []), ready, completeSince };
   } else {
     const newest = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc").take(FALLBACK_RUNS);
     const oldest = newest.at(-1);
     if (newest.length >= FALLBACK_RUNS && oldest) completeSince = Date.parse(oldest.createdAt ?? oldest.startedAt);
     return { minutes: minutesFromRuns(newest, Date.now()), ready, completeSince };
   }
-  return { minutes: byMinute(rows, durations), ready, completeSince };
 }
 
 type StatsRow = Pick<Doc<"alertStats">, "environment" | "start" | "minutes" | "top">;
 type DurationsRow = Pick<Doc<"alertDurations">, "environment" | "start" | "minutes">;
 
-/** One entry per minute and environment. Rows for the same minute are added up. */
-function byMinute(rows: StatsRow[], durations: DurationsRow[]): MinuteStats[] {
+/**
+ * One entry per minute and environment. Rows for the same minute are added up. Durations of `changes` come last,
+ * because a change can take back a duration that is already stored.
+ */
+function byMinute(rows: StatsRow[], durations: DurationsRow[], changes: Change[] = []): MinuteStats[] {
   const minutes = new Map<string, MinuteStats & { durations: Record<string, number> }>();
   const entry = (row: { environment: string; start: number }, m: number) => {
     const at = row.start + m * MINUTE;
@@ -340,13 +347,18 @@ function byMinute(rows: StatsRow[], durations: DurationsRow[]): MinuteStats[] {
     const total = entry(row, m).durations;
     for (const ms in counts) total[ms] = (total[ms] ?? 0) + counts[ms];
   }
+  for (const { environment, at, durationMs, durations: count } of changes) {
+    if (!count || !Number.isFinite(at)) continue;
+    const total = entry({ environment, start: rowStart(at) }, Math.floor(at / MINUTE) % 5);
+    total.durations = addDuration(total.durations, durationMs ?? 0, count);
+  }
   return [...minutes.values()].sort((a, b) => a.at - b.at);
 }
 
 /** What rules would see if these runs were all a project has. */
 export function minutesFromRuns(runs: Run[], now: number) {
-  const counted = countChanges(runs.flatMap(wholeRun), now);
-  return byMinute(counted, counted.map((row) => ({ ...row, minutes: row.durations })));
+  const changes = runs.flatMap(wholeRun).filter((change) => change.at > now - KEEP_MS);
+  return byMinute(countChanges(changes, now), [], changes);
 }
 
 /** The runs behind an alert, worst first. A run that has recovered since, or was deleted, is left out. */

@@ -3,6 +3,7 @@ import { findUnhappySignals } from "@/lib/unhappy-user";
 import { groupReleases } from "@/lib/error-group-release";
 import { FACET_KEYS, PATH_LIMIT, PATH_MAX_STEPS, TOPIC_TRACE_LIMIT, VERSION_AGENT_LIMIT, VERSION_LIMIT, VERSION_MIN_SHARE, type AgentPath, type AgentVersions, activityTimeZone, type ActivityDay, type ErrorGroup, type FacetCounts, type FacetKey, type HistogramBucket, type TraceListFilters, type TraceStats } from "@/lib/tinybird";
 import { groupTraceTopics, mergeTopicsByName } from "@/lib/trace-topics";
+import { readableError } from "@/lib/readable-error";
 import { flowGraph, flowPairId, type FlowStep } from "@/lib/trace-flow";
 import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
@@ -199,7 +200,7 @@ export function demoErrorGroups(runs: DemoRun[]) {
   for (const run of runs) {
     for (const error of run.errors) {
       const id = demoGroupId(error.tool, error.type, error.message);
-      const group = groups.get(id) ?? { id, tool: error.tool, errorType: error.type, message: error.message, sample: error.sample, count: 0, traces: 0, firstSeen: stamp(run.startMs), lastSeen: stamp(run.startMs), users: 0, sampleRunId: run.runId, runs: new Set<string>(), people: new Set<string>(), sightings: [] };
+      const group = groups.get(id) ?? { id, tool: error.tool, errorType: error.type, message: readableError(error.sample) || error.message, sample: error.sample, count: 0, traces: 0, firstSeen: stamp(run.startMs), lastSeen: stamp(run.startMs), users: 0, sampleRunId: run.runId, runs: new Set<string>(), people: new Set<string>(), sightings: [] };
       group.count++;
       group.sightings.push({ release: run.release, at: stamp(run.startMs) });
       group.runs.add(run.runId);

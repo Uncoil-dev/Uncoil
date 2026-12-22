@@ -17,6 +17,12 @@ describe("buildFeed", () => {
     expect(item.actions[0]).toEqual({ label: "Open the 14 runs", href: "/dashboard/p1/tracing?errorGroup=g1&range=7d" });
   });
 
+  it("keeps a field name as written and does not double the full stop", () => {
+    expect(feed({ groups: [group({ message: "order_id is required" })] })[0].detail).toMatch(/^order_id is required\. 14 runs/);
+    expect(feed({ groups: [group({ message: "Invalid model." })] })[0].detail).toMatch(/^Invalid model\. 14 runs/);
+    expect(feed({ groups: [group({ message: "" })] })[0].detail).toMatch(/^No error message recorded\. 14 runs/);
+  });
+
   it("leaves out what happened before the last visit and folds older open problems into one line", () => {
     const items = feed({ groups: [
       group({ id: "old", firstSeen: "2026-12-10 09:00:00", lastSeen: "2026-12-10 10:00:00" }),

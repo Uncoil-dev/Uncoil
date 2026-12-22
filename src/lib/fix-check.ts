@@ -32,6 +32,7 @@ export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no
 /** Runs that started in the last RECENT_HOURS, how many failed this way, and how many of those a retry saved. */
 export type RecentCounts = { runs: number; failed: number; recovered?: number };
 import type { FixCohort } from "./fix-cohort";
+import { readableError } from "./readable-error";
 export { fixCohortLabel, type FixCohort } from "./fix-cohort";
 export type FixCheck = FixCounts & {
   groupId: string;
@@ -338,7 +339,7 @@ export async function cameBackGroups(projectId: string, resolvedAt: Record<strin
   const finished = `(countIf(parentSpanId = '' AND spanType IN ('run_end', 'error')) > 0 OR max(createdAt) < toDateTime(${seconds(now - QUIET_FINISH_MS)}))`;
   const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; latestRunId: string; lastSeen: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, if(toolName != '', toolName, modelId) AS tool, errorType,
-      substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS latestRunId, max(createdAt) AS lastSeen
+      substringUTF8(argMax(errorMessage, createdAt), 1, 4000) AS sample, argMax(runId, createdAt) AS latestRunId, max(createdAt) AS lastSeen
     FROM spans
     WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} IN (${ids})
       AND runId IN (
@@ -350,6 +351,6 @@ export async function cameBackGroups(projectId: string, resolvedAt: Record<strin
     HAVING ${condition}`);
   return rows.map((row) => ({
     id: row.id, runId: row.latestRunId, seenAt: Date.parse(iso(row.lastSeen)),
-    error: [row.tool, row.errorType, row.sample].filter(Boolean).join(" · "),
+    error: [row.tool, row.errorType, readableError(row.sample)].filter(Boolean).join(" · "),
   }));
 }

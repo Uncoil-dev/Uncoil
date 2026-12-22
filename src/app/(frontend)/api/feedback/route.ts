@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { keyAccessError, lookupProjectByKeyHash } from "@/lib/api-key-auth";
+import { FEEDBACK_WAITING, feedbackRefusal } from "@/lib/feedback-answers";
 import { getConvexClient } from "@/lib/convex";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 
@@ -76,9 +77,11 @@ export async function POST(request: NextRequest) {
         dedupeKey: body.dedupeKey,
       });
       // No id means the run is not stored yet: the feedback is kept and attached when the run arrives.
-      if (!id) return Response.json({ ok: true, status: "waiting_for_run", message: "This run is not stored yet. The feedback is attached when it arrives, and dropped if it does not arrive within a day." }, { status: 202 });
+      if (!id) return Response.json(FEEDBACK_WAITING, { status: 202 });
       return Response.json({ ok: true, feedbackId: id }, { status: 201 });
     } catch (error) {
+      const refusal = feedbackRefusal(error);
+      if (refusal) return Response.json({ error: refusal.message }, { status: refusal.status });
       // The key was accepted above, so a failure here is not about access.
       console.error("API-key feedback submission failed:", error);
       return Response.json({ error: "Feedback could not be saved. Try again." }, { status: 503 });

@@ -6,6 +6,7 @@ import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCos
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
+import { FEEDBACK_WAITING, feedbackRefusal } from "../src/lib/feedback-answers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
@@ -259,7 +260,15 @@ http.route({
     const project = await ctx.runQuery(api.projects.getProjectByApiKey, { apiKeyHash: await hmacApiKey(body.apiKey) });
     if (!project || project._id !== body.projectId) return Response.json({ error: "Invalid API key" }, { status: 401 });
     if (!scopeAllows(project.apiKeyScope, "send")) return Response.json({ error: "This API key is read-only and cannot send data. Use a full-access key.", code: "key_scope" }, { status: 403 });
-    const feedbackId = await ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey });
+    let feedbackId: Id<"evaluationFeedback"> | null;
+    try {
+      feedbackId = await ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey });
+    } catch (error) {
+      const refusal = feedbackRefusal(error);
+      if (!refusal) throw error;
+      return Response.json({ error: refusal.message }, { status: refusal.status });
+    }
+    if (!feedbackId) return Response.json(FEEDBACK_WAITING, { status: 202 });
     return Response.json({ ok: true, feedbackId });
   }),
 });

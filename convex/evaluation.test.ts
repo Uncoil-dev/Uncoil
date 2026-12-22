@@ -1,11 +1,13 @@
 /// <reference types="vite/client" />
+import { createHmac } from "node:crypto";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { latestChecks } from "./evaluation";
-import { EARLY_FEEDBACK_WAITS_MS } from "./evaluationEngine";
+import { EARLY_FEEDBACK_WAITS_MS, MAX_WAITING_FEEDBACK } from "./evaluationEngine";
 import schema from "./schema";
+import { FEEDBACK_DROPPED_SHOWN_MS } from "./setupHealth";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -161,6 +163,50 @@ describe("API feedback sent before its run is stored", () => {
     expect(jobs).toHaveLength(EARLY_FEEDBACK_WAITS_MS.length);
     expect(jobs.every((job) => job.state.kind === "success")).toBe(true);
     expect(await owner.query(api.evaluation.listScores, { projectId })).toEqual([]);
+  });
+
+  test("tells the project which run id never arrived, in one notice that stays up for a week", async () => {
+    const { t, owner, projectId } = await setup();
+    const notices = () => owner.query(api.setupHealth.listOpen, { projectId });
+    const sync = () => t.mutation(internal.setupHealth.syncPage, { cursor: null, now: Date.now() });
+    for (const traceId of ["typo-1", "typo-2"]) {
+      await t.mutation(api.evaluationEngine.recordApiFeedback, score(projectId, traceId, true));
+      expect((await notices()).some((notice) => notice.message.includes(traceId))).toBe(false);
+      for (const ms of EARLY_FEEDBACK_WAITS_MS) await wait(t, ms);
+      await sync();
+      expect(await notices()).toMatchObject([{ kind: "feedback_dropped", message: expect.stringContaining(`"${traceId}"`) }]);
+    }
+    await wait(t, FEEDBACK_DROPPED_SHOWN_MS);
+    await sync();
+    expect(await notices()).toEqual([]);
+  });
+
+  test("is refused when too much already waits, on both addresses, until places are free again", async () => {
+    const { t, projectId } = await setup();
+    vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "hash");
+    await t.run(async (ctx) => {
+      for (let shard = 0; shard < 10; shard++) await ctx.db.insert("waitingFeedback", { projectId, shard, count: MAX_WAITING_FEEDBACK / 10 - (shard === 7 ? 1 : 0) });
+    });
+    const send = (traceId: string) => t.mutation(api.evaluationEngine.recordApiFeedback, score(projectId, traceId, true));
+    expect(await send("last-place")).toBeNull();
+    await expect(send("one-too-many")).rejects.toThrow("1,000 other scores");
+    const apiKey = "uncoil_sk_live_eu_test";
+    await t.run((ctx) => ctx.db.patch(projectId, { apiKeyHash: createHmac("sha256", "hash").update(apiKey).digest("hex") }));
+    const viaHttp = await t.fetch("/evaluation/feedback", { method: "POST", body: JSON.stringify({ apiKey, projectId, traceId: "one-too-many", kind: "star", value: 4 }) });
+    expect(viaHttp.status).toBe(429);
+    expect((await viaHttp.json()).error).toContain("1,000 other scores");
+    // Feedback for a stored run needs no place, and a saved item gives its place back.
+    await seedRun(t, projectId, "last-place");
+    expect(await send("last-place")).not.toBeNull();
+    await wait(t, EARLY_FEEDBACK_WAITS_MS[0]!);
+    expect(await send("next")).toBeNull();
+  });
+
+  test("is refused when an id or comment is too long", async () => {
+    const { t, projectId } = await setup();
+    const send = (extra: object) => t.mutation(api.evaluationEngine.recordApiFeedback, { ...score(projectId, "run", true), ...extra });
+    await expect(send({ traceId: "x".repeat(201) })).rejects.toThrow("traceId can have at most 200 characters");
+    await expect(send({ comment: "x".repeat(10_001) })).rejects.toThrow("comment can have at most 10,000 characters");
   });
 
   test("is refused at once when the value does not fit its type", async () => {

@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { NextRequest } from "next/server";
 import { beforeEach, expect, test, vi } from "vitest";
 
@@ -94,6 +95,13 @@ test("a score for a run that is not stored yet is accepted and says it is waitin
   const response = await sendWithKey({ ...valid, name: "quality" });
   expect(response.status).toBe(202);
   expect(await response.json()).toMatchObject({ ok: true, status: "waiting_for_run" });
+});
+
+test("a refusal that the server explains is passed on", async () => {
+  mutation.mockRejectedValueOnce(new ConvexError({ status: 429, message: "Too many scores wait for their runs." }));
+  const response = await sendWithKey(valid);
+  expect(response.status).toBe(429);
+  expect(await response.json()).toEqual({ error: "Too many scores wait for their runs." });
 });
 
 test("a failed save with a valid key is not reported as an access problem", async () => {

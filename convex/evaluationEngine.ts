@@ -1,8 +1,9 @@
-import { type Infer, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { checkTrigger, judgeModel } from "./autoScoring";
+import { noteDroppedFeedback } from "./setupHealth";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
 
 type Identity = { subject: string; tokenIdentifier: string };
@@ -358,6 +359,43 @@ async function saveApiFeedback(ctx: MutationCtx, args: Infer<typeof apiFeedbackA
  */
 export const EARLY_FEEDBACK_WAITS_MS = [5_000, 30_000, 5 * 60_000, 60 * 60_000, 23 * 60 * 60_000];
 
+const WAITING_SHARDS = 10;
+const WAITING_PER_SHARD = 100;
+/** Waiting feedback holds scheduled jobs, which all projects share, so one project can only have this much of it. */
+export const MAX_WAITING_FEEDBACK = WAITING_SHARDS * WAITING_PER_SHARD;
+
+const waitingRow = (ctx: QueryCtx, projectId: Id<"projects">, shard: number) =>
+  ctx.db.query("waitingFeedback").withIndex("by_projectId_and_shard", (q) => q.eq("projectId", projectId).eq("shard", shard)).unique();
+
+/** Takes a place for one waiting item and returns its shard, or null when the project has none left. */
+async function takeWaitingPlace(ctx: MutationCtx, projectId: Id<"projects">): Promise<number | null> {
+  const start = Math.floor(Math.random() * WAITING_SHARDS);
+  for (let step = 0; step < WAITING_SHARDS; step++) {
+    const shard = (start + step) % WAITING_SHARDS;
+    const row = await waitingRow(ctx, projectId, shard);
+    if (!row) await ctx.db.insert("waitingFeedback", { projectId, shard, count: 1 });
+    else if (row.count < WAITING_PER_SHARD) await ctx.db.patch(row._id, { count: row.count + 1 });
+    else continue;
+    return shard;
+  }
+  return null;
+}
+
+async function freeWaitingPlace(ctx: MutationCtx, projectId: Id<"projects">, shard: number) {
+  const row = await waitingRow(ctx, projectId, shard);
+  if (row) await ctx.db.patch(row._id, { count: Math.max(0, row.count - 1) });
+}
+
+const FEEDBACK_TEXT_LIMITS = { traceId: 200, spanId: 200, scoreName: 200, endUserId: 200, dedupeKey: 500, reason: 10_000, comment: 10_000 } as const;
+
+function assertFeedbackLengths(args: Infer<typeof apiFeedbackArgs>) {
+  for (const [field, limit] of Object.entries(FEEDBACK_TEXT_LIMITS)) {
+    const text = args[field as keyof typeof FEEDBACK_TEXT_LIMITS];
+    // The API calls the score name "name".
+    if (text && text.length > limit) throw new ConvexError({ status: 422, message: `${field === "scoreName" ? "name" : field} can have at most ${limit.toLocaleString("en-US")} characters` });
+  }
+}
+
 /** Returns the feedback id, or null when the run is not stored yet and the feedback waits for it. */
 export const recordApiFeedback = mutation({
   args: { ...apiFeedbackFields, internalSecret: v.string() },
@@ -366,24 +404,33 @@ export const recordApiFeedback = mutation({
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
+    assertFeedbackLengths(args);
     assertScoreValue(apiFeedbackType(args), args.value);
     const sentAt = Date.now();
     if (await projectHasRun(ctx, args.projectId, args.traceId.trim())) return saveApiFeedback(ctx, args, sentAt);
-    await ctx.scheduler.runAfter(EARLY_FEEDBACK_WAITS_MS[0]!, internal.evaluationEngine.saveEarlyFeedback, { feedback: args, sentAt, attempt: 0 });
+    const shard = await takeWaitingPlace(ctx, args.projectId);
+    if (shard === null) throw new ConvexError({ status: 429, message: `No run with this traceId is stored, and ${MAX_WAITING_FEEDBACK.toLocaleString("en-US")} other scores or feedback of this project already wait for their runs. Check the traceId, or send this again once the run is stored.` });
+    await ctx.scheduler.runAfter(EARLY_FEEDBACK_WAITS_MS[0]!, internal.evaluationEngine.saveEarlyFeedback, { feedback: args, sentAt, attempt: 0, shard });
     return null;
   },
 });
 
 export const saveEarlyFeedback = internalMutation({
-  args: { feedback: apiFeedbackArgs, sentAt: v.number(), attempt: v.number() },
-  handler: async (ctx, { feedback, sentAt, attempt }): Promise<null> => {
+  args: { feedback: apiFeedbackArgs, sentAt: v.number(), attempt: v.number(), shard: v.number() },
+  handler: async (ctx, { feedback, sentAt, attempt, shard }): Promise<null> => {
     if (!(await ctx.db.get(feedback.projectId))) return null;
     if (await projectHasRun(ctx, feedback.projectId, feedback.traceId.trim())) {
       await saveApiFeedback(ctx, feedback, sentAt);
+      await freeWaitingPlace(ctx, feedback.projectId, shard);
       return null;
     }
     const wait = EARLY_FEEDBACK_WAITS_MS[attempt + 1];
-    if (wait !== undefined) await ctx.scheduler.runAfter(wait, internal.evaluationEngine.saveEarlyFeedback, { feedback, sentAt, attempt: attempt + 1 });
+    if (wait !== undefined) {
+      await ctx.scheduler.runAfter(wait, internal.evaluationEngine.saveEarlyFeedback, { feedback, sentAt, attempt: attempt + 1, shard });
+      return null;
+    }
+    await freeWaitingPlace(ctx, feedback.projectId, shard);
+    await noteDroppedFeedback(ctx, feedback.projectId, feedback.traceId.trim());
     return null;
   },
 });

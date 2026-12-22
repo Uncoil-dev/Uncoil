@@ -113,7 +113,9 @@ async function missingLabelsTable(table: string, res: Response) {
 /** Saves failure labels for finished runs in one insert. A later row for the same run replaces the earlier one. */
 export async function insertRunLabels(rows: readonly RunLabelRow[]) {
   if (!rows.length) return;
-  const res = await analyticsInsert("run_labels", rows.map((row) => JSON.stringify(row)).join("\n"));
+  // ClickHouse refuses the whole insert over one lone surrogate (half an emoji), so those are replaced.
+  const wellFormed = (_key: string, value: unknown) => (typeof value === "string" ? value.replace(/[\uD800-\uDFFF]/gu, "\uFFFD") : value);
+  const res = await analyticsInsert("run_labels", rows.map((row) => JSON.stringify(row, wellFormed)).join("\n"));
   if (!res.ok) throw new Error(`Could not save run labels: ${res.status}`);
 }
 
@@ -978,15 +980,15 @@ function runsToLabelSql(projectId: string, sinceMs?: number) {
     ) AS labels USING (runId) WHERE stepCount > labelledSteps)`;
 }
 
-export type RunToLabel = { runId: string; steps: number; ready: boolean };
+export type RunToLabel = { runId: string; steps: number; ready: boolean; failed: boolean; startedAt: string };
 
 /** Runs waiting for a label, the ready ones first and newest first, so a large import never holds up today's failures. */
 export async function runsToLabel(projectId: string, limit: number): Promise<RunToLabel[]> {
-  const rows = await tinybirdRows<{ runId: string; stepCount: string | number; ready: number }>(`
-    SELECT runId, stepCount, ready FROM ${runsToLabelSql(projectId)}
+  const rows = await tinybirdRows<{ runId: string; stepCount: string | number; ready: number; failed: number; startedAtSeconds: string | number }>(`
+    SELECT runId, stepCount, ready, failed, toUnixTimestamp(startedAt) AS startedAtSeconds FROM ${runsToLabelSql(projectId)}
     ORDER BY ready DESC, startedAt DESC, runId
     LIMIT ${Math.max(1, Math.floor(limit))}`);
-  return rows.map((row) => ({ runId: row.runId, steps: Number(row.stepCount), ready: Boolean(Number(row.ready)) }));
+  return rows.map((row) => ({ runId: row.runId, steps: Number(row.stepCount), ready: Boolean(Number(row.ready)), failed: Boolean(Number(row.failed)), startedAt: new Date(Number(row.startedAtSeconds) * 1000).toISOString() }));
 }
 
 /**

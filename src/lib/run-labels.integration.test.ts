@@ -3,7 +3,7 @@
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview npx vitest run src/lib/run-labels.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { labelProjectRuns } from "@/inngest/run-labels";
-import { ensureRunLabelsTable, failureImpact, getSpansForRun, insertRunLabels, runsToLabel } from "./tinybird";
+import { checkTinybirdHealth, ensureRunLabelsTable, failureImpact, getSpansForRun, insertRunLabels, runsToLabel } from "./tinybird";
 
 const url = process.env.CLICKHOUSE_URL;
 if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
@@ -20,7 +20,7 @@ let next = 0;
 const step = (runId: string, spanType: string, minutesAgo: number, errorType = "") =>
   run(`INSERT INTO spans (spanId, runId, projectId, spanType, input, output, latencyMs, toolName, errorType, createdAt)
     VALUES ('s${next++}', '${runId}', '${P}', '${spanType}', 'in', 'out', 100, 'search', '${errorType}', now() - ${Math.round(minutesAgo * 60)})`);
-const label = () => labelProjectRuns(P, { runs: (limit) => runsToLabel(P, limit), spans: (runId) => getSpansForRun(runId, P), save: insertRunLabels });
+const label = () => labelProjectRuns(P, { runs: (limit) => runsToLabel(P, limit), spans: (runId) => getSpansForRun(runId, P), save: insertRunLabels, check: checkTinybirdHealth });
 async function page(minutes = DAY) {
   const { types, pending } = await failureImpact(P, Date.now() - minutes * 60_000, Date.now() + 1000);
   return { runs: types.reduce((sum, row) => sum + row.runs, 0), failed: types.reduce((sum, row) => sum + row.failed, 0), pending };
@@ -62,6 +62,13 @@ describe.skipIf(!url)("run labels against ClickHouse", () => {
     expect((await page(30 * DAY)).pending).toEqual({ runs: 1, failed: 1, ready: 1 });
     await label();
     expect(await page(30 * DAY)).toEqual({ runs: 3, failed: 3, pending: none });
+  });
+
+  it("labels a run whose error text is cut inside an emoji, together with the other runs", async () => {
+    for (let pad = 160; pad < 200; pad++) await step(`emoji${pad}`, "error", 25 * DAY, `${"x".repeat(pad)}😀 more text`);
+    await step("normal", "error", 25 * DAY, "HTTPError");
+    expect(await label()).toEqual({ labelled: 41, settled: true });
+    expect(await page(30 * DAY)).toEqual({ runs: 44, failed: 44, pending: none });
   });
 
   it("reports a fresh failure before it can be labelled, and says nothing of a run still going", async () => {

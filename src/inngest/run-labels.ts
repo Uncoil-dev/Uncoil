@@ -3,7 +3,7 @@ import { recordJobRun } from "@/lib/job-health";
 import { timeMs } from "@/lib/failure-types";
 import { runLabelRow, type LabelSpan, type RunLabelRow } from "@/lib/run-labels";
 import { getStrings, claimOnce, setStrings } from "@/lib/redis-cache";
-import { ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectStepCounts, runsToLabel, type RunToLabel } from "@/lib/tinybird";
+import { checkTinybirdHealth, ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectStepCounts, runsToLabel, type RunToLabel } from "@/lib/tinybird";
 
 export const RUN_LABEL_EVENT = "uncoil/runs.label";
 /** Runs labelled and saved together. */
@@ -28,6 +28,8 @@ export type LabelDeps = {
   runs: (limit: number) => Promise<RunToLabel[]>;
   spans: (runId: string) => Promise<JobSpan[]>;
   save: (rows: RunLabelRow[]) => Promise<void>;
+  /** Throws when storage is down, which is no fault of any one run. */
+  check: () => Promise<void>;
 };
 
 /**
@@ -47,6 +49,51 @@ export function runSummaryFromSpans(spans: JobSpan[]) {
 }
 
 /**
+ * The label of a run whose steps can't be read, sorted or saved: failed or not, as the list query counted it. Saving it
+ * keeps the run in the figures and stops it from being tried on every pass; new steps make it try again.
+ */
+function plainLabelRow(projectId: string, run: RunToLabel): RunLabelRow {
+  return {
+    ...runLabelRow(projectId, run.runId, [], { status: run.failed ? "failed" : "completed" }, run.steps),
+    createdAt: run.startedAt, failureType: run.failed ? "other_error" : "", evidence: run.failed ? "The steps of this run could not be sorted." : "",
+  };
+}
+
+async function labelRow(projectId: string, run: RunToLabel, deps: LabelDeps) {
+  const read = async () => {
+    const spans = await deps.spans(run.runId);
+    // The count is the one from the list: a step stored since then makes the run wait again.
+    return spans.length ? runLabelRow(projectId, run.runId, spans, runSummaryFromSpans(spans), run.steps) : null;
+  };
+  try {
+    return await read();
+  } catch {
+    await deps.check();
+    // Once more, in case only that one read went wrong.
+    return read().catch((error) => {
+      console.error("A run could not be sorted:", run.runId, error);
+      return plainLabelRow(projectId, run);
+    });
+  }
+}
+
+/** Saves a batch in one insert. If that is refused while storage works, saves run by run so one bad row costs only itself. */
+async function saveRows(projectId: string, batch: { run: RunToLabel; row: RunLabelRow }[], deps: LabelDeps) {
+  try {
+    await deps.save(batch.map(({ row }) => row));
+  } catch {
+    await deps.check();
+    for (const { run, row } of batch) {
+      // A plain row that is refused too means the table is the problem, so that error stops the pass.
+      await deps.save([row]).catch((error) => {
+        console.error("A run label could not be saved:", run.runId, error);
+        return deps.save([plainLabelRow(projectId, run)]);
+      });
+    }
+  }
+}
+
+/**
  * Labels a project's waiting runs, newest first, saving a batch at a time so a failure keeps the batches before it.
  * `settled` is true when nothing is left waiting, not even a run that is still going.
  */
@@ -56,14 +103,13 @@ export async function labelProjectRuns(projectId: string, deps: LabelDeps) {
   const ready = waiting.filter((run) => run.ready);
   let labelled = 0;
   for (let start = 0; start < ready.length; start += LABEL_BATCH) {
-    const rows: RunLabelRow[] = [];
-    for (const { runId, steps } of ready.slice(start, start + LABEL_BATCH)) {
-      const spans = await deps.spans(runId);
-      // The count is the one from the list: a step stored since then makes the run wait again.
-      if (spans.length) rows.push(runLabelRow(projectId, runId, spans, runSummaryFromSpans(spans), steps));
+    const batch: { run: RunToLabel; row: RunLabelRow }[] = [];
+    for (const run of ready.slice(start, start + LABEL_BATCH)) {
+      const row = await labelRow(projectId, run, deps);
+      if (row) batch.push({ run, row });
     }
-    await deps.save(rows);
-    labelled += rows.length;
+    await saveRows(projectId, batch, deps);
+    labelled += batch.length;
   }
   return { labelled, settled: ready.length === waiting.length && waiting.length < limit };
 }
@@ -85,6 +131,7 @@ export const labelRuns = inngest.createFunction(
         runs: (limit) => runsToLabel(projectId, limit),
         spans: (runId) => getSpansForRun(runId, projectId),
         save: insertRunLabels,
+        check: checkTinybirdHealth,
       });
       if (result.settled && event.data.steps !== undefined) await setStrings([[settledKey(projectId), String(event.data.steps)]], SETTLED_TTL_SECONDS);
       return result;

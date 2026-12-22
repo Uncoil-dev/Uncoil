@@ -267,6 +267,9 @@ test("insertRunLabels sends one JSON row per line and skips an empty batch", asy
   await insertRunLabels([row, { ...row, runId: "r2" }]);
   assert.match(String(calls[0].url), /INSERT\+INTO\+run_labels\+FORMAT\+JSONEachRow/);
   assert.deepEqual(String(calls[0].init.body).split("\n").map((line) => JSON.parse(line).runId), ["r1", "r2"]);
+  calls.length = 0;
+  await insertRunLabels([{ ...row, evidence: "half \uD83D whole 😀" }]);
+  assert.equal(JSON.parse(String(calls[0].init.body)).evidence, "half \uFFFD whole 😀");
   reply = () => new Response("", { status: 500 });
   await assert.rejects(insertRunLabels([row]), /Could not save run labels: 500/);
 });

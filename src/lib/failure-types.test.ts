@@ -282,3 +282,10 @@ describe("classifyRun, cited sources nothing fetched", () => {
     expect(classifyRun([llm("a", { input: ask, output: "Revenue grew in 2024 and Smith joined in 2025." })])).toBeNull();
   });
 });
+
+it("never ends the reason on half an emoji", () => {
+  for (let pad = 150; pad < 201; pad++) {
+    const label = classifyRun([span("a", { spanType: "error", modelId: "gpt-4o", errorType: `${"x".repeat(pad)}😀 more` })], { status: "failed" });
+    expect(label?.evidence).not.toMatch(/[\uD800-\uDBFF]$/);
+  }
+});

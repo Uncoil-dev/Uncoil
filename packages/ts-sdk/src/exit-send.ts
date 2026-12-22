@@ -1,0 +1,64 @@
+/** A span whose request has no answer yet. */
+export type UnsentSpan = {
+  url: string;
+  apiKey: string;
+  body: string;
+  /** Called once Uncoil gave a final answer for this span. */
+  done: () => void;
+};
+
+/** Spans of clients that flush on exit, kept here from the moment their request starts until it is answered. */
+export const unsentSpans = new Set<UnsentSpan>();
+
+/** How long a process that still has spans to send may be held at exit. The Python SDK waits as long. */
+const EXIT_WAIT_MS = 2_000;
+
+/** An answer other than a 5xx, 408 or 429 is final; the others are worth another try. */
+export function isFinalStatus(status: number) {
+  return status < 500 && status !== 408 && status !== 429;
+}
+
+// Runs in the worker thread. slots[0] becomes 1 when it is finished, slots[i + 1] is the HTTP status for jobs[i].
+// It stops at a 429, because every refused request counts toward pausing the key.
+const WORKER_SOURCE = `
+const { jobs, slots, waitMs } = require("node:worker_threads").workerData;
+let next = 0;
+async function lane() {
+  while (next < jobs.length) {
+    const i = next++;
+    const { url, apiKey, body } = jobs[i];
+    try {
+      const response = await fetch(url, { method: "POST", signal: AbortSignal.timeout(waitMs), headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body });
+      Atomics.store(slots, i + 1, response.status);
+      if (response.status === 429) next = jobs.length;
+      await response.arrayBuffer();
+    } catch {}
+  }
+}
+Promise.all(Array.from({ length: 8 }, lane)).finally(() => { Atomics.store(slots, 0, 1); Atomics.notify(slots, 0); });
+`;
+
+/**
+ * Send what is left while the process exits. After process.exit() or an uncaught error the event loop no longer
+ * runs, so requests in flight never finish. A worker thread has its own loop: it repeats those requests while
+ * this thread waits. Uncoil ignores a span it already has, so repeating one that did arrive is safe.
+ */
+export function sendUnsentSpans(waitMs = EXIT_WAIT_MS) {
+  if (unsentSpans.size === 0) return;
+  const spans = [...unsentSpans];
+  unsentSpans.clear();
+  try {
+    const { Worker } = process.getBuiltinModule("node:worker_threads");
+    const slots = new Int32Array(new SharedArrayBuffer(4 * (spans.length + 1)));
+    const jobs = spans.map(({ url, apiKey, body }) => ({ url, apiKey, body }));
+    // No execArgv, so flags such as --import and --inspect-brk do not run the app's own setup in the worker.
+    new Worker(WORKER_SOURCE, { eval: true, execArgv: [], workerData: { jobs, slots, waitMs } });
+    Atomics.wait(slots, 0, 0, waitMs);
+    spans.forEach((span, i) => {
+      const status = Atomics.load(slots, i + 1);
+      if (status > 0 && isFinalStatus(status)) span.done();
+    });
+  } catch {
+    // No worker threads here (an older Node.js, a locked-down runtime): the disk copy is sent on the next start.
+  }
+}

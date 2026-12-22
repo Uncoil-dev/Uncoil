@@ -6,6 +6,7 @@ import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
+import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
@@ -51,7 +52,7 @@ export interface UncoilConfig {
   captureImages?: boolean;
   /** Print one line for each span sent, dropped or rejected, with HTTP status codes. Defaults to true when UNCOIL_DEBUG is 1, true, yes or on. */
   debug?: boolean;
-  /** Send pending spans when a Node.js process runs out of work to do. On by default; set to false to manage it with flush() yourself. */
+  /** Send pending spans when a Node.js process ends: when it runs out of work, calls process.exit() or stops on an uncaught error. On by default; set to false to manage it with flush() yourself. */
   flushOnExit?: boolean;
   /** Turn the client into a no-op: nothing is sent, no warnings are printed, your code runs as usual. Defaults to true unless UNCOIL_DISABLED is true, 1, yes or on. */
   enabled?: boolean;
@@ -463,12 +464,14 @@ export function flush(timeoutMs = 10_000): Promise<boolean> {
 let exitFlushInstalled = false;
 
 // Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
+// process.exit() and uncaught errors skip beforeExit and only emit exit, where nothing asynchronous runs any more.
 function installExitFlush() {
   if (exitFlushInstalled) return;
   const proc = (globalThis as { process?: { on?: (event: string, listener: () => void) => unknown } }).process;
   if (typeof proc?.on !== "function") return;
   exitFlushInstalled = true;
   proc.on("beforeExit", () => flush());
+  proc.on("exit", () => sendUnsentSpans());
 }
 
 function isLatencyAbort(error: unknown): boolean {
@@ -504,6 +507,7 @@ export class UncoilClient {
   private pending = new Set<Promise<unknown>>();
   private pendingAll = new Set<Promise<unknown>>();
   private spool: Spool | null = null;
+  private flushOnExit: boolean;
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
@@ -513,7 +517,8 @@ export class UncoilClient {
     // A disabled client behaves like one without a key: every send path already returns early.
     this.apiKey = enabled ? (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim() : '';
     this.onError = config.onError;
-    if (config.flushOnExit !== false) installExitFlush();
+    this.flushOnExit = config.flushOnExit !== false;
+    if (this.flushOnExit) installExitFlush();
     this.captureContent = resolveCaptureContent(config.captureContent);
     this.captureImages = resolveCaptureImages(config.captureImages);
     this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
@@ -739,15 +744,18 @@ export class UncoilClient {
           response = await doFetch();
         }
         this.log(`ingest responded with status ${response.status}`);
-        // An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
-        if (response.status < 500 && response.status !== 408 && response.status !== 429) this.spool?.done(span.spanId);
+        // After a final answer the span leaves the disk copy; the others are tried again on the next start.
+        if (isFinalStatus(response.status)) this.spool?.done(span.spanId);
         settle(response.ok);
         return this.checkIngestResponse(response);
       }).catch((err) => { settle(false); this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")); });
+      const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, done: () => { this.spool?.done(span.spanId); this.spool?.compact(); } };
+      if (this.flushOnExit) unsentSpans.add(unsent);
       this.pending.add(send);
       this.pendingAll.add(send);
       pendingSends.add(send);
       send.finally(() => {
+        unsentSpans.delete(unsent);
         this.pending.delete(send);
         this.pendingAll.delete(send);
         pendingSends.delete(send);

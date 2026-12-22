@@ -1,9 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
@@ -589,6 +591,70 @@ describe("flush on exit", () => {
     new Fresh({ apiKey: KEY, flushOnExit: false });
     expect(process.listeners("beforeExit")).toEqual(before);
   });
+});
+
+describe("a process that ends early", () => {
+  let dist: string;
+  beforeAll(() => {
+    dist = mkdtempSync(join(tmpdir(), "uncoil-dist-"));
+    execFileSync(process.execPath, [join(__dirname, "../node_modules/typescript/bin/tsc"), "--outDir", dist], { cwd: join(__dirname, "..") });
+  }, 60_000);
+  afterAll(() => rmSync(dist, { recursive: true, force: true }));
+
+  /** Runs an agent that fails, then `ending`, against a server that answers with `status` (never, for 0). */
+  async function runScript(ending: string, { status = 202, config = "{}" } = {}) {
+    const spool = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
+    const received = new Map<string, { spanType: string; authorization?: string }>();
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const { spanId, spanType } = JSON.parse(body);
+        received.set(spanId, { spanType, authorization: request.headers.authorization });
+        if (status) response.writeHead(status).end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const script = `
+      const { traceAgent, span } = require(${JSON.stringify(join(dist, "index.js"))});
+      const agent = traceAgent(async () => { await span("lookup", async () => "x"); throw new Error("agent failed"); }, ${config});
+      agent().catch((error) => { ${ending} });`;
+    const startedAt = Date.now();
+    const child = spawn(process.execPath, ["-e", script], {
+      stdio: "ignore",
+      env: { PATH: process.env.PATH, UNCOIL_API_KEY: KEY, UNCOIL_HOST: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, UNCOIL_SPOOL_DIR: spool },
+    });
+    const code = await new Promise((resolve) => child.on("exit", resolve));
+    const tookMs = Date.now() - startedAt;
+    server.closeAllConnections();
+    server.close();
+    // A file holds one line per step, and is deleted once every step in it is answered.
+    const onDisk = readdirSync(spool).flatMap((name) => readFileSync(join(spool, name), "utf8").trim().split("\n")).length;
+    rmSync(spool, { recursive: true, force: true });
+    return { code, tookMs, onDisk, received: [...received.values()] };
+  }
+
+  it.each([["process.exit()", "process.exit(3)", 3], ["an uncaught error", "throw error", 1]])("delivers the whole failed run after %s", async (_name, ending, exitCode) => {
+    const result = await runScript(ending);
+    expect(result.received.map((step) => step.spanType).sort()).toEqual(["error", "span"]);
+    expect(result.received[0].authorization).toBe(`Bearer ${KEY}`);
+    // Answered spans leave the disk, so the next start does not send them again.
+    expect(result).toMatchObject({ code: exitCode, onDisk: 0 });
+  }, 15_000);
+
+  it("holds the exit for a few seconds at most when Uncoil does not answer, and keeps the steps on disk", async () => {
+    const result = await runScript("process.exit(3)", { status: 0 });
+    expect(result).toMatchObject({ code: 3, onDisk: 2 });
+    expect(result.tookMs).toBeLessThan(6_000);
+  }, 15_000);
+
+  it("keeps steps on disk when Uncoil asks to try again later", async () => {
+    expect(await runScript("process.exit(3)", { status: 503 })).toMatchObject({ code: 3, onDisk: 2 });
+  }, 15_000);
+
+  it("sends nothing at exit when flushOnExit is false", async () => {
+    expect(await runScript("process.exit(3)", { config: "{ flushOnExit: false }" })).toMatchObject({ code: 3, onDisk: 2 });
+  }, 15_000);
 });
 
 describe("UNCOIL_DISABLED", () => {

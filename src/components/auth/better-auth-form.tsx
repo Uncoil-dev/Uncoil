@@ -8,8 +8,8 @@ import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { friendlyAuthError } from "@/lib/auth-errors";
 import { captureAnalytics } from "@/lib/analytics";
-import { CHECK_EMAIL_PATH } from "@/components/auth/confirm-email";
-import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
+import { checkEmailPath } from "@/components/auth/confirm-email";
+import { parseEntryIntent, safeRelativePath, withAuthContext } from "@/lib/navigation-context";
 
 /** What went wrong on the way back from a company sign-in (SAML), by the reason the server sends. */
 const SSO_PROBLEMS: Record<string, string> = {
@@ -24,12 +24,13 @@ const SSO_PROBLEMS: Record<string, string> = {
 /**
  * Where a visitor who already has a session is sent. Email sign-up starts a session before the
  * address is confirmed, so on the sign-up page an unconfirmed account goes to the check-email
- * page; otherwise this redirect could beat the form's own move there and drop a new user into
- * onboarding, where creating a project is refused until the email is confirmed. Sign-in keeps
- * sending everyone into the app, which handles older unconfirmed accounts itself.
+ * page, which keeps `appPath` for afterwards; otherwise this redirect could beat the form's own
+ * move there and drop a new user into onboarding, where creating a project is refused until the
+ * email is confirmed. Sign-in keeps sending everyone into the app, which handles older unconfirmed
+ * accounts itself.
  */
 export function signedInDestination(user: { emailVerified?: boolean | null }, appPath: string, mode: "sign-in" | "sign-up") {
-  return mode === "sign-up" && user.emailVerified === false ? CHECK_EMAIL_PATH : appPath;
+  return mode === "sign-up" && user.emailVerified === false ? checkEmailPath(appPath) : appPath;
 }
 
 /** `titled={false}` leaves the heading to the page around the form. */
@@ -44,18 +45,16 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const [ssoOpen, setSsoOpen] = useState(false);
   const requestedPath = searchParams.get("redirect") || searchParams.get("redirect_url");
   const callbackPath = safeRelativePath(requestedPath, mode === "sign-up" ? "/onboarding" : "/dashboard");
-  const intent = parseEntryIntent(searchParams.get("intent"));
+  // The page the person asked for, with the choice they made on the way here.
+  const destination = withAuthContext(callbackPath, parseEntryIntent(searchParams.get("intent")));
 
   // Already signed in (the login cookie lasts 30 days): skip the form and go straight in.
   const { data: session } = authClient.useSession();
-  const signedInPath = session?.user ? signedInDestination(session.user, callbackPath, mode) : null;
+  const signedInPath = session?.user ? signedInDestination(session.user, destination, mode) : null;
   useEffect(() => preloadBotCheck(), []);
   useEffect(() => {
-    if (!signedInPath) return;
-    const target = new URL(signedInPath, window.location.origin);
-    if (intent && signedInPath === callbackPath) target.searchParams.set("intent", intent);
-    window.location.replace(`${target.pathname}${target.search}${target.hash}`);
-  }, [signedInPath, callbackPath, intent]);
+    if (signedInPath) window.location.replace(signedInPath);
+  }, [signedInPath]);
 
   function absolute(path: string) {
     return new URL(path, window.location.origin).toString();
@@ -65,18 +64,16 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     event.preventDefault();
     setPending(true);
     setError("");
-    // The page the person asked for, reached through the sign-in handoff so the app starts with the new session.
-    const callback = new URL(callbackPath, window.location.origin);
-    if (intent) callback.searchParams.set("intent", intent);
+    // Reached through the sign-in handoff, so the app starts with the new session.
     const handoff = new URL("/auth/callback", window.location.origin);
-    handoff.searchParams.set("redirect_url", `${callback.pathname}${callback.search}${callback.hash}`);
+    handoff.searchParams.set("redirect_url", destination);
     try {
       if (mode === "sign-up") {
         // The link in the confirmation email goes through the same handoff.
         const result = await authClient.signUp.email({ name: name.trim(), email: email.trim(), password, callbackURL: handoff.href });
         if (result.error) return setError(friendlyAuthError(result.error));
         captureAnalytics("sign_up", { method: "email" });
-        if (!result.data?.user.emailVerified) return window.location.assign(new URL(CHECK_EMAIL_PATH, window.location.origin));
+        if (!result.data?.user.emailVerified) return window.location.assign(new URL(checkEmailPath(destination), window.location.origin));
       } else {
         const result = await authClient.signIn.email({ email: email.trim(), password, callbackURL: absolute(callbackPath) });
         if (result.error) return setError(friendlyAuthError(result.error));

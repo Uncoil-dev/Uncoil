@@ -12,6 +12,13 @@ describe("navigation context", () => {
     expect(safeRelativePath("/\\evil.example", "/sign-in")).toBe("/sign-in");
   });
 
+  it("rejects dot segments that resolve to another host", () => {
+    for (const path of ["/..//evil.example", "/.//evil.example", "/%2e%2e//evil.example", "/a/..//evil.example"]) {
+      expect(safeRelativePath(path, "/sign-in"), path).toBe("/sign-in");
+    }
+    expect(safeRelativePath("/docs/../pricing")).toBe("/pricing");
+  });
+
   it("parses only supported entry intents", () => {
     expect(parseEntryIntent("explore")).toBe("explore");
     expect(parseEntryIntent("build")).toBe("build");

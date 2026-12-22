@@ -5,7 +5,7 @@ import { fingerprintOfFailure, summarizeFailure } from "@/lib/run-failure";
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
 import { frameUntrusted } from "@/lib/mcp-untrusted";
-import { redactString } from "@/lib/redaction";
+import { redactErrorText, redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { fixCheckFor } from "@/lib/fix-check";
 import { getRunSummary, getSpansForRun, listTraces } from "@/lib/tinybird";
@@ -64,7 +64,7 @@ const TOOLS = [
   },
 ];
 
-const clip = (value: unknown, rules: Rules) => redactString(String(value ?? ""), rules?.length ? rules : undefined).replace(/\s+/g, " ").slice(0, MAX_TEXT);
+const clip = (value: unknown, rules: Rules, redact = redactString) => redact(String(value ?? ""), rules?.length ? rules : undefined).replace(/\s+/g, " ").slice(0, MAX_TEXT);
 
 /** Redacts first, then trims to a byte budget so a secret cut in half can never slip through. */
 function payload(value: unknown, rules: Rules) {
@@ -155,7 +155,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     const lines = [runLine(toRunSummary(row, rules)), `steps: ${Number(row.spanCount)}, errors: ${Number(row.errorCount)}`];
     if (Number(row.errorCount) > 0) {
       const spans = await getSpansForRun(runId, projectId);
-      for (const span of spans.filter((span) => span.errorMessage || span.errorType).slice(0, 5)) lines.push(`failed step: ${span.toolName || span.modelId || span.spanType} | ${clip(span.errorType, rules)} | ${clip(span.errorMessage, rules)}`);
+      for (const span of spans.filter((span) => span.errorMessage || span.errorType).slice(0, 5)) lines.push(`failed step: ${span.toolName || span.modelId || span.spanType} | ${clip(span.errorType, rules, redactErrorText)} | ${clip(span.errorMessage, rules, redactErrorText)}`);
       const failure = summarizeFailure(spans, rules);
       if (failure) {
         lines.push(`first failure: step ${failure.stepIndex + 1} ${failure.stepName}${failure.parentChain.length ? ` (inside ${failure.parentChain.join(" > ")})` : ""}`);
@@ -189,7 +189,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
       latencyMs: Number(span.latencyMs),
       createdAt: span.createdAt,
       parents,
-      error: span.errorMessage || span.errorType ? { type: clip(span.errorType, rules), message: clip(span.errorMessage, rules) } : null,
+      error: span.errorMessage || span.errorType ? { type: clip(span.errorType, rules, redactErrorText), message: clip(span.errorMessage, rules, redactErrorText) } : null,
       input: input.text,
       output: output.text,
       truncated: input.truncated || output.truncated,

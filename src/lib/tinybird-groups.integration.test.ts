@@ -6,6 +6,7 @@ import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
 import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
+import { redactString } from "./redaction";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
 import { encodeValues } from "@/components/dashboard/tracing/facet-filter";
@@ -351,6 +352,23 @@ describe.skipIf(!url)("filtering by one end user against ClickHouse", () => {
     expect(detail.row).toMatchObject({ runs: 3, failedRuns: 1, totalCostUsd: 15 });
     expect(detail.siblings.map((item) => item.id).sort()).toEqual(["sa1", "sa2", "sa3"]);
     expect(detail.siblings.find((item) => item.id === "sa3")).toMatchObject({ runs: 1, totalCostUsd: 8 });
+  });
+});
+
+describe.skipIf(!url)("error groups when secrets are hidden", () => {
+  const project = "proj_hidden_errors_test";
+  const failures = [
+    "User jane@example.com not found", "Incorrect API key provided: " + "sk-proj-" + "abcd1234efgh5678ijkl", "Card 4242424242424242 was declined", "SSN 123-45-6789 is invalid",
+    "No customer with phone 4155550132", "login failed: password='hunter2xx'", "connect to postgres://app:hunter2pw@db.example.com:5432/x failed", "Invalid token: expired", "Order 1766412345 not found",
+  ];
+
+  it("a failure stored with its secret and the same failure stored without it are one group", async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const rows = failures.flatMap((message, i) => [message, redactString(message)].map((stored, j) => `('${i}-${j}','run-${i}-${j}','${project}','error','step','Boom','${esc(stored)}',${ts(5)})`));
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,toolName,errorType,errorMessage,createdAt) VALUES ${rows.join(",")}`);
+    const { total, groups } = await traceErrorGroups(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW + 60_000) }), NOW));
+    expect(total).toBe(failures.length);
+    expect(groups.map((group) => group.count)).toEqual(failures.map(() => 2));
   });
 });
 

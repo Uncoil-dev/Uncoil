@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
+import { redactPayload } from "../../../lib/redaction.ts";
 
 import {
   imageDataUrl,
@@ -473,6 +474,9 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.deepEqual(firstProblemSpan(spans), { spanId: "empty", reason: "empty-output" });
   assert.deepEqual(firstProblemSpan([span("bad", "2026-01-01 10:00:00", { output: '{"a":' })]), { spanId: "bad", reason: "invalid-json" });
   assert.deepEqual(firstProblemSpan([span("e", "2026-01-01 10:00:00", { spanType: "error" })]), { spanId: "e", reason: "error" });
+  // A healthy result is not flagged after its private values were hidden on the way in.
+  const stored = redactPayload({ order_id: 1766412345, phone: 4155550132, eta: "2026-12-22 14:05", note: "hi\njane@example.com", total: 12.5 });
+  assert.equal(firstProblemSpan([span("order", "2026-01-01 10:00:00", { output: stored })]), null);
   // Plain text is fine, LLM steps may be empty, and withheld content is not a problem.
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);

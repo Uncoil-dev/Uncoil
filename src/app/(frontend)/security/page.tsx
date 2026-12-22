@@ -16,7 +16,7 @@ export const metadata = pageMetadata({ title: "Security and EU data residency fo
 const faqs = [
   { q: "Where is Uncoil data stored?", a: "Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate in Lauterbourg, France, and backups sit in an EU bucket. A span stays in the EU from the moment it reaches Uncoil until it is stored. The list on this page names every place, including the few services outside the EU." },
   { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "SAML single sign-on ships on the Team plan. There is no SOC 2 or ISO 27001 report and no HIPAA agreement yet. The have and not yet list on this page shows what ships today." },
-  { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns are redacted by default before a span is queued or stored. A project can turn redaction off." },
+  { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns are redacted by default before a span is queued or stored. Plain digits with nothing nearby that says phone or card can also be an order number, so they are stored as sent. A project can turn redaction off." },
   { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side." },
   { q: "Can one project see another project's traces?", a: "No. Telemetry is scoped to the project derived from the authenticated key, and there is no cross-project query path." },
   { q: "Is data encrypted?", a: "Yes, in transit and at rest. API keys are hashed before storage, and a plaintext project key is shown once." },

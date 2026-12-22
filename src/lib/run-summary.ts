@@ -1,4 +1,4 @@
-import { redactString } from "@/lib/redaction";
+import { redactErrorText } from "@/lib/redaction";
 
 export type RunSummarySource = {
   runId: string;
@@ -24,6 +24,6 @@ export function toRunSummary(row: RunSummarySource, redactionRules?: string[]) {
     spanCount: Number(row.spanCount),
     totalCostUsd: Number(row.totalCostUsd),
     totalTokens: Number(row.inputTokens) + Number(row.outputTokens),
-    firstError: row.firstErrorMessage ? redactString(String(row.firstErrorMessage), redactionRules?.length ? redactionRules : undefined) : null,
+    firstError: row.firstErrorMessage ? redactErrorText(String(row.firstErrorMessage), redactionRules?.length ? redactionRules : undefined) : null,
   };
 }

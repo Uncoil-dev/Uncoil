@@ -7,7 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
+import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, judgeModelNotice, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
 import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
@@ -215,7 +215,7 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
             <dt className="text-[#6B7380]">Checks</dt><dd>{config.target === "trace" ? "Whole traces" : config.target === "span" ? "Single steps" : "Dataset items"}</dd>
             <dt className="text-[#6B7380]">Gives</dt><dd>{{ boolean: "Pass or fail", numeric: `A number${config.minScore !== undefined || config.maxScore !== undefined ? ` (${config.minScore ?? 0} to ${config.maxScore ?? 1})` : ""}`, categorical: `A category${config.categories?.length ? ` (${config.categories.join(", ")})` : ""}`, text: "Text" }[config.scoreType]}</dd>
             <dt className="text-[#6B7380]">Auto-scoring</dt><dd>{config.enabledOnline ? `Grades ${ruleSummary(config)}` : "Only when run by hand or from an experiment"}</dd>
-            {config.model ? <><dt className="text-[#6B7380]">Judge model</dt><dd className="font-mono">{config.model}</dd></> : null}
+            {config.model ? <><dt className="text-[#6B7380]">Judge model</dt><dd><span className="font-mono">{config.model}</span>{judgeModelNotice(config.model) ? <span className="mt-1 block text-[11px] text-[#8B93A1]">{judgeModelNotice(config.model)}</span> : null}</dd></> : null}
             <dt className="text-[#6B7380]">Version</dt><dd className="font-mono">v{config.version}</dd>
           </dl>
         ) : <p className="text-xs text-[#6B7380]">This evaluator has no saved settings yet, so it only runs when called by hand.</p>}
@@ -320,6 +320,8 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
   const [template, setTemplate] = useState<Template | "">(config?.template ?? "");
   const [scoreType, setScoreType] = useState<"boolean" | "numeric">(config?.scoreType === "numeric" ? "numeric" : "boolean");
   const [model, setModel] = useState(config?.model ?? JUDGE_MODELS[0].id);
+  const savedJudge = judgeModel(config?.model);
+  const judgeChoices = savedJudge && !JUDGE_MODELS.some((item) => item.id === savedJudge.id) ? [...JUDGE_MODELS, savedJudge] : JUDGE_MODELS;
   const [when, setWhen] = useState<RuleWhen>(config?.trigger?.when ?? "every");
   const [modelContains, setModelContains] = useState(config?.trigger?.modelContains ?? "");
   const [dailyLimit, setDailyLimit] = useState(config?.trigger?.dailyLimit ? String(config.trigger.dailyLimit) : "");
@@ -370,7 +372,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
           <label className="grid gap-1 text-[11px] text-[#8B93A1]">Rubric<textarea value={criteria} onChange={(event) => setCriteria(event.target.value)} rows={5} placeholder="Describe what a good answer looks like and when to give a low score." className={`${field} resize-y p-2 leading-5`} /></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-[11px] text-[#8B93A1]">Gives<select value={scoreType} onChange={(event) => setScoreType(event.target.value as "boolean" | "numeric")} className={`${field} h-8`}><option value="boolean">Pass or fail</option><option value="numeric">A number from 0 to 1</option></select></label>
-            <label className="grid gap-1 text-[11px] text-[#8B93A1]">Judge model<select value={model} onChange={(event) => setModel(event.target.value)} className={`${field} h-8 font-mono`}>{JUDGE_MODELS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+            <label className="grid gap-1 text-[11px] text-[#8B93A1]">Judge model<select value={model} onChange={(event) => setModel(event.target.value)} className={`${field} h-8 font-mono`}>{judgeChoices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>{judgeModelNotice(model) ? <span>{judgeModelNotice(model)}</span> : null}</label>
           </div>
         </>
       )}

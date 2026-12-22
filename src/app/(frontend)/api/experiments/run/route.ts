@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { ownChatBody, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, ownChatBody, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
 
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
   if (!setup.promptVersion) return Response.json({ error: "Choose a prompt version before running this experiment" }, { status: 422 });
   await convex.mutation(api.experiments.setStatus, { projectId: body.projectId as never, experimentId: body.experimentId as never, status: "running" });
   const results: Array<{ itemId: string; ok: boolean }> = [];
-  const model = own && own.provider !== "openai" && own.model ? own.model : setup.experiment.model || setup.promptVersion.model || own?.model || "gpt-4o-mini";
+  const model = own && own.provider !== "openai" && own.model ? own.model : setup.experiment.model || setup.promptVersion.model || own?.model || DEFAULT_SMALL_MODEL;
   const promptVersion = setup.promptVersion;
   await traceOperation("Experiment", async () => { for (const item of setup.items) {
     const startedAt = Date.now();

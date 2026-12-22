@@ -3,7 +3,7 @@ import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
-import { jsonAnswer, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { MAX_AGREEMENT_RUNS, summariseAgreement, type AgreementPair } from "@/lib/judge-agreement";
 
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
   const own = await getProjectLlm(convex, body.projectId);
   const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
   if (!key) return Response.json({ error: "Add a model connection in Project settings to compare an AI check with your labels" }, { status: 503 });
-  const configured = setup.config?.model || "gpt-4o-mini";
+  const configured = liveModel(setup.config?.model || DEFAULT_SMALL_MODEL);
   const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
   const prompt = setup.config?.prompt || setup.evaluator.criteria;
   const pairs: AgreementPair[] = [];

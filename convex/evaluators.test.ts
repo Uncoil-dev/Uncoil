@@ -167,7 +167,7 @@ test("a Free project's own model connection grades past the daily limit, on its 
 test("a rejected own key is stored as a fixed message, never the provider's text, which can echo the key", async () => {
   const rejected = Response.json({ error: { message: "Incorrect API key provided: own-key-secret" } }, { status: 401 });
   const own = await gradeSteps("pro", 0, ["new-span"], { apiKey: "own-key-secret", baseUrl: "https://models.example.com/v1", model: null, provider: "custom" }, rejected);
-  expect(new Set(own.judgeModels)).toEqual(new Set(["gpt-4o-mini"]));
+  expect(new Set(own.judgeModels)).toEqual(new Set(["gpt-6-luna"]));
   expect(own.errors.join(" ")).not.toContain("own-key-secret");
   expect(own.errors.join(" ")).toContain("key was rejected");
 });

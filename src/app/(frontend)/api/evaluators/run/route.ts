@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { runCodeRule } from "@/lib/evaluator-rules";
-import { jsonAnswer, ownChatBody, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, jsonAnswer, ownChatBody, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
     if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) {
       return Response.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
     }
-    const model = own?.model ?? "gpt-4o-mini";
+    const model = own?.model ?? DEFAULT_SMALL_MODEL;
     const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: "Evaluate the response against the criteria. Return only JSON: {\"score\": number between 0 and 1, \"reason\": string}." }, { role: "user", content: JSON.stringify({ criteria: evaluator.criteria, output: body.output, expectedOutput: body.expectedOutput }) }], { temperature: 0, json: true })) }));
     if (!response.ok) return Response.json({ error: own ? ownKeyErrorMessage(response.status) : data.error?.message || "Judge request failed" }, { status: response.status });
     try { const parsed = jsonAnswer(data.choices?.[0]?.message?.content) as { score?: number; reason?: string }; value = Math.max(0, Math.min(1, Number(parsed.score))); await convex.mutation(api.evaluation.createScore, { projectId: body.projectId as never, traceId: body.traceId, name: evaluator.name, value, dataType: "numeric", source: "llm", comment: parsed.reason }); return Response.json({ value, reason: parsed.reason }); } catch { return Response.json({ error: "Judge returned invalid JSON" }, { status: 502 }); }

@@ -1,6 +1,14 @@
 /** Auto-scoring rules: which incoming steps an evaluator grades, and what an AI grade costs. Pure, so it is easy to test. */
 
+import { modelReplacement } from "../src/lib/llm-providers.ts";
+
 export const JUDGE_MODELS = [
+  { id: "gpt-6-luna", label: "GPT-6 Luna", inputPerToken: 0.0000001, outputPerToken: 0.0000005 },
+  { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", inputPerToken: 0.0000002, outputPerToken: 0.0000012 },
+] as const;
+
+/** Saved checks may still name these. They can't be picked for a new check, because OpenAI switches them off. */
+const OLD_JUDGE_MODELS = [
   { id: "gpt-4o-mini", label: "GPT-4o mini", inputPerToken: 0.00000015, outputPerToken: 0.0000006 },
   { id: "gpt-4.1-mini", label: "GPT-4.1 mini", inputPerToken: 0.0000004, outputPerToken: 0.0000016 },
 ] as const;
@@ -37,7 +45,18 @@ export const WHEN_LABELS: Record<RuleWhen, string> = {
 };
 
 export function judgeModel(id: string | undefined) {
-  return JUDGE_MODELS.find((model) => model.id === id?.trim());
+  return [...JUDGE_MODELS, ...OLD_JUDGE_MODELS].find((model) => model.id === id?.trim());
+}
+
+/** What to tell the owner of a check whose saved judge model is being switched off, or null. */
+export function judgeModelNotice(id: string | undefined, now = Date.now()) {
+  const old = judgeModel(id);
+  const next = old && modelReplacement(old.id);
+  if (!old || !next) return null;
+  const to = judgeModel(next.to)?.label ?? next.to;
+  return now >= next.from
+    ? `This check now uses ${to}, because OpenAI switched off ${old.label}. Grades can differ a little from before.`
+    : `OpenAI switches off ${old.label} on January 14, 2027. The day before, this check moves to ${to} by itself. Grades can differ a little after that.`;
 }
 
 export function judgeCost(modelId: string, inputTokens: number, outputTokens: number) {

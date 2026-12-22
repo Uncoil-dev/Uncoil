@@ -5,7 +5,7 @@ import { api, internal } from "./_generated/api";
 import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCost, judgeModel, startOfUtcDay, stepMatches, templateMatches, templatePrompt } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
-import { chatUrl, checkBaseUrl, jsonAnswer, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
+import { chatUrl, checkBaseUrl, jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
@@ -219,7 +219,7 @@ http.route({
         } else {
           const key = ownJudge?.apiKey ?? process.env.OPENAI_API_KEY;
           if (!key) throw new JudgeKeyMissingError();
-          const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
+          const configured = liveModel(judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL);
           const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
           const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
           const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }], { temperature: 0, json: true })) });

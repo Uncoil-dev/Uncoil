@@ -75,7 +75,7 @@ export function PromptEditor({ mode, initial, takenNames, onCancel, onSave }: {
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1 text-[11px] text-[#8B93A1]">Model (optional)
-          <input value={values.model} onChange={(event) => set("model", event.target.value)} maxLength={80} placeholder="gpt-4o-mini" className={`${field} h-8 font-mono`} />
+          <input value={values.model} onChange={(event) => set("model", event.target.value)} maxLength={80} placeholder="gpt-6-luna" className={`${field} h-8 font-mono`} />
         </label>
         {mode === "version" ? (
           <label className="grid gap-1 text-[11px] text-[#8B93A1]">What changed? (optional)

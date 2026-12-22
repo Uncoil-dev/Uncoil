@@ -2,16 +2,19 @@
 
 import { isReasoningModel } from "./openai-chat.ts";
 
+/** The model used when nobody picked one. */
+export const DEFAULT_SMALL_MODEL = "gpt-6-luna";
+
 export type ProviderPreset = { id: string; label: string; baseUrl: string; defaultModel: string; keyHint: string };
 
 /** All of these speak the OpenAI chat format, so one code path covers them. */
 export const PROVIDER_PRESETS: ProviderPreset[] = [
-  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", keyHint: "sk-…" },
+  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: DEFAULT_SMALL_MODEL, keyHint: "sk-…" },
   { id: "anthropic", label: "Anthropic", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-haiku-5-5", keyHint: "sk-ant-…" },
   { id: "google", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-3.8-flash", keyHint: "AIza…" },
   { id: "xai", label: "xAI Grok", baseUrl: "https://api.x.ai/v1", defaultModel: "grok-4.7", keyHint: "xai-…" },
   { id: "opencode", label: "OpenCode", baseUrl: "https://opencode.ai/inference/openai/v1", defaultModel: "deepseek-v4.1-flash", keyHint: "Your OpenCode key" },
-  { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "openai/gpt-4o-mini", keyHint: "sk-or-…" },
+  { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", defaultModel: `openai/${DEFAULT_SMALL_MODEL}`, keyHint: "sk-or-…" },
   { id: "custom", label: "Other (OpenAI-compatible)", baseUrl: "", defaultModel: "", keyHint: "Your key" },
 ];
 
@@ -58,17 +61,38 @@ export function ownKeyErrorMessage(status: number) {
   return `The model provider returned an error (${status}).`;
 }
 
-/** Models we used to fill in for a new connection that their provider has since switched off, with what replaces them. */
-const REPLACED_MODELS: Record<string, string> = { "claude-3-5-haiku-latest": "claude-haiku-5-5", "gemini-2.0-flash": "gemini-3.8-flash" };
+/** OpenAI switches these off on January 14, 2027 and names gpt-6-luna as the replacement. We move over a day early. */
+const OPENAI_SWITCH = Date.UTC(2027, 0, 13);
 
-/** The model saved with a connection, or its replacement when the provider has switched it off. */
-export function liveModel(model: string | null | undefined) {
-  return model ? REPLACED_MODELS[model] ?? model : null;
+/** Saved models that their provider has switched off or will, what replaces them, and from when. */
+const REPLACED_MODELS: Record<string, { to: string; from: number }> = {
+  "claude-3-5-haiku-latest": { to: "claude-haiku-5-5", from: 0 },
+  "gemini-2.0-flash": { to: "gemini-3.8-flash", from: 0 },
+  ...Object.fromEntries(["gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14", "gpt-4o", "gpt-4.1"].flatMap((model) => ["", "openai/"].map((prefix) => [`${prefix}${model}`, { to: `${prefix}gpt-6-luna`, from: OPENAI_SWITCH }]))),
+};
+
+/** The replacement a saved model gets, now or later, or null when it stays as it is. */
+export function modelReplacement(model: string) {
+  return REPLACED_MODELS[model] ?? null;
+}
+
+/** The model to call for a saved one: its replacement once the provider has switched it off. */
+export function liveModel(model: string, now?: number): string;
+export function liveModel(model: string | null | undefined, now?: number): string | null;
+export function liveModel(model: string | null | undefined, now = Date.now()) {
+  if (!model) return null;
+  const replaced = REPLACED_MODELS[model];
+  return replaced && now >= replaced.from ? replaced.to : model;
+}
+
+/** The model saved with a connection. An "Other" service names its own models, so its names are never changed. */
+export function connectionModel(provider: string, model: string | null | undefined) {
+  return provider === "custom" ? model || null : liveModel(model);
 }
 
 /** Model for a call on a project's own connection: an OpenAI connection keeps the configured model, others use the model saved with the connection. */
 export function ownConnectionModel(provider: string, connectionModel: string | null, configured: string) {
-  return provider === "openai" ? configured : connectionModel || configured;
+  return provider === "openai" ? liveModel(configured) : connectionModel || liveModel(configured);
 }
 
 export function isClaudeModel(model: string) {
@@ -80,14 +104,15 @@ type ChatMessage = { role: "system" | "user"; content: string };
 /**
  * Request body for a chat call that may run on a customer's own model. Claude's OpenAI-format endpoint answers 400 to
  * a temperature below 1 (from Claude 4.7) and to JSON mode, and OpenAI's reasoning models refuse a custom temperature,
- * so those fields are left out for them. Every prompt that needs JSON also asks for it in words.
+ * so those fields are left out for them. Those reasoning models get low effort, which keeps answers fast and cheap. Every prompt that needs JSON also asks for it in words.
  */
 export function ownChatBody(model: string, messages: ChatMessage[], options: { temperature: number; json?: boolean }) {
   const claude = isClaudeModel(model);
+  const reasoning = isReasoningModel(model.replace(/^openai\//, ""));
   return {
     model,
     messages,
-    ...(claude || isReasoningModel(model.replace(/^openai\//, "")) ? {} : { temperature: options.temperature }),
+    ...(reasoning ? { reasoning_effort: "low" } : claude ? {} : { temperature: options.temperature }),
     ...(options.json && !claude ? { response_format: { type: "json_object" } } : {}),
   };
 }

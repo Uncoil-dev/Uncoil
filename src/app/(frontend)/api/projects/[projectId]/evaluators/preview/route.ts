@@ -4,7 +4,7 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { estimateWeekly, pickPreviewRuns, PREVIEW_DAYS, type PreviewRun } from "@/lib/evaluator-preview";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
-import { jsonAnswer, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { listTraces, traceStats } from "@/lib/tinybird";
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
     if (!key) { note = "Add a model connection in Project settings to try AI judges."; break; }
     if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: projectId as never })) !== true) { note = AI_CHECK_LIMIT_MESSAGE; break; }
-    const configured = judgeModel(body.model)?.id ?? DEFAULT_JUDGE_MODEL;
+    const configured = liveModel(judgeModel(body.model)?.id ?? DEFAULT_JUDGE_MODEL);
     const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
     const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Evaluator test", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: `${criteria}\nReturn only JSON: {"passed": boolean, "explanation": string}.` }, { role: "user", content: JSON.stringify({ input: run.inputPreview, output: run.outputPreview }) }], { temperature: 0, json: true })) }));
     if (!response.ok) { results.push({ ...base, passed: null, reason: own ? ownKeyErrorMessage(response.status) : data.error?.message || "The judge request failed." }); continue; }

@@ -65,7 +65,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
           {rows.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] text-[#8B93A1]">No prices yet. Add the models you use, or start from common prices below.</p> : null}
           {rows.map((row, index) => (
             <div key={index} className="mb-2 grid min-w-[640px] grid-cols-[1.6fr_1fr_1fr_1.2fr_36px] gap-2">
-              <input aria-label="Model name" className={field} value={row.pattern} placeholder="gpt-4o-mini" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, pattern: event.target.value } : item)))} />
+              <input aria-label="Model name" className={field} value={row.pattern} placeholder="gpt-6-luna" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, pattern: event.target.value } : item)))} />
               <input aria-label="Input price per million tokens" className={field} inputMode="decimal" value={row.inputPerM} placeholder="0.15" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, inputPerM: event.target.value } : item)))} />
               <input aria-label="Output price per million tokens" className={field} inputMode="decimal" value={row.outputPerM} placeholder="0.60" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, outputPerM: event.target.value } : item)))} />
               <input aria-label="Note" className={field} value={row.note} placeholder="Negotiated rate" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, note: event.target.value } : item)))} />

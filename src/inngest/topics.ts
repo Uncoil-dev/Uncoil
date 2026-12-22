@@ -5,7 +5,7 @@ import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { recordJobRun } from "@/lib/job-health";
 import { decryptIntegrationSecret } from "@/lib/integration-crypto";
-import { checkBaseUrl, liveModel, ownChatBody } from "@/lib/llm-providers";
+import { checkBaseUrl, connectionModel, ownChatBody } from "@/lib/llm-providers";
 import { chatUrl, connectionKey } from "@/lib/project-llm";
 import { finishedTraceRunIds, getSpansForRun } from "@/lib/tinybird";
 import { parseTraceFilters } from "@/lib/trace-filters";
@@ -37,7 +37,7 @@ async function projectModel(projectId: Id<"projects">, secret: string): Promise<
       response = await fetch(chatUrl(address.url), {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(ownChatBody(liveModel(connection.defaultModel) ?? DEFAULT_MODEL, [{ role: "user", content: prompt }], { temperature: 0, json: true })),
+        body: JSON.stringify(ownChatBody(connectionModel(connection.provider, connection.defaultModel) ?? DEFAULT_MODEL, [{ role: "user", content: prompt }], { temperature: 0, json: true })),
         signal: AbortSignal.timeout(30_000),
         redirect: "error",
       });

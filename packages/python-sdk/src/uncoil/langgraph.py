@@ -107,7 +107,10 @@ class UncoilCallbackHandler(BaseCallbackHandler):
             usage = output.get("token_usage") or output.get("usage") or message.get("usage_metadata")
             # The provider reports the concrete model (e.g. a dated snapshot) that served the call.
             served = output.get("model_name") or (message.get("response_metadata") or {}).get("model_name")
-            if usage: run.usage(usage, served if isinstance(served, str) and served else None)
+            # ChatBedrock has its own name for cache writes; add the one pricing reads.
+            if usage and usage.get("cache_write_input_tokens"): usage = dict(usage, cache_creation_input_tokens=usage["cache_write_input_tokens"])
+            # llm_output holds the provider's own counts, and Claude's leave out cached tokens; usage_metadata has the full input.
+            if usage: run.usage(usage, served if isinstance(served, str) and served else None, (message.get("usage_metadata") or {}).get("input_tokens"))
             elif isinstance(served, str) and served: run.data["modelId"] = served
         self._end(run_id, raw if run else _dict(response))
     def on_llm_error(self, error, *, run_id, **kwargs):

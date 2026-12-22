@@ -359,7 +359,8 @@ public list prices or your project's saved prices when the span arrives. Supply
 `provider`, `model`, `input_tokens`, `output_tokens`, and raw `usage` (including cache details).
 Missing usage is not estimated. Telemetry failures do not change provider results or exceptions.
 
-Anthropic total input tokens include uncached input plus cache reads and cache writes; the original
+Anthropic total input tokens include uncached input plus cache reads and cache writes, also through
+LangChain, LlamaIndex or the Claude Agent SDK; the original
 usage breakdown remains in metadata for rate-card calculations. See the [provider’s token breakdown](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
 
 ## Framework one-liners

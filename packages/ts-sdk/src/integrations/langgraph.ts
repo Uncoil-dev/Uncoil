@@ -163,13 +163,15 @@ export class UncoilLangGraphHandler {
     // Streaming providers can report an empty tokenUsage object; use the first source that has counts.
     const hasCounts = (u?: Record<string, unknown>) =>
       u && (u.input_tokens ?? u.promptTokens) !== undefined;
+    // usage_metadata comes first: tokenUsage has no cached token counts.
     const usage = [
-      output?.llmOutput?.tokenUsage,
       generation?.message?.usage_metadata,
+      output?.llmOutput?.tokenUsage,
     ].find(hasCounts);
     if (usage)
       // Keep the whole usage object (total_tokens, input_token_details.cache_read, ...) in metadata.
       run?.usage({
+        ...output?.llmOutput?.tokenUsage,
         ...usage,
         input_tokens: usage.input_tokens ?? usage.promptTokens,
         output_tokens: usage.output_tokens ?? usage.completionTokens,

@@ -80,7 +80,10 @@ class UncoilEventHandler(BaseEventHandler):
         if kind.endswith("EndEvent") and response is not None:
             raw = getattr(response, "raw", None)
             usage = (raw or {}).get("usage") if isinstance(raw, dict) else getattr(raw, "usage", None)
-            if usage: step.usage(usage, (raw.get("model") if isinstance(raw, dict) else getattr(raw, "model", None)) or None)
+            counts = _dict(usage)
+            # Claude's own usage (input_tokens, no prompt_tokens) reports cached tokens beside the input, not inside it.
+            full = None if "prompt_tokens" in counts else sum(counts.get(key) or 0 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            if usage: step.usage(usage, (raw.get("model") if isinstance(raw, dict) else getattr(raw, "model", None)) or None, full)
 
 
 def instrument(**options):

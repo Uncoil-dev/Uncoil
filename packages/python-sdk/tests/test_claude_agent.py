@@ -42,6 +42,15 @@ async def drain(tracer, messages, **kwargs):
     return [m async for m in tracer.watch(messages, **kwargs)]
 
 
+def test_a_turn_counts_cached_tokens_in_its_input():
+    recorder = Recorder()
+    message = turn("hi")
+    message.usage = {"input_tokens": 8, "output_tokens": 5, "cache_read_input_tokens": 4, "cache_creation_input_tokens": 3}
+    run(drain(UncoilClaudeAgent(client=recorder), stream(message, done())))
+    call, = kinds(recorder, "llm_call")
+    assert (call["inputTokens"], call["outputTokens"]) == (15, 5)
+
+
 def test_hooks_cover_tool_lifecycle_events():
     hooks = UncoilClaudeAgent(client=Recorder()).hooks()
     assert set(hooks) == {"PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}

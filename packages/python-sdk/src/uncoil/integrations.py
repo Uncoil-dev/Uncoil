@@ -47,11 +47,14 @@ class Observation:
         self.guard_step = GuardStep(scope.get("name") if is_tool and scope.get("name") else "%s.%s" % (provider, model or "call"), "tool" if is_tool else "llm", input_data)
         self.reserved = self.guard.before_step(self.guard_step) if self.guard else 0
 
-    def usage(self, raw, model=None):
+    def usage(self, raw, model=None, input_tokens=None):
+        """Record a call's tokens. `input_tokens` is the full input with cached tokens, when a framework already worked it out."""
         usage = _dict(raw)
         self.data["modelId"] = model or self.data["modelId"]
         self.data["inputTokens"] = int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0)
-        if self.data["metadata"]["provider"] == "anthropic":
+        if input_tokens: self.data["inputTokens"] = int(input_tokens)
+        elif self.data["metadata"]["provider"] in ("anthropic", "claude-agent-sdk"):
+            # Claude reports cached tokens beside input_tokens, not inside it.
             self.data["inputTokens"] += int(usage.get("cache_creation_input_tokens", 0) or 0) + int(usage.get("cache_read_input_tokens", 0) or 0)
         self.data["outputTokens"] = int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0)
         self.data["metadata"]["usage"] = usage

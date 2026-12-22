@@ -21,6 +21,13 @@ async function* stream(items: any[], fail?: Error) {
 const drain = async (iterable: AsyncIterable<any>) => { for await (const _ of iterable); };
 
 describe("UncoilClaudeAgent", () => {
+  it("counts cached tokens in a turn's input", async () => {
+    const turn = assistant("msg_1", "hi");
+    turn.message.usage = { input_tokens: 8, output_tokens: 5, cache_read_input_tokens: 4, cache_creation_input_tokens: 3 };
+    await drain(new UncoilClaudeAgent({ client: telemetry }).watch(stream([turn]), "go"));
+    expect(records.find((r) => r.spanId === "msg_1")).toMatchObject({ inputTokens: 15, outputTokens: 5 });
+  });
+
   it("records tool hooks, assistant turns and the result's total cost as one run", async () => {
     const agent = new UncoilClaudeAgent({ client: telemetry });
     const hooks = agent.hooks();

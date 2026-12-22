@@ -28,6 +28,38 @@ describe("UncoilClaudeAgent", () => {
     expect(records.find((r) => r.spanId === "msg_1")).toMatchObject({ inputTokens: 15, outputTokens: 5 });
   });
 
+  // Two model calls; the first arrives as a text message and a tool_use message with the same id and usage.
+  const twoBlockRun = () => {
+    const usage = { input_tokens: 8, output_tokens: 5, cache_read_input_tokens: 4, cache_creation_input_tokens: 3 };
+    const items: any[] = [assistant("msg_1", "reading"), assistant("msg_1", ""), assistant("msg_2", "done")];
+    items[0].message.content.pop();
+    items[1].message.content.shift();
+    for (const item of items) item.message.usage = usage;
+    return items;
+  };
+
+  it("has steps that add up to the run's reported cost", async () => {
+    // calculateCost would price each turn on top of the total; an unmarked turn would be priced from its tokens at ingest.
+    const agent = new UncoilClaudeAgent({ client: telemetry, calculateCost: () => 0.01 });
+    await drain(agent.watch(stream([...twoBlockRun(), { type: "result", subtype: "success", result: "ok", total_cost_usd: 0.02 }])));
+    const calls = records.filter((r) => r.spanType === "llm_call");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ spanId: "msg_1", output: "reading", inputTokens: 15, costUsd: 0, metadata: { costKnown: true } });
+    expect(calls[1]).toMatchObject({ spanId: "msg_2", output: "done", inputTokens: 15, costUsd: 0, metadata: { costKnown: true } });
+    expect(records.reduce((sum, r) => sum + (r.costUsd ?? 0), 0)).toBe(0.02);
+    expect(records.at(-1)).toMatchObject({ spanType: "run_end" });
+  });
+
+  it("leaves the turns of a run without a total to be priced", async () => {
+    await drain(new UncoilClaudeAgent({ client: telemetry }).watch(stream(twoBlockRun())));
+    const calls = records.filter((r) => r.spanType === "llm_call");
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.costUsd).toBeUndefined();
+      expect(call.metadata.costKnown).toBe(false);
+    }
+  });
+
   it("records tool hooks, assistant turns and the result's total cost as one run", async () => {
     const agent = new UncoilClaudeAgent({ client: telemetry });
     const hooks = agent.hooks();

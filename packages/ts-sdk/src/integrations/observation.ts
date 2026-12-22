@@ -44,6 +44,8 @@ export function observation(
     root?: boolean;
     type?: string;
     name?: string;
+    /** finish() then leaves sending to the caller, through send(). */
+    hold?: boolean;
   },
 ) {
   const context = currentTraceContext(),
@@ -112,6 +114,9 @@ export function observation(
           data.metadata.costKnown = false;
         }
     },
+    send() {
+      safeSend(data);
+    },
     token() {
       data.ttftMs ??= Date.now() - start;
     },
@@ -137,7 +142,7 @@ export function observation(
         error: error ?? (cancelled ? new Error("cancelled") : undefined),
       }, reserved);
       if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";
-      safeSend(data);
+      if (!scope?.hold) safeSend(data);
       if (implicit)
         safeSend({
           runId,

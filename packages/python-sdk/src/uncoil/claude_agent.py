@@ -14,6 +14,7 @@ class UncoilClaudeAgent:
         self.run_id, self.root_id = str(uuid.uuid4()), str(uuid.uuid4())
         self.root = None
         self.tools = {}
+        self.turns = {}
         self.watching = False
 
     def _root(self, prompt=None):
@@ -67,18 +68,36 @@ class UncoilClaudeAgent:
         finally:
             for step in self.tools.values(): step.finish(cancelled=True)
             self.tools.clear()
+            self._send_turns()
             if not root.ended: root.finish(error=failure) if failure else root.finish(cancelled=True)
 
     def _turn(self, message):
+        """Record one model call. It is sent when the run ends, because only then is it known whether the run reports a total cost."""
         text = "".join(block.text for block in message.content if isinstance(block, TextBlock))
-        step = Observation("claude-agent-sdk", message.model, "", self.options, dict(run_id=self.run_id, span_id=message.message_id or str(uuid.uuid4()), parent_span_id=self.root_id, type="llm_call", name=message.model))
+        step = self.turns.get(message.message_id) if message.message_id else None
+        if step:
+            # The Agent SDK sends one message per content block, all with the id and usage of the same model call.
+            if self.options.get("capture_output") is not False: step.data["output"] += text
+            if message.stop_reason: step.data["metadata"]["finishReason"] = message.stop_reason
+            return
+        step = Observation("claude-agent-sdk", message.model, "", self.options, dict(run_id=self.run_id, span_id=message.message_id or str(uuid.uuid4()), parent_span_id=self.root_id, type="llm_call", name=message.model, hold=True))
+        self.turns[step.data["spanId"]] = step
         if message.usage: step.usage(message.usage, message.model)
         if message.stop_reason: step.data["metadata"]["finishReason"] = message.stop_reason
         step.finish(text, error=RuntimeError(str(message.error)) if message.error else None)
 
+    def _send_turns(self, cost_on_root=False):
+        for step in self.turns.values():
+            if cost_on_root:
+                step.data["costUsd"] = 0
+                step.data["metadata"]["costKnown"] = True
+            step.send()
+        self.turns.clear()
+
     def _result(self, message):
         root = self._root()
-        # The result carries the run's total, so cost and tokens are recorded once on the run rather than summed per turn.
+        # The run's total goes on the root, so its turns are marked as a known zero. Without a total they are priced from their tokens.
+        self._send_turns(cost_on_root=message.total_cost_usd is not None)
         if message.total_cost_usd is not None:
             root.data["costUsd"] = float(message.total_cost_usd)
             root.data["metadata"]["costKnown"] = True

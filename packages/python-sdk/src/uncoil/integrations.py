@@ -38,6 +38,7 @@ class Observation:
                          createdAt=__import__("datetime").datetime.fromtimestamp(self.started, __import__("datetime").timezone.utc).isoformat(),
                          metadata=dict(provider=provider, costKnown=False))
         self.root = scope.get("root", False)
+        self.hold = scope.get("hold", False)  # finish() then leaves sending to the caller, through send()
         # Calls observed before they run (no scope) are checked by the run's guard first; a stop raises before the call.
         # Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
         # enclosing agent, trace and chain spans are not steps.
@@ -140,14 +141,17 @@ class Observation:
             self.guard.after_step(self.guard_step, dict(cost_usd=self.data.get("costUsd"), input_tokens=self.data.get("inputTokens"), output_tokens=self.data.get("outputTokens"),
                                                          output=self.data["output"], error=error if error is not None else RuntimeError("cancelled") if cancelled else None), self.reserved)
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
-        try: self.client.ingest(**self.data)
-        except Exception: pass
+        if not self.hold: self.send()
         if self.implicit:
             root = dict(self.data, spanId=self.root_id, spanType="error" if error is not None or cancelled else "run_end", toolName=self.options.get("name") or self.data["metadata"]["provider"], parentSpanId=None, costUsd=0, inputTokens=0, outputTokens=0)
             root["metadata"] = dict(provider=self.data["metadata"]["provider"], implicitRoot=True)
             if "errorCode" in self.data["metadata"]: root["metadata"]["errorCode"] = self.data["metadata"]["errorCode"]
             try: self.client.ingest(**root)
             except Exception: pass
+
+    def send(self):
+        try: self.client.ingest(**self.data)
+        except Exception: pass
 
 
 class _Stream:

@@ -18,6 +18,7 @@ export class UncoilClaudeAgent {
   private rootId = globalThis.crypto.randomUUID();
   private root?: Observation;
   private tools = new Map<string, Observation>();
+  private turns = new Map<string, Observation>();
   private watching = false;
   constructor(private options: IntegrationOptions = {}) {}
 
@@ -78,25 +79,47 @@ export class UncoilClaudeAgent {
     } finally {
       for (const step of this.tools.values()) step.finish(undefined, undefined, true);
       this.tools.clear();
+      this.sendTurns();
       if (!root.data.latencyMs) failed ? root.finish(undefined, failure) : root.finish(undefined, undefined, true);
     }
   }
 
+  /** Records one model call. It is sent when the run ends, because only then is it known whether the run reports a total cost. */
   private turn(m: Value) {
     const message: Value = m.message ?? {};
     const model = message.model ?? "";
     const text = (message.content ?? []).filter((block: Value) => block?.type === "text").map((block: Value) => block.text).join("");
+    const earlier = this.turns.get(message.id);
+    if (earlier) {
+      // The Agent SDK sends one message per content block, all with the id and usage of the same model call.
+      if (this.options.captureOutput !== false) earlier.data.output = `${earlier.data.output}${text}`;
+      if (message.stop_reason) earlier.data.metadata = { ...earlier.data.metadata, finishReason: message.stop_reason };
+      return;
+    }
     const step = observation("claude-agent-sdk", model, "", this.options, {
-      runId: this.runId, spanId: message.id ?? globalThis.crypto.randomUUID(), parentSpanId: this.rootId, type: "llm_call", name: model,
+      runId: this.runId, spanId: message.id ?? globalThis.crypto.randomUUID(), parentSpanId: this.rootId, type: "llm_call", name: model, hold: true,
     });
+    this.turns.set(step.id, step);
     if (message.usage) step.usage(message.usage, model);
     if (message.stop_reason) step.data.metadata = { ...step.data.metadata, finishReason: message.stop_reason };
     step.finish(text, m.error ? new Error(String(m.error)) : undefined);
   }
 
+  private sendTurns(costOnRoot = false) {
+    for (const step of this.turns.values()) {
+      if (costOnRoot) {
+        step.data.costUsd = 0;
+        step.data.metadata = { ...step.data.metadata, costKnown: true };
+      }
+      step.send();
+    }
+    this.turns.clear();
+  }
+
   private result(m: Value) {
     const root = this.ensureRoot();
-    // The result carries the run's total, so cost is recorded once on the run rather than summed per turn.
+    // The run's total goes on the root, so its turns are marked as a known zero. Without a total they are priced from their tokens.
+    this.sendTurns(typeof m.total_cost_usd === "number");
     if (typeof m.total_cost_usd === "number") {
       root.data.costUsd = m.total_cost_usd;
       root.data.metadata = { ...root.data.metadata, costKnown: true };

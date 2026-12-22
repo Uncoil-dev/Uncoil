@@ -51,6 +51,34 @@ def test_a_turn_counts_cached_tokens_in_its_input():
     assert (call["inputTokens"], call["outputTokens"]) == (15, 5)
 
 
+def two_block_run():
+    """Two model calls; the first arrives as a text message and a tool_use message with the same id and usage."""
+    usage = {"input_tokens": 8, "output_tokens": 5, "cache_read_input_tokens": 4, "cache_creation_input_tokens": 3}
+    first, tool, second = turn("reading"), turn("", tool=True), turn("done", message_id="msg_2")
+    tool.content = tool.content[1:]
+    for message in (first, tool, second): message.usage = dict(usage)
+    return first, tool, second
+
+
+def test_the_steps_of_a_run_add_up_to_its_reported_cost():
+    recorder = Recorder()
+    # calculate_cost would price each turn on top of the total; an unmarked turn would be priced from its tokens at ingest.
+    run(drain(UncoilClaudeAgent(client=recorder, calculate_cost=lambda usage: 0.01), stream(*two_block_run(), done())))
+    calls = kinds(recorder, "llm_call")
+    assert [(c["spanId"], c["output"], c["inputTokens"], c["outputTokens"]) for c in calls] == [("msg_1", "reading", 15, 5), ("msg_2", "done", 15, 5)]
+    assert all(s["costUsd"] == 0 and s["metadata"]["costKnown"] for s in calls)
+    assert sum(s.get("costUsd") or 0 for s in recorder.sent) == 0.0123
+    assert recorder.sent[-1]["spanType"] == "run_end"
+
+
+@pytest.mark.parametrize("last", [[], [done(total_cost_usd=None)]])
+def test_turns_of_a_run_without_a_total_are_left_to_be_priced(last):
+    recorder = Recorder()
+    run(drain(UncoilClaudeAgent(client=recorder), stream(*two_block_run(), *last)))
+    calls = kinds(recorder, "llm_call")
+    assert len(calls) == 2 and all("costUsd" not in s and s["metadata"]["costKnown"] is False for s in calls)
+
+
 def test_hooks_cover_tool_lifecycle_events():
     hooks = UncoilClaudeAgent(client=Recorder()).hooks()
     assert set(hooks) == {"PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}

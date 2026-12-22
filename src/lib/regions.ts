@@ -1,3 +1,5 @@
+import { TRACE_STORE_LOCATION } from "./data-locations.ts";
+
 export type UncoilRegionId = "eu" | "us";
 
 export type UncoilRegion = {
@@ -7,8 +9,8 @@ export type UncoilRegion = {
   flag: string;
   origin: string;
   hostname: string;
+  /** Where the region stores traces. Account data can sit elsewhere (see data-locations.ts). */
   location: string;
-  infrastructure: string;
   /** Where the region's servers are, in degrees. */
   lat: number;
   lon: number;
@@ -31,10 +33,9 @@ export const UNCOIL_REGIONS: Record<UncoilRegionId, UncoilRegion> = {
     flag: "🇪🇺",
     origin: "https://eu.cloud.uncoil.dev",
     hostname: "eu.cloud.uncoil.dev",
-    location: "Ireland",
-    infrastructure: "EU West",
-    lat: 53.3,
-    lon: -6.3,
+    location: TRACE_STORE_LOCATION ?? "the EU",
+    lat: 48.97,
+    lon: 8.18,
     available: true,
   },
   us: {
@@ -45,7 +46,6 @@ export const UNCOIL_REGIONS: Record<UncoilRegionId, UncoilRegion> = {
     origin: "https://us.cloud.uncoil.dev",
     hostname: "us.cloud.uncoil.dev",
     location: "Virginia",
-    infrastructure: "US East",
     lat: 38.9,
     lon: -77.4,
     available: false,
@@ -127,7 +127,7 @@ export function classifyRegionProbe(regionId: UncoilRegionId, httpOk: boolean, b
 
 /** One sentence naming the region a new API key is bound to, built from the shared region data. */
 export function getRegionKeyNote(region: UncoilRegion = getUncoilRegion()) {
-  return `Your key is bound to Uncoil ${region.name} (${region.infrastructure}, ${region.location}).`;
+  return `Your key is bound to Uncoil ${region.name}. Traces are stored in ${region.location}.`;
 }
 
 /** Stat-strip entries for the status page, derived from the regions the board actually probes. */

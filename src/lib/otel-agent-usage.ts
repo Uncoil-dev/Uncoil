@@ -1,3 +1,6 @@
+/** Metadata key holding the trace of a step whose run id was set by the sender. */
+export const TRACE_ID_KEY = "otel.trace_id";
+
 /** The usage one step adds to its run, and where the step sits. */
 export type StepUsage = { spanId: string; parentSpanId: string; inputTokens: number; outputTokens: number; costUsd: number };
 
@@ -8,7 +11,7 @@ export type StepUsage = { spanId: string; parentSpanId: string; inputTokens: num
  *
  * `parents` holds every known step, also ones that are not stored, so a gap does not hide what is inside an agent.
  */
-export function takeOffUsageInside(agents: StepUsage[], steps: StepUsage[], parents: Map<string, string>) {
+export function takeOffUsageInside(agents: StepUsage[], steps: StepUsage[], parents: Map<string, string>, traceOf: (step: StepUsage) => string) {
   const above = (spanId: string) => {
     const chain = new Set<string>();
     for (let id = parents.get(spanId); id && !chain.has(id); id = parents.get(id)) chain.add(id);
@@ -18,8 +21,14 @@ export function takeOffUsageInside(agents: StepUsage[], steps: StepUsage[], pare
   // Innermost first: an outer agent takes off only what an agent inside it still counts.
   const innermostFirst = [...agents].sort((a, b) => (chains.get(b)?.size ?? 0) - (chains.get(a)?.size ?? 0));
   for (const agent of innermostFirst) {
-    // Everything in the run is inside its root.
-    const inside = steps.filter((step) => step.spanId !== agent.spanId && (!agent.parentSpanId || chains.get(step)!.has(agent.spanId)));
+    // Every step with a parent is inside the root of its trace, unless it is known to sit under another root.
+    // A run can hold several traces, for example one per turn.
+    const underRoot = (step: StepUsage) => {
+      const top = [...chains.get(step)!].at(-1);
+      return traceOf(step) === traceOf(agent) && (top === agent.spanId || top === undefined || parents.get(top) !== "");
+    };
+    const inside = steps.filter((step) => step.parentSpanId && step.spanId !== agent.spanId
+      && (agent.parentSpanId ? chains.get(step)!.has(agent.spanId) : underRoot(step)));
     const sum = (key: "inputTokens" | "outputTokens" | "costUsd") => inside.reduce((total, step) => total + step[key], 0);
     const reportedTokens = agent.inputTokens + agent.outputTokens > 0;
     const cost = Math.max(0, agent.costUsd - sum("costUsd"));

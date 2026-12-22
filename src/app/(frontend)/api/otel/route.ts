@@ -21,7 +21,7 @@ import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
-import { takeOffUsageInside } from "@/lib/otel-agent-usage";
+import { TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
 import { getStoredUsage } from "@/lib/tinybird";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
@@ -629,6 +629,7 @@ async function handlePost(request: NextRequest) {
   /** Agent steps that report usage of their own, per run. */
   const agentsWithUsage = new Map<string, SpanEvent[]>();
   const parentsInRequest: [string, string][] = [];
+  const traceBySpan = new Map<unknown, string>();
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
@@ -663,8 +664,8 @@ async function handlePost(request: NextRequest) {
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
-        const runId = getAttr(otelSpan.attributes, "ai.run.id")
-          ?? `otel_${otelSpan.traceId}`;
+        const ownRunId = getAttr(otelSpan.attributes, "ai.run.id");
+        const runId = ownRunId ?? `otel_${otelSpan.traceId}`;
 
         // An agent step reports the usage of the model calls inside it, so one kept without content adds no tokens or cost of its own.
         const repeatsChildUsage = !input && !output && !isRootSpan && attrs.spanType === "internal";
@@ -714,6 +715,9 @@ async function handlePost(request: NextRequest) {
           createdAt: nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };
 
+        // Added after redaction, which could take the digits of an id for a card or phone number.
+        if (ownRunId !== undefined) payload.metadata = { ...(payload.metadata as Record<string, unknown>), [TRACE_ID_KEY]: otelSpan.traceId };
+        traceBySpan.set(payload, `otel_${otelSpan.traceId}`);
         pending.push(payload);
         // `ai.span.type` is set by hand, so usage on such a step is taken as its own.
         const isAgent = attrs.spanType === "internal" && getAttr(otelSpan.attributes, "ai.span.type") === undefined;
@@ -731,10 +735,11 @@ async function handlePost(request: NextRequest) {
     const inRequest = new Set(pending.map((span) => span.spanId));
     for (const [runId, agents] of agentsWithUsage) {
       const earlier = stored.filter((step) => step.runId === runId && !inRequest.has(step.spanId));
+      for (const step of earlier) traceBySpan.set(step, step.traceId ? `otel_${step.traceId}` : step.runId);
       const parents = new Map([...earlier.map((step): [string, string] => [step.spanId, step.parentSpanId]), ...parentsInRequest]);
       // A step sent twice in one export is stored once, so it is taken off once.
       const sent = new Map(pending.filter((span) => span.runId === runId).map((span) => [`${span.spanId}:${span.streamSequence}`, span]));
-      takeOffUsageInside(agents, [...earlier, ...sent.values()], parents);
+      takeOffUsageInside(agents, [...earlier, ...sent.values()], parents, (step) => traceBySpan.get(step) ?? "");
     }
   }
 

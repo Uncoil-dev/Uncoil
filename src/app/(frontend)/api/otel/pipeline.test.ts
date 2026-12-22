@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import schema from "../../../../../convex/schema";
 
-type StoredRow = { spanId: string; runId: string; parentSpanId: string; createdAt: string; latencyMs: number; inputTokens: number; outputTokens: number; costUsd: number };
+type StoredRow = { spanId: string; runId: string; parentSpanId: string; createdAt: string; latencyMs: number; inputTokens: number; outputTokens: number; costUsd: number; metadata: Record<string, unknown> };
 
 // The route, the span pipeline, the plan limits and the Convex run summary run for real here; only the services behind them are replaced.
 const services = vi.hoisted(() => ({
@@ -17,7 +17,7 @@ vi.mock("@/lib/tinybird", () => ({
     if (row.spanId === services.storageDownFor) throw new Error("storage down");
     services.stored.push(row);
   },
-  getStoredUsage: async () => [...services.stored],
+  getStoredUsage: async () => services.stored.map((row) => ({ ...row, traceId: row.metadata["otel.trace_id"] })),
 }));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: async () => undefined } }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: async (where: string) => { services.problems.push(where); } }));
@@ -140,6 +140,32 @@ test.each([
   expect(total("costUsd")).toBeCloseTo(calls * 0.0075, 6);
   const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(row.totalCostUsd).toBeCloseTo(calls * 0.0075, 6);
+});
+
+// Two turns of one conversation: a trace each, joined into one run by `ai.run.id`.
+const turn = (traceId: string, ...spans: ReturnType<typeof span>[]) => spans.map((step) => ({
+  ...step, traceId, spanId: `${traceId}-${step.spanId}`, parentSpanId: step.parentSpanId && `${traceId}-${step.parentSpanId}`,
+  attributes: [...step.attributes, { key: "ai.run.id", value: { stringValue: "chat-1" } }],
+}));
+const agent = genAi("agent", undefined, "invoke_agent", 1);
+
+test.each([
+  ["without model calls", [agent], [agent]],
+  ["where only the first sent its model call", [m1, loop, agent], [agent]],
+  ["where only the second sent its model call", [agent], [m1, loop, agent]],
+  ["that both sent their model call", [m1, loop, agent], [m1, loop, agent]],
+])("two traces in one run %s each keep their own usage", async (_case, first, second) => {
+  for (const exports of [[[...turn("a", ...first), ...turn("b", ...second)]], [turn("a", ...first), turn("b", ...second)]]) {
+    Object.assign(services, { stored: [], claims: new Set() });
+    for (const batch of exports) await send(...batch);
+    expect(services.stored.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(2000);
+    expect(services.stored.reduce((sum, row) => sum + row.costUsd, 0)).toBeCloseTo(0.015, 6);
+  }
+});
+
+test("a second root in the same trace keeps its usage when only the first sent its model call", async () => {
+  await send(m1, loop, agent, { ...agent, spanId: "agent2" });
+  expect(services.stored.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(2000);
 });
 
 /** Steps counted toward the plan: [today, this month]. */

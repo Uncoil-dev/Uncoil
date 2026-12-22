@@ -6,9 +6,13 @@ export type CallReport = {
   priced: number; hasText: boolean;
 };
 
-type Member = Pick<CallReport, "spanId" | "parentSpanId" | "scope" | "responseId" | "models" | "startMs" | "endMs">;
-/** One model call with every step that reported it. `tokensOn` and `costOn` are the steps that count, or empty. */
-type Call = { tokens: string; tokensOn: string; costOn: string; members: Member[] };
+type Member = Pick<CallReport, "spanId" | "parentSpanId" | "scope" | "responseId" | "models" | "startMs" | "endMs"> & {
+  priced: boolean;
+  /** Whether this step was stored with the tokens or the cost of a call. */
+  countsTokens: boolean; countsCost: boolean;
+};
+/** One model call with every step that reported it. */
+type Call = { tokens: string; members: Member[] };
 
 /** Calls of one trace that are remembered between exports. The second report follows the first closely. */
 const MAX_CALLS = 500;
@@ -27,7 +31,35 @@ function distance(a: Member, b: Member): number | undefined {
   const [client, framework] = a.responseId ? [a, b] : [b, a];
   if (client.startMs < framework.startMs || client.endMs > framework.endMs) return undefined;
   if (!client.models.some((model) => framework.models.includes(model))) return undefined;
-  return 2 + (client.startMs - framework.startMs) + (framework.endMs - client.endMs);
+  return BY_TIME + (client.startMs - framework.startMs) + (framework.endMs - client.endMs);
+}
+
+/** Distances from here on come from the time of side by side steps, which is a guess when calls run in parallel. */
+const BY_TIME = 2;
+
+const nearest = (step: Member, call: Call) => Math.min(...call.members.map((other) => distance(step, other) ?? Infinity));
+
+/**
+ * Finds the call of a step by time. When its only fitting calls are taken, steps paired by time before move to
+ * another fitting call if there is one, so a wrong early pair does not leave a later step without its partner.
+ */
+function pairByTime(step: Member, calls: Call[], tried: Set<Call>): Call | undefined {
+  const fitting = calls.map((call) => ({ call, near: nearest(step, call) }))
+    .filter(({ near }) => near >= BY_TIME && near < Infinity).sort((a, b) => a.near - b.near);
+  const free = fitting.find(({ call }) => !tried.has(call) && !call.members.some((other) => other.scope === step.scope));
+  if (free) return free.call;
+  for (const { call } of fitting) {
+    if (tried.has(call)) continue;
+    tried.add(call);
+    const taken = call.members.filter((other) => other.scope === step.scope);
+    const rest = { ...call, members: call.members.filter((other) => other.scope !== step.scope) };
+    if (taken.length !== 1 || nearest(step, rest) < BY_TIME || nearest(step, rest) === Infinity || nearest(taken[0], rest) < BY_TIME) continue;
+    const next = pairByTime(taken[0], calls, tried);
+    if (!next) continue;
+    call.members = rest.members;
+    next.members.push(taken[0]);
+    return call;
+  }
 }
 
 function parse(state: string | null): Call[] {
@@ -52,34 +84,41 @@ export function countCallsOnce(state: string | null, reports: CallReport[]) {
   const verdicts = new Map<string, { tokens: boolean; cost: boolean }>();
   const rank = (report: CallReport) => report.priced * 2 + Number(report.hasText);
   for (const report of [...reports].sort((a, b) => rank(b) - rank(a))) {
-    const { spanId, parentSpanId, scope, responseId, models, startMs, endMs, tokens, priced } = report;
-    const member: Member = { spanId, parentSpanId, scope, responseId, models, startMs, endMs };
-    let call = calls.find((known) => known.members.some((other) => other.spanId === spanId));
-    if (!call) {
-      let nearest = Infinity;
-      for (const known of calls) {
-        if (known.tokens !== tokens || known.members.some((other) => other.scope === scope)) continue;
-        const near = Math.min(...known.members.map((other) => distance(member, other) ?? Infinity));
-        if (near < nearest) [call, nearest] = [known, near];
-      }
-      if (!call) calls.push(call = { tokens, tokensOn: "", costOn: "", members: [] });
-      call.members.push(member);
-      call.tokensOn ||= spanId;
+    const { tokens, priced, spanId, parentSpanId, scope, responseId, models, startMs, endMs } = report;
+    let member = calls.flatMap((call) => call.members).find((known) => known.spanId === spanId);
+    if (!member) {
+      member = { spanId, parentSpanId, scope, responseId, models, startMs, endMs, priced: priced > 0, countsTokens: false, countsCost: false };
+      const step = member;
+      const alike = calls.filter((call) => call.tokens === tokens);
+      const call = alike.find((known) => nearest(step, known) < BY_TIME && !known.members.some((other) => other.scope === step.scope))
+        ?? pairByTime(step, alike, new Set());
+      if (call) call.members.push(step);
+      else calls.push({ tokens, members: [step] });
+
+      // Steps can be paired again later, so what counts is compared over all calls with this usage and model.
+      const group = calls.filter((known) => known.tokens === tokens && known.members.some((other) => other.models.some((model) => step.models.includes(model))));
+      const members = group.flatMap((known) => known.members);
+      step.countsTokens = members.filter((other) => other.countsTokens).length < group.length;
       // The first report may not know the price, so the cost can come from a later one.
-      if (priced) call.costOn ||= spanId;
+      step.countsCost = step.priced && members.filter((other) => other.countsCost).length < group.filter((known) => known.members.some((other) => other.priced)).length;
     }
-    verdicts.set(spanId, { tokens: call.tokensOn === spanId, cost: call.costOn === spanId });
+    verdicts.set(spanId, { tokens: member.countsTokens, cost: member.countsCost });
   }
   return { state: JSON.stringify(calls.slice(-MAX_CALLS)), verdicts };
 }
 
 /** Forgets steps that could not be stored, so the call is counted on the next report or on the retry. */
 export function forgetSteps(state: string | null, spanIds: Set<string>) {
-  const calls = parse(state).map((call) => ({
-    ...call,
-    tokensOn: spanIds.has(call.tokensOn) ? "" : call.tokensOn,
-    costOn: spanIds.has(call.costOn) ? "" : call.costOn,
-    members: call.members.filter((member) => !spanIds.has(member.spanId)),
-  }));
-  return JSON.stringify(calls.filter((call) => call.members.length > 0));
+  let calls = parse(state);
+  for (const call of calls) call.members = call.members.filter((member) => !spanIds.has(member.spanId));
+  calls = calls.filter((call) => call.members.length > 0);
+  // A step that lost its partner may fit another step that is still alone.
+  for (const call of [...calls]) {
+    if (call.members.length !== 1) continue;
+    const other = pairByTime(call.members[0], calls.filter((known) => known !== call && known.tokens === call.tokens), new Set());
+    if (!other) continue;
+    other.members.push(...call.members);
+    calls = calls.filter((known) => known !== call);
+  }
+  return JSON.stringify(calls);
 }

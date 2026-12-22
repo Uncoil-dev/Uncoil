@@ -300,14 +300,32 @@ export async function extendClaim(key: string, ttlSeconds: number): Promise<bool
 }
 
 const UPDATE_ATTEMPTS = 20;
+/** The last update of each key in this process. */
+const updating = new Map<string, Promise<void>>();
 
 /**
  * Replaces a string value with what `change` makes of it, in one step: when another request wrote the key in between,
- * `change` runs again on the new value. Throws without Redis, or when the key stays contended.
+ * `change` runs again on the new value. Updates of one key from this process wait for each other, so only other
+ * servers can get in between. Throws without Redis, or when the key stays contended.
  */
 export async function updateString(key: string, ttlSeconds: number, change: (current: string | null) => string) {
+  // Connecting comes before the queue, so requests don't time out one after another when Redis is down.
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");
+  const previous = updating.get(key);
+  const update = (async () => {
+    await previous?.catch(() => undefined);
+    await compareAndSet(client, key, ttlSeconds, change);
+  })();
+  updating.set(key, update);
+  try {
+    await update;
+  } finally {
+    if (updating.get(key) === update) updating.delete(key);
+  }
+}
+
+async function compareAndSet(client: NonNullable<Awaited<ReturnType<typeof connectRedis>>>, key: string, ttlSeconds: number, change: (current: string | null) => string) {
   for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
     const current = await client.get(key);
     const replaced = await client.eval(

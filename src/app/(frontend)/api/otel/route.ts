@@ -780,7 +780,7 @@ async function handlePost(request: NextRequest) {
       const next = countCallsOnce(state, reports);
       verdicts = next.verdicts;
       return next.state;
-    }).catch(() => undefined);
+    }).catch((error) => console.error("Model calls were only matched inside this export:", error));
     for (const [spanId, { step }] of calls) {
       const { tokens, cost } = verdicts.get(spanId)!;
       if (!tokens) Object.assign(step, { inputTokens: 0, outputTokens: 0 });
@@ -817,7 +817,8 @@ async function handlePost(request: NextRequest) {
   for (const span of pending) byRun.set(span.runId, [...(byRun.get(span.runId) ?? []), span]);
   const runs = [...byRun.values()];
   const stored: SpanEvent[] = [];
-  const storedElsewhere = new Set<SpanEvent>();
+  /** Steps whose usage is saved, here or by another request, also when their run summary failed. */
+  const usageSaved = new Set<SpanEvent>();
   let storageError: unknown;
   const storeOnce = async (span: SpanEvent) => {
     const seenKey = seenKeyOf(span);
@@ -826,14 +827,14 @@ async function handlePost(request: NextRequest) {
       claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
       if (!claimed) {
         duplicates++;
-        storedElsewhere.add(span);
+        usageSaved.add(span);
         return;
       }
     } catch {
       // Redis is unavailable: store the span rather than risk dropping it.
     }
     try {
-      await persistSpan(span);
+      await persistSpan(span, () => usageSaved.add(span));
       stored.push(span);
       if (!claimed || !(await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS))) {
         storedUnremembered.add(seenKey);
@@ -873,12 +874,12 @@ async function handlePost(request: NextRequest) {
   // Only stored spans count against the plan: spans another request stored meanwhile and spans the retry will resend are given back.
   await refundPlanUsage(project, pending.length - stored.length, countedAt, reserved);
   if (storageError !== undefined) {
-    const done = new Set([...stored, ...storedElsewhere]);
-    const missing = new Set(pending.filter((span) => !done.has(span)));
+    const missing = new Set(pending.filter((span) => !usageSaved.has(span)));
     await Promise.all([...callsByTrace].map(async ([traceId, calls]) => {
       const spanIds = new Set([...calls].filter(([, { step }]) => missing.has(step)).map(([spanId]) => spanId));
       if (spanIds.size === 0) return;
-      await updateString(callsKeyOf(traceId), REPORTED_CALLS_TTL_SECONDS, (state) => forgetSteps(state, spanIds)).catch(() => undefined);
+      await updateString(callsKeyOf(traceId), REPORTED_CALLS_TTL_SECONDS, (state) => forgetSteps(state, spanIds))
+        .catch((error) => console.error("Steps that were not stored could not be forgotten:", error));
     }));
     queueFollowUps();
     await reportHandledError("POST /api/otel span storage", storageError);

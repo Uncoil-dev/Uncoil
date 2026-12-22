@@ -366,6 +366,22 @@ test("a step that failed after its call was left to it counts the call on the re
   expect(storedCost()).toBeCloseTo(0.0075, 6);
 });
 
+test("a step that was saved without its run summary keeps the usage it was saved with", async () => {
+  const convex = t;
+  services.convex = { query: convex.query.bind(convex), mutation: async (name: Parameters<typeof convex.mutation>[0], args: object) => {
+    if ("spanId" in args) throw new Error("summary down");
+    return convex.mutation(name, args as never);
+  } };
+  expect(await postScoped(client)).toBe(503);
+  services.convex = convex;
+  await sendScoped(framework);
+  await sendScoped(client);
+  expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client", 1000], ["framework", 0], ["client", 1000]]);
+  const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
+  expect(row.totalCostUsd).toBeCloseTo(0.0075, 6);
+});
+
 test("a cost only the second report knows is not lost", async () => {
   const unpriced = { "gen_ai.request.model": "in-house-model" };
   const bare = (step: ReturnType<typeof reported>) => ({ ...step, attributes: step.attributes.map((attr) => attr.key in unpriced ? { key: attr.key, value: { stringValue: "in-house-model" } } : attr) });

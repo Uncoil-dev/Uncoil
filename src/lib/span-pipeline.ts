@@ -90,8 +90,10 @@ export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean)
   }
 }
 
-export async function persistSpan(span: SpanEvent) {
+/** `onRowStored` runs once the row is saved, also when a summary write after it fails. */
+export async function persistSpan(span: SpanEvent, onRowStored?: () => void) {
   await storeSpanRow(span);
+  onRowStored?.();
   const run = await recordRunSummary(span);
   await recordSessionSummary(span, run.created);
   return run;

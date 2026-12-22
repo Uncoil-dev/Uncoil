@@ -1,7 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { ALERT_COOLDOWN_MS } from "./alertRules";
 import { recordAlert } from "./alerts";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
@@ -400,6 +399,9 @@ function measure(monitor: Doc<"evaluationMonitors">, results: Doc<"evaluationRes
   return { measured: monitor.aggregation === "count" ? failed : failed / results.length, samples: results.length };
 }
 
+/** Least time between two crossing messages of one monitor, the same as for alert rules. */
+const MONITOR_COOLDOWN_MS = 30 * 60_000;
+
 /** A crossing is forgotten when its monitor had too few scores for this long, so the next one is news again. */
 const MONITOR_FORGET_MS = 24 * 60 * 60_000;
 
@@ -432,7 +434,7 @@ async function checkMonitors(ctx: MutationCtx, projectId: Id<"projects">, evalua
     const prior = await ctx.db.query("evaluationMonitorState").withIndex("by_monitorId", (q) => q.eq("monitorId", monitor._id)).first();
     const wasOver = prior?.breached === true && now - prior.updatedAt < MONITOR_FORGET_MS;
     const wasTold = wasOver && prior.told === true;
-    const coolingDown = prior?.alertedAt !== undefined && now - prior.alertedAt < ALERT_COOLDOWN_MS;
+    const coolingDown = prior?.alertedAt !== undefined && now - prior.alertedAt < MONITOR_COOLDOWN_MS;
     const tell = over && !wasTold && !coolingDown;
     // Between the two lines a monitor that was over stays over until it reaches the recovery line.
     const breached = over || (wasOver && !recovered);

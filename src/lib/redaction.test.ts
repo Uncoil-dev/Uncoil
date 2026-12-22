@@ -427,3 +427,88 @@ test("retains ordinary structure and masks leaves at previously supported depths
     assert.deepEqual(redactRecord({ value }), { value: expected });
   }
 });
+
+const luhnCard = (prefix: string, length: number) => {
+  const body = prefix.padEnd(length - 1, "3");
+  const sum = [...body].reverse().reduce((total, digit, index) => {
+    const value = Number(digit) * (index % 2 ? 1 : 2);
+    return total + (value > 9 ? value - 9 : value);
+  }, 0);
+  return body + ((10 - (sum % 10)) % 10);
+};
+
+test("real phone numbers and cards stay hidden", () => {
+  const phones = [
+    "+1 415 555 0132", "+14155550132", "(415) 555-0132", "415-555-0132", "415.555.0132", "1 415 555 0132", "1 4155550132",
+    "+47 912 34 567", "+4791234567", "0047 91234567", "004791234567", "912 34 567", "+44 20 7946 0958", "020 7946 0958", "07911 123456",
+    "07911123456", "0612345678", "06 12 34 56 78", "+33 6 12 34 56 78", "+49 1512 3456789", "0151 23456789", "+91 98765 43210",
+    "+81 90-1234-5678", "+86 131 2345 6789", "+55 11 91234-5678", "02.123.45.67", "+61412345678",
+  ];
+  for (const phone of phones) {
+    assert.equal(redactString(`Hi, ${phone} thanks`), "Hi, [REDACTED_PHONE] thanks", phone);
+    assert.deepEqual(JSON.parse(redactPayload({ note: phone })), { note: "[REDACTED_PHONE]" }, phone);
+  }
+  for (const [prefix, length] of [["4", 13], ["4", 16], ["51", 16], ["2221", 16], ["34", 15], ["37", 15], ["36", 14], ["6011", 16], ["3528", 16], ["62", 19]] as const) {
+    const card = luhnCard(prefix, length);
+    assert.equal(redactString(`paid ${card} ok`), "paid [REDACTED_CARD] ok", card);
+    assert.deepEqual(JSON.parse(redactPayload(`{"n":${card}}`)), { n: "[REDACTED_CARD]" }, card);
+    assert.ok(!/\d{4}/.test(redactString(`item 3 ${card.replace(/(\d{4})(?=\d)/g, "$1 ")}`)), card);
+  }
+  assert.equal(redactString("card 4111 1111 1111 1112"), "card [REDACTED_CARD]", "a mistyped card still looks like one");
+});
+
+test("bare digits are hidden when a field or the words nearby point at a person's number", () => {
+  const hidden = [
+    "my phone number is 4155550132", "call me on 4155550132", "text me about my order at 4155550132", "Ring meg på 4791234567", "sip:4155550132",
+    "Jane, 4155550132, jane@example.com", "tel4155550132", "4155550132x123", "ssn 123456789", "fødselsnummer 12345678901",
+  ];
+  for (const text of hidden) assert.ok(!/\d{9}/.test(redactString(text)), text);
+  const n = "4155550132";
+  for (const value of [
+    { phone: n }, { customerPhone: n }, { phone_number: Number(n) }, { phones: [n, Number(n)] }, { phone: { number: n } }, { to: n }, { wa_id: n }, { ssn: "123456789" },
+    { type: "phone", value: n }, { value: n, type: "mobile" }, { arguments: JSON.stringify({ phone: Number(n) }) },
+    [{ role: "assistant", content: "What is your phone number?" }, { role: "user", content: `it's ${n}` }],
+  ]) {
+    const text = JSON.stringify(value);
+    const output = redactPayload(value);
+    assert.ok(!/\d{9}/.test(output), text);
+    assert.doesNotThrow(() => JSON.parse(output), text);
+    assert.equal(redactPayload(output), output, text);
+  }
+  assert.deepEqual(redactForShare({ to: n, list: [{ type: "phone", value: n }], json: JSON.stringify({ phone: n, order_id: n }) }), {
+    to: "[REDACTED_PHONE]", list: [{ type: "phone", value: "[REDACTED_PHONE]" }], json: JSON.stringify({ phone: "[REDACTED_PHONE]", order_id: n }),
+  });
+  assert.deepEqual(redactRecord({ customer: { phone: n }, order_id: n }), { customer: { phone: "[REDACTED_PHONE]" }, order_id: n });
+});
+
+test("order numbers, times, durations and IP addresses stay readable", () => {
+  for (const text of [
+    "Order 1766412345 shipped", "call the customer about order 9912345678", "ord_176641234567", "ORD-2026-00012345", "order 112-4184165-7244107",
+    "at 2026-12-22 14:05", "2026-12-22 14:05:33.123 INFO", "22.12.2026 14:05", "20261222-140533", "1766412345 1766412399", "1766412345.678901", "took 0.123456789s",
+    "0.4111111111111111", "from 192.168.100.200:443", "a1b2c3766412345678d", "tool call 4155550132", "paid 4155550132",
+  ]) assert.equal(redactString(text), text);
+  for (const text of [
+    '{ "id": 12345678901234567890 , "price":1.50}', '{"started_at":1766412345.678901,"ended":1766412345678,"from":1766412345,"ip":"10.20.100.200"}',
+    '{"phone_number_id":"106540352242922","sms_id":4155550132,"phone_verified_at":1766412345,"sms_body":"Order 9912345678 is ready"}',
+  ]) assert.equal(redactPayload(text), text);
+});
+
+test("a mask never breaks the JSON around it", () => {
+  const input = {
+    phone: 4155550132, note: "line\njane@example.com", password: 1234, credentials: { user: "a" }, api_key: "two words", token: null, tokens: [1, 2],
+    args: JSON.stringify({ phone: 4155550132, order_id: 123456789012, path: "C:\\new" }),
+  };
+  assert.deepEqual(JSON.parse(redactPayload(input)), {
+    phone: "[REDACTED_PHONE]", note: "line\n[REDACTED_EMAIL]", password: "[REDACTED_SECRET]", credentials: "[REDACTED_SECRET]", api_key: "[REDACTED_SECRET]", token: null, tokens: [1, 2],
+    args: JSON.stringify({ phone: "[REDACTED_PHONE]", order_id: 123456789012, path: "C:\\new" }),
+  });
+  assert.equal(redactString('```json\n{"phone": 4155550132}\n```'), '```json\n{"phone": "[REDACTED_PHONE]"}\n```');
+});
+
+test("number and JSON scanning stays fast on hostile input", () => {
+  for (const text of ["1 ".repeat(500_000), "[".repeat(300_000) + "]".repeat(300_000), '{"a":['.repeat(100_000) + "]}".repeat(100_000), JSON.stringify({ a: '\\"\n'.repeat(200_000) })]) {
+    const start = performance.now();
+    redactString(text);
+    assert.ok(performance.now() - start < 3000, `${text.slice(0, 6)} took ${Math.round(performance.now() - start)}ms`);
+  }
+});

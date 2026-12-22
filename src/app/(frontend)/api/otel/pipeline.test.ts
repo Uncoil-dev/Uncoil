@@ -278,6 +278,15 @@ test("an export that storage keeps refusing makes no room for other steps, and i
   expect(await post(...batchOf(512).slice(1))).toBe(429);
 });
 
+test("an export with a step without times counts again when it is resent, because it is stored again", async () => {
+  services.storageDownFor = "root";
+  const untimed = { ...lookup, startTimeUnixNano: undefined, endTimeUnixNano: undefined };
+  const steps = [untimed, ...batchOf(512)];
+  expect(await post(...steps)).toBe(503);
+  expect(await post(...steps)).toBe(429);
+  expect(services.problems.splice(0)).toHaveLength(1);
+});
+
 test("an export over the monthly limit stores and counts nothing, and one that fits is taken up to the limit", async () => {
   await send(plan);
   const [month] = [...services.counters.keys()].filter((key) => key.startsWith("ingest-month:"));

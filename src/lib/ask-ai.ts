@@ -37,9 +37,12 @@ const ESCAPED_SECRET = /(\b[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|pr
 // Encoded files are one long run of letters: useless to a model, and slow to search for emails.
 const SOLID_RUN = /([\w.+-]{300})[\w.+-]+/g;
 
+// An address with a password and no user name, the usual Redis form: redis://:password@host.
+const PASSWORD_ONLY_URL = /(:\/\/):[^\s/@]{1,200}@/g;
+
 /** Text from a run as an AI model may see it: credentials first, as whole values, then personal data. */
 export function redactSecrets(value: string) {
-  const safe = redactCredentials(value.replace(ESCAPED_SECRET, "$1$2$3$2[redacted]$2"));
+  const safe = redactCredentials(value.replace(ESCAPED_SECRET, "$1$2$3$2[redacted]$2").replace(PASSWORD_ONLY_URL, "$1[redacted]@"));
   return redactString(redactKnownShapes(safe.replace(SOLID_RUN, "$1…")));
 }
 
@@ -64,6 +67,20 @@ export function stepName(span: AskSpan) {
 function failed(span: AskSpan) {
   return span.spanType === "error" || Boolean(span.errorType);
 }
+
+/** The label of the first step that broke. A step that failed only because a step inside it failed is skipped. */
+export function firstFailure(spans: AskSpan[]) {
+  const failures = labelSteps(spans).filter((item) => failed(item.span));
+  const parentOf = new Map(spans.map((span) => [span.spanId, span.parentSpanId]));
+  const around = new Set<string>();
+  for (const { span } of failures) {
+    for (let id = span.parentSpanId; id && !around.has(id); id = parentOf.get(id)) around.add(id);
+  }
+  return (failures.find((item) => !around.has(item.span.spanId)) ?? failures[0])?.label;
+}
+
+/** How many steps before the first failure are always sent. */
+export const STEPS_BEFORE_FAILURE = 5;
 
 function ms(value: number) {
   if (value < 1000) return `${Math.round(value)} ms`;
@@ -111,6 +128,10 @@ export function buildDigest(spans: AskSpan[]) {
   if (total > MAX_DIGEST_STEPS) {
     const priority = new Set<string>();
     const add = (list: typeof labeled) => list.forEach((item) => priority.size < MAX_DIGEST_STEPS && priority.add(item.label));
+    // The steps just before the first failure often hold its cause, so they come first.
+    const firstLabel = firstFailure(spans);
+    const failure = labeled.findIndex((item) => item.label === firstLabel);
+    if (failure >= 0) add(labeled.slice(Math.max(0, failure - STEPS_BEFORE_FAILURE), failure + 1));
     add(labeled.filter((item) => failed(item.span)));
     add([...labeled].sort((a, b) => Number(b.span.latencyMs ?? 0) - Number(a.span.latencyMs ?? 0)).slice(0, 15));
     add([...labeled].sort((a, b) => Number(b.span.costUsd ?? 0) - Number(a.span.costUsd ?? 0)).slice(0, 15));

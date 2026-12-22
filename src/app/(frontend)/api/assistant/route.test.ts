@@ -111,12 +111,12 @@ describe("a chat about a run", () => {
   });
 
   it("hides secrets and personal data in names, errors, outputs and the question", async () => {
-    const hidden = ["ann@example.com", "s3cretPw", "hunter2pass", "deep3pass", "dXNlcjpwYXNz", "AIza" + "SyA1234567890abcdefghijklmnopqrstuv", "github_" + "pat_11ABCDEFG0abcdefghijkl", "glpat" + "-abcdefghij1234567890", "hf_abcdefghijklmnopqrstuv", "sk_" + "test_abcdefghijklmnopqrstuvwx", "whsec_abcdefghijklmnopqrstuvwx", "MIIEowIBAAKCAQEA", "wJalrXUtnFEMI", "415.555.0132"];
+    const hidden = ["ann@example.com", "s3cretPw", "hunter2pass", "deep3pass", "dXNlcjpwYXNz", "AIza" + "SyA1234567890abcdefghijklmnopqrstuv", "github_" + "pat_11ABCDEFG0abcdefghijkl", "glpat" + "-abcdefghij1234567890", "hf_abcdefghijklmnopqrstuv", "sk_" + "test_abcdefghijklmnopqrstuvwx", "whsec_abcdefghijklmnopqrstuvwx", "MIIEowIBAAKCAQEA", "r3disPw", "wJalrXUtnFEMI", "415.555.0132"];
     const text = [
       "for ann@example.com at postgres://admin:s3cretPw@db:5432/shop",
       String.raw`{\"password\":\"hunter2pass\",\"order\":\"kept\"} {\\\"api_key\\\": \\\"deep3pass\\\"}`,
       "Authorization: Basic dXNlcjpwYXNz", hidden[5], hidden[6], hidden[7], hidden[8], hidden[9], hidden[10],
-      "-----BEGIN PRIV" + "ATE KEY-----MIIEowIBAAKCAQEA-----END PRIV" + "ATE KEY-----", "aws_secret_access_key=wJalrXUtnFEMI", "call 415.555.0132",
+      "-----BEGIN PRIV" + "ATE KEY-----MIIEowIBAAKCAQEA-----END PRIV" + "ATE KEY-----", "aws_secret_access_key=wJalrXUtnFEMI", "call 415.555.0132", "redis://:r3disPw@localhost:6379",
     ];
     // One value per step, because each recorded text is cut to 500 characters.
     state.spans = text.flatMap((value, index) => [

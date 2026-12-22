@@ -1,10 +1,13 @@
+import type { Spool } from "./spool";
+
 /** A span whose request has no answer yet. */
 export type UnsentSpan = {
   url: string;
   apiKey: string;
   body: string;
-  /** Called once Uncoil gave a final answer for this span. */
-  done: () => void;
+  spanId: string;
+  /** The disk copy the span is kept in until Uncoil gave a final answer for it. */
+  spool: Spool | null;
 };
 
 /** Spans of clients that flush on exit, kept here from the moment their request starts until it is answered. */
@@ -51,13 +54,19 @@ export function sendUnsentSpans(waitMs = EXIT_WAIT_MS) {
     const { Worker } = process.getBuiltinModule("node:worker_threads");
     const slots = new Int32Array(new SharedArrayBuffer(4 * (spans.length + 1)));
     const jobs = spans.map(({ url, apiKey, body }) => ({ url, apiKey, body }));
-    // No execArgv, so flags such as --import and --inspect-brk do not run the app's own setup in the worker.
-    new Worker(WORKER_SOURCE, { eval: true, execArgv: [], workerData: { jobs, slots, waitMs } });
+    // A worker takes over the flags of the process and those in NODE_OPTIONS. Without them, code the app preloads
+    // with --require does not run a second time here.
+    new Worker(WORKER_SOURCE, { eval: true, execArgv: [], env: { ...process.env, NODE_OPTIONS: "" }, workerData: { jobs, slots, waitMs } });
     Atomics.wait(slots, 0, 0, waitMs);
-    spans.forEach((span, i) => {
+    const spools = new Set<Spool>();
+    spans.forEach(({ spanId, spool }, i) => {
       const status = Atomics.load(slots, i + 1);
-      if (status > 0 && isFinalStatus(status)) span.done();
+      if (!spool || status === 0 || !isFinalStatus(status)) return;
+      spool.done(spanId);
+      spools.add(spool);
     });
+    // Compacting rewrites the whole file, so it happens once per file and not once per span.
+    for (const spool of spools) spool.compact();
   } catch {
     // No worker threads here (an older Node.js, a locked-down runtime): the disk copy is sent on the next start.
   }

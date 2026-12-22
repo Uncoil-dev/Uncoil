@@ -749,7 +749,7 @@ export class UncoilClient {
         settle(response.ok);
         return this.checkIngestResponse(response);
       }).catch((err) => { settle(false); this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")); });
-      const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, done: () => { this.spool?.done(span.spanId); this.spool?.compact(); } };
+      const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, spanId: span.spanId, spool: this.spool };
       if (this.flushOnExit) unsentSpans.add(unsent);
       this.pending.add(send);
       this.pendingAll.add(send);

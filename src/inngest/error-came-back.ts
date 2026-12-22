@@ -5,7 +5,7 @@ import { getConvexClient } from "@/lib/convex";
 import { cameBackGroups } from "@/lib/fix-check";
 import { inngest } from "@/lib/inngest";
 import { recordJobRun } from "@/lib/job-health";
-import { redactString } from "@/lib/redaction";
+import { redactErrorText } from "@/lib/redaction";
 
 /** Most projects checked in one pass; the rest wait for the next one. */
 const MAX_PROJECTS = 200;
@@ -36,7 +36,7 @@ export const errorCameBack = inngest.createFunction(
         let sent = 0;
         for (const back of await cameBackGroups(projectId, resolvedAt)) {
           const ok = await getConvexClient().mutation(api.errorGroups.jobReportCameBack, {
-            jobSecret: secret, projectId, signature: back.id, resolvedAt: resolvedAt[back.id], runId: back.runId, seenAt: back.seenAt, error: redactString(back.error),
+            jobSecret: secret, projectId, signature: back.id, resolvedAt: resolvedAt[back.id], runId: back.runId, seenAt: back.seenAt, error: redactErrorText(back.error),
           });
           if (ok) sent++;
         }

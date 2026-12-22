@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 
-import { DEFAULT_REDACTION_RULES, redactCredentials, redactError, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
+import { DEFAULT_REDACTION_RULES, redactCredentials, redactError, redactErrorText, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
 
 test("redactCredentials hides more token shapes and whole label values", () => {
   const shapes = [
@@ -619,8 +619,32 @@ test("an error keeps its code, field names, order numbers and reason", () => {
     "Missing API key: set OPENAI_API_KEY", "Bearer token is missing", "max_tokens: 4096 is too large", "Limit 30000 tokens per min, requested 2000 tokens: 31000",
     "Order 1766412345 not found (order_id=9912345678)", "connect ECONNREFUSED 10.0.0.12:5432", "token: undefined", "ApiKeyLookupError: no rows", 'OpenAI(api_key=os.environ["OPENAI_API_KEY"])',
   ]) assert.equal(redactError({ errorType: "ApiKeyServiceUnavailable", errorMessage, stackTrace: "" }).errorMessage, errorMessage);
-  for (const text of ["Invalid token: expired", '{"errors":{"password":["is too short"]}}']) assert.equal(redactString(redactCredentials(text)), text);
-  assert.equal(redactString(redactCredentials(`{"password":["${HIDDEN}"]} ok`)), '{"password":"[REDACTED_SECRET]"} ok');
+  for (const text of [
+    "get_secret: timeout after 3000ms", 'Tool check_password: {"status":500,"detail":"db is down"}', "password: This password is too common.", "refresh_token: HTTP 503 from upstream",
+    "Vault secret: permission denied", "credentials: Unable to locate credentials", '{"token":"Token has wrong audience"}', "get_secret: [Errno 111] Connection refused", "password: too_short",
+    "Unexpected token abc123 in JSON", "secret prod-db-2 not found", "API key expired at 2026-12-22T14:05:00Z", "jwt RS256 signature invalid", "at refreshToken (/app/token.ts:120:15)",
+  ]) assert.equal(redactErrorText(text), text);
+});
+
+test("words that explain an error can be a passphrase in any other text", () => {
+  for (const text of ['{"passphrase":"no more secrets please"}', "login {password: 'missing you tonight'}", '{"a":{"password":["is too short"]}}']) {
+    assert.match(redactString(text), /REDACTED_SECRET/);
+    assert.doesNotMatch(redactString(text), /secrets please|you tonight|too short/);
+  }
+});
+
+test("secrets named in an ordinary sentence are hidden", () => {
+  for (const text of [
+    `401 {"error":{"message":"Incorrect API key provided: ${HIDDEN}. You can find it"}}`, `invalid token ${HIDDEN}`, `password ${HIDDEN} was rejected`, `password "${HIDDEN}" is wrong`,
+    `The token '${HIDDEN}' has expired`, `bad api key (${HIDDEN})`, `password is ${HIDDEN}`, `password was: ${HIDDEN}`, `token -> ${HIDDEN}`, `password: must not be ${HIDDEN}`,
+    `redis://:${HIDDEN}@10.0.0.2:6379`, `https://hooks.slack.com/services/T0/B0/${HIDDEN}`, `curl -u admin:${HIDDEN} https://a.example`, `<password>${HIDDEN}</password>`,
+    `1 validation error for Login\npassword\n  Value error, too weak [type=value_error, input_value='${HIDDEN}', input_type=str]`,
+    `get_secret: {"value":"${HIDDEN}"}`, `check_password: {"error":"bad","password":"${HIDDEN}"}`,
+  ]) for (const clean of [redactString, redactErrorText]) {
+    assert.ok(!clean(text).includes(HIDDEN), clean(text));
+    assert.equal(clean(clean(text)), clean(text));
+  }
+  assert.equal(redactErrorText(`Incorrect API key provided: ${HIDDEN}. See the docs`), "Incorrect API key provided: [REDACTED_SECRET]. See the docs");
 });
 
 test("an error's type, message and stack trace follow the project's rules", () => {
@@ -632,9 +656,15 @@ test("an error's type, message and stack trace follow the project's rules", () =
 });
 
 test("secret scanning stays fast on hostile log text", () => {
-  for (const part of ['password: {"', "password: { at ", "password: '\\", 'password: "is a b c d e f g h i j k l m n o p q r s t 1x" ', "cookie: a=b;", "password: f(a=", "api_key_not"]) {
+  for (const part of ['password: {"', "password: { at ", "password: '\\", 'password: "is a b c d e f g h i j k l m n o p q r s t 1x" ', "cookie: a=b;", "password: f(a=", "api_key_not", "token is is ", 'get_secret: {"error":', "password\n  x input_value="]) {
     const start = performance.now();
-    redactString(part.repeat(Math.ceil(500_000 / part.length)));
+    redactErrorText(part.repeat(Math.ceil(500_000 / part.length)));
     assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
+  }
+  const nested = '{"password":'.repeat(40_000) + '"is"' + "}".repeat(40_000);
+  for (const clean of [redactString, redactErrorText]) {
+    const start = performance.now();
+    clean(nested);
+    assert.ok(performance.now() - start < 3000, `nested took ${Math.round(performance.now() - start)}ms`);
   }
 });

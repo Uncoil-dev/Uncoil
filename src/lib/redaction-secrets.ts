@@ -9,13 +9,14 @@ const ESC = String.fromCharCode(27);
 // Terminal colours that Node prints around values.
 const COLOUR = `${ESC}\\[[\\d;]{0,12}m`;
 // Name affixes are capped at 40 characters so a long run of word characters cannot cause quadratic backtracking.
-const LABEL = new RegExp(`(\\\\{0,8}["'\`]?)\\b([\\w-]{0,40}(?:${NAMES})|[\\w-]{0,40}${KEY_KINDS} keys?)\\\\{0,8}["'\`]?(?:${COLOUR})?\\s*(?:=>|={1,3}|:)\\s*(?:${COLOUR})*`, "gi");
+const LABEL = new RegExp(`(\\\\{0,8}["'\`]?)\\b([\\w-]{0,40}(?:${NAMES})|[\\w-]{0,40}${KEY_KINDS} keys?)\\\\{0,8}["'\`]?(?:${COLOUR})?\\s*(?:=>|={1,3}|:|%3D)\\s*(?:${COLOUR})*`, "gi");
 const ALREADY_MASKED = /(?:\\{0,8}["'`])?(?:[A-Za-z]+\s+)?\[REDACTED_[A-Z_]+\](?=["'`\\\s,;})\]&#.]|$)/y;
 
 // Words that say what is wrong with a secret: "password: required", "token: must not be empty".
 const REASON = "is|are|was|were|has|have|must|should|can(?:no|')t|could|not|no|invalid|missing|required|expired|revoked|null|undefined|none|nil|unset|empty|blank|too|expected|malformed|incorrect|wrong|unauthori[sz]ed|forbidden|denied|rejected|unknown|unsupported|disabled|does|did|failed|may|needs?|already|insufficient|mismatch|absent|true|false";
-const REASON_WORD = new RegExp(`^(?:${REASON})[.!?):]*$`, "i");
-const REASON_TEXT = new RegExp(`^(?:${REASON}|this|field|value|input)(?: [("]?(?:[A-Za-z][a-z]{0,13}(?:'[a-z]{1,2})?|\\d{1,3})[,.;:)"]{0,2}){1,24}$`);
+const REASON_WORD = new RegExp(`^(?:<?(?:${REASON})>?)[.!?):]*$`, "i");
+const SENTENCE = /^[A-Za-z][a-z]{0,13}(?:'[a-z]{1,2})?[,:]?(?: [("]?(?:[A-Za-z][a-z]{0,13}(?:'[a-z]{1,2})?|\d{1,3})[,.;:)"]{0,2}){1,24}$/;
+const SAYS_WHY = new RegExp(`(?:^|[\\s("])(?:${REASON}|unable|refused|[a-z]{2,6}n't)(?![\\w'])`, "i");
 const FIELD_REASON = new RegExp(`(?:this )?(?:field|value|input) (?:${REASON})\\b`, "iy");
 // Source code in a stack trace reads a secret from somewhere without showing it.
 const CODE_LOOKUP = /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|self|this)\b(?=[.[(])/;
@@ -25,10 +26,16 @@ export const REASON_CODE = `(?:(?:[_-]?(?:${REASON}|found|provided|valid|limit|e
 
 /** True for text that explains a problem and holds no value, such as "must be at least 8 characters". */
 export function isReason(text: string) {
-  return text.length <= 200 && (REASON_WORD.test(text) || REASON_TEXT.test(text.charAt(0).toLowerCase() + text.slice(1)));
+  return text.length <= 200 && (REASON_WORD.test(text) || (SENTENCE.test(text) && SAYS_WHY.test(text)));
 }
 
 export const looksLikeCredential = (text: string) => /^(?=[^\s]*\d)(?=[^\s]*[A-Za-z])[^\s"']{12,}$/.test(text);
+
+// Words with a letter and a digit that are not secrets: dates, amounts with a unit, algorithms and numbered things.
+const HARMLESS_WORD = /^(?:\d{4}-\d\d-\d\d.*|\d[\d.,:]*[a-z]{1,5}|sha-?\d+|md5|[hrep]s\d{3}|base\d\d|utf-?\d+|oauth-?\d|argon2\w*|x509|ed25519|aes-?\d+.*|v\d[\w.]*|(?:field|step|line|slot|node|attempt|page|type|column|value)\d+)$/i;
+/** Names of things such as prod-db-2 or orders_v2: words and short numbers. */
+const isThingName = (word: string) => /[-_./:]/.test(word) && word.split(/[-_./:]+/).every((part) => /^(?:[A-Za-z]*|[A-Za-z]+\d{1,2}|\d{1,4}[a-z]?)$/.test(part));
+const mixesDigits = (word: string) => /\d/.test(word) && /[A-Za-z]/.test(word) && !HARMLESS_WORD.test(word);
 
 /** Finds where the bracket at `start` closes. Brackets inside quoted text do not count when `quotes` is true. */
 function groupEnd(value: string, start: number, quotes: boolean) {
@@ -73,9 +80,8 @@ function groupAt(text: string, from: number) {
   return end === undefined ? undefined : start + end;
 }
 
-/** `{ password: ["must be at least 8 characters"] }`: a validation error, with no secret in it. An empty group has none either. */
+/** `{ password: ["must be at least 8 characters"] }`: a validation error, with no secret in it. */
 function groupIsReason(group: string) {
-  if (/^[[{(]\s*[\]})]$/.test(group)) return true;
   if (group.length > 1000) return false;
   let reasons = 0;
   const rest = group.replace(/\\{0,8}["']?[\w.-]{1,40}\\{0,8}["']?\s*[:=]\s*/g, "").replace(/(\\{0,8}["'])(.*?)\1/g, (whole, _quote, text: string) => {
@@ -84,6 +90,52 @@ function groupIsReason(group: string) {
     return "";
   });
   return reasons > 0 && /^[\s[\]{}(),]*$/.test(rest);
+}
+
+const PASSWORD_NAME = /(?:pass(?:word|wd|phrase|code)?s?|pwds?)$/i;
+const ERROR_NAME = /^[A-Za-z.]{0,60}(?:Error|Exception)[.:]?$/;
+// A step called get_secret or checkPassword is a tool, and what follows its name is what went wrong in it.
+const TOOL_NAME = /^(?:get|check|rotate|validate|create|delete|fetch|verify|update|list|parse|load|generate|revoke|renew|decode|lookup|find)(?=[_-]|[A-Z])/;
+const BRACKET_CODE = /\[(?:(?:Errno|WinError) -?\d+|[A-Z][A-Z_]{2,40}(?:: [A-Z_]{3,60})?)\]\s/y;
+const PROSE = /(?:[A-Za-z][A-Za-z_]{0,30}|\d{1,4})[,.;:]?[ \t]+["'(]?(?:[A-Za-z]|\d)[^\s:=]*(?=([:=])?)/y;
+const PROSE_START = new RegExp(`^(?:${REASON}|unable|expecting|timeout|timed|error|connection|permission|access|http|request|the|this|string|length|\\d+)[,.;:]?$`, "i");
+
+/** In an error, "password: The two fields differ" and "get_secret: timeout after 30s" are sentences, not values. */
+function isProse(text: string, from: number, name: string) {
+  const word = at(WORD, text, from) ?? "";
+  if (ERROR_NAME.test(word) || (/^[a-z]+(?:_[a-z]+)+$/.test(word) && word.split("_").some((part) => REASON_WORD.test(part)))) return true;
+  PROSE.lastIndex = from;
+  const match = PROSE.exec(text);
+  if (!match || match[1] === "=") return false;
+  if (!PASSWORD_NAME.test(name) || PROSE_START.test(word)) return true;
+  // People pick plain words as passwords: "password: sunshine for ann", "password: sunshine user: ann".
+  return !match[1] && !/^\S+\s+(?:for|is|was|rejected|refused|on|in|at|from|with|and)\b/.test(match[0]);
+}
+
+const TOOL_GROUP = 1000;
+
+/** `check_password: {"status":500,"detail":"db is down"}` is a tool's error, unless it holds something like a credential. */
+function isToolError(text: string, from: number) {
+  const slice = text.slice(from, from + TOOL_GROUP);
+  const end = groupEnd(slice, 0, true);
+  if (end === undefined) return false;
+  const group = slice.slice(0, end);
+  return /["']?\b(?:error|detail|message|msg|status|code|reason)\\{0,3}["']?\s*[:=]/i.test(group) && !group.split(/[\s"',:[\]{}()\\]+/).some((word) => looksLikeCredential(word) && mixesDigits(word));
+}
+
+// "password: must not be <value>": the reason comes first and the value after it.
+const NEAR_WORD = /[^\s"'`,;()[\]{}<>]{8,}/g;
+const NAMES_AN_ID = /(?:\b(?:order|request|trace|run|id|user|at|model|for|node|version|from|host|to|in|by|code)[:=]?\s+)$/i;
+
+function valueAfterReason(text: string, from: number) {
+  const line = /^[^\r\n]*/.exec(text.slice(from, from + 200))![0];
+  for (const match of line.matchAll(NEAR_WORD)) {
+    if (match.index > 80) return undefined;
+    const word = match[0].replace(/[.:!?]+$/, "");
+    if (!mixesDigits(word) || isThingName(word) || /[/=@]|^[a-z]{2,6}_/.test(word) || NAMES_AN_ID.test(line.slice(0, match.index))) continue;
+    return { start: from + match.index, end: from + match.index + word.length };
+  }
+  return undefined;
 }
 
 const QUOTE = /[bBuUrR]?(\\{0,8})(["'`])/y;
@@ -110,12 +162,37 @@ function quotedAt(text: string, from: number) {
 
 const WORD = /(?![[{])[^\s"',;&}#]+/y;
 const COOKIE = /[^\s=;,"'{}]+=[^;\s"'}]*(?:;\s*[\w.$-]+(?:=[^;\s"'}]*)?)*/y;
-const SCHEME = /(?:Digest|AWS4-HMAC-SHA256)\s[^\r\n]+|(?:Basic|Bearer|Token|ApiKey|Negotiate|NTLM)\s+[^\s"',;&}#]+/iy;
+const SCHEME = /(?:Digest|AWS4-HMAC-SHA256)\s[^\r\n]+|(?:Basic|Bearer|Token|ApiKey|Negotiate|NTLM)\s+(?!(?:is|was|has|not)\b)[^\s"',;&}#]+/iy;
 // These names also start ordinary sentences: "Invalid API key: contact support".
 const PROSE_NAME = / keys?$|(?:authorization|jwts?|bearer|creds)$/i;
 
-/** Hides the value behind every secret name in plain text. An object or list is hidden whole, up to its closing bracket. */
-export function redactSecretFields(text: string): string {
+// "Incorrect API key provided: <value>", "password '<value>' is wrong": the value has both letters and digits.
+const KEY_WORDS = "(?:passwords?|passwd|passphrase|passcode|pwd|secret|token|jwt|credentials?|creds|(?:api|access|secret|private|signing|encryption)[ _-]?key)";
+const NAMED_VALUE = new RegExp(`(?<![\\w-])((-{0,2}(?:[\\w-]{0,40}[_-])?${KEY_WORDS})(?![\\w./]|-(?!>))["'\`]?(?:\\s+for\\s+[\\w.@[\\]-]{1,40}(?=:))?(?:\\s+(?:provided|given|supplied|used|entered|received|sent|value|is|was))*\\s{0,3}(?:->|=>|\u2192|[:=])?\\s{0,3}\\\\{0,3}["'\`(<]?)([^\\s"'\`,;()[\\]{}<>\\\\]{5,400})`, "gi");
+const TAGGED = new RegExp(`(<([\\w-]{0,40}${KEY_WORDS})>)([^<\\r\\n]{1,2000})(?=</)`, "gi");
+// Pydantic names the field on one line and prints the rejected value on the next.
+const REJECTED_INPUT = new RegExp(`(^[\\w.[\\]-]{0,80}${KEY_WORDS}s?(?:\\.[\\w.-]{1,40})?\\r?\\n[ \\t]+[^\\r\\n]{0,400}?\\binput_value=)([^\\r\\n]{1,2000}?)(?=, input_type=|\\]|$)`, "gim");
+const COMMAND_LOGIN = /(\bcurl\b[^\r\n]{0,200}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:)[^\s"']+/g;
+
+function redactNamedValues(text: string, reasons: boolean) {
+  return text
+    .replace(NAMED_VALUE, (whole: string, before: string, name: string, value: string, index: number) => {
+      const word = value.replace(/[.:!?]+$/, "");
+      const isPassword = PASSWORD_NAME.test(name);
+      if (word.length < 5 || !mixesDigits(word) || /^unexpected $/i.test(text.slice(Math.max(0, index - 11), index))) return whole;
+      if (!isPassword && (/^[A-Z]{1,5}\d{1,5}$/.test(word) || (/(?:secret|credentials?|creds)$/i.test(name) && isThingName(word)))) return whole;
+      return before + SECRET_MASK + value.slice(word.length);
+    })
+    .replace(TAGGED, (whole: string, open: string, _name: string, value: string) => value.startsWith("[REDACTED_") || (reasons && isReason(value)) ? whole : open + SECRET_MASK)
+    .replace(REJECTED_INPUT, (whole: string, before: string, value: string) => /\[REDACTED_/.test(value) || /^(?:None|''|""|\{\}|\[\]|\d{1,3})$/.test(value) ? whole : before + SECRET_MASK)
+    .replace(COMMAND_LOGIN, `$1${SECRET_MASK}`);
+}
+
+/**
+ * Hides the value behind every secret name in plain text. An object or list is hidden whole, up to its closing bracket.
+ * `reasons` is for error text: sentences that say what is wrong stay readable. Elsewhere such words can be a passphrase.
+ */
+export function redactSecretFields(text: string, reasons = false): string {
   let output = "";
   let done = 0;
   const hide = (from: number, to: number, mask = SECRET_MASK) => {
@@ -129,11 +206,14 @@ export function redactSecretFields(text: string): string {
     if (at(ALREADY_MASKED, text, from) !== undefined) continue;
     const isTokenList = /tokens$/i.test(name) && !/(?:access|auth|refresh|bearer|session|api|id)[_-]?tokens$/i.test(name);
 
+    const isTool = reasons && !keyQuote && TOOL_NAME.test(name) && /:\s*$/.test(whole);
+
+    if (reasons && (at(BRACKET_CODE, text, from) !== undefined || (isTool && /[[{]/.test(text[from] ?? "") && isToolError(text, from)))) continue;
     const groupTo = groupAt(text, from);
     if (groupTo !== undefined) {
       const group = text.slice(from, groupTo);
       // "tokens" can be usage counts or split-up text, so it is hidden only with a credential inside.
-      if ((isTokenList && !group.split(/[\s"',:[\]{}()\\]+/).some(looksLikeCredential)) || groupIsReason(group)) {
+      if ((isTokenList && !group.split(/[\s"',:[\]{}()\\]+/).some(looksLikeCredential)) || /^[[{(]\s*[\]})]$/.test(group) || (reasons && groupIsReason(group))) {
         output += text.slice(done, groupTo);
         done = groupTo;
       } else hide(from, groupTo, keyQuote + SECRET_MASK + keyQuote);
@@ -144,18 +224,24 @@ export function redactSecretFields(text: string): string {
     if (quoted) {
       const value = text.slice(quoted.start, quoted.end);
       // A quote right after the name can also close the text around it: 'wrong password:', "id".
-      const closesOuter = /^(?:\s|[,;:)\]}]+(?:[\s"'\\]|$))/.test(value);
-      if (value && !closesOuter && !isReason(value) && !(/tokens$/i.test(name) && /^\d+$/.test(value))) hide(quoted.start, quoted.end);
+      const closesOuter = !(/^\s+\S{8,}$/.test(value) && mixesDigits(value.trim())) && /^(?:\s|[,;:)\]}]+(?:[\s"'\\]|$))/.test(value);
+      if (value && !closesOuter && !(reasons && isReason(value)) && !(/tokens$/i.test(name) && /^\d+$/.test(value))) hide(quoted.start, quoted.end);
       continue;
     }
 
     const cookie = /cookies?$/i.test(name) ? at(COOKIE, text, from) : undefined;
     const value = cookie ?? at(SCHEME, text, from) ?? at(WORD, text, from);
-    if (value === undefined || REASON_WORD.test(value) || CODE_LOOKUP.test(value) || at(FIELD_REASON, text, from) !== undefined) continue;
+    if (value === undefined || CODE_LOOKUP.test(value)) continue;
     if (/tokens$/i.test(name) && /^\d+(?!\w)/.test(value)) continue;
+    const isSentence = reasons && /:\s*$/.test(whole) && (isProse(text, from, name) || (isTool && !mixesDigits(value)));
+    if (isSentence || REASON_WORD.test(value) || at(FIELD_REASON, text, from) !== undefined) {
+      const hidden = isTokenList ? undefined : valueAfterReason(text, from);
+      if (hidden) hide(hidden.start, hidden.end);
+      continue;
+    }
     const isPlainWord = /^[A-Za-z]?[a-z]{0,19}[.:)]*$/.test(value);
     if (isPlainWord && (PROSE_NAME.test(name) || /unexpected $/i.test(text.slice(Math.max(0, match.index - 11), match.index)))) continue;
     hide(from, from + value.length);
   }
-  return output + text.slice(done);
+  return redactNamedValues(output + text.slice(done), reasons);
 }

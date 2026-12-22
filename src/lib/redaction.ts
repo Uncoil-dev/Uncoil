@@ -34,7 +34,7 @@ function normalizeRules(rules: string[] | undefined): RedactionRule[] {
   return selected.length ? selected : [...DEFAULT_REDACTION_RULES];
 }
 
-function applyRule(value: string, rule: RedactionRule, selected: RedactionRule[] = [rule], hint?: NumberHint): string {
+function applyRule(value: string, rule: RedactionRule, selected: RedactionRule[] = [rule], hint?: NumberHint, reasons = false): string {
   if (rule === "credit_card") return redactCards(value, hint);
   if (rule === "phone") {
     const specific = (["ssn", "credit_card"] as const).filter((name) => selected.includes(name));
@@ -45,7 +45,7 @@ function applyRule(value: string, rule: RedactionRule, selected: RedactionRule[]
   if (rule === "api_key") {
     value = value.replace(/([?&][\w-]{0,40}(?:token|password|passwd|secret|key|sig|signature|credential)[\w-]{0,40}=)[^&\s"'#]+/gi, "$1[REDACTED_SECRET]");
     value = value.replace(pattern, replacement);
-    return redactSecretFields(value);
+    return redactSecretFields(value, reasons);
   }
   return value.replace(pattern, replacement);
 }
@@ -56,14 +56,14 @@ export function redactString(value: string, rules?: string[]) {
 
 const MAX_NESTED_JSON = 8;
 
-function redactText(value: string, selected: RedactionRule[], diagnostics: boolean, hint?: NumberHint, depth = 0): string {
+function redactText(value: string, selected: RedactionRule[], diagnostics: boolean, hint?: NumberHint, depth = 0, reasons = false): string {
   if (depth < MAX_NESTED_JSON) {
     const rules: JsonRules = {
-      clean: (text, field) => redactText(text, selected, diagnostics, field, depth + 1),
+      clean: (text, field) => redactText(text, selected, diagnostics, field, depth + 1, reasons),
       isTokenList: (key) => selected.includes("api_key") && TOKEN_LIST.test(key),
       looksLikeCredential,
-      isReason,
-      secret: (key, text, isNumber) => selected.includes("api_key") && isSecretField(key, text, isNumber) ? SECRET_MASK : undefined,
+      isReason: (text) => reasons && isReason(text),
+      secret: (key, text, isNumber) => selected.includes("api_key") && isSecretField(key, text, isNumber, reasons) ? SECRET_MASK : undefined,
     };
     const json = redactJson(value, rules, hint);
     if (json !== undefined) return json;
@@ -71,7 +71,7 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
   // Whole credentials go first, so the email and phone rules cannot take a piece out of the middle of one.
   if (selected.includes("api_key")) value = redactCredentialShapes(value);
   return selected.reduce((current, rule) => {
-    const apply = (part: string) => applyRule(part, rule, selected, hint);
+    const apply = (part: string) => applyRule(part, rule, selected, hint, reasons);
     return diagnostics && (rule === "phone" || rule === "credit_card" || rule === "ssn")
       ? redactNumericParts(current, apply)
       : apply(current);
@@ -79,8 +79,8 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
 }
 
 // Asks the plain-text rule about a short stand-in, so JSON fields and "name: value" text agree on what is a secret.
-function isSecretField(key: string, value: string | null, isNumber: boolean) {
-  if (value === "" || (value !== null && isReason(value))) return false;
+function isSecretField(key: string, value: string | null, isNumber: boolean, reasons: boolean) {
+  if (value === "" || (value !== null && reasons && isReason(value))) return false;
   if (isSecretName(key)) return true;
   if (value === null && /tokens$/i.test(key)) return false;
   const sample = value !== null && (isNumber || /^\d+$/.test(value)) ? "1" : "x";
@@ -118,14 +118,19 @@ export function redactPayload(value: unknown, rules?: string[]) {
   return redactString(typeof value === "string" ? value : JSON.stringify(value ?? ""), rules);
 }
 
+/** Cleans text that is known to be an error: sentences that say what is wrong with a secret field stay readable. */
+export function redactErrorText(value: string, rules?: string[]) {
+  return redactText(value, normalizeRules(rules), true, undefined, 0, true);
+}
+
 /**
  * Cleans what a failed step says about its error. Secrets and personal data are hidden; codes, field names,
  * order numbers and the reason stay readable.
  */
 export function redactError<T extends { errorType: string; errorMessage: string; stackTrace: string }>(error: T, rules?: string[]): T {
   // A plain class name or code is not checked: nothing in it can be a value.
-  const errorType = /^[A-Za-z_$.]*$/.test(error.errorType) ? error.errorType : redactString(error.errorType, rules);
-  return { ...error, errorType, errorMessage: redactString(error.errorMessage, rules), stackTrace: redactString(error.stackTrace, rules) };
+  const errorType = /^[A-Za-z_$.]*$/.test(error.errorType) ? error.errorType : redactErrorText(error.errorType, rules);
+  return { ...error, errorType, errorMessage: redactErrorText(error.errorMessage, rules), stackTrace: redactErrorText(error.stackTrace, rules) };
 }
 
 // Stricter pass for public share pages. Specific secret shapes are masked first so
@@ -160,7 +165,7 @@ const SHARE_LABEL = /((?:secret|password|passwd|api[_-]?key|auth[_-]?token|acces
 // The shapes are recognised by the credential itself and are hidden at ingest too.
 const CREDENTIAL_SHAPES: Array<[RegExp, string]> = [
   [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|$)/g, "[REDACTED_PRIVATE_KEY]"],
-  [/\bBearer\s+(?!(?:auth|authentication|authorization|token|scheme|header|realm|error|is|was|not|and|or|missing|required|invalid|expired)\b(?![\w.~+/=-]*\d))[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED_TOKEN]"],
+  [/\bBearer\s+(?![a-z_]+=["\s]|(?:auth|authentication|authorization|token|scheme|header|realm|error|is|was|not|and|or|missing|required|invalid|expired)\b(?![\w.~+/=-]*\d))[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED_TOKEN]"],
   // An underscore is a word character, so \b would miss a credential glued to a name such as tool_0_<token>.
   [/(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, "[REDACTED_GITHUB_TOKEN]"],
   [/(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g, "[REDACTED_AWS_KEY_ID]"],
@@ -169,7 +174,11 @@ const CREDENTIAL_SHAPES: Array<[RegExp, string]> = [
   // rk_live_ keys are labelled by the API key rule below.
   [/(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_test_[A-Za-z0-9]{16,})/g, "[REDACTED_STRIPE_SECRET]"],
   [/(?<![A-Za-z0-9])(?:sk-ant-[\w-]{10,}|sk-[\w-]{16,}|(?:uncoil_|tracify_)?(?:sk|rk)_live_[A-Za-z0-9]{10,}|xox[abposr]-[\w-]{10,}|AIza[\w-]{30,})/g, "[REDACTED_API_KEY]"],
-  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)(?!git@)[^\s/@:]{1,100}(?::[^\s/@]{0,200})?@/gi, "$1[REDACTED_USERINFO]@"],
+  // These links are the credential: anyone who has one can post with it.
+  [/(\bhooks\.slack(?:-gov)?\.com\/)[^\s"'<>]+/gi, "$1[REDACTED_SECRET]"],
+  [/(\bdiscord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/)[\w-]+/gi, "$1[REDACTED_SECRET]"],
+  [/(\bapi\.telegram\.org\/(?:file\/)?bot)[\w:-]+/gi, "$1[REDACTED_SECRET]"],
+  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)(?!git@)(?:[^\s/@:]{1,100}(?::[^\s/@]{0,200})?|:[^\s/@]{1,200})@/gi, "$1[REDACTED_USERINFO]@"],
 ];
 
 const CREDENTIAL_LABELS: Array<[RegExp, string]> = [
@@ -187,15 +196,7 @@ function redactCredentialShapes(value: string): string {
 
 /** Scrubs known credential formats (tokens, keys, JWTs, auth headers, key=value secrets, private keys, URL userinfo). */
 export function redactCredentials(value: string): string {
-  return CREDENTIAL_LABELS.reduce(
-    // "password: must not be empty" says what is wrong and holds no secret.
-    (out, [pattern, label]) => out.replace(pattern, (match: string, name: string) => {
-      const value = match.slice(name.length).trim();
-      // A lone bracket opens a list, which redactString reads as a whole.
-      return isReason(value) || /^[[{(]+$/.test(value) ? match : label.replace("$1", () => name);
-    }),
-    redactCredentialShapes(value),
-  );
+  return CREDENTIAL_LABELS.reduce((out, [pattern, label]) => out.replace(pattern, label), redactCredentialShapes(value));
 }
 
 function redactShareString(value: string): string {

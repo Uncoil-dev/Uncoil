@@ -1,6 +1,6 @@
 import { isMessageKey, MAX_LABEL, nameHint, neighbourHint, replyHint, type NumberHint } from "./redaction-numbers.ts";
 
-type Frame = { array: boolean; key: string; parent?: Frame; labels: [string, string][]; hint?: NumberHint; from: number; leaves: number; hidden: boolean; tokens: boolean };
+type Frame = { array: boolean; key: string; parent?: Frame; labels: [string, string][]; hint?: NumberHint; from: number; leaves: number; hidden: boolean; tokens: boolean; values: number; onlyReasons: boolean };
 type Leaf = { from: number; to: number; key: string; frame: Frame; text?: string; isKey?: boolean; previous?: string; masked?: boolean };
 
 export type JsonRules = {
@@ -9,7 +9,7 @@ export type JsonRules = {
   /** True for a field such as `tokens`, where only strings that look like credentials are hidden. */
   isTokenList: (key: string) => boolean;
   looksLikeCredential: (text: string) => boolean;
-  /** True for text that says what is wrong with a value, such as "must not be empty". */
+  /** True for text that says what is wrong with a value, such as "must not be empty". Such a value under a secret name is kept. */
   isReason: (text: string) => boolean;
   /** The mask for a value whose field name marks it as a secret, or undefined. `null` stands for an object or array. */
   secret: (key: string, value: string | null, isNumber: boolean) => string | undefined;
@@ -90,9 +90,14 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
     closing = missing;
     text += missing;
   }
-  const root: Frame = { array: true, key: "", labels: [], hint: outer, from: 0, leaves: 0, hidden: false, tokens: false };
+  const root: Frame = { array: true, key: "", labels: [], hint: outer, from: 0, leaves: 0, hidden: false, tokens: false, values: 0, onlyReasons: true };
   const leaves: Leaf[] = [];
   let frame = root;
+  // Each object knows whether it holds only reasons, so closing one never looks at its contents again.
+  const addValue = (count: number, onlyReasons: boolean) => {
+    frame.values += count;
+    frame.onlyReasons &&= onlyReasons;
+  };
   let key = "";
   let previous = "";
   let cutFrame: Frame | undefined;
@@ -101,17 +106,18 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
     const char = text[at];
     if (char === "{" || char === "[") {
       const name = frame.array ? frame.key : key;
-      frame = { array: char === "[", key: name, parent: frame, labels: [], from: at, leaves: leaves.length, tokens: frame.tokens || rules.isTokenList(name), hidden: !frame.array && rules.secret(name, null, false) !== undefined };
+      frame = { array: char === "[", key: name, parent: frame, labels: [], from: at, leaves: leaves.length, tokens: frame.tokens || rules.isTokenList(name), values: 0, onlyReasons: true, hidden: !frame.array && rules.secret(name, null, false) !== undefined };
     } else if (char === "}" || char === "]") {
       if (at >= cutAt) cutFrame ??= frame;
-      const values = frame.hidden ? leaves.slice(frame.leaves).filter((leaf) => !leaf.isKey) : [];
+      const closed = frame;
+      frame = closed.parent!;
       // A validation error lists what is wrong with a secret field, not the secret.
-      const explains = values.length > 0 && values.every((leaf) => leaf.text !== undefined && rules.isReason(leaf.text));
-      if (frame.hidden && !explains) {
-        leaves.length = frame.leaves;
-        leaves.push({ from: frame.from, to: at + 1, key: frame.key, frame: frame.parent!, masked: true });
+      const masked = closed.hidden && !(closed.values > 0 && closed.onlyReasons);
+      if (masked) {
+        leaves.length = closed.leaves;
+        leaves.push({ from: closed.from, to: at + 1, key: closed.key, frame, masked: true });
       }
-      frame = frame.parent!;
+      addValue(masked ? 1 : closed.values, !masked && closed.onlyReasons);
     } else if (char === '"') {
       const to = stringEnd(text, at);
       const value = JSON.parse(text.slice(at, to)) as string;
@@ -122,12 +128,14 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
         const name = frame.array ? frame.key : key;
         if (!frame.array && value.length <= MAX_LABEL) frame.labels.push([key, value]);
         leaves.push({ from: at, to, key: name, frame, text: value, previous });
+        addValue(1, frame.onlyReasons && rules.isReason(value));
         if (isMessageKey(name)) previous = value;
       }
       at = to - 1;
     } else if (/[-\d]/.test(char)) {
       const raw = /^-?\d[\d.eE+-]*/.exec(text.slice(at, at + 400))![0];
       leaves.push({ from: at, to: at + raw.length, key: frame.array ? frame.key : key, frame });
+      addValue(1, false);
       at += raw.length - 1;
     }
   }

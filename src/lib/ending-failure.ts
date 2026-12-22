@@ -14,17 +14,21 @@ function sameError(step: StepLike, root: StepLike) {
   return Math.min(a.length, b.length) >= 8 && (a.includes(b) || b.includes(a));
 }
 
+/** True when the step says nothing about its error. OpenTelemetry steps without a text are stored with placeholders. */
+const saysNothing = (step: StepLike) =>
+  !step.timedOut && ["", "otel_error"].includes(step.errorType ?? "") && ["", "error"].includes(step.errorMessage?.trim() ?? "");
+
 /**
  * The step whose error ended the run. An agent can catch one error and die on another, so the error on the failed
  * root decides: the step that raised it, or the root itself when the agent's own code did. Without a failed root
- * (not sent, or not stored yet) it is the first failure that no retry got past, and `endedRun` is false.
+ * (not sent, or not stored yet), or when the root does not say why it failed, it is the first failure that no retry got past, and `endedRun` is false.
  * Times must share one format, because they are compared as text.
  */
 export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedRun: boolean } | undefined {
   const ids = new Set(spans.map((span) => span.spanId));
   const isRoot = (span: T) => !span.parentSpanId || !ids.has(span.parentSpanId);
   const root = spans.filter((span) => isRoot(span) && failedOrTimedOut(span)).sort(byTime).at(-1);
-  if (!root) {
+  if (!root || saysNothing(root)) {
     const actionable = actionableFailures(spans);
     const step = spans.filter((span) => actionable.has(span.spanId)).sort(byTime)[0];
     return step && { step, endedRun: false };

@@ -5,7 +5,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getSpansForRun } from "@/lib/tinybird";
-import { hideErrorSecrets } from "../hide-error-secrets";
+import { hideErrorSecrets } from "@/lib/stored-secrets";
 import { normalizeSpan } from "../normalize-span";
 
 // Returns one span of a run. The run is checked against the project first, so a span id from

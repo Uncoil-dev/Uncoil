@@ -572,6 +572,11 @@ test("traceJson: run summary plus spans ordered by start time with payloads pars
   assert.equal(spans[0].spanId, "b");
 });
 
+test("traceJson leaves the list's shortened previews out of the summary", () => {
+  const { summary } = JSON.parse(traceJson("run_1", { runId: "run_1", errorCount: 1, inputPreview: "in", outputPreview: "password=x" }, []));
+  assert.deepEqual(summary, { runId: "run_1", errorCount: 1 });
+});
+
 test("runsPageTotalLabel shows a page total only when no filter beyond status narrows the list", () => {
   const counts = {
     all: 1000, running: 0, completed: 995, failed: 5, cancelled: 0,

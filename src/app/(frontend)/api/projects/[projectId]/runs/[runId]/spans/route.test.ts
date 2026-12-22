@@ -148,6 +148,13 @@ describe("errors stored with a readable secret", () => {
     expect((await (await open("off")).json()).spans[0].errorMessage).toBe(failed.errorMessage);
   });
 
+  test("are hidden in the output of a failed step that has no error text", async () => {
+    project({ redactionEnabled: true, redactionRules: [] });
+    const bare = { ...failed, errorType: "", errorMessage: "", stackTrace: "" };
+    vi.mocked(getSpansForRun).mockResolvedValue([{ ...bare, spanType: "error" }, { ...bare, spanId: "b", spanType: "tool", timedOut: true }] as never);
+    expect(await (await open("bare")).text()).not.toContain(secret);
+  });
+
   test("follow the project's own rules, and look the project up once", async () => {
     project({ redactionEnabled: true, redactionRules: ["email"] });
     vi.mocked(getSpansForRun).mockResolvedValue([{ ...failed, errorMessage: "ann@example.com sent 555-12-3456" }] as never);

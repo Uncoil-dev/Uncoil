@@ -12,7 +12,7 @@ import {
   withCacheReason,
 } from "@/lib/redis-cache";
 import { analyticsBackend, getSpansForRun, type SpanRow } from "@/lib/tinybird";
-import { hideErrorSecrets, type ErrorText } from "./hide-error-secrets";
+import { hideErrorSecrets, type ErrorText } from "@/lib/stored-secrets";
 import { normalizeSpan } from "./normalize-span";
 
 type SpansCachePayload = {

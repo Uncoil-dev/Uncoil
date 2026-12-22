@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { endingFailure } from "@/lib/ending-failure";
 import { firstFailure, readFirstFailure } from "./first-failure";
 
 const at = (second: number) => `2026-12-22 03:00:0${second}.000`;
@@ -39,6 +40,14 @@ describe("firstFailure", () => {
 
   it("uses the first unrecovered failure when the agent's own step did not fail", () => {
     expect(firstFailure([{ ...root, errorType: "", errorMessage: "" }, lookup, refund])?.step).toBe("lookup_customer");
+  });
+
+  it("uses the first unrecovered failure when the agent failed without saying why", () => {
+    for (const blank of [{ errorType: "otel_error", errorMessage: "error" }, { errorType: "", errorMessage: "" }]) {
+      const spans = [{ ...root, spanType: "error", ...blank }, lookup, { ...lookup, spanId: "s0b", createdAt: at(2), errorType: "", errorMessage: "" }, { ...refund, createdAt: at(3) }];
+      expect(endingFailure(spans)).toMatchObject({ step: { spanId: "s2" }, endedRun: false });
+    }
+    expect(endingFailure([{ ...root, errorMessage: "" }, lookup])).toMatchObject({ step: { spanId: "root" }, endedRun: true });
   });
 
   it("explains a failed step that has no message", () => {

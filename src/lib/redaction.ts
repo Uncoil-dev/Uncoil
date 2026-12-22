@@ -68,6 +68,7 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
     const json = redactJson(value, rules, hint);
     if (json !== undefined) return json;
   }
+  if (reasons && depth < MAX_NESTED_JSON && value.includes("%")) value = redactEncoded(value, (text) => redactText(text, selected, diagnostics, hint, depth + 1, reasons));
   // Whole credentials go first, so the email and phone rules cannot take a piece out of the middle of one.
   if (selected.includes("api_key")) value = redactCredentialShapes(value);
   return selected.reduce((current, rule) => {
@@ -76,6 +77,44 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
       ? redactNumericParts(current, apply)
       : apply(current);
   }, value);
+}
+
+const ENCODED = /(?:%[0-9a-f]{2})+/gi;
+const MAX_ENCODINGS = 5;
+// In a decoded piece the start of the query string can be missing, so the name alone marks a signature.
+const SIGNATURE = /(?<![\w-])([\w-]{0,40}(?:signature|credential|[_-]sig)=)(?!\[REDACTED)[^&\s"'#]+/gi;
+
+function decodeOnce(text: string) {
+  return text.replace(ENCODED, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      // Cut in the middle of a character, or not UTF-8: the plain letters still count.
+      return run.replace(/%([2-7][0-9a-f])/gi, (_whole, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    }
+  });
+}
+
+/** Cleans words written in URL encoding. A word with something to hide is shown decoded and cleaned; every other word stays as it was sent. */
+function redactEncoded(value: string, clean: (text: string) => string) {
+  return value.replace(/[^\s"'`<>]+/g, (word) => {
+    if (!word.includes("%")) return word;
+    let decoded = word;
+    for (let i = 0; i < MAX_ENCODINGS; i++) {
+      const next = decodeOnce(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    }
+    if (decoded === word) return word;
+    const once = clean(decoded).replace(SIGNATURE, `$1${SECRET_MASK}`);
+    // Forms write a space as a plus.
+    const spaced = once.replace(/\+/g, " ");
+    const twice = clean(spaced);
+    if (twice !== spaced) return twice;
+    if (once !== decoded) return once;
+    // "password%20is%20required" holds no value, but its code letters look like one to the plain-text rule.
+    return /\s/.test(decoded) && redactSecretFields(word, true) !== word ? decoded : word;
+  });
 }
 
 // Asks the plain-text rule about a short stand-in, so JSON fields and "name: value" text agree on what is a secret.

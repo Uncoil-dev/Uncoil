@@ -152,7 +152,7 @@ export function renderAlertEmail(args: { projectName: string; projectId: string;
   const all = `${args.origin}${args.runsLink.href}`;
   const panelTitle = lead?.error ? "Error" : "Run behind it";
   const panelLine = lead ? lead.error ?? `${short(lead.runId, 60)}: ${about(lead)}` : "";
-  const line = (run: (typeof args.runs)[number]) => (run.error ? (run.error === lead?.error ? "same error" : short(run.error, 90)) : lead?.error && run.status === "failed" ? "sent no error text" : about(run));
+  const line = (run: (typeof args.runs)[number]) => (run.error ? (run.error === lead?.error ? "same error" : short(run.error, 90)) : lead?.error && run.status === "failed" ? "no error text yet" : about(run));
   const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(label)}</a>`;
   const paragraph = (html: string) => `<p style="margin:16px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;word-break:break-word;">${html}</p>`;
   const more = others.length ? paragraph(`Also behind this alert:${others.map((run) => `<br>${link(short(run.runId, 40), runUrl(run.runId))}: ${escapeHtml(line(run))}`).join("")}`) : "";

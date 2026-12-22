@@ -7,7 +7,7 @@ import { canAccessProject } from "./alerts";
 import { roleCanChange } from "./memberRoles";
 import { postJson, sendEmail, type DeliveryResult } from "./notify";
 import { runCostText, slackPayload, webhookPayload, type AlertEvent, type AlertRun, siteBase } from "./alertMessages";
-import { runUrl } from "./spendMetrics";
+import { budgetLevel, describeBudget, periodBounds, runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, topRunIdsAt, type SpikeRun } from "./alertMetrics";
 import { loadStats, loadTopRuns } from "./alertStats";
@@ -30,6 +30,7 @@ const metricValidator = v.union(
 const SITE = siteBase(process.env.SITE_URL);
 const MAX_DELIVERIES_PER_RULE = 20;
 const MAX_RULES_PER_PROJECT = 25;
+export const MAX_BUDGETS_PER_PROJECT = 10;
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Slack incoming webhooks only live on hooks.slack.com. */
@@ -137,7 +138,7 @@ export const hasAny = query({
   },
 });
 
-/** Rules over their limit right now, newest first. A rule someone snoozed, or whose alert they muted or closed, is left out: they have seen it. */
+/** Rules and cost budgets over their limit right now, newest first. One someone snoozed, or whose alert they muted or closed, is left out: they have seen it. */
 export const firing = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -154,7 +155,16 @@ export const firing = query({
       const said = describeBreach(rule, rule.lastValue ?? 0).slice(rule.name.length + 2);
       return [{ ruleId: rule._id, name: rule.name, metric: rule.metric, environment: rule.environment, message: said.charAt(0).toUpperCase() + said.slice(1), triggeredAt: alert.triggeredAt }];
     }));
-    return found.flat().sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt));
+    const budgets = await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_BUDGETS_PER_PROJECT);
+    const over = await Promise.all(budgets.map(async (budget) => {
+      const { key } = periodBounds(budget.period, now);
+      const spent = budget.lastSpend ?? 0;
+      if (!budget.enabled || budget.overPeriod !== key || budgetLevel(spent, budget.limitUsd, budget.warnAtPercent) !== "over") return [];
+      const alert = await ctx.db.query("alerts").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", `budget:${budget._id}:${key}:over`)).first();
+      if (!alert || (alert.state ?? "active") !== "active") return [];
+      return [{ ruleId: budget._id, name: budget.name, metric: "cost_budget", environment: budget.environment, message: describeBudget(budget.name, "over", spent, budget.limitUsd, budget.period).slice(budget.name.length + 2), triggeredAt: alert.triggeredAt }];
+    }));
+    return [...found.flat(), ...over.flat()].sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt));
   },
 });
 
@@ -191,6 +201,7 @@ export const create = mutation({
     slackUrl: v.optional(v.string()),
     webhookUrl: v.optional(v.string()),
     webhookSecret: v.optional(v.string()),
+    includeError: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { identity, project } = await requireChanger(ctx, args.projectId);
@@ -224,6 +235,7 @@ export const create = mutation({
       slackUrl,
       webhookUrl,
       webhookSecret,
+      includeError: args.includeError,
       enabled: true,
       state: "ok",
       createdBy: identity.subject,
@@ -265,6 +277,17 @@ export const setTags = mutation({
     const clean = cleanTags(tags);
     await ctx.db.patch(ruleId, { tags: clean, updatedAt: Date.now() });
     return clean;
+  },
+});
+
+/** Whether this rule's messages carry the error text of failed runs, to every address on it. */
+export const setIncludeError = mutation({
+  args: { ruleId: v.id("alertRules"), includeError: v.boolean() },
+  handler: async (ctx, { ruleId, includeError }) => {
+    const rule = await ctx.db.get(ruleId);
+    if (!rule) throw new Error("Rule not found");
+    await requireChanger(ctx, rule.projectId);
+    await ctx.db.patch(ruleId, { includeError, updatedAt: Date.now() });
   },
 });
 
@@ -395,7 +418,7 @@ export const evaluate = internalMutation({
       const message = describeBreach(rule, value);
       await ctx.db.patch(ruleId, { state: "firing", lastFiredAt: now });
       await ctx.db.insert("alerts", { projectId: rule.projectId, ruleId, runId: `rule:${ruleId}:${now}`, type: rule.metric, message, triggeredAt: new Date(now).toISOString(), state: "active", silencedBy: silenced });
-      return { fired: true, silenced, message, emailTo: rule.emailTo, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, projectName, environment: rule.environment, runs };
+      return { fired: true, silenced, message, emailTo: rule.emailTo, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, projectName, environment: rule.environment, runs: rule.includeError ? runs : runs.map(({ runId, costUsd, status }) => ({ runId, costUsd, status })) };
     }
     if (!over && rule.state === "firing") {
       await ctx.db.patch(ruleId, { state: "ok" });

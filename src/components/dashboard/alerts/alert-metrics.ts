@@ -65,3 +65,6 @@ export const METRICS: Record<Metric, MetricConfig> = {
     condition: (t, w) => `> +${t}% vs last ${per(w)}`,
   },
 };
+
+/** Rules about failures, whose messages can carry the error of each run. */
+export const sendsErrors = (metric: Metric) => metric.startsWith("failed_");

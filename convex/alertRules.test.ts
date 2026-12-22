@@ -211,15 +211,17 @@ test("only people on the project can snooze or change quiet hours", async () => 
 });
 
 /** Fails three runs whose failed-run alerts hold `messages`, runs the scheduled check and returns what was sent. */
-async function fireWith(messages: string[], extra: Partial<typeof rule> & { slackUrl?: string; webhookUrl?: string } = {}) {
+async function fireWith(messages: string[], extra: Partial<typeof rule> & { slackUrl?: string; webhookUrl?: string; includeError?: boolean } = {}, before?: (t: ReturnType<typeof convexTest>, projectId: Id<"projects">) => Promise<unknown>) {
   vi.stubEnv("RESEND_API_KEY", "re_test");
   const sent: { url: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.body) sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+    if (String(url).includes("cloudflare-dns.com")) return new Response(JSON.stringify({ Answer: [{ type: 1, data: "93.184.216.34" }] }));
     return new Response(String(url).includes("slack") ? "ok" : "{}");
   }));
   const { t, projectId, owner } = await setup();
-  await owner.mutation(api.alertRules.create, { projectId, ...rule, ...extra });
+  await owner.mutation(api.alertRules.create, { projectId, ...rule, includeError: true, ...extra });
+  await before?.(t, projectId);
   await t.run(async (ctx) => {
     for (const [i, message] of messages.entries()) {
       const at = Date.now() - (5 + i) * 60_000;
@@ -229,7 +231,7 @@ async function fireWith(messages: string[], extra: Partial<typeof rule> & { slac
     }
   });
   await t.action(internal.alertRules.checkAll, {});
-  return { t, projectId, owner, email: sent.find((s) => s.url.endsWith("/emails"))?.body as { subject: string; text: string; html: string }, slack: sent.find((s) => s.url.includes("slack"))?.body };
+  return { t, projectId, owner, email: sent.find((s) => s.url.endsWith("/emails"))?.body as { subject: string; text: string; html: string }, slack: sent.find((s) => s.url.includes("slack"))?.body, sent };
 }
 
 test("a fired alert names the project, the newest error and its run in email and Slack, with secrets hidden", async () => {
@@ -239,7 +241,7 @@ test("a fired alert names the project, the newest error and its run in email and
   expect(email.text).toContain("Error: ToolError: refund failed");
   expect(email.text).toContain(`Open the run: https://www.uncoil.dev/dashboard/${projectId}/tracing/run-0`);
   expect(email.text).toContain("TimeoutError: lookup took 5s");
-  expect(email.text).toContain("sent no error text");
+  expect(email.text).toContain("no error text yet");
   const message = JSON.stringify(slack);
   expect(message).toContain("Project: Test");
   expect(message).toContain("ToolError: refund failed");
@@ -249,12 +251,39 @@ test("a fired alert names the project, the newest error and its run in email and
   }
 });
 
+test("a rule sends no error text anywhere until someone chooses it", async () => {
+  const automation = (t: ReturnType<typeof convexTest>, projectId: Id<"projects">) => t.run((ctx) => ctx.db.insert("automations", { projectId, name: "Ping", eventSource: "alert.created", actionType: "webhook", destination: "https://auto.example.com/x", active: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() }));
+  const links = { slackUrl: "https://hooks.slack.com/services/T/B/x", webhookUrl: "https://hook.example.com/x" };
+  const messages = ["ToolError: lookup broke", "ToolError: lookup broke", "ToolError: lookup broke"];
+  for (const includeError of [undefined, false, true]) {
+    const { projectId, sent } = await fireWith(messages, { ...links, includeError }, automation);
+    expect(sent).toHaveLength(4);
+    for (const { body } of sent) {
+      const text = JSON.stringify(body);
+      expect(text.includes("lookup broke")).toBe(includeError === true);
+      expect(text).toContain("Test");
+      expect(text).toContain(`/dashboard/${projectId}/`);
+      expect(text).toContain("run-0");
+    }
+  }
+});
+
+test("only people who can change the project choose whether a saved rule sends error text", async () => {
+  const { projectId, owner, outsider } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  const saved = async () => (await owner.query(api.alertRules.overview, { projectId }))?.rules[0].includeError;
+  expect(await saved()).toBeUndefined();
+  await expect(outsider.mutation(api.alertRules.setIncludeError, { ruleId, includeError: true })).rejects.toThrow();
+  await owner.mutation(api.alertRules.setIncludeError, { ruleId, includeError: true });
+  expect(await saved()).toBe(true);
+});
+
 test("Home hears about a rule until it recovers, is snoozed or its alert is muted, and outsiders hear nothing", async () => {
   const { t, projectId, owner } = await fireWith(["a", "b", "c"]);
   const names = async (as = owner) => (await as.query(api.alertRules.firing, { projectId })).map((r) => [r.name, r.message]);
   expect(await names()).toEqual([["Failed runs per hour", "3 failed runs in the last hour (limit 2)."]]);
   expect(await names(t.withIdentity({ subject: "x", orgId: "other" }))).toEqual([]);
-  const { ruleId } = (await owner.query(api.alertRules.firing, { projectId }))[0];
+  const ruleId = (await owner.query(api.alertRules.firing, { projectId }))[0].ruleId as Id<"alertRules">;
   await owner.mutation(api.alertRules.snooze, { ruleId, minutes: 60 });
   expect(await names()).toEqual([]);
   await owner.mutation(api.alertRules.snooze, { ruleId, minutes: null });

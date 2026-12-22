@@ -112,6 +112,12 @@ describe("what Home puts first", () => {
     ]);
   });
 
+  it("leads with a cost budget that is over its limit", () => {
+    const [first] = feed({ firing: [{ ruleId: "b1", name: "Monthly spend", metric: "cost_budget", message: "$105.00 spent this month, over the $100 budget.", triggeredAt: "2026-12-11T03:00:00Z" }] });
+    expect(first).toMatchObject({ tone: "bad", title: "Over budget: Monthly spend" });
+    expect(first.actions[0]).toEqual({ label: "See the spend", href: "/dashboard/p1/costs" });
+  });
+
   it("is all clear only when no older problem is open", () => {
     expect(calmLine("p1", 0).heading).toBe("All clear");
     expect(calmLine("p1", 1)).toMatchObject({ heading: "Nothing new", title: "1 older problem is still open" });

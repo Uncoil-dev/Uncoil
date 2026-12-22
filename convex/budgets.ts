@@ -5,13 +5,12 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { roleCanChange } from "./memberRoles";
-import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
+import { EMAIL_PATTERN, MAX_BUDGETS_PER_PROJECT, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
 import { budgetLevel, describeBudget, periodBounds, projectSpend, spendBetween } from "./spendMetrics";
 import { isInternalProject } from "../src/lib/internal-test";
 
-const MAX_BUDGETS_PER_PROJECT = 10;
 /** A month of very busy traffic is cut off here; the screen says "at least" when this happens. */
 export const MAX_RUNS_SCANNED = 5000;
 

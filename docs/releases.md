@@ -16,8 +16,8 @@ Every pull request description has a Changelog section: one ticked category and 
 ### Features
 - Choose "Explain with AI" on an error group to get a cause and suggested fix from an example run. The project shares the saved answer.
 - The onboarding setup guide now offers "Change one line" first, with copy-paste OpenAI and Anthropic snippets (TypeScript and Python) that point your client at the AI gateway. Every call then shows up as a trace with its model, tokens and cost.
-- Alert emails now name the project, show the error of the newest failed run with a likely fix, and open that run from one button. Slack, Teams, webhook and automation messages carry the project name too, and rule alerts there give each run's error. Secrets in the error are hidden.
-- Home shows an alert that is over its limit first, for as long as it is firing, and says "All clear" only when no problem is open.
+- Alert emails now name the project and open the run behind the alert from one button. Slack, Teams, webhook and automation messages carry the project name too. A rule about failures can include the error text, with a likely fix in the email: the box is ticked on new rules, and off on rules you already have until you tick it. Passwords, keys, email addresses, phone and card numbers in the error are hidden.
+- Home shows an alert or cost budget that is over its limit first, for as long as it is over, and says "All clear" only when no problem is open.
 - The failure email now shows why the run failed and what to change, when the error matches a common cause such as a rate limit, a timeout or a missing key.
 - The Assistant now reads the run open on screen and answers about its steps. With a run open, it uses the project's own model connection when there is one, or one of the day's AI checks otherwise, and it only answers questions about Uncoil and your agents.
 - The Ask AI button on a trace now opens the Assistant with that run in view, so run questions and project questions share one chat history. "Ask AI about this" on an error group does the same. The public demo keeps its built-in run answers.

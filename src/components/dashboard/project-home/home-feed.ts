@@ -12,7 +12,7 @@ export type FeedGroup = {
   fixCheck?: { status: string; since: string; runsAfter: number; failedAfter: number };
 };
 export type FeedAlert = { _id: string; runId: string; type: string; message: string; triggeredAt: string };
-/** An alert rule that is over its limit right now. */
+/** An alert rule or cost budget that is over its limit right now. */
 export type FiringRule = { ruleId: string; name: string; metric: string; environment?: string; message: string; triggeredAt: string };
 export type FeedTone = "bad" | "warn" | "good" | "info";
 export type FeedItem = { id: string; at: number; tone: FeedTone; title: string; detail: string; actions: { label: string; href: string }[] };
@@ -117,7 +117,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
   items.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.at - a.at);
   const failure = (rule: FiringRule) => (rule.metric.startsWith("failed_") ? 0 : 1);
   return [...[...firing].sort((a, b) => failure(a) - failure(b)).map((rule): FeedItem => ({
-    id: `rule:${rule.ruleId}`, at: Date.parse(rule.triggeredAt), tone: "bad", title: `Alert firing: ${rule.name}`, detail: rule.message,
+    id: `rule:${rule.ruleId}`, at: Date.parse(rule.triggeredAt), tone: "bad", title: `${rule.metric === "cost_budget" ? "Over budget" : "Alert firing"}: ${rule.name}`, detail: rule.message,
     actions: [alertRunsLink(projectId, rule), { label: "See the alert", href: `/dashboard/${projectId}/alerts` }],
   })), ...items];
 }

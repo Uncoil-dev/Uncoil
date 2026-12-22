@@ -2,9 +2,12 @@
 
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "convex/react";
 import { Copy, Shield, Trash2, UserPlus, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { seatCounterLabel } from "@/lib/plan-limits";
+import { workspaceSlug } from "@/lib/workspace-slug";
+import { api } from "../../../convex/_generated/api";
 import { Button, card, eyebrow, field } from "./settings-kit";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -35,7 +38,13 @@ export async function runTeamCall<T>(call: () => Promise<AuthResult<T>>, failure
   }
 }
 
-export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { readOnly?: boolean; /** People the plan allows (null = no limit); the seat counter shows only when given. */ seatLimit?: number | null; /** Shows the page heading and counters. */ decor?: boolean }) {
+/** The Members page: the same roster and controls as workspace settings, with the plan's seat count. */
+export function WorkspaceMembers() {
+  const seats = useQuery(api.billing.getMySeatLimit, {});
+  return <ProjectMembers seatLimit={seats?.limit} />;
+}
+
+export function ProjectMembers({ decor = true, seatLimit }: { /** People the plan allows (null = no limit); the seat counter shows only when given. */ seatLimit?: number | null; /** Shows the page heading and counters. */ decor?: boolean }) {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: organization, isPending: organizationPending, refetch } = authClient.useActiveOrganization();
   const [inviteEmail, setInviteEmail] = useState("");
@@ -46,7 +55,7 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
 
   const organizationId = organization?.id;
   const myRole = organization?.members?.find((member) => member.userId === session?.user.id)?.role;
-  const canManage = !readOnly && (myRole === "owner" || myRole === "admin");
+  const canManage = myRole === "owner" || myRole === "admin";
 
   const loadInvitations = useCallback(async () => {
     if (!organizationId) return;
@@ -123,7 +132,7 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
           </> : null}
         </MemberRow>;
       })}
-      <EmptySeat text={canManage ? (seatLimit === undefined ? "Empty seat" : `Empty seat · ${seatCounterLabel(seatLimit, people + invitations.length)}`) : readOnly ? "Read only" : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
+      <EmptySeat text={canManage ? (seatLimit === undefined ? "Empty seat" : `Empty seat · ${seatCounterLabel(seatLimit, people + invitations.length)}`) : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
     </div>
     {canManage && invitations.length > 0 ? <div className="space-y-2">
       <h4 className={eyebrow}>Waiting to join</h4>
@@ -171,8 +180,7 @@ function PersonalMember({ name, email }: { name: string; email: string }) {
   const [organizationName, setOrganizationName] = useState("");
   const [message, setMessage] = useState("");
   async function createOrganization() {
-    const slug = organizationName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    const result = await runTeamCall(() => authClient.organization.create({ name: organizationName.trim(), slug }), "Could not create workspace.");
+    const result = await runTeamCall(() => authClient.organization.create({ name: organizationName.trim(), slug: workspaceSlug(organizationName) }), "Could not create workspace.");
     if (result.error) return setMessage(result.error);
     if (result.data) {
       const active = await runTeamCall(() => authClient.organization.setActive({ organizationId: result.data!.id }), "Workspace created, but it could not be opened.");

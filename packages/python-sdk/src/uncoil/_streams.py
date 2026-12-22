@@ -5,10 +5,13 @@ Web servers also read each item in a new copy of the context, where those values
 which run and step is current are put in place only while the generator's own code runs, and taken out at each `yield`.
 """
 import asyncio
+import codecs
 import functools
 import inspect
+import re
 import sys
 import time
+import weakref
 from contextvars import ContextVar, Token
 from typing import Any, Callable, ContextManager, Dict, List, Optional, Sequence, Tuple
 
@@ -103,6 +106,128 @@ class _Active:
                 pass  # a stream abandoned in the middle of an await is cleaned up in another context, which never held these values
 
 
+class OpenStep:
+    """Runs a function inside a step, and can leave the step open when the function returned a stream that is read later."""
+
+    def __init__(self, step: ContextManager[Any], variables: Sequence["ContextVar[Any]"], max_items: int, capture_output: bool = True):
+        self._step = step
+        self._variables = variables
+        self._max_items = max_items
+        self._capture_output = capture_output
+        self._before: List[Tuple["ContextVar[Any]", "Token[Any]"]] = []
+        self._opened: Any = None
+        self._handed_over = False
+
+    def __enter__(self) -> "OpenStep":
+        self._before = [(var, var.set(var.get())) for var in self._variables]
+        self._opened = self._step.__enter__()
+        return self
+
+    def __exit__(self, *error: Any) -> Optional[bool]:
+        if not self._handed_over:
+            return self._step.__exit__(*error)
+        for var, token in self._before:
+            var.reset(token)
+        return None
+
+    def result(self, value: Any) -> Any:
+        """Record what the function returned, and return what the caller gets. A generator, or a FastAPI or Starlette response
+        with a streamed body, keeps the step open until it was read. The response stays the same object."""
+        # An old-style coroutine is a generator too, but it is awaited and not read.
+        if inspect.isasyncgen(value) or inspect.isgenerator(value) and not inspect.isawaitable(value):
+            return self._hand_over(value, _HandedOver(self._step, self._variables, {}, self._max_items, self._capture_output))
+        body = _streamed_body(value)
+        if body is None:
+            if self._capture_output: self._opened.set_output(value)
+            return value
+        stream = _HandedOverBody(self._step, self._variables, {}, self._max_items, self._capture_output)
+        stream.media_type = value.headers.get("content-type") or ""
+        value.body_iterator = self._hand_over(body if inspect.isasyncgen(body) else _as_generator(body), stream)
+        return value
+
+    def _hand_over(self, generator: Any, stream: "_HandedOver") -> Any:
+        stream.adopt(self._opened)
+        self._handed_over = True
+        traced = wrap_generator(lambda: generator, lambda args, kwargs: stream, inspect.isasyncgen(generator))()
+        # A generator that is dropped before its first item never runs any code, so its step is ended from here.
+        weakref.finalize(traced, stream.dropped)
+        return traced
+
+
+class _HandedOver(StreamStep):
+    """The step of a stream whose function has already returned."""
+    _started = False
+
+    def adopt(self, opened: Any) -> None:
+        self._opened = opened
+        self._saved = [var.get() for var in self._variables]
+        self._last_item_at = time.time()
+        if self._capture_output:
+            opened.set_output(self._items)
+
+    def __enter__(self) -> "StreamStep":
+        self._started = True
+        return self
+
+    def dropped(self) -> None:
+        # Python calls this before it closes a generator, so one that has started is left to end its own step.
+        if not self._started:
+            self.closed_by_reader()
+            try:
+                self.__exit__(GeneratorExit, GeneratorExit(), None)
+            except GeneratorExit:
+                pass
+
+
+class _HandedOverBody(_HandedOver):
+    """The same for the body of a response, recorded as its text. For audio, images and other data only the type and size."""
+
+    def __init__(self, *args: Any):
+        super().__init__(*args)
+        self.media_type = ""
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._text: List[str] = []
+        self._length = 0
+        self._size = 0
+
+    def add(self, item: Any) -> None:
+        if not isinstance(item, (str, bytes, bytearray, memoryview)):
+            return super().add(item)  # an event object that the response class turns into text itself
+        self._last_item_at = time.time()
+        is_text = not self.media_type or re.match(r"text/|.*(json|xml)", self.media_type, re.I)
+        self._size += item.nbytes if isinstance(item, memoryview) else len(item)
+        # Twice the recorded size, so a secret at the cut is still seen whole and a long answer is not kept in memory.
+        if is_text and self._length < 2 * self._max_items:
+            text = item if isinstance(item, str) else self._decoder.decode(bytes(item))
+            self._text.append(text)
+            self._length += len(text)
+
+    def __exit__(self, *error: Any) -> Optional[bool]:
+        if self._capture_output and not self._items:
+            self._opened.set_output("".join(self._text) if self._text or not self._size else f"[{self.media_type}, {self._size} bytes]")
+        return super().__exit__(*error)
+
+
+def _streamed_body(value: Any) -> Any:
+    """The body of a Starlette (and so FastAPI) response that is sent in pieces, or None."""
+    responses = sys.modules.get("starlette.responses")
+    if responses is None or not isinstance(value, responses.Response):
+        return None
+    body = getattr(value, "body_iterator", None)
+    return body if hasattr(body, "__aiter__") else None
+
+
+async def _as_generator(source: Any) -> Any:
+    """Read any async iterable as a generator. It is closed like one, if it can be, when the reader leaves."""
+    try:
+        async for item in source:
+            yield item
+    except GeneratorExit:
+        close = getattr(source, "aclose", None)
+        if close is not None: await close()
+        raise
+
+
 def _first_item(generator: Any) -> Any:
     """Ask for the first item without the event loop noticing this generator, so that closing an abandoned stream is left
     to its wrapper. A loop closes every async generator it has seen, all at once: with both on its list, the agent's
@@ -115,10 +240,11 @@ def _first_item(generator: Any) -> Any:
         sys.set_asyncgen_hooks(*hooks)
 
 
-def wrap_generator(func: Callable[..., Any], open_stream: Callable[[tuple, Dict[str, Any]], ContextManager[StreamStep]]) -> Callable[..., Any]:
+def wrap_generator(func: Callable[..., Any], open_stream: Callable[[tuple, Dict[str, Any]], ContextManager[StreamStep]],
+                   is_async: Optional[bool] = None) -> Callable[..., Any]:
     """Wrap a normal or async generator function. Values sent in, errors thrown in, early closes, the return value and
     errors raised all pass through unchanged, and the result is still a generator function."""
-    if inspect.isasyncgenfunction(func):
+    if inspect.isasyncgenfunction(func) if is_async is None else is_async:
         @functools.wraps(func)
         async def asyncgen_wrapper(*args, **kwargs):
             with open_stream(args, kwargs) as stream:

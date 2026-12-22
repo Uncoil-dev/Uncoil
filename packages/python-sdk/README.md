@@ -125,7 +125,22 @@ A timeout around the code that reads an async stream, such as `asyncio.wait_for`
 fire for it. A timeout inside the agent's own code raises `TimeoutError` and fails the run.
 
 A normal generator that nobody reads any more can show as running until Python cleans it up; that wait is not counted in its
-duration. Decorate the function that has the `yield` in it: a function that only returns another generator ends its run at once.
+duration.
+
+An agent that returns a stream made elsewhere stays one run too: a generator, or a FastAPI or Starlette `StreamingResponse`.
+
+```python
+@app.post("/chat")
+@uncoil.trace_agent()
+async def chat(question: str):
+    return StreamingResponse(stream_model(question), media_type="text/event-stream")
+```
+
+You get the same response object back, with the same status, headers and chunks, and each chunk is passed on as it comes. The
+run's output is the text of the answer; for audio, images and other data it is the type and size. A tool that breaks while the
+answer is sent fails the run, and a closed browser tab cancels the agent's work and ends the run as completed with
+`cancelled: true`. A stream that nobody reads ends its run when Python drops it. Do not call `uncoil.flush()` before you return
+a stream: the run has not ended yet at that point.
 
 ### Stop runaway loops
 

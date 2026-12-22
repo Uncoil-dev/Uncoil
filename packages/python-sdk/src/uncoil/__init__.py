@@ -26,7 +26,7 @@ from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, Guard
 from .version import __version__
 from .spool import Spool
 from . import _signals
-from ._streams import StreamStep, elapsed_ms, restore, wrap_generator
+from ._streams import OpenStep, StreamStep, elapsed_ms, restore, wrap_generator
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -1476,18 +1476,14 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
-                with span(step_name, type=type, input=describe(args, kwargs), client=client) as step:
-                    result = await func(*args, **kwargs)
-                    if capture_output: step.set_output(result)
-                    return result
+                with OpenStep(span(step_name, type=type, input=describe(args, kwargs), client=client), _STREAM_VARIABLES, MAX_PAYLOAD_CHARS, capture_output) as step:
+                    return step.result(await func(*args, **kwargs))
             return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
-            with span(step_name, type=type, input=describe(args, kwargs), client=client) as step:
-                result = func(*args, **kwargs)
-                if capture_output: step.set_output(result)
-                return result
+            with OpenStep(span(step_name, type=type, input=describe(args, kwargs), client=client), _STREAM_VARIABLES, MAX_PAYLOAD_CHARS, capture_output) as step:
+                return step.result(func(*args, **kwargs))
         return cast(_F, sync_wrapper)
     return decorator
 
@@ -1544,10 +1540,9 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 _last_run.set(run_id)
                 fields_token = _trace_fields.set(trace_fields)
                 try:
-                    with span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
-                        result = await func(*args, **kwargs)
-                        step.set_output(result)
-                        return result
+                    root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
+                    with OpenStep(root, _STREAM_VARIABLES, MAX_PAYLOAD_CHARS) as step:
+                        return step.result(await func(*args, **kwargs))
                 finally:
                     _trace_fields.reset(fields_token)
                     # An agent called from inside this one set its own id; the outermost call has the last word.
@@ -1560,10 +1555,9 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             _last_run.set(run_id)
             fields_token = _trace_fields.set(trace_fields)
             try:
-                with span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
-                    result = func(*args, **kwargs)
-                    step.set_output(result)
-                    return result
+                root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
+                with OpenStep(root, _STREAM_VARIABLES, MAX_PAYLOAD_CHARS) as step:
+                    return step.result(func(*args, **kwargs))
             finally:
                 _trace_fields.reset(fields_token)
                 # An agent called from inside this one set its own id; the outermost call has the last word.

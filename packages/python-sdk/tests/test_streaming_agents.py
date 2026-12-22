@@ -6,8 +6,10 @@ import inspect
 import json
 import threading
 import time
+import types
 
 import pytest
+from starlette.responses import JSONResponse, StreamingResponse
 
 import uncoil
 from uncoil import GuardPolicy, GuardStopError, UncoilClient
@@ -424,3 +426,259 @@ def test_the_wait_before_an_abandoned_stream_is_closed_is_not_part_of_the_run(cl
     stream.close()
     took = {s["toolName"]: s["latencyMs"] for s in client.sent}
     assert all(20 <= took[name] < 120 for name in ("cleanup", "model", "agent"))
+
+
+# Agents that return a stream made elsewhere: a generator, or a FastAPI (Starlette) response.
+
+def returning_agent(client, kind, make, **options):
+    """An agent without a `yield` of its own, async or not, that runs one step and returns what `make` gives."""
+    if kind == "sync":
+        @uncoil.trace_agent(client=client, **options)
+        def agent():
+            with uncoil.span("plan"):
+                pass
+            return make()
+        return agent
+
+    @uncoil.trace_agent(client=client, **options)
+    async def agent():
+        with uncoil.span("plan"):
+            pass
+        return make()
+    return lambda: asyncio.run(agent())
+
+
+def chunks(fail=False, closed=None):
+    try:
+        yield "a"
+        with uncoil.span("search", type="tool"):
+            if fail: raise ValueError("search is down")
+        yield "b"
+    finally:
+        if closed is not None: closed.append(True)
+
+
+async def async_chunks(fail=False, closed=None):
+    try:
+        yield "a"
+        await asyncio.sleep(0)
+        with uncoil.span("search", type="tool"):
+            if fail: raise ValueError("search is down")
+        yield "b"
+    finally:
+        if closed is not None: closed.append(True)
+
+
+made = pytest.mark.parametrize("make", [chunks, async_chunks])
+
+
+@both
+@made
+def test_an_agent_that_returns_a_generator_is_one_run_until_it_is_read(client, kind, make):
+    stream = returning_agent(client, kind, make, session_id="s1")()
+    assert (inspect.isgenerator if make is chunks else inspect.isasyncgen)(stream)
+    assert [s["toolName"] for s in client.sent] == ["plan"]
+    nothing_left_open()
+    assert take(stream) == ["a", "b"]
+    root = one_run(client, "plan", "search")
+    assert root["spanType"] == "run_end" and json.loads(root["output"]) == ["a", "b"]
+    assert {s["sessionId"] for s in client.sent} == {"s1"}
+    if kind == "sync": assert uncoil.last_run_id() == root["runId"]
+    nothing_left_open()
+
+
+@made
+def test_a_returned_generator_that_breaks_or_is_left_early(client, make):
+    with pytest.raises(ValueError, match="search is down"):
+        take(returning_agent(client, "sync", lambda: make(fail=True))())
+    root = one_run(client, "plan", "search")
+    assert root["spanType"] == "error" and root["errorMessage"] == "search is down"
+
+    client.sent.clear()
+    closed = []
+    assert take(returning_agent(client, "sync", lambda: make(closed=closed))(), 1) == ["a"]
+    root = one_run(client, "plan")
+    assert root["spanType"] == "run_end" and root["metadata"]["cancelled"] is True and closed == [True]
+
+
+@made
+def test_a_returned_generator_that_nobody_reads_ends_its_run(client, make):
+    stream = returning_agent(client, "sync", make)()
+    del stream
+    gc.collect()
+    root = one_run(client, "plan")
+    assert root["spanType"] == "run_end" and root["metadata"]["cancelled"] is True
+    nothing_left_open()
+
+
+def test_two_returned_generators_read_in_turns_stay_apart(client):
+    def steps(name):
+        for i in range(2):
+            with uncoil.span(f"{name}{i}"):
+                yield i
+
+    @uncoil.trace_agent(client=client)
+    def agent(name):
+        return steps(name)
+
+    assert list(zip(agent("x"), agent("y"))) == [(0, 0), (1, 1)]
+    runs = {}
+    for s in client.sent: runs.setdefault(s["runId"], []).append(s["toolName"])
+    assert sorted(runs.values()) == [["x0", "x1", "agent"], ["y0", "y1", "agent"]]
+
+
+def test_a_tool_that_returns_a_generator_is_one_step(client):
+    @uncoil.observe(type="tool")
+    def tool():
+        return chunks()
+
+    @uncoil.trace_agent(client=client)
+    def agent():
+        return list(tool())
+
+    assert agent() == ["a", "b"]
+    search, step, root = client.sent
+    assert search["parentSpanId"] == step["spanId"] and step["parentSpanId"] == root["spanId"]
+    assert json.loads(step["output"]) == ["a", "b"]
+
+
+def test_an_old_style_coroutine_is_still_awaitable(client):
+    @types.coroutine
+    def old():
+        yield from asyncio.sleep(0).__await__()
+        return "done"
+
+    @uncoil.trace_agent(client=client)
+    def agent():
+        return old()
+
+    async def main():
+        return await agent()
+
+    assert asyncio.run(main()) == "done"
+
+
+def serve(response, leave_after=None):
+    """Send a response the way a web server does. Returns the messages; with `leave_after` the browser goes away after that
+    many chunks."""
+    messages, left = [], None
+
+    async def receive():
+        await left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        messages.append(message)
+        if leave_after and sum(bool(m.get("body")) for m in messages) == leave_after:
+            asyncio.get_running_loop().call_later(0.05, left.set)
+
+    async def main():
+        nonlocal left
+        left = asyncio.Event()
+        await response({"type": "http", "method": "GET"}, receive, send)
+
+    try:
+        asyncio.run(main())
+    except Exception as error:
+        return messages, error
+    return messages, None
+
+
+@both
+@made
+def test_a_streamed_response_is_one_run_and_stays_the_same_response(client, kind, make):
+    def respond():
+        response = StreamingResponse(make(), status_code=201, media_type="text/event-stream", headers={"x-a": "1"})
+        response.set_cookie("a", "1")
+        response.set_cookie("b", "2")
+        made_here.append(response)
+        return response
+
+    made_here = []
+    response = returning_agent(client, kind, respond)()
+    assert response is made_here[0]
+    messages, error = serve(response)
+    assert error is None and (messages, None) == serve(respond())
+    root = one_run(client, "plan", "search")
+    assert root["spanType"] == "run_end" and root["output"] == "ab"
+    nothing_left_open()
+
+
+@made
+def test_a_tool_that_breaks_in_a_streamed_response_fails_the_run(client, make):
+    messages, error = serve(returning_agent(client, "async", lambda: StreamingResponse(make(fail=True)))())
+    assert [m["body"] for m in messages[1:]] == [b"a"]
+    assert "search is down" in str(getattr(error, "exceptions", [error])[0])
+    root = one_run(client, "plan", "search")
+    assert root["spanType"] == "error" and root["errorMessage"] == "search is down"
+
+
+def test_a_closed_tab_cancels_the_work_and_does_not_fail_the_run(client):
+    seen = []
+
+    async def body():
+        yield "a"
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            seen.append("cancelled")
+            raise
+
+    started = time.monotonic()
+    serve(returning_agent(client, "async", lambda: StreamingResponse(body()))(), leave_after=1)
+    assert seen == ["cancelled"] and time.monotonic() - started < 5
+    root = one_run(client, "plan")
+    assert root["spanType"] == "run_end" and root["output"] == "a" and root["metadata"]["cancelled"] is True
+
+
+def test_the_output_of_a_response_that_is_not_text_is_its_size(client):
+    async def body():
+        yield b"\xff\x00"
+        yield memoryview(b"\x01")
+
+    messages, _ = serve(returning_agent(client, "async", lambda: StreamingResponse(body(), media_type="audio/mpeg"))())
+    assert b"".join(m["body"] for m in messages[1:]) == b"\xff\x00\x01"
+    assert client.sent[-1]["output"] == "[audio/mpeg, 3 bytes]"
+
+
+def test_a_character_cut_in_two_chunks_is_whole_in_the_output(client):
+    text = "blåbær".encode()
+
+    async def body():
+        for i in range(len(text)):
+            yield text[i:i + 1]
+
+    serve(returning_agent(client, "async", lambda: StreamingResponse(body(), media_type="text/plain"))())
+    assert client.sent[-1]["output"] == "blåbær"
+
+
+def test_a_response_body_that_is_no_generator_is_read_and_closed(client):
+    class Body:
+        closed = 0
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return "x"
+
+        async def aclose(self):
+            self.closed += 1
+
+    body = Body()
+
+    async def main():
+        @uncoil.trace_agent(client=client)
+        async def agent():
+            return StreamingResponse(body)
+        stream = (await agent()).body_iterator
+        assert await stream.__anext__() == "x"
+        await stream.aclose()
+
+    asyncio.run(main())
+    assert body.closed == 1 and client.sent[-1]["metadata"]["cancelled"] is True
+
+
+def test_a_response_sent_in_one_piece_ends_its_run_at_once(client):
+    returning_agent(client, "async", lambda: JSONResponse({"a": 1}))()
+    assert one_run(client, "plan")["spanType"] == "run_end"

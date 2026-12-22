@@ -1,12 +1,7 @@
-import type { RegisteredMutation } from "convex/server";
 import { v } from "convex/values";
 import { components } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
-import { authComponent } from "./betterAuth/auth";
 import { membershipEnded } from "./membership";
-
-/** Better Auth's database calls these after a row changes. Only the end of a membership is acted on, see `triggers` in betterAuth/auth.ts. */
-export const onDelete: RegisteredMutation<"internal", { doc: unknown; model: string }, Promise<void>> = authComponent.triggersApi().onDelete;
 
 /**
  * Runs in the same transaction that ends a membership, however it ended. From then on the person needs a new

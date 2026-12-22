@@ -5,6 +5,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { roleCanChange } from "./memberRoles";
+import { recordAudit } from "./settingsAccess";
 import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { runUrl } from "./spendMetrics";
@@ -94,6 +95,21 @@ async function recentRuns(ctx: QueryCtx, projectId: Id<"projects">, sinceMs: num
   const runs = await ctx.db.query("agentRuns").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(MAX_RUNS_SCANNED);
   return runs.filter((run) => Date.parse(run.startedAt) >= sinceMs);
 }
+
+const WATCHED: Record<Doc<"alertRules">["metric"], string> = {
+  failed_runs: "failed runs",
+  failed_steps: "failed steps",
+  cost_usd: "cost in dollars",
+  slow_p95_seconds: "seconds for the slowest 5% of runs",
+  minutes_without_runs: "minutes without runs",
+  max_steps_per_run: "steps in one run",
+  failed_runs_change_pct: "percent more failed runs",
+  cost_change_pct: "percent more cost",
+};
+
+/** A rule for the audit log: what it watches, never the name, environment or addresses someone typed. */
+const auditRule = (rule: Pick<Doc<"alertRules">, "metric" | "threshold" | "windowMinutes">) =>
+  `alert rule: ${WATCHED[rule.metric]} over ${rule.threshold}, window ${rule.windowMinutes} min`;
 
 export const overview = query({
   args: { projectId: v.id("projects") },
@@ -204,7 +220,7 @@ export const create = mutation({
     const existing = await ctx.db.query("alertRules").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(MAX_RULES_PER_PROJECT + 1);
     if (existing.length >= MAX_RULES_PER_PROJECT) throw new Error(`A project can have up to ${MAX_RULES_PER_PROJECT} rules`);
     const now = Date.now();
-    return await ctx.db.insert("alertRules", {
+    const ruleId = await ctx.db.insert("alertRules", {
       projectId: args.projectId,
       name,
       metric: args.metric,
@@ -222,6 +238,9 @@ export const create = mutation({
       createdAt: now,
       updatedAt: now,
     });
+    const channels = [emailTo.length > 0 && "email", slackUrl && "Slack", webhookUrl && "webhook"].filter(Boolean).join(", ");
+    await recordAudit(ctx, args.projectId, identity, "alert_rule.created", "alert_rule", `Added ${auditRule({ metric: args.metric, threshold: args.threshold, windowMinutes })}. Sent by ${channels}`, { ruleId });
+    return ruleId;
   },
 });
 
@@ -230,9 +249,10 @@ export const setEnabled = mutation({
   handler: async (ctx, { ruleId, enabled }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireChanger(ctx, rule.projectId);
+    const { identity } = await requireChanger(ctx, rule.projectId);
     const now = Date.now();
     await ctx.db.patch(ruleId, { enabled, ...(enabled ? {} : { state: "ok" as const }), updatedAt: now });
+    if (rule.enabled !== enabled) await recordAudit(ctx, rule.projectId, identity, enabled ? "alert_rule.resumed" : "alert_rule.paused", "alert_rule", `${enabled ? "Turned on" : "Paused"} ${auditRule(rule)}`, { ruleId });
     if (enabled) return;
     // A paused rule is no longer evaluated, so close what it left open instead of leaving it active forever.
     const open = await ctx.db.query("alerts").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).order("desc").take(20);
@@ -268,14 +288,16 @@ export const snooze = mutation({
   handler: async (ctx, { ruleId, minutes }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireChanger(ctx, rule.projectId);
+    const { identity } = await requireChanger(ctx, rule.projectId);
     if (minutes === null) {
       await ctx.db.patch(ruleId, { snoozedUntil: undefined, updatedAt: Date.now() });
+      if ((rule.snoozedUntil ?? 0) > Date.now()) await recordAudit(ctx, rule.projectId, identity, "alert_rule.woken", "alert_rule", `Ended the snooze of ${auditRule(rule)}`, { ruleId });
       return null;
     }
     if (!Number.isFinite(minutes) || minutes < 1) throw new Error("Pick how long to snooze for");
     const until = Date.now() + Math.min(Math.round(minutes), SNOOZE_MAX_MINUTES) * 60_000;
     await ctx.db.patch(ruleId, { snoozedUntil: until, updatedAt: Date.now() });
+    await recordAudit(ctx, rule.projectId, identity, "alert_rule.snoozed", "alert_rule", `Snoozed ${auditRule(rule)}. Until ${new Date(until).toISOString()}`, { ruleId });
     return until;
   },
 });
@@ -284,7 +306,7 @@ export const snooze = mutation({
 export const setQuietHours = mutation({
   args: { projectId: v.id("projects"), enabled: v.boolean(), startMinute: v.number(), endMinute: v.number(), timezone: v.string() },
   handler: async (ctx, args) => {
-    await requireChanger(ctx, args.projectId);
+    const { identity } = await requireChanger(ctx, args.projectId);
     const whole = (n: number) => Number.isInteger(n) && n >= 0 && n < 1440;
     if (!whole(args.startMinute) || !whole(args.endMinute)) throw new Error("Pick a start and end time");
     if (args.enabled && args.startMinute === args.endMinute) throw new Error("Start and end can't be the same time");
@@ -293,6 +315,9 @@ export const setQuietHours = mutation({
     const existing = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).unique();
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert("alertQuietHours", row);
+    const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+    if (args.enabled) await recordAudit(ctx, args.projectId, identity, "quiet_hours.on", "alert_rule", `Alert quiet hours set to ${clock(args.startMinute)}-${clock(args.endMinute)} ${args.timezone}`);
+    else if (existing?.enabled) await recordAudit(ctx, args.projectId, identity, "quiet_hours.off", "alert_rule", "Alert quiet hours turned off");
   },
 });
 
@@ -331,8 +356,9 @@ export const remove = mutation({
   handler: async (ctx, { ruleId }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) return;
-    await requireChanger(ctx, rule.projectId);
+    const { identity } = await requireChanger(ctx, rule.projectId);
     await ctx.db.delete(ruleId);
+    await recordAudit(ctx, rule.projectId, identity, "alert_rule.deleted", "alert_rule", `Deleted ${auditRule(rule)}`, { ruleId });
   },
 });
 

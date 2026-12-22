@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./functions";
-import { components } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import { seatRefusal } from "./billing";
 import { membership, membershipEnded, type Member } from "./membership";
 import { emailDomain, isPublicEmailDomain } from "../src/lib/email-domains";
@@ -66,14 +66,17 @@ async function needsInvitation(ctx: QueryCtx, organizationId: string, user: { us
 export async function addMember(ctx: MutationCtx, organizationId: string, userId: string, invitations: Invitation[]) {
   const newest = [...invitations].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
   const { adapter } = components.betterAuth;
-  await ctx.runMutation(adapter.create, {
-    input: { model: "member", data: { organizationId, userId, role: newest?.role || "member", createdAt: Date.now() } },
-  });
+  const role = newest?.role || "member";
+  const created = (await ctx.runMutation(adapter.create, {
+    input: { model: "member", data: { organizationId, userId, role, createdAt: Date.now() } },
+  })) as { _id: string };
   for (const invite of invitations) {
     await ctx.runMutation(adapter.updateOne, {
       input: { model: "invitation", where: [{ field: "_id", value: invite._id }], update: { status: "accepted" } },
     });
   }
+  // This write goes straight to the auth tables, past the triggers in betterAuth/auth.ts that record other joins.
+  await ctx.runMutation(internal.memberAudit.record, { change: "added", memberId: created._id, organizationId, userId, role });
 }
 
 /** The join-by-domain setting for a workspace, for its owners and admins only. */

@@ -2,6 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
+import { finishProjectDeletions } from "@/lib/finish-project-deletions";
 import { MAX_KEPT_RUNS, effectiveExperimentRetentionDays, effectiveRetentionDays, groupProjectsByRetention } from "@/lib/retention";
 import { purgeExpiredAnalytics } from "@/lib/tinybird";
 
@@ -118,6 +119,12 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
       errors++;
       console.error("Experiment retention purge failed", { projectId: project.projectId, error });
     }
+  }
+  try {
+    errors += await finishProjectDeletions(convex, jobSecret, now);
+  } catch (error) {
+    errors++;
+    console.error("Could not list unfinished project deletions", { error });
   }
   // Everything else has run by now; failing at the end still lets the scheduler see and retry the job.
   if (errors) throw new Error(`Retention finished with ${errors} failed step${errors === 1 ? "" : "s"}`);

@@ -148,3 +148,22 @@ export const purgeExperiments = mutation({
     return { deleted, hasMore: old.length === EXPERIMENTS_PER_ROUND };
   },
 });
+
+/** Deleted projects whose traces or subscriptions may still be left behind, oldest first. For the daily job only. */
+export const listProjectDeletions = query({
+  args: { jobSecret: v.string(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { jobSecret, cursor }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const page = await ctx.db.query("projectDeletions").paginate({ numItems: 100, cursor });
+    return { deletions: page.page, continueCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** Forgets a deleted project once the daily job has cleared its traces and stopped its subscriptions. */
+export const completeProjectDeletion = mutation({
+  args: { jobSecret: v.string(), deletionId: v.id("projectDeletions") },
+  handler: async (ctx, { jobSecret, deletionId }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    if (await ctx.db.get(deletionId)) await ctx.db.delete(deletionId);
+  },
+});

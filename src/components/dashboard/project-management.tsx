@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { ArrowRight, Trash2 } from "lucide-react";
 
 import { api } from "convex/_generated/api";
@@ -12,6 +12,7 @@ import { KeyValue, Panel, StatTile } from "@/components/dashboard/project-admin-
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/utils";
 import { captureAnalytics } from "@/lib/analytics";
+import { deleteProjectCompletely } from "@/lib/delete-project";
 
 const isPostHogConfigured = Boolean(
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN &&
@@ -23,7 +24,6 @@ export function ProjectManagement({ projectId }: { projectId: string }) {
   const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
     projectId: projectId as Id<"projects">,
   } : "skip");
-  const deleteProject = useMutation(api.projects.deleteProject);
   const [confirmationName, setConfirmationName] = useState("");
   const [confirmationWord, setConfirmationWord] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
@@ -43,11 +43,7 @@ export function ProjectManagement({ projectId }: { projectId: string }) {
     setIsDeleting(true);
     setError(null);
     try {
-      await deleteProject({
-        projectId: projectId as Id<"projects">,
-        confirmationName,
-        confirmationWord,
-      });
+      await deleteProjectCompletely(projectId, confirmationName, confirmationWord);
       if (isPostHogConfigured) {
         captureAnalytics("project_deleted");
       }

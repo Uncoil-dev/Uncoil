@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Download, Trash2 } from "lucide-react";
+import { deleteProjectCompletely } from "@/lib/delete-project";
 import { EraseSubjectPanel } from "./erase-subject-panel";
 
 const panel = "mt-5 border border-[#262C35] bg-[#0E1115] p-5";
@@ -25,15 +26,7 @@ export function ProjectDataControls({ projectId, projectName }: { projectId: str
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`${base}/delete`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmationName: name, confirmationWord: word }),
-      });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? "The project could not be deleted.");
-      }
+      await deleteProjectCompletely(projectId, name, word);
       try {
         if (window.localStorage.getItem("uncoil.lastProjectId") === projectId) window.localStorage.removeItem("uncoil.lastProjectId");
       } catch {}

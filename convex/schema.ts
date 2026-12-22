@@ -118,6 +118,13 @@ export default defineSchema({
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
 
+  // Projects deleted here whose traces and subscriptions the daily job still has to clear. A row goes away once both are done.
+  projectDeletions: defineTable({
+    deletedProjectId: v.string(),
+    subscriptionIds: v.array(v.string()),
+    deletedAt: v.number(),
+  }),
+
   // Terminal sign-in (`npx @uncoil.dev/sdk login`). The key is encrypted to the CLI's own public key, so the server never keeps a usable key.
   deviceLogins: defineTable({
     deviceCodeHash: v.string(),

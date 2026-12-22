@@ -23,6 +23,8 @@ const stubs: Record<string, string> = {
         return globalThis.__purge(args);
       },
     });`,
+  "@/lib/finish-project-deletions": `
+    export const finishProjectDeletions = async (_convex, jobSecret, now) => { globalThis.__calls.push(["deletions", jobSecret, now]); return globalThis.__unfinished; };`,
   "@/lib/tinybird": `
     export const purgeExpiredAnalytics = async (ids, days, kept) => { globalThis.__calls.push(["analytics", ids, days, ...(kept?.length ? [kept] : [])]); };`,
 };
@@ -43,6 +45,7 @@ const g = globalThis as unknown as {
   __calls: unknown[][];
   __pages: Record<string, Page>;
   __kept: (args: { projectId: string; cursor: string | null }) => { runIds: string[]; continueCursor: string | null };
+  __unfinished: number;
   __purge: (args: { projectId: string; olderThan: number }) => { deleted: number; hasMore: boolean };
 };
 const { runRetention } = await import("./retention-job.ts");
@@ -55,6 +58,7 @@ beforeEach(() => {
   g.__pages = { start: { projects: [], continueCursor: null } };
   g.__kept = () => ({ runIds: [], continueCursor: null });
   g.__purge = () => ({ deleted: 0, hasMore: false });
+  g.__unfinished = 0;
 });
 
 const callsOf = (kind: string) => g.__calls.filter((c) => c[0] === kind);
@@ -160,4 +164,11 @@ test("purges experiments only for projects that set a window, capped at the plan
     { projectId: "capped", olderThan: NOW - 30 * DAY_MS, jobSecret: "secret" },
     { projectId: "ent", olderThan: NOW - 400 * DAY_MS, jobSecret: "secret" },
   ]);
+});
+
+test("finishes earlier project deletions on every run and reports the ones it could not finish", async () => {
+  await runRetention("secret", NOW);
+  assert.deepEqual(callsOf("deletions"), [["deletions", "secret", NOW]]);
+  g.__unfinished = 1;
+  await assert.rejects(runRetention("secret", NOW), /1 failed step/);
 });

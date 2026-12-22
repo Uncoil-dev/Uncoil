@@ -103,3 +103,18 @@ export async function adoptProjectSubscription(ctx: MutationCtx, project: Doc<"p
   await copyPlanToProjects(ctx, adopted);
   return adopted;
 }
+
+/**
+ * The Stripe subscriptions that must stop when a project is deleted: its monthly AI check level, and an old plan
+ * bought for it that cannot move to the owner's account because the account already pays for another one.
+ */
+export async function subscriptionsToStop(ctx: QueryCtx, project: Doc<"projects">) {
+  const ids = project.aiCheckLevelSubscriptionId ? [project.aiCheckLevelSubscriptionId] : [];
+  const plan = project.stripeSubscriptionId;
+  if (!plan) return ids;
+  const ownerId = projectOwner(project);
+  const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
+  const accountPaid = account?.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled";
+  const moves = ownerId && (!accountPaid || account.stripeSubscriptionId === plan);
+  return moves ? ids : [...ids, plan];
+}

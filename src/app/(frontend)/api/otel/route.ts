@@ -638,8 +638,7 @@ async function handlePost(request: NextRequest) {
       for (const otelSpan of scopeSpans.spans ?? []) {
         const attrs = mapSpanAttributes(otelSpan.attributes);
         parentsInRequest.push([otelSpan.spanId, otelSpan.parentSpanId ?? ""]);
-        // Run status is read from spanType alone, so a failed span (status code 2) is sent
-        // as "error" and its original type is kept in metadata.
+        // A failed span (status code 2) is sent as "error" and its original type is kept in metadata.
         addResourceMetadata(attrs.metadata, resourceSpans.resource?.attributes);
         const mappedSpanType = attrs.spanType ?? spanTypeFromKind(otelSpan.kind);
         const isErrorSpan = otelSpan.status?.code === 2;
@@ -692,6 +691,7 @@ async function handlePost(request: NextRequest) {
           toolName: attrs.toolName ?? "",
           metadata: redactionEnabled ? redactRecord(metadata, redactionRules) : metadata,
           parentSpanId: otelSpan.parentSpanId ?? "",
+          insideRun: !isRootSpan || undefined,
           sessionId: attrs.sessionId ?? getAttr(resourceSpans.resource?.attributes, "session.id") ?? "",
           endUserId: attrs.endUserId ?? getAttr(resourceSpans.resource?.attributes, "enduser.id") ?? "",
           environment: attrs.environment ?? getAttr(resourceSpans.resource?.attributes, "deployment.environment.name") ?? "",

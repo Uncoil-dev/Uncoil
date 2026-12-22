@@ -15,6 +15,8 @@ export type SpanEvent = {
   payloadFormat: string; stackTrace: string; timedOut: boolean; timeoutMs: number; createdAt: string;
   /** Set once the span is stored, so a background consumer never stores it twice. */
   persisted?: boolean;
+  /** Set on OpenTelemetry steps with a parent: their run ends with its root, so an error here does not end it. */
+  insideRun?: boolean;
 };
 
 /**
@@ -74,7 +76,7 @@ export async function recordRunSummary(span: SpanEvent) {
     spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
     testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
     stepFailed: Boolean(span.errorType) || Boolean(span.timedOut) || undefined,
-    closesRun: (span.spanType === "error" && !span.parentSpanId) || undefined,
+    closesRun: span.spanType !== "error" ? undefined : !span.parentSpanId || (span.insideRun ? false : undefined),
     stepWentWell: !(span.spanType === "error" || span.errorType || span.errorMessage || span.timedOut) || undefined,
   }));
 }

@@ -159,6 +159,8 @@ export const createFromServer = mutation({
   args: { serverSecret: v.string(), ...alertArgs },
   handler: async (ctx, { serverSecret, ...args }) => {
     requireServer(serverSecret);
+    // A step failed but its run is still going. If the run ends in an error or goes quiet, that raises the alert.
+    if (args.type === "run_failed" && (await findRun(ctx, args.projectId, args.runId))?.status === "running") return { alertId: null, created: false };
     return await recordAlert(ctx, args);
   },
 });

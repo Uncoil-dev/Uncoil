@@ -1,6 +1,8 @@
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { api, internal } from "../../../../../convex/_generated/api";
+import type { Id } from "../../../../../convex/_generated/dataModel";
 import schema from "../../../../../convex/schema";
 
 type StoredRow = { spanId: string; runId: string; parentSpanId: string; createdAt: string; latencyMs: number; inputTokens: number; outputTokens: number; costUsd: number; metadata: Record<string, unknown> };
@@ -113,6 +115,98 @@ test.each([
 test("a failed root ends the run at its own end time", async () => {
   await send(plan, root(true));
   expect(await run()).toEqual({ status: "failed", spans: 2, startedMs: 0, durationMs: 4000 });
+});
+
+describe("failed-run alerts while a run is still going", () => {
+  const MINUTE = 60_000;
+  const SECRET = { serverSecret: process.env.EVALUATION_INTERNAL_SECRET! };
+  let emails: string[] = [];
+  let projectId: Id<"projects">;
+
+  beforeEach(async () => {
+    // An hour on from the other tests: the route still remembers their steps, and project ids repeat.
+    vi.useFakeTimers({ now: START + 60 * MINUTE, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    // The test database keeps the clock it was made with, so it is made again on the fake one.
+    t = convexTest(schema, import.meta.glob("../../../../../convex/**/*.ts"));
+    services.convex = t;
+    sender = `uncoil_sk_live_eu_alerts_${++keys}`;
+    projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro", apiKeyHash: hashApiKey(sender), apiKeyStatus: "active" }));
+    emails = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => { emails.push(String(init?.body ?? "")); return new Response("{}"); }));
+    vi.stubEnv("RESEND_API_KEY", "test-key");
+    await t.withIdentity({ subject: "owner", orgId: "org" }).mutation(api.alertRules.create, { projectId, name: "Failures", metric: "failed_runs", threshold: 0, windowMinutes: 60, emailTo: ["me@example.com"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  /** A step that ended just now, as an exporter sends it. */
+  const step = (spanId: string, parentSpanId: string | undefined, seconds: number, failed = false) =>
+    span(spanId, parentSpanId, Date.now() - START - seconds * 1000, Date.now() - START, failed);
+  /** Sends steps, then raises a failed-run alert for each failed one, as the background job does. */
+  const report = async (...steps: { status?: { code: number } }[]) => {
+    await send(...steps);
+    for (const { status } of steps) {
+      if (status?.code === 2) await t.mutation(api.alerts.createFromServer, { ...SECRET, projectId, runId: "otel_t1", type: "run_failed", message: "boom", triggeredAt: new Date().toISOString() });
+    }
+  };
+  /** Lets time pass a minute at a time, with the alert check every five minutes as in production. */
+  const pass = async (minutes: number) => {
+    for (let i = 0; i < minutes; i++) {
+      vi.advanceTimersByTime(MINUTE);
+      await t.finishInProgressScheduledFunctions();
+      if (new Date().getUTCMinutes() % 5 === 0) await t.action(internal.alertRules.checkAll, {});
+    }
+  };
+  const seen = async () => ({
+    status: (await t.run((ctx) => ctx.db.query("agentRuns").first()))?.status,
+    ruleEmails: emails.filter((email) => email.includes("Uncoil alert: Failures")).length,
+    alerts: (await t.run((ctx) => ctx.db.query("alerts").collect())).filter((alert) => alert.type === "run_failed").map((alert) => alert.state),
+  });
+
+  test("a run that carries on after a failed step sets off nothing", async () => {
+    await pass(1);
+    await report(step("search", "root", 2, true));
+    for (let i = 0; i < 10; i++) {
+      await pass(2);
+      await report(step(`model-${i}`, "root", 5));
+      expect(await seen()).toEqual({ status: "running", ruleEmails: 0, alerts: [] });
+    }
+    await report(step("root", undefined, 21 * 60));
+    await pass(30);
+    expect(await seen()).toEqual({ status: "completed", ruleEmails: 0, alerts: [] });
+  });
+
+  test.each([["after a good step", true], ["on its first step", false]])("a run that dies %s is alerted once", async (_when, hadGoodStep) => {
+    // An earlier whole run, which must not make this one look like a run an SDK left out.
+    await t.mutation(api.agentRuns.upsertRunFromSpan, { ...SECRET, projectId, runId: "otel_low-29", costUsd: 0, spanType: "run_end", spanId: "whole", createdAt: new Date(START).toISOString(), stepWentWell: true });
+    if (hadGoodStep) await report(step("model", "root", 5));
+    await report(step("search", "root", 2, true));
+    await pass(4);
+    const run = () => t.run(async (ctx) => (await ctx.db.query("agentRuns").collect()).find((row) => row.runId === "otel_t1")?.status);
+    expect(await run()).toBe("running");
+    await pass(30);
+    expect(await run()).toBe("failed");
+    expect(await seen()).toMatchObject({ ruleEmails: 1, alerts: ["active"] });
+  });
+
+  test("a run whose own step fails is alerted without the wait", async () => {
+    await pass(1);
+    await report(step("search", "root", 2, true), step("root", undefined, 5, true));
+    await pass(9);
+    expect(await seen()).toEqual({ status: "failed", ruleEmails: 1, alerts: ["active"] });
+  });
+
+  test("a run that fails in a second trace after its first one ended is alerted", async () => {
+    await pass(1);
+    await report(step("root", undefined, 5));
+    await pass(1);
+    await report(step("search", "second-root", 2, true));
+    await pass(9);
+    expect(await seen()).toEqual({ status: "failed", ruleEmails: 1, alerts: ["active"] });
+  });
 });
 
 // gpt-4o list price: 1,000 input and 500 output tokens cost $0.0075.

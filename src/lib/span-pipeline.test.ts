@@ -119,12 +119,13 @@ test("persistSpan tells the run when a step failed or timed out without being an
   assert.deepEqual(failed, [true, true, undefined]);
 });
 
-test("persistSpan says when a failed step closes its run, so the failure inside it is not counted twice", async () => {
+test("persistSpan says whether a failed step closes its run", async () => {
   await persistSpan(makeSpan({ spanType: "error", parentSpanId: "" }));
   await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root" }));
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root", insideRun: true }));
   await persistSpan(makeSpan({ spanType: "run_end", parentSpanId: "" }));
   const closes = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { closesRun?: boolean }).closesRun);
-  assert.deepEqual(closes, [true, undefined, undefined]);
+  assert.deepEqual(closes, [true, undefined, false, undefined]);
 });
 
 test("persistSpan tells the run when a step went well, and not for one that carries any error", async () => {

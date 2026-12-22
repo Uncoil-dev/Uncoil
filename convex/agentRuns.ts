@@ -89,7 +89,8 @@ const SAMPLING_EVIDENCE_WHOLE_RUNS = 10;
  * whole run yet, such as one whose first agent fails at once, is taken to record everything.
  */
 async function looksSampledOut(ctx: MutationCtx, run: Doc<"agentRuns">, now: number) {
-  if (run.hadGoodStep) return false;
+  // Only OpenTelemetry leaves a run going after an error step, and it keeps or drops a run as a whole.
+  if (run.hadGoodStep || run.errorCount) return false;
   // Runs from the last minutes are left out so that this read does not collide with runs being written.
   const before = new Date(now - QUIET_AFTER_FAILURE_MS).toISOString();
   const recent = await ctx.db
@@ -171,8 +172,19 @@ async function upsertRunSummary(
     stepWentWell?: boolean;
   },
 ) {
+  const existing = await ctx.db
+    .query("agentRuns")
+    .withIndex("by_projectId_and_runId", (q) =>
+      q.eq("projectId", args.projectId).eq("runId", args.runId),
+    )
+    .unique();
+
   const sessionId = args.sessionId?.trim() || undefined;
-  const isFailed = args.spanType === "error";
+  const isError = args.spanType === "error";
+  // An error step inside a run that goes on is an ordinary failed step: the run can still recover, end or go quiet.
+  // Once the run has ended nothing more is waited for, so an error after that fails it.
+  const isFailed = isError && (args.closesRun !== false || existing?.status === "completed");
+  const stepFailed = isError || args.stepFailed;
   const isCompleted = args.spanType === "run_end";
   const status = isFailed ? "failed" : isCompleted ? "completed" : "running";
   // createdAt is when a step started, so a terminal span ends after its latency. The root that closes a
@@ -183,14 +195,7 @@ async function upsertRunSummary(
   const now = Date.now();
   const failedAt = isFailed ? Math.min(Date.parse(endsAt), now) : undefined;
   const failedRoot = isFailed && args.closesRun ? 1 : 0;
-  const failedStep = !failedRoot && (isFailed || args.stepFailed) ? 1 : 0;
-
-  const existing = await ctx.db
-    .query("agentRuns")
-    .withIndex("by_projectId_and_runId", (q) =>
-      q.eq("projectId", args.projectId).eq("runId", args.runId),
-    )
-    .unique();
+  const failedStep = !failedRoot && stepFailed ? 1 : 0;
 
   if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) {
     return { id: existing._id, created: false };
@@ -219,20 +224,20 @@ async function upsertRunSummary(
       recentSpanIds,
       testTrace: args.testTrace || undefined,
       guardStop: args.guardStop,
-      errorCount: isFailed ? 1 : undefined,
+      errorCount: isError ? 1 : undefined,
       failedSteps: failedStep || undefined,
       failedRoots: failedRoot || undefined,
       failedAt,
       lastStepEndedAt: endsAt,
-      failedStepHeardAt: status === "running" && args.stepFailed ? now : undefined,
+      failedStepHeardAt: status === "running" && stepFailed ? now : undefined,
       hadGoodStep: args.stepWentWell || undefined,
-      quietCheckPending: (status === "running" && args.stepFailed) || undefined,
+      quietCheckPending: (status === "running" && stepFailed) || undefined,
     });
     await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
     const run = (await ctx.db.get(id))!;
     await countForAlerts(ctx, null, run, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal(run) });
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
-    else if (status === "running" && args.stepFailed) await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: id });
+    else if (status === "running" && stepFailed) await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: id });
     return { id, created: true };
   }
 
@@ -240,13 +245,13 @@ async function upsertRunSummary(
   // error completes the run, and spans that arrive out of order cannot undo a later outcome.
   // Runs stored before errorCount existed count their earlier failure as one error.
   const priorErrors = existing.errorCount ?? (existing.status === "failed" && !existing.wentQuiet ? 1 : 0);
-  const errorCount = isFailed ? priorErrors + 1 : existing.errorCount;
+  const errorCount = isError ? priorErrors + 1 : existing.errorCount;
   // A run_end wins a tie: a run can close in the same millisecond as the last error inside it.
   const isLaterTerminal =
     finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt || (isCompleted && (existing.wentQuiet === true || finishedAt === existing.finishedAt)));
   const endsLast = endsAt >= (existing.lastStepEndedAt ?? "");
   // A run counted as failed for going quiet was still alive after all if a later step went well.
-  const isBack = existing.wentQuiet === true && status === "running" && endsLast && !args.stepFailed;
+  const isBack = existing.wentQuiet === true && status === "running" && endsLast && !stepFailed;
   const nextStatus =
     existing.status === "cancelled"
       ? existing.status
@@ -262,7 +267,7 @@ async function upsertRunSummary(
       ? await scheduleFailureCheck(ctx, existing._id, existing.failureCheck)
       : existing.failureCheck;
   // While the last step to end is a failed one, note when the run was heard from and keep one check waiting.
-  const endedOnFailure = nextStatus === "running" && (endsLast ? Boolean(args.stepFailed) : existing.failedStepHeardAt !== undefined);
+  const endedOnFailure = nextStatus === "running" && (endsLast ? Boolean(stepFailed) : existing.failedStepHeardAt !== undefined);
   if (endedOnFailure && !existing.quietCheckPending) {
     await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: existing._id });
   }
@@ -317,9 +322,10 @@ export const upsertRunFromSpan = mutation({
     testTrace: v.optional(v.boolean()),
     guardStop: v.optional(v.string()),
     latencyMs: v.optional(v.number()),
-    // The step itself failed, whatever its type. Only an `error` step ends the run.
+    // The step itself failed, whatever its type. Only an `error` step can end the run.
     stepFailed: v.optional(v.boolean()),
     // An `error` step with no parent. It closes the run and repeats a failure recorded inside it.
+    // False for an `error` step inside a run that goes on, as OpenTelemetry sends them.
     closesRun: v.optional(v.boolean()),
     // The step carries no error of any kind.
     stepWentWell: v.optional(v.boolean()),

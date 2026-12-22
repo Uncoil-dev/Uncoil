@@ -118,7 +118,7 @@ test("a project without a working key gets the new one as its main key", async (
   expect(await owner.query(api.projects.listExtraKeys, { projectId })).toEqual([]);
 });
 
-test("the owner is emailed about each added key, except the first while the project is being set up", async () => {
+test("the owner is emailed about each added key, also the first one of a project with no data yet", async () => {
   vi.stubEnv("RESEND_API_KEY", "re_test");
   const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 200 }));
   const t = convexTest(schema, modules);
@@ -136,12 +136,12 @@ test("the owner is emailed about each added key, except the first while the proj
     return fetchMock.mock.calls.filter(([url]) => String(url) === "https://api.resend.com/emails").map(([, init]) => JSON.parse(String(init?.body)) as { to: string[]; text: string });
   };
   await signIn(t, owner, projectId, "Laptop");
-  expect(await mails()).toEqual([]);
+  expect(await mails()).toHaveLength(1);
   await signIn(t, owner, projectId, "Desktop");
   const sent = await mails();
-  expect(sent).toHaveLength(1);
-  expect(sent[0].to).toEqual(["owner@example.com"]);
-  expect(sent[0].text).toContain('"Desktop"');
+  expect(sent.map((mail) => mail.to)).toEqual([["owner@example.com"], ["owner@example.com"]]);
+  expect(sent[0].text).toContain('"Laptop"');
+  expect(sent[1].text).toContain('"Desktop"');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });

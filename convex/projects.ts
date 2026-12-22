@@ -497,7 +497,7 @@ export async function addProjectKey(ctx: MutationCtx, project: Doc<"projects">, 
   const now = Date.now();
   const name = cleanKeyName(keyName) || `Terminal, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
   const last4 = plaintextApiKey.slice(-4);
-  await ctx.db.insert("projectApiKeys", {
+  const keyId = await ctx.db.insert("projectApiKeys", {
     projectId: project._id,
     name,
     hash: await hmacSha256(plaintextApiKey),
@@ -509,10 +509,8 @@ export async function addProjectKey(ctx: MutationCtx, project: Doc<"projects">, 
   });
   await ctx.db.insert("auditLogs", { projectId: project._id, actorId: identity.subject, actorEmail: identity.email, action: "api_key.added", resource: "apiKey", summary: `API key "${name}" (ending ${last4}) added by terminal sign-in`, createdAt: now });
   const ownerId = projectOwner(project);
-  // The first sign-in of a project with no data yet is its own setup, so it sends no notice.
-  const settingUp = existing.length === 0 && !lastKeyUse(project);
-  if (ownerId && !settingUp && !isInternalProject(project)) {
-    await ctx.scheduler.runAfter(0, internal.keyAddedEmail.send, { projectId: project._id, projectName: project.name, ownerId, keyName: name, last4, addedBy: identity.email });
+  if (ownerId && !isInternalProject(project)) {
+    await ctx.scheduler.runAfter(0, internal.keyAddedEmail.send, { projectId: project._id, projectName: project.name, ownerId, keyId, keyName: name, last4, addedBy: identity.email });
   }
   return true;
 }

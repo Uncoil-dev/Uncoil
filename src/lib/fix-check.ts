@@ -1,6 +1,6 @@
 import { MAX_RESOLVED_IN_QUERY, unresolvedGroupCondition } from "./error-group-resolution";
 import { ERROR_GROUP_ID, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
-import { ENDED_WITH_RUN_END } from "./trace-list-sql";
+import { ENDED_WITH_RUN_END, STEP_ORDER } from "./trace-list-sql";
 
 /** Fewer runs than this after the fix are too few to call it. */
 export const MIN_RUNS_AFTER = 20;
@@ -121,7 +121,7 @@ export async function errorGroupOfRun(projectId: string, runId: string) {
   const [row] = await tinybirdRows<{ id: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id FROM spans
     WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' AND ${IS_ERROR}
-    ORDER BY createdAt, spanId LIMIT 1`);
+    ORDER BY ${STEP_ORDER} LIMIT 1`);
   return row?.id ?? null;
 }
 

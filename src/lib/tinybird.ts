@@ -5,6 +5,7 @@ import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, L
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
+import { START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
@@ -127,11 +128,8 @@ export function clampDays(days: number, fallback = 30, maxDays = 365) {
   return Math.min(Math.max(whole, 1), maxDays);
 }
 
-// The spans table stores DateTime at second precision. Keep the fractional part
+// The spans table stores DateTime at second precision. Keep the fractional part (START_MS)
 // alongside the row so two steps in one second can still be read in start order.
-const START_MS = "uncoil.start_ms";
-const STEP_ORDER = `tuple(createdAt, JSONExtractUInt(metadata, '${START_MS}'), spanId)`;
-
 function encodeSpan(span: Parameters<typeof ingestSpan>[0]) {
   const ms = new Date(span.createdAt).getUTCMilliseconds();
   if (!ms && !Object.hasOwn(span.metadata ?? {}, START_MS)) return JSON.stringify(span);
@@ -246,8 +244,18 @@ export async function getSpansForRun(runId: string, projectId: string) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return (data.data as SpanRow[]).map(restorePrecision)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
+  return inStartOrder((data.data as SpanRow[]).map(restorePrecision));
+}
+
+/** Steps by start time. Steps of the same millisecond go parent first, then by id so the order never changes between loads. */
+function inStartOrder(spans: SpanRow[]) {
+  const byId = new Map(spans.map((span) => [span.spanId, span]));
+  const depth = (span: SpanRow) => {
+    const seen = new Set([span.spanId]);
+    for (let parent = byId.get(span.parentSpanId); parent && !seen.has(parent.spanId); parent = byId.get(parent.parentSpanId)) seen.add(parent.spanId);
+    return seen.size;
+  };
+  return spans.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || depth(a) - depth(b) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
 }
 
 /** Input, output and metadata of one stored span, for background jobs whose event carries only ids. */
@@ -629,8 +637,8 @@ const EXTRA_COLUMNS: Record<string, { sql: string; numeric?: boolean }> = {
   ttftMs: { sql: `minIf(ttftMs, ttftMs > 0)`, numeric: true },
   retries: { sql: `sum(retryCount)`, numeric: true },
   timeouts: { sql: `countIf(timedOut)`, numeric: true },
-  firstErrorType: { sql: `argMinIf(errorType, createdAt, ${IS_ERROR})` },
-  firstErrorMessage: { sql: `substring(argMinIf(errorMessage, createdAt, ${IS_ERROR}), 1, 200)` },
+  firstErrorType: { sql: `argMinIf(errorType, ${STEP_ORDER}, ${IS_ERROR})` },
+  firstErrorMessage: { sql: `substring(argMinIf(errorMessage, ${STEP_ORDER}, ${IS_ERROR}), 1, 200)` },
   tools: { sql: `arrayStringConcat(arraySlice(arraySort(groupUniqArrayIf(toolName, toolName != '')), 1, 6), ', ')` },
   models: { sql: `arrayStringConcat(arraySlice(arraySort(groupUniqArrayIf(spans.modelId, spans.modelId != '')), 1, 4), ', ')` },
   rootType: { sql: `anyIf(${STEP_TYPE}, parentSpanId = '')` },
@@ -646,7 +654,7 @@ export function metadataKey(value: string) {
 
 function metadataValueSql(key: string) {
   const value = `substring(replaceRegexpAll(JSONExtractRaw(metadata, '${sqlString(key)}'), '^"|"$', ''), 1, 200)`;
-  return `argMinIf(${value}, tuple(createdAt, spanId), JSONExtractRaw(metadata, '${sqlString(key)}') != '')`;
+  return `argMinIf(${value}, ${STEP_ORDER}, JSONExtractRaw(metadata, '${sqlString(key)}') != '')`;
 }
 
 export type ListOptions = { extras?: string[]; meta?: string[] };
@@ -938,7 +946,8 @@ export type BackfillRun = { runId: string; spanId: string; spanType: string; mod
  */
 export async function backfillRuns(projectId: string, fromMs: number, toMs: number, limit: number, runIds?: string[]) {
   const where = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(toMs / 1000)})${runIds ? ` AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(",")})` : ""}`;
-  const last = `tuple(spanType = 'run_end', createdAt)`;
+  // spans.x is the stored column: plain spanType and spanId would mean the results of the same name below, which ClickHouse refuses.
+  const last = `tuple(spans.spanType = 'run_end', createdAt, ${START_MS_EXPR}, spans.spanId)`;
   const text = runIds ? `substring(argMax(input, ${last}), 1, 8000) AS input, substring(argMax(output, ${last}), 1, 8000) AS output` : `'' AS input, '' AS output`;
   const [rows, total] = await Promise.all([
     tinybirdRows<BackfillRun>(`SELECT runId, argMax(spanId, ${last}) AS spanId, argMax(spanType, ${last}) AS spanType, argMax(modelId, ${last}) AS modelId, ${text}
@@ -1026,7 +1035,7 @@ type FlowRow = { runId: string; steps: Array<[string, string, string, string, nu
 /** Stream one run at a time: no raw span payloads or whole-range arrays are held in the server. */
 async function* flowRuns(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);
-  const sql = `SELECT runId, groupArray(tuple(spanId, parentSpanId, spanType, ${STEP_NAME}, latencyMs, costUsd, toUnixTimestamp(createdAt) * 1000, toUInt8(${IS_ERROR}))) AS steps
+  const sql = `SELECT runId, groupArray(tuple(spanId, parentSpanId, spanType, ${STEP_NAME}, latencyMs, costUsd, toUnixTimestamp(createdAt) * 1000 + ${START_MS_EXPR}, toUInt8(${IS_ERROR}))) AS steps
     FROM spans WHERE ${where} AND runId IN (${matchingRunIds(where, having)}) GROUP BY runId ORDER BY min(createdAt), runId`;
   const convert = (row: FlowRow) => ({ runId: row.runId, steps: row.steps.map(([id, parentSpanId, type, name, latencyMs, costUsd, startedAt, failed]): FlowStep => ({ id, parentSpanId, type, name, latencyMs: Number(latencyMs), costUsd: Number(costUsd), startedAt: Number(startedAt), failed: Boolean(failed) })) });
   if (!CLICKHOUSE_URL) {
@@ -1135,17 +1144,25 @@ export type AgentPath = {
 };
 
 /**
- * One row per run with its path: the steps in start order (steps in the same second ordered by name so a run always
- * gets the same path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
+ * Batch number of each step in `ordered`. Steps that ran side by side share one: same parent, started within a second
+ * of each other, and the step before had not finished. They have no fixed order, so the path lists them by name.
+ */
+const PATH_BATCHES = `arrayCumSum(arrayMap((x, before) -> NOT (x.4 = before.4 AND x.1 < before.1 + greatest(1, least(1000, before.5))), ordered, arrayPushFront(arrayPopBack(ordered), ordered[1])))`;
+
+/**
+ * One row per run with its path: the steps in start order (parallel steps by name, so a run always gets the same
+ * path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
  */
 function pathRunsSql(where: string, having = "") {
   return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, totalCostUsd FROM (
-      SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
-        ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
-        arraySort(groupArrayIf(tuple(createdAt, ${NODE_KEY}, parentSpanId = ''), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
-        arrayCompact(arrayMap(x -> x.2, if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw))) AS full,
+      SELECT * EXCEPT (ordered), arrayCompact(arrayMap(x -> x.2, arraySort((x, batch) -> (batch, x.2), ordered, ${PATH_BATCHES}))) AS full,
         arraySlice(full, 1, ${PATH_MAX_STEPS}) AS path, length(full) > ${PATH_MAX_STEPS} AS truncated
-      FROM ${uniqueSpans(where)} GROUP BY runId ${having})`;
+      FROM (
+        SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
+          ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
+          arraySort(groupArrayIf(tuple(toUnixTimestamp(createdAt) * 1000 + startMs, ${NODE_KEY}, parentSpanId = '', cityHash64(parentSpanId), latencyMs), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
+          if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw) AS ordered
+        FROM ${uniqueSpans(where, `*, ${START_MS_EXPR} AS startMs`)} GROUP BY runId ${having}))`;
 }
 
 /** Path id of one run, the same id the Tracing path filter uses, or null when the run has no steps. */
@@ -1585,10 +1602,11 @@ export async function traceSteps(projectId: string, filters: TraceListFilters, g
 
 /** One page of raw rows for a project data export, oldest first. */
 export async function exportAnalyticsPage(table: "spans" | "evaluation_scores", projectId: string, offset: number, limit = 2000) {
-  const order = table === "spans" ? "createdAt, spanId" : "createdAt, scoreId";
+  const order = table === "spans" ? `createdAt, ${START_MS_EXPR}, spanId` : "createdAt, scoreId";
   const res = await analyticsSql(`SELECT * FROM ${table} WHERE projectId = '${sqlString(projectId)}' ORDER BY ${order} LIMIT ${Math.floor(limit)} OFFSET ${Math.floor(offset)}`);
   if (!res.ok) throw new Error(`Analytics export failed: ${res.status}`);
-  return ((await res.json()).data ?? []) as Record<string, unknown>[];
+  const rows = ((await res.json()).data ?? []) as Record<string, unknown>[];
+  return table === "spans" ? (rows as unknown as SpanRow[]).map(restorePrecision) as unknown as typeof rows : rows;
 }
 
 /** Permanently removes every analytics row that belongs to a project. */

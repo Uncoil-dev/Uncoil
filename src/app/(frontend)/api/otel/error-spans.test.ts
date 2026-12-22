@@ -9,6 +9,7 @@ const stubs: Record<string, string> = {
   "next/server": `export const after = () => undefined;`,
   "@/lib/span-pipeline": `
     export const persistSpan = async (span) => { globalThis.__sent.push({ data: span }); return { created: true }; };`,
+  "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
   "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "convex/_generated/api": `
     export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused", markApiKeyUsed: "markApiKeyUsed" } };`,

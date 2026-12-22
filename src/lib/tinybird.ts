@@ -250,6 +250,14 @@ export async function getSpansForRun(runId: string, projectId: string) {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
 }
 
+/** Tokens and cost the stored steps of these runs already count, one row per step. */
+export async function getStoredUsage(projectId: string, runIds: string[]) {
+  const rows = await tinybirdRows<{ runId: string; spanId: string; parentSpanId: string; inputTokens: number; outputTokens: number; costUsd: number }>(
+    `SELECT runId, spanId, parentSpanId, inputTokens, outputTokens, costUsd FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(", ")}) LIMIT 1 BY runId, spanId, streamSequence`,
+  );
+  return rows.map((row) => ({ ...row, inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens), costUsd: Number(row.costUsd) }));
+}
+
 /** Input, output and metadata of one stored span, for background jobs whose event carries only ids. */
 export async function getStoredSpanText(projectId: string, runId: string, spanId: string, streamSequence = 0) {
   const sql = `SELECT input, output, metadata FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' AND spanId = '${sqlString(spanId)}' AND streamSequence = ${Math.max(0, Math.floor(Number(streamSequence) || 0))} LIMIT 1`;

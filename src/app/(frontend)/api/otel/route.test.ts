@@ -33,6 +33,7 @@ const stubs: Record<string, string> = {
       globalThis.__sent.push({ data: span });
       return { created: true };
     };`,
+  "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
   "@/lib/crash-report": `
     export const reportHandledError = async (where) => { globalThis.__reported.push(where); };`,
   "@/lib/redis-cache": `

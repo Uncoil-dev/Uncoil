@@ -4,10 +4,10 @@ import { beforeEach, expect, test, vi } from "vitest";
 import schema from "../../../../../convex/schema";
 
 // The route, the span pipeline and the Convex run summary run for real here; only the services behind them are replaced.
-const services = vi.hoisted(() => ({ convex: null as unknown, stored: [] as { spanId: string; createdAt: string; latencyMs: number }[] }));
+const services = vi.hoisted(() => ({ convex: null as unknown, stored: [] as { spanId: string; runId: string; parentSpanId: string; createdAt: string; latencyMs: number; inputTokens: number; outputTokens: number; costUsd: number }[] }));
 vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
-vi.mock("@/lib/tinybird", () => ({ ingestSpan: async (row: (typeof services.stored)[number]) => { services.stored.push(row); } }));
+vi.mock("@/lib/tinybird", () => ({ ingestSpan: async (row: (typeof services.stored)[number]) => { services.stored.push(row); }, getStoredUsage: async () => [...services.stored] }));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: async () => undefined } }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: async (where: string, error: unknown) => { throw new Error(where, { cause: error }); } }));
 vi.mock("@/lib/redis-cache", () => ({
@@ -85,4 +85,35 @@ test.each([
 test("a failed root ends the run at its own end time", async () => {
   await send(plan, root(true));
   expect(await run()).toEqual({ status: "failed", spans: 2, startedMs: 0, durationMs: 4000 });
+});
+
+// gpt-4o list price: 1,000 input and 500 output tokens cost $0.0075.
+const genAi = (spanId: string, parentSpanId: string | undefined, operation: string, calls: number, extra: { text?: string; failed?: boolean } = {}) => ({
+  ...span(spanId, parentSpanId, 0, 1000, extra.failed),
+  attributes: Object.entries({
+    "gen_ai.operation.name": operation, "gen_ai.request.model": "gpt-4o",
+    "gen_ai.usage.input_tokens": String(calls * 1000), "gen_ai.usage.output_tokens": String(calls * 500),
+    ...(extra.text ? { "gen_ai.prompt": extra.text } : {}),
+  }).map(([key, stringValue]) => ({ key, value: { stringValue } })),
+});
+const m1 = genAi("m1", "loop", "chat", 1);
+const m2 = genAi("m2", "loop", "chat", 1);
+// A framework step without content is not stored, but it links the model calls to the agent.
+const loop = { ...span("loop", "agent", 0, 1000), attributes: [] };
+
+test.each([
+  ["a root agent without text", [[m1, m2, loop, genAi("agent", undefined, "invoke_agent", 2)]], 2],
+  ["a root agent with text", [[m1, m2, loop, genAi("agent", undefined, "invoke_agent", 2, { text: "hi" })]], 2],
+  ["a root agent that arrives in a later batch", [[m1], [m2, loop], [genAi("agent", undefined, "invoke_agent", 2)]], 2],
+  ["a nested agent that failed", [[m1, loop, genAi("agent", "root", "invoke_agent", 1, { failed: true }), root()]], 1],
+  ["an agent inside an agent", [[m1, loop, genAi("agent", "outer", "invoke_agent", 1, { text: "hi" }), genAi("outer", undefined, "invoke_agent", 3)]], 3],
+  ["a root agent whose model calls never arrive", [[genAi("agent", undefined, "invoke_agent", 2)]], 2],
+  ["a root agent with one model call missing", [[m1, loop, genAi("agent", undefined, "invoke_agent", 2)]], 2],
+])("%s counts each model call once", async (_case, batches, calls) => {
+  for (const batch of batches) await send(...batch);
+  const total = (key: "inputTokens" | "outputTokens" | "costUsd") => services.stored.reduce((sum, row) => sum + row[key], 0);
+  expect([total("inputTokens"), total("outputTokens")]).toEqual([calls * 1000, calls * 500]);
+  expect(total("costUsd")).toBeCloseTo(calls * 0.0075, 6);
+  const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
+  expect(row.totalCostUsd).toBeCloseTo(calls * 0.0075, 6);
 });

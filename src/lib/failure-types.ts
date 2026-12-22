@@ -191,7 +191,9 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
   }
   // An empty answer only counts when other steps recorded text, so runs with payload capture off are not flagged.
   const captured = spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));
-  if ((!text && captured) || REFUSAL.test(text)) {
+  // The run's last model step must have an input recorded: one with neither input nor output was sent without its content.
+  const endedEmpty = !text && captured && answer === models[0] && Boolean(answer.input);
+  if (endedEmpty || REFUSAL.test(text)) {
     return label("gave_up", false, answer.spanId, text ? "The final answer was a refusal" : "The run ended with an empty answer");
   }
   if (LEAK.test(text)) {

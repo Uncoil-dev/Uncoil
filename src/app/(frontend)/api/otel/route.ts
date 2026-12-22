@@ -21,6 +21,8 @@ import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
+import { takeOffUsageInside } from "@/lib/otel-agent-usage";
+import { getStoredUsage } from "@/lib/tinybird";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -624,6 +626,9 @@ async function handlePost(request: NextRequest) {
 
   // Map OTel spans → internal span payloads
   const pending: SpanEvent[] = [];
+  /** Agent steps that report usage of their own, per run. */
+  const agentsWithUsage = new Map<string, SpanEvent[]>();
+  const parentsInRequest: [string, string][] = [];
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
@@ -631,6 +636,7 @@ async function handlePost(request: NextRequest) {
     for (const scopeSpans of resourceSpans.scopeSpans ?? []) {
       for (const otelSpan of scopeSpans.spans ?? []) {
         const attrs = mapSpanAttributes(otelSpan.attributes);
+        parentsInRequest.push([otelSpan.spanId, otelSpan.parentSpanId ?? ""]);
         // Run status is read from spanType alone, so a failed span (status code 2) is sent
         // as "error" and its original type is kept in metadata.
         addResourceMetadata(attrs.metadata, resourceSpans.resource?.attributes);
@@ -709,7 +715,24 @@ async function handlePost(request: NextRequest) {
         };
 
         pending.push(payload);
+        // `ai.span.type` is set by hand, so usage on such a step is taken as its own.
+        const isAgent = attrs.spanType === "internal" && getAttr(otelSpan.attributes, "ai.span.type") === undefined;
+        if (isAgent && inputTokens + outputTokens + cost.costUsd > 0) agentsWithUsage.set(runId, [...(agentsWithUsage.get(runId) ?? []), payload]);
       }
+    }
+  }
+
+  // Model calls end before the agent around them, so earlier exports may hold steps of the same run.
+  if (agentsWithUsage.size > 0) {
+    const stored = await getStoredUsage(projectDocId, [...agentsWithUsage.keys()]).catch(async (error) => {
+      await reportHandledError("POST /api/otel stored usage", error);
+      return [];
+    });
+    const inRequest = new Set(pending.map((span) => span.spanId));
+    for (const [runId, agents] of agentsWithUsage) {
+      const earlier = stored.filter((step) => step.runId === runId && !inRequest.has(step.spanId));
+      const parents = new Map([...earlier.map((step): [string, string] => [step.spanId, step.parentSpanId]), ...parentsInRequest]);
+      takeOffUsageInside(agents, [...earlier, ...pending.filter((span) => span.runId === runId)], parents);
     }
   }
 

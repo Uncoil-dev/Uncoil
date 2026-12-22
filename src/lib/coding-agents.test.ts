@@ -22,6 +22,11 @@ describe("savingsTips", () => {
     expect(tip.detail).toContain("$20.00");
   });
 
+  it("prices a dotted Opus name at its own rate, not an older Opus that shares the start", () => {
+    const tip = (key: string) => savingsTips(base, { ...none, models: [modelRow(key, 60, 20, 300)] })[0];
+    expect(tip("anthropic/claude-opus-4.6").savingUsd).toBeCloseTo(tip("claude-opus-4-6").savingUsd!, 6);
+  });
+
   it("skips the model tip for Sonnet spend and unknown models", () => {
     const models = [modelRow("claude-sonnet-5-5", 60, 50, 300), modelRow("opus-local", 9, 9, 3)];
     expect(savingsTips(base, { ...none, models })).toEqual([]);

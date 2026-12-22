@@ -94,6 +94,14 @@ test("suggested prices do not give a newer or pro model an older model's rate", 
   assert.equal(findPrice("gpt-5.2-pro", SUGGESTED_PRICES)?.pattern, "gpt-5.2-pro");
 });
 
+test("a price saved for the name as written beats one that only matches after the dot is rewritten", () => {
+  const rows = [price("claude-haiku-4-5", 1), price("claude-haiku-4.5", 2)];
+  for (const prices of [rows, [...rows].reverse()]) {
+    assert.equal(findPrice("anthropic/claude-haiku-4.5", prices)?.inputPerM, 2);
+    assert.equal(findPrice("claude-haiku-4-5", prices)?.inputPerM, 1);
+  }
+});
+
 test("findPrice matches Bedrock ids with region and vendor prefixes", () => {
   const prices = [price("claude-3-5-sonnet", 3, 15), price("llama3-70b", 2.65, 3.5)];
   assert.equal(findPrice("anthropic.claude-3-5-sonnet-20240620-v1:0", prices)?.pattern, "claude-3-5-sonnet");

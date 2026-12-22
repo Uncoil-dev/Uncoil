@@ -99,10 +99,17 @@ export function findPrice(modelId: string | undefined, prices: ModelPrice[] | un
   if (!prices?.length) return null;
   const candidates = idCandidates(modelId);
   let best: ModelPrice | null = null;
+  let bestLength = 0;
+  let bestAt = 0;
   for (const price of prices) {
     const pattern = price.pattern.trim().toLowerCase();
-    if (!pattern || (best && pattern.length <= best.pattern.trim().length)) continue;
-    if (candidates.some((candidate) => candidate.startsWith(pattern))) best = price;
+    if (!pattern) continue;
+    // Candidates run from the id as written to its rewrites, so between equally long names the earlier match wins.
+    const at = candidates.findIndex((candidate) => candidate.startsWith(pattern));
+    if (at === -1 || pattern.length < bestLength || (pattern.length === bestLength && at >= bestAt)) continue;
+    best = price;
+    bestLength = pattern.length;
+    bestAt = at;
   }
   return best;
 }

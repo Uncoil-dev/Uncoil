@@ -18,6 +18,15 @@ describe("cost doctor", () => {
     expect(fix.title).toContain(cheaper.name);
   });
 
+  it("never suggests a retired model", () => {
+    const suggested = (id: string) => cheaperModel(getModel(id)!)?.id;
+    expect(suggested("claude-fable-5")).toBe("claude-sonnet-4-6");
+    expect(suggested("claude-fable-5-1")).toBe("claude-sonnet-4-6");
+    expect(suggested("gpt-4.1-mini")).toBe("gpt-6-luna");
+    expect(suggested("claude-opus-4-1")).toBe("claude-opus-4-6");
+    expect(suggested("claude-opus-4")).toBe("claude-opus-4-6");
+  });
+
   it("ignores too few small calls, unknown models and models with nothing cheaper", () => {
     const rows = [usage({ smallCalls: 5, smallCostUsd: 5 }), usage({ model: "my-private-model", smallCalls: 500, smallCostUsd: 5 }), usage({ model: "gpt-5-nano", smallCalls: 500, smallCostUsd: 5 })];
     expect(rankCostFixes({ models: rows, duplicates: [], retries: [] })).toEqual([]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFeed, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup } from "./home-feed";
+import { buildFeed, failingGroups, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup } from "./home-feed";
 
 const now = Date.parse("2026-12-12T12:00:00Z");
 const since = Date.parse("2026-12-12T03:00:00Z");
@@ -15,6 +15,19 @@ describe("buildFeed", () => {
     expect(item).toMatchObject({ tone: "bad", title: "New problem: search_orders · TimeoutError", at: Date.parse("2026-12-12T11:00:00Z") });
     expect(item.detail).toBe("Tool took longer than 30s. 14 runs failed this way, 9 users hit.");
     expect(item.actions[0]).toEqual({ label: "Open the 14 runs", href: "/dashboard/p1/tracing?errorGroup=g1&range=7d" });
+  });
+
+  it("counts only runs that ended failed, and leaves out errors that no run failed on", () => {
+    const groups = failingGroups([
+      group({ id: "live", traces: 1, runningTraces: 1 }),
+      group({ id: "saved", traces: 2, recoveredTraces: 2 }),
+      group({ id: "mixed", traces: 5, recoveredTraces: 1, runningTraces: 1 }),
+      group({ id: "fixed", traces: 1, recoveredTraces: 1, resolved: true }),
+    ]);
+    expect(groups.map((g) => [g.id, g.traces])).toEqual([["mixed", 3], ["fixed", 1]]);
+    const [item] = feed({ groups });
+    expect(item.detail).toContain("3 runs failed this way");
+    expect(item.actions[0]).toEqual({ label: "Open the 3 runs", href: "/dashboard/p1/tracing?errorGroup=mixed&failedOnly=1&range=7d" });
   });
 
   it("leaves out what happened before the last visit and folds older open problems into one line", () => {

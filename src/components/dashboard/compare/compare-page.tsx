@@ -6,9 +6,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { alignSteps, bundleErrors, describeDivergence, pathLine, isFailed, MIN_SAMPLE, pickWinners, stepName, stepType, totals, type AlignedRow, type DiffSpan, type GroupRow, type RunTotals } from "@/lib/trace-diff";
 import { RANGES } from "../tracing/time-range-picker";
-import { compactNumber, comparePair, formatCost, formatDuration, relativeTime, runEndedFailed } from "../tracing/format";
+import { compactNumber, comparePair, formatCost, formatDuration, relativeTime, runOutcome } from "../tracing/format";
 
-type RunOption = { runId: string; traceName: string; startedAt: string; durationMs: number; errorCount: number; recovered?: number; totalCostUsd: number; modelId: string };
+type RunOption = { runId: string; traceName: string; startedAt: string; durationMs: number; errorCount: number; recovered?: number; running?: number | boolean; totalCostUsd: number; modelId: string };
 type Tab = "runs" | "groups";
 
 const field = "h-8 rounded border border-[#262C35] bg-[#0E1115] px-2 text-[13px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
@@ -152,7 +152,7 @@ function RunPicker({ label, hint, value, runs, onChange, clock }: { label: strin
         {runs && runs.length > 0 && !value ? <option value="">Pick a run</option> : null}
         {!runs ? <option value="">Loading runs…</option> : null}
         {value && !known ? <option value={value}>{value}</option> : null}
-        {runs?.map((run) => <option key={run.runId} value={run.runId}>{runEndedFailed(run) ? "Failed" : run.errorCount > 0 ? "Recovered" : "OK"} · {run.traceName || run.runId.slice(0, 8)} · {formatDuration(run.durationMs)} · {formatCost(run.totalCostUsd)} · {relativeTime(run.startedAt, clock)}</option>)}
+        {runs?.map((run) => <option key={run.runId} value={run.runId}>{{ running: "Running", failed: "Failed", recovered: "Recovered", ok: "OK" }[runOutcome(run)]} · {run.traceName || run.runId.slice(0, 8)} · {formatDuration(run.durationMs)} · {formatCost(run.totalCostUsd)} · {relativeTime(run.startedAt, clock)}</option>)}
       </select>
       <input type="text" aria-label={`Paste a run ID for ${label}`} placeholder="or paste a run ID and press Enter" maxLength={200}
         onKeyDown={(event) => { if (event.key === "Enter") { const id = event.currentTarget.value.trim(); if (id) { onChange(id); event.currentTarget.value = ""; } } }}

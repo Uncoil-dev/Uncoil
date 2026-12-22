@@ -5,6 +5,8 @@ import type { AgentVersions } from "@/lib/tinybird";
 
 export type FeedGroup = {
   id: string; tool: string; errorType: string; message: string; traces: number; users: number; firstSeen: string; lastSeen: string;
+  /** Runs that hit the error but got past it, and runs still going. Neither ended failed. */
+  recoveredTraces?: number; runningTraces?: number;
   resolved?: boolean; cameBack?: boolean;
   fixCheck?: { status: string; since: string; runsAfter: number; failedAfter: number };
 };
@@ -21,6 +23,23 @@ const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n ==
 const pct = (rate: number) => `${Math.round(rate * 100)}%`;
 const name = (g: FeedGroup) => `${g.tool} · ${g.errorType}`;
 
+/**
+ * Error groups as problems: `traces` counts only the runs that ended failed, and an open group with none is left out,
+ * because an agent that is still running or got past the error does not need fixing first.
+ */
+export function failingGroups(groups: FeedGroup[]): FeedGroup[] {
+  return groups.flatMap((g) => {
+    const failed = g.traces - (g.recoveredTraces ?? 0) - (g.runningTraces ?? 0);
+    if (g.resolved) return [g];
+    return failed > 0 ? [{ ...g, traces: failed }] : [];
+  });
+}
+
+/** The runs a problem counts. Failed runs only when others hit the same error, so the list matches the number. */
+export function groupFilters(g: FeedGroup): Record<string, string> {
+  return { errorGroup: g.id, ...(!g.resolved && (g.recoveredTraces || g.runningTraces) ? { failedOnly: "1" } : {}) };
+}
+
 /** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. */
 export function buildFeed({ projectId, since, groups, versions, alerts, firstVisit = false }: {
   projectId: string; since: number; groups: FeedGroup[]; versions: AgentVersions[]; alerts: FeedAlert[];
@@ -36,7 +55,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firstVis
     if (g.cameBack && last >= since) {
       items.push({ id: `back:${g.id}`, at: last, tone: "bad", title: `Came back: ${name(g)}`,
         detail: `You marked it fixed, but it showed up again. ${plural(g.traces, "run")} hit it in the last ${FEED_DAYS} days.`,
-        actions: [{ label: "Open the runs", href: runs({ errorGroup: g.id }) }] });
+        actions: [{ label: "Open the runs", href: runs(groupFilters(g)) }] });
     } else if (g.resolved) {
       const fixedAt = g.fixCheck ? parseTime(g.fixCheck.since) : NaN;
       if (g.fixCheck?.status === "fixed" && fixedAt >= since) {
@@ -46,7 +65,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firstVis
     } else if (first >= since) {
       items.push({ id: `new:${g.id}`, at: first, tone: "bad", title: `New problem: ${name(g)}`,
         detail: `${g.message.charAt(0).toUpperCase()}${g.message.slice(1)}. ${plural(g.traces, "run")} failed this way${g.users ? `, ${plural(g.users, "user")} hit` : ""}.`,
-        actions: [{ label: g.traces === 1 ? "Open the run" : `Open the ${plural(g.traces, "run")}`, href: runs({ errorGroup: g.id }) }] });
+        actions: [{ label: g.traces === 1 ? "Open the run" : `Open the ${plural(g.traces, "run")}`, href: runs(groupFilters(g)) }] });
     } else if (last >= since || firstVisit) {
       older.push(g);
     }
@@ -59,7 +78,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firstVis
     const users = count(g.users);
     items.push({ id: `older:${g.id}`, at: parseTime(g.lastSeen), tone: "warn", title: `Still happening: ${name(g)}`,
       detail: `${g.message.charAt(0).toUpperCase()}${g.message.slice(1)}. ${plural(count(g.traces), "run")} in the last ${FEED_DAYS} days${users ? `, ${plural(users, "user")} hit` : ""}.`,
-      actions: [{ label: "Open the runs", href: runs({ errorGroup: g.id }) }] });
+      actions: [{ label: "Open the runs", href: runs(groupFilters(g)) }] });
   }
   if (ranked.length > 3) {
     items.push({ id: "older", at: Math.max(...ranked.slice(3).map((g) => parseTime(g.lastSeen))), tone: "warn",

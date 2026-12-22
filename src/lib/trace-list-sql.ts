@@ -18,18 +18,38 @@ export const ERROR_COUNT_EXPR = `arrayCount(id -> NOT has(groupArrayIf(parentSpa
  * back; a step that fails later than that still counts as failed.
  */
 export const ENDED_WITH_RUN_END = `(argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs + if(parentSpanId = '', 1000, 0), spanType IN ('run_end', 'error')) = 'run_end')`;
+const END_MS = `(toUnixTimestamp(createdAt) * 1000 + latencyMs)`;
 /**
- * A run that hit errors but whose closing step that ends last is run_end: a retry saved it. This is the same rule
- * as the stored run summary, so the trace list and the run page agree. A run with no closing step yet stays failed.
+ * A step that ends its run: run_end, or an error step. OpenTelemetry stores any failed step as an error step, so one
+ * inside a run (it has a parent and OpenTelemetry's 16-digit hex id) does not end it. `closesRun` in failed-steps.ts matches.
  */
-export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND ${ENDED_WITH_RUN_END})`;
-/** Over lean rows: a run that ended failed. Recovered runs keep their error count but are not failures. */
-export const FAILED_RUN = `(errorCount > 0 AND NOT recovered)`;
+const CLOSES_RUN = `(spanType = 'run_end' OR (spanType = 'error' AND NOT (parentSpanId != '' AND match(spanId, '^[0-9a-fA-F]{16}$'))))`;
+/** Nothing ended in the last five minutes. An end far in the future is a wrong clock and does not keep a run open. */
+const QUIET = `(countIf(${END_MS} BETWEEN (toUnixTimestamp(now()) - 300) * 1000 AND (toUnixTimestamp(now()) + 300) * 1000) = 0)`;
+/**
+ * A run still going: no closing step yet, and heard from in the last five minutes. Failed-run alerts wait the same way.
+ * The SDK setup check and the onboarding connection test send one step and no run_end, so they count as finished at once.
+ */
+export const RUNNING_EXPR = `(countIf(${CLOSES_RUN}) = 0 AND NOT ${QUIET} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`;
+/**
+ * The run never sent a closing step and the last step to end went well, so failed-run alerts do not count it as failed.
+ * Starts are stored in whole seconds, so ends less than a second apart cannot be ordered and the run then counts as failed.
+ */
+const WENT_ON_AFTER_ERROR = `(countIf(${CLOSES_RUN}) = 0 AND ${QUIET} AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000)`;
+/**
+ * A run that hit errors but got past them: its closing step that ends last is run_end, or it went quiet without a
+ * closing step after a later step went well. This follows the stored run summary that failed-run alerts use.
+ */
+export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND (${ENDED_WITH_RUN_END} OR ${WENT_ON_AFTER_ERROR}))`;
+/** The columns FAILED_RUN reads, for any query with one row per run. */
+export const RUN_OUTCOME = `${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, ${RUNNING_EXPR} AS running`;
+/** Over lean rows: a run that ended failed. Recovered and running runs keep their error count but are not failures. */
+export const FAILED_RUN = `(errorCount > 0 AND NOT recovered AND NOT running)`;
 
 /** Run ids with a terminal failure in the supplied project and time scope. */
 export function failedRunIdsSql(scope: string) {
   return `SELECT runId FROM (
-    SELECT runId, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered
+    SELECT runId, ${RUN_OUTCOME}
     FROM spans WHERE ${scope} GROUP BY runId
   ) AS runOutcomes WHERE ${FAILED_RUN}`;
 }
@@ -73,8 +93,7 @@ export const LEAN_AGGREGATE = `
   max(createdAt) AS lastSeenAt,
   ${DURATION_EXPR} AS durationMs,
   count() AS spanCount,
-  ${ERROR_COUNT_EXPR} AS errorCount,
-  ${RECOVERED_EXPR} AS recovered,
+  ${RUN_OUTCOME},
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,
   sum(outputTokens) AS outputTokens`;
@@ -116,7 +135,7 @@ export function errorStepsSql(scope: string, where: string, having: string) {
   // A span stored twice (an SDK resend) is one failure.
   return `FROM ${uniqueSpans(`${scope} AND ${IS_ERROR}`)} INNER JOIN (
     SELECT runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents,
-      ${RECOVERED_EXPR} AS runRecovered, ${ERROR_COUNT_EXPR} AS errorCount,
+      ${RECOVERED_EXPR} AS runRecovered, ${RUNNING_EXPR} AS runRunning, ${ERROR_COUNT_EXPR} AS errorCount,
       ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,
       sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
     FROM ${uniqueSpans(where)} GROUP BY runId

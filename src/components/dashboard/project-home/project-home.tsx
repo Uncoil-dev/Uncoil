@@ -15,13 +15,13 @@ import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
 import { limitFeed } from "./feed-limit";
-import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem } from "./home-feed";
+import { buildFeed, failingGroups, FEED_DAYS, feedSince, groupFilters, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem } from "./home-feed";
 import { DayChart, LatestRuns, versionPins, type LatestRun } from "./day-chart";
 import { buildTiles, feedTag, latestVersions, topFailures, type DayStats, type Previous } from "./home-strip";
 
 type Day = { stats: DayStats; histogram: { buckets: { bucket: string; traces: number; errors: number }[] }; rows: LatestRun[] };
 type Money = { previous: Previous; models: { key: string; costUsd: number }[] };
-type Loaded = { groups: FeedGroup[]; versions: AgentVersions[]; day: Day; money: Money | null; windowStart: number };
+type Loaded = { groups: FeedGroup[]; openCapped: boolean; versions: AgentVersions[]; day: Day; money: Money | null; windowStart: number };
 
 const seenKey = (projectId: string) => `uncoil.home.seen.${projectId}`;
 const noSubscribe = () => () => {};
@@ -79,7 +79,8 @@ export function ProjectHome({ projectId }: { projectId: string }) {
           getJson<{ previous: Previous; groups: { model?: { key: string; costUsd: number }[] } }>(`${base}/costs?from=${windowStart}&to=${to}`).catch(() => null),
         ]);
         if (cancelled) return;
-        setData({ groups: errors.errorGroups?.groups ?? [], versions: versions.agents, windowStart,
+        const listed = errors.errorGroups?.groups ?? [];
+        setData({ groups: failingGroups(listed), openCapped: listed.length >= 20, versions: versions.agents, windowStart,
           day: { stats: day.stats, histogram: day.histogram, rows: day.rows ?? [] },
           money: costs ? { previous: costs.previous, models: costs.groups.model ?? [] } : null });
         setFailed(false);
@@ -101,7 +102,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   const tiles = data ? buildTiles({
     projectId, stats: data.day.stats, previous: data.money?.previous ?? null,
     openProblems: data.groups.filter((g) => !g.resolved).length,
-    openCapped: data.groups.length >= 20,
+    openCapped: data.openCapped,
     newProblems: items?.filter((item) => item.id.startsWith("new:")).length ?? 0,
     lastRun: data.day.rows[0] ? relativeTime(data.day.rows[0].startedAt, now) : "never",
   }) : null;
@@ -235,7 +236,7 @@ function Rail({ data, failed, projectId }: { data: Loaded | null; failed: boolea
       <RailPanel title={`Top failures, ${FEED_DAYS} days`} href={`${base}/failures`} page="Failures">
         {failures.length ? <ul>{failures.map((g) => (
           <li key={g.id} className="border-t border-[#161A20] first:border-t-0">
-            <Link href={tracingHref(projectId, FEED_DAYS, { errorGroup: g.id })} className="flex justify-between gap-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none">
+            <Link href={tracingHref(projectId, FEED_DAYS, groupFilters(g))} className="flex justify-between gap-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none">
               <span className="min-w-0 truncate">{g.tool} · {g.errorType}</span><span className="font-mono text-[#FF6B5E]">{g.traces.toLocaleString()}</span>
             </Link>
           </li>))}</ul> : empty}

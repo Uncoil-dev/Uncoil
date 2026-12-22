@@ -1,7 +1,7 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RUNNING_EXPR, RUN_OUTCOME, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -512,7 +512,7 @@ export type TraceListRow = {
   llmCalls?: number; toolCalls?: number; slowestStepMs?: number; slowestStepName?: string; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
   firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string;
   runId: string; traceName: string; startedAt: string; lastSeenAt: string; durationMs: number;
-  spanCount: number; errorCount: number; recovered?: number | boolean; totalCostUsd: number; inputTokens: number; outputTokens: number;
+  spanCount: number; errorCount: number; recovered?: number | boolean; running?: number | boolean; totalCostUsd: number; inputTokens: number; outputTokens: number;
   modelId: string; endUserId: string; sessionId: string; environment: string; release: string;
   tags: string[]; inputPreview: string; outputPreview: string;
 };
@@ -585,10 +585,10 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
 }
 
 // Shared by the full trace row and the lighter run-id filter so HAVING clauses mean the same thing in both.
-// A trace whose last span is more than 5 minutes old is finished even without a run_end span, so SDK runs that never send
-// one do not show as "running" forever. The SDK setup check and the onboarding connection test send one step and no run_end,
-// so they count as finished at once instead of showing as a run in progress for their first five minutes.
-const FINISHED_EXPR = `(startsWith(runId, 'doctor_') OR startsWith(runId, 'onboarding-') OR max(createdAt) < now() - INTERVAL 5 MINUTE OR countIf(spanType = 'run_end') > 0 OR countIf(parentSpanId = '' AND ${IS_ERROR}) > 0 OR argMaxIf(lower(JSONExtractString(metadata, 'status')), createdAt, parentSpanId = '' AND JSONExtractString(metadata, 'status') != '') NOT IN ('', 'running', 'pending', 'queued', 'in_progress', 'started'))`;
+// A trace quiet for 5 minutes is finished even without a run_end span, so SDK runs that never send one do not show as
+// "running" forever. A final status in the root's metadata also finishes it; only queries that already read the wide
+// metadata column can check that.
+const FINISHED_EXPR = `(NOT ${RUNNING_EXPR} OR argMaxIf(lower(JSONExtractString(metadata, 'status')), createdAt, parentSpanId = '' AND JSONExtractString(metadata, 'status') != '') NOT IN ('', 'running', 'pending', 'queued', 'in_progress', 'started'))`;
 
 /** Run ids of every trace matching the filters, for queries that aggregate steps instead of traces. */
 function matchingRunIds(where: string, having: string) {
@@ -605,8 +605,7 @@ const TRACE_AGGREGATE = `
   max(createdAt) AS lastSeenAt,
   ${DURATION_EXPR} AS durationMs,
   count() AS spanCount,
-  ${ERROR_COUNT_EXPR} AS errorCount,
-  ${RECOVERED_EXPR} AS recovered,
+  ${RUN_OUTCOME},
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,
   sum(outputTokens) AS outputTokens,
@@ -856,6 +855,8 @@ export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
   count: number; traces: number; firstSeen: string; lastSeen: string;
   recoveredTraces?: number;
+  /** Traces still going, which may yet recover. */
+  runningTraces?: number;
   /** Distinct end users whose traces hit this error; steps without a user id are not counted. */
   users: number;
   /** Release of the earliest and latest error in the group; only present when those steps carry a release. */
@@ -888,8 +889,8 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,
-      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, tuple(NOT runRecovered, createdAt)) AS sampleRunId,
-      count() AS count, uniqExact(runId) AS traces, uniqExactIf(runId, runRecovered) AS recoveredTraces, uniqExactIf(endUserId, endUserId != '') AS users,
+      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, tuple(NOT runRecovered AND NOT runRunning, createdAt)) AS sampleRunId,
+      count() AS count, uniqExact(runId) AS traces, uniqExactIf(runId, runRecovered) AS recoveredTraces, uniqExactIf(runId, runRunning) AS runningTraces, uniqExactIf(endUserId, endUserId != '') AS users,
       min(createdAt) AS firstSeen, max(createdAt) AS lastSeen,
       argMinIf(release, createdAt, release != '') AS firstRelease, argMaxIf(release, createdAt, release != '') AS lastRelease, count() OVER () AS totalGroups
     ${errorStepsSql(rangeScope(projectId, filters), where, having)}
@@ -900,7 +901,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     total: Number(rows[0]?.totalGroups ?? 0),
     groups: rows.map((row): ErrorGroup => ({
       id: row.id, tool: row.tool, errorType: row.errorType, message: row.message, sample: row.sample, sampleRunId: row.sampleRunId || undefined,
-      count: Number(row.count), traces: Number(row.traces), recoveredTraces: Number(row.recoveredTraces ?? 0), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
+      count: Number(row.count), traces: Number(row.traces), recoveredTraces: Number(row.recoveredTraces ?? 0), runningTraces: Number(row.runningTraces ?? 0), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
     })),
   };
 }
@@ -911,9 +912,9 @@ export const TOPIC_TRACE_LIMIT = 2000;
 /** The first input and error or timeout flag of the newest traces matching the filters, plus how many traces matched. */
 export async function traceTopicInputs(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);
-  const rows = await tinybirdRows<{ runId: string; firstInput: string; errorCount: number; recovered: number; timeoutCount: number; matched: number }>(`
-    SELECT runId, firstInput, errorCount, recovered, timeoutCount, count() OVER () AS matched FROM (
-      SELECT runId, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, countIf(timedOut) AS timeoutCount,
+  const rows = await tinybirdRows<{ runId: string; firstInput: string; errorCount: number; recovered: number; running: number; timeoutCount: number; matched: number }>(`
+    SELECT runId, firstInput, errorCount, recovered, running, timeoutCount, count() OVER () AS matched FROM (
+      SELECT runId, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${RUN_OUTCOME}, countIf(timedOut) AS timeoutCount,
         sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
         substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 2000) AS firstInput
       FROM ${uniqueSpans(where)} GROUP BY runId ${having})
@@ -921,7 +922,7 @@ export async function traceTopicInputs(projectId: string, filters: TraceListFilt
     LIMIT ${TOPIC_TRACE_LIMIT}`);
   return {
     total: Number(rows[0]?.matched ?? 0),
-    traces: rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0 && !Number(row.recovered), timedOut: Number(row.timeoutCount) > 0 })),
+    traces: rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0 && !Number(row.recovered) && !Number(row.running), timedOut: Number(row.timeoutCount) > 0 })),
   };
 }
 
@@ -1148,9 +1149,9 @@ export type AgentPath = {
  * gets the same path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
  */
 function pathRunsSql(where: string, having = "") {
-  return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, totalCostUsd FROM (
-      SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
-        ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
+  return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, running, totalCostUsd FROM (
+      SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${RUN_OUTCOME},
+        sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
         arraySort(groupArrayIf(tuple(createdAt, ${NODE_KEY}, parentSpanId = ''), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
         arrayCompact(arrayMap(x -> x.2, if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw))) AS full,
         arraySlice(full, 1, ${PATH_MAX_STEPS}) AS path, length(full) > ${PATH_MAX_STEPS} AS truncated
@@ -1290,12 +1291,12 @@ export async function traceAgentVersions(projectId: string, filters: TraceListFi
   const scope = rangeScope(projectId, filters);
   const rows = await tinybirdRows<{ agent: string; versionId: string; versionNumber: number | string; versionStart: number | string; runs: number | string; succeeded: number | string; p50DurationMs: number | string; avgCostUsd: number | string; sampleRunId: string; totalVersions: number | string; agentRuns: number | string }>(`
     SELECT v.agent AS agent, versionId, versionNumber, toUnixTimestamp(versionStart) AS versionStart,
-      countIf(m.runId != '') AS runs, countIf(m.runId != '' AND NOT (m.errorCount > 0 AND NOT m.recovered)) AS succeeded,
+      countIf(m.runId != '') AS runs, countIf(m.runId != '' AND NOT (m.errorCount > 0 AND NOT m.recovered AND NOT m.running)) AS succeeded,
       quantileExactIf(0.5)(m.durationMs, m.runId != '') AS p50DurationMs, avgIf(m.totalCostUsd, m.runId != '') AS avgCostUsd,
       argMaxIf(v.runId, v.startedAt, m.runId != '') AS sampleRunId,
       max(versionNumber) OVER (PARTITION BY v.agent) AS totalVersions, sum(countIf(m.runId != '')) OVER (PARTITION BY v.agent) AS agentRuns
     FROM (${versionRunsSql(scope)}) AS v
-    LEFT JOIN (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM ${uniqueSpans(where)} GROUP BY runId ${having}) AS m ON v.runId = m.runId
+    LEFT JOIN (SELECT runId, ${DURATION_EXPR} AS durationMs, ${RUN_OUTCOME}, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM ${uniqueSpans(where)} GROUP BY runId ${having}) AS m ON v.runId = m.runId
     GROUP BY agent, versionId, versionNumber, versionStart
     ORDER BY agentRuns DESC, agent, versionNumber DESC
     LIMIT ${VERSION_LIMIT} BY agent
@@ -1523,7 +1524,7 @@ export async function traceGroupComparison(projectId: string, filters: TraceList
   const rows = await tinybirdRows<Record<keyof ComparisonGroup | "totalGroups", number | string>>(`
     SELECT key, count() AS runs, countIf(${FAILED_RUN}) AS failedRuns, avg(totalCostUsd) AS avgCostUsd,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs, avg(spanCount) AS avgSteps, count() OVER () AS totalGroups
-    FROM (SELECT runId, ${COMPARISON_DIMENSIONS[by]} AS key, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, count() AS spanCount
+    FROM (SELECT runId, ${COMPARISON_DIMENSIONS[by]} AS key, ${DURATION_EXPR} AS durationMs, ${RUN_OUTCOME}, sum(costUsd) AS totalCostUsd, count() AS spanCount
       FROM ${uniqueSpans(where)} GROUP BY runId ${having})
     WHERE key != ''
     GROUP BY key ORDER BY runs DESC, key LIMIT 12`);
@@ -1539,7 +1540,7 @@ export async function traceAgentTable(projectId: string, filters: TraceListFilte
   const rows = await tinybirdRows<Record<keyof AgentRow, number | string>>(`
     SELECT name, count() AS runs, countIf(${FAILED_RUN}) AS failedRuns, sum(totalCostUsd) AS costUsd,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.99)(durationMs) AS p99DurationMs
-    FROM (SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS name, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd
+    FROM (SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS name, ${DURATION_EXPR} AS durationMs, ${RUN_OUTCOME}, sum(costUsd) AS totalCostUsd
       FROM ${uniqueSpans(where)} GROUP BY runId ${having}) AS agentRuns
     WHERE name != ''
     GROUP BY name ORDER BY runs DESC, name LIMIT ${Math.max(1, Math.floor(limit))}`);
@@ -1719,7 +1720,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
 
   const meta = metaKey ? metadataKey(metaKey) : null;
   const [totals, perTrace, previous, series, groups, top, metaRows] = await Promise.all([
-    tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, (SELECT countIf(${FAILED_RUN}) FROM (SELECT runId, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered FROM ${uniqueSpans(scope)} GROUP BY runId)) AS erroredTraces, count() AS steps,
+    tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, (SELECT countIf(${FAILED_RUN}) FROM (SELECT runId, ${RUN_OUTCOME} FROM ${uniqueSpans(scope)} GROUP BY runId)) AS erroredTraces, count() AS steps,
       countIf(modelId != '') AS modelCalls, countIf(modelId != '' AND costUsd = 0 AND inputTokens + outputTokens > 0) AS unpricedCalls FROM ${uniqueSpans(scope)}`),
     tinybirdRows<Record<string, number>>(`SELECT quantileExact(0.5)(cost) AS p50, quantileExact(0.95)(cost) AS p95, max(cost) AS maxCost FROM (SELECT runId, sum(costUsd) AS cost FROM ${uniqueSpans(scope)} GROUP BY runId)`),
     tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, uniqExact(runId) AS traces FROM ${uniqueSpans(before)}`),

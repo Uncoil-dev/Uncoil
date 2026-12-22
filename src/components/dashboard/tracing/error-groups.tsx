@@ -9,7 +9,7 @@ import { compactNumber, formatTime, parseTime, relativeTime } from "./format";
 
 export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
-  count: number; traces: number; recoveredTraces?: number; users?: number; firstSeen: string; lastSeen: string; sampleRunId?: string; resolved?: boolean; cameBack?: boolean;
+  count: number; traces: number; recoveredTraces?: number; runningTraces?: number; users?: number; firstSeen: string; lastSeen: string; sampleRunId?: string; resolved?: boolean; cameBack?: boolean;
   firstRelease?: string; lastRelease?: string;
   /** Runs that failed this way since the group was resolved, against before; only on resolved or came-back groups. */
   fixCheck?: FixCheck;
@@ -33,15 +33,16 @@ export function fixQuestion(group: Pick<ErrorGroup, "tool" | "errorType" | "mess
 
 /** The open group that hit the most runs (ties go to more errors), with an example run to open; the answer to "why are runs failing?". */
 export function topFailure(groups: ErrorGroup[]) {
-  const failed = (group: ErrorGroup) => group.traces - (group.recoveredTraces ?? 0);
+  const failed = (group: ErrorGroup) => group.traces - (group.recoveredTraces ?? 0) - (group.runningTraces ?? 0);
   return groups.filter((group) => !group.resolved && group.sampleRunId && failed(group) > 0)
     .sort((a, b) => failed(b) - failed(a) || b.count - a.count)[0];
 }
 
 /** "7 of 20 failed runs hit search · RateLimitError: limit exceeded"; the total is left out when unknown. */
 export function whyFailingAnswer(group: ErrorGroup, failedRuns: number) {
-  if (group.recoveredTraces) {
-    return `${compactNumber(group.traces)} runs hit ${errorGroupLabel(group)}. ${compactNumber(group.recoveredTraces)} recovered.`;
+  if (group.recoveredTraces || group.runningTraces) {
+    const rest = [group.recoveredTraces ? `${compactNumber(group.recoveredTraces)} recovered` : "", group.runningTraces ? `${compactNumber(group.runningTraces)} still running` : ""].filter(Boolean).join(", ");
+    return `${compactNumber(group.traces)} runs hit ${errorGroupLabel(group)}. ${rest}.`;
   }
   const known = failedRuns > 0 && failedRuns >= group.traces;
   const share = known ? `${compactNumber(group.traces)} of ${compactNumber(failedRuns)}` : compactNumber(group.traces);

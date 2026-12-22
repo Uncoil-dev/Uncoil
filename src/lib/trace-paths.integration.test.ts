@@ -18,11 +18,11 @@ async function run(sql: string) {
 }
 const ts = (secondsAgo: number) => `toDateTime(${Math.floor(NOW / 1000) - secondsAgo})`;
 
-// [type, tool, model, seconds ago, failed]; the first step is the run's root.
+// [type, tool, model, seconds ago, failed]; the first step is the run's root. Ten minutes are added, so every run counts as finished.
 type Step = [string, string, string, number, boolean?];
 async function insertRun(runId: string, agent: string, cost: number, steps: Step[], latencyMs = 100) {
   const values = steps.map(([type, tool, model, at, failed], i) =>
-    `('${runId}-${i}','${runId}','${P}','${type}',${latencyMs},${i === 0 ? cost : 0},'${model}','${tool}','${i === 0 ? "" : `${runId}-0`}','${agent}','${failed ? "ToolError" : ""}',${ts(at)})`).join(",");
+    `('${runId}-${i}','${runId}','${P}','${type}',${latencyMs},${i === 0 ? cost : 0},'${model}','${tool}','${i === 0 ? "" : `${runId}-0`}','${agent}','${failed ? "ToolError" : ""}',${ts(at + 600)})`).join(",");
   await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,costUsd,modelId,toolName,parentSpanId,traceName,errorType,createdAt) VALUES ${values}`);
 }
 

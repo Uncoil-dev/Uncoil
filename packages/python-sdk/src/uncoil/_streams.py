@@ -12,15 +12,16 @@ import re
 import sys
 import time
 import weakref
-from contextvars import ContextVar, Token
 from typing import Any, Callable, ContextManager, Dict, Iterator, List, Optional, Sequence, Tuple
+
+from ._collecting import Var
 
 # How long the end of a stream may wait for the run's last spans, when its route called flush() before returning it.
 END_WAIT_SECONDS = 2.0
 
 
 # When a stream was abandoned: the time its last item went out, and the time it was closed.
-_abandoned: "ContextVar[Optional[Tuple[float, float]]]" = ContextVar("uncoil_stream_abandoned", default=None)
+_abandoned: "Var[Optional[Tuple[float, float]]]" = Var("uncoil_stream_abandoned", default=None)
 
 
 def elapsed_ms(started: float, ended: Optional[float] = None) -> int:
@@ -33,19 +34,19 @@ def elapsed_ms(started: float, ended: Optional[float] = None) -> int:
     return int((ended - started) * 1000)
 
 
-def restore(var: "ContextVar[Any]", token: "Token[Any]", value: Any) -> None:
+def restore(var: "Var[Any]", token: Any, value: Any) -> None:
     """Undo `var.set(value)`, also when a generator opened a step in one context and ends it in another."""
     try:
         var.reset(token)
     except ValueError:
-        if value is not None and var.get(None) is value:
-            var.set(None if token.old_value is Token.MISSING else token.old_value)
+        if value is not None and var.get() is value:
+            var.put_back(token)
 
 
 class StreamStep:
     """An open step for one stream. Use it as a context manager, and run the generator's code inside `active()`."""
 
-    def __init__(self, step: ContextManager[Any], variables: Sequence["ContextVar[Any]"], initial: Dict["ContextVar[Any]", Any],
+    def __init__(self, step: ContextManager[Any], variables: Sequence["Var[Any]"], initial: Dict["Var[Any]", Any],
                  max_items: int, capture_output: bool = True):
         self._step = step
         self._variables = (*variables, _abandoned)
@@ -101,7 +102,7 @@ class StreamStep:
 class _Active:
     def __init__(self, stream: StreamStep):
         self._stream = stream
-        self._tokens: List[Tuple["ContextVar[Any]", "Token[Any]"]] = []
+        self._tokens: List[Tuple["Var[Any]", Any]] = []
 
     def __enter__(self) -> None:
         stream = self._stream
@@ -122,12 +123,12 @@ class _Active:
 class OpenStep:
     """Runs a function inside a step, and can leave the step open when the function returned a stream that is read later."""
 
-    def __init__(self, step: ContextManager[Any], variables: Sequence["ContextVar[Any]"], max_items: int, capture_output: bool = True):
+    def __init__(self, step: ContextManager[Any], variables: Sequence["Var[Any]"], max_items: int, capture_output: bool = True):
         self._step = step
         self._variables = variables
         self._max_items = max_items
         self._capture_output = capture_output
-        self._before: List[Tuple["ContextVar[Any]", "Token[Any]"]] = []
+        self._before: List[Tuple["Var[Any]", Any]] = []
         self._opened: Any = None
         self._handed_over = False
 

@@ -1,6 +1,7 @@
 """Step budget for one traced run: stops a runaway loop instead of letting it run up a bill."""
-import contextvars
-from typing import Optional
+from typing import Any, Optional
+
+from ._collecting import Var
 
 
 class StepLimitError(RuntimeError):
@@ -21,10 +22,10 @@ class StepLimit:
         self.started = 0
 
 
-_limit: "contextvars.ContextVar[Optional[StepLimit]]" = contextvars.ContextVar("uncoil_step_limit", default=None)
+_limit: "Var[Optional[StepLimit]]" = Var("uncoil_step_limit", default=None)
 
 
-def open_limit(max_steps: Optional[int]) -> "contextvars.Token":
+def open_limit(max_steps: Optional[int]) -> Any:
     """Start the budget for a run's root step. Anything but a positive whole number leaves the guard off."""
     valid = isinstance(max_steps, int) and not isinstance(max_steps, bool) and max_steps > 0
     return _limit.set(StepLimit(max_steps) if valid else None)  # type: ignore[arg-type]

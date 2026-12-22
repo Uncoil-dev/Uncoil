@@ -1,5 +1,4 @@
 """One-line, optional provider instrumentation. Provider libraries remain optional."""
-import contextvars
 import inspect
 import json
 import time
@@ -7,6 +6,7 @@ import uuid
 from typing import Any
 from urllib.parse import urlsplit
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
+from ._collecting import Var
 from ._streams import elapsed_ms
 from .guard import GuardStep, _current as _current_guard
 from .privacy import with_error_code
@@ -298,7 +298,7 @@ def _observe_result(result, obs):
 
 
 # Set while a wrapped client calls the provider, so auto-instrumentation does not record the call twice.
-_inside_wrapped = contextvars.ContextVar("uncoil_inside_wrapped", default=False)
+_inside_wrapped = Var("uncoil_inside_wrapped", default=False)
 
 
 def _traced_call(provider, path, value, args, kwargs, options, label=None):

@@ -7,6 +7,9 @@ const LOOSE = /(["'])(?:message|msg|detail|error_description)\1\s*:\s*(["'])((?:
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+// The field goes after the reason: "password: ..." would read as a secret and be masked.
+const fieldError = (field: string, reason: string) => (/^field required$/i.test(reason) ? `${field} is required` : `${reason} (${field})`);
+
 /** The sentence a person would read in a parsed error body, or "" when there is none. */
 function dig(value: unknown, depth = 0): string {
   if (depth > 5) return "";
@@ -22,7 +25,7 @@ function dig(value: unknown, depth = 0): string {
   if (Array.isArray(at) && typeof text === "string") {
     const field = at.filter((part) => part !== "body" && part !== "query" && part !== "path").join(".");
     if (!field) return text;
-    return /^field required$/i.test(text) ? `${field} is required` : `${field}: ${text}`;
+    return fieldError(field, text);
   }
   if (isObject(value.error)) {
     const inner = dig(value.error, depth + 1);
@@ -46,7 +49,49 @@ function fromBody(text: string, depth = 0): string {
     return dig(body, depth);
   }
   if (!/[{[]\s*["']/.test(text)) return "";
-  return LOOSE.exec(text)?.[3].replace(/\\(["'\\/])/g, "$1").replace(/\\[nrt]/g, " ") ?? "";
+  return LOOSE.exec(text)?.[3]
+    .replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/\\(["'\\/])/g, "$1").replace(/\\[nrt]/g, " ") ?? "";
+}
+
+const PYDANTIC = /(\d+) validation errors? for [^\n]+\n([^\n]+)\n[ \t]+([^\n]+?)(?: \[type=[^\n]*)?(?:\n|$)/;
+const PYTHON_ERROR = /^[A-Za-z_][\w.]*(?:Error|Exception|Warning|Exit|Interrupt|Iteration)\b/;
+
+/** The part of a multi-line error that names what went wrong. */
+function telling(text: string): string {
+  const pydantic = PYDANTIC.exec(text.replace(/\r/g, ""));
+  if (pydantic) {
+    const more = Number(pydantic[1]) - 1;
+    return `${fieldError(pydantic[2].trim(), pydantic[3].trim())}${more > 0 ? ` (and ${more} more)` : ""}`;
+  }
+  const lines = text.split(/\r?\n/).filter((line) => line.trim());
+  const traceback = text.lastIndexOf("Traceback (most recent call last)");
+  if (traceback !== -1) {
+    const after = text.slice(traceback).split(/\r?\n/).slice(1).filter((line) => /^\S/.test(line));
+    const named = after.findLastIndex((line) => PYTHON_ERROR.test(line));
+    const found = after.slice(named === -1 ? -1 : named).join(" ");
+    if (found) return found;
+  }
+  // A first line that is only a heading ("Error:") says nothing without the next one.
+  return lines[0].endsWith(":") && lines[1] ? `${lines[0]} ${lines[1].trim()}` : lines[0];
+}
+
+// "max_tokens: Input should be ..." is about a setting, and would otherwise be masked as `token: value`.
+const TOKEN_COUNT_FIELD = /\b((?:max|min|input|output|prompt|completion|total)\w*tokens): (?=[A-Za-z]+ )/gi;
+// Words that introduce a secret, then a value with both a digit and another character ("password hunter2").
+const NAMED_SECRET = /\b((?:api[ _-]?key|key|token|secret|password|passwd|passphrase|pwd|credential)(?: (?:provided|is|was|given|supplied|used))*[ \t]*[:=]?[ \t]*["'`]?)(?=[^\s"'`,;()[\]]*\d)(?=[^\s"'`,;()[\]]*[^\d\s.])[^\s"'`,;()[\]]{3,}[^\s"'`,;()[\].]/gi;
+
+/**
+ * Stricter than the shared redaction, for one line shown on an overview page: secrets with no known shape, and the
+ * part of a link after its host (a webhook link is itself the secret).
+ */
+function hideUnknownSecrets(line: string): string {
+  return line
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s/?#"'<>]+)[/?#][^\s"'<>]*[^\s"'<>.,;:)]/gi, "$1/…")
+    .replace(NAMED_SECRET, "$1[REDACTED_SECRET]")
+    // Long runs of letters and digits. Model names are lowercase with hyphens, so they stay.
+    .replace(/(?<![A-Za-z0-9])(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{16,}/g, "[REDACTED_SECRET]")
+    .replace(/(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[a-z])(?=[\w-]*[A-Z])[\w-]{20,}/g, "[REDACTED_SECRET]");
 }
 
 /**
@@ -56,9 +101,9 @@ function fromBody(text: string, depth = 0): string {
 export function readableError(raw: string | null | undefined): string {
   const text = String(raw ?? "").trim();
   if (!text) return "";
-  const lines = text.split(/\r?\n/).filter((line) => line.trim());
-  // A Python traceback names the error on its last line; other stack traces on the first.
-  const line = text.startsWith("Traceback (") ? lines[lines.length - 1] : lines[0];
-  const shown = sanitizePromptLabel(fromBody(text) || line, 2000).replace(/\s+/g, " ").trim();
+  const multiline = PYDANTIC.test(text.replace(/\r/g, "")) || text.includes("Traceback (most recent call last)");
+  const found = multiline ? telling(text) : "";
+  const message = multiline ? fromBody(found) || found : fromBody(text) || telling(text);
+  const shown = hideUnknownSecrets(sanitizePromptLabel(message.replace(TOKEN_COUNT_FIELD, "$1 - "), 2000)).replace(/\s+/g, " ").trim();
   return shown.length > MAX ? `${shown.slice(0, MAX - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : shown;
 }

@@ -860,6 +860,9 @@ export type ErrorGroup = {
   cameBack?: boolean;
 };
 
+/** SQL for both ends of a long error text: a JSON body starts it and a traceback names its error last. */
+export const errorEnds = (text: string) => `if(lengthUTF8(${text}) > 8000, concat(substringUTF8(${text}, 1, 4000), '\\n', substringUTF8(${text}, -4000)), ${text})`;
+
 export const ERROR_GROUP_DEFAULT_LIMIT = 20;
 /** Most error groups one request can return, however many are asked for. */
 export const ERROR_GROUP_MAX_LIMIT = 100;
@@ -880,7 +883,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,
-      substringUTF8(argMaxIf(errorMessage, createdAt, errorMessage != ''), 1, 4000) AS sample, argMax(runId, tuple(NOT runRecovered, createdAt)) AS sampleRunId,
+      ${errorEnds("argMaxIf(errorMessage, createdAt, errorMessage != '')")} AS sample, argMax(runId, tuple(NOT runRecovered, createdAt)) AS sampleRunId,
       count() AS count, uniqExact(runId) AS traces, uniqExactIf(runId, runRecovered) AS recoveredTraces, uniqExactIf(endUserId, endUserId != '') AS users,
       min(createdAt) AS firstSeen, max(createdAt) AS lastSeen,
       argMinIf(release, createdAt, release != '') AS firstRelease, argMaxIf(release, createdAt, release != '') AS lastRelease, count() OVER () AS totalGroups

@@ -14,7 +14,7 @@ const stubs: Record<string, string> = {
     export const getConvexClient = () => ({
       mutation: async (name, args) => {
         globalThis.__calls.push(["mutation", name, args]);
-        if (globalThis.__hang) await new Promise(() => {});
+        if (globalThis.__hangAt && name.startsWith(globalThis.__hangAt)) await new Promise(() => {});
         const failSession = name.startsWith("sessions.") && globalThis.__failSession > 0;
         if (globalThis.__conflicts > 0 || failSession) {
           if (failSession) globalThis.__failSession--; else globalThis.__conflicts--;
@@ -42,7 +42,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hang: boolean };
+const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string };
 const { persistSpan, persistSpans } = await import("./span-pipeline.ts");
 type Span = Parameters<typeof persistSpan>[0];
 
@@ -218,12 +218,14 @@ test("rows hold whole numbers that fit their column, whatever the sender gave", 
   assert.deepEqual([row.ttftMs, row.inputTokens, row.outputTokens, row.retryCount, row.timeoutMs, row.latencyMs], [13, 0, 0, 65_535, 4_294_967_295, 2_147_483_647]);
 });
 
-test("rows of a group whose server stopped before the run write are not saved again", async () => {
-  const span = makeSpan({ spanId: "cut-off" });
-  g.__hang = true;
-  void persistSpans([span]);
-  while (g.__calls.length < 2) await new Promise((resolve) => setTimeout(resolve, 1));
-  g.__hang = false;
+test("a group whose server stopped is continued where it was, without a second row or a second count", async () => {
+  const span = makeSpan({ spanId: "cut-off", sessionId: "sess" });
+  for (const hangAt of ["agentRuns", "sessions"]) {
+    g.__hangAt = hangAt;
+    void persistSpans([span]);
+    while (written().at(-1)?.[0] !== hangAt) await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  g.__hangAt = "";
   await persistSpans([span]);
-  assert.deepEqual(written(), [["rows", "cut-off"], ["agentRuns", "cut-off"], ["agentRuns", "cut-off"]]);
+  assert.deepEqual(written().map(([write]) => write), ["rows", "agentRuns", "agentRuns", "sessions", "sessions"]);
 });

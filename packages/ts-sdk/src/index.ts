@@ -921,7 +921,10 @@ export class UncoilClient {
       failure = error instanceof Error ? error.message : String(error);
     }
     this._lastFailOpen = true;
-    this.report(new UncoilError("cost_check_failed", `Uncoil could not check or count spend (${failure}), so model calls go ahead.`, "Until it answers again, only what this process has spent counts toward the caps in your policy."));
+    // Two codes, because each is reported once: an early failed check must not hide a cost that is lost later.
+    this.report(body.phase === "record"
+      ? new UncoilError("cost_record_failed", `Uncoil could not count what a model call cost (${failure}), so the spend your servers share may be too low.`, "This process still counts it toward the caps in your policy, but other servers can go past a cap by the missing amount. This is said once, even if more costs are lost.")
+      : new UncoilError("cost_check_failed", `Uncoil could not check spend (${failure}), so model calls go ahead.`, "Until it answers again, only what this process has spent counts toward the caps in your policy."));
     return { allowed: true, reason: "check_failed" };
   }
 

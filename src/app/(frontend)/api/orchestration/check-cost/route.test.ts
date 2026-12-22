@@ -322,6 +322,31 @@ describe("spend caps end to end", () => {
     await expect(spend(0.4, "r1", undefined, otherServer)).rejects.toMatchObject({ reason: "cost_ceiling" });
   });
 
+  it("warns the app when the shared count loses costs because too many calls finish at once", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { spend, counters, otherServer } = await setup({ maxCostPerRun: 1.5 });
+    const store = mutation.getMockImplementation()!;
+    let writes = 0;
+    mutation.mockImplementation(async (ref, args) => {
+      if (++writes > 120) throw new Error("OptimisticConcurrencyControlFailure");
+      return store(ref, args);
+    });
+    // Next.js answers 500 when the route throws.
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => post(String(init.body)).catch(() => new Response("", { status: 500 }))));
+    const onError = vi.fn();
+    const busy = new UncoilClient({ apiKey: "uncoil_sk_live_test", host: "http://localhost", spool: false, onError });
+    vi.spyOn(busy, "ingest").mockResolvedValue(undefined);
+
+    await Promise.all(Array.from({ length: 200 }, () => spend(0.01, "r1", undefined, busy)));
+
+    expect((await counters())["run:r1"]).toBeCloseTo(1.2);
+    expect(onError.mock.calls.map(([error]) => error.code)).toEqual(["cost_record_failed"]);
+    // The busy client counted all $2 itself, so it stops. Another server only sees the $1.20 that was stored.
+    await expect(spend(0.01, "r1", undefined, busy)).rejects.toMatchObject({ reason: "cost_ceiling" });
+    await expect(spend(0.01, "r1", undefined, otherServer)).resolves.toBe("ok");
+    vi.restoreAllMocks();
+  });
+
   it("keeps the old add-or-refuse answer for requests without a phase", async () => {
     const { spend, counters } = await setup({ maxCostPerRun: 1 });
     const old = async (incrementUsd: number, runId = "r1") => (await post(JSON.stringify({ runId, incrementUsd }))).json();

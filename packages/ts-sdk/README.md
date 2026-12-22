@@ -206,7 +206,12 @@ trace. If the project has its own cap too, the lower one applies.
 Caps count what `calculateCost` returns, so pass it: a call without it counts as $0, and so does a call that
 fails or times out. Once spend reaches a cap, the next call is refused. A call already running can go past it, and
 calls started at the same moment can all pass the check, so set the cap below the most you can afford to lose. If
-Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy.
+Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy. A server that hangs
+adds up to 5 seconds before each call and 5 after it.
+
+Two warnings tell you when the shared count is off, each once per client: `cost_check_failed` when a check got no
+answer, and `cost_record_failed` when the cost of a finished call may not have been counted. In our load test every cost was
+counted with 100 calls finishing at the same moment in one project; with 200, about 4 in 10 were lost.
 
 Only calls made through `orchestrate` use these caps. Calls through `wrapOpenAI`, `wrapAnthropic` and `init()` do not;
 the Spend Guard checks those. A cap set only on the project is checked only when the policy in your code also lists a

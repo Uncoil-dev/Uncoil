@@ -1,3 +1,5 @@
+import socket
+import threading
 import time
 import json
 import pytest
@@ -21,6 +23,8 @@ except ImportError:
     _HAS_HTTPX = False
 
 MOCK_TARGET = "uncoil.httpx.Client.post" if _HAS_HTTPX else "uncoil._requests_fallback.post"
+
+REAL_POST = httpx.Client.post if _HAS_HTTPX else uncoil._requests_fallback.post
 
 
 @pytest.fixture(autouse=True)
@@ -481,6 +485,66 @@ class TestUncoilClient:
                 client.orchestrate(policy=RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=1), call=lambda m, t: calls.append(m), model="m", calculate_cost=lambda r, m: 0.4, run_id="r1")
         assert len(calls) == 3
         assert len([e for e in errors if e.code == "cost_check_failed"]) == (0 if answer == "older server that never refuses" else 1)
+
+    @patch(MOCK_TARGET)
+    def test_orchestrate_warns_about_a_lost_cost_even_when_an_earlier_check_already_failed(self, mock_http):
+        statuses = iter([500, 200, 200, 500])  # check, record, check, record
+
+        def side_effect(url, *args, **kwargs):
+            answer = MagicMock(status_code=next(statuses) if url.endswith("/check-cost") else 202)
+            answer.json.return_value = {"allowed": True}
+            return answer
+
+        mock_http.side_effect = side_effect
+        errors = []
+        client = UncoilClient(api_key="test-key", on_error=errors.append, spool=False)
+        for _ in range(2):
+            client.orchestrate(policy=RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=1), call=lambda m, t: "ok", model="m", calculate_cost=lambda r, m: 0.1, run_id="r1")
+        assert [e.code for e in errors if e.code.startswith("cost_")] == ["cost_check_failed", "cost_record_failed"]
+
+    @pytest.mark.parametrize("server", ["never answers", "drips bytes without finishing"])
+    def test_orchestrate_does_not_wait_for_a_server_that_hangs(self, server, monkeypatch):
+        monkeypatch.setattr(MOCK_TARGET, REAL_POST)
+        monkeypatch.setattr(uncoil, "COST_CHECK_TIMEOUT_SECONDS", 0.5)
+        listener = socket.create_server(("127.0.0.1", 0))
+        connections = []
+
+        def serve():
+            while True:
+                try:
+                    connection, _ = listener.accept()
+                except OSError:
+                    return
+                connections.append(connection)
+                if server != "never answers":
+                    threading.Thread(target=drip, args=(connection,), daemon=True).start()
+
+        def drip(connection):
+            try:
+                connection.sendall(b"HTTP/1.1 200 OK\r\n")
+                for _ in range(40):
+                    connection.sendall(b"X-Slow: 1\r\n")
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        errors = []
+        client = UncoilClient(api_key="test-key", host=f"http://127.0.0.1:{listener.getsockname()[1]}", on_error=errors.append, spool=False)
+        monkeypatch.setattr(client, "ingest", lambda **span: None)
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=1)
+        run = lambda: client.orchestrate(policy=policy, call=lambda m, t: "ok", model="m", calculate_cost=lambda r, m: 1, run_id="r1")
+        try:
+            started = time.monotonic()
+            assert run() == "ok"
+            assert time.monotonic() - started < 2  # half a second for the check and half for the record
+            with pytest.raises(CostCeilingExceeded):
+                run()
+        finally:
+            listener.close()
+            for connection in connections:
+                connection.close()
+        assert [e.code for e in errors if e.code.startswith("cost_")] == ["cost_check_failed", "cost_record_failed"]
 
     @patch(MOCK_TARGET)
     def test_orchestrate_says_so_when_a_cap_has_no_cost_function(self, mock_http):

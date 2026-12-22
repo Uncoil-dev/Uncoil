@@ -87,7 +87,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     inside: "Limits and recovery, decided by you.",
     items: [
       ["eye", "Watch first, then enforce", "Try a rule without blocking any run, and enforce it once you trust the numbers."],
-      ["ceiling", "Cost ceilings", "A limit per run and a limit per day."],
+      ["ceiling", "Cost ceilings", "A limit per run and per day on orchestrate() calls. Calls through the OpenAI and Anthropic wrappers skip it, and calls started together can go past it."],
       ["fallback", "Fallback order", "Name the models to fall back to, in order, instead of leaving it to the provider."],
       ["retry", "Retries and time budget", "How many attempts, how long to wait between them, which errors to retry and how long a run may take."],
     ],

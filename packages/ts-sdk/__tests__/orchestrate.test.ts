@@ -526,6 +526,17 @@ describe("orchestrate: cost ceiling enforcement", () => {
     });
   });
 
+  it("warns about a lost cost even when an earlier check already failed", async () => {
+    const onError = vi.fn();
+    const restore = mockFetchForCostCheck({ ok: false, status: 500 }, { ok: true, body: { allowed: true } }, { ok: true, body: { allowed: true } }, { ok: false, status: 500 });
+    try {
+      const client = makeClient({ onError });
+      const policy = makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1 });
+      for (let i = 0; i < 2; i++) await client.orchestrate({ model: "m", policy, call: async () => "ok", calculateCost: () => 0.1, runId: "r1" });
+      expect(onError.mock.calls.map(([error]) => error.code).filter((code) => code.startsWith("cost_"))).toEqual(["cost_check_failed", "cost_record_failed"]);
+    } finally { restore(); }
+  });
+
   it("says so when a cap has no calculateCost to count with", async () => {
     const onError = vi.fn();
     const restore = mockFetchForCostCheck({ ok: true, body: { allowed: true } });

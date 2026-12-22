@@ -44,6 +44,8 @@ from .privacy import resolve_capture_content, resolve_capture_images, resolve_en
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
+# A cost check sits in front of a model call, so it gives up sooner than other requests.
+COST_CHECK_TIMEOUT_SECONDS = 5
 # Sums of floats fall just short (ten $0.10 calls make 0.9999999999999999), which has to count as reached.
 ROUNDING_USD = 1e-9
 # Runs, days and users whose spend one client remembers; the least recently used is dropped past this.
@@ -319,6 +321,29 @@ def _is_latency_abort(error: Exception) -> bool:
 
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="uncoil-latency")
+
+
+def _within(seconds: float, request: Callable[[], Any]) -> Any:
+    """Run a request and give up on it after ``seconds`` in total. The HTTP client's own timeout starts again with every
+    byte that arrives and does not cover the DNS lookup, so on its own it can wait far longer. The thread is a daemon:
+    a request that is still hanging never holds up the end of the program."""
+    answer: List[Any] = []
+    failure: List[Exception] = []
+
+    def work() -> None:
+        try:
+            answer.append(request())
+        except Exception as error:
+            failure.append(error)
+
+    thread = threading.Thread(target=work, name="uncoil-cost-check", daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if failure:
+        raise failure[0]
+    if not answer:
+        raise TimeoutError(f"no answer in {seconds} seconds")
+    return answer[0]
 
 
 def _run_with_timeout(
@@ -993,19 +1018,23 @@ class UncoilClient:
         if end_user_id:
             body["endUserId"] = end_user_id
         try:
-            resp: Any = (self._http or _requests_fallback).post(
+            resp: Any = _within(COST_CHECK_TIMEOUT_SECONDS, lambda: (self._http or _requests_fallback).post(
                 self.check_cost_url,
                 headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
                 json=body,
-                timeout=5,
-            )
+                timeout=COST_CHECK_TIMEOUT_SECONDS,
+            ))
             if resp.status_code == 200:
                 return resp.json()
             failure = f"HTTP {resp.status_code}"
         except Exception as error:
             failure = str(error) or type(error).__name__
         self._last_fail_open = True
-        self._report(UncoilError("cost_check_failed", f"Uncoil could not check or count spend ({failure}), so model calls go ahead.", "Until it answers again, only what this process has spent counts toward the caps in your policy."))
+        # Two codes, because each is reported once: an early failed check must not hide a cost that is lost later.
+        if phase == "record":
+            self._report(UncoilError("cost_record_failed", f"Uncoil could not count what a model call cost ({failure}), so the spend your servers share may be too low.", "This process still counts it toward the caps in your policy, but other servers can go past a cap by the missing amount. This is said once, even if more costs are lost."))
+        else:
+            self._report(UncoilError("cost_check_failed", f"Uncoil could not check spend ({failure}), so model calls go ahead.", "Until it answers again, only what this process has spent counts toward the caps in your policy."))
         return {"allowed": True, "reason": "check_failed"}
 
     def _cost_cap_stop(self, policy: RuntimePolicy, run_id: str, end_user_id: Optional[str], span_id: str, attempt: int, current_model: str, model: str, input_data: Any) -> Optional[CostCeilingExceeded]:

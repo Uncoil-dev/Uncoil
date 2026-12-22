@@ -124,7 +124,7 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
       row("g", "trace", "", "ValueError", `Traceback (most recent call last):\\n${"  frame\\n".repeat(600)}ValueError: no rooms\\n`, 6),
       row("h", "long", "", "Error", `Rejected ${"word ".repeat(797)}for jane.doe@example.com ${"word ".repeat(900)}`, 7),
     ].join(",")}`);
-    const { traces } = await traceTopicInputs(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) })));
+    const { traces } = await traceTopicInputs(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) })), { errors: true });
     const errors = Object.fromEntries(traces.map((t) => [t.runId, t.errorMessage]));
     expect(errors).toMatchObject({ nested: "Order not found", "late-parent": "Card declined", "type-only": "TimeoutError", clean: undefined, trace: expect.stringContaining("ValueError: no rooms") });
     // The limit falls inside the address, so none of it is kept.

@@ -69,21 +69,27 @@ function hash(value: string) {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
+/** A shown message is 200 characters, so masking never needs more. The word the limit falls in is dropped whole. */
+function clipLine(line: string) {
+  return line.length > 600 ? line.slice(0, 600).replace(/[^\s"'`{}\[\],:=]*$/, "") || "Error message too long to show" : line;
+}
+
 // The three most common error groups. Errors are grouped on a cheap unmasked key and only the groups that get shown
-// are masked, because masking a long message costs milliseconds and a request can hold thousands of them.
+// are masked, and no more than ten a topic, because masking costs milliseconds and a request can hold thousands of errors.
 function topIssues(traces: TopicTrace[]): TopicIssue[] {
-  const groups = new Map<string, { raw: string; count: number }>();
+  const groups = new Map<string, { line: string; count: number }>();
   for (const trace of traces) {
     if (!trace.hasError) continue;
-    const key = errorSignature({ errorMessage: normalizeTopicText(errorLine(trace.errorMessage)) }).message;
+    const line = clipLine(errorLine(trace.errorMessage));
+    const key = errorSignature({ errorMessage: normalizeTopicText(line) }).message;
     const group = groups.get(key);
     if (group) group.count++;
-    else groups.set(key, { raw: trace.errorMessage ?? "", count: 1 });
+    else groups.set(key, { line, count: 1 });
   }
   const issues = new Map<string, TopicIssue>();
   const ranked = [...groups].sort(([a, x], [b, y]) => y.count - x.count || (a < b ? -1 : a > b ? 1 : 0));
-  for (const [key, group] of ranked) {
-    const message = readableError(group.raw);
+  for (const [key, group] of ranked.slice(0, 10)) {
+    const message = readableError(group.line);
     // Messages that differ only in what gets masked read the same, so they are one issue.
     const same = issues.get(message);
     if (same) same.count += group.count;
@@ -117,7 +123,7 @@ export function mergeTopicsByName(topics: TraceTopic[], samples = 5): TraceTopic
     if (!into) { merged.set(key, { ...topic }); continue; }
     const failed = into.errorRate * into.count + topic.errorRate * topic.count;
     const issues = new Map<string, TopicIssue>();
-    for (const issue of [...into.issues, ...topic.issues]) issues.set(issue.id, { ...issue, count: (issues.get(issue.id)?.count ?? 0) + issue.count });
+    for (const issue of [...into.issues, ...topic.issues]) issues.set(issue.message, { ...issue, count: (issues.get(issue.message)?.count ?? 0) + issue.count });
     into.count += topic.count;
     into.errorRate = failed / into.count;
     into.runIds = [...into.runIds, ...topic.runIds];

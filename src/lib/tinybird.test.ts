@@ -481,8 +481,22 @@ test("topic inputs flag only runs that ended failed", async () => {
     { runId: "retried", firstInput: "a", errorCount: 1, recovered: 1, timeoutCount: 0, matched: 3 },
     { runId: "failed", firstInput: "b", errorCount: 1, recovered: 0, timeoutCount: 0, matched: 3 },
     { runId: "clean", firstInput: "c", errorCount: 0, recovered: 0, timeoutCount: 0, matched: 3 },
-  ].map((row) => ({ ...row, errorText: `${row.runId} broke` })) });
+  ] });
   const { traces } = await traceTopicInputs("proj_1", { fromMs: 0, toMs: 1 } as Parameters<typeof traceTopicInputs>[1]);
   assert.deepEqual(traces.map((trace) => [trace.runId, trace.hasError]), [["retried", false], ["failed", true], ["clean", false]]);
-  assert.deepEqual(traces.map((trace) => trace.errorMessage), [undefined, "failed broke", undefined]);
+});
+
+test("topic error text is read only when asked, and only for the failed runs returned", async () => {
+  reply = () => Response.json({ data: [
+    { runId: "failed", firstInput: "b", errorCount: 1, recovered: 0, timeoutCount: 0, matched: 2, errorText: "it broke" },
+    { runId: "clean", firstInput: "c", errorCount: 0, recovered: 0, timeoutCount: 0, matched: 2 },
+  ] });
+  const filters = { fromMs: 0, toMs: 1 } as Parameters<typeof traceTopicInputs>[1];
+  const before = calls.length;
+  await traceTopicInputs("proj_1", filters);
+  assert.equal(calls.length - before, 1);
+  const { traces } = await traceTopicInputs("proj_1", filters, { errors: true });
+  assert.deepEqual(traces.map((trace) => trace.errorMessage), ["it broke", undefined]);
+  const errorQuery = String(calls.at(-1)!.init.body);
+  assert.match(errorQuery, /runId IN \('failed'\)/);
 });

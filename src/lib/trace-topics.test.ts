@@ -115,6 +115,12 @@ test("messages that differ only in masked values are one issue, and many date-he
   const start = performance.now();
   groupTraceTopics(Array.from({ length: 2000 }, (_, i) => fail(`r${i}`, `No rooms free on ${dates}`)));
   assert.ok(performance.now() - start < 2000);
+
+  // Errors that differ only in a masked value each have their own unmasked key; only a few are ever masked.
+  const distinct = performance.now();
+  const [topic] = groupTraceTopics(Array.from({ length: 2000 }, (_, i) => fail(`r${i}`, `Bad key ${KEY}${String(i).replace(/\d/g, (d) => "abcdefghij"[+d])}aaaaaaaaaaaa on ${dates}`))).topics;
+  assert.ok(performance.now() - distinct < 2000);
+  assert.equal(topic.issues.length, 1);
 });
 
 test("a trace with no error and an empty final output is a silent failure", () => {

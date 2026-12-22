@@ -912,30 +912,37 @@ function dropCutWords(text: string) {
 }
 
 /**
- * The first input, error or timeout flag and error text of the newest traces matching the filters, plus how many
- * traces matched. The error text is the latest one from the deepest failed steps, like an error group's, and is raw:
- * mask it before showing it.
+ * The first input and error or timeout flag of the newest traces matching the filters, plus how many traces matched.
+ * With `errors`, failed traces also carry their error text, which is raw: mask it before showing it.
  */
-export async function traceTopicInputs(projectId: string, filters: TraceListFilters) {
+export async function traceTopicInputs(projectId: string, filters: TraceListFilters, { errors = false } = {}) {
   const { where, having } = traceListClauses(projectId, filters);
-  const failedSteps = `${rangeScope(projectId, filters)} AND ${IS_ERROR}`;
-  const deepest = `${IS_ERROR} AND (runId, spanId) NOT IN (SELECT runId, parentSpanId FROM spans WHERE ${failedSteps})`;
-  const rows = await tinybirdRows<{ runId: string; firstInput: string; errorText?: string; errorCount: number; recovered: number; timeoutCount: number; matched: number }>(`
-    SELECT runId, firstInput, errorText, errorCount, recovered, timeoutCount, count() OVER () AS matched FROM (
+  const rows = await tinybirdRows<{ runId: string; firstInput: string; errorCount: number; recovered: number; timeoutCount: number; matched: number }>(`
+    SELECT runId, firstInput, errorCount, recovered, timeoutCount, count() OVER () AS matched FROM (
       SELECT runId, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, countIf(timedOut) AS timeoutCount,
         sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
-        substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 2000) AS firstInput,
-        argMaxIf(${errorEnds("if(errorMessage != '', errorMessage, errorType)")}, tuple(errorMessage != '', ${STEP_ORDER}), ${deepest}) AS errorText
+        substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 2000) AS firstInput
       FROM ${uniqueSpans(where)} GROUP BY runId ${having})
     ORDER BY startedAt DESC, runId
     LIMIT ${TOPIC_TRACE_LIMIT}`);
+  const traces = rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0 && !Number(row.recovered), timedOut: Number(row.timeoutCount) > 0 }));
+  const messages = errors ? await traceErrorTexts(projectId, filters, traces.filter((trace) => trace.hasError).map((trace) => trace.runId)) : undefined;
   return {
     total: Number(rows[0]?.matched ?? 0),
-    traces: rows.map((row) => {
-      const hasError = Number(row.errorCount) > 0 && !Number(row.recovered);
-      return { runId: row.runId, input: row.firstInput, hasError, timedOut: Number(row.timeoutCount) > 0, errorMessage: hasError ? dropCutWords(String(row.errorText ?? "")) : undefined };
-    }),
+    traces: traces.map((trace) => ({ ...trace, errorMessage: trace.hasError ? messages?.get(trace.runId) : undefined })),
   };
+}
+
+/** Each run's latest error text among its deepest failed steps, the steps an error group counts. */
+async function traceErrorTexts(projectId: string, filters: TraceListFilters, runIds: string[]) {
+  if (!runIds.length) return new Map<string, string>();
+  const failed = `${rangeScope(projectId, filters)} AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(",")}) AND ${IS_ERROR}`;
+  const rows = await tinybirdRows<{ runId: string; errorText: string }>(`
+    SELECT runId, argMax(${errorEnds("if(errorMessage != '', errorMessage, errorType)")}, tuple(errorMessage != '', ${STEP_ORDER})) AS errorText
+    FROM ${uniqueSpans(failed)}
+    WHERE (runId, spanId) NOT IN (SELECT runId, parentSpanId FROM spans WHERE ${failed})
+    GROUP BY runId`);
+  return new Map(rows.map((row) => [row.runId, dropCutWords(String(row.errorText ?? ""))]));
 }
 
 /** Newest traces matching the filters whose last span is over 5 minutes old, with their id and the time of the last span. */

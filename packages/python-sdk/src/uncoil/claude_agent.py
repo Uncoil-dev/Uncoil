@@ -14,7 +14,7 @@ class UncoilClaudeAgent:
         self.run_id, self.root_id = str(uuid.uuid4()), str(uuid.uuid4())
         self.root = None
         self.tools = {}
-        self.turns = {}
+        self.turn = None  # the latest model call, sent once the next message shows it is complete
         self.watching = False
 
     def _root(self, prompt=None):
@@ -68,39 +68,37 @@ class UncoilClaudeAgent:
         finally:
             for step in self.tools.values(): step.finish(cancelled=True)
             self.tools.clear()
-            self._send_turns()
+            self._send_turn()
             if not root.ended: root.finish(error=failure) if failure else root.finish(cancelled=True)
 
     def _turn(self, message):
-        """Record one model call. It is sent when the run ends, because only then is it known whether the run reports a total cost."""
+        """Record one model call. Its price counts right away, and ingest takes it off the total the run reports at the end."""
         text = "".join(block.text for block in message.content if isinstance(block, TextBlock))
-        step = self.turns.get(message.message_id) if message.message_id else None
-        if step:
+        step = self.turn
+        if step and step.data["spanId"] == message.message_id:
             # The Agent SDK sends one message per content block, all with the id and usage of the same model call.
             if self.options.get("capture_output") is not False: step.data["output"] += text
             if message.stop_reason: step.data["metadata"]["finishReason"] = message.stop_reason
             return
+        self._send_turn()
         step = Observation("claude-agent-sdk", message.model, "", self.options, dict(run_id=self.run_id, span_id=message.message_id or str(uuid.uuid4()), parent_span_id=self.root_id, type="llm_call", name=message.model, hold=True))
-        self.turns[step.data["spanId"]] = step
+        step.data["metadata"]["costInRunTotal"] = True
+        self.turn = step
         if message.usage: step.usage(message.usage, message.model)
         if message.stop_reason: step.data["metadata"]["finishReason"] = message.stop_reason
         step.finish(text, error=RuntimeError(str(message.error)) if message.error else None)
 
-    def _send_turns(self, cost_on_root=False):
-        for step in self.turns.values():
-            if cost_on_root:
-                step.data["costUsd"] = 0
-                step.data["metadata"]["costKnown"] = True
-            step.send()
-        self.turns.clear()
+    def _send_turn(self):
+        step, self.turn = self.turn, None
+        if step: step.send()
 
     def _result(self, message):
         root = self._root()
-        # The run's total goes on the root, so its turns are marked as a known zero. Without a total they are priced from their tokens.
-        self._send_turns(cost_on_root=message.total_cost_usd is not None)
+        self._send_turn()
         if message.total_cost_usd is not None:
             root.data["costUsd"] = float(message.total_cost_usd)
-            root.data["metadata"]["costKnown"] = True
+            # The total includes the model calls already sent, so ingest stores only the rest of it on this step.
+            root.data["metadata"].update(costKnown=True, costIncludesSteps=True, reportedCostUsd=float(message.total_cost_usd))
         root.data["metadata"].update(numTurns=message.num_turns, sessionId=message.session_id, subtype=message.subtype)
         if message.is_error: root.finish(error=RuntimeError("; ".join(message.errors or []) or message.subtype))
         else: root.finish(message.result or "")

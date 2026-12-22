@@ -38,26 +38,25 @@ describe("UncoilClaudeAgent", () => {
     return items;
   };
 
-  it("has steps that add up to the run's reported cost", async () => {
-    // calculateCost would price each turn on top of the total; an unmarked turn would be priced from its tokens at ingest.
-    const agent = new UncoilClaudeAgent({ client: telemetry, calculateCost: () => 0.01 });
+  it("marks the run's total as including its model calls", async () => {
+    const agent = new UncoilClaudeAgent({ client: telemetry });
     await drain(agent.watch(stream([...twoBlockRun(), { type: "result", subtype: "success", result: "ok", total_cost_usd: 0.02 }])));
     const calls = records.filter((r) => r.spanType === "llm_call");
     expect(calls).toHaveLength(2);
-    expect(calls[0]).toMatchObject({ spanId: "msg_1", output: "reading", inputTokens: 15, costUsd: 0, metadata: { costKnown: true } });
-    expect(calls[1]).toMatchObject({ spanId: "msg_2", output: "done", inputTokens: 15, costUsd: 0, metadata: { costKnown: true } });
-    expect(records.reduce((sum, r) => sum + (r.costUsd ?? 0), 0)).toBe(0.02);
-    expect(records.at(-1)).toMatchObject({ spanType: "run_end" });
+    expect(calls[0]).toMatchObject({ spanId: "msg_1", output: "reading", inputTokens: 15, metadata: { costInRunTotal: true } });
+    expect(calls[1]).toMatchObject({ spanId: "msg_2", output: "done", inputTokens: 15, metadata: { costInRunTotal: true } });
+    // Ingest prices these from their tokens and takes that off the total.
+    for (const call of calls) expect(call.costUsd).toBeUndefined();
+    expect(records.at(-1)).toMatchObject({ spanType: "run_end", costUsd: 0.02, metadata: { costIncludesSteps: true, reportedCostUsd: 0.02 } });
   });
 
-  it("leaves the turns of a run without a total to be priced", async () => {
-    await drain(new UncoilClaudeAgent({ client: telemetry }).watch(stream(twoBlockRun())));
-    const calls = records.filter((r) => r.spanType === "llm_call");
-    expect(calls).toHaveLength(2);
-    for (const call of calls) {
-      expect(call.costUsd).toBeUndefined();
-      expect(call.metadata.costKnown).toBe(false);
-    }
+  it("sends a model call while the run is still going, and claims no total when there is none", async () => {
+    const sent: number[] = [];
+    for await (const _ of new UncoilClaudeAgent({ client: telemetry }).watch(stream(twoBlockRun()))) sent.push(records.filter((r) => r.spanType === "llm_call").length);
+    // A call can span several messages, so it goes out when the next call starts.
+    expect(sent).toEqual([0, 0, 1]);
+    expect(records.filter((r) => r.spanType === "llm_call")).toHaveLength(2);
+    expect(records.at(-1).metadata).not.toHaveProperty("costIncludesSteps");
   });
 
   it("records tool hooks, assistant turns and the result's total cost as one run", async () => {

@@ -232,7 +232,7 @@ function PausedKeyNotice({ pausedAt, resuming, onResume }: { pausedAt?: number |
         <AlertTriangle className="size-3.5 text-[#FF8A8A]" aria-hidden /> {pausedAt ? `This key was paused ${formatRelativeTime(pausedAt)}` : "This key is paused"}
       </p>
       <p className="max-w-2xl text-[13px] leading-6 text-[#8B93A1]">
-        It kept sending far more than the Free plan&apos;s {ingestLimitPerMinute("free", Infinity)} calls a minute. New runs are not saved until you turn it back on. Look for a loop first, or lower the sample rate. If the traffic wasn&apos;t yours, make a new key instead. Turning it on can take half a minute.
+        It kept sending far more than the Free plan&apos;s {ingestLimitPerMinute("free", Infinity)} calls a minute. New runs are not saved until you turn it back on. Look for a loop first, or lower the sample rate. If the traffic was not yours, make a new key instead. Turning it on can take half a minute.
       </p>
       <button type="button" onClick={onResume} disabled={resuming} className={adminButtonPrimary}>{resuming ? "Turning on..." : "Turn it back on"}</button>
     </div>

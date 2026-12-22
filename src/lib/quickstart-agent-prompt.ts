@@ -20,7 +20,7 @@ export function buildAgentPrompt({ lang, region, projectId, projectName }: { lan
 
   const { name: regionName, hostname } = UNCOIL_REGIONS[region];
   // The sign-in page lets the person pick any project. A name is typed by people, so it stays quoted on one line.
-  const name = projectName?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 80);
+  const name = projectName?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 100);
   const pick = name ? `\n   In the browser I have to choose the project ${JSON.stringify(name)}. Tell me that with the address. If the command then reports another project, stop and tell me.` : "";
 
   return `Set up Uncoil tracing in this project. Uncoil records every model call and tool call of an AI agent so I can debug it. Follow these steps in order and stop to tell me if one fails.
@@ -86,7 +86,8 @@ export function agentPromptMarkdown(prompt: string): string {
       continue;
     }
     flush();
-    const text = line.replace(/Run: (.+)$/, "Run: `$1`");
+    // Only the numbered steps carry commands. Other lines can hold a project name, which must stay plain text.
+    const text = line.replace(/^(\d+\. .*?)Run: (.+)$/, "$1Run: `$2`");
     out.push(text);
   }
   flush();

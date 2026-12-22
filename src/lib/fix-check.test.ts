@@ -187,6 +187,11 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
     expect(await cameBackGroups(P, { [json!]: NOW - 10 * HOUR }, NOW)).toMatchObject([{ error: "search · TimeoutError · search timed out after 45s" }]);
     expect((await traceErrorGroups(P, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3 * HOUR), to: String(NOW) }), NOW))).groups)
       .toMatchObject([{ id: json, message: "search timed out after 45s" }]);
+    // A traceback longer than the text read still ends on its error.
+    const long = `Traceback (most recent call last):\n${"  frame\n".repeat(2000)}RuntimeError: ran out of retries`;
+    await insert([{ run: "a6", hoursAgo: 0.5, release: "v2", error: long, operation: "retry" }]);
+    const traced = await errorGroupOfRun(P, "a6");
+    expect(await cameBackGroups(P, { [traced!]: NOW - 10 * HOUR }, NOW)).toMatchObject([{ error: "retry · TimeoutError · RuntimeError: ran out of retries" }]);
   });
 });
 

@@ -8,7 +8,7 @@ import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
-import { readableError } from "./readable-error";
+import { dropCutWords, readableError } from "./readable-error";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
 import type { RunLabelRow } from "./run-labels";
 /**
@@ -860,6 +860,9 @@ export type ErrorGroup = {
   cameBack?: boolean;
 };
 
+/** SQL for both ends of a long error text: a JSON body starts it and a traceback names its error last. */
+export const errorEnds = (text: string) => `if(lengthUTF8(${text}) > 8000, concat(substringUTF8(${text}, 1, 4000), '\\n', substringUTF8(${text}, -4000)), ${text})`;
+
 export const ERROR_GROUP_DEFAULT_LIMIT = 20;
 /** Most error groups one request can return, however many are asked for. */
 export const ERROR_GROUP_MAX_LIMIT = 100;
@@ -880,7 +883,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,
-      substringUTF8(argMaxIf(errorMessage, createdAt, errorMessage != ''), 1, 4000) AS sample, argMax(runId, tuple(NOT runRecovered, createdAt)) AS sampleRunId,
+      ${errorEnds("argMaxIf(errorMessage, createdAt, errorMessage != '')")} AS sample, argMax(runId, tuple(NOT runRecovered, createdAt)) AS sampleRunId,
       count() AS count, uniqExact(runId) AS traces, uniqExactIf(runId, runRecovered) AS recoveredTraces, uniqExactIf(endUserId, endUserId != '') AS users,
       min(createdAt) AS firstSeen, max(createdAt) AS lastSeen,
       argMinIf(release, createdAt, release != '') AS firstRelease, argMaxIf(release, createdAt, release != '') AS lastRelease, count() OVER () AS totalGroups
@@ -890,9 +893,9 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     LIMIT ${errorGroupLimit(limit)}`);
   return {
     total: Number(rows[0]?.totalGroups ?? 0),
-    groups: rows.map((row): ErrorGroup => ({
+    groups: rows.map((row) => ({ ...row, sample: dropCutWords(String(row.sample ?? "")) })).map((row): ErrorGroup => ({
       id: row.id, tool: row.tool, errorType: row.errorType, // `message` was the grouping key; people get the newest example in words. The id stays built from the key.
-      message: readableError(row.sample) || row.message, sample: String(row.sample ?? "").slice(0, 300), sampleRunId: row.sampleRunId || undefined,
+      message: readableError(row.sample) || row.message, sample: row.sample.slice(0, 300), sampleRunId: row.sampleRunId || undefined,
       count: Number(row.count), traces: Number(row.traces), recoveredTraces: Number(row.recoveredTraces ?? 0), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
     })),
   };

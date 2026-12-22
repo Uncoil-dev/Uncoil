@@ -5,6 +5,7 @@ import { recordAlert } from "./alerts";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
 import type { MutationCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
 
 type Identity = { subject: string; tokenIdentifier: string };
 
@@ -405,58 +406,66 @@ const MONITOR_COOLDOWN_MS = 30 * 60_000;
 /** A crossing is forgotten when its monitor had too few scores for this long, so the next one is news again. */
 const MONITOR_FORGET_MS = 24 * 60 * 60_000;
 
+async function monitorsFor(ctx: MutationCtx, projectId: Id<"projects">, evaluatorId: Id<"evaluators">) {
+  const monitors = await ctx.db.query("evaluationMonitors").withIndex("by_projectId_and_active", (q) => q.eq("projectId", projectId).eq("active", true)).take(100);
+  return monitors.filter((monitor) => !monitor.evaluatorId || monitor.evaluatorId === evaluatorId);
+}
+
 /**
  * Checks the monitors a new score can move. One message goes out when the scores cross the line, then nothing until they
  * recover. A new crossing within the cooldown of the last message waits, and is sent by the first bad score after it.
  */
-async function checkMonitors(ctx: MutationCtx, projectId: Id<"projects">, evaluatorId: Id<"evaluators">, now: number) {
-  const monitors = (await ctx.db.query("evaluationMonitors").withIndex("by_projectId_and_active", (q) => q.eq("projectId", projectId).eq("active", true)).take(100))
-    .filter((monitor) => !monitor.evaluatorId || monitor.evaluatorId === evaluatorId);
-  if (!monitors.length) return;
-  const earliest = now - Math.max(...monitors.map((monitor) => monitor.windowMinutes)) * 60_000;
-  const recentResults = await ctx.db.query("evaluationResults")
-    .withIndex("by_projectId", (q) => q.eq("projectId", projectId).gte("_creationTime", earliest))
-    .order("desc")
-    .filter((q) => q.and(q.neq(q.field("status"), "skipped"), q.or(q.eq(q.field("runAt"), undefined), q.gte(q.field("runAt"), earliest))))
-    .take(500);
-  const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(100);
-  const evaluatorNames = new Map(evaluators.map((item) => [item._id, item.name]));
-  for (const monitor of monitors) {
-    const windowStart = now - monitor.windowMinutes * 60_000;
-    const reading = measure(monitor, recentResults.filter((item) => item.createdAt >= windowStart && (item.runAt ?? item.createdAt) >= windowStart && (!monitor.evaluatorId || item.evaluatorId === monitor.evaluatorId) && (!monitor.scoreName || evaluatorNames.get(item.evaluatorId) === monitor.scoreName)));
-    if (!reading) continue;
-    const { measured, samples } = reading;
-    const average = monitor.aggregation === "average";
-    const over = average ? measured <= monitor.threshold : measured >= monitor.threshold;
-    const recoveryThreshold = monitor.recoveryThreshold ?? monitor.threshold;
-    const recovered = !over && (average ? measured >= recoveryThreshold : measured <= recoveryThreshold);
+export const checkMonitors = internalMutation({
+  args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators") },
+  handler: async (ctx, { projectId, evaluatorId }) => {
+    const now = Date.now();
+    const monitors = await monitorsFor(ctx, projectId, evaluatorId);
+    if (!monitors.length) return;
+    const earliest = now - Math.max(...monitors.map((monitor) => monitor.windowMinutes)) * 60_000;
+    const recentResults = await ctx.db.query("evaluationResults")
+      .withIndex("by_projectId", (q) => q.eq("projectId", projectId).gte("_creationTime", earliest))
+      .order("desc")
+      .filter((q) => q.and(q.neq(q.field("status"), "skipped"), q.or(q.eq(q.field("runAt"), undefined), q.gte(q.field("runAt"), earliest))))
+      .take(500);
+    const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(100);
+    const evaluatorNames = new Map(evaluators.map((item) => [item._id, item.name]));
+    for (const monitor of monitors) {
+      const windowStart = now - monitor.windowMinutes * 60_000;
+      const reading = measure(monitor, recentResults.filter((item) => item.createdAt >= windowStart && (item.runAt ?? item.createdAt) >= windowStart && (!monitor.evaluatorId || item.evaluatorId === monitor.evaluatorId) && (!monitor.scoreName || evaluatorNames.get(item.evaluatorId) === monitor.scoreName)));
+      if (!reading) continue;
+      const { measured, samples } = reading;
+      const average = monitor.aggregation === "average";
+      const over = average ? measured <= monitor.threshold : measured >= monitor.threshold;
+      const recoveryThreshold = monitor.recoveryThreshold ?? monitor.threshold;
+      const recovered = !over && (average ? measured >= recoveryThreshold : measured <= recoveryThreshold);
 
-    const prior = await ctx.db.query("evaluationMonitorState").withIndex("by_monitorId", (q) => q.eq("monitorId", monitor._id)).first();
-    const wasOver = prior?.breached === true && now - prior.updatedAt < MONITOR_FORGET_MS;
-    const wasTold = wasOver && prior.told === true;
-    const coolingDown = prior?.alertedAt !== undefined && now - prior.alertedAt < MONITOR_COOLDOWN_MS;
-    const tell = over && !wasTold && !coolingDown;
-    // Between the two lines a monitor that was over stays over until it reaches the recovery line.
-    const breached = over || (wasOver && !recovered);
-    const state = { projectId, monitorId: monitor._id, breached, told: breached && (wasTold || tell), alertedAt: tell ? now : prior?.alertedAt, measured, sampleCount: samples, updatedAt: now };
-    if (prior) await ctx.db.replace(prior._id, state);
-    else await ctx.db.insert("evaluationMonitorState", state);
+      const prior = await ctx.db.query("evaluationMonitorState").withIndex("by_monitorId", (q) => q.eq("monitorId", monitor._id)).first();
+      const wasOver = prior?.breached === true && now - prior.updatedAt < MONITOR_FORGET_MS;
+      const wasTold = wasOver && prior.told === true;
+      const coolingDown = prior?.alertedAt !== undefined && now - prior.alertedAt < MONITOR_COOLDOWN_MS;
+      const tell = over && !wasTold && !coolingDown;
+      // Between the two lines a monitor that was over stays over until it reaches the recovery line.
+      const breached = over || (wasOver && !recovered);
+      const state = { projectId, monitorId: monitor._id, breached, told: breached && (wasTold || tell), alertedAt: tell ? now : prior?.alertedAt, measured, sampleCount: samples, updatedAt: now };
+      if (prior) await ctx.db.replace(prior._id, state);
+      else await ctx.db.insert("evaluationMonitorState", state);
 
-    // The alert of a crossing that is over is closed, like a rule's.
-    if (prior?.told && !(wasTold && breached)) {
-      const open = await ctx.db.query("alerts").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", `eval-monitor:${monitor._id}:${prior.alertedAt}`)).first();
-      if (open && (open.state ?? "active") === "active") await ctx.db.patch(open._id, { state: "resolved", resolvedAt: now });
+      // The alert of a crossing that is over is closed, like a rule's.
+      if (prior?.told && !(wasTold && breached)) {
+        const open = await ctx.db.query("alerts").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", `eval-monitor:${monitor._id}:${prior.alertedAt}`)).first();
+        if (open && (open.state ?? "active") === "active") await ctx.db.patch(open._id, { state: "resolved", resolvedAt: now });
+      }
+
+      // recordAlert saves the alert and sends it in the same transaction as the state above, so a retry finds it told.
+      const triggeredAt = new Date(now).toISOString();
+      if (tell) {
+        await recordAlert(ctx, { projectId, runId: `eval-monitor:${monitor._id}:${now}`, type: "evaluation_monitor", message: `${monitor.name} crossed ${monitor.threshold} with ${samples} samples (${measured.toFixed(3)}).`, triggeredAt });
+      } else if (wasTold && recovered) {
+        await recordAlert(ctx, { projectId, runId: `eval-monitor-recovery:${monitor._id}:${now}`, type: "evaluation_monitor_recovery", message: `${monitor.name} recovered at ${measured.toFixed(3)} with ${samples} samples.`, triggeredAt, state: "resolved" });
+      }
     }
-
-    // recordAlert saves the alert and sends it in the same transaction as the state above, so a retry finds it told.
-    const triggeredAt = new Date(now).toISOString();
-    if (tell) {
-      await recordAlert(ctx, { projectId, runId: `eval-monitor:${monitor._id}:${now}`, type: "evaluation_monitor", message: `${monitor.name} crossed ${monitor.threshold} with ${samples} samples (${measured.toFixed(3)}).`, triggeredAt });
-    } else if (wasTold && recovered) {
-      await recordAlert(ctx, { projectId, runId: `eval-monitor-recovery:${monitor._id}:${now}`, type: "evaluation_monitor_recovery", message: `${monitor.name} recovered at ${measured.toFixed(3)} with ${samples} samples.`, triggeredAt, state: "resolved" });
-    }
-  }
-}
+  },
+});
 
 export const persistExecutionResult = internalMutation({
   args: {
@@ -489,7 +498,9 @@ export const persistExecutionResult = internalMutation({
       if (!existingAnnotation) await ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, status: "queued", label: evaluator?.name ?? "evaluation_failure", notes: args.explanation?.slice(0, 2000) || args.error?.slice(0, 2000), createdBy: "system", createdAt: now });
     }
 
-    await checkMonitors(ctx, args.projectId, args.evaluatorId, now);
+    // The check reads every recent score, so it runs apart from the save. Inside it, scores saved at the same moment would
+    // collide, and one that ran out of tries would be stored as a check that broke.
+    if ((await monitorsFor(ctx, args.projectId, args.evaluatorId)).length) await ctx.scheduler.runAfter(0, internal.evaluationEngine.checkMonitors, { projectId: args.projectId, evaluatorId: args.evaluatorId });
     return { resultId };
   },
 });

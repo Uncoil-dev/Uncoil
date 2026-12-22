@@ -264,9 +264,12 @@ async function monitored(monitor: Partial<Doc<"evaluationMonitors">>) {
   }));
   await owner.mutation(api.evaluationEngine.createEvaluator, { projectId, name: "has-id", type: "code", criteria: "contains:id", target: "trace", scoreType: "boolean", rule: "contains:id", sampleRate: 1, enabledOnline: true });
   await owner.mutation(api.evaluationEngine.createMonitor, { projectId, name: "ids missing", scoreName: "has-id", aggregation: "count", threshold: 2, recoveryThreshold: 0, windowMinutes: 15, minSamples: 1, severity: "critical", ...monitor });
-  const grade = (traceId: string, output: string) => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "s3cret" }, body: JSON.stringify({ projectId, traceId, spanId: "s1", input: "", output }) });
+  const send = (traceId: string, output: string) => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "s3cret" }, body: JSON.stringify({ projectId, traceId, spanId: "s1", input: "", output }) });
+  // The monitor check is scheduled right after a score is saved.
+  const settle = async () => { await vi.advanceTimersByTimeAsync(1); await t.finishInProgressScheduledFunctions(); };
+  const grade = async (traceId: string, output: string) => { await send(traceId, output); await settle(); };
   const alerts = () => t.run((ctx) => ctx.db.query("alerts").collect());
-  return { t, projectId, grade, alerts };
+  return { t, projectId, grade, settle, alerts };
 }
 
 function stubChat(respond: () => Response = () => new Response("ok")) {
@@ -383,7 +386,7 @@ test("a crossing left open for a day without scores does not silence the next on
 
 test("an average of a yes/no check is the share that passed, and a broken judge never counts as a recovery", async () => {
   stubChat();
-  const { t, projectId, grade, alerts } = await monitored({ aggregation: "average", threshold: 0.7, recoveryThreshold: 0.9 });
+  const { t, projectId, grade, settle, alerts } = await monitored({ aggregation: "average", threshold: 0.7, recoveryThreshold: 0.9 });
   for (const id of ["a", "b", "c"]) await grade(id, "id");
   expect(await alerts()).toEqual([]);
 
@@ -393,6 +396,7 @@ test("an average of a yes/no check is the share that passed, and a broken judge 
   const { evaluatorId, jobId } = (await t.run((ctx) => ctx.db.query("evaluationResults").first()))!;
   at("12:40");
   for (const [dedupeKey, status] of [["e1", "error"], ["e2", "error"], ["s1", "skipped"]] as const) await t.mutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: dedupeKey, value: false, dataType: "boolean", status, dedupeKey });
+  await settle();
   expect(await alerts()).toHaveLength(1);
   await grade("f", "id");
   expect((await alerts())[1].message).toBe("ids missing recovered at 1.000 with 1 samples.");
@@ -400,10 +404,11 @@ test("an average of a yes/no check is the share that passed, and a broken judge 
 
 test("checks skipped for a missing model key do not count as a recovery", async () => {
   stubChat();
-  const { t, projectId, grade, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });
+  const { t, projectId, grade, settle, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });
   await grade("a", "bad");
   const { evaluatorId, jobId } = (await t.run((ctx) => ctx.db.query("evaluationResults").first()))!;
   for (const dedupeKey of ["s1", "s2", "s3", "s4"]) await t.mutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: dedupeKey, value: false, dataType: "boolean", status: "skipped", dedupeKey });
+  await settle();
   expect((await alerts()).map((alert) => alert.type)).toEqual(["evaluation_monitor"]);
 });
 
@@ -436,5 +441,6 @@ test("a score exactly on the line, or an average with a low recovery line, still
     jobId: await ctx.db.insert("evaluationJobs", { projectId: average.projectId, mode: "online", status: "running", itemCount: 0, completedCount: 0, failedCount: 0, createdBy: "system", createdAt: Date.now() }),
   }));
   await average.t.mutation(internal.evaluationEngine.persistExecutionResult, { projectId: average.projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: "t1", value: 0.4, dataType: "numeric", status: "failed", dedupeKey: "t1" });
+  await average.settle();
   expect((await average.alerts()).map((alert) => alert.type)).toEqual(["evaluation_monitor"]);
 });

@@ -31,7 +31,11 @@ vi.mock("@/lib/redis-cache", () => ({
     services.counters.set(key, used + amount);
     return { allowed: true, remaining: Math.max(0, limit - used - amount), retryAfterSeconds: 60 };
   },
-  consumeRateLimit: async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 }),
+  consumeRateLimit: async (key: string, amount: number, limit: number) => {
+    const used = (services.counters.get(key) ?? 0) + amount;
+    services.counters.set(key, used);
+    return { allowed: used <= limit, remaining: Math.max(0, limit - used), retryAfterSeconds: 60 };
+  },
   reserveQuota: async (key: string, amount: number, limit: number) => {
     const used = services.counters.get(key) ?? 0;
     if (used + amount > limit) return { allowed: false, used, remaining: limit - used };
@@ -261,15 +265,19 @@ test("a full batch whose storage failed halfway gets in when it is sent again, a
   expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
   expect(services.stored.length).toBeGreaterThan(250);
   expect(services.stored.length).toBeLessThan(400);
-  // Only one failed export a minute gets its room back.
-  expect(await post(...batchOf(512))).toBe(503);
-  expect(await post(...batchOf(512))).toBe(429);
-  expect(services.problems.splice(0)).toHaveLength(1);
-  services.counters.forEach((_, key) => key.startsWith("ingest:") && services.counters.delete(key));
   services.storageDownFor = "";
   await send(...batchOf(512));
   expect(new Set(services.stored.map((row) => row.spanId)).size).toBe(512);
   expect(counted()).toEqual([512, 512]);
+});
+
+test("an export that storage keeps refusing makes no room for other steps, and its free retries run out", async () => {
+  services.storageDownFor = "root";
+  for (let attempt = 0; attempt < 21; attempt++) expect(await post(...batchOf(512))).toBe(503);
+  expect(await post(...batchOf(512))).toBe(429);
+  expect(services.problems.splice(0)).toHaveLength(21);
+  expect(await post(lookup)).toBe(429);
+  expect(await post(...batchOf(512).slice(1))).toBe(429);
 });
 
 test("an export over the monthly limit stores and counts nothing, and one that fits is taken up to the limit", async () => {

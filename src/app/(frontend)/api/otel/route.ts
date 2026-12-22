@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
 import { keyAccessError } from "@/lib/api-key-auth";
@@ -19,7 +20,7 @@ import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/reda
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
-import { claimOnce, consumeBatchLimit, extendClaim, getStrings, releaseClaim, returnRateLimit, updateString } from "@/lib/redis-cache";
+import { claimOnce, consumeBatchLimit, consumeRateLimit, extendClaim, getStrings, releaseClaim, updateString } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
 import { TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
 import { type CallReport, countCallsOnce, forgetSteps } from "@/lib/otel-repeated-calls";
@@ -31,6 +32,9 @@ const QUEUE_SEND_CONCURRENCY = 25;
 /** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
+/** An export that storage failed on has used its share of the per-minute limit, so sending it again is free this often within this time. */
+const PAID_RETRIES = 20;
+const PAID_RETRY_TTL_SECONDS = 10 * 60;
 /** How long the model calls of a trace are remembered, to recognize a second report of the same call. */
 const REPORTED_CALLS_TTL_SECONDS = 60 * 60;
 /**
@@ -543,6 +547,7 @@ async function handlePost(request: NextRequest) {
   }
 
   let body: OtlpTracesExportRequest;
+  let bodyHash: string;
   try {
     let rawBytes = Buffer.from(await request.arrayBuffer());
     if (rawBytes.byteLength > MAX_BODY_BYTES) {
@@ -559,6 +564,7 @@ async function handlePost(request: NextRequest) {
         return Response.json({ error: "Invalid gzip body" }, { status: 422 });
       }
     }
+    bodyHash = createHash("sha256").update(rawBytes).digest("hex");
     body = isProtobuf
       ? (decodeTracesRequest(new Uint8Array(rawBytes)) as unknown as OtlpTracesExportRequest)
       : JSON.parse(rawBytes.toString("utf8"));
@@ -603,9 +609,14 @@ async function handlePost(request: NextRequest) {
     );
   }
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
+  /** Set when storage failed on this exact export, so only spans that already counted can use it. */
+  const paidKey = `ingest-paid:${project._id}:${bodyHash}`;
   let quota;
   try {
-    quota = await consumeBatchLimit(`ingest:${project._id}`, requestedSpanCount, ingestLimit, 60);
+    const [paid] = await getStrings([paidKey]);
+    quota = paid && (await consumeRateLimit(`${paidKey}:retries`, 1, PAID_RETRIES, PAID_RETRY_TTL_SECONDS)).allowed
+      ? { allowed: true, remaining: 0, retryAfterSeconds: 0 }
+      : await consumeBatchLimit(`ingest:${project._id}`, requestedSpanCount, ingestLimit, 60);
   } catch {
     return Response.json({ error: "Ingestion quota service unavailable" }, { status: 503 });
   }
@@ -870,11 +881,9 @@ async function handlePost(request: NextRequest) {
   await refundPlanUsage(project, pending.length - stored.length, countedAt, reserved);
   if (storageError !== undefined) {
     const missing = new Set(pending.filter((span) => !usageSaved.has(span)));
-    // Makes room for the retry, which a big export would otherwise be refused because of its own first attempt.
-    // Once a minute, so a client that keeps sending while storage is down is still held to the limit.
-    await claimOnce(`ingest-retry-room:${project._id}`, 60)
-      .then((first) => first ? returnRateLimit(`ingest:${project._id}`, requestedSpanCount) : undefined)
-      .catch((error) => console.error("A failed export still counts toward this minute:", error));
+    // Lets the retry in, which a big export would otherwise be refused because of its own first attempt.
+    await claimOnce(paidKey, PAID_RETRY_TTL_SECONDS)
+      .catch((error) => console.error("The retry of a failed export counts toward the limit again:", error));
     await Promise.all([...callsByTrace].map(async ([traceId, calls]) => {
       const spanIds = new Set([...calls].filter(([, { step }]) => missing.has(step)).map(([spanId]) => spanId));
       if (spanIds.size === 0) return;

@@ -6,14 +6,22 @@ export function isReasoningModel(model: string) {
   return /^(gpt-5|gpt-6|o\d)/i.test(model);
 }
 
+/** The field that caps the length of an answer; reasoning models use another name for it. */
+export function answerLimit(model: string, maxOutputTokens: number): Record<string, number> {
+  return isReasoningModel(model) ? { max_completion_tokens: maxOutputTokens } : { max_tokens: maxOutputTokens };
+}
+
+/** The temperature field, left out for reasoning models, which refuse the request when it is set. */
+export function temperatureField(model: string, temperature: number): { temperature?: number } {
+  return isReasoningModel(model) ? {} : { temperature };
+}
+
 export function buildOpenAiBody(model: string, messages: Array<{ role: "system" | "user"; content: string }>, options: { temperature?: number; maxOutputTokens: number }) {
-  const body: Record<string, unknown> = { model, messages };
+  const body: Record<string, unknown> = { model, messages, ...answerLimit(model, options.maxOutputTokens) };
   if (isReasoningModel(model)) {
-    body.max_completion_tokens = options.maxOutputTokens;
     // Low reasoning keeps answers fast and cheap; every reasoning model accepts it.
     body.reasoning_effort = "low";
   } else {
-    body.max_tokens = options.maxOutputTokens;
     if (options.temperature !== undefined) body.temperature = options.temperature;
   }
   return body;

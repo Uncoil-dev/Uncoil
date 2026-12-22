@@ -5,6 +5,7 @@ import { ownerEmail } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
+import { freeBudgetUsedUp } from "./freeAiBudget";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay } from "../src/lib/plan-limits";
 import { isInternalProject } from "../src/lib/internal-test";
@@ -41,6 +42,7 @@ export const summary = query({
       usedThisMonth: monthly?.used ?? 0,
       dailyLimit: aiCheckDailyLimit(planTier),
       usedToday: freeToday?.used ?? 0,
+      freePaused: aiCheckDailyLimit(planTier) !== null && await freeBudgetUsedUp(ctx, now),
       topupChecksLeft: topups.filter((topup) => topup.expiresAt > now).reduce((sum, topup) => sum + topup.remaining, 0),
       topups: topups.map(({ checks, remaining, createdAt, expiresAt }) => ({ checks, remaining, createdAt, expiresAt, expired: expiresAt <= now })),
       days,

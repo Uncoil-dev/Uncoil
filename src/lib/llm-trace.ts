@@ -6,6 +6,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { meterRequest } from "./ai-meter.ts";
 import { UncoilClient, type SpanData } from "@uncoil.dev/sdk";
 
 /** Token counts and cost as the provider reported them. A missing count means the provider did not report it. */
@@ -123,12 +124,14 @@ export async function traceOperation<T>(name: string, fn: () => Promise<T>, meta
 export async function tracedProviderCall<T>(info: CallInfo, run: () => Promise<ProviderOutcome<T>>): Promise<T> {
   if (!operations.getStore() && client()) return traceOperation(info.operation ?? "Model call", () => tracedProviderCall(info, run));
   const operation = operations.getStore();
-  if (!operation) return (await run()).value;
+  // Requests on Uncoil's key count towards the operation's AI budget; a project's own key does not.
+  const request = info.keySource === "project" ? run : () => meterRequest(info.model, run);
+  if (!operation) return (await request()).value;
   const startedAt = Date.now();
   let outcome: ProviderOutcome<T> | undefined;
   let thrown: unknown;
   try {
-    outcome = await run();
+    outcome = await request();
     return outcome.value;
   } catch (error) {
     thrown = error ?? new Error("Unknown error");

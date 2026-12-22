@@ -4,11 +4,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { AskSpan } from "@/lib/ask-ai";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { GROUP_EXPLAIN_SYSTEM, groupExplainPrompt, readGroupExplanation, safeGroupExplanation } from "@/lib/group-explain";
-import { completeWithFallback } from "@/lib/llm-chain";
+import { startAi } from "@/lib/free-ai";
+import { chainCalls, completeWithFallback } from "@/lib/llm-chain";
 import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { providerForKey } from "@/lib/openai-chat";
-import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { getSpansForRun } from "@/lib/tinybird";
@@ -51,11 +51,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const own = await getProjectLlm(convex, projectId).catch(() => null);
   const keys = hostedKeys();
   if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: "AI explanations are not switched on for this workspace." }, { status: 503 });
-  if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: project })) !== true) {
-    return NextResponse.json({ error: AI_CHECK_LIMIT_MESSAGE, limit: true }, { status: 429 });
-  }
-
   const user = groupExplainPrompt(group, spans);
+  const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || "gpt-4o-mini" };
+  const prompt = { system: GROUP_EXPLAIN_SYSTEM, user, temperature: 0.1, maxOutputTokens: 400, timeoutMs: 20_000 };
+  const ai = await startAi({ convex, projectId, own, check: true, calls: chainCalls(keys, models, prompt) });
+  if (!ai.ok) return NextResponse.json({ error: ai.error, limit: ai.status === 429 }, { status: ai.status });
+
   let raw = "";
   if (own) {
     const model = ownConnectionModel(own.provider, own.model, "gpt-4o-mini");
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (response && !response.ok) return NextResponse.json({ error: ownKeyErrorMessage(response.status) }, { status: 502 });
     raw = data?.choices?.[0]?.message?.content ?? "";
   } else {
-    raw = (await completeWithFallback("Error group explanation", keys, { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || "gpt-4o-mini" }, { system: GROUP_EXPLAIN_SYSTEM, user, temperature: 0.1, maxOutputTokens: 400, timeoutMs: 20_000 })).text;
+    raw = (await ai.run(() => completeWithFallback("Error group explanation", keys, models, prompt))).text;
   }
 
   const explanation = readGroupExplanation(raw, group);

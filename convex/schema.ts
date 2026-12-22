@@ -889,11 +889,18 @@ export default defineSchema({
     .index("by_stripeCheckoutSessionId", ["stripeCheckoutSessionId"])
     .index("by_stripePaymentIntentId", ["stripePaymentIntentId"]),
 
-  // AI checks all Free projects together have used on Uncoil's model key per UTC month.
+  // What free AI use on Uncoil's model key has cost per UTC month, in millionths of a dollar, including open reservations.
   aiCheckBudget: defineTable({
     month: v.string(),
-    used: v.number(),
+    microUsd: v.optional(v.number()),
+    used: v.optional(v.number()), // a count of checks, on months from before the budget was kept in money
   }).index("by_month", ["month"]),
+
+  // Money set aside for free AI calls that are still running. The row goes when the real cost is known.
+  aiBudgetHolds: defineTable({
+    month: v.string(),
+    microUsd: v.number(),
+  }),
 
   evaluationMonitors: defineTable({
     projectId: v.id("projects"),

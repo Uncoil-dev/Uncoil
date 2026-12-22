@@ -1,4 +1,5 @@
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL } from "./openai-chat.ts";
+import { HIGHEST_LIST_PRICE, listPrice, type AiCall, type TokenPrice } from "./ai-cost.ts";
 import { openAiUsage, streamUsage, traceOperation, tracedProviderCall, type AttemptRole, type Usage } from "./llm-trace.ts";
 
 export type LlmFailure = "quota" | "rate" | "auth" | "error";
@@ -163,6 +164,19 @@ function streamChat(provider: "openai" | "alt", url: string, label: string, apiK
     return { value: { text: "", failure: "error" }, usage, failure: requestFailure(error) };
   }
   });
+}
+
+/** ASK_AI_ALT_PRICE_PER_M is the alternate provider's price as "input,output" in dollars per million tokens, for example "0.6,2.2", or "0,0" when calls are not billed one by one. */
+function altPrice(): TokenPrice | undefined {
+  const parts = (process.env.ASK_AI_ALT_PRICE_PER_M ?? "").split(",").map((part) => (part.trim() ? Number(part) : Number.NaN));
+  return parts.length === 2 && parts.every((part) => Number.isFinite(part) && part >= 0) ? { inputPerM: parts[0], outputPerM: parts[1] } : undefined;
+}
+
+/** Every request the fallback chain can make for a prompt, for `startAi`: two to the alternate provider, one to OpenAI. A model without a known price counts as the dearest one. */
+export function chainCalls(keys: { alt?: string; openai?: string }, models: { alt?: string; openai?: string }, prompt: Prompt): AiCall[] {
+  const call = (model: string, price: TokenPrice | undefined): AiCall => ({ model, input: [prompt.system, prompt.user], maxOutputTokens: prompt.maxOutputTokens, price: price ?? listPrice(model) ?? HIGHEST_LIST_PRICE });
+  const alt = call((models.alt ?? "").trim().toLowerCase(), altPrice());
+  return [...(keys.alt ? [alt, alt] : []), ...(keys.openai ? [call(models.openai || DEFAULT_OPENAI_MODEL, undefined)] : [])];
 }
 
 /** Like completeWithFallback, but the answer arrives piece by piece through onText. Once text has started, it is not retried elsewhere. */

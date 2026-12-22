@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { isAuthenticated } from "@/lib/auth-server";
 import { ASSISTANT_SYSTEM_PROMPT, buildAssistantPrompt, failureReply, parseAssistantReply, sanitizeContext, sanitizeTurns } from "@/lib/assistant";
-import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
+import { startAi } from "@/lib/free-ai";
+import { chainCalls, completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getClientIp } from "@/lib/client-ip";
 import { api } from "convex/_generated/api";
@@ -13,7 +14,6 @@ import { buildDigest, type AskSpan } from "@/lib/ask-ai";
 import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
 import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
-import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 
 /** Answers on the project's own model connection, so questions about its runs use the customer's key, not Uncoil's. */
 async function askOwnModel(own: ProjectLlm, prompt: { system: string; user: string }): Promise<{ text: string; error?: string }> {
@@ -92,14 +92,21 @@ export async function POST(req: NextRequest) {
   const configured = Boolean(alt || openai);
   const busyFrom = (failures: string[]) => failures.some((failure) => failure === "rate" || failure === "quota");
 
-  if (own) {
-    const answer = await askOwnModel(own, prompt);
-    const done = answer.text ? parseAssistantReply(answer.text) : { reply: answer.error ?? failureReply(false, true), action: null };
-    if (body?.stream === true) return new Response(`${JSON.stringify({ done })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
-    return NextResponse.json(done);
-  }
-  if (convex && runDigest && context.projectId && (await convex.mutation(api.evaluators.useAiCheck, { projectId: context.projectId as Id<"projects"> }).catch(() => false)) !== true) {
-    return NextResponse.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
+  const finish = (done: ReturnType<typeof parseAssistantReply>) => body?.stream === true
+    ? new Response(`${JSON.stringify({ done })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } })
+    : NextResponse.json(done);
+  const answerOnOwnKey = async (connection: ProjectLlm) => {
+    const answer = await askOwnModel(connection, prompt);
+    return finish(answer.text ? parseAssistantReply(answer.text) : { reply: answer.error ?? failureReply(false, true), action: null });
+  };
+  if (own) return answerOnOwnKey(own);
+  if (!configured) return finish({ reply: failureReply(false, false), action: null });
+  const client = convex ?? await getAuthedConvexClient();
+  const ai = await startAi({ convex: client, projectId: context.projectId, check: Boolean(runDigest), calls: chainCalls(keys, models, prompt) });
+  if (!ai.ok) {
+    // A general chat runs on Uncoil's key. When free AI is paused, the project's own key takes over, as the message promises.
+    const fallback = ai.reason === "budget" && context.projectId ? await getProjectLlm(client, context.projectId).catch(() => null) : null;
+    return fallback ? answerOnOwnKey(fallback) : NextResponse.json({ error: ai.error }, { status: ai.status });
   }
 
   // The chat page asks for a stream: pieces of the answer arrive as they are written, then one final message with the parsed reply.
@@ -110,7 +117,7 @@ export async function POST(req: NextRequest) {
         const send = (line: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(line)}
 `));
         try {
-          const result = await streamWithFallback("Assistant", keys, models, prompt, (piece) => send({ delta: piece }));
+          const result = await ai.run(() => streamWithFallback("Assistant", keys, models, prompt, (piece) => send({ delta: piece })));
           send({ done: result.text ? parseAssistantReply(result.text) : { reply: failureReply(busyFrom(result.failures), configured), action: null } });
         } catch {
           send({ done: { reply: failureReply(false, configured), action: null } });
@@ -121,7 +128,7 @@ export async function POST(req: NextRequest) {
     return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" } });
   }
 
-  const result = await completeWithFallback("Assistant", keys, models, prompt);
+  const result = await ai.run(() => completeWithFallback("Assistant", keys, models, prompt));
   if (!result.text) return NextResponse.json({ reply: failureReply(busyFrom(result.failures), configured), action: null });
   return NextResponse.json(parseAssistantReply(result.text));
 }

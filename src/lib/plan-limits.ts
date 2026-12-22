@@ -174,10 +174,16 @@ export const ABUSE_STRIKE_WINDOW_SECONDS = 600;
 /** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */
 export const FREE_AI_CHECKS_PER_DAY = 50;
 
-/** AI checks all Free projects together may run on Uncoil's model key per UTC month: about $10 at roughly $0.00025 a check. */
-export const FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS = 40_000;
+/** The most Uncoil pays per UTC month for all free AI use together, in US dollars: every feature that runs on Uncoil's model key without a paid plan or prepaid check. */
+export const FREE_AI_BUDGET_USD_PER_MONTH = 10;
 
-/** Shown when a Free project has no AI checks left on Uncoil's key, for the day or because the month's shared budget is used. */
+/** Shown when the month's shared budget for free AI has no room left for a call. */
+export const FREE_AI_BUDGET_MESSAGE = `Free AI on Uncoil's model is paused until the 1st: the monthly budget shared by all Free projects is used up. Add your own AI key in Project settings to carry on now, or upgrade: ${UPGRADE_URL}`;
+
+/** Shown when free use asks for a model whose price is unknown, so its cost cannot be limited. */
+export const UNPRICED_MODEL_MESSAGE = "This model has no known price, so it can't run on Uncoil's free AI. Pick another model, or add your own AI key in Project settings.";
+
+/** Shown when a Free project has no AI checks left on Uncoil's key for the day. */
 export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used up for now (${FREE_AI_CHECKS_PER_DAY} a day per project). Add your own AI key in Project settings to keep checking with no limit, or upgrade: ${UPGRADE_URL}`;
 
 /** AI checks on Uncoil's model key included each UTC month with a paid plan. */

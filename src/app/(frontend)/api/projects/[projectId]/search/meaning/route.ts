@@ -3,8 +3,10 @@ import { api } from "convex/_generated/api";
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { reportHandledError } from "@/lib/crash-report";
+import { meterRequest } from "@/lib/ai-meter";
+import { startAi } from "@/lib/free-ai";
 import {
-  candidateText, decodeVector, embeddingCostUsd, embedTexts, encodeVector, estimateTokens,
+  candidateText, decodeVector, embeddingCall, embeddingCostUsd, embedTexts, EMBEDDING_MODEL, encodeVector, estimateTokens,
   MEANING_CANDIDATES, meaningSearchesPerDay, rankByMeaning, textKey,
 } from "@/lib/meaning-search";
 import { providerForKey } from "@/lib/openai-chat";
@@ -87,7 +89,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!(await take(`uncoil:meaning:tokens:${day}`, tokens, tokensPerDay()))) {
       return NextResponse.json({ error: "Search by meaning is busy today. Try again tomorrow, or use word search." }, { status: 429 });
     }
-    const fresh = missing.length ? await embedTexts(apiKey, missing) : [];
+    let fresh: number[][] = [];
+    if (missing.length) {
+      const ai = await startAi({ convex, projectId, calls: [embeddingCall(missing)] });
+      if (!ai.ok) return NextResponse.json({ error: ai.reason === "budget" ? "Free search by meaning is paused until the 1st: the monthly budget shared by all Free projects is used up. Word search still works." : ai.error }, { status: ai.status });
+      fresh = (await ai.run(() => meterRequest(EMBEDDING_MODEL, () => embedTexts(apiKey, missing)))).vectors;
+    }
     const vectors = new Map<string, number[]>();
     texts.forEach((text, i) => { if (cached[i]) vectors.set(text, decodeVector(cached[i]!)); });
     missing.forEach((text, i) => vectors.set(text, fresh[i]));

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiChecksBillingView, aiCheckStatus, requestAiChecks, type AiCheckSummary } from "./ai-checks-billing";
 
 const days = Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, judge: i, tests: 1 }));
-const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, topupChecksLeft, topups: [], days, alerts: true });
+const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, freePaused: false, topupChecksLeft, topups: [], days, alerts: true });
 
 describe("aiCheckStatus", () => {
   it.each([
@@ -19,6 +19,12 @@ describe("aiCheckStatus", () => {
   it("counts a Free project by today's checks", () => {
     const free: AiCheckSummary = { ...pro(0, 0), planTier: "free", level: 0, monthlyLimit: null, dailyLimit: 50, usedToday: 50 };
     expect(aiCheckStatus(free)).toMatchObject({ limit: 50, used: 50, ownLeft: 0, status: "Paused" });
+  });
+
+  it("reads Paused, and says why, when the free budget shared by all projects is used up", () => {
+    const paused: AiCheckSummary = { ...pro(0, 0), planTier: "free", level: 0, monthlyLimit: null, dailyLimit: 50, usedToday: 3, freePaused: true };
+    expect(aiCheckStatus(paused)).toMatchObject({ used: 3, ownLeft: 0, status: "Paused" });
+    expect(renderToStaticMarkup(createElement(AiChecksBillingView, { summary: paused, projectId: "p1" }))).toMatch(/paused until the 1st[\s\S]*Add your own AI key/);
   });
 });
 

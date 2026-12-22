@@ -25,7 +25,7 @@ describe("POST /api/projects/[projectId]/evaluators/preview", () => {
     vi.stubEnv("OPENAI_API_KEY", "k");
     const model = vi.fn();
     vi.stubGlobal("fetch", model);
-    mutation.mockResolvedValue(false);
+    mutation.mockResolvedValue({ ok: false, reason: "checks" });
     const data = await (await post({ type: "llm_judge", criteria: "Be polite", trigger: { when: "failed" } })).json();
     expect(model).not.toHaveBeenCalled();
     expect(data.results).toEqual([]);

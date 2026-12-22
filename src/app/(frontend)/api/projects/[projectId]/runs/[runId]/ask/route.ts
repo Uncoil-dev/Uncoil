@@ -6,7 +6,9 @@ import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getSpansForRun } from "@/lib/tinybird";
-import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
+import { listPrice, HIGHEST_LIST_PRICE, type AiCall } from "@/lib/ai-cost";
+import { startAi, type AiStart } from "@/lib/free-ai";
+import { chainCalls, completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
 import { providerForKey } from "@/lib/openai-chat";
 import { anthropicUsage, traceOperation, tracedProviderCall } from "@/lib/llm-trace";
 import { buildUserMessage, SUGGESTED_QUESTIONS, MAX_QUESTION_LENGTH, quickAnswer, resolveCitations, sanitizeHistory, SYSTEM_PROMPT, type AskAnswer, type AskSpan, type AskTurn } from "@/lib/ask-ai";
@@ -32,14 +34,17 @@ function altKey() {
 
 type AskResult = { answer: AskAnswer | null; busy?: boolean };
 
-function askClaude(apiKey: string, spans: AskSpan[], question: string, history: AskTurn[]): Promise<{ text: string; busy: boolean }> {
-  const model = (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) || "claude-haiku-5-5";
+const CLAUDE_MAX_TOKENS = 600;
+const claudeModel = () => (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) || "claude-haiku-5-5";
+
+function askClaude(apiKey: string, user: string): Promise<{ text: string; busy: boolean }> {
+  const model = claudeModel();
   return tracedProviderCall({ provider: "anthropic", model, operation: "Ask AI" }, async () => {
     try {
       const response = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({ model, max_tokens: 600, system: SYSTEM_PROMPT, messages: [{ role: "user", content: buildUserMessage(spans, question, history) }] }),
+        body: JSON.stringify({ model, max_tokens: CLAUDE_MAX_TOKENS, system: SYSTEM_PROMPT, messages: [{ role: "user", content: user }] }),
         signal: AbortSignal.timeout(20_000),
       });
       if (!response.ok) {
@@ -60,19 +65,26 @@ const MODELS = () => ({ alt: process.env.ASK_AI_ALT_MODEL, openai: (process.env.
 const KEYS = () => ({ alt: altKey() || undefined, openai: altKey() ? undefined : askKey() || undefined });
 const isBusy = (failures: string[]) => failures.some((failure) => failure === "rate" || failure === "quota");
 
-/** Anthropic key first, unless the alternate provider is set (then nothing paid is used); otherwise the alternate provider or OpenAI. */
-function askModel(spans: AskSpan[], question: string, history: AskTurn[], onText?: (piece: string) => void): Promise<AskResult> {
-  return traceOperation("Ask AI", () => askModelOnce(spans, question, history, onText), { streaming: Boolean(onText) });
+const usesClaude = () => Boolean(askKey()) && !altKey() && providerForKey(askKey()) === "anthropic";
+const askPrompt = (spans: AskSpan[], question: string, history: AskTurn[]) => ({ system: SYSTEM_PROMPT, user: buildUserMessage(spans, question, history), temperature: 0.2, maxOutputTokens: 1500, timeoutMs: 25_000 });
+type AskPrompt = ReturnType<typeof askPrompt>;
+
+function plannedCalls(prompt: AskPrompt): AiCall[] {
+  if (!usesClaude()) return chainCalls(KEYS(), MODELS(), prompt);
+  return [{ model: claudeModel(), input: [prompt.system, prompt.user], maxOutputTokens: CLAUDE_MAX_TOKENS, price: listPrice(claudeModel()) ?? HIGHEST_LIST_PRICE }];
 }
 
-async function askModelOnce(spans: AskSpan[], question: string, history: AskTurn[], onText?: (piece: string) => void): Promise<AskResult> {
-  const apiKey = askKey();
-  if (apiKey && !altKey() && providerForKey(apiKey) === "anthropic") {
-    const claude = await askClaude(apiKey, spans, question, history);
+/** Anthropic key first, unless the alternate provider is set (then nothing paid is used); otherwise the alternate provider or OpenAI. */
+function askModel(ai: Extract<AiStart, { ok: true }>, spans: AskSpan[], prompt: AskPrompt, onText?: (piece: string) => void): Promise<AskResult> {
+  return ai.run(() => traceOperation("Ask AI", () => askModelOnce(spans, prompt, onText), { streaming: Boolean(onText) }));
+}
+
+async function askModelOnce(spans: AskSpan[], prompt: AskPrompt, onText?: (piece: string) => void): Promise<AskResult> {
+  if (usesClaude()) {
+    const claude = await askClaude(askKey(), prompt.user);
     if (claude.text) return { answer: resolveCitations(claude.text, spans) };
     return { answer: null, busy: claude.busy };
   }
-  const prompt = { system: SYSTEM_PROMPT, user: buildUserMessage(spans, question, history), temperature: 0.2, maxOutputTokens: 1500, timeoutMs: 25_000 };
   const result = onText
     ? await streamWithFallback("Ask AI", KEYS(), MODELS(), prompt, onText)
     : await completeWithFallback("Ask AI", KEYS(), MODELS(), prompt);
@@ -147,6 +159,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
     return NextResponse.json(reply);
   }
 
+  const prompt = askPrompt(spans, question, history);
+  const ai = await startAi({ convex, projectId, calls: plannedCalls(prompt) });
+  if (!ai.ok) return NextResponse.json({ error: ai.error }, { status: ai.status });
+
   // The panel asks for a stream: pieces of the answer arrive as they are written, then one final message with the step links.
   if (body?.stream === true) {
     const encoder = new TextEncoder();
@@ -154,8 +170,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
       async start(controller) {
         const send = (line: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
         try {
-          const { answer: ai, busy } = await askModel(spans, question, history, (piece) => send({ delta: piece }));
-          send({ done: ai ? { ...ai, source: "ai" } : fallbackReply(question, spans, busy) });
+          const { answer, busy } = await askModel(ai, spans, prompt, (piece) => send({ delta: piece }));
+          send({ done: answer ? { ...answer, source: "ai" } : fallbackReply(question, spans, busy) });
         } catch (error) {
           console.error("Ask AI stream failed:", error instanceof Error ? error.name : "unknown");
           send({ done: fallbackReply(question, spans, false) });
@@ -166,7 +182,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
     return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" } });
   }
 
-  const { answer: ai, busy } = await askModel(spans, question, history);
-  if (ai) return NextResponse.json({ ...ai, source: "ai" });
+  const { answer, busy } = await askModel(ai, spans, prompt);
+  if (answer) return NextResponse.json({ ...answer, source: "ai" });
   return NextResponse.json(fallbackReply(question, spans, busy));
 }

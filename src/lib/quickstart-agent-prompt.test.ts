@@ -29,9 +29,21 @@ describe("buildAgentPrompt", () => {
 
   it("keeps the steps in the documented order", () => {
     const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-    const order = ["Look at the project", "Install", "login", "init()", "doctor", "Run the agent once"].map((s) => prompt.indexOf(s));
+    const order = ["Look at the project", "Install", "login", "init()", "Make one agent run", "Run the agent once", "sdk doctor", "sdk runs --since"].map((s) => prompt.indexOf(s));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it.each([
+    ["typescript", ["traceAgent(fn", "uncoilMiddleware()", "traceTools(tools)", "UncoilLangGraphHandler()", "UncoilTracingProcessor()"]],
+    ["python", ["@uncoil.trace_agent(", "uncoil.span(", "openai_agents_processor()"]],
+  ] as const)("names the wrapper each %s framework needs and ends only on the agent's own run", (lang, names) => {
+    const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
+    for (const name of names) expect(prompt).toContain(name);
+    expect(prompt).toContain("Its test trace is not my agent");
+    expect(prompt).toContain("Setup is done only when the run from step 7 is there as one run");
+    expect(prompt).toContain("setup is not finished");
+    expect(agentLinks(prompt).map((link) => link.id)).toEqual(["claude-code", "cursor"]);
   });
 
   it("ends with the project's tracing link in its region and drops stale claims", () => {
@@ -83,6 +95,6 @@ describe("agentPromptMarkdown", () => {
     expect(md.startsWith("# Set up Uncoil tracing\n")).toBe(true);
     expect(md).toContain("Run: `npx @uncoil.dev/sdk login`");
     expect(md).toMatch(/```\n {3}import \{ init \} from "@uncoil.dev\/sdk";\n {3}await init\(\).ready;\n {3}```/);
-    for (let step = 1; step <= 7; step += 1) expect(md).toContain(`\n${step}. `);
+    for (let step = 1; step <= 10; step += 1) expect(md).toContain(`\n${step}. `);
   });
 });

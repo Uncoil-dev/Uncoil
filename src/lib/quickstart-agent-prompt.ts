@@ -15,7 +15,21 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
     : 'Call init() once at startup, before the first model call:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;';
   const loadKey = python ? "" : " Next.js and Vite load .env.local on their own. For plain Node run scripts with: node --env-file=.env.local <file>.";
   const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
-  const doctorPass = 'It must name the project under "Traces will land in" and send one test trace.';
+  const doctorPass = 'It must name the project under "Traces will land in". Its test trace is not my agent, so a pass does not finish the setup.';
+  const runs = `${python ? "uncoil" : "npx @uncoil.dev/sdk"} runs --since 30m --json`;
+  // init() alone records each model call as its own run, which splits one agent run and leaves its tools out.
+  const routes = python
+    ? [
+        '- My own loop with openai or Anthropic: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, and run each tool inside: with uncoil.span("tool_name", type="tool"):',
+        "- LangChain or LangGraph: uncoil.init() already groups the run. Change nothing.",
+        "- OpenAI Agents SDK: remove uncoil.init() and call add_trace_processor(uncoil.openai_agents_processor()) once at startup, so no call is recorded twice.",
+      ]
+    : [
+        '- My own loop with openai or Anthropic: wrap the function that runs the agent with traceAgent(fn, { name: "my-agent" }), and run each tool with span("tool_name", fn, { type: "tool" }).',
+        "- Vercel AI SDK: init() does not see its calls. Wrap the model with wrapLanguageModel({ model, middleware: uncoilMiddleware() }), the tools with traceTools(tools), and the agent function with traceAgent.",
+        "- LangChain or LangGraph: remove init() and pass callbacks: [new UncoilLangGraphHandler()] when you invoke it, so no call is recorded twice.",
+        "- OpenAI Agents SDK: remove init() and call addTraceProcessor(new UncoilTracingProcessor()) once at startup, so no call is recorded twice.",
+      ];
   const traceUrl = `${UNCOIL_REGIONS[region].origin}/dashboard/${projectId}/tracing`;
 
   const { name: regionName, hostname } = UNCOIL_REGIONS[region];
@@ -23,16 +37,24 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
   return `Set up Uncoil tracing in this project. Uncoil records every model call and tool call of an AI agent so I can debug it. Follow these steps in order and stop to tell me if one fails.
 This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hostname}). Do not point the SDK at another host.
 
-1. Look at the project first: which model SDK does it use (openai, Anthropic, LangChain or something else)? Tell me in one line.
+1. Look at the project first: which model SDK does it use (openai, Anthropic, Vercel AI SDK, LangGraph, OpenAI Agents SDK or something else)? Tell me in one line.
 2. Install: ${install}
 3. Sign me in. Run: ${login}
    It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.
 4. Check that .env.local is in .gitignore. Never print or commit it.${loadKey}
 5. Add tracing. ${tracing}
-   Do not add it twice. Never put the key in browser or client code.
-6. Check the setup. Run: ${doctor}
-   ${doctorPass} If it fails, fix the cause and run it again.
-7. Run the agent once for real, then tell me which files you changed and give me this link to see the trace: ${traceUrl}`;
+   Never put the key in browser or client code.
+6. Make one agent run show up as one run with its tool calls. Use the line that fits this project:
+   ${routes.join("\n   ")}
+   - Another model library, such as LiteLLM: init() does not see its calls. Do the same as for my own loop, and run each model call inside a span with type "llm" too.
+   - Another agent framework: follow https://www.uncoil.dev/docs/provider-integrations
+7. Run the agent once for real, on a task that uses a tool. Ask me first if that could send a message, spend money or change live data.
+8. Check the key and connection. Run: ${doctor}
+   ${doctorPass} If a line is marked ✗, fix the cause and run it again.
+9. Check that the agent's own run arrived. Run: ${runs}
+   Setup is done only when the run from step 7 is there as one run and its spanCount covers its model calls and tool calls. If it is missing or split into several small runs, go back to step 6.
+10. Tell me which files you changed, the run's name and this link to see it: ${traceUrl}
+   If step 9 did not pass, or you could not run the agent, tell me plainly that setup is not finished and why.`;
 }
 
 export type AgentLink = { id: "claude-code" | "cursor"; label: string; href: string };

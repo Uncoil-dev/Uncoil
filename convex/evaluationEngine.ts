@@ -1,11 +1,11 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ALERT_COOLDOWN_MS } from "./alertRules";
 import { recordAlert } from "./alerts";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
+import type { MutationCtx } from "./_generated/server";
 
 type Identity = { subject: string; tokenIdentifier: string };
 

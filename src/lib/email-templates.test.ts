@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -93,4 +93,18 @@ test("failure email carries the likely cause and fix when the error matches a kn
   assert.ok(email.html.includes("Open the run to fix it"));
   const plain = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "boom", cameBack: false, unsubscribe: "https://x", origin });
   assert.ok(!plain.html.includes("Why it failed") && !plain.text.includes("Fix:"));
+});
+
+test("failed payment email names the plan and the day it ends, and links to one place to pay", () => {
+  const since = Date.parse("2026-12-22T10:00:00Z");
+  const state = { status: "past_due", planTier: "pro", pastDueSince: since };
+  const email = renderLatePaymentEmail({ state, now: since + 600_000, origin });
+  assert.equal(email.subject, "Your Uncoil payment failed: you keep Pro until December 29, 2026");
+  for (const body of [email.html, email.text]) {
+    for (const part of ["You keep Pro until December 29, 2026", "older than 30 days are deleted", `${origin}/dashboard/projects`]) assert.ok(body.includes(part), part);
+  }
+  assert.equal(email.html.match(/&rarr;<\/a>/g)?.length, 1, "one button");
+  const late = renderLatePaymentEmail({ state, now: since + 8 * 86_400_000, origin });
+  assert.equal(late.subject, "Your Uncoil payment failed, and your account is on Free");
+  assert.ok(!late.text.includes("December 29"), "no promise of a day that has passed");
 });

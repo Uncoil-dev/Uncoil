@@ -3,6 +3,8 @@
  * square corners. Email clients ignore web fonts and most CSS, so everything is inline tables.
  */
 import { suggestGroupFix, type GroupFix } from "./error-group-fix.ts";
+import { freeDay, latePayment, latePaymentText, type PaymentState } from "./late-payment.ts";
+import { PLAN_RETENTION_DAYS } from "./retention.ts";
 
 const CREAM = "#eceae3";
 const INK = "#090909";
@@ -133,4 +135,21 @@ export function renderFailureEmail(args: { projectName: string; projectId: strin
   const html = shell({ tag: args.cameBack ? "Came back" : "Failed run", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: args.cameBack ? `An error ${mark("came back.")}` : `A run ${mark("failed.")}`, intro: `${lead} Here is what it said.`, content, footer: `You get at most one of these an hour, per project you own. <a href="${escapeHtml(args.unsubscribe)}" style="color:${YELLOW};">Stop failure emails</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
   const text = `${args.cameBack ? `An error you marked resolved came back in "${project}".` : `A run in "${project}" failed.`}\n\nError: ${error}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\nOpen the run: ${run}\n\nYou get at most one of these an hour, per project you own. Stop failure emails: ${args.unsubscribe}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: args.cameBack ? `Uncoil: an error came back in ${project}` : `Uncoil: a run failed in ${project}`, html, text };
+}
+
+/** Tells the person who pays that a plan payment failed, the day the account moves to Free, and where to update the card. Sent once per failed payment. */
+export function renderLatePaymentEmail(args: { state: PaymentState; now: number; origin: string; assets?: string }): RenderedEmail {
+  const late = latePayment(args.state, args.now) ?? { plan: null, freeAt: null };
+  const plan = late.plan ?? "your plan";
+  const url = `${args.origin}/dashboard/projects`;
+  const { failed, next } = latePaymentText(late);
+  const lead = late.freeAt ? `${failed} You keep ${plan} until ${freeDay(late.freeAt)}.` : `${failed} ${next}`;
+  const loss = late.freeAt ? `If it is still unpaid then, your account moves to Free. Runs older than ${PLAN_RETENTION_DAYS.free} days are deleted after that, except the ones you kept.` : "";
+  const how = "Press Update card at the top of your Projects page. In the billing portal, change the card and pay the open invoice.";
+  const done = "If you have already paid, there is nothing to do.";
+  const paragraph = (text: string) => `<p style="margin:24px 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${escapeHtml(text)}</p>`;
+  const content = `${loss ? paragraph(loss) : ""}${button("Update your card", url)}${paragraph(how)}${paragraph(done)}${signoff()}`;
+  const html = shell({ tag: "Payment", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the payment stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your payment ${mark("failed.")}`, intro: escapeHtml(lead), content, footer: `You get this once for each failed payment, because you pay for this Uncoil account. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${[lead, loss, `Update your card: ${url}`, how, done].filter(Boolean).join("\n\n")}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: late.freeAt ? `Your Uncoil payment failed: you keep ${plan} until ${freeDay(late.freeAt)}` : "Your Uncoil payment failed, and your account is on Free", html, text };
 }

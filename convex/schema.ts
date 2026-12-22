@@ -112,9 +112,12 @@ export default defineSchema({
     cancelAtPeriodEnd: v.optional(v.boolean()),
     lastStripeEventAt: v.optional(v.number()),
     lastStripeEventBySubscription: v.optional(v.record(v.string(), v.number())),
+    // The pastDueSince of the failed payment the person was last emailed about, so each failure sends one email.
+    latePaymentEmailFor: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_ownerId", ["ownerId"])
+    .index("by_stripeSubscriptionStatus", ["stripeSubscriptionStatus"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
 

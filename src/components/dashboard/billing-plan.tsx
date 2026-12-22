@@ -11,6 +11,7 @@ import { Panel, StatTile, adminButton, adminButtonPrimary } from "@/components/d
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
+import { openPortal } from "@/lib/billing-portal";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
 import { keptRunsLine } from "@/lib/retention";
 import { trialDaysFor } from "@/lib/checkout-trial";
@@ -62,8 +63,9 @@ export function buildPlanCards(interval: BillingInterval): PlanCardData[] {
   return [...shared, ENTERPRISE_CARD];
 }
 
-/** "Trial ends Dec 19" or "Cancelled, Pro until Dec 19", so a trial or a cancel is visible at a glance. */
+/** "Trial ends Dec 19", "Cancelled, Pro until Dec 19" or "Payment failed", so each is visible at a glance. */
 export function subscriptionLine(planName: string, account: { stripeSubscriptionStatus: string | null; cancelAtPeriodEnd: boolean; subscriptionCurrentPeriodEnd: number | null } | null | undefined) {
+  if (account?.stripeSubscriptionStatus === "past_due" || account?.stripeSubscriptionStatus === "unpaid") return "Payment failed";
   if (!account?.subscriptionCurrentPeriodEnd || account.stripeSubscriptionStatus === "canceled") return null;
   const day = new Date(account.subscriptionCurrentPeriodEnd).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   if (account.cancelAtPeriodEnd) return `Cancelled, ${planName} until ${day}`;
@@ -259,15 +261,6 @@ export function CheckoutButton({ projectId, plan, interval }: { projectId: strin
       {error ? <p role="alert" className="mt-2 font-mono text-[11px] text-[#8B93A1]">{error}</p> : null}
     </>
   );
-}
-
-/** Sends the browser to the Stripe billing portal; false when no portal link came back. */
-async function openPortal(projectId: string) {
-  if (!projectId) return false;
-  const response = await fetch("/api/stripe/portal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId }) });
-  const data = await response.json() as { url?: string };
-  if (data.url) window.location.assign(data.url);
-  return Boolean(data.url);
 }
 
 function PortalButton({ projectId }: { projectId: string }) {

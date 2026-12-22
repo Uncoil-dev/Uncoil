@@ -3,7 +3,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PanelActions, TracingExplorer, facetsFor, facetsIdentityKey, facetsRequestParams, listViewKey, traceRequestParams } from "./tracing-explorer";
+import { PanelActions, TracingExplorer, errorRateFilter, facetsFor, facetsIdentityKey, facetsRequestParams, listViewKey, traceRequestParams } from "./tracing-explorer";
 import { listQuery } from "./format";
 import { PathsPanel, pathsRequest } from "./paths-panel";
 import { VersionsPanel, versionsRequest } from "./versions-panel";
@@ -69,7 +69,7 @@ describe("TracingExplorer toolbar", () => {
   });
 
   it("shows Failed, Slow and Costly as 40px toggles right under the header controls on phones, with a summary when one is on", () => {
-    vi.stubGlobal("window", { location: { search: "?status=error", pathname: "/dashboard/p1/tracing" } });
+    vi.stubGlobal("window", { location: { search: "?failedOnly=1", pathname: "/dashboard/p1/tracing" } });
     const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
     const controls = html.indexOf('data-testid="trace-header-controls"');
     const phoneGroup = html.match(/<div role="group" aria-label="Quick filters" class="[^"]*sm:hidden[^"]*"[^>]*>/)!;
@@ -80,6 +80,18 @@ describe("TracingExplorer toolbar", () => {
     for (const label of ["Failed", "Slow", "Costly"]) expect(phone).toMatch(new RegExp(`<button [^>]*aria-pressed="(true|false)"[^>]*h-10[^>]*>${label}</button>`));
     expect(phone).toMatch(/<button [^>]*aria-pressed="true"[^>]*>Failed<\/button>/);
     expect(html).toContain("Showing failed traces");
+  });
+
+  it("does not call the errors filter Failed, because it also lists recovered and running runs", () => {
+    vi.stubGlobal("window", { location: { search: "?status=error", pathname: "/dashboard/p1/tracing" } });
+    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+    expect(html).not.toContain("Showing failed traces");
+    expect(html).toContain('aria-label="Remove filter Errors only"');
+  });
+
+  it("opens the failed runs from the error rate, or the runs with errors when all of them recovered", () => {
+    expect(errorRateFilter({ errors: 2 })).toEqual({ failedOnly: "1", status: "" });
+    expect(errorRateFilter({ errors: 0 })).toEqual({ failedOnly: "", status: "error" });
   });
 
   it("shows no quick filter summary when none is active", () => {

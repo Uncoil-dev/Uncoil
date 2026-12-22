@@ -205,6 +205,13 @@ export function PanelActions({ onCollapseAll, onJump = () => { focusFirstTrace()
   );
 }
 
+/** Only runs that ended failed. The status filter is cleared, because "healthy" with it would match nothing. */
+const FAILED_RUNS: TraceQuery = { failedOnly: "1", status: "" };
+/** What the error rate opens: the failed runs it counts, or, when every run recovered, the runs with errors. */
+export function errorRateFilter(stats?: Pick<Stats, "errors">): TraceQuery {
+  return stats?.errors ? FAILED_RUNS : { failedOnly: "", status: "error" };
+}
+
 /** "Showing failed and slow traces" for the quick filters that are on, or an empty string when none is. */
 export function quickSummary(labels: string[]): string {
   if (!labels.length) return "";
@@ -764,7 +771,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   const stepsHref = `/dashboard/${encodeURIComponent(projectId)}/steps?${new URLSearchParams(Object.fromEntries(Object.entries(query).filter(([key]) => !["trace", "view", "mode", "page"].includes(key))))}`;
   const quickChips = [
-    { label: "Failed", active: query.status === "error", patch: { status: "error" }, off: { status: "" }, ready: true, hint: "Runs with execution errors. A completed run with a failed check is not included" },
+    { label: "Failed", active: query.failedOnly === "1", patch: FAILED_RUNS, off: { failedOnly: "" }, ready: true, hint: "Runs that ended failed. Runs that recovered or are still running are not included, and neither is a completed run with a failed check" },
     { label: "Slow", active: Boolean(query.minLatencyMs), patch: { minLatencyMs: quick.slow ?? "" }, off: { minLatencyMs: "" }, ready: Boolean(quick.slow), hint: "Runs as slow as the slowest 5%" },
     { label: "Costly", active: Boolean(query.minCostUsd), patch: { minCostUsd: quick.costly ?? "" }, off: { minCostUsd: "" }, ready: Boolean(quick.costly), hint: "Runs that cost 3× the typical run or more" },
   ] as { label: string; active: boolean; patch: TraceQuery; off: TraceQuery; ready: boolean; hint?: string }[];
@@ -881,7 +888,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             </TraceMoreMenu>
           </div>
 
-          <StatsStrip stats={stats} loading={!data} onErrors={() => update({ status: "error" })} />
+          <StatsStrip stats={stats} loading={!data} onErrors={() => update(errorRateFilter(stats))} />
 
           {/* Phones keep the chart behind the Chart toggle so the first screen shows traces. */}
           {chartMode ? null : <div className="max-sm:hidden"><TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} /></div>}

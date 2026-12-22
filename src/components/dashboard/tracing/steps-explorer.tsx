@@ -284,6 +284,7 @@ export function StepsExplorer({
         [
           "q",
           "status",
+          "failedOnly",
           "minLatencyMs",
           "maxLatencyMs",
           "minCostUsd",
@@ -536,8 +537,7 @@ export function StepsExplorer({
                   update({ [k]: "" });
                 }}
               >
-                {FIELDS.find((f) => f.key === k)?.label ?? k}:{" "}
-                {decodeValues(v).join(", ")} ×
+                {k === "failedOnly" ? "Failed runs only" : `${FIELDS.find((f) => f.key === k)?.label ?? k}: ${decodeValues(v).join(", ")}`} ×
               </button>
             ))}
             {active.length ? (

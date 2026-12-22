@@ -63,6 +63,19 @@ it("leaves out a step that was still running when the failed step started", () =
   expect(earlierEvidence([spans[0]!, { ...slow, latencyMs: 1000 }, spans[2]!], "refund")).toHaveLength(1);
 });
 
+it("can blame a model call that contains the failed tool call, once it had answered", () => {
+  const model: AskSpan = { spanId: "model", parentSpanId: "root", spanType: "llm_call", modelId: "gpt", createdAt: at(1), latencyMs: 900, input: "Book 21 December 2026", output: '{"tool":"book","date":"2025-12-21"}' };
+  const book: AskSpan = { spanId: "book", parentSpanId: "model", spanType: "tool", toolName: "book", createdAt: at(2), input: '{"date":"2025-12-21"}', errorType: "ValidationError", errorMessage: "date is in the past" };
+  const answer = reply({ step: "s2", quote: '"date":"2025-12-21"', cause: "The model wrote 2025 where the request said 2026." });
+  expect(runCausePrompt([spans[0]!, model, book], "book")).toContain("2025-12-21: first in s2 output");
+  expect(readRunCause(answer, [spans[0]!, model, book], "book")).toMatchObject({ stepId: "model" });
+  for (const latencyMs of [5000, undefined]) {
+    const running = [spans[0]!, { ...model, latencyMs }, book];
+    expect(runCausePrompt(running, "book")).not.toContain('"tool":"book"');
+    expect(readRunCause(answer, running, "book")).toEqual({ stepId: null });
+  }
+});
+
 it("does not show what the surrounding agent answered after the failure", () => {
   const run = [{ ...spans[0]!, latencyMs: 9000, output: "Sorry, the refund failed" }, ...spans.slice(1)];
   expect(runCausePrompt(run, "refund")).toContain("Refund order A-1001");
@@ -79,10 +92,10 @@ it("shows an empty result to the model and takes it as evidence for the step tha
   expect(runCausePrompt(run, "refund")).toContain("output: [] (empty result)");
   const cause = "lookup_order found no order, so the amount was made up.";
   for (const quote of ["[]", "[] (empty result)", "output: []"]) expect(readRunCause(reply({ quote, cause }), run, "refund")).toMatchObject({ stepId: "lookup", cause });
-  // A search on a hidden email: the masked input is no evidence, the empty result is.
-  const byEmail = run.map((span) => (span.spanId === "lookup" ? { ...span, input: '{"email":"[redacted]"}' } : span));
-  expect(readRunCause(reply({ quote: '{"email":"[redacted]"}', cause: "lookup_order did not return any results." }), byEmail, "refund")).toMatchObject({ stepId: "lookup", quote: "[] (empty result)" });
-  expect(readRunCause(reply({ quote: '{"email":"[redacted]"}', cause: "lookup_order used the wrong email." }), byEmail, "refund")).toEqual({ stepId: null });
+  expect(runCausePrompt(run, "refund")).toContain("copy that result as the quote");
+  expect(runCausePrompt(spans, "refund")).not.toContain("copy that result as the quote");
+  // Saying that something was empty is not enough: the quote has to be the empty result.
+  for (const quote of ['"order":null', "xyz", '{"event":"start"}']) expect(readRunCause(reply({ quote, cause: "issue_refund failed to find the order." }), run, "refund")).toEqual({ stepId: null });
   expect(readRunCause(reply({ quote: "{}", cause: "The total is in cents." }), run, "refund")).toEqual({ stepId: null });
   expect(readRunCause(reply({ quote: "[]", cause }), spans, "refund")).toEqual({ stepId: null });
   expect(earlierEvidence(run.map((span) => ({ ...span, input: "" })), "refund")).toHaveLength(1);

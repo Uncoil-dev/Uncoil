@@ -649,6 +649,8 @@ async function handlePost(request: NextRequest) {
   /** Agent steps that report usage of their own, per run. */
   const agentsWithUsage = new Map<string, SpanEvent[]>();
   const parentsInRequest: [string, string][] = [];
+  /** A step without any time is stamped with the moment it arrives, so sending it again stores it again. */
+  let everyStepHasTime = true;
   const traceBySpan = new Map<unknown, string>();
   const modelCalls = new Map<SpanEvent, { traceId: string; report: CallReport }>();
 
@@ -742,6 +744,7 @@ async function handlePost(request: NextRequest) {
         if (ownRunId !== undefined) payload.metadata = { ...(payload.metadata as Record<string, unknown>), [TRACE_ID_KEY]: otelSpan.traceId };
         traceBySpan.set(payload, `otel_${otelSpan.traceId}`);
         mapped.push(payload);
+        if (!nanoToMs(otelSpan.startTimeUnixNano) && !nanoToMs(otelSpan.endTimeUnixNano)) everyStepHasTime = false;
         // `ai.span.type` is set by hand, so usage on such a step is taken as its own.
         const isAgent = attrs.spanType === "internal" && getAttr(otelSpan.attributes, "ai.span.type") === undefined;
         if (!isAgent && inputTokens + outputTokens > 0) {
@@ -882,7 +885,7 @@ async function handlePost(request: NextRequest) {
   if (storageError !== undefined) {
     const missing = new Set(pending.filter((span) => !usageSaved.has(span)));
     // Lets the retry in, which a big export would otherwise be refused because of its own first attempt.
-    await claimOnce(paidKey, PAID_RETRY_TTL_SECONDS)
+    if (everyStepHasTime) await claimOnce(paidKey, PAID_RETRY_TTL_SECONDS)
       .catch((error) => console.error("The retry of a failed export counts toward the limit again:", error));
     await Promise.all([...callsByTrace].map(async ([traceId, calls]) => {
       const spanIds = new Set([...calls].filter(([, { step }]) => missing.has(step)).map(([spanId]) => spanId));

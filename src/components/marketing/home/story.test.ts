@@ -548,15 +548,15 @@ test("the fit check quotes the real plan prices and retention, and every screen 
   assert.equal(SPEND.filter((v) => v === Math.max(...SPEND)).length, 1, "one day stands out");
 });
 
-test("the hero's sparks name one failed step in red and its cause in yellow, without step numbers", () => {
+test("the hero's sparks name one failed step in red and its fix prompt in yellow, without step numbers", () => {
   for (const c of CASES) {
     const tags = sparkTags(c);
     const red = tags.filter((t) => t.color === "#ff4d3d");
     const yellow = tags.filter((t) => t.color === "#f4d44d");
     assert.equal(red.length, 1, `${c.id}: one failure`);
-    assert.equal(yellow.length, 1, `${c.id}: one cause`);
+    assert.equal(yellow.length, 1, `${c.id}: one fix prompt`);
     assert.match(red[0].text, new RegExp(`^${c.steps[5].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · `));
-    assert.match(yellow[0].text, new RegExp(`${c.steps[(c.cause === 6 ? 4 : c.cause) - 1].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+    assert.match(yellow[0].text, /^fix prompt/);
     for (const t of tags) assert.doesNotMatch(t.text, /\b0[1-6]\b/, `${c.id}: no step numbers in the hero`);
   }
 });

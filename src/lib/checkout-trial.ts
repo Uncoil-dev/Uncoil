@@ -6,6 +6,11 @@ export function trialLine(): string {
   return `${TRIAL_DAYS} days free, once per account`;
 }
 
+/** What the trial costs and needs, for the pricing page and sign-up, where we can't know yet if this account had one. */
+export function trialTerms(price: string, per: "a month" | "a year"): string {
+  return `${TRIAL_DAYS} days free, then ${price} ${per}. You add a card at checkout. One trial per account.`;
+}
+
 /**
  * An account gets the trial once: any earlier subscription (even a cancelled one)
  * means the first charge happens at checkout. Guest checkouts have no account yet.

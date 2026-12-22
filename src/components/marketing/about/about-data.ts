@@ -114,7 +114,7 @@ export const FACTS = [
 export const PRINCIPLES = [
   {
     icon: LENS,
-    name: "Point at the cause",
+    name: "Open on the failure",
     text: "A failed run opens on the step that broke, not on a wall of charts. If a screen doesn't help you find or fix a failure, it waits.",
     proof: "See a failed run in the demo",
     href: "/demo/project/tracing",

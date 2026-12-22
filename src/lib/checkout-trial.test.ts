@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TRIAL_DAYS, checkoutButtonLabel, checkoutPanelCopy, trialDaysFor, trialLine } from "./checkout-trial";
+import { TRIAL_DAYS, checkoutButtonLabel, checkoutPanelCopy, trialDaysFor, trialLine, trialTerms } from "./checkout-trial";
 
 describe("trialDaysFor", () => {
   it("gives the trial to guest checkouts and projects that never subscribed", () => {
@@ -8,6 +8,12 @@ describe("trialDaysFor", () => {
   });
   it("gives no second trial after a cancelled subscription", () => {
     expect(trialDaysFor({ stripeSubscriptionId: "sub_old" })).toBe(0);
+  });
+});
+
+describe("trialTerms", () => {
+  it("says the length, the price after it, the card and the one-trial rule together", () => {
+    expect(trialTerms("$19", "a month")).toBe(`${TRIAL_DAYS} days free, then $19 a month. You add a card at checkout. One trial per account.`);
   });
 });
 

@@ -6,6 +6,7 @@ import { useInView } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
 import { pricingCheckoutHref, type BillingInterval } from "@/lib/billing-links";
+import { trialTerms } from "@/lib/checkout-trial";
 import { ANNUAL_DISCOUNT, monthlyPrice, plans, type Plan } from "@/lib/pricing-plans";
 import { Icon } from "@/components/marketing/pricing/pricing-hero";
 import { SHADE } from "./paper";
@@ -119,6 +120,9 @@ function PlanCell({ plan, on, interval }: { plan: Plan; on: boolean; interval: B
       </div>
       <Bullets items={plan.features.slice(0, 3)} ink={ink} />
       <div className="mt-auto pt-6">
+        <p className={`mb-4 text-[14px] leading-5 ${ink ? "text-[#eceae3]/75" : "text-black/70"}`}>
+          {interval === "annual" ? trialTerms(`$${price * 12}`, "a year") : trialTerms(`$${price}`, "a month")}
+        </p>
         <Link
           href={appHref(path)}
           aria-label={`${planAction(plan)}: $${price} a month, ${plan.spans} spans, ${plan.retention} kept`}

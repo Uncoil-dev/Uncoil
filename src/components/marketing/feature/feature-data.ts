@@ -34,7 +34,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     lead: "Open any run and see what your agent actually did: each model call, tool call and retry in order, with its time, cost and what went in and out.",
     run: { key: "Each bar is how long a step took.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer is the slow step. It took longer than all the others together."] },
     demo: [TRACES, OVERVIEW],
-    story: "From a wrong answer to the step that caused it.",
+    story: "From a wrong answer to the steps behind it.",
     who: "For engineers chasing a wrong answer, a slow run, a tool that misbehaved or a release that made things worse.",
     inside: "Stop reading logs. Read the run.",
     items: [
@@ -63,12 +63,12 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
   failures: {
     name: "Failure analysis",
     headline: "Find the first crack.",
-    lead: "Errors, retry storms, slow runs and fallbacks, tied to the run behind them. Get the alert, open the run and land on the step where it first went wrong.",
+    lead: "Errors, retry storms, slow runs and fallbacks, tied to the run behind them. Get the alert, open the run and land on the first step that failed.",
     run: { key: "The run stops at the step that broke.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer failed with a timeout. The last two steps never ran."] },
     demo: [ALERTS, TRACES],
     story: "Failures start earlier than they show.",
     who: "For whoever is on call, and anyone who owns how an agent behaves when things go wrong.",
-    inside: "From an alert to a cause in minutes.",
+    inside: "From an alert to the failed step in minutes.",
     items: [
       ["error", "The step that failed", "The step, its error message and the stack, inside the whole run and not as one red status."],
       ["retry", "Every retry counted", "Repeated work and attempts that ran out are plain to see."],

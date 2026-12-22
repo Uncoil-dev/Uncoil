@@ -77,9 +77,9 @@ const chapters = [
   {
     n: "03",
     title: "Find the first crack.",
-    body: "Failures don't start where they surface. Uncoil points at the first step that went wrong, so you fix the empty search, not the tool that timed out three steps later.",
+    body: "Failures don't start where they surface. Uncoil marks the step that failed and keeps what each step before it returned, so you can spot the empty search behind a tool that timed out.",
     img: "/images/landing/failure-shatter.png",
-    tag: "Root cause, not the symptom",
+    tag: "The failed step and what led to it",
   },
 ] as const;
 

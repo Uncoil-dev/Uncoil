@@ -73,7 +73,7 @@ export function Closing() {
             <span className="block text-[#eceae3]/45">See where it breaks.</span>
           </h2>
           <p className={`max-w-[30rem] text-[#eceae3]/75 ${BODY}`}>
-            Every kind of agent breaks its own way. Uncoil records each step and marks the one that caused it, whatever you run.
+            Every kind of agent breaks its own way. Uncoil records each step, marks the one that failed and keeps everything that led up to it.
           </p>
         </div>
 

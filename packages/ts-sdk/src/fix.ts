@@ -68,6 +68,12 @@ export interface VerifyResult {
   /** Runs since the fix before the first one that failed this way, and runs from that one on. Missing from older servers. */
   cleanRunsAfter?: number;
   runsSinceReturn?: number;
+  /** More clean runs that would show the fix worked: 0 when they are in, null when it failed again or more runs cannot show it. Missing from older servers. */
+  runsNeeded?: number | null;
+  /** Runs since the fix that did not fail this way, but where the same step failed with a different error. Missing from older servers. */
+  otherErrorsAfter?: number;
+  /** Only when no run since reached the failing step: runs since in the same environment and trace name that did not reach it. */
+  runsWithoutStep?: number;
   /** came_back because the fix held for a clean stretch and the failure then returned. */
   returned?: boolean;
   /** The newest run since the fix failed this way, whatever the status. Missing from older servers. */
@@ -84,7 +90,8 @@ export interface VerifyResult {
 
 /**
  * Asks whether a fix worked: how many runs failed the same way as `runId` (or error group `group`) since `since`
- * (2h, 7d, a date or a release name; default: the newest saved fix note), against the same stretch before it.
+ * (2h, 7d, a date or a release name; default: the newest saved fix note), against the same stretch before it, or
+ * against the last 30 days before it when that stretch has too few runs.
  */
 export async function runVerify(target: { runId?: string; group?: string; since?: string }, options: FixOptions = {}): Promise<VerifyResult> {
   const env = options.env ?? process.env;
@@ -105,14 +112,30 @@ export async function runVerify(target: { runId?: string; group?: string; since?
 
 const rate = (failed: number, runs: number) => `${failed} of ${runs} run${runs === 1 ? "" : "s"}`;
 
+/** Too few runs for a verdict: what has been seen since the fix, and what would settle it. */
+function unproven(result: VerifyResult): string {
+  const { runsAfter, failedAfter, failedBefore, runsNeeded, runsWithoutStep } = result;
+  if (runsAfter === 0) {
+    return runsWithoutStep
+      ? `Not tested yet: ${runsWithoutStep} run${runsWithoutStep === 1 ? "" : "s"} since, but none reached the step that failed. Run the input that failed before, or check whether the step was removed or renamed.`
+      : "Not tested yet: no runs since. Run the input that failed before to check the fix.";
+  }
+  if (failedAfter > 0) return `Happened again: ${rate(failedAfter, runsAfter)} since failed the same way. Too few runs to tell whether it happens less often.`;
+  const seen = `No repeat so far: ${runsAfter} run${runsAfter === 1 ? "" : "s"} since, none failed the same way.`;
+  return runsNeeded
+    ? `${seen} Not proven yet: about ${runsNeeded} more clean run${runsNeeded === 1 ? "" : "s"} would show it is fixed.`
+    : `${seen} It failed only ${failedBefore === 1 ? "once" : `${failedBefore} times`} before, so clean runs alone cannot rule out a rare error. Run the input that failed before to be sure.`;
+}
+
 export function formatVerify(result: VerifyResult): string {
   const counts = `Since ${result.since}: ${rate(result.failedAfter, result.runsAfter)} failed this way. Before: ${rate(result.failedBefore, result.runsBefore)}.`;
-  const verdict = {
+  const unsure = result.runsNeeded !== undefined && (result.status === "too_early" || result.status === "weak_baseline");
+  const verdict = unsure ? unproven(result) : {
     fixed: "Fixed: no run has failed this way since.",
     better: "Better: it still happens, but less than half as often.",
     still_failing: "Still failing.",
     too_early: "Too early to tell: fewer than 20 runs since.",
-    no_baseline: "Nothing to compare: it did not fail this way before either.",
+    no_baseline: "Nothing to compare: it did not fail this way before either, up to 30 days back.",
     came_back: result.returned ? "Came back: the fix held for a clean stretch, then it failed again at over half the earlier rate." : "Came back: the last 24 hours failed at over half the earlier rate.",
     weak_baseline: "Cannot tell: the earlier rate rests on under 20 earlier runs or under 3 earlier failures, or is too low to expect 3 failures since the fix.",
     not_comparable: "Cannot compare: the failing step names no trace and no tool or model, so no runs can be matched to it.",
@@ -123,10 +146,11 @@ export function formatVerify(result: VerifyResult): string {
     ? `The first ${result.cleanRunsAfter} runs since were clean, then ${rate(result.failedAfter, result.runsSinceReturn)} failed this way.`
     : "";
   const saved = result.recoveredAfter ? `A retry saved ${result.recoveredAfter} of those since, ${result.recoveredBefore ?? 0} before.` : "";
+  const other = result.otherErrorsAfter ? `${rate(result.otherErrorsAfter, result.runsAfter)} since failed at the same step with a different error.` : "";
   const recent = result.recent ? `Last ${result.recent.hours} hours: ${rate(result.recent.failed, result.recent.runs)} failed this way.` : "";
   const cohort = result.cohort;
   const setup = cohort
     ? `Checked ${[cohort.environment || "no environment", cohort.traceName || "unnamed trace", cohort.toolName && cohort.modelId ? `${cohort.toolName} (${cohort.modelId})` : cohort.toolName || cohort.modelId || "no tool or model"].join(" · ")}.${cohort.others > 0 ? ` Also seen in ${cohort.others} other ${cohort.others === 1 ? "setup" : "setups"}, not checked.` : ""}`
     : "";
-  return [verdict, latest, counts, returned, saved, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
+  return [verdict, latest, counts, returned, saved, other, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
 }

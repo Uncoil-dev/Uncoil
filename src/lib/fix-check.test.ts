@@ -2,7 +2,7 @@
 // The ClickHouse block runs only when CLICKHOUSE_URL is set:
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
 import { describe, expect, it } from "vitest";
-import { MAX_LIST_CHECKS, cameBackGroups, checkFix, errorGroupOfRun, fixCohortLabel, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
+import { MAX_LIST_CHECKS, cameBackGroups, checkFix, cleanRunsNeeded, errorGroupOfRun, fixCohortLabel, fixStatus, parseSince, releaseFirstSeen, runsNeeded, withFixChecks, type FixCheck } from "./fix-check";
 
 describe("fixStatus", () => {
   it("calls a failure fixed only once enough runs came through without it", () => {
@@ -29,9 +29,8 @@ describe("fixStatus", () => {
   it("does not show improvement from a small baseline even when the expected failures add up", () => {
     // One failure in four runs is a 25% rate that could be 5% or 70%: 1 failure in 25 later runs proves nothing.
     expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 25, failedAfter: 1 })).toBe("weak_baseline");
-    expect(fixStatus({ runsBefore: 19, failedBefore: 8, runsAfter: 100, failedAfter: 0 })).toBe("weak_baseline");
     expect(fixStatus({ runsBefore: 100, failedBefore: 2, runsAfter: 400, failedAfter: 0 })).toBe("weak_baseline");
-    // The smallest baseline that can show a fix: 20 runs and 3 failures.
+    // From 20 runs and 3 failures on, the earlier rate itself is trusted.
     expect(fixStatus({ runsBefore: 20, failedBefore: 3, runsAfter: 100, failedAfter: 0 })).toBe("fixed");
     expect(fixStatus({ runsBefore: 20, failedBefore: 3, runsAfter: 100, failedAfter: 1 })).toBe("better");
   });
@@ -555,5 +554,109 @@ describe.skipIf(!url)("baseline discovery", () => {
     expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
       runsBefore: 1, failedBefore: 1, runsAfter: 20, failedAfter: 0, status: "weak_baseline",
     });
+  });
+});
+
+describe("fixStatus with only a handful of runs", () => {
+  const small = { runsBefore: 4, failedBefore: 3, runsAfter: 0, failedAfter: 0 };
+  it("shows a fix from under 20 earlier runs only when that many clean runs would rarely be luck", () => {
+    expect(fixStatus({ ...small, runsAfter: 3 })).toBe("too_early");
+    expect(fixStatus({ ...small, runsAfter: 19 })).toBe("too_early");
+    expect(fixStatus({ ...small, runsAfter: 20 })).toBe("fixed");
+    // 3 failures in 19 runs come and go: 20 clean runs in a row could well be luck, 33 rarely are.
+    expect(fixStatus({ runsBefore: 19, failedBefore: 3, runsAfter: 20, failedAfter: 0 })).toBe("weak_baseline");
+    expect(fixStatus({ runsBefore: 19, failedBefore: 3, runsAfter: cleanRunsNeeded(19, 3)!, failedAfter: 0 })).toBe("fixed");
+    // Seen once or twice: no number of clean runs rules out a rare error.
+    expect(fixStatus({ runsBefore: 2, failedBefore: 2, runsAfter: 500, failedAfter: 0 })).toBe("weak_baseline");
+  });
+
+  it("does not count runs where the step failed with a different error as clean", () => {
+    expect(fixStatus({ ...small, runsAfter: 25, otherErrorsAfter: 6 })).toBe("weak_baseline");
+    expect(fixStatus({ ...small, runsAfter: 25, otherErrorsAfter: 5 })).toBe("fixed");
+  });
+
+  it("says still failing after one run when every run since failed and none was saved by a retry", () => {
+    expect(fixStatus({ runsBefore: 1, failedBefore: 1, runsAfter: 1, failedAfter: 1 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 1, failedBefore: 1, runsAfter: 1, failedAfter: 1, recoveredAfter: 1 })).toBe("too_early");
+    expect(fixStatus({ runsBefore: 5, failedBefore: 5, runsAfter: 3, failedAfter: 1 })).toBe("too_early");
+  });
+
+  it("calls an error that comes and goes fixed in at most 1 in 20 projects when nothing was fixed", () => {
+    // Exact, not sampled: `before` runs, then `after` runs, all failing at the same rate.
+    const choose = (n: number, k: number) => { let c = 1; for (let i = 0; i < k; i++) c = (c * (n - i)) / (i + 1); return c; };
+    for (const rate of [0.05, 0.1, 0.2, 0.3, 0.5]) for (const before of [3, 5, 10, 19]) for (const after of [3, 10, 20, 40]) {
+      let wrong = 0;
+      for (let failed = 0; failed <= before; failed++) {
+        if (fixStatus({ runsBefore: before, failedBefore: failed, runsAfter: after, failedAfter: 0 }) !== "fixed") continue;
+        wrong += choose(before, failed) * rate ** failed * (1 - rate) ** (before - failed + after);
+      }
+      expect(wrong, `${rate} ${before} ${after}`).toBeLessThanOrEqual(0.05);
+    }
+  });
+
+  it("counts how many more clean runs are needed, or null when more runs cannot show it", () => {
+    expect(runsNeeded({ ...small, runsAfter: 3 })).toBe(17);
+    expect(runsNeeded({ ...small, runsAfter: 20 })).toBe(0);
+    expect(runsNeeded({ ...small, runsAfter: 3, otherErrorsAfter: 1 })).toBe(18);
+    expect(runsNeeded({ runsBefore: 200, failedBefore: 4, runsAfter: 30, failedAfter: 0 })).toBe(120);
+    expect(runsNeeded({ runsBefore: 4, failedBefore: 1, runsAfter: 3, failedAfter: 0 })).toBeNull();
+    expect(runsNeeded({ ...small, runsAfter: 3, failedAfter: 1 })).toBeNull();
+  });
+});
+
+describe.skipIf(!url)("a new project with a handful of runs", () => {
+  const MIN = 60_000;
+  const ago = (minutes: number) => NOW - minutes * MIN;
+  /** Four earlier runs, three of them failing, the last one 5 minutes before the error was resolved 3 minutes ago. */
+  const before = (error: string): Step[] => [240, 180, 30, 8].map((m, i) => ({ run: `b${i}`, at: ago(m), ...(i ? { error } : {}) }));
+  const check = async (name: string, steps: Step[]) => {
+    const project = `${P}_new_${name}`;
+    await insert([...before(`${name} timeout`), ...steps], project);
+    return checkFix(project, (await errorGroupOfRun(project, "b1"))!, ago(3), NOW);
+  };
+
+  it("compares with the runs before a resolve made minutes after the failure", async () => {
+    expect(await check("quick", [0, 1, 2].map((i) => ({ run: `a${i}`, at: ago(2) + i * 1000 })))).toMatchObject({
+      runsBefore: 4, failedBefore: 3, runsAfter: 3, failedAfter: 0, status: "too_early", runsNeeded: 17,
+    });
+  });
+
+  it("shows the fix once enough clean runs came in", async () => {
+    expect(await check("done", Array.from({ length: 20 }, (_, i) => ({ run: `a${i}`, at: ago(2) + i * 1000 })))).toMatchObject({ runsAfter: 20, status: "fixed", runsNeeded: 0 });
+  });
+
+  it("says still failing after the first run that fails again", async () => {
+    expect(await check("broken", [{ run: "a", at: ago(1), error: "broken timeout" }])).toMatchObject({ runsAfter: 1, failedAfter: 1, status: "still_failing", lastFailedRunId: "a" });
+  });
+
+  it("does not hide that the error came again among clean runs", async () => {
+    expect(await check("flaky", [{ run: "a0", at: ago(2) }, { run: "a1", at: ago(2) + 1000 }, { run: "a2", at: ago(1), error: "flaky timeout" }])).toMatchObject({
+      runsAfter: 3, failedAfter: 1, status: "too_early", latestRunFailed: true, runsNeeded: null,
+    });
+  });
+
+  it("counts runs that never reached the failing step apart, and has no evidence without runs", async () => {
+    expect(await check("none", [])).toMatchObject({ runsAfter: 0, runsWithoutStep: 0, status: "too_early" });
+    expect(await check("missed", [
+      { run: "a0", at: ago(2), operation: "other_tool" }, { run: "a1", at: ago(1), operation: "other_tool" },
+      { run: "elsewhere", at: ago(1), agent: "billing", operation: "other_tool" },
+    ])).toMatchObject({ runsAfter: 0, runsWithoutStep: 2, status: "too_early" });
+  });
+
+  it("counts runs where the step now fails with a different error", async () => {
+    expect(await check("changed", [{ run: "a0", at: ago(2), error: "bad argument" }, { run: "a1", at: ago(1) }])).toMatchObject({
+      runsAfter: 2, failedAfter: 0, otherErrorsAfter: 1, status: "too_early", runsNeeded: 19,
+    });
+  });
+
+  it("keeps the same-length window when it already holds a solid baseline", async () => {
+    const project = `${P}_solid_window`;
+    // 40 clean runs last week must not dilute the 5 of 20 in the hours right before the fix.
+    await insert([
+      ...Array.from({ length: 40 }, (_, i) => ({ run: `old${i}`, hoursAgo: 100 + i })),
+      ...Array.from({ length: 20 }, (_, i) => ({ run: `b${i}`, hoursAgo: 11 + i * 0.4, ...(i % 4 === 0 ? { error: "solid timeout" } : {}) })),
+      ...Array.from({ length: 20 }, (_, i) => ({ run: `a${i}`, hoursAgo: 9 - i * 0.4 })),
+    ], project);
+    expect(await checkFix(project, (await errorGroupOfRun(project, "b0"))!, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 20, failedBefore: 5, runsAfter: 20, status: "fixed" });
   });
 });

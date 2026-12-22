@@ -96,7 +96,7 @@ describe("ErrorGroupsPanel", () => {
   });
 
   it("shows whether the fix worked on a resolved group, and nothing on groups never resolved", () => {
-    const fixCheck = { groupId: "back", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null };
+    const fixCheck = { groupId: "back", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, runsNeeded: null, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null };
     const html = render([{ ...group("back", "2026-11-20 01:00:00"), resolved: true, fixCheck }, group("plain", "2026-11-20 01:00:00")], { showResolved: true });
     expect(rowFor(html, "back")).toContain("No recurrence observed · 0 of 140 runs in the checked setup hit this error since resolution 2h ago, previously 9 of 120");
     const unknown = { ...fixCheck, runsBefore: 0, failedBefore: 0, runsAfter: 1, failedAfter: 1, status: "still_failing" as const };
@@ -108,13 +108,13 @@ describe("ErrorGroupsPanel", () => {
   });
 
   it("names the setup a fix check compared", () => {
-    const fixCheck = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "", traceName: "agent", toolName: "search", modelId: "", others: 1 } };
+    const fixCheck = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, runsNeeded: null, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "", traceName: "agent", toolName: "search", modelId: "", others: 1 } };
     expect(fixCheckLine(fixCheck, clock)).toContain("previously 9 of 120. Checked no environment · agent");
     expect(fixCheckLine(fixCheck, clock)).toContain("Also seen in 1 other setup, not checked.");
   });
 
   it("shows the tool and the model together, and the last day beside the whole window", () => {
-    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 4, status: "came_back" as const, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 4, status: "came_back" as const, runsNeeded: null, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
     const line = fixCheckLine({ ...base, recent: { runs: 30, failed: 4, hours: 24 }, cohort: { environment: "prod", traceName: "agent", toolName: "answer", modelId: "model-a", others: 0 } }, clock);
     expect(line).toContain("Came back in the last day");
     expect(line).toContain("Last 24 hours: 4 of 30.");
@@ -122,7 +122,7 @@ describe("ErrorGroupsPanel", () => {
   });
 
   it("states that the latest run failed even when the whole window reads better", () => {
-    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 20, runsAfter: 120, failedAfter: 1, status: "better" as const, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 20, runsAfter: 120, failedAfter: 1, status: "better" as const, runsNeeded: null, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
     expect(fixCheckLine(base, clock)).toContain("Lower error rate");
     expect(fixCheckLine(base, clock)).toContain("The latest run failed this way.");
     expect(fixCheckLine({ ...base, latestRunFailed: false }, clock)).not.toContain("latest run");
@@ -131,14 +131,14 @@ describe("ErrorGroupsPanel", () => {
   });
 
   it("says came back after a clean stretch, with the clean runs and the runs since the return", () => {
-    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60, status: "came_back" as const, latestRunFailed: false, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 12, runsAfter: 150, failedAfter: 10, cleanRunsAfter: 90, runsSinceReturn: 60, status: "came_back" as const, runsNeeded: null, latestRunFailed: false, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
     expect(fixCheckLine({ ...base, returned: true }, clock)).toContain("Came back after a clean stretch · 10 of 150 runs in the checked setup hit this error since resolution 2h ago, previously 12 of 100. The first 90 runs were clean, then 10 of the next 60 hit it.");
     expect(fixCheckLine(base, clock)).toContain("Came back in the last day");
     expect(fixCheckLine(base, clock)).not.toContain("were clean");
   });
 
   it("says runs recover when a retry saved every run that hit the error since the fix", () => {
-    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 40, failedBefore: 10, runsAfter: 40, failedAfter: 10, recoveredBefore: 0, recoveredAfter: 10, status: "recovered" as const, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 40, failedBefore: 10, runsAfter: 40, failedAfter: 10, recoveredBefore: 0, recoveredAfter: 10, status: "recovered" as const, runsNeeded: null, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
     const line = fixCheckLine(base, clock);
     expect(line).toContain("Runs recover · 10 of 40 runs in the checked setup hit this error since resolution 2h ago, previously 10 of 40. A retry saved every one of the runs since, 0 before.");
     expect(line).not.toContain("The latest run failed this way.");
@@ -146,23 +146,34 @@ describe("ErrorGroupsPanel", () => {
   });
 
   it("says it cannot compare when the failing step names nothing to match on", () => {
-    const line = fixCheckLine({ groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0, status: "not_comparable", latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null,
+    const line = fixCheckLine({ groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0, status: "not_comparable", runsNeeded: null, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null,
       cohort: { environment: "", traceName: "", toolName: "", modelId: "", others: 0 } }, clock);
     expect(line).toContain("Cannot compare");
     expect(line).not.toContain("0 of 0");
   });
 
-  it("says evidence is insufficient, with baseline and scope, when no runs matched after the fix", () => {
-    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 0, failedAfter: 0, status: "too_early" as const, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null,
-      cohort: { environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 0 } };
-    const line = fixCheckLine(base, clock);
-    expect(line).toContain("Insufficient evidence");
-    expect(line).toContain("No runs matching this setup since resolution 2h ago");
-    expect(line).toContain("removed or renamed");
-    expect(line).toContain("Baseline: 9 of 120 runs hit this error.");
-    expect(line).toContain("Checked prod · agent · search.");
-    expect(line).not.toContain("0 of 0");
-    expect(fixCheckLine({ ...base, status: "fixed" }, clock)).toContain("Insufficient evidence");
+  describe("with a handful of runs", () => {
+    const few = { groupId: "g", since: "2026-11-26T11:55:00.000Z", runsBefore: 4, failedBefore: 3, runsAfter: 3, failedAfter: 0, status: "too_early" as const, runsNeeded: 17 as number | null, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null };
+    it("says what has been seen and how many clean runs would show the fix", () => {
+      expect(fixCheckLine(few, clock)).toBe("No repeat so far · 3 runs since resolution 5m ago, none failed the same way, previously 3 of 4. Not proven yet: about 17 more clean runs would show it is fixed.");
+      expect(fixCheckLine({ ...few, otherErrorsAfter: 2 }, clock)).toContain("2 failed at the same step with a different error.");
+    });
+    it("names a way to be sure when the error was seen too rarely for clean runs to settle it", () => {
+      expect(fixCheckLine({ ...few, runsBefore: 1, failedBefore: 1, runsNeeded: null }, clock)).toContain("It failed only once before, so clean runs alone cannot rule out a rare error. Run the input that failed before to be sure.");
+    });
+    it("says it happened again, and not that it is fixed, when one of the few runs failed", () => {
+      const line = fixCheckLine({ ...few, failedAfter: 1, runsNeeded: null, latestRunFailed: true }, clock);
+      expect(line).toContain("Happened again · 1 of 3 runs since resolution 5m ago failed the same way, previously 3 of 4. The latest run failed this way.");
+      expect(line).not.toContain("fixed");
+    });
+    it("tells runs that never reached the step from no runs at all", () => {
+      const missed = fixCheckLine({ ...few, runsBefore: 120, failedBefore: 9, runsAfter: 0, runsNeeded: 40, runsWithoutStep: 2, cohort: { environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 0 } }, clock);
+      expect(missed).toContain("Not tested yet · 2 runs since resolution 5m ago, but none reached the step that failed.");
+      expect(missed).toContain("removed or renamed");
+      expect(missed).toContain("Before: 9 of 120 runs hit this error. Checked prod · agent · search.");
+      expect(missed).not.toContain("0 of 0");
+      expect(fixCheckLine({ ...few, runsAfter: 0, runsNeeded: 20, runsWithoutStep: 0 }, clock)).toContain("Not tested yet · no runs since resolution 5m ago.");
+    });
   });
 
   it("answers why runs are failing with the open group that hit the most runs", () => {

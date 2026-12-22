@@ -66,7 +66,7 @@ describe("/api/v1/fixes/check", () => {
   it("returns the fields the OpenAPI document and the SDK type name, with a readable cohort", async () => {
     const { check } = await (await get("?runId=r1")).json();
     const schema = openApiV1.components.schemas.FixCheck;
-    expect(Object.keys(check).sort()).toEqual(Object.keys(schema.properties).filter((key) => key !== "recent").sort());
+    expect(Object.keys(check).sort()).toEqual(Object.keys(schema.properties).filter((key) => !["recent", "runsWithoutStep"].includes(key)).sort());
     expect(Object.keys(check.cohort).sort()).toEqual([...schema.properties.cohort.required].sort());
     expect(check.cohort).toEqual({ environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 0 });
   });

@@ -401,6 +401,18 @@ describe("formatVerify", () => {
       .toContain("Checked prod · agent · answer (model-a).");
   });
 
+  it("says what a handful of runs shows so far, and what would settle it", () => {
+    const few = { ...base, status: "too_early" as const, runsBefore: 4, failedBefore: 3, runsAfter: 3, runsNeeded: 17 };
+    expect(formatVerify(few)).toContain("No repeat so far: 3 runs since, none failed the same way. Not proven yet: about 17 more clean runs would show it is fixed.");
+    expect(formatVerify({ ...few, status: "weak_baseline", failedBefore: 1, runsNeeded: null })).toContain("It failed only once before, so clean runs alone cannot rule out a rare error.");
+    expect(formatVerify({ ...few, failedAfter: 1, runsNeeded: null })).toContain("Happened again: 1 of 3 runs since failed the same way.");
+    expect(formatVerify({ ...few, runsAfter: 0, runsWithoutStep: 2 })).toContain("Not tested yet: 2 runs since, but none reached the step that failed.");
+    expect(formatVerify({ ...few, runsAfter: 0, runsWithoutStep: 0 })).toContain("Not tested yet: no runs since.");
+    expect(formatVerify({ ...few, otherErrorsAfter: 1 })).toContain("1 of 3 runs since failed at the same step with a different error.");
+    // An older server sends no runsNeeded: the earlier wording stays.
+    expect(formatVerify({ ...few, runsNeeded: undefined })).toContain("Too early to tell: fewer than 20 runs since.");
+  });
+
   it("says plainly when a check cannot compare, and shows the last day beside the totals", () => {
     expect(formatVerify({ ...base, status: "not_comparable", runsBefore: 0, failedBefore: 0, runsAfter: 0 })).toContain("Cannot compare");
     expect(formatVerify({ ...base, status: "weak_baseline" })).toContain("under 20 earlier runs or under 3 earlier failures");

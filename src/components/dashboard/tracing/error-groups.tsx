@@ -69,6 +69,22 @@ const FIX_TONE: Record<FixCheck["status"], string> = {
   came_back: "text-[#FF8A8A]", weak_baseline: "text-[#8B93A1]", not_comparable: "text-[#8B93A1]", recovered: "text-[#5BE3A0]",
 };
 
+const plural = (n: number, word: string) => `${compactNumber(n)} ${word}${n === 1 ? "" : "s"}`;
+
+/** Too few runs for a verdict: what has been seen since the fix, and what would settle it. */
+function unprovenLine(check: FixCheck, since: string, before: string) {
+  const latest = check.latestRunFailed ? " The latest run failed this way." : "";
+  const saved = check.recoveredAfter ? ` A retry saved ${compactNumber(check.recoveredAfter)} of them.` : "";
+  if (check.failedAfter) {
+    return `Happened again · ${compactNumber(check.failedAfter)} of ${plural(check.runsAfter, "run")} since resolution ${since} failed the same way, previously ${before}.${saved}${latest} Too few runs to tell whether it happens less often.`;
+  }
+  const other = check.otherErrorsAfter ? ` ${compactNumber(check.otherErrorsAfter)} failed at the same step with a different error.` : "";
+  const next = check.runsNeeded
+    ? `Not proven yet: about ${plural(check.runsNeeded, "more clean run")} would show it is fixed.`
+    : `It failed only ${check.failedBefore === 1 ? "once" : `${check.failedBefore} times`} before, so clean runs alone cannot rule out a rare error. Run the input that failed before to be sure.`;
+  return `No repeat so far · ${plural(check.runsAfter, "run")} since resolution ${since}, none failed the same way, previously ${before}.${other} ${next}`;
+}
+
 export function fixCheckLine(check: FixCheck, clock: number) {
   const since = relativeTime(check.since, clock);
   const cohort = fixCohortLabel(check);
@@ -76,12 +92,18 @@ export function fixCheckLine(check: FixCheck, clock: number) {
   if (!check.runsBefore || check.status === "no_baseline") {
     return check.failedAfter
       ? `Error seen again since resolution ${since}. No comparable baseline.`
-      : "No comparable baseline. Check the workflow, environment and operation.";
+      : `Nothing to compare. No run failed this way in the 30 days before resolution ${since}, and none has since.`;
+  }
+  const setup = cohort ? ` ${cohort}` : "";
+  const before = `${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}`;
+  if (!check.runsAfter && check.runsWithoutStep) {
+    return `Not tested yet · ${plural(check.runsWithoutStep, "run")} since resolution ${since}, but none reached the step that failed. Run the input that failed before, or check whether the step was removed or renamed. Before: ${before} runs hit this error.${setup}`;
   }
   if (!check.runsAfter) {
-    return `Insufficient evidence. No runs matching this setup since resolution ${since}. The tool may have been removed or renamed, or the setup changed. Baseline: ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)} runs hit this error.${cohort ? ` ${cohort}` : ""}`;
+    return `Not tested yet · no runs since resolution ${since}. Run the input that failed before to check the fix. Before: ${before} runs hit this error.${setup}`;
   }
-  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", weak_baseline: "Earlier baseline too small to tell", recovered: "Runs recover" }[check.status];
+  if (check.status === "too_early" || check.status === "weak_baseline") return `${unprovenLine(check, since, before)}${setup}`;
+  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", recovered: "Runs recover" }[check.status];
   const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" && check.status !== "recovered" ? " The latest run failed this way." : "";
   const saved = check.recoveredAfter ? ` A retry saved ${check.recoveredAfter === check.failedAfter ? "every one" : compactNumber(check.recoveredAfter)} of the runs since, ${compactNumber(check.recoveredBefore ?? 0)} before.` : "";
   const returned = check.returned && check.cleanRunsAfter !== undefined && check.runsSinceReturn

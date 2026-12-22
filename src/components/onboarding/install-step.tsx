@@ -69,7 +69,6 @@ export function InstallStep() {
   useEffect(() => {
     if (!realFirstRun || !projectId || !onboardingState || capturedFirstTrace.current) return;
     capturedFirstTrace.current = true;
-    publishOnboardingDraft({ arrived: true });
     // The key has done its job. Do not leave it in session storage.
     clearOneTimeApiKey();
     // Someone coming back to a project that already has a run should not trigger the welcome email again.
@@ -108,6 +107,12 @@ export function InstallStep() {
         ? `uncoil_sk_live_...${apiKey.slice(-4)}`
         : "uncoil_sk_live_...";
   const arrived = realFirstRun !== null;
+
+  // The page header, step ticks and scene follow this. Leaving the page clears it, so setting up another project starts fresh.
+  useEffect(() => {
+    publishOnboardingDraft({ arrived });
+    return () => publishOnboardingDraft({ arrived: false });
+  }, [arrived]);
 
   // People watching their terminal notice the tab change when the first run lands.
   useEffect(() => {

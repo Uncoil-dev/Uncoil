@@ -21,7 +21,7 @@ describe("POST /api/evaluators/agreement", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const replies = [true, true, false];
     vi.stubGlobal("fetch", vi.fn(async () => judgeSays(replies.shift() as boolean)));
-    const mutation = vi.fn(async () => ({ ok: true, holdId: null }));
+    const mutation = vi.fn(async () => ({ ok: true, free: false, holdId: null }));
     getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation });
     const response = await post({ projectId: "p", evaluatorId: "e", items: [...items, { traceId: "zzz", output: "x" }] });
     const body = await response.json();
@@ -34,7 +34,7 @@ describe("POST /api/evaluators/agreement", () => {
   it("stops when the free AI checks run out and reports what it compared", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     vi.stubGlobal("fetch", vi.fn(async () => judgeSays(true)));
-    const mutation = vi.fn().mockResolvedValueOnce({ ok: true, holdId: null }).mockResolvedValue({ ok: false, reason: "budget" });
+    const mutation = vi.fn().mockResolvedValueOnce({ ok: true, free: false, holdId: null }).mockResolvedValue({ ok: false, reason: "budget" });
     getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation });
     const body = await (await post({ projectId: "p", evaluatorId: "e", items })).json();
     expect(body).toMatchObject({ compared: 1, stoppedByLimit: true });
@@ -59,7 +59,7 @@ describe("POST /api/evaluators/agreement", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const model = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true }) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }));
     vi.stubGlobal("fetch", model);
-    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation: vi.fn(async () => ({ ok: true, holdId: "h1" })) });
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation: vi.fn(async () => ({ ok: true, free: true, holdId: "h1" })) });
     await post({ projectId: "p", evaluatorId: "e", items });
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();

@@ -859,6 +859,8 @@ export default defineSchema({
     // What the project's own prompts cost that day in millionths of a dollar, including open reservations; see FREE_DAILY_AI_USD.
     promptsMicroUsd: v.optional(v.number()),
     testsMicroUsd: v.optional(v.number()),
+    // Checks given back that day after a call that may have cost Uncoil money although no answer came; see UNANSWERED_CHECKS_PER_DAY.
+    returned: v.optional(v.number()),
   })
     .index("by_projectId_and_day", ["projectId", "day"])
     .index("by_ownerId_and_day", ["ownerId", "day"]),
@@ -886,6 +888,7 @@ export default defineSchema({
     projectId: v.id("projects"),
     checks: v.number(),
     remaining: v.number(),
+    kept: v.optional(v.number()), // set by a refund: how many of the checks the kept part of the payment covers
     createdAt: v.number(),
     expiresAt: v.number(),
     stripeCheckoutSessionId: v.optional(v.string()),
@@ -902,11 +905,18 @@ export default defineSchema({
     used: v.optional(v.number()), // a count of checks, on months from before the budget was kept in money
   }).index("by_month", ["month"]),
 
-  // Money set aside for free AI calls that are still running. The row goes when the real cost is known.
+  // AI calls that are still running: the money set aside for free ones, and the AI check to give back when no answer comes.
+  // The row goes when the call ends, so a call is settled and a check given back only once.
   aiBudgetHolds: defineTable({
     month: v.string(),
     microUsd: v.number(),
     daily: v.optional(v.object({ projectId: v.id("projects"), day: v.string(), use: v.union(v.literal("prompts"), v.literal("tests")) })), // set when the call also counts toward that project's day
+    check: v.optional(v.object({
+      projectId: v.id("projects"),
+      day: v.string(),
+      kind: v.union(v.literal("judge"), v.literal("tests")),
+      from: v.union(v.literal("free"), v.literal("month"), v.literal("unlimited"), v.id("aiCheckTopups")), // where the check was taken from
+    })),
   }),
 
   evaluationMonitors: defineTable({

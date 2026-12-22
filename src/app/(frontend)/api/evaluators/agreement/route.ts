@@ -5,6 +5,7 @@ import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
+import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 import { temperatureField } from "@/lib/openai-chat";
 import { MAX_AGREEMENT_RUNS, summariseAgreement, type AgreementPair } from "@/lib/judge-agreement";
@@ -37,7 +38,7 @@ export async function POST(request: NextRequest) {
   if (!items.length) return Response.json({ error: "None of those runs have a Good or Bad label" }, { status: 422 });
   const own = await getProjectLlm(convex, body.projectId);
   const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
-  if (!key) return Response.json({ error: "Add a model connection in Project settings to compare an AI check with your labels" }, { status: 503 });
+  if (!key) return Response.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
   const configured = setup.config?.model || "gpt-4o-mini";
   const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
   const prompt = setup.config?.prompt || setup.evaluator.criteria;
@@ -48,8 +49,11 @@ export async function POST(request: NextRequest) {
     const messages = [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }];
     const ai = await startAi({ convex, projectId: body.projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) { stopped = ai; break; }
-    const { response, data } = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, ...temperatureField(model, 0), response_format: { type: "json_object" }, ...ai.limit(model, JUDGE_MAX_OUTPUT_TOKENS), messages }) })));
-    if (!response.ok) return Response.json({ error: own ? ownKeyErrorMessage(response.status) : data.error?.message || "Judge request failed" }, { status: response.status });
+    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, ...temperatureField(model, 0), response_format: { type: "json_object" }, ...ai.limit(model, JUDGE_MAX_OUTPUT_TOKENS), messages }) })), hasVerdict).catch(noReply(own));
+    const problem = own ? null : hostedProblem(reply);
+    if (problem || !reply) return Response.json({ error: problem }, { status: 503 });
+    const { response, data } = reply;
+    if (!response.ok) return Response.json({ error: ownKeyErrorMessage(response.status) }, { status: response.status });
     try {
       const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}") as { score?: number; passed?: boolean };
       const score = Number(parsed.score);

@@ -2,11 +2,12 @@ import { redactJudgeText as redactSensitive } from "../src/lib/judge-redaction";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCost, judgeModel, startOfUtcDay, stepMatches, templateMatches, templatePrompt } from "./autoScoring";
+import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, JudgeNoAnswerError, judgeCost, judgeModel, startOfUtcDay, stepMatches, templateMatches, templatePrompt } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import { AiMeter, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "../src/lib/ai-cost";
+import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply } from "../src/lib/ai-answer";
 import { answerLimit } from "../src/lib/openai-chat";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
@@ -195,7 +196,7 @@ http.route({
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
     const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl) : null;
     const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
-    const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
+    const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string; noAnswer?: boolean }> = [];
     const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
       const config = item.version.config;
@@ -214,6 +215,8 @@ http.route({
       const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
       const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
       let holdId: Id<"aiBudgetHolds"> | null = null;
+      let free = false;
+      let answered = false;
       let messages: Array<{ role: "system" | "user"; content: string }> = [];
       let meter = new AiMeter([]);
       if (item.evaluator.type !== "code") {
@@ -227,6 +230,7 @@ http.route({
           const grant = await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: totalMaxCostMicroUsd(calls) });
           if (!grant.ok) continue;
           holdId = grant.holdId;
+          free = grant.free;
           meter = new AiMeter(calls);
         }
       }
@@ -242,9 +246,13 @@ http.route({
           value = result.value; status = result.status; explanation = result.explanation;
         } else {
           if (!judgeKey) throw new JudgeKeyMissingError();
-          const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...(holdId ? answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS) : {}), messages }) }, model, meter);
-          const data = judge.data;
-          if (!judge.ok) throw new Error(ownJudge ? ownKeyErrorMessage(judge.status) : data.error?.message || "Judge request failed");
+          const reply = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...(free ? answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS) : {}), messages }) }, model, meter).catch(noReply(ownJudge));
+          const chat = reply && { response: reply, data: reply.data };
+          const problem = ownJudge ? null : hostedProblem(chat);
+          if (problem || !reply || !chat) throw new JudgeNoAnswerError(problem ?? AI_DOWN_MESSAGE);
+          const data = reply.data;
+          if (!reply.ok) throw new Error(ownKeyErrorMessage(reply.status));
+          answered = hasVerdict(chat, true);
           const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}");
           const score = Number(parsed.score);
           if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error("Judge returned an invalid score");
@@ -261,11 +269,11 @@ http.route({
         outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status });
       } catch (error) {
         const failureStatus = gradeFailureStatus(error);
-        await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: failureStatus, explanation: failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey });
-        outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus });
+        await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: failureStatus, explanation: error instanceof JudgeNoAnswerError ? error.message : failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey: failureStatus === "skipped" ? undefined : dedupeKey });
+        outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus, noAnswer: error instanceof JudgeNoAnswerError || undefined });
       } finally {
-        // If this fails, the reservation stays booked at its full size, so the budget never undercounts.
-        if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd })).catch((error) => console.error("AI budget could not be settled:", error));
+        // If this fails, the reservation and the check stay counted, so the budget never undercounts.
+        if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd, noAnswer: answered ? undefined : meter.billable ? "unanswered" as const : "refused" as const })).catch((error) => console.error("AI budget could not be settled:", error));
       }
     }
     return Response.json({ ok: true, evaluated: outputs.length, results: outputs, alerts: monitorAlerts });

@@ -1,0 +1,242 @@
+import { convexTest, type TestConvex } from "convex-test";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import schema from "../../convex/schema";
+import { AI_CHECK_LIMIT_MESSAGE, UNANSWERED_CHECKS_PER_DAY } from "./plan-limits";
+
+/**
+ * Every feature that takes an AI check, run through its real route and the real Convex functions.
+ * Only the AI service, sign-in and the trace store are stand-ins.
+ */
+const backend = vi.hoisted(() => ({ client: null as unknown, owner: null as unknown }));
+const failedSteps = vi.hoisted(() => [
+  { spanId: "s1", spanType: "tool_call", toolName: "load_order", input: "{\"id\":7}", output: "{\"total\":null}", latencyMs: 5, createdAt: "2026-12-01 10:00:00" },
+  { spanId: "s2", spanType: "error", toolName: "charge", input: "{\"total\":null}", errorType: "TypeError", errorMessage: "Cannot read total of null in charge()", latencyMs: 5, createdAt: "2026-12-01 10:00:01" },
+]);
+vi.mock("./convex.ts", () => ({ getConvexClient: () => backend.client }));
+vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => backend.owner }));
+vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
+vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => null }));
+vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => null, chatUrl: () => "" }));
+vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true }), getJsonCache: async () => null, setJsonCache: async () => {} }));
+vi.mock("@/lib/tinybird", () => ({
+  getSpansForRun: async () => failedSteps,
+  listTraces: async () => ({ rows: [{ runId: "r1", inputPreview: "Hi", outputPreview: "Hello", spanType: "run_end", status: "success" }] }),
+  traceStats: async () => ({ traces: 1, errors: 0 }),
+}));
+
+const modules = import.meta.glob("../../convex/**/*.ts");
+let t: TestConvex<typeof schema>;
+beforeEach(() => {
+  for (const [name, value] of Object.entries({ EVALUATION_INTERNAL_SECRET: "test-secret", OPENAI_API_KEY: "test-key", ASK_AI_ALT_API_KEY: "", UNCOIL_ASK_AI_API_KEY: "", UNCOIL_RUN_CAUSE_PROJECTS: "all", UNCOIL_API_KEY: "", UNCOIL_ASSISTANT_ACTIONS_PER_MINUTE: "1000" })) vi.stubEnv(name, value);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  t = convexTest(schema, modules);
+  backend.client = t;
+  backend.owner = t.withIdentity({ subject: "owner", orgId: "org" });
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const refusal = (status: number, message: string) => async () => Response.json({ error: { message } }, { status });
+const says = (content: string) => async () => Response.json({ choices: [{ message: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 10 } });
+const REFUSALS: Record<string, () => Promise<Response>> = {
+  "no credits": refusal(429, "You exceeded your current quota, please check your plan and billing details."),
+  "a wrong key": refusal(401, "Incorrect API key provided: sk-abc."),
+  "a server error": refusal(500, "The server had an error"),
+  "a timeout": async () => { throw new DOMException("The operation timed out", "TimeoutError"); },
+  "an empty answer": says(""),
+};
+const OUR_PROBLEM = /Uncoil's AI isn't answering right now.*problem on our side, not your limit/;
+
+type Plan = "free" | "pro" | "topup";
+async function setup(plan: Plan) {
+  const now = Date.now();
+  return t.run(async (ctx) => {
+    const projectId = await ctx.db.insert("projects", { name: "P", clerkOrgId: "org", clerkUserId: "owner", planTier: plan === "free" ? "free" : "pro" });
+    const month = new Date(now).toISOString().slice(0, 7);
+    if (plan === "topup") {
+      await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month, used: 2_000 });
+      await ctx.db.insert("aiCheckTopups", { projectId, checks: 100, remaining: 100, createdAt: now, expiresAt: now + 86_400_000 });
+    }
+    const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Polite", type: "llm_judge", criteria: "Answer is polite", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
+    await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 1, config: { target: "span", scoreType: "numeric", sampleRate: 1, enabledOnline: true }, createdBy: "owner", createdAt: now });
+    await ctx.db.insert("annotations", { projectId, traceId: "r1", status: "completed", label: "Good", createdBy: "owner", createdAt: now });
+    await ctx.db.insert("agentRuns", { projectId, runId: "r1", status: "failed", startedAt: new Date(now).toISOString(), spanCount: 2, totalCostUsd: 0 });
+    return { projectId, evaluatorId };
+  });
+}
+type Ids = Awaited<ReturnType<typeof setup>>;
+
+/** AI checks this project has used, wherever they were taken from. */
+const used = (projectId: Id<"projects">) => t.run(async (ctx) => {
+  const free = (await ctx.db.query("aiCheckUsage").collect()).filter((row) => row.projectId === projectId).reduce((sum, row) => sum + row.used, 0);
+  const month = (await ctx.db.query("aiCheckMonthlyUsage").collect()).filter((row) => row.projectId === projectId).reduce((sum, row) => sum + row.used, 0);
+  const topups = (await ctx.db.query("aiCheckTopups").collect()).filter((row) => row.projectId === projectId);
+  const chart = (await ctx.db.query("aiCheckDaily").collect()).filter((row) => row.projectId === projectId).reduce((sum, row) => sum + row.judge + row.tests, 0);
+  return { checks: free + (topups.length ? month - 2_000 : month) + topups.reduce((sum, row) => sum + row.checks - row.remaining, 0), chart };
+});
+
+const post = (body: unknown) => new NextRequest("https://uncoil.dev/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const at = (projectId: string) => ({ params: Promise.resolve({ projectId, runId: "r1" }) });
+const FEATURES: Record<string, (ids: Ids) => Promise<Response>> = {
+  "an AI judge run by hand": async ({ projectId, evaluatorId }) => (await import("@/app/(frontend)/api/evaluators/run/route")).POST(post({ projectId, evaluatorId, traceId: "r1", output: "Hello" })),
+  "comparing a judge with your labels": async ({ projectId, evaluatorId }) => (await import("@/app/(frontend)/api/evaluators/agreement/route")).POST(post({ projectId, evaluatorId, items: [{ traceId: "r1", input: "Hi", output: "Hello" }] })),
+  "trying a judge on real runs": async ({ projectId }) => (await import("@/app/(frontend)/api/projects/[projectId]/evaluators/preview/route")).POST(post({ type: "llm_judge", criteria: "Polite" }), at(projectId)),
+  "explaining an error group": async ({ projectId }) => (await import("@/app/(frontend)/api/projects/[projectId]/error-groups/explain/route")).POST(post({ signature: "sig", runId: "r1", tool: "charge", message: "Cannot read total" }), at(projectId)),
+  "search in plain words": async ({ projectId }) => (await import("@/app/(frontend)/api/projects/[projectId]/search/plain-words/route")).POST(post({ text: "failed runs" }), at(projectId)),
+  "a chat about a run": async ({ projectId }) => (await import("@/app/(frontend)/api/assistant/route")).POST(post({ messages: [{ role: "user", text: "Why did it fail?", content: "Why did it fail?" }], context: { projectId, runId: "r1" } })),
+  "a chat about a run, streamed": async ({ projectId }) => (await import("@/app/(frontend)/api/assistant/route")).POST(post({ stream: true, messages: [{ role: "user", text: "Why did it fail?", content: "Why did it fail?" }], context: { projectId, runId: "r1" } })),
+};
+
+const judgeLive = ({ projectId }: Ids, spanId = "s1") => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "t", spanId, spanType: "run_end", input: "Hi", output: "Thanks!" }) });
+
+describe.each(Object.keys(FEATURES))("%s", (feature) => {
+  test.each(Object.keys(REFUSALS))("costs no check after %s, and says it is our problem", async (kind) => {
+    for (const plan of ["free", "pro", "topup"] as const) {
+      const ids = await setup(plan);
+      vi.stubGlobal("fetch", vi.fn(REFUSALS[kind]));
+      const text = await (await FEATURES[feature]!(ids)).text();
+      expect(globalThis.fetch).toHaveBeenCalled();
+      expect(await used(ids.projectId), plan).toEqual({ checks: 0, chart: 0 });
+      expect(text).toMatch(OUR_PROBLEM);
+      expect(text).not.toMatch(/quota|billing|API key|sk-abc|used up/);
+      expect(text).not.toContain(AI_CHECK_LIMIT_MESSAGE);
+    }
+  });
+});
+
+describe("a check that got an answer", () => {
+  const VERDICT = JSON.stringify({ score: 1, passed: true, reason: "ok", explanation: "ok" });
+  test.each(["an AI judge run by hand", "comparing a judge with your labels", "trying a judge on real runs"])("%s counts once", async (feature) => {
+    for (const plan of ["free", "pro", "topup"] as const) {
+      const ids = await setup(plan);
+      vi.stubGlobal("fetch", says(VERDICT));
+      await FEATURES[feature]!(ids);
+      expect(await used(ids.projectId), plan).toEqual({ checks: 1, chart: 1 });
+    }
+  });
+
+  test("a chat that is closed while it is answered still counts", async () => {
+    const ids = await setup("pro");
+    const piece = (text: string) => new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+    let more = () => {};
+    vi.stubGlobal("fetch", async () => new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(piece("The order "));
+      more = () => { controller.enqueue(piece("was empty.")); controller.close(); };
+    } })));
+    const reader = (await FEATURES["a chat about a run, streamed"]!(ids)).body!.getReader();
+    await reader.read();
+    await reader.cancel();
+    more();
+    await vi.waitFor(async () => expect(await t.run((ctx) => ctx.db.query("aiBudgetHolds").collect())).toEqual([]));
+    expect(await used(ids.projectId)).toEqual({ checks: 1, chart: 1 });
+  });
+});
+
+describe("a judge on live runs", () => {
+  test.each(Object.keys(REFUSALS))("costs no check after %s, says why, and can grade the same step later", async (kind) => {
+    for (const plan of ["free", "pro", "topup"] as const) {
+      const ids = await setup(plan);
+      vi.stubGlobal("fetch", REFUSALS[kind]);
+      const reply = await (await judgeLive(ids)).json() as { results: unknown[] };
+      expect(reply.results).toEqual([expect.objectContaining({ status: "skipped", noAnswer: true })]);
+      expect(await used(ids.projectId), plan).toEqual({ checks: 0, chart: 0 });
+      const mine = () => t.run(async (ctx) => (await ctx.db.query("evaluationResults").collect()).filter((row) => row.projectId === ids.projectId));
+      expect((await mine())[0]!.explanation).toMatch(OUR_PROBLEM);
+      // Nothing about the run went wrong, so it is not put in the review line.
+      expect(await t.run(async (ctx) => (await ctx.db.query("annotations").collect()).filter((row) => row.projectId === ids.projectId && row.status === "queued"))).toEqual([]);
+      vi.stubGlobal("fetch", says(JSON.stringify({ score: 1, passed: true })));
+      await judgeLive(ids);
+      await judgeLive(ids);
+      expect((await mine()).map((row) => row.status)).toEqual(["skipped", "passed"]);
+      expect(await used(ids.projectId), plan).toEqual({ checks: 1, chart: 1 });
+    }
+  });
+});
+
+describe("a test-set run", () => {
+  const run = async (ids: Ids) => {
+    const now = Date.now();
+    const jobId = await t.run(async (ctx) => {
+      const datasetId = await ctx.db.insert("datasets", { projectId: ids.projectId, name: "D", createdBy: "owner", createdAt: now, updatedAt: now });
+      const suiteId = await ctx.db.insert("evaluationSuites", { projectId: ids.projectId, name: "S", datasetId, evaluatorIds: [ids.evaluatorId], active: true, createdBy: "owner", createdAt: now, updatedAt: now });
+      await ctx.db.insert("datasetItems", { datasetId, projectId: ids.projectId, input: "Hi", createdAt: now });
+      return ctx.db.insert("evaluationJobs", { projectId: ids.projectId, suiteId, mode: "offline", prompt: "Be nice", status: "queued", itemCount: 1, completedCount: 0, failedCount: 0, createdBy: "owner", createdAt: now });
+    });
+    return (await import("@/app/(frontend)/api/evaluation/run/route")).POST(post({ projectId: ids.projectId, jobId }));
+  };
+  test.each(Object.keys(REFUSALS))("costs no check after %s, and only the answers that came count", async (kind) => {
+    const ids = await setup("pro");
+    vi.stubGlobal("fetch", REFUSALS[kind]);
+    const refused = await run(ids);
+    expect(refused.status).toBe(502);
+    expect(await refused.text()).toMatch(OUR_PROBLEM);
+    expect(await used(ids.projectId)).toEqual({ checks: 0, chart: 0 });
+    const replies = [says("Hello!"), REFUSALS[kind]!];
+    vi.stubGlobal("fetch", async () => replies.shift()!());
+    expect((await run(ids)).status).toBe(200);
+    expect(await used(ids.projectId)).toEqual({ checks: 1, chart: 1 });
+  });
+});
+
+describe("giving a check back", () => {
+  const take = (projectId: Id<"projects">) => t.mutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: 10 });
+  const settle = (holdId: Id<"aiBudgetHolds">, noAnswer: "refused" | "unanswered") => t.mutation(api.freeAiBudget.settle, { serverSecret: "test-secret", holdId, microUsd: 0, noAnswer });
+  const taken = async (projectId: Id<"projects">) => {
+    const grant = await take(projectId);
+    if (!grant.ok || !grant.holdId) throw new Error("No check was taken");
+    return grant.holdId;
+  };
+
+  test("happens once, however often the end of the call is reported", async () => {
+    for (const plan of ["free", "pro", "topup"] as const) {
+      const { projectId } = await setup(plan);
+      const [first, second] = [await taken(projectId), await taken(projectId)];
+      await Promise.all([settle(first, "refused"), settle(first, "refused"), settle(first, "unanswered")]);
+      expect(await used(projectId), plan).toEqual({ checks: 1, chart: 1 });
+      await settle(second, "refused");
+      expect(await used(projectId), plan).toEqual({ checks: 0, chart: 0 });
+    }
+  });
+
+  test("never lets calls at the same time pass the limit", async () => {
+    const { projectId } = await setup("topup");
+    await t.run(async (ctx) => { const row = (await ctx.db.query("aiCheckTopups").first())!; await ctx.db.patch(row._id, { checks: 3, remaining: 3 }); });
+    const grants = await Promise.all(Array.from({ length: 10 }, () => take(projectId)));
+    const granted = grants.flatMap((grant) => (grant.ok && grant.holdId ? [grant.holdId] : []));
+    expect(granted).toHaveLength(3);
+    await Promise.all(granted.map((holdId) => settle(holdId, "refused")));
+    expect((await Promise.all(Array.from({ length: 10 }, () => take(projectId)))).filter((grant) => grant.ok)).toHaveLength(3);
+  });
+
+  test("does not bring back checks of a top-up that was refunded while the call ran", async () => {
+    vi.stubEnv("STRIPE_SYNC_SECRET", "sync");
+    const { projectId } = await setup("topup");
+    await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("aiCheckTopups").first())!._id, { stripePaymentIntentId: "pi_1" }));
+    const hold = await taken(projectId);
+    await t.mutation(api.billing.refundAiCheckTopup, { syncSecret: "sync", stripePaymentIntentId: "pi_1", refundedShare: 1 });
+    await settle(hold, "refused");
+    expect((await t.run((ctx) => ctx.db.query("aiCheckTopups").first()))!.remaining).toBe(0);
+  });
+
+  test("goes to the month it was taken from", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 31, 23, 59), toFake: ["Date"] });
+    try {
+      const { projectId } = await setup("pro");
+      const hold = await taken(projectId);
+      vi.setSystemTime(Date.UTC(2027, 0, 1, 0, 1));
+      await taken(projectId);
+      await settle(hold, "refused");
+      expect(await t.run(async (ctx) => (await ctx.db.query("aiCheckMonthlyUsage").collect()).map(({ month, used }) => [month, used]))).toEqual([["2026-12", 0], ["2027-01", 1]]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test("has a daily limit on Free for calls we may have paid for, and none for refused ones", async () => {
+    const { projectId } = await setup("free");
+    for (let i = 0; i < UNANSWERED_CHECKS_PER_DAY.free + 5; i += 1) await settle(await taken(projectId), "refused");
+    expect((await used(projectId)).checks).toBe(0);
+    for (let i = 0; i < UNANSWERED_CHECKS_PER_DAY.free + 5; i += 1) await settle(await taken(projectId), "unanswered");
+    expect((await used(projectId)).checks).toBe(5);
+  });
+});

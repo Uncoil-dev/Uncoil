@@ -5,6 +5,7 @@ import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
+import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { listTraces, traceStats } from "@/lib/tinybird";
@@ -42,14 +43,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // Code rules are checked in the browser against these outputs, so a pasted regular expression never runs on the server.
     if (!judge) { results.push({ ...base, passed: null, reason: "" }); continue; }
     const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
-    if (!key) { note = "Add a model connection in Project settings to try AI judges."; break; }
+    if (!key) { note = AI_DOWN_MESSAGE; break; }
     const configured = judgeModel(body.model)?.id ?? DEFAULT_JUDGE_MODEL;
     const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
     const messages = [{ role: "system", content: `${criteria}\nReturn only JSON: {"passed": boolean, "explanation": string}.` }, { role: "user", content: JSON.stringify({ input: run.inputPreview, output: run.outputPreview }) }];
     const ai = await startAi({ convex, projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) { note = ai.error; break; }
-    const { response, data } = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Evaluator test", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...ai.limit(model, JUDGE_MAX_OUTPUT_TOKENS), messages }) })));
-    if (!response.ok) { results.push({ ...base, passed: null, reason: own ? ownKeyErrorMessage(response.status) : data.error?.message || "The judge request failed." }); continue; }
+    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Evaluator test", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...ai.limit(model, JUDGE_MAX_OUTPUT_TOKENS), messages }) })), hasVerdict).catch(noReply(own));
+    const problem = own ? null : hostedProblem(reply);
+    if (problem || !reply) { note = problem; break; }
+    const { response, data } = reply;
+    if (!response.ok) { results.push({ ...base, passed: null, reason: ownKeyErrorMessage(response.status) }); continue; }
     try { const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}") as { passed?: boolean; explanation?: string }; results.push({ ...base, passed: Boolean(parsed.passed), reason: String(parsed.explanation ?? "") }); } catch { results.push({ ...base, passed: null, reason: "The judge returned an answer that could not be read." }); }
   }
   return NextResponse.json({ results, note, estimate, ownKey: Boolean(own), weeklyRuns: stats.traces });

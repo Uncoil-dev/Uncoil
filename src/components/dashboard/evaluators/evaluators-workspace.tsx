@@ -258,17 +258,17 @@ const DAY_CHOICES = [1, 7, 30] as const;
 function PastRuns({ projectId, evaluatorId }: { projectId: string; evaluatorId: string }) {
   const [days, setDays] = useState<number>(7);
   const [plan, setPlan] = useState<BackfillPlan | null>(null);
-  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number } | null>(null);
+  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number; note?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function call(confirm: boolean) {
     setBusy(true); setError(null);
     try {
       const response = await fetch(`/api/projects/${projectId}/evaluators/${evaluatorId}/backfill`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ days, confirm }) });
-      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; error?: string };
+      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; note?: string; error?: string };
       if (!response.ok || !data.plan) throw new Error(data.error ?? "Could not count past runs.");
       setPlan(data.plan);
-      setOutcome(confirm ? data.result ?? null : null);
+      setOutcome(confirm && data.result ? { ...data.result, note: data.note } : null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not count past runs."); } finally { setBusy(false); }
   }
   return (
@@ -288,6 +288,7 @@ function PastRuns({ projectId, evaluatorId }: { projectId: string; evaluatorId: 
         </div>
       ) : null}
       {outcome ? <p className="mt-2 text-xs text-[#5BE3A0]" role="status">Graded {outcome.graded}{outcome.failed ? `, ${outcome.failed} could not be graded` : ""}{outcome.skipped ? `, ${outcome.skipped} skipped` : ""}. Results show in Recent runs and on each trace.</p> : null}
+      {outcome?.note ? <p className="mt-2 text-xs text-[#F4D44D]" role="alert">{outcome.note} It stopped early: count the runs again later to grade the rest.</p> : null}
       {error ? <p className="mt-2 text-xs text-[#FF8A8A]" role="alert">{error}</p> : null}
     </div>
   );

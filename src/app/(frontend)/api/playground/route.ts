@@ -3,9 +3,10 @@ import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { compilePrompt, MAX_PLAYGROUND_MODELS } from "@/lib/prompt-utils";
 import { readJson } from "@/lib/safe-json";
-import { buildOpenAiBody, DEFAULT_OPENAI_MODEL, friendlyOpenAiError } from "@/lib/openai-chat";
+import { buildOpenAiBody, DEFAULT_OPENAI_MODEL } from "@/lib/openai-chat";
 import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
 import { ANSWER_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
+import { AI_DOWN_MESSAGE, hostedAiError } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 import { ownKeyErrorMessage } from "@/lib/llm-providers";
 import { anthropicUsage, openAiUsage, traceOperation, tracedProviderCall, type ProviderOutcome } from "@/lib/llm-trace";
@@ -58,7 +59,7 @@ async function runOpenAi(model: string, text: string, temperature: number, signa
   const response = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", signal, headers: { "content-type": "application/json", authorization: "Bearer " + process.env.OPENAI_API_KEY }, body: JSON.stringify(buildOpenAiBody(model, [{ role: "user", content: text }], { temperature, maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS })) });
   const data = await readJson<{ choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } }>(response);
   const usage = openAiUsage(data);
-  if (!response.ok) return { value: { output: "", error: friendlyOpenAiError(response.status, data.error?.message) }, usage, status: response.status, failure: `http_${response.status}` };
+  if (!response.ok) return { value: { output: "", error: hostedAiError(response.status, data.error?.message) }, usage, status: response.status, failure: `http_${response.status}` };
   return { value: { output: data.choices?.[0]?.message?.content ?? "", inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, usage, status: response.status };
 }
 
@@ -115,11 +116,11 @@ export async function POST(request: NextRequest) {
       if (!ai.ok) return { model, output: "", latencyMs: 0, error: ai.error };
       const result = own
         ? await tracedProviderCall({ provider: own.provider, model, operation: "Playground", keySource: "project" }, () => runOwn(own, model, compiled.text, temperature, signal))
-        : await ai.run(() => tracedProviderCall({ provider: providerFor(model), model, operation: "Playground" }, () => (providerFor(model) === "anthropic" ? runAnthropic : runOpenAi)(model, compiled.text, temperature, signal)));
+        : await ai.run(() => tracedProviderCall({ provider: providerFor(model), model, operation: "Playground" }, () => (providerFor(model) === "anthropic" ? runAnthropic : runOpenAi)(model, compiled.text, temperature, signal)), (reply) => !reply.error);
       return { model, latencyMs: Date.now() - startedAt, ...result };
     } catch (error) {
       const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-      return { model, output: "", latencyMs: Date.now() - startedAt, error: timedOut ? "The model took longer than a minute to answer." : "The model provider could not be reached." };
+      return { model, output: "", latencyMs: Date.now() - startedAt, error: !own ? AI_DOWN_MESSAGE : timedOut ? "The model took longer than a minute to answer." : "The model provider could not be reached." };
     }
   })), { models: models.length });
   const first = results[0];

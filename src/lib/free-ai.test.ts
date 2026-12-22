@@ -34,10 +34,11 @@ const project = (fields: { planTier?: "free" | "pro"; isInternalTest?: boolean }
 const spent = () => t.run(async (ctx) => (await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month())).unique())?.microUsd ?? 0);
 const holds = () => t.run(async (ctx) => (await ctx.db.query("aiBudgetHolds").collect()).length);
 const spend = (microUsd: number) => t.run(async (ctx) => { await ctx.db.insert("aiCheckBudget", { month: month(), microUsd }); });
+const hasText = (reply: { text: string }) => reply.text.length > 0;
 const start = (input: Partial<Parameters<typeof startAi>[0]> = {}) => startAi({ convex: owner as never, calls: chainCalls(keys, models, prompt), ...input });
 async function ask(input: Partial<Parameters<typeof startAi>[0]> = {}) {
   const ai = await start(input);
-  return ai.ok ? { ok: true as const, ...(await ai.run(() => completeWithFallback("Test", keys, models, prompt))) } : ai;
+  return ai.ok ? { ok: true as const, ...(await ai.run(() => completeWithFallback("Test", keys, models, prompt), hasText)) } : ai;
 }
 
 describe("a project's daily limit for its own prompts", () => {
@@ -81,7 +82,7 @@ describe("a project's daily limit for its own prompts", () => {
     expect(await own(projectId)).toMatchObject({ ok: false, reason: "day" });
     vi.setSystemTime(Date.UTC(2026, 0, 11, 0, 1));
     expect((await own(projectId)).ok).toBe(true);
-    if (late.ok) await late.run(async () => null);
+    if (late.ok) await late.run(async () => null, () => true);
     const rows = await t.run((ctx) => ctx.db.query("aiCheckUsage").collect());
     const each = rows.find((row) => row.day === "2026-01-11")!.promptsMicroUsd!;
     expect(rows.find((row) => row.day === "2026-01-10")!.promptsMicroUsd).toBe(each);
@@ -116,7 +117,7 @@ describe("a project's daily limit for its own prompts", () => {
       const ai = await testSet(projectId, grade ? judge("x".repeat(10_000)) : [{ model: "gpt-4o-mini", input: ["x".repeat(2_000)], maxOutputTokens: 2048 }]);
       expect(ai).toMatchObject({ ok: true });
       vi.stubGlobal("fetch", async () => (grade ? answer(2_500, 120) : answer(500, 2048)));
-      if (ai.ok) await ai.run(() => completeWithFallback("Test", keys, models, prompt));
+      if (ai.ok) await ai.run(() => completeWithFallback("Test", keys, models, prompt), hasText);
     }
     expect(await testSet(projectId, judge("x"))).toMatchObject({ ok: false, reason: "checks" });
     expect((await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).map((row) => row.used)).toEqual([FREE_AI_CHECKS_PER_DAY]);
@@ -223,7 +224,7 @@ describe("the monthly budget for free AI", () => {
   test("counts a call in full when its cost is unknown: a timeout, a server error, a cut stream or an answer without token counts", async () => {
     const ai = await start();
     const most = await spent();
-    if (ai.ok) await ai.run(async () => null);
+    if (ai.ok) await ai.run(async () => null, () => true);
     expect(await spent()).toBe(0);
     const failures: Array<() => Promise<Response>> = [
       async () => { throw new DOMException("slow", "TimeoutError"); },
@@ -238,7 +239,7 @@ describe("the monthly budget for free AI", () => {
     }
     vi.stubGlobal("fetch", async () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "half" } }] })}\n\n`));
     const stream = await start();
-    if (stream.ok) await stream.run(() => streamWithFallback("Test", keys, models, prompt, () => {}));
+    if (stream.ok) await stream.run(() => streamWithFallback("Test", keys, models, prompt, () => {}), hasText);
     expect(await spent()).toBe(most * 5);
   });
 
@@ -249,7 +250,7 @@ describe("the monthly budget for free AI", () => {
       const before = await spent();
       const ai = await start();
       const most = await spent() - before;
-      if (ai.ok) await ai.run(() => streamWithFallback("Test", keys, models, prompt, () => {}));
+      if (ai.ok) await ai.run(() => streamWithFallback("Test", keys, models, prompt, () => {}), hasText);
       return { most, booked: await spent() - before };
     };
     expect((await ask(() => new Response(event("stop")))).booked).toBe(4);
@@ -275,7 +276,7 @@ describe("the monthly budget for free AI", () => {
     const names = { alt: "house-model", openai: "gpt-4o-mini" };
     const run = async () => {
       const ai = await start({ calls: chainCalls(both, names, prompt) });
-      if (ai.ok) await ai.run(() => completeWithFallback("Test", both, names, prompt));
+      if (ai.ok) await ai.run(() => completeWithFallback("Test", both, names, prompt), hasText);
     };
     vi.stubGlobal("fetch", async (url: string) => (url.includes("alt.example") ? Response.json({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 0 } }) : answer(10, 4)));
     await run();

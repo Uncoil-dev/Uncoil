@@ -24,19 +24,38 @@ describe("aiCheckStatus", () => {
   it("reads Paused, and says why, when the free budget shared by all projects is used up", () => {
     const paused: AiCheckSummary = { ...pro(0, 0), planTier: "free", level: 0, monthlyLimit: null, dailyLimit: 50, usedToday: 3, freePaused: true };
     expect(aiCheckStatus(paused)).toMatchObject({ used: 3, ownLeft: 0, status: "Paused" });
-    expect(renderToStaticMarkup(createElement(AiChecksBillingView, { summary: paused, projectId: "p1" }))).toMatch(/paused until the 1st[\s\S]*Add your own AI key/);
+    expect(renderToStaticMarkup(createElement(AiChecksBillingView, { summary: paused, projectId: "p1", forSale: true }))).toMatch(/paused until the 1st[\s\S]*Add your own AI key/);
   });
 });
 
 describe("AiChecksBillingView", () => {
   it("offers the monthly level dropdown only on paid plans", () => {
-    const paid = renderToStaticMarkup(createElement(AiChecksBillingView, { summary: pro(0, 0), projectId: "p1" }));
+    const paid = renderToStaticMarkup(createElement(AiChecksBillingView, { summary: pro(0, 0), projectId: "p1", forSale: true }));
     expect(paid).toContain('id="ai-check-level"');
     expect(paid).toContain("when they run out");
-    const free = renderToStaticMarkup(createElement(AiChecksBillingView, { summary: { ...pro(0, 0), planTier: "free", monthlyLimit: null, dailyLimit: 50 }, projectId: "p1" }));
+    const free = renderToStaticMarkup(createElement(AiChecksBillingView, { summary: { ...pro(0, 0), planTier: "free", monthlyLimit: null, dailyLimit: 50 }, projectId: "p1", forSale: true }));
     expect(free).not.toContain('id="ai-check-level"');
     expect(free).toContain("Monthly levels come with Pro or Team");
     expect(free).not.toContain("when they run out");
+  });
+});
+
+describe("when our AI isn't answering", () => {
+  const view = (summary: AiCheckSummary, forSale: boolean | null) => renderToStaticMarkup(createElement(AiChecksBillingView, { summary, projectId: "p1", forSale }));
+
+  it("offers no pack and no higher level, says whose problem it is, and still lets a level be stopped", () => {
+    const html = view(pro(0, 0), false);
+    expect(html).toMatch(/can&#x27;t be bought[\s\S]*problem on our side, not your limit/);
+    expect(html).not.toContain("$10<");
+    expect(html).toContain('<option value="0"');
+    expect(html).toContain('<option value="5000"');
+    expect(html).not.toContain('<option value="20000"');
+    expect(view({ ...pro(0, 0), level: 0 }, false)).not.toContain('id="ai-check-level"');
+  });
+
+  it("keeps the buttons off until it knows", () => {
+    expect(view(pro(0, 0), null)).toMatch(/<select[^>]*disabled/);
+    expect(view(pro(0, 0), true)).not.toMatch(/<select[^>]*disabled/);
   });
 });
 

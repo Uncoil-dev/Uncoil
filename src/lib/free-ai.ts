@@ -2,6 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import type { ConvexHttpClient } from "convex/browser";
 import { AiMeter, isWriteConflict, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "./ai-cost.ts";
+import { AI_DOWN_MESSAGE } from "./ai-answer.ts";
 import { withMeter } from "./ai-meter.ts";
 import { getConvexClient } from "./convex.ts";
 import { answerLimit } from "./openai-chat.ts";
@@ -11,13 +12,13 @@ const REFUSALS = { checks: AI_CHECK_LIMIT_MESSAGE, budget: FREE_AI_BUDGET_MESSAG
 
 export type AiStart = {
   ok: true;
-  /** Runs the model calls, then books what they really cost. */
-  run<T>(fn: () => Promise<T>): Promise<T>;
+  /** Runs the model calls, books what they really cost, and gives the AI check back when `answered` finds no answer in the result or the calls throw. */
+  run<T>(fn: () => Promise<T>, answered: (result: T) => boolean): Promise<T>;
   /** Request fields that keep the answer within the planned length. Empty when nobody but the customer or a paid plan pays. */
   limit(model: string, maxOutputTokens: number): Record<string, number>;
 } | { ok: false; reason: keyof typeof REFUSALS | "day" | "size" | "unavailable"; error: string; status: number };
 
-const UNLIMITED: AiStart = { ok: true, run: (fn) => fn(), limit: () => ({}) };
+const UNLIMITED: Extract<AiStart, { ok: true }> = { ok: true, run: (fn) => fn(), limit: () => ({}) };
 
 /**
  * Must come before every model call on Uncoil's key. For free use it sets the most the calls can cost aside in the
@@ -40,33 +41,36 @@ export async function startAi(input: { convex?: ConvexHttpClient; projectId?: st
   } catch (error) {
     // Without a reservation the call is not made: an unreachable budget must not turn into free spending.
     console.error("AI budget could not be reserved:", error instanceof Error ? error.message : error);
-    return { ok: false, reason: "unavailable", error: "AI isn't available right now. Try again in a moment.", status: 503 };
+    return { ok: false, reason: "unavailable", error: AI_DOWN_MESSAGE, status: 503 };
   }
   if (!grant.ok) {
     const { reason } = grant;
     if (reason === "day" || reason === "size") return { ok: false, reason, error: (reason === "day" ? freeDayMessage : freeSizeMessage)(input.daily ?? "prompts"), status: reason === "size" ? 422 : 429 };
     return { ok: false, reason, error: REFUSALS[reason], status: reason === "price" ? 422 : 429 };
   }
-  const { holdId } = grant;
+  const { holdId, free } = grant;
   if (!holdId) return UNLIMITED;
   const meter = new AiMeter(input.calls);
   return {
     ok: true,
-    limit: answerLimit,
-    async run(fn) {
+    limit: free ? answerLimit : UNLIMITED.limit,
+    async run(fn, answered) {
+      let ok = false;
       try {
-        return await withMeter(meter, fn);
+        const result = await withMeter(meter, fn);
+        ok = answered(result);
+        return result;
       } finally {
-        await settle(holdId, meter.microUsd);
+        await settle(holdId, meter.microUsd, ok ? undefined : meter.billable ? "unanswered" : "refused");
       }
     },
   };
 }
 
-/** Swaps the reservation for the real cost. When this keeps failing the full reservation stays booked, so the budget never undercounts. */
-async function settle(holdId: Id<"aiBudgetHolds">, microUsd: number) {
+/** Swaps the reservation for the real cost and gives the check back after `noAnswer`. When this keeps failing both stay counted, so the budget never undercounts. */
+async function settle(holdId: Id<"aiBudgetHolds">, microUsd: number, noAnswer?: "refused" | "unanswered") {
   try {
-    await retryBudgetWrite(() => getConvexClient().mutation(api.freeAiBudget.settle, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", holdId, microUsd }));
+    await retryBudgetWrite(() => getConvexClient().mutation(api.freeAiBudget.settle, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", holdId, microUsd, noAnswer }));
   } catch (error) {
     console.error("AI budget could not be settled:", error instanceof Error ? error.message : error);
   }

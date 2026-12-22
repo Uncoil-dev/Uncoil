@@ -58,11 +58,11 @@ export async function POST(request: NextRequest) {
   const ai = openaiKey ? await startAi({ calls: chainCalls(keys, models, prompt) }) : null;
 
   if (ai?.ok) {
-    const result = await ai.run(() => completeWithFallback("Site assistant", keys, models, prompt));
+    const result = await ai.run(() => completeWithFallback("Site assistant", keys, models, prompt), (reply) => reply.text.length > 0);
     if (result.text) {
       answer = result.text;
       citations = fallback.offTopic ? [] : context.map((entry) => ({ title: entry.title, href: entry.href }));
-    } else if (result.failures.some((failure) => failure === "rate" || failure === "quota")) {
+    } else if (result.failures.some((failure) => failure === "rate")) {
       answer = "I'm a bit busy right now. Give me a minute and ask again, or the docs will have it in the meantime.";
       citations = [{ title: "Browse the docs", href: "/docs" }];
     }

@@ -1,11 +1,14 @@
 import { v } from "convex/values";
-import { internalAction, internalQuery, mutation, query } from "./_generated/server";
+import { action, internalAction, internalQuery, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ownerEmail } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { freeBudgetUsedUp } from "./freeAiBudget";
+import { DEFAULT_JUDGE_MODEL } from "./autoScoring";
+import { requireServer } from "./serverAuth";
+import { givesAnswers } from "../src/lib/ai-probe";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay } from "../src/lib/plan-limits";
 import { isInternalProject } from "../src/lib/internal-test";
@@ -47,6 +50,15 @@ export const summary = query({
       topups: topups.map(({ checks, remaining, createdAt, expiresAt }) => ({ checks, remaining, createdAt, expiresAt, expired: expiresAt <= now })),
       days,
     };
+  },
+});
+
+/** Whether AI judges on live runs get answers right now. They run here with this deployment's own key, so the web server can't tell from its key. */
+export const judgesAnswer = action({
+  args: { serverSecret: v.string() },
+  handler: async (_ctx, { serverSecret }): Promise<boolean> => {
+    requireServer(serverSecret);
+    return givesAnswers(process.env.OPENAI_API_KEY, DEFAULT_JUDGE_MODEL);
   },
 });
 

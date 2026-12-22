@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 
 import { api } from "convex/_generated/api";
@@ -26,6 +26,16 @@ export async function requestAiChecks(projectId: string, body: { pack: string } 
   return data.url ?? null;
 }
 
+/** Whether checks can be bought now. When this can't be read the buttons stay, because the checkout asks again before it takes money. */
+async function readForSale() {
+  try {
+    const response = await fetch("/api/stripe/ai-checks");
+    return !response.ok || ((await response.json()) as { forSale?: boolean }).forSale !== false;
+  } catch {
+    return true;
+  }
+}
+
 /** What the section says about the balance: own checks first, then top-ups, then paused. */
 export function aiCheckStatus(summary: AiCheckSummary) {
   const limit = summary.monthlyLimit ?? summary.dailyLimit;
@@ -41,14 +51,22 @@ export function AiChecksBilling({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
   const summary = useQuery(api.aiChecks.summary, isAuthenticated ? { projectId: projectId as Id<"projects"> } : "skip");
   const setAlerts = useMutation(api.aiChecks.setAlerts);
+  const [forSale, setForSale] = useState<boolean | null>(null);
+  useEffect(() => {
+    let shown = true;
+    void readForSale().then((value) => { if (shown) setForSale(value); });
+    return () => { shown = false; };
+  }, []);
   if (!summary) return <div className="h-96 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
-  return <AiChecksBillingView summary={summary} projectId={projectId} onAlertsChange={(alerts) => setAlerts({ projectId: projectId as Id<"projects">, alerts })} />;
+  return <AiChecksBillingView summary={summary} projectId={projectId} forSale={forSale} onAlertsChange={(alerts) => setAlerts({ projectId: projectId as Id<"projects">, alerts })} />;
 }
 
-export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { summary: AiCheckSummary; projectId: string; onAlertsChange?: (alerts: boolean) => Promise<unknown> }) {
+export function AiChecksBillingView({ summary, projectId, forSale, onAlertsChange }: { summary: AiCheckSummary; projectId: string; /** Null while it is being checked. */ forSale: boolean | null; onAlertsChange?: (alerts: boolean) => Promise<unknown> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const paid = summary.planTier === "pro" || summary.planTier === "team";
+  // While nothing can be bought, a level that is already running can still be lowered or stopped.
+  const levels = AI_CHECK_LEVELS.filter((level) => forSale !== false || level <= summary.level);
   const { limit, used, ownLeft, fill, status } = aiCheckStatus(summary);
   const peak = Math.max(1, ...summary.days.map((day) => day.judge + day.tests));
 
@@ -104,12 +122,20 @@ export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { su
         ))}
       </dl>
 
+      {forSale === false ? (
+        <p role="status" className="mt-6 border border-[#F4D44D] p-3 text-sm text-[#E6E9EE]">
+          Uncoil&apos;s AI isn&apos;t answering right now, so AI checks can&apos;t be bought. That&apos;s a problem on our side, not your limit.
+        </p>
+      ) : null}
+
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
           <label htmlFor="ai-check-level" className={label}>Monthly AI check level</label>
-          {paid ? (
-            <select id="ai-check-level" value={summary.level} disabled={busy !== null} onChange={(event) => buy("level", { level: Number(event.target.value) })} className="mt-2 block w-full border border-[#262C35] bg-[#0B0D10] p-2.5 font-mono text-[12px] text-[#E6E9EE]">
-              {AI_CHECK_LEVELS.map((level) => <option key={level} value={level}>{level === 0 ? "None, plan only" : `+${n(level)} a month · ${dollars(AI_CHECK_LEVEL_PRICES[level])}/mo`}</option>)}
+          {paid && levels.length < 2 ? (
+            <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">None, plan only</p>
+          ) : paid ? (
+            <select id="ai-check-level" value={summary.level} disabled={busy !== null || forSale === null} onChange={(event) => buy("level", { level: Number(event.target.value) })} className="mt-2 block w-full border border-[#262C35] bg-[#0B0D10] p-2.5 font-mono text-[12px] text-[#E6E9EE]">
+              {levels.map((level) => <option key={level} value={level}>{level === 0 ? "None, plan only" : `+${n(level)} a month · ${dollars(AI_CHECK_LEVEL_PRICES[level])}/mo`}</option>)}
             </select>
           ) : (
             <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">Monthly levels come with Pro or Team. <Link href="/pricing" className="text-[#E6E9EE] underline">See plans</Link></p>
@@ -118,14 +144,14 @@ export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { su
         </div>
         <div>
           <div className={label}>Top up, one-time</div>
-          <div className="mt-2 grid grid-cols-3 gap-2">
+          {forSale === false ? <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">Not available right now.</p> : <div className="mt-2 grid grid-cols-3 gap-2">
             {AI_CHECK_PACKS.map((pack) => (
-              <button key={pack.id} type="button" disabled={busy !== null} onClick={() => buy(pack.id, { pack: pack.id })} className="border border-[#262C35] p-2.5 text-left font-mono transition-colors hover:border-[#F4D44D] disabled:opacity-50">
+              <button key={pack.id} type="button" disabled={busy !== null || forSale === null} onClick={() => buy(pack.id, { pack: pack.id })} className="border border-[#262C35] p-2.5 text-left font-mono transition-colors hover:border-[#F4D44D] disabled:opacity-50">
                 <span className="block text-[13px] text-[#E6E9EE]">{n(pack.checks)}</span>
                 <span className="block text-[11px] text-[#8B93A1]">{busy === pack.id ? "Opening…" : dollars(pack.priceCents)}</span>
               </button>
             ))}
-          </div>
+          </div>}
           <p className="mt-2 font-mono text-[11px] leading-relaxed text-[#8B93A1]">Used after your plan&apos;s checks. Good for 12 months. No auto top-up.</p>
         </div>
       </div>

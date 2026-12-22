@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { reportHandledError } from "@/lib/crash-report";
 import { meterRequest } from "@/lib/ai-meter";
+import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 import {
   candidateText, decodeVector, embeddingCall, embeddingCostUsd, embedTexts, EMBEDDING_MODEL, encodeVector, estimateTokens,
@@ -11,7 +12,7 @@ import {
 } from "@/lib/meaning-search";
 import { providerForKey } from "@/lib/openai-chat";
 import { denyProjectAccess } from "@/lib/project-route-access";
-import { consumeRateLimit, getStrings, setStrings } from "@/lib/redis-cache";
+import { consumeRateLimit, getStrings, returnRateLimit, setStrings } from "@/lib/redis-cache";
 import { resolveTraceFlowFilters, traceTopicInputs } from "@/lib/tinybird";
 import { parseTraceFilters } from "@/lib/trace-filters";
 
@@ -51,6 +52,12 @@ async function take(key: string, amount: number, limit: number) {
   return used <= limit;
 }
 
+/** A search that got no answer does not count against the project's day. */
+async function giveBack(key: string) {
+  if (process.env.REDIS_URL) await returnRateLimit(key, 1).catch(() => {});
+  else local.set(key, Math.max(0, (local.get(key) ?? 0) - 1));
+}
+
 /**
  * Ranks the newest traces matching the Tracing filters by how close their first message is in meaning to
  * `meaning`. Runs on Uncoil's embeddings key with a daily search allowance per project and a shared token budget.
@@ -63,14 +70,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const query = (request.nextUrl.searchParams.get("meaning") ?? "").replace(/\s+/g, " ").trim();
   if (!query || query.length > MAX_QUERY) return NextResponse.json({ error: `Describe what you are looking for in 1 to ${MAX_QUERY} characters.` }, { status: 422 });
   const apiKey = embeddingKey();
-  if (!apiKey) return NextResponse.json({ error: "Search by meaning is not switched on for this workspace. Word search still works." }, { status: 503 });
+  if (!apiKey) return NextResponse.json({ error: `${AI_DOWN_MESSAGE} Word search still works.` }, { status: 503 });
 
   try {
     const convex = await getAuthedConvexClient();
     const project = await convex.query(api.projects.getProjectById, { projectId: projectId as Id<"projects"> });
     const perDay = meaningSearchesPerDay(project?.planTier);
     const day = new Date().toISOString().slice(0, 10);
-    if (!(await take(`uncoil:meaning:day:${projectId}:${day}`, 1, perDay))) {
+    const dayKey = `uncoil:meaning:day:${projectId}:${day}`;
+    if (!(await take(dayKey, 1, perDay))) {
       return NextResponse.json({ error: `This project has used today's ${perDay} searches by meaning. Word search still works, and the count resets at midnight UTC.`, limit: perDay }, { status: 429 });
     }
 
@@ -93,7 +101,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (missing.length) {
       const ai = await startAi({ convex, projectId, calls: [embeddingCall(missing)] });
       if (!ai.ok) return NextResponse.json({ error: ai.reason === "budget" ? "Free search by meaning is paused until the 1st: the monthly budget shared by all Free projects is used up. Word search still works." : ai.error }, { status: ai.status });
-      fresh = (await ai.run(() => meterRequest(EMBEDDING_MODEL, () => embedTexts(apiKey, missing)))).vectors;
+      const embedded = await ai.run(() => meterRequest(EMBEDDING_MODEL, () => embedTexts(apiKey, missing)), () => true).catch(async (error) => {
+        await reportHandledError("GET /api/projects/[projectId]/search/meaning", error);
+        return null;
+      });
+      if (!embedded) {
+        await giveBack(dayKey);
+        return NextResponse.json({ error: `${AI_DOWN_MESSAGE} Word search still works.` }, { status: 503 });
+      }
+      fresh = embedded.vectors;
     }
     const vectors = new Map<string, number[]>();
     texts.forEach((text, i) => { if (cached[i]) vectors.set(text, decodeVector(cached[i]!)); });

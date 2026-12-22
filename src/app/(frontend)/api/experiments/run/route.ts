@@ -3,6 +3,7 @@ import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { ANSWER_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
+import { AI_DOWN_MESSAGE, hasText, hostedProblem, noReply } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 import { temperatureField } from "@/lib/openai-chat";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
@@ -22,7 +23,7 @@ export async function POST(request: NextRequest) {
   try { convex = await getAuthedConvexClient(); } catch (error) { console.error("Experiment auth/configuration failed:", error); return Response.json({ error: "Authentication or Convex configuration is unavailable" }, { status: 503 }); }
   const own = await getProjectLlm(convex, body.projectId);
   const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
-  if (!key) return Response.json({ error: "Add a model connection in Project settings, or ask the owner to set OPENAI_API_KEY, to run experiments" }, { status: 503 });
+  if (!key) return Response.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
   let setup;
   try { setup = await convex.query(api.experiments.get, { projectId: body.projectId as never, experimentId: body.experimentId as never }); } catch (error) { console.error("Experiment lookup failed:", error); return Response.json({ error: "Experiment access could not be verified" }, { status: 403 }); }
   if (!setup) return Response.json({ error: "Experiment not found or access denied" }, { status: 404 });
@@ -37,7 +38,10 @@ export async function POST(request: NextRequest) {
     const ai = await startAi({ convex, projectId: body.projectId, own, daily: "prompts", calls: [{ model, input: [content], maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) return ai;
     try {
-      const { response, data } = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, ...temperatureField(model, 0.2), ...ai.limit(model, ANSWER_MAX_OUTPUT_TOKENS), messages: [{ role: "user", content }] }) })));
+      const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, ...temperatureField(model, 0.2), ...ai.limit(model, ANSWER_MAX_OUTPUT_TOKENS), messages: [{ role: "user", content }] }) })), hasText).catch(noReply(own));
+      const problem = own ? null : hostedProblem(reply);
+      if (problem || !reply) throw new Error(problem ?? AI_DOWN_MESSAGE);
+      const { response, data } = reply;
       if (!response.ok) throw new Error(data.error?.message || "Provider request failed");
       const output = data.choices?.[0]?.message?.content || "";
       await convex.mutation(api.experiments.recordResult, { projectId: body.projectId as never, experimentId: body.experimentId as never, datasetItemId: item._id, output, latencyMs: Date.now() - startedAt, costUsd: 0 });

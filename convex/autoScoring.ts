@@ -102,9 +102,17 @@ export class JudgeKeyMissingError extends Error {
   }
 }
 
-/** A grade that never ran for lack of a key is recorded as skipped; any other failure is an error. */
+/** Raised when Uncoil's own AI gave no grade. That says nothing about the run, so it must not count as a failed one. */
+export class JudgeNoAnswerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JudgeNoAnswerError";
+  }
+}
+
+/** A grade that never ran, for lack of a key or of an answer from Uncoil's AI, is recorded as skipped; any other failure is an error. */
 export function gradeFailureStatus(error: unknown): "skipped" | "error" {
-  return error instanceof JudgeKeyMissingError ? "skipped" : "error";
+  return error instanceof JudgeKeyMissingError || error instanceof JudgeNoAnswerError ? "skipped" : "error";
 }
 
 /** The judge instructions for a built-in check template. */

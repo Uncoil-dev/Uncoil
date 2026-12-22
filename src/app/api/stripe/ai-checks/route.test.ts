@@ -13,7 +13,16 @@ vi.mock("@/lib/stripe", () => ({
 }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query, mutation }) }));
 
-import { POST } from "./route";
+vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => signedIn }));
+const judgesAnswer = vi.fn(async () => true);
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ action: judgesAnswer }) }));
+let signedIn = true;
+
+import { forgetAiChecksSale } from "@/lib/ai-checks-sale";
+import { GET, POST } from "./route";
+
+const aiAnswers = () => vi.fn(async () => Response.json({ choices: [{ message: { content: "ok" } }] }));
+const aiRefuses = () => vi.fn(async () => Response.json({ error: { message: "You exceeded your current quota" } }, { status: 429 }));
 
 function post(body: unknown) {
   return new Request("https://uncoil.dev/api/stripe/ai-checks", { method: "POST", headers: { host: "uncoil.dev" }, body: JSON.stringify(body) });
@@ -22,11 +31,15 @@ function post(body: unknown) {
 describe("POST /api/stripe/ai-checks", () => {
   beforeEach(() => {
     vi.stubEnv("STRIPE_SECRET_KEY", ["sk", "test", "placeholder"].join("_"));
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.stubGlobal("fetch", aiAnswers());
+    forgetAiChecksSale();
     sessionsCreate.mockResolvedValue({ url: "https://checkout.stripe.test/s" });
     customersCreate.mockResolvedValue({ id: "cus_new" });
   });
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
     query.mockReset();
   });
@@ -82,5 +95,68 @@ describe("POST /api/stripe/ai-checks", () => {
     await POST(post({ projectId: "p1", level: 0 }));
     expect(subscriptionsCancel).toHaveBeenCalledWith("sub_level");
     expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
+  describe("while our AI isn't answering", () => {
+    const level = (cents: number) => {
+      query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "pro", aiCheckLevelSubscriptionId: "sub_1" });
+      subscriptionsRetrieve.mockResolvedValue({ id: "sub_1", status: "active", items: { data: [{ id: "si_1", price: { product: "prod_1", unit_amount: cents } }] } });
+    };
+
+    it.each([
+      ["this server's key is refused", () => { vi.stubGlobal("fetch", aiRefuses()); }],
+      ["this server has no key", () => { vi.stubEnv("OPENAI_API_KEY", ""); }],
+      ["the AI judges get no answer", () => { judgesAnswer.mockResolvedValueOnce(false); }],
+      ["the AI judges can't be asked", () => { judgesAnswer.mockRejectedValueOnce(new Error("down")); }],
+    ])("sells no pack, new level or higher level when %s", async (_why, breakIt) => {
+      breakIt();
+      expect(await (await GET()).json()).toEqual({ forSale: false });
+      query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "pro", aiCheckLevelSubscriptionId: null });
+      for (const body of [{ pack: "10k" }, { level: 5_000 }]) {
+        const response = await POST(post({ projectId: "p1", ...body }));
+        expect(response.status).toBe(503);
+        expect((await response.json()).error).toMatch(/problem on our side, not your limit/);
+      }
+      level(500);
+      expect((await POST(post({ projectId: "p1", level: 20_000 }))).status).toBe(503);
+      expect(sessionsCreate).not.toHaveBeenCalled();
+      expect(subscriptionsUpdate).not.toHaveBeenCalled();
+    });
+
+    it("still lowers and stops a level", async () => {
+      vi.stubGlobal("fetch", aiRefuses());
+      level(1_500);
+      expect((await POST(post({ projectId: "p1", level: 5_000 }))).status).toBe(200);
+      expect((await POST(post({ projectId: "p1", level: 0 }))).status).toBe(200);
+      expect(subscriptionsUpdate).toHaveBeenCalledTimes(1);
+      expect(subscriptionsCancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks the AI once for everyone who looks, and sells again a minute after a fix", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const refuses = aiRefuses();
+        vi.stubGlobal("fetch", refuses);
+        await Promise.all([GET(), GET(), GET()]);
+        expect(refuses).toHaveBeenCalledTimes(1);
+        const answers = aiAnswers();
+        vi.stubGlobal("fetch", answers);
+        expect(await (await GET()).json()).toEqual({ forSale: false });
+        vi.setSystemTime(Date.now() + 61_000);
+        expect(await (await GET()).json()).toEqual({ forSale: true });
+        vi.setSystemTime(Date.now() + 9 * 60_000);
+        await GET();
+        expect(answers).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("answers signed-in people only", async () => {
+      signedIn = false;
+      expect((await GET()).status).toBe(401);
+      signedIn = true;
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    });
   });
 });

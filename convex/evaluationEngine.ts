@@ -392,10 +392,10 @@ export const persistExecutionResult = internalMutation({
     latencyMs: v.optional(v.number()),
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
-    dedupeKey: v.string(),
+    dedupeKey: v.optional(v.string()), // left out when nothing was graded, so the step can be graded later
   },
   handler: async (ctx, args) => {
-    const duplicate = await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first();
+    const duplicate = args.dedupeKey && await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first();
     if (duplicate) return { resultId: duplicate._id, alerts: [] };
     const now = Date.now();
     const notifications: Array<{ projectId: Id<"projects">; runId: string; type: string; message: string; triggeredAt: string }> = [];

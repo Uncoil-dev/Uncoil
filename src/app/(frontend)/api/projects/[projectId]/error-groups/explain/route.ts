@@ -1,6 +1,7 @@
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { NextResponse, type NextRequest } from "next/server";
+import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
 import type { AskSpan } from "@/lib/ask-ai";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { GROUP_EXPLAIN_SYSTEM, groupExplainPrompt, readGroupExplanation, safeGroupExplanation } from "@/lib/group-explain";
@@ -50,7 +51,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const own = await getProjectLlm(convex, projectId).catch(() => null);
   const keys = hostedKeys();
-  if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: "AI explanations are not switched on for this workspace." }, { status: 503 });
+  if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
   const user = groupExplainPrompt(group, spans);
   const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || "gpt-4o-mini" };
   const prompt = { system: GROUP_EXPLAIN_SYSTEM, user, temperature: 0.1, maxOutputTokens: 400, timeoutMs: 20_000 };
@@ -68,7 +69,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (response && !response.ok) return NextResponse.json({ error: ownKeyErrorMessage(response.status) }, { status: 502 });
     raw = data?.choices?.[0]?.message?.content ?? "";
   } else {
-    raw = (await ai.run(() => completeWithFallback("Error group explanation", keys, models, prompt))).text;
+    raw = (await ai.run(() => completeWithFallback("Error group explanation", keys, models, prompt), (result) => readGroupExplanation(result.text, group) !== null)).text;
+    if (!raw) return NextResponse.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
   }
 
   const explanation = readGroupExplanation(raw, group);

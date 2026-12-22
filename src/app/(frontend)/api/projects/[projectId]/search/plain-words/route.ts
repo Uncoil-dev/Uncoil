@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 import { chainCalls, completeWithFallback } from "@/lib/llm-chain";
 import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const convex = await getAuthedConvexClient();
   const own = await getProjectLlm(convex, projectId).catch(() => null);
   const keys = hostedKeys();
-  if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: "Plain-words filters are not switched on for this workspace. Type filters like status:error instead." }, { status: 503 });
+  if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
   const system = plainWordsPrompt();
   const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || "gpt-4o-mini" };
   const prompt = { system, user: text, temperature: 0, maxOutputTokens: 300, timeoutMs: 15_000 };
@@ -53,7 +54,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (response && !response.ok) return NextResponse.json({ error: ownKeyErrorMessage(response.status) }, { status: 502 });
     raw = data?.choices?.[0]?.message?.content ?? "";
   } else {
-    raw = (await ai.run(() => completeWithFallback("Plain-words filter", keys, models, prompt))).text;
+    raw = (await ai.run(() => completeWithFallback("Plain-words filter", keys, models, prompt), (result) => result.text.length > 0)).text;
+    if (!raw) return NextResponse.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
   }
 
   const result = readPlainWords(raw, Date.now(), offset);

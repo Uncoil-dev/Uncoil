@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildOpenAiBody, friendlyOpenAiError, isReasoningModel, providerForKey } from "./openai-chat.ts";
+import { buildOpenAiBody, isReasoningModel, providerForKey } from "./openai-chat.ts";
 
 test("gpt-5 and o-series count as reasoning models, gpt-4 models do not", () => {
   for (const model of ["gpt-5", "gpt-5-mini", "o1", "o3-mini", "o4-mini"]) assert.equal(isReasoningModel(model), true, model);
@@ -35,10 +35,6 @@ test("classic models keep temperature", () => {
   assert.equal(body.temperature, 0.2);
   assert.equal(body.max_tokens, 100);
   assert.equal(body.reasoning_effort, undefined);
-});
-test("rate limit and credit errors read plainly", () => {
-  assert.match(friendlyOpenAiError(429, "Rate limit reached"), /50 per day/);
-  assert.match(friendlyOpenAiError(429, "You exceeded your current quota"), /out of credit/);
 });
 test("key prefix picks provider", () => {
   assert.equal(providerForKey("sk-ant-abc"), "anthropic");

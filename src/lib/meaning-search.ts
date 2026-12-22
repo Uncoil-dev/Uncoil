@@ -94,7 +94,7 @@ export async function embedTexts(apiKey: string, texts: string[], fetchImpl: typ
       body: JSON.stringify({ model: EMBEDDING_MODEL, dimensions: EMBEDDING_DIMENSIONS, input }),
       signal: AbortSignal.timeout(20_000),
     });
-    if (!response.ok) throw new Error(`Embedding request failed: ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`Embedding request failed: ${response.status}`), { status: response.status });
     const data = (await response.json()) as { data?: Array<{ index: number; embedding: number[] }>; usage?: { prompt_tokens?: number } };
     inputTokens = inputTokens === undefined || typeof data.usage?.prompt_tokens !== "number" ? undefined : inputTokens + data.usage.prompt_tokens;
     const rows = [...(data.data ?? [])].sort((a, b) => a.index - b.index);

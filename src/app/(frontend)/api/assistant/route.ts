@@ -90,17 +90,16 @@ export async function POST(req: NextRequest) {
   const keys = { alt: alt || undefined, openai };
   const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) };
   const configured = Boolean(alt || openai);
-  const busyFrom = (failures: string[]) => failures.some((failure) => failure === "rate" || failure === "quota");
 
   const finish = (done: ReturnType<typeof parseAssistantReply>) => body?.stream === true
     ? new Response(`${JSON.stringify({ done })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } })
     : NextResponse.json(done);
   const answerOnOwnKey = async (connection: ProjectLlm) => {
     const answer = await askOwnModel(connection, prompt);
-    return finish(answer.text ? parseAssistantReply(answer.text) : { reply: answer.error ?? failureReply(false, true), action: null });
+    return finish(answer.text ? parseAssistantReply(answer.text) : { reply: answer.error ?? failureReply(true), action: null });
   };
   if (own) return answerOnOwnKey(own);
-  if (!configured) return finish({ reply: failureReply(false, false), action: null });
+  if (!configured) return finish({ reply: failureReply(false), action: null });
   const client = convex ?? await getAuthedConvexClient();
   const ai = await startAi({ convex: client, projectId: context.projectId, check: Boolean(runDigest), calls: chainCalls(keys, models, prompt) });
   if (!ai.ok) {
@@ -114,21 +113,25 @@ export async function POST(req: NextRequest) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const send = (line: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(line)}
-`));
+        // Someone who closes the chat must not break off the call: a chat that was read and closed would look like a failed one and get its check back.
+        let open = true;
+        const send = (line: unknown) => {
+          if (!open) return;
+          try { controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`)); } catch { open = false; }
+        };
         try {
-          const result = await ai.run(() => streamWithFallback("Assistant", keys, models, prompt, (piece) => send({ delta: piece })));
-          send({ done: result.text ? parseAssistantReply(result.text) : { reply: failureReply(busyFrom(result.failures), configured), action: null } });
+          const result = await ai.run(() => streamWithFallback("Assistant", keys, models, prompt, (piece) => send({ delta: piece })), (answer) => answer.text.length > 0);
+          send({ done: result.text ? parseAssistantReply(result.text) : { reply: failureReply(false), action: null } });
         } catch {
-          send({ done: { reply: failureReply(false, configured), action: null } });
+          send({ done: { reply: failureReply(false), action: null } });
         }
-        controller.close();
+        try { controller.close(); } catch { /* already closed by the reader */ }
       },
     });
     return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" } });
   }
 
-  const result = await ai.run(() => completeWithFallback("Assistant", keys, models, prompt));
-  if (!result.text) return NextResponse.json({ reply: failureReply(busyFrom(result.failures), configured), action: null });
+  const result = await ai.run(() => completeWithFallback("Assistant", keys, models, prompt), (answer) => answer.text.length > 0);
+  if (!result.text) return NextResponse.json({ reply: failureReply(false), action: null });
   return NextResponse.json(parseAssistantReply(result.text));
 }

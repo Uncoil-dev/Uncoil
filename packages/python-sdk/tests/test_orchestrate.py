@@ -446,6 +446,52 @@ class TestUncoilClient:
         assert bodies[1]["incrementUsd"] == 0.2
 
     @patch(MOCK_TARGET)
+    def test_orchestrate_checks_once_without_an_estimate_then_records_the_real_cost(self, mock_http):
+        bodies = []
+
+        def side_effect(url, *args, **kwargs):
+            if url.endswith("/check-cost"):
+                bodies.append(kwargs["json"])
+            ok = MagicMock(status_code=200)
+            ok.json.return_value = {"allowed": True}
+            return ok
+
+        mock_http.side_effect = side_effect
+        client = UncoilClient(api_key="test-key")
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=1, max_cost_per_day=1, max_cost_per_user_per_day=1)
+        client.orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", calculate_cost=lambda r, m: 0.002, run_id="r1", end_user_id="alice")
+        assert bodies == [
+            {"phase": "check", "runId": "r1", "incrementUsd": 0, "endUserId": "alice", "maxCostPerRun": 1, "maxCostPerDay": 1, "maxCostPerUserPerDay": 1},
+            {"phase": "record", "runId": "r1", "incrementUsd": 0.002, "endUserId": "alice"},
+        ]
+
+    @pytest.mark.parametrize("answer", ["down", 500, "older server that never refuses"])
+    @patch(MOCK_TARGET)
+    def test_orchestrate_stops_at_the_cap_in_code_when_uncoil_cannot_answer(self, mock_http, answer):
+        if answer == "down":
+            mock_http.side_effect = OSError("offline")
+        else:
+            mock_http.return_value = MagicMock(status_code=500 if answer == 500 else 200)
+            mock_http.return_value.json.return_value = {"allowed": True}
+        errors = []
+        client = UncoilClient(api_key="test-key", on_error=errors.append, spool=False)
+        calls = []
+        with pytest.raises(CostCeilingExceeded):
+            for _ in range(10):
+                client.orchestrate(policy=RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=1), call=lambda m, t: calls.append(m), model="m", calculate_cost=lambda r, m: 0.4, run_id="r1")
+        assert len(calls) == 3
+        assert len([e for e in errors if e.code == "cost_check_failed"]) == (0 if answer == "older server that never refuses" else 1)
+
+    @patch(MOCK_TARGET)
+    def test_orchestrate_says_so_when_a_cap_has_no_cost_function(self, mock_http):
+        mock_http.return_value = MagicMock(status_code=200)
+        mock_http.return_value.json.return_value = {"allowed": True}
+        errors = []
+        client = UncoilClient(api_key="test-key", on_error=errors.append, spool=False)
+        client.orchestrate(policy=RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=1), call=lambda m, t: "ok", model="m")
+        assert "no_cost_function" in [e.code for e in errors]
+
+    @patch(MOCK_TARGET)
     def test_orchestrate_user_cap_stop_is_recorded_as_user_cap(self, mock_http):
         def side_effect(url, *args, **kwargs):
             if not url.endswith("/check-cost"):
@@ -481,7 +527,7 @@ class TestUncoilClient:
             if not url.endswith("/check-cost"):
                 return MagicMock(status_code=202)
             call_count["n"] += 1
-            if call_count["n"] <= 2:
+            if call_count["n"] <= 1:
                 fail_resp = MagicMock()
                 fail_resp.status_code = 500
                 return fail_resp

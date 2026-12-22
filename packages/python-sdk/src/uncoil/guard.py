@@ -4,6 +4,7 @@ import contextvars
 import json
 import math
 import re
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -250,6 +251,7 @@ class _SpendLedger:
 
 
 _user_spend = _SpendLedger()
+_warned_no_cost = False
 _session_spend = _SpendLedger()
 
 
@@ -434,6 +436,11 @@ class SpendGuard:
         raw_cost = result.get("cost_usd")
         cost = float(raw_cost) if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) and math.isfinite(raw_cost) and raw_cost > 0 else 0.0
         error = None if result.get("error") is None else _error_text(result["error"])
+        global _warned_no_cost
+        capped = self.policy.max_cost_usd is not None or self._remote_cap is not None
+        if capped and not _warned_no_cost and step.type == "llm" and raw_cost is None and error is None:
+            _warned_no_cost = True
+            print("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculate_cost to the provider wrapper, or call step.set(cost_usd=...).", file=sys.stderr)
         entry: Dict[str, Any] = {
             "name": step.name, "type": step.type, "signature": fingerprint([step.type, step.name, step.input]),
             "outcome": f"error:{fingerprint(error)}" if error else fingerprint(result.get("output")),

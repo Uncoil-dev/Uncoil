@@ -137,6 +137,8 @@ Every pull request description has a Changelog section: one ticked category and 
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
 
 ### SDK changes
+- Cost caps in `orchestrate()` (`enforcementMode: "enforce"`) now follow real spend. A cap written in your code works without a project setting, a call that goes past the cap is counted so the next one is refused, and cheap calls no longer use up the cap early. If Uncoil cannot be reached, calls go ahead until the client alone has spent the cap in your policy. Upgrade both SDKs to get this: version 0.8.1 and older keep the old behavior.
+- Both SDKs warn once when a dollar cap cannot work because the model calls report no cost.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs 0.8.0: `test-trace` sends a sample run and prints its link, so you can check setup in one step.

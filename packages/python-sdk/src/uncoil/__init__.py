@@ -44,6 +44,10 @@ from .privacy import resolve_capture_content, resolve_capture_images, resolve_en
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
+# Sums of floats fall just short (ten $0.10 calls make 0.9999999999999999), which has to count as reached.
+ROUNDING_USD = 1e-9
+# Runs, days and users whose spend one client remembers; the least recently used is dropped past this.
+MAX_OWN_SPEND_PERIODS = 1_000
 
 
 # The current run and step for this thread or async task. Context variables keep concurrent runs apart, so
@@ -403,6 +407,7 @@ def _reset_clients_after_fork() -> None:
     for live in list(_LIVE_CLIENTS):
         live._queue = queue.Queue(maxsize=live.MAX_QUEUED_SPANS)
         live._signal_lock = threading.Lock()
+        live._own_spend_lock = threading.Lock()
         live._signals = set()
         live._sender = None
         live._sender_lock = threading.Lock()
@@ -513,6 +518,8 @@ class UncoilClient:
         self.check_cost_url = f"{self.host}/api/orchestration/check-cost"
         self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS) if _HAS_HTTPX else None
         self._last_fail_open = False
+        self._own_spend: Dict[str, float] = {}
+        self._own_spend_lock = threading.Lock()
         self._prompt_cache: Dict[str, Any] = {}
         self._queue: "queue.Queue[tuple[Dict[str, Any], _signals.Scope, Future[bool]]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
         self._sender: Optional[threading.Thread] = None
@@ -950,50 +957,70 @@ class UncoilClient:
             data_type = "boolean" if isinstance(value, bool) else "numeric" if isinstance(value, (int, float)) else "text"
         self._send_feedback({"traceId": trace_id, "spanId": span_id, "kind": "text", "name": name, "value": value, "dataType": data_type, "comment": comment})
 
-    def _check_cost(self, run_id: str, increment_usd: float, end_user_id: Optional[str] = None) -> Dict[str, Any]:
-        """Server-side cost check. Returns the server's decision."""
-        body: Dict[str, Any] = {"runId": run_id, "incrementUsd": increment_usd}
+    @staticmethod
+    def _cost_periods(run_id: str, end_user_id: Optional[str]) -> Dict[str, str]:
+        """The shared cost counters one call belongs to. Same keys as the server, checked in the same order."""
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        user = {"maxCostPerUserPerDay": f"user:{end_user_id}:day:{today}"} if end_user_id else {}
+        return {**user, "maxCostPerRun": f"run:{run_id}", "maxCostPerDay": f"day:{today}"}
+
+    def _check_caps(self, limits: Dict[str, float], run_id: str, end_user_id: Optional[str]) -> Dict[str, Any]:
+        """Ask whether a cap is already reached, and add nothing. What this client itself has spent is checked first
+        against the caps in the policy, so they still stop it when Uncoil cannot be reached or an answer is lost."""
+        for reason, period in self._cost_periods(run_id, end_user_id).items():
+            with self._own_spend_lock:
+                spent = self._own_spend.get(period, 0.0)
+            if reason in limits and spent >= limits[reason] - ROUNDING_USD:
+                return {"allowed": False, "reason": reason, "currentCost": spent, "ceiling": limits[reason]}
+        return self._post_cost("check", run_id, 0, end_user_id, limits)
+
+    def _record_cost(self, run_id: str, cost_usd: float, end_user_id: Optional[str]) -> None:
+        """Add what a finished call cost to this client's own totals and to the counters every server shares."""
+        with self._own_spend_lock:
+            for period in self._cost_periods(run_id, end_user_id).values():
+                # Re-adding keeps the periods in use at the end, away from the eviction below.
+                self._own_spend[period] = self._own_spend.pop(period, 0.0) + cost_usd
+                if len(self._own_spend) > MAX_OWN_SPEND_PERIODS:
+                    del self._own_spend[next(iter(self._own_spend))]
+        self._post_cost("record", run_id, cost_usd, end_user_id)
+
+    def _post_cost(self, phase: str, run_id: str, increment_usd: float, end_user_id: Optional[str], limits: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+        self._last_fail_open = False
+        # Without a key nothing is recorded, so there is no server to ask and no request is made.
+        if not self.api_key:
+            return {"allowed": True, "reason": "no_api_key"}
+        body: Dict[str, Any] = {"phase": phase, "runId": run_id, "incrementUsd": increment_usd, **(limits or {})}
         if end_user_id:
             body["endUserId"] = end_user_id
         try:
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json"
-            }
-            resp: Any
-            if self._http:
-                resp = self._http.post(
-                    self.check_cost_url,
-                    headers=headers,
-                    json=body,
-                )
-            else:
-                resp = _requests_fallback.post(
-                    self.check_cost_url,
-                    headers=headers,
-                    json=body,
-                    timeout=5,
-                )
-            if resp.status_code != 200:
-                self._last_fail_open = True
-                return {"allowed": True, "reason": "check_failed"}
-            self._last_fail_open = False
-            return resp.json()
-        except Exception:
-            self._last_fail_open = True
-            return {"allowed": True, "reason": "network_error"}
+            resp: Any = (self._http or _requests_fallback).post(
+                self.check_cost_url,
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                json=body,
+                timeout=5,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            failure = f"HTTP {resp.status_code}"
+        except Exception as error:
+            failure = str(error) or type(error).__name__
+        self._last_fail_open = True
+        self._report(UncoilError("cost_check_failed", f"Uncoil could not check or count spend ({failure}), so model calls go ahead.", "Until it answers again, only what this process has spent counts toward the caps in your policy."))
+        return {"allowed": True, "reason": "check_failed"}
 
-    def _cost_cap_stop(self, policy: RuntimePolicy, run_id: str, end_user_id: Optional[str], estimated_cost: float, span_id: str, attempt: int, current_model: str, model: str, input_data: Any) -> Optional[CostCeilingExceeded]:
-        """Ask the server about each cost cap the policy sets. Records and returns the first stop, if any."""
+    def _cost_cap_stop(self, policy: RuntimePolicy, run_id: str, end_user_id: Optional[str], span_id: str, attempt: int, current_model: str, model: str, input_data: Any) -> Optional[CostCeilingExceeded]:
+        """Ask the server whether a cost cap is already reached. Records and returns the stop, if any."""
         caps = [
             (policy.max_cost_per_run, "maxCostPerRun", "cost_ceiling", False, "Cost ceiling"),
             (policy.max_cost_per_day, "maxCostPerDay", "daily_cost_ceiling", True, "Daily cost ceiling"),
             (policy.max_cost_per_user_per_day if end_user_id else None, "maxCostPerUserPerDay", "user_cap", True, "Per-user daily cost ceiling"),
         ]
-        for limit, server_reason, reason, daily, label in caps:
-            if limit is None:
-                continue
-            check = self._check_cost(run_id, estimated_cost, end_user_id)
+        limits = {name: limit for limit, name, *_ in caps if limit is not None and math.isfinite(limit) and limit >= 0}
+        if not limits:
+            return None
+        # One server check covers every cap. It adds nothing: the real cost is recorded after the call.
+        check = self._check_caps(limits, run_id, end_user_id)
+        for _, server_reason, reason, daily, label in caps:
             if check.get("allowed") or check.get("reason") != server_reason:
                 continue
             self.ingest(
@@ -1054,9 +1081,9 @@ class UncoilClient:
 
                 # Server-side cost ceiling enforcement
                 if policy.enforcement_mode == "enforce":
-                    estimated_cost = 0.01 if calculate_cost else 0
-
-                    stop = self._cost_cap_stop(policy, run_id, end_user_id, estimated_cost, span_id, attempt, current_model, model, input_data)
+                    if calculate_cost is None and (policy.max_cost_per_run is not None or policy.max_cost_per_day is not None or policy.max_cost_per_user_per_day is not None):
+                        self._report(UncoilError("no_cost_function", "This policy has a cost cap, but orchestrate() got no calculate_cost, so every call counts as $0 and the cap never stops anything.", "Pass calculate_cost=lambda result, model: dollars."))
+                    stop = self._cost_cap_stop(policy, run_id, end_user_id, span_id, attempt, current_model, model, input_data)
                     if stop is not None:
                         if model_index < len(all_models) - 1:
                             last_error = stop
@@ -1075,7 +1102,7 @@ class UncoilClient:
 
                     # Report actual cost to server
                     if policy.enforcement_mode == "enforce" and cost_usd > 0:
-                        self._check_cost(run_id, cost_usd, end_user_id)
+                        self._record_cost(run_id, cost_usd, end_user_id)
 
                     self.ingest(
                         spanId=span_id,

@@ -57,6 +57,16 @@ class TestCostCap:
         guard.before_step(tool(2))
         assert stop_of(lambda: guard.before_step(tool(3)))["reason"] == "max_cost_usd"
 
+    def test_warns_once_when_a_dollar_cap_gets_model_calls_without_a_cost(self, monkeypatch, capsys):
+        monkeypatch.setattr(guard_module, "_warned_no_cost", False)
+        run(SpendGuard(GuardPolicy(max_cost_usd=1)), LLM, cost_usd=0.1)
+        run(SpendGuard(GuardPolicy(max_steps=5)), LLM, input_tokens=10)
+        assert capsys.readouterr().err == ""
+        capped = SpendGuard(GuardPolicy(max_cost_usd=1, loop=False))
+        run(capped, LLM, input_tokens=10)
+        run(capped, LLM, input_tokens=10)
+        assert capsys.readouterr().err.count("calculate_cost") == 1
+
     def test_stops_on_token_step_and_time_ceilings(self, monkeypatch):
         tokens = SpendGuard(GuardPolicy(max_tokens=50))
         run(tokens, LLM, input_tokens=40, output_tokens=10)

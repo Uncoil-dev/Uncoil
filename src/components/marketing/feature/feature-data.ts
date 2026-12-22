@@ -80,7 +80,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     name: "Runtime control",
     headline: "Limits you chose on purpose.",
     lead: "Set cost ceilings per run and per day, a time budget, an ordered list of fallback models and a retry rule. Watch what the limits would do first, then switch them on.",
-    run: { key: "Each column is what a step cost. The dashed line is your limit.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer hit the $0.25 limit and was stopped there."] },
+    run: { key: "Each column is what a step cost. The dashed line is your limit.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer took the run to its $0.25 limit, so the next call is refused."] },
     demo: [COSTS, TRACES],
     story: "Watch the limit before it bites.",
     who: "For platform teams that want the same guardrails on every run without burying them in app code.",

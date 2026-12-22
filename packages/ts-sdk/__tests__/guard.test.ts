@@ -39,6 +39,22 @@ describe("cost cap", () => {
     expect(stopOf(() => guard.beforeStep(tool(3))).reason).toBe("max_cost_usd");
   });
 
+  it("warns once when a dollar cap gets model calls without a cost", async () => {
+    vi.resetModules();
+    const { SpendGuard: Fresh } = await import("../src/guard");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      run(new Fresh({ maxCostUsd: 1 }), llm, { costUsd: 0.1 });
+      run(new Fresh({ maxSteps: 5 }), llm, { inputTokens: 10 });
+      expect(warn).not.toHaveBeenCalled();
+      const capped = new Fresh({ maxCostUsd: 1, loop: false });
+      run(capped, llm, { inputTokens: 10 });
+      run(capped, llm, { inputTokens: 10 });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("calculateCost");
+    } finally { warn.mockRestore(); }
+  });
+
   it("stops on token, step and time ceilings", () => {
     const tokens = new SpendGuard({ maxTokens: 50 });
     run(tokens, llm, { inputTokens: 40, outputTokens: 10 });

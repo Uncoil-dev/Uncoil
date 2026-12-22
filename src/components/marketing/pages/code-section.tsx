@@ -225,6 +225,7 @@ const reply = await client.orchestrate({
   model: "large-model",
   input: question,
   call: (model, signal) => callModel(model, question, { signal }),
+  calculateCost: (result, model) => costOf(result, model), // your prices; the ceiling counts this
   policy: {
     enforcementMode: "observe",
     maxCostPerRun: 0.25,
@@ -241,6 +242,7 @@ reply = client.orchestrate(
     model="large-model",
     input_data=question,
     call=lambda model, token: call_model(model, question),
+    calculate_cost=lambda result, model: cost_of(result, model),  # your prices; the ceiling counts this
     policy=RuntimePolicy(
         enforcement_mode="observe",
         max_cost_per_run=0.25,

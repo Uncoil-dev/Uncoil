@@ -213,6 +213,9 @@ export interface RuntimePolicy {
   latencyBudgetMs?: number;
 }
 
+type CapName = "maxCostPerRun" | "maxCostPerDay" | "maxCostPerUserPerDay";
+type CostDecision = { allowed: boolean; reason?: string; currentCost?: number; ceiling?: number };
+
 export interface OrchestrateOptions<T> {
   policy: RuntimePolicy;
   call: (model: string, signal: AbortSignal) => Promise<T>;
@@ -375,6 +378,12 @@ function createId() {
 
 /** Longest an ingest, feedback or score request may take, so a hung network cannot hold sockets open. */
 const REQUEST_TIMEOUT_MS = 10_000;
+/** A cost check sits in front of a model call, so it gives up sooner than other requests. */
+const COST_CHECK_TIMEOUT_MS = 5_000;
+/** Sums of floats fall just short (ten $0.10 calls make 0.9999999999999999), which has to count as reached. */
+const ROUNDING_USD = 1e-9;
+/** Runs, days and users whose spend one client remembers; the least recently used is dropped past this. */
+const MAX_OWN_SPEND_PERIODS = 1_000;
 /** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
 /** Most tags, and longest tag, the ingest route accepts on one span. */
@@ -474,6 +483,7 @@ export class UncoilClient {
   private checkCostUrl: string;
   private disabled = false;
   private _lastFailOpen: boolean = false;
+  private ownSpend = new Map<string, number>();
   private promptCache = new Map<string, { value: PromptResolution; expiresAt: number }>();
   private release?: string;
   private environment?: string;
@@ -853,18 +863,48 @@ export class UncoilClient {
     return { halted: body.halted, scope: body.scope, reason: typeof body.reason === "string" ? body.reason : undefined, maxCostUsd: typeof body.maxCostUsd === "number" ? body.maxCostUsd : null };
   }
 
+  /** The shared cost counters one call belongs to. Same keys as the server, checked in the same order. */
+  private costPeriods(runId: string, endUserId?: string) {
+    const today = new Date().toISOString().slice(0, 10);
+    return {
+      ...(endUserId ? { maxCostPerUserPerDay: `user:${endUserId}:day:${today}` } : {}),
+      maxCostPerRun: `run:${runId}`,
+      maxCostPerDay: `day:${today}`,
+    };
+  }
+
   /**
-   * Server-side cost check. Returns the server's decision on whether
-   * the next call would exceed the ceiling.
+   * Asks whether a cap is already reached, and adds nothing. What this client itself has spent is checked first
+   * against the caps in the policy, so they still stop it when Uncoil cannot be reached or an answer is lost.
    */
-  private async checkCost(runId: string, incrementUsd: number, endUserId?: string): Promise<{
-    allowed: boolean;
-    reason?: string;
-    currentCost?: number;
-    ceiling?: number;
-  }> {
+  private async checkCaps(policy: RuntimePolicy, runId: string, endUserId?: string): Promise<CostDecision> {
+    const caps = Object.entries(this.costPeriods(runId, endUserId)).flatMap(([reason, period]) => {
+      const ceiling = policy[reason as CapName];
+      return typeof ceiling === "number" && ceiling >= 0 && Number.isFinite(ceiling) ? [{ reason, period, ceiling }] : [];
+    });
+    for (const { reason, period, ceiling } of caps) {
+      const currentCost = this.ownSpend.get(period) ?? 0;
+      if (currentCost >= ceiling - ROUNDING_USD) return { allowed: false, reason, currentCost, ceiling };
+    }
+    return this.postCost({ phase: "check", runId, incrementUsd: 0, endUserId, ...Object.fromEntries(caps.map(({ reason, ceiling }) => [reason, ceiling])) });
+  }
+
+  /** Adds what a finished call cost to this client's own totals and to the counters every server shares. */
+  private async recordCost(runId: string, costUsd: number, endUserId?: string) {
+    for (const period of Object.values(this.costPeriods(runId, endUserId))) {
+      const total = (this.ownSpend.get(period) ?? 0) + costUsd;
+      this.ownSpend.delete(period); // Re-adding keeps the periods in use at the end, away from the eviction below.
+      this.ownSpend.set(period, total);
+      if (this.ownSpend.size > MAX_OWN_SPEND_PERIODS) this.ownSpend.delete(this.ownSpend.keys().next().value as string);
+    }
+    await this.postCost({ phase: "record", runId, incrementUsd: costUsd, endUserId });
+  }
+
+  private async postCost(body: Record<string, unknown>): Promise<CostDecision> {
+    this._lastFailOpen = false;
     // Without a key nothing is recorded, so there is no server to ask and no request is made.
     if (!this.apiKey) return { allowed: true, reason: "no_api_key" };
+    let failure: string;
     try {
       const res = await fetch(this.checkCostUrl, {
         method: 'POST',
@@ -872,20 +912,17 @@ export class UncoilClient {
           'Authorization': `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ runId, incrementUsd, ...(endUserId ? { endUserId } : {}) }),
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(COST_CHECK_TIMEOUT_MS),
       });
-
-      if (!res.ok) {
-        this._lastFailOpen = true;
-        return { allowed: true, reason: "check_failed" };
-      }
-
-      this._lastFailOpen = false;
-      return await res.json();
-    } catch {
-      this._lastFailOpen = true;
-      return { allowed: true, reason: "network_error" };
+      if (res.ok) return await res.json();
+      failure = `HTTP ${res.status}`;
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
     }
+    this._lastFailOpen = true;
+    this.report(new UncoilError("cost_check_failed", `Uncoil could not check or count spend (${failure}), so model calls go ahead.`, "Until it answers again, only what this process has spent counts toward the caps in your policy."));
+    return { allowed: true, reason: "check_failed" };
   }
 
   async orchestrate<T>(options: OrchestrateOptions<T>): Promise<T> {
@@ -913,12 +950,11 @@ export class UncoilClient {
 
         // Server-side cost ceiling enforcement (shared across all instances)
         if (policy.enforcementMode === "enforce") {
-          const estimatedCost = calculateCost ? 0.01 : 0; // Estimate before call; actual cost reported after
-
-          // One server check covers every ceiling in the policy, so each call is counted once.
+          // One server check covers every ceiling in the policy. It adds nothing: the real cost is recorded after the call.
           const userCapApplies = policy.maxCostPerUserPerDay !== undefined && !!endUserId;
           if (policy.maxCostPerRun !== undefined || policy.maxCostPerDay !== undefined || userCapApplies) {
-            const check = await this.checkCost(runId, estimatedCost, endUserId);
+            if (!calculateCost) this.report(new UncoilError("no_cost_function", "This policy has a cost cap, but orchestrate() got no calculateCost, so every call counts as $0 and the cap never stops anything.", "Pass calculateCost: (result, model) => dollars."));
+            const check = await this.checkCaps(policy, runId, endUserId);
             const blockedReason = check.allowed ? undefined
               : check.reason === "maxCostPerRun" ? "cost_ceiling"
               : check.reason === "maxCostPerDay" ? "daily_cost_ceiling"
@@ -973,7 +1009,7 @@ export class UncoilClient {
 
           // Report actual cost to server
           if (policy.enforcementMode === "enforce" && costUsd > 0) {
-            await this.checkCost(runId, costUsd);
+            await this.recordCost(runId, costUsd, endUserId);
           }
 
           this.ingest({

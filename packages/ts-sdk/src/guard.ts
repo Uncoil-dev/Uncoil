@@ -235,6 +235,7 @@ class SpendLedger {
   clear() { this.map.clear(); }
 }
 const userSpend = new SpendLedger();
+let warnedNoCost = false;
 const sessionSpend = new SpendLedger();
 
 /** Forget all per-user and per-session spend, for tests and processes that reset state. */
@@ -395,6 +396,10 @@ export class SpendGuard {
   /** Record what a step cost and returned. Spend is counted even when the guard has already stopped the run. */
   afterStep(step: GuardStep, result: GuardStepResult = {}, reserved = 0) {
     const cost = Number.isFinite(result.costUsd) && result.costUsd! > 0 ? result.costUsd! : 0;
+    if (!warnedNoCost && step.type === "llm" && result.costUsd === undefined && result.error === undefined && (this.policy.maxCostUsd ?? this.remoteCapUsd) !== undefined) {
+      warnedNoCost = true;
+      console.warn("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculateCost to the provider wrapper, or call step.set({ costUsd }).");
+    }
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
     this.costUsd += cost;
     if (cost > 0) {

@@ -4,7 +4,7 @@ import { ownerEmail } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
-import { enforcedSpanLimit, monthKey, usageLevel } from "../src/lib/plan-limits";
+import { enforcedSpanLimit, hasNoSpanCap, monthKey, usageLevel } from "../src/lib/plan-limits";
 import { trialLine } from "../src/lib/checkout-trial";
 import { planById } from "../src/lib/pricing-plans";
 import { siteBase } from "./alertMessages";
@@ -28,7 +28,7 @@ export const pageToCheck = internalQuery({
     for (const project of page.page) {
       const tier = projectPlanTier(project, Date.now());
       const ownerId = project.ownerId ?? project.clerkUserId;
-      if (!ownerId || tier === "enterprise" || isInternalProject(project)) continue;
+      if (!ownerId || hasNoSpanCap(tier) || isInternalProject(project)) continue;
       const free = tier === "free";
       if (free ? project.usagePausedMonth === month : project.usageReachedMonth === month) continue;
       const runs = await ctx.db

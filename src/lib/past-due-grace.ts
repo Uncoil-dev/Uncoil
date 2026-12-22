@@ -1,3 +1,5 @@
+import { isSelfHosted, SELF_HOSTED_TIER } from "./self-hosted.ts";
+
 /** Days a paid project keeps paid limits after its first failed payment. */
 export const PAST_DUE_GRACE_DAYS = 7;
 
@@ -16,7 +18,11 @@ export function effectivePlanTier<T extends string>(planTier: T | undefined, pas
   return now - pastDueSince >= PAST_DUE_GRACE_DAYS * DAY_MS ? "free" : tier;
 }
 
-/** Single reader for a project's plan: every limit, gate and display goes through this so the grace rule applies everywhere. */
-export function projectPlanTier<T extends string>(project: { planTier?: T; pastDueSince?: number }, now: number): T | "free" {
-  return effectivePlanTier(project.planTier, project.pastDueSince, now);
+/**
+ * Single reader for a project's plan: every limit, gate and display goes through this so the grace rule applies everywhere.
+ * On a self-hosted copy nobody buys a plan, so every project gets the self-hosted one. A stored Enterprise plan is kept.
+ */
+export function projectPlanTier<T extends string>(project: { planTier?: T; pastDueSince?: number }, now: number): T | "free" | typeof SELF_HOSTED_TIER {
+  const tier = effectivePlanTier(project.planTier, project.pastDueSince, now);
+  return tier !== "enterprise" && isSelfHosted() ? SELF_HOSTED_TIER : tier;
 }

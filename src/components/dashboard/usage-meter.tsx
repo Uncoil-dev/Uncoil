@@ -5,7 +5,7 @@ import { ArrowRight } from "lucide-react";
 
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { enforcedSpanLimit, usageLevel, usageSentence, type UsageLevel } from "@/lib/plan-limits";
+import { enforcedSpanLimit, hasNoSpanCap, usageLevel, usageSentence, type UsageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
@@ -40,7 +40,7 @@ export function UsageMeter({ projectId }: { projectId: string }) {
 export function UsageMeterView({ usage, projectId }: { usage: { spans: number; planTier: string; truncated?: boolean }; projectId?: string }) {
   const tier = usage.planTier;
   const plan = planById(tier as PlanId);
-  if (tier === "enterprise") {
+  if (hasNoSpanCap(tier)) {
     return (
       <section className="border border-[#262C35] bg-[#0E1115] p-6" aria-label="Monthly usage">
         <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Spans this month</div>

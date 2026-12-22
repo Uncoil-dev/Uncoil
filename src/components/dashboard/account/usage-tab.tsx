@@ -7,7 +7,8 @@ import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { usageLevel } from "@/lib/plan-limits";
+import { hasNoSpanCap, usageLevel, usageSentence } from "@/lib/plan-limits";
+import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
@@ -28,16 +29,16 @@ function ProjectUsage({ projectId, name, tier }: { projectId: string; name: stri
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="truncate text-sm">{name}</div>
-          <div className="mt-0.5 text-[11px] uppercase tracking-widest text-[#6B7380]">{plan.name} plan</div>
+          <div className="mt-0.5 text-[11px] uppercase tracking-widest text-[#6B7380]">{tier === SELF_HOSTED_TIER ? "Self-hosted" : `${plan.name} plan`}</div>
         </div>
-        {usage && tier !== "enterprise" ? (
+        {usage && !hasNoSpanCap(tier) ? (
           <span className={`px-2 py-1 text-[10px] uppercase tracking-widest ${level === "ok" ? "border border-[#262C35] text-[#8B93A1]" : "bg-[#F4D44D] !text-[#090909]"}`}>{LABEL[level]}</span>
         ) : null}
       </div>
       {!usage ? (
         <div className="mt-4 h-8 animate-pulse bg-[#111418]" />
-      ) : tier === "enterprise" ? (
-        <p className="mt-4 text-[12px] text-[#8B93A1]">{usage.spans.toLocaleString()} spans this month. Enterprise has no monthly cap.</p>
+      ) : hasNoSpanCap(tier) ? (
+        <p className="mt-4 text-[12px] text-[#8B93A1]">{usageSentence(usage.spans, tier, new Date())}</p>
       ) : (
         <>
           <div className="mt-4 flex items-baseline justify-between text-[12px]">

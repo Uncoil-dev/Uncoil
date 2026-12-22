@@ -1,3 +1,4 @@
+import { uncoilOnly } from "../src/lib/self-hosted";
 import { deliverEmail, type EmailPriority } from "./emailProviders";
 import { webhookBlockReason, type Resolver } from "./webhookGuard";
 
@@ -74,7 +75,7 @@ export async function postJson(kind: string, url: string, body: unknown, resolve
 export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string; replyTo?: string; headers?: Record<string, string>; priority?: EmailPriority }): Promise<DeliveryResult> {
   const outcome = await deliverEmail({
     from: process.env.EMAIL_FROM || "Uncoil <alerts@uncoil.dev>",
-    replyTo: args.replyTo || process.env.EMAIL_REPLY_TO || "kb@uncoil.dev",
+    replyTo: args.replyTo || process.env.EMAIL_REPLY_TO || uncoilOnly("kb@uncoil.dev"),
     to: args.to, subject: args.subject, text: args.text, html: args.html, idempotencyKey: args.idempotencyKey, headers: args.headers,
   }, process.env, fetch, args.priority);
   if (outcome.notConfigured) { console.info("[alerts] no email key set, email skipped:", args.subject); return { ok: false, error: "Email is not set up" }; }

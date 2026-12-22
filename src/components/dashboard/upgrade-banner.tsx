@@ -7,7 +7,7 @@ import { ArrowRight } from "lucide-react";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { trialLine } from "@/lib/checkout-trial";
-import { usageLevel } from "@/lib/plan-limits";
+import { hasNoSpanCap, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
@@ -18,7 +18,7 @@ export function UpgradeBanner({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
   const usage = useMonthlyUsage(projectId, isAuthenticated);
 
-  if (!usage || usage.planTier === "enterprise" || pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"))) return null;
+  if (!usage || hasNoSpanCap(usage.planTier) || pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"))) return null;
   const plan = planById(usage.planTier as PlanId);
   const level = usageLevel(usage.spans, usage.planTier);
   if (level === "ok") return null;

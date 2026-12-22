@@ -312,7 +312,9 @@ async function orgMemberLimit(ctx: QueryCtx, organizationId: string) {
     .query("projects")
     .withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId))
     .take(200);
-  return memberLimit(projects.map((project) => project.planTier));
+  const now = Date.now();
+  // The extra empty row is what a workspace without projects draws on: Free here, no limit on a self-hosted copy.
+  return memberLimit([...projects, {}].map((project) => projectPlanTier(project, now)));
 }
 
 export const memberLimitForOrg = internalQuery({

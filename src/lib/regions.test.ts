@@ -9,6 +9,8 @@ import {
   getRegionalApiKeyPrefix,
   getWrongRegion,
   getAvailableRegions,
+  getUncoilRegion,
+  ownOrigin,
   getStatusRegionSummary,
   isRegionAvailable,
   parseUncoilRegion,
@@ -83,4 +85,24 @@ test("status summary reflects the regions that are actually probed", () => {
   assert.equal(probes[0], String(getAvailableRegions().length));
   assert.equal(region[0], getAvailableRegions().map((r) => r.shortName).join(" + "));
   assert.match(region[1], /^(Only region|Regions) available$/);
+});
+
+test("setup steps on a self-hosted copy name its own address, and the cloud keeps its own", () => {
+  const before = process.env.NEXT_PUBLIC_SITE_URL;
+  try {
+    process.env.NEXT_PUBLIC_SITE_URL = "https://traces.acme.example:8443/";
+    assert.equal(ownOrigin(), "https://traces.acme.example:8443");
+    assert.equal(getUncoilRegion("eu").origin, "https://traces.acme.example:8443");
+    assert.equal(getUncoilRegion("eu").hostname, "traces.acme.example:8443");
+    assert.equal(getRegionKeyNote(getUncoilRegion("eu")), "Your key works only on traces.acme.example:8443.");
+    for (const cloud of [undefined, "", "https://eu.cloud.uncoil.dev", "https://www.uncoil.dev"]) {
+      if (cloud === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+      else process.env.NEXT_PUBLIC_SITE_URL = cloud;
+      assert.equal(ownOrigin(), null);
+      assert.equal(getUncoilRegion("eu").origin, UNCOIL_REGIONS.eu.origin);
+    }
+  } finally {
+    if (before === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+    else process.env.NEXT_PUBLIC_SITE_URL = before;
+  }
 });

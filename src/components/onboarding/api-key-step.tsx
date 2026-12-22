@@ -9,7 +9,7 @@ import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
 import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { copyText } from "@/lib/clipboard";
-import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion } from "@/lib/regions";
+import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion, ownOrigin } from "@/lib/regions";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
@@ -25,7 +25,7 @@ export function codingAgentPrompt(apiKey: string, region: string) {
   return [
     "Add Uncoil tracing to the AI agent in this repo.",
     "Install the SDK (pip install uncoil-sdk, or npm install @uncoil.dev/sdk for TypeScript).",
-    `Put UNCOIL_API_KEY=${apiKey} and UNCOIL_REGION=${region} in the .env file, never in code, and keep .env out of git.`,
+    `Put UNCOIL_API_KEY=${apiKey} and UNCOIL_REGION=${region}${ownOrigin() ? ` and UNCOIL_HOST=${ownOrigin()}` : ""} in the .env file, never in code, and keep .env out of git.`,
     "Call uncoil.init() in Python, or init() from @uncoil.dev/sdk in TypeScript, once at startup before the model client is created.",
     "Then run the agent once. Guide: https://www.uncoil.dev/docs/quickstart",
   ].join("\n");
@@ -51,7 +51,7 @@ export function ApiKeyStep() {
     return () => window.clearTimeout(id);
   }, []);
   const envContent = useMemo(
-    () => (apiKey ? `UNCOIL_API_KEY=${apiKey}\nUNCOIL_REGION=${region.id}\n` : ""),
+    () => (apiKey ? `UNCOIL_API_KEY=${apiKey}\nUNCOIL_REGION=${region.id}\n${ownOrigin() ? `UNCOIL_HOST=${ownOrigin()}\n` : ""}` : ""),
     [apiKey, region.id],
   );
 

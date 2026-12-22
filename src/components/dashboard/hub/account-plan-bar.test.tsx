@@ -28,7 +28,9 @@ describe("the plan bar without a project", () => {
     expect(bar({ planTier: "free", hasSubscription: false })).toContain('href="/pricing"');
     const overdue = bar({ planTier: "free", status: "unpaid" });
     expect(overdue).not.toContain('href="/pricing"');
-    expect(overdue).toContain("your paid plan stays on");
+    // Stripe gave up collecting for this one, so it does not say the person is still charged.
+    expect(overdue).not.toContain("stays on");
+    expect(bar({ planTier: "free", status: "past_due" })).toContain("your paid plan stays on");
   });
 });
 

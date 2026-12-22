@@ -4,7 +4,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getStripe } from "@/lib/stripe";
-import { syncAiCheckLevel, syncPlan } from "@/lib/stripe-sync";
+import { cancelIgnoringGone, syncAiCheckLevel, syncPlan } from "@/lib/stripe-sync";
 import { getDeploymentRegion } from "@/lib/regions";
 
 // The project this event refers to no longer exists, so a retry can never succeed.
@@ -12,16 +12,6 @@ import { getDeploymentRegion } from "@/lib/regions";
 function skippedMissingProject(event: Stripe.Event) {
   console.warn(JSON.stringify({ level: "warn", msg: "stripe webhook: billing project not found, event dropped", eventId: event.id, eventType: event.type }));
   return NextResponse.json({ received: true, skipped: "project-not-found" });
-}
-
-/** Cancels a subscription; one that is already cancelled or gone is fine, anything else throws so Stripe retries the event. */
-async function cancelIgnoringGone(stripe: Stripe, subscriptionId: string) {
-  try {
-    await stripe.subscriptions.cancel(subscriptionId);
-  } catch (error) {
-    const gone = error instanceof Stripe.errors.StripeError && (error.code === "resource_missing" || /(canceled|cancelled)/i.test(error.message));
-    if (!gone) throw error;
-  }
 }
 
 export async function POST(request: Request) {
@@ -88,7 +78,7 @@ export async function POST(request: Request) {
     // Pay-first checkout: no account exists yet. The welcome page claims it after sign-up.
     if (result === "guest") return NextResponse.json({ received: true, deferred: "guest" });
     if (!result.synced) return skippedMissingProject(event);
-    // The plan has ended, so the monthly AI check level must stop billing too. Any failure but "already gone" is retried.
+    // These projects are on Free now, so their monthly AI check level must stop billing. Any failure but "already gone" is retried.
     for (const id of result.cancelAiCheckLevels) await cancelIgnoringGone(stripe, id);
   }
   // A disputed top-up payment is treated like a full refund.

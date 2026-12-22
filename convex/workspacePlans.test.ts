@@ -237,6 +237,25 @@ test("a monthly AI check level stops only on projects that no plan covers any mo
   expect(((await s.pay(s.boss, "team", "canceled")) as { cancelAiCheckLevels: string[] }).cancelAiCheckLevels.sort()).toEqual(["ai_mate", "ai_second"]);
 });
 
+test("a teammate's AI check level stops when the plan that covered it moves to Pro, and the nightly job finds the quiet drops", async () => {
+  const s = await setup();
+  await s.pay(s.boss, "team");
+  await s.t.mutation(api.billing.setAiCheckLevel, { syncSecret, projectId: s.ids.mate, stripeSubscriptionId: "ai_mate", status: "active", level: 5_000 });
+  const unused = async () => (await s.t.query(api.billing.aiCheckLevelsOnFree, { syncSecret, cursor: null })).subscriptionIds;
+  expect(await s.pay(s.boss, "team")).toMatchObject({ cancelAiCheckLevels: [] });
+  expect(await s.pay(s.boss, "pro")).toMatchObject({ cancelAiCheckLevels: ["ai_mate"] });
+  await s.pay(s.boss, "team");
+  expect(await unused()).toEqual([]);
+  // The owner loses the role, which Stripe knows nothing about.
+  await s.setRole(s.seat.boss, "admin");
+  await s.refresh();
+  expect(await unused()).toEqual(["ai_mate"]);
+  // A level that already stopped is not reported again.
+  await s.t.mutation(api.billing.setAiCheckLevel, { syncSecret, projectId: s.ids.mate, stripeSubscriptionId: "ai_mate", status: "canceled", level: 5_000 });
+  expect(await unused()).toEqual([]);
+  await expect(s.t.query(api.billing.aiCheckLevelsOnFree, { syncSecret: "wrong", cursor: null })).rejects.toThrow(/secret/);
+});
+
 test("only the person who made the project or the workspace can pay for a project's plan", async () => {
   const s = await setup();
   const canPay = async (id: string, role: string) => (await s.inAcme(id, role).query(api.projects.getProjectForAdmin, { projectId: s.ids.mate }))?.canPayForPlan;

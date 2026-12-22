@@ -1,5 +1,5 @@
 import "server-only";
-import type Stripe from "stripe";
+import Stripe from "stripe";
 import type { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
@@ -10,6 +10,33 @@ import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
 type Sync = { stripe: Stripe; client: Pick<ConvexHttpClient, "mutation">; syncSecret: string };
 
 const MAX_WRITES = 5;
+
+/** Cancels a subscription; one that is already cancelled or gone is fine, anything else throws so the caller is retried. */
+export async function cancelIgnoringGone(stripe: Stripe, subscriptionId: string) {
+  try {
+    await stripe.subscriptions.cancel(subscriptionId);
+  } catch (error) {
+    const gone = error instanceof Stripe.errors.StripeError && (error.code === "resource_missing" || /(canceled|cancelled)/i.test(error.message));
+    if (!gone) throw error;
+  }
+}
+
+/**
+ * Stops every monthly AI check level whose project is on Free, where the level adds nothing. The webhook does this when
+ * a plan changes; this covers the drops Stripe sends nothing for, such as an owner who leaves the workspace or a late
+ * payment whose 7 days ran out. Returns how many it stopped.
+ */
+export async function stopUnusedAiCheckLevels({ stripe, client, syncSecret }: { stripe: Stripe; client: Pick<ConvexHttpClient, "query">; syncSecret: string }) {
+  let cursor: string | null = null;
+  let stopped = 0;
+  do {
+    const page: { subscriptionIds: string[]; continueCursor: string | null } = await client.query(api.billing.aiCheckLevelsOnFree, { syncSecret, cursor });
+    for (const id of page.subscriptionIds) await cancelIgnoringGone(stripe, id);
+    stopped += page.subscriptionIds.length;
+    cursor = page.continueCursor;
+  } while (cursor);
+  return { stopped };
+}
 
 /** The parts of a subscription we store or decide on. */
 function snapshot(subscription: Stripe.Subscription) {

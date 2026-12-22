@@ -12,12 +12,13 @@ Set `UNCOIL_API_KEY`, then add the reporter to `playwright.config.ts`:
 
 ```ts
 import { defineConfig } from "@playwright/test";
-import UncoilReporter from "@uncoil/playwright";
 
 export default defineConfig({
-  reporter: [[UncoilReporter, { environment: "ci", release: process.env.GITHUB_SHA }]],
+  reporter: [["@uncoil/playwright", { environment: "ci", release: process.env.GITHUB_SHA }]],
 });
 ```
+
+Playwright loads the reporter by its package name, so do not import it in the config.
 
 The reporter emits test lifecycle and step spans automatically. Browser actions, network requests, console errors, assertions, screenshots, trace artifacts, and CI metadata are represented by the typed `PlaywrightEvent` contract and can be recorded through the reporter instance when a fixture or helper observes them.
 

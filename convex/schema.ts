@@ -196,6 +196,8 @@ export default defineSchema({
     // Steps that failed, whatever their type, for alerts. A failed step that closes the run is counted in failedRoots.
     failedSteps: v.optional(v.number()),
     failedRoots: v.optional(v.number()),
+    // Steps whose cost is not known, so totalCostUsd is only the known part.
+    unknownCostSteps: v.optional(v.number()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
     // Epoch ms at which the run became failed; cleared when it recovers. Failed-run alerts count by this time.
@@ -246,7 +248,19 @@ export default defineSchema({
     .index("by_projectId_and_start_and_environment", ["projectId", "start", "environment"])
     .index("by_start", ["start"]),
 
-  // Changes to runs that are not in alertStats yet. Each arriving step inserts one row and the next alert check
+  // What a project spent per UTC day and environment ("" when a run has none), for cost budgets. unknownSteps counts
+  // steps whose cost is not known, so a total can say what it leaves out. Built with alertStats and kept 40 days.
+  spendDays: defineTable({
+    projectId: v.id("projects"),
+    environment: v.string(),
+    day: v.number(),
+    costUsd: v.number(),
+    unknownSteps: v.number(),
+  })
+    .index("by_projectId_and_day_and_environment", ["projectId", "day", "environment"])
+    .index("by_day", ["day"]),
+
+  // Changes to runs that are not in alertStats and spendDays yet. Each arriving step inserts one row and the next alert check
   // adds it to the counters and deletes it, so steps never wait for a shared row.
   alertEvents: defineTable({
     projectId: v.id("projects"),
@@ -258,6 +272,7 @@ export default defineSchema({
       failedRuns: v.optional(v.number()),
       failedSteps: v.optional(v.number()),
       costUsd: v.optional(v.number()),
+      unknownSteps: v.optional(v.number()),
       maxSteps: v.optional(v.number()),
       durationMs: v.optional(v.number()),
       durations: v.optional(v.number()),
@@ -280,6 +295,8 @@ export default defineSchema({
   // Projects whose alert counters are kept, and whether their stored runs are in alertStats yet. The cursor is the last run counted so far.
   alertStatsState: defineTable({
     projectId: v.id("projects"),
+    // Missing on counters built before spendDays existed; those are built again.
+    countsSpend: v.optional(v.boolean()),
     since: v.string(),
     complete: v.boolean(),
     cursorCreatedAt: v.optional(v.string()),

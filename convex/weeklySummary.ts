@@ -6,9 +6,10 @@ import type { Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { roleCanChange } from "./memberRoles";
 import { EMAIL_PATTERN, cleanSlackUrl } from "./alertRules";
-import { MAX_RUNS_SCANNED, runsSince } from "./budgets";
+import { MAX_RUNS_SCANNED, budgetSpend, runsSince } from "./budgets";
+import { loadSpend } from "./alertStats";
 import { postJson, sendEmail } from "./notify";
-import { buildWeeklySummary, costliestRunSlackLines, periodBounds, renderSummaryEmail, spendBetween, summaryLines } from "./spendMetrics";
+import { buildWeeklySummary, costliestRunSlackLines, periodBounds, renderSummaryEmail, summaryLines } from "./spendMetrics";
 import type { BudgetLine } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
@@ -41,11 +42,8 @@ async function build(ctx: QueryCtx, projectId: Id<"projects">, now: number) {
   const since = budgets.some((budget) => budget.period === "month") ? Math.min(now - 14 * DAY, periodBounds("month", now).start) : now - 14 * DAY;
   const { runs, truncated } = await runsSince(ctx, projectId, since);
   const summary = buildWeeklySummary(runs, now);
-  const lines: BudgetLine[] = budgets.map((budget) => {
-    const bounds = periodBounds(budget.period, now);
-    const scoped = budget.environment ? runs.filter((run) => run.environment === budget.environment) : runs;
-    return { name: budget.name, period: budget.period, limitUsd: budget.limitUsd, spent: spendBetween(scoped, bounds.start, bounds.end) };
-  });
+  const spend = budgets.length > 0 ? await loadSpend(ctx, projectId, Math.min(periodBounds("month", now).start, periodBounds("week", now).start)) : null;
+  const lines: BudgetLine[] = budgets.map((budget) => ({ name: budget.name, period: budget.period, limitUsd: budget.limitUsd, ...budgetSpend(budget, spend, runs, now) }));
   return { projectName: project?.name ?? "Your project", summary, budgets: lines, truncated, dashboardUrl: `${SITE}/dashboard/${projectId}` };
 }
 

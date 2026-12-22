@@ -35,7 +35,7 @@ test("budget limits with cents keep two decimals in alert and summary text", () 
   expect(describeBudget("Prod", "over", 12.6, 12.5, "week")).toBe("Prod: $12.60 spent this week, over the $12.50 budget.");
   expect(describeBudget("Prod", "warning", 10, 12.5, "month")).toBe("Prod: $10.00 spent this month, 80% of the $12.50 budget.");
   const summary = buildWeeklySummary([], Date.UTC(2026, 9, 19, 8));
-  const { lines } = summaryLines("Demo", summary, [{ name: "Prod", spent: 4.5, limitUsd: 12.5, period: "week" }, { name: "Cap", spent: 1, limitUsd: 100, period: "month" }]);
+  const { lines } = summaryLines("Demo", summary, [{ name: "Prod", spent: 4.5, unknownSteps: 0, limitUsd: 12.5, period: "week" }, { name: "Cap", spent: 1, unknownSteps: 0, limitUsd: 100, period: "month" }]);
   expect(lines).toContain('Budget "Prod": $4.50 of $12.50 this week');
   expect(lines).toContain('Budget "Cap": $1.00 of $100 this month');
 });

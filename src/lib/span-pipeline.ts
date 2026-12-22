@@ -76,6 +76,7 @@ export async function recordRunSummary(span: SpanEvent) {
     stepFailed: Boolean(span.errorType) || Boolean(span.timedOut) || undefined,
     closesRun: (span.spanType === "error" && !span.parentSpanId) || undefined,
     stepWentWell: !(span.spanType === "error" || span.errorType || span.errorMessage || span.timedOut) || undefined,
+    costUnknown: (span.metadata as { costSource?: unknown } | null | undefined)?.costSource === "none" || undefined,
   }));
 }
 

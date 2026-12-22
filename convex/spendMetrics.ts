@@ -21,6 +21,27 @@ export function periodBounds(period: BudgetPeriod, now: number) {
   return { start, end: start + 7 * DAY, key: new Date(start).toISOString().slice(0, 10) };
 }
 
+/** What a project spent on one UTC day in one environment. */
+export type SpendDay = { day: number; environment: string; costUsd: number; unknownSteps: number };
+
+/** Spend and steps of unknown cost in a period, for one environment or all of them. Periods start and end at midnight UTC. */
+export function spendInDays(days: SpendDay[], bounds: { start: number; end: number }, environment: string | undefined) {
+  let costUsd = 0;
+  let unknownSteps = 0;
+  for (const row of days) {
+    if (row.day < bounds.start || row.day >= bounds.end || (environment && row.environment !== environment)) continue;
+    costUsd += row.costUsd;
+    unknownSteps += row.unknownSteps;
+  }
+  return { spent: Math.round(Math.max(0, costUsd) * 100) / 100, unknownSteps };
+}
+
+/** Says what a total leaves out, or nothing when every cost is known. */
+export function describeUnknown(unknownSteps: number) {
+  if (unknownSteps <= 0) return "";
+  return `${unknownSteps.toLocaleString("en-US")} ${unknownSteps === 1 ? "step has" : "steps have"} no known cost, so the real total may be higher.`;
+}
+
 export function spendBetween(runs: Run[], from: number, to: number) {
   let total = 0;
   for (const run of runs) {
@@ -122,7 +143,7 @@ function change(now: number, before: number) {
   return pct === 0 ? "no change" : `${pct > 0 ? "up" : "down"} ${Math.abs(pct)}% on last week`;
 }
 
-export type BudgetLine = { name: string; spent: number; limitUsd: number; period: BudgetPeriod };
+export type BudgetLine = { name: string; spent: number; unknownSteps: number; limitUsd: number; period: BudgetPeriod };
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
@@ -144,7 +165,7 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
     const total = summary.guardStops.reduce((sum, stop) => sum + stop.runs, 0);
     lines.push(`Spend Guard stopped ${total.toLocaleString("en-US")} ${total === 1 ? "run" : "runs"} (${summary.guardStops.map((stop) => `${stop.runs} ${GUARD_NAMES[stop.primitive] ?? stop.primitive}`).join(", ")})`);
   }
-  for (const budget of budgets) lines.push(`Budget "${budget.name}": $${budget.spent.toFixed(2)} of ${limitText(budget.limitUsd)} ${budget.period === "week" ? "this week" : "this month"}`);
+  for (const budget of budgets) lines.push(`Budget "${budget.name}": $${budget.spent.toFixed(2)} of ${limitText(budget.limitUsd)} ${budget.period === "week" ? "this week" : "this month"}${budget.unknownSteps > 0 ? `. ${describeUnknown(budget.unknownSteps)}` : ""}`);
   return { title: `${projectName}: ${day(summary.from)} to ${day(summary.to - 1)}`, lines };
 }
 

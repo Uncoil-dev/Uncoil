@@ -10,7 +10,7 @@ import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alert
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, topRunIdsAt, type SpikeRun } from "./alertMetrics";
-import { loadStats, loadTopRuns } from "./alertStats";
+import { catchUp, loadStats, loadTopRuns } from "./alertStats";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { isInternalProject } from "../src/lib/internal-test";
 
@@ -445,8 +445,7 @@ export const checkAll = internalAction({
       let readings: Reading[];
       try {
         // The first check of a project counts its stored runs before it judges anything.
-        while (!(await ctx.runMutation(internal.alertStats.backfillStep, { projectId })).done);
-        while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
+        await catchUp(ctx, projectId);
         readings = await ctx.runQuery(internal.alertRules.measure, { projectId, ruleIds });
       } catch (error) {
         console.error("[alerts] could not read a project's counters", projectId, error);

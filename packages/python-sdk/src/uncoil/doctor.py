@@ -84,6 +84,12 @@ HOW_TO_GROUP = (
 )
 
 
+# An older run may be from before the setup was changed.
+MAX_AGE_SECONDS = 60 * 60
+# Room for the run ids in one request header; servers cap all headers together at 8 to 16 KB.
+MAX_IDS_LENGTH = 4000
+
+
 def _ago(seconds: float) -> str:
     minutes = max(0, round(seconds / 60))
     if minutes == 0:
@@ -92,12 +98,18 @@ def _ago(seconds: float) -> str:
     return f"{count} {unit}{'' if count == 1 else 's'} ago"
 
 
-def _agent_check(who: Optional[Dict[str, Any]], agent: Optional[str] = None) -> Tuple[str, str, Optional[str]]:
+def _agent_check(who: Optional[Dict[str, Any]], agent: Optional[str] = None, silent: bool = False) -> Tuple[str, str, Optional[str]]:
     """Status, message and hint of the last check. It passes only on a run from the user's own agent, recorded as one run with its tools."""
     if not who or "agentRun" not in who:
         return "fail", "Couldn't confirm it: this server could not say whether a run from it has arrived.", "Run your agent once, then `uncoil runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it."
     run = who["agentRun"]
     other = who.get("otherRun")
+    litellm = "You have LiteLLM installed, and uncoil.init() does not see its calls: put them in uncoil.span(name, type=\"llm\") inside a function with @uncoil.trace_agent. " if importlib.util.find_spec("litellm") else ""
+    if not run and silent:
+        return "fail", "Couldn't confirm it: the SDK started in this folder and has recorded no run since.", (
+            f"Run your agent once, then run this check again. {litellm}If it still finds nothing, the SDK does not see your agent's model calls: {GUIDE_URL}. "
+            'If the run was made in another process, name it: `uncoil doctor --agent "my-agent"`.'
+        )
     if not run and other:
         since = (datetime.now(timezone.utc) - datetime.fromisoformat(other["startedAt"].replace("Z", "+00:00"))).total_seconds()
         newest = f"{json.dumps(other['name'], ensure_ascii=False) if other.get('name') else 'a run'}, {_ago(since)}"
@@ -108,18 +120,18 @@ def _agent_check(who: Optional[Dict[str, Any]], agent: Optional[str] = None) -> 
             'name its run: `uncoil doctor --agent "my-agent"`.'
         )
     if not run:
-        litellm = "You have LiteLLM installed, and uncoil.init() does not see its calls: put them in uncoil.span(name, type=\"llm\") inside a function with @uncoil.trace_agent. " if importlib.util.find_spec("litellm") else ""
         return "fail", "Couldn't confirm it: no run from it has arrived in the last 7 days. The test trace does not count.", (
             f"Run your agent once, then run this check again. {litellm}If it still finds nothing: the agent never calls the SDK or exits before it flushes, "
             f"it runs with a different UNCOIL_API_KEY, tracing is switched off, or the library you call needs its own setup ({GUIDE_URL})."
         )
     age = (datetime.now(timezone.utc) - datetime.fromisoformat(run["startedAt"].replace("Z", "+00:00"))).total_seconds()
     name, steps = run.get("name"), run["steps"]
-    seen = f"{json.dumps(name, ensure_ascii=False) if name else run['runId']}, {_ago(age)}, {steps} step{'' if steps == 1 else 's'}"
-    if age > 24 * 60 * 60:
-        return "fail", f"Couldn't confirm it: its newest run is more than a day old ({seen}).", "Run your agent once, then run this check again."
+    seen = f"{json.dumps(name, ensure_ascii=False) if name else 'a run without a name'}, {_ago(age)}, {steps} step{'' if steps == 1 else 's'}"
+    since_end = (datetime.now(timezone.utc) - datetime.fromisoformat(run["endedAt"].replace("Z", "+00:00"))).total_seconds()
+    if since_end > MAX_AGE_SECONDS:
+        return "fail", f"Couldn't confirm it: its newest run ended more than an hour ago ({seen}), so it may be from before your last change.", "Run your agent once, then run this check again."
     if run.get("bareCall"):
-        return "fail", f"Couldn't confirm it: its newest run is a single model call outside an agent run ({seen}). An agent that makes several calls is split into several runs this way, and its tools and their failures are missing.", HOW_TO_GROUP
+        return "fail", f"Couldn't confirm it: its newest run is a single model call outside an agent run ({seen}). If your app makes one call per run, that call arrived and nothing is missing. An agent that makes several calls is split into several runs this way, and its tools are missing.", HOW_TO_GROUP
     if run.get("modelSteps") == 0:
         return "fail", f"Couldn't confirm it: its newest run holds no model call ({seen}), so prompts, costs and model errors may be missing.", HOW_TO_RECORD_MODEL
     if run.get("missingTools"):
@@ -181,14 +193,20 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         return report()
 
     # Which project does this key send to? Older servers have no such route, so anything unexpected is skipped.
-    query = urlencode([("agentRun", 1), *([("agent", agent)] if agent else [("run", run) for run in recent_runs()])])
-    who = _get_json(f"{target}/api/sdk/whoami?{query}", timeout, {"Authorization": f"Bearer {key}"})
+    query = urlencode({"agentRun": 1, **({"agent": agent} if agent else {})})
+    runs, silent = ([], False) if agent else recent_runs()
+    # The ids go in a header, because web servers and proxies log addresses.
+    ids = ""
+    for run_id in (quote(run, safe="") for run in runs):
+        if len(ids) + len(run_id) < MAX_IDS_LENGTH:
+            ids += ("," if ids else "") + run_id
+    who = _get_json(f"{target}/api/sdk/whoami?{query}", timeout, {"Authorization": f"Bearer {key}", **({"X-Uncoil-Runs": ids} if ids else {})})
     if who and who.get("projectId"):
         add("project", "Project", "ok", f"Traces will land in: {who.get('projectName') or who['projectId']}")
 
     if not send:
         add("trace", "Test trace", "skip", "Skipped (--no-send).")
-        add("agent", "Your agent", *_agent_check(who, agent))
+        add("agent", "Your agent", *_agent_check(who, agent, silent))
         return report()
 
     run_id = f"doctor_{uuid.uuid4().hex[:16]}"
@@ -217,7 +235,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
             add("trace", "Test trace", "ok", f"Accepted. Open it: {link}")
         else:
             add("trace", "Test trace", "ok", f'Accepted. Look for "Uncoil setup check" (run {run_id}) in your dashboard.')
-        add("agent", "Your agent", *_agent_check(who, agent))
+        add("agent", "Your agent", *_agent_check(who, agent, silent))
     elif code == 401:
         add("trace", "Test trace", "fail", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Create a fresh one on the API keys page.")
     elif code == 403:
@@ -240,7 +258,7 @@ def format_report(result: Dict[str, Any]) -> str:
     lines.append("")
     failed = [check["id"] for check in result["checks"] if check["status"] == "fail"]
     if result["ok"]:
-        lines.append("All good. A run from your own agent arrived.")
+        lines.append('Confirmed for the run named above, and only for that run. If your agent has another name, check it with `uncoil doctor --agent "my-agent"`.')
     elif failed == ["agent"]:
         lines.append("Not confirmed yet. The key and connection work, but this check couldn't confirm your agent; see the Fix line above.")
     else:

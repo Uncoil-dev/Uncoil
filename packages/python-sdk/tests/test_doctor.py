@@ -10,7 +10,7 @@ KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
 def agent_run(minutes=2, **extra):
     """A healthy newest run, as the server reports it."""
     started = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"runId": "run_1", "name": "support", "startedAt": started, "steps": 7, "modelSteps": 3, "toolSteps": 3, "bareCall": False, "missingTools": False, **extra}
+    return {"runId": "run_1", "name": "support", "startedAt": started, "endedAt": started, "steps": 7, "modelSteps": 3, "toolSteps": 3, "bareCall": False, "missingTools": False, **extra}
 
 
 @pytest.fixture(autouse=True)
@@ -60,7 +60,7 @@ def test_passes_and_sends_one_tagged_trace(calls):
     assert len(posts) == 1
     assert posts[0][2]["Authorization"] == f"Bearer {KEY}"
     assert posts[0][3]["tags"] == ["uncoil-doctor"] and posts[0][3]["spanType"] == "llm_call"
-    assert "All good" in doctor.format_report(result)
+    assert "Confirmed for" in doctor.format_report(result)
 
 
 def test_points_to_the_missing_traces_guide_whether_or_not_the_check_passed(calls):
@@ -91,7 +91,7 @@ def test_skips_the_project_check_when_the_server_does_not_say(calls):
 @pytest.mark.parametrize("extra,message", [
     ({"agentRun": None}, "no run from it has arrived"),
     ({}, "could not say"),
-    ({"agentRun": agent_run(minutes=3 * 1440)}, "more than a day old"),
+    ({"agentRun": agent_run(minutes=61)}, "ended more than an hour ago"),
     ({"agentRun": agent_run(bareCall=True, steps=2)}, "single model call"),
     ({"agentRun": agent_run(missingTools=True, toolSteps=0)}, "holds a tool result but no tool step"),
     ({"agentRun": agent_run(modelSteps=0)}, "holds no model call"),
@@ -103,7 +103,7 @@ def test_does_not_pass_without_a_whole_run_from_the_agent(calls, extra, message,
     assert not result["ok"] and agent["id"] == "agent" and agent["status"] == "fail"
     assert message in agent["message"] and "run your agent" in agent["hint"].lower()
     text = doctor.format_report(result)
-    assert "Not confirmed yet" in text and "All good" not in text
+    assert "Not confirmed yet" in text and "Confirmed for" not in text
     assert doctor.main(["--key", KEY] + ([] if send else ["--no-send"])) == 1
 
 
@@ -119,16 +119,25 @@ def test_names_another_agents_run_instead_of_passing_on_it(calls, capsys):
 
 def test_asks_about_the_runs_made_from_this_folder(calls, monkeypatch):
     calls.fake()
-    monkeypatch.setattr(doctor, "recent_runs", lambda: ["run_2", "run 1"])
+    monkeypatch.setattr(doctor, "recent_runs", lambda: (["run_2", "run,1 é"], False))
     assert doctor.run_doctor(api_key=KEY)["ok"]
-    assert any(c[1].endswith("/api/sdk/whoami?agentRun=1&run=run_2&run=run+1") for c in calls)
+    whoami = next(c for c in calls if "/api/sdk/whoami" in c[1])
+    # Not in the address, because addresses end up in server logs.
+    assert whoami[1].endswith("?agentRun=1") and whoami[2]["X-Uncoil-Runs"] == "run_2,run%2C1%20%C3%A9"
+
+
+def test_does_not_pass_on_an_older_run_when_nothing_was_recorded_since_the_last_start(calls, monkeypatch):
+    calls.fake(whoami={"projectId": "proj_1", "agentRun": None, "otherRun": {"name": "billing", "startedAt": agent_run()["startedAt"]}})
+    monkeypatch.setattr(doctor, "recent_runs", lambda: ([], True))
+    result = doctor.run_doctor(api_key=KEY)
+    assert not result["ok"] and "recorded no run since" in result["checks"][-1]["message"]
 
 
 def test_passes_on_the_agents_own_recent_run_and_names_it(calls):
     calls.fake()
     result = doctor.run_doctor(api_key=KEY)
     assert result["ok"] and '"support", 2 minutes ago, 7 steps' in result["checks"][-1]["message"]
-    assert "All good. A run from your own agent arrived." in doctor.format_report(result)
+    assert "Confirmed for the run named above, and only for that run." in doctor.format_report(result)
 
 
 def test_reads_key_from_environment(calls, monkeypatch):

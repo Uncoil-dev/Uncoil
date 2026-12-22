@@ -24,16 +24,28 @@ def test_keeps_each_agents_runs_apart_and_stays_small(tmp_path):
         return subprocess.run([sys.executable, "-c", *args], cwd=os.path.join(root, folder), env=env, capture_output=True, text=True, check=True).stdout
     # The agent changes directory before its first step.
     python("support", AGENT, os.path.join(root, "billing"), "run_1", "run_2", "run_1")
-    assert json.loads(python("support/src", READ)) == ["run_2", "run_1"]
-    assert json.loads(python("billing", READ)) == []
+    assert json.loads(python("support/src", READ)) == [["run_2", "run_1"], False]
+    assert json.loads(python("billing", READ)) == [[], False]
     # The TypeScript SDK's test holds the same file name, so either SDK's setup check finds the other's runs.
     path = os.path.join(root, ".uncoil", "runs", hashlib.sha256(os.path.join(root, "support").encode()).hexdigest()[:16] + ".txt")
     with open(path) as file:
         assert file.read() == "run_1\nrun_2\n"
     python("support", "from uncoil.recent_runs import remember_run\nfor i in range(3000): remember_run(f\"run_{i}_{'x' * 60}\")")
-    newest = json.loads(python("support", READ))
+    newest = json.loads(python("support", READ))[0]
     assert len(newest) == 50 and newest[0].startswith("run_2999_")
     assert os.path.getsize(path) < 120_000
+
+
+def test_leaves_out_the_runs_from_before_the_sdk_last_started(tmp_path):
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "UNCOIL_SPOOL": ""}
+
+    def python(code):
+        return subprocess.run([sys.executable, "-W", "ignore", "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, check=True).stdout
+    python("import uncoil; from uncoil.recent_runs import remember_run; uncoil.init(); remember_run('old_run')")
+    python("import uncoil; uncoil.init()")
+    assert json.loads(python(READ)) == [[], True]
+    python("import uncoil; from uncoil.recent_runs import remember_run; uncoil.init(); remember_run('new_run')")
+    assert json.loads(python(READ)) == [["new_run"], False]
 
 
 def test_a_client_notes_the_run_only_while_the_spool_is_on(tmp_path, monkeypatch):

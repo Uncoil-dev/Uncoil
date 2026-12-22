@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { noteStart } from "../recent-runs";
 import { existsSync } from "node:fs";
 import { traced, isInsideWrapped, providerFromBaseURL, withGuardSignal } from "./providers";
 import type { IntegrationOptions } from "./observation";
@@ -61,6 +62,7 @@ export function init(options: IntegrationOptions = {}): (() => void) & { ready: 
 /** Patches the given targets and warns once, after both builds were tried, if none of them was found. */
 export function initTargets(targets: Target[], options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
   uninit();
+  if (!options.client) noteStart(); // a client passed in has noted it, unless its spool is off
   let found = false;
   const pending: Promise<void>[] = [];
   for (const target of targets) {

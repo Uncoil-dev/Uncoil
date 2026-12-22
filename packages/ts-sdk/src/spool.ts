@@ -15,6 +15,10 @@ export function nodeModules(): Node | null {
 
 let fileCounter = 0;
 
+/** True when the app or its environment turned the spool off. */
+export const spoolIsOff = (option: boolean | string | undefined) =>
+  option === false || (typeof option !== "string" && /^(0|false|no|off)$/i.test((readEnv("UNCOIL_SPOOL") ?? "").trim()));
+
 /**
  * Crash-safe copy of spans on disk. Each span is appended to a JSONL file before it is sent, and a
  * `{"done":spanId}` line follows once Uncoil answers, so the spans of a process that crashed or lost
@@ -31,8 +35,7 @@ export class Spool {
   static create(apiKey: string, option: boolean | string | undefined): Spool | null {
     try {
       const node = nodeModules();
-      if (!node || !apiKey || option === false) return null;
-      if (typeof option !== "string" && /^(0|false|no|off)$/i.test((readEnv("UNCOIL_SPOOL") ?? "").trim())) return null;
+      if (!node || !apiKey || spoolIsOff(option)) return null;
       const dir = typeof option === "string" && option ? option : readEnv("UNCOIL_SPOOL_DIR")?.trim() || node.path.join(node.os.homedir() || node.os.tmpdir(), ".uncoil", "spool");
       // Files are grouped by key without writing the key to disk; the Python SDK derives the same prefix.
       const prefix = node.crypto.pbkdf2Sync(apiKey, "uncoil-spool", 10_000, 6, "sha256").toString("hex");

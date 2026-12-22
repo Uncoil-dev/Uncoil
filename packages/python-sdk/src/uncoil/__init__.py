@@ -24,7 +24,7 @@ from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
 from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
-from .recent_runs import remember_run
+from .recent_runs import note_start, remember_run
 from .spool import Spool
 from . import _signals
 from ._diagnostic_tokens import redact_numeric_parts
@@ -524,6 +524,7 @@ class UncoilClient:
         # Spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
         if self._spool:
+            note_start()
             try:
                 saved, release_claimed = self._spool.take_abandoned()
                 if saved:

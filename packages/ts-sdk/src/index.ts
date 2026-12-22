@@ -6,7 +6,7 @@ import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
-import { rememberRun } from "./recent-runs";
+import { noteStart, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
@@ -555,6 +555,7 @@ export class UncoilClient {
     this.checkCostUrl = `${this.host}/api/orchestration/check-cost`;
     this.spool = Spool.create(this.apiKey, config.spool);
     if (this.spool) {
+      noteStart();
       const spool = this.spool;
       queueMicrotask(() => {
         try {

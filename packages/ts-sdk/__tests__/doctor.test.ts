@@ -9,7 +9,7 @@ import * as recentRuns from "../src/recent-runs";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 /** A healthy newest run, as the server reports it. */
-const agentRun = (extra: Record<string, unknown> = {}) => ({ runId: "run_1", name: "support", startedAt: new Date(Date.now() - 120_000).toISOString(), steps: 7, modelSteps: 3, toolSteps: 3, bareCall: false, missingTools: false, ...extra });
+const agentRun = (extra: Record<string, unknown> = {}) => ({ runId: "run_1", name: "support", endedAt: new Date().toISOString(), startedAt: new Date(Date.now() - 120_000).toISOString(), steps: 7, modelSteps: 3, toolSteps: 3, bareCall: false, missingTools: false, ...extra });
 const whoamiUrl = (url: string) => new URL(url).pathname === "/api/sdk/whoami";
 let calls: Array<{ url: string; init?: any }> = [];
 function mockFetch(ingestStatus = 200, reach: "ok" | "down" = "ok") {
@@ -37,7 +37,7 @@ describe("setup checker", () => {
     const body = JSON.parse(ingest[0].init.body);
     expect(body).toMatchObject({ spanType: "llm_call", tags: ["uncoil-doctor"], traceName: "Uncoil setup check" });
     expect(typeof body.latencyMs).toBe("number");
-    expect(formatReport(report)).toContain("All good");
+    expect(formatReport(report)).toContain("Confirmed for");
   });
   it("links to the test trace in the dashboard when the key's project is known", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
@@ -60,7 +60,7 @@ describe("setup checker", () => {
   it.each([
     ["no run from the agent", null, "no run from it has arrived"],
     ["a server that cannot say", undefined, "could not say"],
-    ["an old run", agentRun({ startedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() }), "more than a day old"],
+    ["an old run", agentRun({ endedAt: new Date(Date.now() - 61 * 60_000).toISOString() }), "ended more than an hour ago"],
     ["one agent run split into bare model calls", agentRun({ bareCall: true, steps: 2 }), "single model call"],
     ["a tool that ran without a step", agentRun({ missingTools: true, toolSteps: 0 }), "holds a tool result but no tool step"],
     ["an agent run with no model call in it", agentRun({ modelSteps: 0 }), "holds no model call"],
@@ -71,14 +71,14 @@ describe("setup checker", () => {
       expect(agent).toMatchObject({ id: "agent", status: "fail", message: expect.stringContaining(message) });
       expect(agent.hint).toMatch(/run your agent/i);
       expect(text).toContain("Not confirmed yet");
-      expect(text).not.toContain("All good");
+      expect(text).not.toContain("Confirmed for");
     }
   });
   it("names the other agent's run instead of passing on it, and looks by name when given one", async () => {
-    vi.spyOn(recentRuns, "recentRuns").mockReturnValue(["run_2", "run_1"]);
-    const urls: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (whoamiUrl(url)) { urls.push(url); return Response.json({ projectId: "p1", agentRun: null, otherRun: { name: "billing", startedAt: new Date().toISOString() } }); }
+    vi.spyOn(recentRuns, "recentRuns").mockReturnValue({ runs: ["run_2", "run,1 é"], silent: false });
+    const urls: string[] = [], sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (whoamiUrl(url)) { urls.push(url); sent.push((init?.headers as Record<string, string>)["X-Uncoil-Runs"]); return Response.json({ projectId: "p1", agentRun: null, otherRun: { name: "billing", startedAt: new Date().toISOString() } }); }
       return new Response("{}", { status: url.endsWith("/api/ingest") ? 202 : 200 });
     }));
     const here = await runDoctor({ apiKey: KEY });
@@ -86,15 +86,21 @@ describe("setup checker", () => {
     expect(here.ok || named.ok).toBe(false);
     expect(here.checks.at(-1)).toMatchObject({ message: expect.stringMatching(/made from this folder.*"billing", just now/), hint: expect.stringContaining("--agent") });
     expect(named.checks.at(-1)?.message).toContain('no run named "support"');
-    expect(new URL(urls[0]).searchParams.getAll("run")).toEqual(["run_2", "run_1"]);
-    expect(new URL(urls[1]).searchParams.has("run")).toBe(false);
+    expect(sent).toEqual(["run_2,run%2C1%20%C3%A9", undefined]);
+    expect(urls[0]).not.toContain("run_2"); // addresses end up in server logs
     expect(new URL(urls[1]).searchParams.get("agent")).toBe("support");
+  });
+  it("does not pass on an older run when the SDK has recorded nothing since it last started", async () => {
+    vi.spyOn(recentRuns, "recentRuns").mockReturnValue({ runs: [], silent: true });
+    const { report, agent } = await against(null);
+    expect(report.ok).toBe(false);
+    expect(agent.message).toContain("recorded no run since");
   });
   it("passes on the agent's own recent run and names it", async () => {
     const { report, agent, text } = await against(agentRun());
     expect(report.ok).toBe(true);
     expect(agent.message).toContain('"support", 2 minutes ago, 7 steps');
-    expect(text).toContain("All good. A run from your own agent arrived.");
+    expect(text).toContain("Confirmed for the run named above, and only for that run.");
   });
 
   it("points to the missing-traces guide whether or not the check passed", async () => {

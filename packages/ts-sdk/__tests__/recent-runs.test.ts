@@ -29,18 +29,31 @@ describe("recent runs", () => {
     const support = await loadFrom(join(repo, "support"));
     vi.spyOn(process, "cwd").mockReturnValue(join(repo, "billing")); // changes directory before its first step
     for (const run of ["run_1", "run_2", "run_1"]) support.rememberRun(run);
-    expect((await loadFrom(join(repo, "support", "src"))).recentRuns()).toEqual(["run_2", "run_1"]);
-    expect((await loadFrom(join(repo, "billing"))).recentRuns()).toEqual([]);
+    expect((await loadFrom(join(repo, "support", "src"))).recentRuns()).toEqual({ runs: ["run_2", "run_1"], silent: false });
+    expect((await loadFrom(join(repo, "billing"))).recentRuns()).toEqual({ runs: [], silent: false });
     // The Python SDK's test holds the same file name, so either SDK's setup check finds the other's runs.
     const name = createHash("sha256").update(join(repo, "support")).digest("hex").slice(0, 16);
     expect(readFileSync(join(home, ".uncoil", "runs", `${name}.txt`), "utf8")).toBe("run_1\nrun_2\n");
   });
 
+  it("leaves out the runs from before the SDK last started", async () => {
+    vi.stubEnv("UNCOIL_SPOOL", "");
+    const old = await loadFrom(join(repo, "support"));
+    old.noteStart();
+    old.rememberRun("old_run");
+    const { init, uninit, recentRuns, rememberRun } = await loadFrom(join(repo, "support"));
+    init();
+    uninit();
+    expect(recentRuns()).toEqual({ runs: [], silent: true });
+    rememberRun("new_run");
+    expect(recentRuns()).toEqual({ runs: ["new_run"], silent: false });
+  });
+
   it("stays small", async () => {
     const { rememberRun, recentRuns } = await loadFrom(join(repo, "support"));
     for (let i = 0; i < 3000; i++) rememberRun(`run_${i}_${"x".repeat(60)}`);
-    expect(recentRuns()).toHaveLength(50);
-    expect(recentRuns()[0]).toMatch(/^run_2999_/);
+    expect(recentRuns().runs).toHaveLength(50);
+    expect(recentRuns().runs[0]).toMatch(/^run_2999_/);
     const [file] = (await import("node:fs")).readdirSync(join(home, ".uncoil", "runs"));
     expect((await import("node:fs")).statSync(join(home, ".uncoil", "runs", file)).size).toBeLessThan(120_000);
   });
@@ -54,7 +67,7 @@ describe("recent runs", () => {
       await client.ingest({ runId, spanType: "tool", input: "x" });
       await client.flush();
     }
-    expect(recentRuns()).toEqual(["on"]);
+    expect(recentRuns().runs).toEqual(["on"]);
     expect(bodies).toHaveLength(2);
     expect(bodies.map((body) => JSON.parse(body).metadata)).toEqual([{}, {}]);
   });

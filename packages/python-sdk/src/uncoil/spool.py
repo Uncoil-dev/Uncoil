@@ -48,6 +48,11 @@ def _process_alive(pid: int) -> bool:
         return False
 
 
+def spool_is_off(option: Union[bool, str, None]) -> bool:
+    """True when the app or its environment turned the spool off."""
+    return option is False or (not isinstance(option, str) and (os.environ.get("UNCOIL_SPOOL") or "").strip().lower() in ("0", "false", "no", "off"))
+
+
 class Spool:
     def __init__(self, directory: str, prefix: str):
         self.dir = directory
@@ -66,9 +71,7 @@ class Spool:
     def create(cls, api_key: str, option: Union[bool, str, None]) -> Optional["Spool"]:
         """``option`` False turns the spool off, a string picks the folder. UNCOIL_SPOOL=off and UNCOIL_SPOOL_DIR do the same."""
         try:
-            if not api_key or option is False:
-                return None
-            if not isinstance(option, str) and (os.environ.get("UNCOIL_SPOOL") or "").strip().lower() in ("0", "false", "no", "off"):
+            if not api_key or spool_is_off(option):
                 return None
             directory = option if isinstance(option, str) and option else (os.environ.get("UNCOIL_SPOOL_DIR") or "").strip() or os.path.join(os.path.expanduser("~"), ".uncoil", "spool")
             # Files are grouped by key without writing the key to disk; the TypeScript SDK derives the same prefix.

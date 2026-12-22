@@ -83,6 +83,22 @@ test("signing in never opens a workspace the person is no longer in", async () =
   expect((await s.signIn("dev@acme.com")).workspace).toBeNull();
 });
 
+test("losing or leaving one workspace opens another team, not the personal space", async () => {
+  const s = await setup();
+  const acme = await s.workspace("Acme");
+  const beta = await s.workspace("Beta");
+  const gone = await s.workspace("Gone");
+  const dev = await s.signUp("dev@acme.com");
+  await s.join(acme, dev.id, 100);
+  await s.join(beta, dev.id, 200);
+  await s.post("organization/set-active", { organizationId: beta }, dev.cookie);
+  expect((await s.post("organization/set-active", { organizationId: gone }, dev.cookie)).status).toBe(403);
+  expect((await s.signIn("dev@acme.com")).workspace).toBe(beta);
+  await s.post("organization/set-active", { organizationId: beta }, dev.cookie);
+  expect((await s.post("organization/leave", { organizationId: beta }, dev.cookie)).status).toBe(200);
+  expect((await s.signIn("dev@acme.com")).workspace).toBe(acme);
+});
+
 test("a project link names the project's workspace to its current members only", async () => {
   const s = await setup();
   const acme = await s.workspace("Acme");

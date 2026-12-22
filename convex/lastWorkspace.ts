@@ -23,12 +23,15 @@ export const forNewSession = internalQuery({
   },
 });
 
+/** Without a workspace, and without Personal being picked, nothing is remembered and the next session opens a team. */
 export const remember = internalMutation({
-  args: { userId: v.string(), organizationId: v.optional(v.string()) },
+  args: { userId: v.string(), organizationId: v.optional(v.string()), pickedPersonal: v.boolean() },
   returns: v.null(),
-  handler: async (ctx, { userId, organizationId }) => {
+  handler: async (ctx, { userId, organizationId, pickedPersonal }) => {
     const last = await ctx.db.query("lastWorkspaces").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
-    if (!last) await ctx.db.insert("lastWorkspaces", { userId, organizationId });
+    if (!organizationId && !pickedPersonal) {
+      if (last) await ctx.db.delete(last._id);
+    } else if (!last) await ctx.db.insert("lastWorkspaces", { userId, organizationId });
     else if (last.organizationId !== organizationId) await ctx.db.patch(last._id, { organizationId });
     return null;
   },

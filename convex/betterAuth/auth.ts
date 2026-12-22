@@ -76,10 +76,10 @@ async function startingWorkspace(ctx: GenericCtx<DataModel>, userId: string) {
   }
 }
 
-async function rememberWorkspace(ctx: GenericCtx<DataModel>, userId: string, organizationId: unknown) {
+async function rememberWorkspace(ctx: GenericCtx<DataModel>, userId: string, organizationId: unknown, pickedPersonal = false) {
   if (!("runMutation" in ctx)) return;
   try {
-    await ctx.runMutation(internal.lastWorkspace.remember, { userId, organizationId: typeof organizationId === "string" ? organizationId : undefined });
+    await ctx.runMutation(internal.lastWorkspace.remember, { userId, organizationId: typeof organizationId === "string" ? organizationId : undefined, pickedPersonal });
   } catch (error) {
     console.error("[auth] could not save the last workspace", error);
   }
@@ -228,7 +228,10 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
         // Only a change of workspace names one. The daily renewal of a session does not.
         before: async (change, request) => {
           const userId = request?.context.session?.user.id;
-          if (userId && "activeOrganizationId" in change) await rememberWorkspace(ctx, userId, change.activeOrganizationId);
+          if (!userId || !("activeOrganizationId" in change)) return;
+          // Leaving or being refused a workspace also clears it. Only picking Personal asks for no workspace.
+          const pickedPersonal = request.path === "/organization/set-active" && request.body?.organizationId === null;
+          await rememberWorkspace(ctx, userId, change.activeOrganizationId, pickedPersonal);
         },
       },
     },

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readableError } from "./readable-error.ts";
+import { dropCutWords, readableError } from "./readable-error.ts";
 
 const cases: Array<[string, string, string]> = [
   ["plain JSON error", '422 Unprocessable Entity: {"error":"order_id is required"}', "order_id is required"],
@@ -67,4 +67,25 @@ test("keeps the reason in multi-line Python errors", () => {
     assert.equal(readableError(raw), "Value error, amount is above the refund limit");
   }
   assert.equal(readableError("Error:\n  something real broke"), "Error: something real broke");
+});
+
+test("never shows part of a secret that a very long error was cut through", () => {
+  const ends = (text: string) => (text.length > 8000 ? `${text.slice(0, 4000)}\n${text.slice(-4000)}` : text);
+  const secrets = [["sk", "proj", "Qw7Rt9".repeat(8)].join("-"), "jane.doe.lastname@example.com", "password=hunter2secret", "4242 4242 4242 4242", "Bearer abcdefghijklmnop.qrst"];
+  const start = '{"error":{"trace":"';
+  const middle = '","message":"bad ';
+  for (const secret of secrets) {
+    for (let cut = 1; cut < secret.length; cut++) {
+      const fill = 4000 - cut - start.length - middle.length;
+      const head = `${start}${"x ".repeat(2000).slice(0, fill)}${middle}${secret} end","z":"${"y ".repeat(4000)}"`;
+      const tail = `Traceback (most recent call last):\n${"  f\n".repeat(3000)}ValueError: bad ${secret} ${"w ".repeat((4000 - (secret.length - cut) - 1) >> 1)}`;
+      for (const raw of [head, tail]) {
+        const shown = readableError(dropCutWords(ends(raw)));
+        const value = secret.replace("Bearer ", "");
+        for (let at = 0; at + 5 <= value.length; at++) assert.ok(!shown.includes(value.slice(at, at + 5)), `${secret} cut ${cut}: ${shown.slice(0, 80)}`);
+      }
+    }
+  }
+  const long = `Traceback (most recent call last):\n${"  frame\n".repeat(2000)}RuntimeError: ran out of retries`;
+  assert.equal(readableError(dropCutWords(ends(long))), "RuntimeError: ran out of retries");
 });

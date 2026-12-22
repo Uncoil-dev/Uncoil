@@ -32,7 +32,7 @@ export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no
 /** Runs that started in the last RECENT_HOURS, how many failed this way, and how many of those a retry saved. */
 export type RecentCounts = { runs: number; failed: number; recovered?: number };
 import type { FixCohort } from "./fix-cohort";
-import { readableError } from "./readable-error";
+import { dropCutWords, readableError } from "./readable-error";
 export { fixCohortLabel, type FixCohort } from "./fix-cohort";
 export type FixCheck = FixCounts & {
   groupId: string;
@@ -351,6 +351,6 @@ export async function cameBackGroups(projectId: string, resolvedAt: Record<strin
     HAVING ${condition}`);
   return rows.map((row) => ({
     id: row.id, runId: row.latestRunId, seenAt: Date.parse(iso(row.lastSeen)),
-    error: [row.tool, row.errorType, readableError(row.sample)].filter(Boolean).join(" · "),
+    error: [row.tool, row.errorType, readableError(dropCutWords(row.sample))].filter(Boolean).join(" · "),
   }));
 }

@@ -9,6 +9,8 @@ from .integrations import _inside_wrapped, _traced_call, _traced_stream_helper
 # (provider, module, class, methods) - the provider SDKs stay optional; missing ones are skipped.
 _TARGETS = [
     ("openai", "openai.resources.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["create", "parse", "stream"]),
+    # Before openai 1.92 the helpers lived under `client.beta`.
+    ("openai", "openai.resources.beta.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["parse", "stream"]),
     ("openai", "openai.resources.responses", ["Responses", "AsyncResponses"], "responses", ["create", "parse", "stream"]),
     ("anthropic", "anthropic.resources.messages", ["Messages", "AsyncMessages"], "messages", ["create", "stream"]),
     ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "stream"]),
@@ -43,7 +45,7 @@ def _patch(provider, cls, base, method, options):
             return original(self, *args, **kwargs)
         if provider == "openai" and method == "stream":
             return _traced_stream_helper(provider, path, self, original, args, kwargs, options)
-        return _traced_call(provider, path, functools.partial(original, self), args, kwargs, options)
+        return _traced_call(provider, path, functools.partial(original, self), args, kwargs, options, resource=self)
 
     patched._uncoil = True
     setattr(cls, method, patched)

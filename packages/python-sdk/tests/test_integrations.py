@@ -487,3 +487,55 @@ def test_openai_stream_helper_reading_a_stored_response_is_not_a_new_call():
     with uncoil.wrap_openai(raw,client=recorder).responses.stream(response_id='r1') as stream: assert seen(stream)[-1]=='response.completed'
     assert recorder.sent==[]
     raw.close()
+
+REFUSED=[(400,dict(error=dict(message='Unrecognized request argument supplied: stream_options'))),(422,dict(detail=[dict(loc=['body','stream_options'],msg='Extra inputs are not permitted')]))]
+def without_usage_option(status, reply, bodies):
+    """A provider that does not know `stream_options` and refuses any request that has it."""
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        if 'stream_options' in bodies[-1]: return httpx.Response(status,json=reply)
+        return streaming_transport(chat_events()[:1]).handler(request)
+    return httpx.MockTransport(handler)
+def options_sent(bodies): return ['stream_options' in body for body in bodies]
+
+@pytest.mark.parametrize('status,reply',REFUSED)
+@pytest.mark.parametrize('kind',['chat','create'])
+@SETUPS
+def test_provider_that_refuses_the_usage_option_still_answers(kind,setup,status,reply):
+    recorder=Recorder(); bodies=[]; ask=dict(model='refuses-%s-%s-%s'%(kind,setup,status),messages=[])
+    raw=OpenAI(api_key='test',max_retries=0,http_client=httpx.Client(transport=without_usage_option(status,reply,bodies)))
+    client=set_up(setup,raw,recorder)
+    for _ in range(2):
+        if kind=='chat':
+            with client.chat.completions.stream(**ask) as stream: assert stream.get_final_completion().choices[0].message.content=='hello'
+        else: assert [chunk.choices[0].delta.content for chunk in client.chat.completions.create(stream=True,**ask)]==['hello']
+    # The first call is sent again without the option; the second one already leaves it out.
+    assert options_sent(bodies)==[True,False,False]
+    rows=llms(recorder)
+    assert [(row['output'],row.get('inputTokens'),'errorType' in row) for row in rows]==[('hello',None,False)]*2
+    raw.close()
+
+@pytest.mark.parametrize('status,reply',REFUSED)
+@pytest.mark.parametrize('kind',['chat','create'])
+@SETUPS
+@pytest.mark.asyncio
+async def test_async_provider_that_refuses_the_usage_option_still_answers(kind,setup,status,reply):
+    recorder=Recorder(); bodies=[]; ask=dict(model='refuses-async-%s-%s-%s'%(kind,setup,status),messages=[])
+    raw=AsyncOpenAI(api_key='test',max_retries=0,http_client=httpx.AsyncClient(transport=without_usage_option(status,reply,bodies)))
+    client=set_up(setup,raw,recorder)
+    for _ in range(2):
+        if kind=='chat':
+            async with client.chat.completions.stream(**ask) as stream: assert (await stream.get_final_completion()).choices[0].message.content=='hello'
+        else: assert [chunk.choices[0].delta.content async for chunk in await client.chat.completions.create(stream=True,**ask)]==['hello']
+    assert options_sent(bodies)==[True,False,False]
+    assert [(row['output'],'errorType' in row) for row in llms(recorder)]==[('hello',False)]*2
+    await raw.close()
+
+@pytest.mark.parametrize('own,status,message',[({},400,'Invalid schema'),({},500,'stream_options'),(dict(stream_options=dict(include_usage=True)),400,'Unknown field stream_options'),(dict(stream_options=dict(include_obfuscation=False)),400,'Unknown field stream_options')])
+def test_other_refusals_and_the_callers_own_option_are_not_sent_again(own,status,message):
+    recorder=Recorder(); bodies=[]
+    raw=OpenAI(api_key='test',max_retries=0,http_client=httpx.Client(transport=httpx.MockTransport(lambda request: bodies.append(request) or httpx.Response(status,json=dict(error=dict(message=message))))))
+    with pytest.raises(Exception,match=message):
+        uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='own-option',messages=[],stream=True,**own)
+    assert len(bodies)==1 and llms(recorder)[0]['errorType']
+    raw.close()

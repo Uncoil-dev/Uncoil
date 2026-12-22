@@ -335,15 +335,37 @@ def _observe_result(result, obs):
 _inside_wrapped = contextvars.ContextVar("uncoil_inside_wrapped", default=False)
 
 
-def _traced_call(provider, path, value, args, kwargs, options, label=None, observed=None):
+# (address, model) pairs that refused `stream_options`. Kept by address because many apps make a client per request.
+_refuses_usage = set()
+
+
+def _usage_key(resource, model):
+    client = getattr(resource, "_client", None) or getattr(getattr(resource, "_completions", None), "_client", None)
+    address = getattr(client, "base_url", None)
+    return (str(address), str(model)) if address else None
+
+
+def _refused_usage(error):
+    """True when the provider turned the request down because of the usage option, which some do not know."""
+    if getattr(error, "status_code", None) not in (400, 422): return False
+    # OpenAI's error message leaves out bodies that are not in its own format, such as {"detail": [...]}.
+    try: reason = str(error) + error.response.text
+    except Exception: reason = str(error)
+    return "stream_options" in reason or "include_usage" in reason
+
+
+def _traced_call(provider, path, value, args, kwargs, options, label=None, observed=None, resource=None):
     """Run one provider call (`value`) and record it. Shared by wrapped clients and `auto_instrument`.
 
-    `observed`, when given, is a list that receives the call's Observation.
+    `observed`, when given, is a list that receives the call's Observation. `resource` is the object `value` belongs to.
     """
     # OpenAI's helpers pass every parameter on, with an Omit or NotGiven marker for the ones the caller left out.
     params = {key: item for key, item in kwargs.items() if type(item).__name__ not in ("Omit", "NotGiven")}
     hide_usage = False
-    if provider == "openai" and path.startswith("chat.") and params.get("stream") and "include_usage" not in (params.get("stream_options") or {}):
+    own_params = None  # The caller's request, kept while it can be sent again without the option added here.
+    usage_key = _usage_key(resource, params.get("model"))
+    if provider == "openai" and path.startswith("chat.") and params.get("stream") and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage:
+        if not params.get("stream_options"): own_params = dict(params)
         params["stream_options"] = dict(params.get("stream_options") or {}, include_usage=True)
         # The `.stream()` helpers turn each chunk into events, so the usage chunk the caller did not ask for stays out of them.
         hide_usage = "X-Stainless-Helper-Method" in (params.get("extra_headers") or {})
@@ -356,13 +378,33 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
         obs.managed = True
         observed.append(obs)
     if path == "embeddings.create": obs.data["spanType"] = "retrieval"
-    try: result = value(*args, **params)
+    def send_own():
+        # An async call is sent again after the caller's own guard was reset.
+        token = _inside_wrapped.set(True)
+        try: return value(*args, **own_params)
+        finally: _inside_wrapped.reset(token)
+    def accepted_own():
+        obs.hide_usage = False
+        if usage_key: _refuses_usage.add(usage_key)
+    try:
+        try: result = value(*args, **params)
+        except Exception as error:
+            if own_params is None or not _refused_usage(error): raise
+            result = send_own()
+            accepted_own()
     except BaseException as error:
         obs.finish(error=error)
         raise
     if inspect.isawaitable(result):
+        async def receive():
+            try: return await result
+            except Exception as error:
+                if own_params is None or not _refused_usage(error): raise
+            reply = await send_own()
+            accepted_own()
+            return reply
         async def resolve():
-            try: return _observe_result(await result, obs)
+            try: return _observe_result(await receive(), obs)
             except BaseException as error:
                 obs.finish(error=error)
                 raise
@@ -383,7 +425,7 @@ def _traced_stream_helper(provider, path, resource, helper, args, kwargs, option
     def traced_create(*create_args, **params):
         # The helper sends its request when the `with` block is entered, after the caller's own guard was reset.
         token = _inside_wrapped.set(True)
-        try: return _traced_call(provider, path.replace(".stream", ".create"), create, create_args, params, options, label, observed)
+        try: return _traced_call(provider, path.replace(".stream", ".create"), create, create_args, params, options, label, observed, resource)
         finally: _inside_wrapped.reset(token)
     recorded = copy.copy(resource)
     if own_create: recorded.create = traced_create
@@ -415,7 +457,7 @@ class _ClientProxy:
                 try:
                     if self._provider == "openai" and key == "stream":
                         return _traced_stream_helper(self._provider, path, self._target, lambda resource, *a, **k: resource.stream(*a, **k), args, kwargs, self._options, self._label)
-                    return _traced_call(self._provider, path, value, args, kwargs, self._options, self._label)
+                    return _traced_call(self._provider, path, value, args, kwargs, self._options, self._label, resource=self._target)
                 finally: _inside_wrapped.reset(token)
             return call
         if path in ("chat", "chat.completions", "chat.completions.with_raw_response", "responses", "responses.with_raw_response", "embeddings", "embeddings.with_raw_response", "messages", "messages.with_raw_response", "beta", "beta.messages", "beta.messages.with_raw_response"):

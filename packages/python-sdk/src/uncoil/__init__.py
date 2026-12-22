@@ -444,6 +444,8 @@ def _reset_clients_after_fork() -> None:
         live._sender = None
         live._sender_lock = threading.Lock()
         live._set_aside.clear()
+        live._unsent = 0
+        live._all_sent = threading.Condition()
         if live._http is not None:
             # Open connections are shared with the parent, so an answer could reach the wrong process. The old client is
             # kept, not closed: closing it could end the parent's connections.
@@ -566,6 +568,9 @@ class UncoilClient:
         self._set_aside: "collections.deque[Dict[str, Any]]" = collections.deque(maxlen=self.MAX_QUEUED_SPANS)
         self._queued = 0  # spans handed to the sender so far
         self.flushes = 0  # flush() calls so far
+        # Counted here because the queue that gevent puts in place of Python's has no such count to wait for.
+        self._unsent = 0
+        self._all_sent = threading.Condition()
         self._signal_lock = threading.Lock()
         self._signals: "set[Future[None]]" = set()
         _LIVE_CLIENTS.add(self)
@@ -736,12 +741,14 @@ class UncoilClient:
                 else:
                     self._sender = sender
             if not startup_failed:
+                with self._all_sent:
+                    self._unsent += 1
                 try:
                     self._queue.put_nowait((span, key, ticket))
                     self._queued += 1
                     return
                 except queue.Full:
-                    pass
+                    self._span_done()
         _signals.settle(key, ticket, False)
         if startup_failed:
             self._report(UncoilError("sender_failed", "Could not start the Uncoil sender.", "Check the process thread limits. This span was not sent."))
@@ -769,27 +776,33 @@ class UncoilClient:
             finally:
                 _signals.settle(key, ticket, accepted)
                 try:
-                    if self._spool and self._queue.unfinished_tasks == 1:
+                    if self._spool and self._unsent == 1:
                         self._spool.compact()
                 finally:
-                    self._queue.task_done()
+                    self._span_done()
+
+    def _span_done(self) -> None:
+        with self._all_sent:
+            self._unsent -= 1
+            if not self._unsent:
+                self._all_sent.notify_all()
 
     def sent_marker(self) -> Callable[[], bool]:
         """Return a check that tells whether every span waiting right now has been sent, or given up on."""
         waiting = self._queued
-        return lambda: self._queued - self._queue.unfinished_tasks >= waiting
+        return lambda: self._queued - self._unsent >= waiting
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""
         self.flushes += 1
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         self._send_set_aside()
-        with self._queue.all_tasks_done:
-            while self._queue.unfinished_tasks:
+        with self._all_sent:
+            while self._unsent:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return False
-                self._queue.all_tasks_done.wait(min(remaining, threading.TIMEOUT_MAX))
+                self._all_sent.wait(min(remaining, threading.TIMEOUT_MAX))
         with self._signal_lock:
             signals = list(self._signals)
         for signal in signals:

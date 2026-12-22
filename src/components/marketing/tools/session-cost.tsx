@@ -33,7 +33,7 @@ export function SessionCost() {
       const joined = addFiles(text, parts);
       const name = files.length === 1 ? files[0].name : `${files.length} files`;
       setText(joined);
-      setFileNote(joined.length > parts.join("\n").length ? `Added ${name} to the open session` : `Loaded ${name}`);
+      setFileNote(!text || !joined.startsWith(text) ? `Loaded ${name}` : joined === text ? "Nothing new in that file" : `Added ${name} to the open session`);
     } catch {
       setFileNote("Could not read that file.");
     }

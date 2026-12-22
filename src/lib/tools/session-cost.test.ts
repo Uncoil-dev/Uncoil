@@ -122,6 +122,10 @@ test("Claude Code: says what the session file misses, and adds it when the files
   near(r.totals.subagentCost, parts[2]);
   assert.equal(addFiles(all, [jsonl(main).replaceAll('"s"', '"other"')]), jsonl(main).replaceAll('"s"', '"other"'), "another session replaces the open one");
   assert.equal(addFiles(session, [session]), session);
+  assert.equal(addFiles(session, [""]), session, "an empty file changes nothing");
+  assert.equal(addFiles(addFiles(session, [jsonl(agent)]), [jsonl(agent), jsonl(compact), ""]), all, "a file that is open already is not added again");
+  const longer = analyzeSession(addFiles(all, [`${session}\n${jsonl([ask("10:00", "Fourth"), reply("10:01", "f", model, usage(1000, 100))])}`]));
+  assert.deepEqual(longer.turns.map((turn) => turn.calls.length), [3, 1, 1, 1], "a newer copy adds only what is new");
   assert.equal(analyzeSession(jsonl([...main, own(0.001)])).findings.find((f) => f.id === "missing"), undefined);
   assert.equal(analyzeSession(jsonl([ask("00:00", "Go"), ...summary("00:30", "c", model, null)])).turns.length, 0, "an interrupted summary has no usage");
 });

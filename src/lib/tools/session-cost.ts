@@ -58,8 +58,6 @@ export type SessionReport = {
   skippedLines: number;
 };
 
-/** Anthropic bills a five-minute cache write at 1.25 times the input price. */
-
 function ms(value: unknown): number | undefined {
   if (typeof value !== "string") return undefined;
   const n = Date.parse(value);
@@ -98,12 +96,21 @@ function readLines(text: string): { lines: Line[]; skipped: number } {
 
 const sessionIdOf = (text: string) => /"sessionId"\s*:\s*"([^"]+)"/.exec(text)?.[1];
 
-/** Files of the session that is already open, such as its subagents, are added to it. Any other file replaces it. */
+/**
+ * Files of the session that is already open, such as its subagents or a newer copy of it, are added to it, without the lines
+ * that are there already. When none of the files belong to that session, they replace it.
+ */
 export function addFiles(open: string, files: string[]): string {
-  const added = files.join("\n");
   const id = sessionIdOf(open);
-  const joins = id !== undefined && files.every((file) => sessionIdOf(file) === id && !open.includes(file.trim()));
-  return joins ? `${open}\n${added}` : added;
+  const kept = files.some((file) => id !== undefined && sessionIdOf(file) === id) || files.every((file) => !file.trim()) ? [open] : [];
+  const known = new Set(kept.flatMap((text) => text.split("\n")));
+  for (const file of files) {
+    const lines = file.split("\n");
+    const added = lines.filter((line) => line.trim() && !known.has(line));
+    if (added.length) kept.push(added.join("\n"));
+    for (const line of lines) known.add(line);
+  }
+  return kept.join("\n");
 }
 
 export function detectAgent(lines: Line[]): Agent {

@@ -10,7 +10,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 TRAIL_SIZE = 10
 MAX_PERIOD = 4
@@ -263,12 +263,16 @@ def reset_guard_spend() -> None:
 
 class SpendGuard:
     def __init__(self, policy: Optional[GuardPolicy] = None, run_id: Optional[str] = None, agent: Optional[str] = None,
-                 user_id: Optional[str] = None, session_id: Optional[str] = None):
+                 user_id: Optional[str] = None, session_id: Optional[str] = None, outer: "Optional[SpendGuard]" = None):
         self.policy = policy or GuardPolicy()
         self.run_id = run_id
         self.agent = agent
         self.user_id = user_id or None
         self.session_id = session_id or None
+        # The guard of the agent that called this one: it sees every step too, and stopping it stops this one.
+        self._outer = outer
+        self._outer_reserves: Dict[int, Tuple[GuardStep, float]] = {}  # the step is kept with its id, so the id stays taken
+        self._inner: "set[SpendGuard]" = set()
         self.stopped_event = threading.Event()  # set when the guard stops the run, so in-flight work can watch it
         self._lock = threading.RLock()
         self._started_at = _now_ms()
@@ -292,10 +296,23 @@ class SpendGuard:
             held = _killed_everything or (_killed_agents.get(agent) if agent is not None else None)
         if held:
             self.kill(held)
+        if outer:
+            with outer._lock:
+                outer._inner.add(self)
+            if outer.stopped_event.is_set():
+                self._signal_stop()
+
+    def _signal_stop(self) -> None:
+        """Tell work in flight that it was stopped, also inside the nested agents."""
+        self.stopped_event.set()
+        with self._lock:
+            inner = list(self._inner)
+        for guard in inner:
+            guard._signal_stop()
 
     @property
     def stopped(self) -> Optional[Dict[str, Any]]:
-        return self._receipt
+        return self._receipt or (self._outer.stopped if self._outer else None)
 
     def close(self) -> None:
         """The run has ended: it no longer receives kill switch calls."""
@@ -303,6 +320,9 @@ class SpendGuard:
             self._closed = True
         with _lock:
             _active.discard(self)
+        if self._outer:
+            with self._outer._lock:
+                self._outer._inner.discard(self)
         self._cancel_timer()
 
     def _cancel_timer(self) -> None:
@@ -380,6 +400,19 @@ class SpendGuard:
     def before_step(self, step: GuardStep) -> float:
         """Check a step before it runs. Raises GuardStopError when any limit is reached; returns the cost reserved
         for the step, which `after_step` releases. A check that raises stops the run (fail closed)."""
+        reserve = self._check_step(step)
+        if self._outer:
+            outer_reserve = self._outer.before_step(step)
+            with self._lock:
+                self._outer_reserves[id(step)] = (step, outer_reserve)
+        return reserve
+
+    def _added_outside(self, id_name: str, cap: str) -> bool:
+        """Whether the guard of an agent around this one adds the same user's or session's spend, which must count once."""
+        outer = self._outer
+        return outer is not None and ((getattr(outer, id_name) == getattr(self, id_name) and getattr(outer.policy, cap) is not None) or outer._added_outside(id_name, cap))
+
+    def _check_step(self, step: GuardStep) -> float:
         with self._lock:
             if self._receipt:
                 raise GuardStopError(self._receipt)
@@ -433,6 +466,10 @@ class SpendGuard:
         """Record what a step cost and returned (keys: cost_usd, input_tokens, output_tokens, output, error).
         Spend is counted even when the guard has already stopped the run."""
         result = result or {}
+        if self._outer:
+            with self._lock:
+                _, outer_reserve = self._outer_reserves.pop(id(step), (step, 0))
+            self._outer.after_step(step, result, outer_reserve)
         raw_cost = result.get("cost_usd")
         cost = float(raw_cost) if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) and math.isfinite(raw_cost) and raw_cost > 0 else 0.0
         error = None if result.get("error") is None else _error_text(result["error"])
@@ -453,9 +490,9 @@ class SpendGuard:
             self._max_step_cost = max(self._max_step_cost, cost)
             if cost:
                 now = _now_ms()
-                if self.user_id is not None and self.policy.max_cost_per_user_usd is not None:
+                if self.user_id is not None and self.policy.max_cost_per_user_usd is not None and not self._added_outside("user_id", "max_cost_per_user_usd"):
                     _user_spend.add(self.user_id, cost, self.policy.user_window_ms, now)
-                if self.session_id is not None and self.policy.max_cost_per_session_usd is not None:
+                if self.session_id is not None and self.policy.max_cost_per_session_usd is not None and not self._added_outside("session_id", "max_cost_per_session_usd"):
                     _session_spend.add(self.session_id, cost, math.inf, now)
             for key in ("input_tokens", "output_tokens"):
                 value = result.get(key)
@@ -522,7 +559,7 @@ class SpendGuard:
                 pass
             return GuardStopError(receipt)
         self._cancel_timer()
-        self.stopped_event.set()
+        self._signal_stop()
         try:
             if self.policy.on_stop: self.policy.on_stop(receipt)
         except Exception:

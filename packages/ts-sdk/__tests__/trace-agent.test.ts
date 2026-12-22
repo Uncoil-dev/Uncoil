@@ -200,3 +200,100 @@ describe("traceAgent with an async generator", () => {
     expect(sent[sent.length - 1]).toMatchObject({ toolName: "answer", spanType: "error", errorType: "GuardStopError" });
   });
 });
+
+describe("a traced agent called inside another one", () => {
+  const closing = (sent: Array<Record<string, any>>) => sent.filter((s) => s.spanType === "run_end" || s.spanType === "error");
+  const named = (sent: Array<Record<string, any>>, name: string) => sent.filter((s) => s.toolName === name);
+  const child = (config = {}) => traceAgent(async function child(name: string) {
+    await llmCall({ modelId: name, costUsd: 0.02 });
+    return name;
+  }, { apiKey, ...config });
+
+  it("is a step of the outer run, with its own steps below it and the run's name, session and user", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const middle = traceAgent(async function middle(name: string) { return child({ endUserId: "other" })(name); }, { apiKey, tags: ["mid"] });
+    const outer = traceAgent(async function outer() { return Promise.all([middle("a"), middle("b")]); }, { apiKey, sessionId: "s1", endUserId: "u1", environment: "prod" });
+    expect(await outer()).toEqual(["a", "b"]);
+
+    const [root] = named(sent, "outer");
+    expect(sent).toHaveLength(7);
+    expect(closing(sent)).toEqual([root]);
+    for (const s of sent) expect(s).toMatchObject({ runId: root!.runId, traceName: "outer", sessionId: "s1", endUserId: "u1", environment: "prod" });
+    for (const name of ["a", "b"]) {
+      const inner = named(sent, "child").find((s) => s.output === name)!;
+      const above = named(sent, "middle").find((s) => s.output === name)!;
+      expect(sent.find((s) => s.modelId === name)!.parentSpanId).toBe(inner.spanId);
+      expect(inner).toMatchObject({ spanType: "agent", parentSpanId: above.spanId, costUsd: 0 });
+      expect(above).toMatchObject({ spanType: "agent", parentSpanId: root!.spanId, tags: ["mid"] });
+    }
+    expect(sent.reduce((sum, s) => sum + s.costUsd, 0)).toBeCloseTo(0.04);
+  });
+
+  it("stays a run of its own with separateRun, another key, or once the outer agent has ended", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    let later!: Promise<unknown>;
+    let release!: () => void;
+    const ended = new Promise<void>((resolve) => { release = resolve; });
+    await traceAgent(async function outer() {
+      await child({ separateRun: true })("batch");
+      await child({ apiKey: "uncoil_sk_live_eu_other" })("other key");
+      later = ended.then(() => child()("later"));
+    }, { apiKey, sessionId: "s1" })();
+    release();
+    await later;
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(4);
+    expect(named(sent, "child")).toHaveLength(3);
+    for (const root of named(sent, "child")) {
+      expect(root).toMatchObject({ spanType: "run_end" });
+      expect(root).not.toHaveProperty("parentSpanId");
+      expect(root).not.toHaveProperty("sessionId");
+    }
+  });
+
+  it("does not end or fail the run when it fails or reaches its own step limit and the outer agent goes on", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const limited = traceAgent(async function limited() { await span("a", () => 1); await span("b", () => 2); }, { apiKey, maxSteps: 1 });
+    const broken = traceAgent(async function broken() { throw new TypeError("no answer"); }, { apiKey });
+    await traceAgent(async function outer() {
+      await limited().catch(() => {});
+      await broken().catch(() => {});
+      await span("c", () => 3);
+    }, { apiKey, maxSteps: 5 })();
+    expect(closing(sent)).toEqual(named(sent, "outer"));
+    expect(named(sent, "outer")[0]!.spanType).toBe("run_end");
+    expect(named(sent, "limited")[0]).toMatchObject({ spanType: "agent", errorType: "StepLimitError" });
+    expect(named(sent, "loop_aborted")[0]).toMatchObject({ spanType: "tool", metadata: { maxSteps: 1 } });
+    expect(named(sent, "broken")[0]).toMatchObject({ spanType: "agent", errorType: "TypeError", errorMessage: "no answer" });
+  });
+
+  it("counts its steps toward the outer step limit, which ends the run", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const inner = traceAgent(async function inner() { for (let i = 0; i < 9; i++) await span("tick", () => i); }, { apiKey, maxSteps: 8 });
+    await expect(traceAgent(async function outer() { await inner(); }, { apiKey, maxSteps: 3 })()).rejects.toMatchObject({ maxSteps: 3 });
+    expect(named(sent, "tick")).toHaveLength(2);
+    expect(closing(sent).map((s) => s.toolName)).toEqual(["loop_aborted", "outer"]);
+  });
+
+  it("keeps its own privacy setting, and is kept or dropped with the outer run", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const outer = (sampleRate: number) => traceAgent(async function outer() { return child({ captureContent: false, sampleRate: 0 })("private"); }, { apiKey, sampleRate })();
+    await outer(0);
+    expect(sent).toEqual([]);
+    await outer(1);
+    expect(sent).toHaveLength(3);
+    expect(named(sent, "child")[0]!.output).toBe("");
+    expect(named(sent, "outer")[0]!.output).toBe("private");
+  });
+
+  it("streams inside the outer run", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const stream = traceAgent(async function* stream() { yield await span("one", () => 1); yield await span("two", () => 2); }, { apiKey });
+    await traceAgent(async function outer() { for await (const _ of stream()) await span("read", () => 0); }, { apiKey })();
+    const [root] = named(sent, "outer");
+    const [step] = named(sent, "stream");
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
+    expect(step).toMatchObject({ spanType: "agent", parentSpanId: root!.spanId, output: "[1,2]" });
+    expect([...named(sent, "one"), ...named(sent, "two")].map((s) => s.parentSpanId)).toEqual([step!.spanId, step!.spanId]);
+    expect(named(sent, "read").map((s) => s.parentSpanId)).toEqual([root!.spanId, root!.spanId]);
+  });
+});

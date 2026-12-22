@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { GuardStopError, SpendGuard, resetGuardSpend, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
-import { UncoilClient, UncoilLangGraphHandler, UncoilTracingProcessor, span } from "../src/index";
+import { UncoilClient, UncoilLangGraphHandler, UncoilTracingProcessor, currentGuard, span, traceAgent } from "../src/index";
 import { wrapOpenAI } from "../src/integrations/providers";
 
 const llm: GuardStep = { name: "chat", type: "llm", input: "plan the trip" };
@@ -548,5 +548,55 @@ describe("parity with the Python SDK (shared cases in packages/guard-parity.json
     expect(receipt).toMatchObject({ primitive: c.primitive, reason: c.reason, failedClosed: c.failedClosed ?? false });
     for (const key of ["threshold", "observed", "scope"] as const) if (c[key] !== undefined) expect(receipt![key]).toBe(c[key]);
     if (c.spent) expect(receipt!.spent).toMatchObject(c.spent);
+  });
+});
+
+describe("an agent with a guard inside another agent with a guard", () => {
+  const apiKey = "uncoil_sk_live_eu_abcdefghijklmnop";
+  function setup(outerGuard: GuardPolicy, innerGuard: GuardPolicy, body: (inner: () => Promise<unknown>) => Promise<unknown>, calls = 5) {
+    const sent: any[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    onTestFinished(() => { vi.unstubAllGlobals(); resetGuardSpend(); });
+    const seen: { signal?: AbortSignal } = {};
+    const inner = traceAgent(async function inner() {
+      seen.signal = currentGuard()!.signal;
+      for (let i = 0; i < calls; i++) await span("chat", (step) => { step.set({ costUsd: 0.3 }); return i; }, { type: "llm", input: i });
+    }, { apiKey, guard: innerGuard });
+    const run = traceAgent(async function outer() { return body(inner); }, { apiKey, guard: outerGuard, endUserId: "u1", failureLinks: false });
+    return { sent, run, seen, count: () => sent.filter((s) => s.toolName === "chat").length };
+  }
+
+  it("stops at its own cap and lets the outer agent go on, which has counted the spend", async () => {
+    let spent = 0;
+    const { sent, run, count } = setup({ maxCostUsd: 5 }, { maxCostUsd: 0.7 }, async (inner) => {
+      await expect(inner()).rejects.toBeInstanceOf(GuardStopError);
+      expect(currentGuard()!.stopped).toBeUndefined();
+      spent = currentGuard()!.kill("look").receipt.spent.costUsd;
+    });
+    await expect(run()).rejects.toMatchObject({ primitive: "kill_switch" });
+    expect(count()).toBe(2);
+    expect(spent).toBeCloseTo(0.6);
+    const [own] = sent.filter((s) => s.toolName === "guard_stop");
+    expect(own).toMatchObject({ spanType: "tool", endUserId: "u1", metadata: { guardReceipt: { agent: "inner", primitive: "cost_cap" } } });
+    // The server reads `primitive` as "the whole run was stopped".
+    expect(own.metadata).not.toHaveProperty("primitive");
+  });
+
+  it("is stopped by the outer cap, also in the middle of a step", async () => {
+    const { run, seen, count } = setup({ maxCostUsd: 0.7 }, { maxCostUsd: 5 }, (inner) => inner());
+    await expect(run()).rejects.toMatchObject({ reason: "max_cost_usd", limit: 0.7 });
+    expect(count()).toBe(2);
+    expect(seen.signal!.aborted).toBe(true);
+  });
+
+  it("adds what a user spends once", async () => {
+    const policy = { maxCostPerUserUsd: 1 };
+    const { run, count } = setup(policy, policy, (inner) => inner(), 3);
+    await run();
+    expect(count()).toBe(3);
+    const guard = new SpendGuard(policy, { userId: "u1" });
+    guard.beforeStep(llm);
+    guard.afterStep(llm, { costUsd: 0.2 });
+    expect(stopOf(() => guard.beforeStep(llm)).observed).toBeCloseTo(1.1);
   });
 });

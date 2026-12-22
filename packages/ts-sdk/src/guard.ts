@@ -265,8 +265,11 @@ export class SpendGuard {
   private remoteTimer?: ReturnType<typeof setInterval>;
   /** Set when the run ends: a check answering late, or the deadline timer, must not stop a finished run. */
   private closed = false;
+  private readonly outerReserves = new WeakMap<GuardStep, number>();
+  private readonly followOuter = () => this.controller.abort(this.outer!.signal.reason);
 
-  constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string; userId?: string; sessionId?: string } = {}) {
+  /** `outer` is the guard of the agent that called this one: it sees every step too, and stopping it stops this one. */
+  constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string; userId?: string; sessionId?: string } = {}, private readonly outer?: SpendGuard) {
     this.policy = policy;
     this.runId = scope.runId;
     this.agent = scope.agent;
@@ -275,12 +278,15 @@ export class SpendGuard {
     active.add(this);
     const held = killedEverything ?? (this.agent !== undefined ? killedAgents.get(this.agent) : undefined);
     if (held) this.kill(held);
+    if (outer?.signal.aborted) this.followOuter();
+    else outer?.signal.addEventListener("abort", this.followOuter, { once: true });
   }
 
   /** The run has ended: it no longer receives kill switch calls. */
   close() {
     this.closed = true;
     active.delete(this);
+    this.outer?.signal.removeEventListener("abort", this.followOuter);
     if (this.remoteTimer) clearInterval(this.remoteTimer);
     this.remoteTimer = undefined;
   }
@@ -336,7 +342,7 @@ export class SpendGuard {
 
   /** Aborted when the guard stops the run; pass it to calls that accept an AbortSignal so in-flight work is cancelled. */
   get signal(): AbortSignal { return this.controller.signal; }
-  get stopped(): GuardReceipt | undefined { return this.receipt; }
+  get stopped(): GuardReceipt | undefined { return this.receipt ?? this.outer?.stopped; }
   /** In dry-run mode, the first stop the guard would have made, if any. */
   get wouldHaveStopped(): GuardReceipt | undefined { return this.wouldStop; }
 
@@ -353,6 +359,18 @@ export class SpendGuard {
    * for the step, which `afterStep` releases. A check that throws stops the run (fail closed).
    */
   beforeStep(step: GuardStep): number {
+    const reserve = this.checkStep(step);
+    if (this.outer) this.outerReserves.set(step, this.outer.beforeStep(step));
+    return reserve;
+  }
+
+  /** Whether the guard of an agent around this one adds the same user's or session's spend, which must count once. */
+  private addedOutside(id: "userId" | "sessionId", cap: "maxCostPerUserUsd" | "maxCostPerSessionUsd"): boolean {
+    const outer = this.outer;
+    return outer !== undefined && ((outer[id] === this[id] && outer.policy[cap] !== undefined) || outer.addedOutside(id, cap));
+  }
+
+  private checkStep(step: GuardStep): number {
     if (this.receipt) throw new GuardStopError(this.receipt);
     let primitive: GuardPrimitive = "kill_switch";
     try {
@@ -395,6 +413,7 @@ export class SpendGuard {
 
   /** Record what a step cost and returned. Spend is counted even when the guard has already stopped the run. */
   afterStep(step: GuardStep, result: GuardStepResult = {}, reserved = 0) {
+    this.outer?.afterStep(step, result, this.outerReserves.get(step));
     const cost = Number.isFinite(result.costUsd) && result.costUsd! > 0 ? result.costUsd! : 0;
     if (!warnedNoCost && step.type === "llm" && result.costUsd === undefined && result.error === undefined && (this.policy.maxCostUsd ?? this.remoteCapUsd) !== undefined) {
       warnedNoCost = true;
@@ -404,8 +423,8 @@ export class SpendGuard {
     this.costUsd += cost;
     if (cost > 0) {
       const now = Date.now();
-      if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined) userSpend.add(this.userId, cost, this.policy.userWindowMs ?? DAY_MS, now);
-      if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined) sessionSpend.add(this.sessionId, cost, Infinity, now);
+      if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined && !this.addedOutside("userId", "maxCostPerUserUsd")) userSpend.add(this.userId, cost, this.policy.userWindowMs ?? DAY_MS, now);
+      if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined && !this.addedOutside("sessionId", "maxCostPerSessionUsd")) sessionSpend.add(this.sessionId, cost, Infinity, now);
     }
     this.maxStepCost = Math.max(this.maxStepCost, cost);
     this.tokens += (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0);

@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import sys
 import threading
 import pytest
@@ -319,3 +320,144 @@ def test_runs_under_the_limit_or_without_one_are_untouched(client):
     few()
     many()
     assert "loop_aborted" not in by_name(client.sent)
+
+
+# A traced agent called inside another one.
+
+def closing(spans):
+    return [s for s in spans if s["spanType"] in ("run_end", "error")]
+
+
+def named(spans, name):
+    return [s for s in spans if s.get("toolName") == name]
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Everything any client sends, since each agent can have its own."""
+    spans = []
+    monkeypatch.setattr(UncoilClient, "_send_span", lambda self, span: spans.append(span))
+    return spans
+
+
+def new_client(key="uncoil_sk_live_eu_test", **options):
+    return UncoilClient(api_key=key, failure_links=False, **options)
+
+
+def make_child(name="child", client=None, **options):
+    @uncoil.trace_agent(client=client or new_client(), name=name, **options)
+    def child(label):
+        uncoil.llm_call("q", "a", label, 0.02, 5)
+        return label
+    return child
+
+
+def test_a_nested_agent_is_a_step_of_the_outer_run_with_its_name_session_and_user(sent):
+    child = make_child(end_user_id="other")
+
+    @uncoil.trace_agent(client=new_client(), name="middle", tags=["mid"])
+    async def middle(label):
+        await asyncio.sleep(0)
+        return child(label)
+
+    @uncoil.trace_agent(client=new_client(session_id="s1"), name="outer", end_user_id="u1", environment="prod")
+    async def outer():
+        return await asyncio.gather(middle("a"), middle("b"))
+
+    assert asyncio.run(outer()) == ["a", "b"]
+    root, = named(sent, "outer")
+    assert len(sent) == 7 and closing(sent) == [root] and "parentSpanId" not in root
+    for s in sent:
+        assert (s["runId"], s["traceName"], s["sessionId"], s["endUserId"], s["environment"]) == (root["runId"], "outer", "s1", "u1", "prod")
+    for label in "ab":
+        inner = next(s for s in named(sent, "child") if s["output"] == label)
+        above = next(s for s in named(sent, "middle") if s["output"] == label)
+        assert next(s for s in sent if s.get("modelId") == label)["parentSpanId"] == inner["spanId"]
+        assert (inner["spanType"], inner["parentSpanId"], inner["costUsd"]) == ("agent", above["spanId"], 0)
+        assert (above["spanType"], above["parentSpanId"], above["tags"]) == ("agent", root["spanId"], ["mid"])
+    assert sum(s["costUsd"] for s in sent) == pytest.approx(0.04)
+    assert uncoil.current_run_id() == "unknown"
+
+
+def test_a_nested_agent_stays_a_run_of_its_own_when_asked_with_another_key_or_after_the_outer_ended(sent):
+    contexts = []
+
+    @uncoil.trace_agent(client=new_client(session_id="s1"), name="outer")
+    def outer():
+        make_child(separate_run=True)("batch")
+        make_child(client=new_client("uncoil_sk_live_eu_other"))("other key")
+        contexts.append(contextvars.copy_context())
+        thread = threading.Thread(target=make_child(), args=("plain thread",))
+        thread.start(); thread.join()
+
+    outer()
+    contexts[0].run(make_child(), "later")
+    assert len({s["runId"] for s in sent}) == 5
+    assert len(named(sent, "child")) == 4
+    for root in named(sent, "child"):
+        assert root["spanType"] == "run_end" and "parentSpanId" not in root and "sessionId" not in root
+
+
+def test_a_nested_agent_that_fails_or_reaches_its_own_limit_does_not_end_the_run(sent):
+    @uncoil.trace_agent(client=new_client(), name="limited", max_steps=1)
+    def limited():
+        with uncoil.span("a"): pass
+        with uncoil.span("b"): pass
+
+    @uncoil.trace_agent(client=new_client(), name="broken")
+    def broken():
+        raise TypeError("no answer")
+
+    @uncoil.trace_agent(client=new_client(), name="outer", max_steps=5)
+    def outer():
+        with pytest.raises(uncoil.StepLimitError): limited()
+        with pytest.raises(TypeError): broken()
+        with uncoil.span("c"): pass
+
+    outer()
+    assert closing(sent) == named(sent, "outer") and named(sent, "outer")[0]["spanType"] == "run_end"
+    assert (named(sent, "limited")[0]["spanType"], named(sent, "limited")[0]["errorType"]) == ("agent", "StepLimitError")
+    assert (named(sent, "loop_aborted")[0]["spanType"], named(sent, "loop_aborted")[0]["metadata"]["maxSteps"]) == ("tool", 1)
+    assert (named(sent, "broken")[0]["spanType"], named(sent, "broken")[0]["errorMessage"]) == ("agent", "no answer")
+
+
+def test_nested_steps_count_toward_the_outer_step_limit_which_ends_the_run(sent):
+    @uncoil.trace_agent(client=new_client(), name="inner", max_steps=8)
+    def inner():
+        for _ in range(9):
+            with uncoil.span("tick"): pass
+
+    @uncoil.trace_agent(client=new_client(), name="outer", max_steps=3)
+    def outer(): inner()
+
+    with pytest.raises(uncoil.StepLimitError) as stop: outer()
+    assert stop.value.max_steps == 3 and len(named(sent, "tick")) == 2
+    assert [s["toolName"] for s in closing(sent)] == ["loop_aborted", "outer"]
+
+
+def test_a_nested_agent_keeps_its_privacy_setting_and_the_outer_one_decides_about_sampling(sent):
+    child = make_child(client=new_client(capture_content=False, sample_rate=0))
+    for rate in (0, 1):
+        uncoil.trace_agent(client=new_client(sample_rate=rate), name="outer")(lambda: child("private"))()
+        assert len(sent) == 3 * rate
+    assert not named(sent, "child")[0].get("output") and named(sent, "outer")[0]["output"] == "private"
+
+
+def test_a_nested_agent_streams_inside_the_outer_run(sent):
+    @uncoil.trace_agent(client=new_client(), name="stream")
+    def stream():
+        for name in ("one", "two"):
+            with uncoil.span(name): pass
+            yield name
+
+    @uncoil.trace_agent(client=new_client(), name="outer")
+    def outer():
+        for _ in stream():
+            with uncoil.span("read"): pass
+
+    outer()
+    root, step = named(sent, "outer")[0], named(sent, "stream")[0]
+    assert {s["runId"] for s in sent} == {root["runId"]}
+    assert (step["spanType"], step["parentSpanId"], step["output"]) == ("agent", root["spanId"], '["one", "two"]')
+    assert [s["parentSpanId"] for s in named(sent, "one") + named(sent, "two")] == [step["spanId"]] * 2
+    assert [s["parentSpanId"] for s in named(sent, "read")] == [root["spanId"]] * 2

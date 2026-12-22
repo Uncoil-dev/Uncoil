@@ -8,34 +8,39 @@ class StepLimitError(RuntimeError):
 
     code = "step_limit_exceeded"
 
-    def __init__(self, max_steps: int):
+    def __init__(self, max_steps: int, nested: bool = False):
         super().__init__(f"Step limit reached: the run tried to start step {max_steps + 1} but max_steps is {max_steps}.")
         self.max_steps = max_steps
+        # The limit belongs to an agent called inside another one, so reaching it does not end the run.
+        self.nested = nested
 
 
 class StepLimit:
-    """Counts the steps started under one run's root step."""
+    """Counts the steps started under one agent. `outer` is the limit of the agent that called it, which counts them too."""
 
-    def __init__(self, max_steps: int):
+    def __init__(self, max_steps: int, outer: "Optional[StepLimit]" = None, nested: bool = False):
         self.max = max_steps
+        self.outer = outer
+        self.nested = nested
         self.started = 0
 
 
 _limit: "contextvars.ContextVar[Optional[StepLimit]]" = contextvars.ContextVar("uncoil_step_limit", default=None)
 
 
-def open_limit(max_steps: Optional[int]) -> "contextvars.Token":
-    """Start the budget for a run's root step. Anything but a positive whole number leaves the guard off."""
+def open_limit(max_steps: Optional[int], nested: bool = False) -> "contextvars.Token":
+    """Start the budget of an agent. Anything but a positive whole number leaves it to the agent around a nested one, if any."""
+    outer = _limit.get() if nested else None
     valid = isinstance(max_steps, int) and not isinstance(max_steps, bool) and max_steps > 0
-    return _limit.set(StepLimit(max_steps) if valid else None)  # type: ignore[arg-type]
+    return _limit.set(StepLimit(max_steps, outer, nested) if valid else outer)  # type: ignore[arg-type]
 
 
 def count_step() -> Optional[StepLimit]:
-    """Count one more step. Raises StepLimitError once the run has started more than its limit."""
-    limit = _limit.get()
-    if limit is None:
-        return None
-    limit.started += 1
-    if limit.started > limit.max:
-        raise StepLimitError(limit.max)
-    return limit
+    """Count one more step. Raises StepLimitError once an agent has started more than its limit."""
+    current = limit = _limit.get()
+    while limit is not None:
+        limit.started += 1
+        if limit.started > limit.max:
+            raise StepLimitError(limit.max, limit.nested)
+        limit = limit.outer
+    return current

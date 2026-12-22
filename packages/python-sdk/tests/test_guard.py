@@ -599,3 +599,63 @@ def test_stops_like_the_typescript_sdk(case):
             assert receipt[key] == case[key]
     for key, value in case.get("spent", {}).items():
         assert receipt["spent"][key] == value
+
+
+# An agent with a guard inside another agent with a guard.
+
+@pytest.fixture
+def nested(monkeypatch):
+    sent = []
+    monkeypatch.setattr(uncoil.UncoilClient, "_send_span", lambda self, span: sent.append(span))
+    client = lambda: uncoil.UncoilClient(api_key="uncoil_sk_live_eu_test", failure_links=False)
+    events = []
+
+    def build(outer_guard, inner_guard, body, calls=5):
+        @uncoil.trace_agent(client=client(), name="inner", guard=inner_guard)
+        def inner():
+            events.append(uncoil.current_guard().stopped_event)
+            for i in range(calls):
+                with uncoil.span("chat", type="llm", input=i) as step: step.set(cost_usd=0.3).set_output(i)
+
+        return uncoil.trace_agent(client=client(), name="outer", guard=outer_guard, end_user_id="u1")(lambda: body(inner))
+    uncoil.reset_guard_spend()
+    yield build, sent, events
+    uncoil.reset_guard_spend()
+
+
+def count(sent): return len([s for s in sent if s["toolName"] == "chat"])
+
+
+def test_a_nested_guard_stops_its_own_agent_and_the_outer_one_goes_on_having_counted_the_spend(nested):
+    build, sent, _ = nested
+
+    def body(inner):
+        with pytest.raises(GuardStopError): inner()
+        assert uncoil.current_guard().stopped is None
+        return uncoil.current_guard().kill("look").receipt["spent"]["costUsd"]
+
+    with pytest.raises(GuardStopError) as stop: build(GuardPolicy(max_cost_usd=5), GuardPolicy(max_cost_usd=0.7), body)()
+    assert stop.value.primitive == "kill_switch" and stop.value.receipt["spent"]["costUsd"] == pytest.approx(0.6)
+    assert count(sent) == 2
+    own = next(s for s in sent if s["toolName"] == "guard_stop")
+    assert (own["spanType"], own["endUserId"], own["metadata"]["guardReceipt"]["agent"]) == ("tool", "u1", "inner")
+    assert "primitive" not in own["metadata"]  # the server reads it as "the whole run was stopped"
+
+
+def test_the_outer_guard_stops_a_nested_agent(nested):
+    build, sent, events = nested
+    with pytest.raises(GuardStopError) as stop: build(GuardPolicy(max_cost_usd=0.7), GuardPolicy(max_cost_usd=5), lambda inner: inner())()
+    assert (stop.value.reason, stop.value.limit, count(sent)) == ("max_cost_usd", 0.7, 2)
+    assert events[0].is_set()
+
+
+def test_a_users_spend_is_added_once_when_both_agents_cap_it(nested):
+    build, sent, _ = nested
+    policy = GuardPolicy(max_cost_per_user_usd=1)
+    build(policy, policy, lambda inner: inner(), calls=3)()
+    assert count(sent) == 3
+    guard = SpendGuard(policy, user_id="u1")
+    step = GuardStep("chat", "llm")
+    guard.after_step(step, {"cost_usd": 0.2}, guard.before_step(step))
+    with pytest.raises(GuardStopError) as stop: guard.before_step(step)
+    assert stop.value.observed == pytest.approx(1.1)

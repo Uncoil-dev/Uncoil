@@ -349,8 +349,10 @@ def _refused_usage(error):
     """True when the provider turned the request down because of the usage option, which some do not know."""
     if getattr(error, "status_code", None) not in (400, 422): return False
     # OpenAI's error message leaves out bodies that are not in its own format, such as {"detail": [...]}.
-    try: reason = str(error) + error.response.text
-    except Exception: reason = str(error)
+    try: body = error.response.text
+    except Exception: body = None
+    if body is not None and not body.strip(): return True  # No reason given, so it may be the option.
+    reason = str(error) + (body or "")
     return "stream_options" in reason or "include_usage" in reason
 
 

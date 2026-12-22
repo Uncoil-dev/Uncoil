@@ -488,12 +488,12 @@ def test_openai_stream_helper_reading_a_stored_response_is_not_a_new_call():
     assert recorder.sent==[]
     raw.close()
 
-REFUSED=[(400,dict(error=dict(message='Unrecognized request argument supplied: stream_options'))),(422,dict(detail=[dict(loc=['body','stream_options'],msg='Extra inputs are not permitted')]))]
+REFUSED=[(400,dict(error=dict(message='Unrecognized request argument supplied: stream_options'))),(422,dict(detail=[dict(loc=['body','stream_options'],msg='Extra inputs are not permitted')])),(400,None)]
 def without_usage_option(status, reply, bodies):
     """A provider that does not know `stream_options` and refuses any request that has it."""
     def handler(request):
         bodies.append(json.loads(request.content))
-        if 'stream_options' in bodies[-1]: return httpx.Response(status,json=reply)
+        if 'stream_options' in bodies[-1]: return httpx.Response(status,json=reply) if reply else httpx.Response(status)
         return streaming_transport(chat_events()[:1]).handler(request)
     return httpx.MockTransport(handler)
 def options_sent(bodies): return ['stream_options' in body for body in bodies]
@@ -502,7 +502,7 @@ def options_sent(bodies): return ['stream_options' in body for body in bodies]
 @pytest.mark.parametrize('kind',['chat','create'])
 @SETUPS
 def test_provider_that_refuses_the_usage_option_still_answers(kind,setup,status,reply):
-    recorder=Recorder(); bodies=[]; ask=dict(model='refuses-%s-%s-%s'%(kind,setup,status),messages=[])
+    recorder=Recorder(); bodies=[]; ask=dict(model='refuses-%s-%s-%s-%s'%(kind,setup,status,bool(reply)),messages=[])
     raw=OpenAI(api_key='test',max_retries=0,http_client=httpx.Client(transport=without_usage_option(status,reply,bodies)))
     client=set_up(setup,raw,recorder)
     for _ in range(2):
@@ -520,7 +520,7 @@ def test_provider_that_refuses_the_usage_option_still_answers(kind,setup,status,
 @SETUPS
 @pytest.mark.asyncio
 async def test_async_provider_that_refuses_the_usage_option_still_answers(kind,setup,status,reply):
-    recorder=Recorder(); bodies=[]; ask=dict(model='refuses-async-%s-%s-%s'%(kind,setup,status),messages=[])
+    recorder=Recorder(); bodies=[]; ask=dict(model='refuses-async-%s-%s-%s-%s'%(kind,setup,status,bool(reply)),messages=[])
     raw=AsyncOpenAI(api_key='test',max_retries=0,http_client=httpx.AsyncClient(transport=without_usage_option(status,reply,bodies)))
     client=set_up(setup,raw,recorder)
     for _ in range(2):

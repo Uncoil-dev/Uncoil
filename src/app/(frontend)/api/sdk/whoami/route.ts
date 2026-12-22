@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { lookupProjectByKeyHash } from "@/lib/api-key-auth";
+import { lookupProjectByKeyHash, pausedKeyResponse } from "@/lib/api-key-auth";
 import { overLimit, requestIp } from "@/lib/cli-login";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +17,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429, headers: { "Retry-After": "60" } });
   }
   const project = await lookupProjectByKeyHash(hashApiKey(apiKey));
-  if (!project) return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
+  if (!project) return (await pausedKeyResponse(hashApiKey(apiKey))) ?? NextResponse.json({ error: "Invalid API key" }, { status: 401 });
   return NextResponse.json({ projectId: String(project._id), projectName: project.name, planTier: project.planTier, lastUsedAt: project.apiKeyLastUsedAt ?? null }, { headers: { "Cache-Control": "no-store" } });
 }

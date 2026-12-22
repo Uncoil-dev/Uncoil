@@ -5,6 +5,7 @@ import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
+import { isInternalProject } from "../src/lib/internal-test";
 import { action, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -386,6 +387,7 @@ function publicProject(project: Doc<"projects">) {
     apiKeyPrefix: project.apiKeyPrefix,
     apiKeyLast4: project.apiKeyLast4,
     apiKeyStatus: project.apiKeyStatus,
+    apiKeyPausedAt: project.apiKeyStatus === "paused" ? project.apiKeyPausedAt ?? null : null,
     apiKeyCreatedAt: project.apiKeyCreatedAt,
     apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
     apiKeyScope: project.apiKeyScope ?? "full",
@@ -502,6 +504,8 @@ export async function rotateProjectKey(
     apiKeyStatus: "active",
     apiKeyCreatedAt: now,
     apiKeyLastUsedAt: undefined,
+    apiKeyPausedAt: undefined,
+    apiKeyPauseReason: undefined,
     // A new key starts with only what was asked for; terminal sign-in passes nothing and gets a full key that never expires.
     apiKeyScope: options.scope && options.scope !== "full" ? options.scope : undefined,
     apiKeyExpiresAt: options.expiresInDays ? now + options.expiresInDays * 86_400_000 : undefined,
@@ -696,7 +700,10 @@ export const isApiKeyPaused = query({
   },
 });
 
-/** Called by ingest when a Free key keeps hitting its rate limit. The hash is the credential, as in markApiKeyUsed. */
+/**
+ * Called by ingest when a Free key keeps hitting its rate limit. The hash is the credential, as in markApiKeyUsed.
+ * Only the call that changes the key from active to paused emails the owner, so each pause sends one email.
+ */
 export const pauseApiKeyForAbuse = mutation({
   args: { projectId: v.id("projects"), apiKeyHash: v.string(), reason: v.string() },
   handler: async (ctx, args) => {
@@ -710,6 +717,33 @@ export const pauseApiKeyForAbuse = mutation({
       action: "api_key.paused",
       resource: "apiKey",
       summary: `API key paused automatically: ${args.reason}`,
+      createdAt: now,
+    });
+    const ownerId = projectOwner(project);
+    if (ownerId && !isInternalProject(project)) await ctx.scheduler.runAfter(0, internal.keyPausedEmail.send, { projectId: project._id, projectName: project.name, ownerId, pausedAt: now });
+    return null;
+  },
+});
+
+/** Turns a key that was paused for sending too much back on, unchanged, so agents using it need no update. */
+export const resumeApiKey = mutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+    if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+    if (project.apiKeyStatus !== "paused") return null;
+    const now = Date.now();
+    await ctx.db.patch(projectId, { apiKeyStatus: "active", apiKeyPausedAt: undefined, apiKeyPauseReason: undefined, updatedAt: now });
+    await ctx.db.insert("auditLogs", {
+      projectId,
+      actorId: identity.subject,
+      actorEmail: identity.email,
+      action: "api_key.resumed",
+      resource: "apiKey",
+      summary: "API key turned back on",
       createdAt: now,
     });
     return null;

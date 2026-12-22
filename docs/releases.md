@@ -104,6 +104,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - "Answered after an empty search" flags a run where every lookup said it found nothing (an empty list or "0 results"), yet the answer still gives two or more figures that appear nowhere in the run. Answers that say nothing was found are left alone.
 
 ### Fixes
+- One very busy run no longer switches off a Free project's API key. A key is paused only after about ten minutes of nonstop overload, the API keys page says so and has a button to turn the same key back on, and the owner gets one email. Plan limits are unchanged.
 - A run that finished without errors but failed a quality check now opens a "Check failed" panel in the trace view, instead of looking fine. When a run is recorded as failed and its step errors were followed by a successful retry, the panel says those errors do not explain the failed status and lists what is missing.
 - Billing and quota advice now depends on the kind of step. A tool call such as `charge_card` or `gpt4_invoice` no longer gets "top up your model provider" advice just because it carries a model id or has gpt or gemini in its name. The step box and the copied prompt now give the same advice, and rate limit, server error and timeout advice follows the same rule.
 - Copied fix prompts keep their instructions and verification steps when the trace data is long, mask webhook secrets, restricted keys and values named pwd, passphrase, credential or private_key, and stop trace text from posing as a prompt heading. An unnamed tool step no longer gets model retry advice, and a "command not found" error no longer tells the agent to install a package named in the error text.
@@ -137,6 +138,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
 
 ### SDK changes
+- TypeScript and Python SDKs: the warning for a paused key and the `doctor` answer for a refused key now say that a paused key can be turned back on from the API keys page.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs 0.8.0: `test-trace` sends a sample run and prints its link, so you can check setup in one step.

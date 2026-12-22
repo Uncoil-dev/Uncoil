@@ -124,14 +124,14 @@ describe("clear errors", () => {
     await flush();
     expect(calls).toHaveBeenCalledTimes(2);
   });
-  it("explains a paused key and how to replace it", async () => {
+  it("explains a paused key and how to turn it back on", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "This API key was paused.", code: "key_paused" }, { status: 403 })));
     const seen: UncoilError[] = [];
     const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
     await client.ingest({ spanType: "llm_call", runId: "r1" });
     await flush();
     expect(seen[0].code).toBe("key_paused");
-    expect(seen[0].hint).toContain("API keys page");
+    expect(seen[0].hint).toContain("Turn it back on");
   });
   it("includes the server's reason when a span is rejected", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "latencyMs must be a non-negative number" }, { status: 422 })));

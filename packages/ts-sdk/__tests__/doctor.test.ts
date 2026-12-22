@@ -168,7 +168,7 @@ describe("setup checker", () => {
     expect(report.checks.find((c) => c.id === "network")?.message).toContain("ENOTFOUND");
     expect(report.checks.find((c) => c.id === "trace")).toBeUndefined();
   });
-  it.each([[401, "revoked"], [403, "disabled"], [429, "limit"], [503, "status page"], [422, "Update @uncoil.dev/sdk to the latest version"]])("explains HTTP %i", async (code, word) => {
+  it.each([[401, "revoked"], [403, "paused"], [429, "limit"], [503, "status page"], [422, "Update @uncoil.dev/sdk to the latest version"]])("explains HTTP %i", async (code, word) => {
     mockFetch(code);
     const report = await runDoctor({ apiKey: KEY });
     expect(report.ok).toBe(false);

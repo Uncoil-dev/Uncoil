@@ -169,7 +169,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     elif code == 401:
         add("trace", "Test trace", "fail", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Create a fresh one on the API keys page.")
     elif code == 403:
-        add("trace", "Test trace", "fail", "This key is not allowed to send data (403).", "Check that the key belongs to the project you expect and has not been disabled.")
+        add("trace", "Test trace", "fail", "This key is not allowed to send data (403).", "The key may be paused, read-only or from another project. The API keys page of your dashboard shows which.")
     elif code in (402, 429):
         add("trace", "Test trace", "fail", f"Uncoil is not taking data right now ({code}).", "You may be over your plan's limit or sending too fast. Check usage on the billing page, then try again.")
     elif code >= 500:

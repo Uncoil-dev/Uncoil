@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyPausedEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -93,4 +93,13 @@ test("failure email carries the likely cause and fix when the error matches a kn
   assert.ok(email.html.includes("Open the run to fix it"));
   const plain = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "boom", cameBack: false, unsubscribe: "https://x", origin });
   assert.ok(!plain.html.includes("Why it failed") && !plain.text.includes("Fix:"));
+});
+
+test("key paused email says why, links the API keys page and escapes the project name", () => {
+  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", origin });
+  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  assert.ok(email.html.includes(keys) && email.text.includes(keys));
+  assert.ok(!email.html.includes("<b>Bot</b>"));
+  assert.match(email.text, /300 calls a minute/);
+  assert.match(email.text, /turn the same key back on/);
 });

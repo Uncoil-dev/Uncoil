@@ -1,0 +1,37 @@
+import { convexTest } from "convex-test";
+import { afterEach, expect, test, vi } from "vitest";
+import { api, components } from "./_generated/api";
+import authSchema from "./betterAuth/schema";
+import schema from "./schema";
+const modules = import.meta.glob("./**/*.ts");
+
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+test("a pause emails the owner once, and only an admin can turn the same key back on", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 200 }));
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const user = (await t.mutation(components.betterAuth.adapter.create, {
+    input: { model: "user", data: { name: "Owner", email: "owner@example.com", emailVerified: true, createdAt: now, updatedAt: now } },
+  } as never)) as { _id: string };
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Demo", ownerId: user._id, clerkUserId: user._id, apiKeyHash: "h", apiKeyStatus: "active" }));
+  const pause = () => t.mutation(api.projects.pauseApiKeyForAbuse, { projectId, apiKeyHash: "h", reason: "Too much" });
+
+  await Promise.all([pause(), pause(), pause()]);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  const mails = fetchMock.mock.calls.filter(([url]) => String(url) === "https://api.resend.com/emails");
+  expect(mails).toHaveLength(1);
+  expect(JSON.parse(String(mails[0][1]?.body)).to).toEqual(["owner@example.com"]);
+  expect(await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "h" })).toBeNull();
+
+  await expect(t.mutation(api.projects.resumeApiKey, { projectId })).rejects.toThrow("Not authenticated");
+  await expect(t.withIdentity({ subject: "stranger" }).mutation(api.projects.resumeApiKey, { projectId })).rejects.toThrow();
+  const owner = t.withIdentity({ subject: user._id });
+  expect(await owner.query(api.projects.getProjectById, { projectId })).toMatchObject({ apiKeyStatus: "paused", apiKeyPausedAt: expect.any(Number) });
+  await owner.mutation(api.projects.resumeApiKey, { projectId });
+  expect(await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "h" })).toMatchObject({ _id: projectId });
+  expect(await owner.query(api.projects.getProjectById, { projectId })).toMatchObject({ apiKeyStatus: "active", apiKeyPausedAt: null });
+});

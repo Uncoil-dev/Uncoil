@@ -50,6 +50,7 @@ import type * as guardHalts from "../guardHalts.js";
 import type * as healthReports from "../healthReports.js";
 import type * as http from "../http.js";
 import type * as keptRuns from "../keptRuns.js";
+import type * as keyPausedEmail from "../keyPausedEmail.js";
 import type * as leads from "../leads.js";
 import type * as notificationPreferences from "../notificationPreferences.js";
 import type * as ownerMigration from "../ownerMigration.js";
@@ -136,6 +137,7 @@ declare const fullApi: ApiFromModules<{
   healthReports: typeof healthReports;
   http: typeof http;
   keptRuns: typeof keptRuns;
+  keyPausedEmail: typeof keyPausedEmail;
   leads: typeof leads;
   notificationPreferences: typeof notificationPreferences;
   ownerMigration: typeof ownerMigration;

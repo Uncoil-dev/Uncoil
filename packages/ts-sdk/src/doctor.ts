@@ -242,7 +242,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     } else if (status === 401) {
       add({ id: "trace", title: "Test trace", status: "fail", message: "Uncoil rejected the API key (401).", hint: "The key is wrong, was revoked, or belongs to another region. Create a fresh one on the API keys page." });
     } else if (status === 403) {
-      add({ id: "trace", title: "Test trace", status: "fail", message: "This key is not allowed to send data (403).", hint: "Check that the key belongs to the project you expect and has not been disabled." });
+      add({ id: "trace", title: "Test trace", status: "fail", message: "This key is not allowed to send data (403).", hint: "The key may be paused, read-only or from another project. The API keys page of your dashboard shows which." });
     } else if (status === 402 || status === 429) {
       add({ id: "trace", title: "Test trace", status: "fail", message: `Uncoil is not taking data right now (${status}).`, hint: "You may be over your plan's limit or sending too fast. Check usage on the billing page, then try again." });
     } else if (status >= 500) {

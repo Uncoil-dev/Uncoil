@@ -206,7 +206,7 @@ def test_payment_required_is_reported_once_as_a_plan_limit():
     assert "billing page" in seen[0].hint
 
 
-def test_paused_key_says_to_create_a_new_one_and_other_rejections_pass_the_reason():
+def test_paused_key_says_how_to_turn_it_back_on_and_other_rejections_pass_the_reason():
     class Body:
         def __init__(self, body):
             self.body = body
@@ -219,7 +219,7 @@ def test_paused_key_says_to_create_a_new_one_and_other_rejections_pass_the_reaso
     client._check_response(403, Body({"error": "This API key was paused.", "code": "key_paused"}))
     client._check_response(422, Body({"error": "spanType is required"}))
     assert seen[0].code == "key_paused"
-    assert "Create a new key" in seen[0].hint
+    assert "Turn it back on" in seen[0].hint
     assert "spanType is required" in str(seen[1])
 
 

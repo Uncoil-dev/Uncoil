@@ -2,7 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
-import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
+import { ABUSE_BAD_MINUTES, ABUSE_REFUSALS_PER_MINUTE, ABUSE_WINDOW_SECONDS, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
 import { consumeRateLimit, reserveQuota, returnRateLimit } from "@/lib/redis-cache";
 
 /** Which usage counters a request was really charged on. */
@@ -73,21 +73,25 @@ export function usageCounterKey(project: { _id: unknown; ownerId?: string; clerk
 }
 
 /**
- * Counts a rate-limit refusal against a Free key, past the first few each minute. Too many in ten minutes pauses the key
- * (the owner can make a new one on the API keys page). Paid plans are never paused here.
+ * Counts a rate-limit refusal for a Free project. A minute with too many refusals is one bad minute, and enough bad minutes
+ * close together pause the key. The owner is emailed and can turn it back on from the API keys page. Paid plans are never paused here.
  */
 export async function recordRateLimitStrike(project: { _id: unknown; planTier?: string; name?: string }, apiKeyHash: string) {
   if ((project.planTier ?? "free") !== "free") return;
   try {
-    const grace = await consumeRateLimit(`ingest-refusals:${String(project._id)}`, 1, REFUSALS_BEFORE_STRIKES, 60);
-    if (grace.allowed) return;
-    const strike = await consumeRateLimit(`ingest-strikes:${String(project._id)}`, 1, ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS);
-    if (strike.allowed) return;
+    const refusals = await consumeRateLimit(`ingest-refusals:${String(project._id)}`, 1, ABUSE_REFUSALS_PER_MINUTE, 60);
+    // Only the refusal that crosses the line counts the minute; the count goes up by one each time, so exactly one request sees it.
+    if (refusals.used !== ABUSE_REFUSALS_PER_MINUTE + 1) return;
+    const badMinutesKey = `ingest-bad-minutes:${String(project._id)}`;
+    const badMinutes = await consumeRateLimit(badMinutesKey, 1, ABUSE_BAD_MINUTES, ABUSE_WINDOW_SECONDS);
+    if (badMinutes.used < ABUSE_BAD_MINUTES) return;
     await getConvexClient().mutation(api.projects.pauseApiKeyForAbuse, {
       projectId: project._id as Id<"projects">,
       apiKeyHash,
       reason: "Repeated rate-limit refusals on the Free plan",
     });
+    // A key that is turned back on starts from zero.
+    await returnRateLimit(badMinutesKey, badMinutes.used);
     await alertUncoilOnce(project, "paused", "Free API key paused after repeated rate-limit refusals");
   } catch (error) {
     console.warn("Abuse check unavailable; leaving the key active:", error);

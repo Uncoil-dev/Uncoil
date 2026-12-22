@@ -601,7 +601,7 @@ class UncoilClient:
         body = self._response_body(response, status)
         reason = f": {body['error']}" if isinstance(body.get("error"), str) and body["error"] else ""
         if status == 403 and body.get("code") == "key_paused":
-            self._report(UncoilError("key_paused", "This API key was paused after repeated rate-limit errors (403).", "Create a new key on the API keys page of your dashboard and update UNCOIL_API_KEY.", status))
+            self._report(UncoilError("key_paused", "This API key was paused after repeated rate-limit errors (403).", "Turn it back on, or make a new key, on the API keys page of your dashboard.", status))
         elif status == 401:
             self._report(UncoilError("bad_key", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Check UNCOIL_API_KEY and UNCOIL_REGION.", status))
         elif status == 402:

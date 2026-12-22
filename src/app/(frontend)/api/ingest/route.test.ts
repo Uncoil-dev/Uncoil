@@ -37,6 +37,7 @@ vi.mock("@/lib/redis-cache", () => ({
 }));
 vi.mock("@/lib/ingest-cache", () => ({
   apiKeyProjectCache: new Map(),
+  pausedKeyCache: new Map(),
   noEvaluatorsCache: state.noEvaluators,
   cachedProjectForKey: vi.fn(async () => state.project),
 }));

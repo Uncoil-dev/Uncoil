@@ -12,6 +12,7 @@ import { captureAnalytics } from "@/lib/analytics";
 import { copyFeedbackLabel } from "@/components/dashboard/scores/copy-feedback";
 import { PageScene } from "@/components/dashboard/page-scenes";
 import { maskApiKey } from "@/lib/api-key-display";
+import { ingestLimitPerMinute } from "@/lib/plan-limits";
 import type { ApiKeyScope } from "../../../convex/apiKeyAccess";
 
 export type NewKeyOptions = { scope: ApiKeyScope; expiresInDays?: number };
@@ -49,12 +50,14 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
   );
 
   const rotateApiKey = useMutation(api.projects.rotateApiKey);
+  const resumeApiKey = useMutation(api.projects.resumeApiKey);
 
   const [newKey, setNewKey] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [rotateError, setRotateError] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [resuming, setResuming] = useState(false);
 
   async function handleRotate(options: NewKeyOptions) {
     if (!projectId) return;
@@ -72,6 +75,19 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
       setRotateError("The key was not rotated. Your current key still works. Try again.");
     } finally {
       setRotating(false);
+    }
+  }
+
+  async function handleResume() {
+    setResuming(true);
+    setRotateError(null);
+    try {
+      await resumeApiKey({ projectId: projectId as Id<"projects"> });
+    } catch (err) {
+      console.error("Failed to turn the API key back on:", err);
+      setRotateError("The key is still paused. Only a project admin can turn it back on. Try again.");
+    } finally {
+      setResuming(false);
     }
   }
 
@@ -99,6 +115,10 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
       lastUsedAt={project.apiKeyLastUsedAt}
       scope={project.apiKeyScope}
       expiresAt={project.apiKeyExpiresAt}
+      paused={project.apiKeyStatus === "paused"}
+      pausedAt={project.apiKeyPausedAt}
+      resuming={resuming}
+      onResume={() => void handleResume()}
       choosing={choosing}
       onChoose={setChoosing}
       rotating={rotating}
@@ -117,6 +137,10 @@ interface ApiKeysViewProps {
   lastUsedAt?: string | number | null;
   scope?: ApiKeyScope;
   expiresAt?: number | null;
+  paused?: boolean;
+  pausedAt?: number | null;
+  resuming?: boolean;
+  onResume?: () => void;
   choosing?: boolean;
   onChoose?: (open: boolean) => void;
   rotating: boolean;
@@ -135,7 +159,7 @@ const SAFETY_STEPS = [
 ] as const;
 
 /** The API keys page body: the key and its status beside a labelled scene, how to use it, and safe handling. */
-export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", expiresAt, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy }: ApiKeysViewProps) {
+export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", expiresAt, paused = false, pausedAt, resuming = false, onResume, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy }: ApiKeysViewProps) {
   const status = [
     ["Created", createdAt ? formatRelativeTime(createdAt) : "Unknown"],
     ["Last used", lastUsedAt ? formatRelativeTime(lastUsedAt) : "Never"],
@@ -153,6 +177,7 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
           </button>
         }
       >
+        {paused && !newKey ? <PausedKeyNotice pausedAt={pausedAt} resuming={resuming} onResume={onResume} /> : null}
         {choosing && !newKey ? <NewKeyForm rotating={rotating} onCancel={() => onChoose?.(false)} onCreate={onRotate} /> : null}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-center">
           <div className="min-w-0">
@@ -195,6 +220,21 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
           ))}
         </ol>
       </Panel>
+    </div>
+  );
+}
+
+/** Says the key is paused, why, and how to get it back. */
+function PausedKeyNotice({ pausedAt, resuming, onResume }: { pausedAt?: number | null; resuming: boolean; onResume?: () => void }) {
+  return (
+    <div role="status" className="mb-6 space-y-3 border border-[#FF6B6B]/50 bg-[#0B0D10] p-4">
+      <p className="flex items-center gap-2 font-mono text-[11px] uppercase text-[#E6E9EE]">
+        <AlertTriangle className="size-3.5 text-[#FF8A8A]" aria-hidden /> {pausedAt ? `This key was paused ${formatRelativeTime(pausedAt)}` : "This key is paused"}
+      </p>
+      <p className="max-w-2xl text-[13px] leading-6 text-[#8B93A1]">
+        It kept sending far more than the Free plan&apos;s {ingestLimitPerMinute("free", Infinity)} calls a minute. New runs are not saved until you turn it back on. Look for a loop first, or lower the sample rate. If the traffic wasn&apos;t yours, make a new key instead. Turning it on can take half a minute.
+      </p>
+      <button type="button" onClick={onResume} disabled={resuming} className={adminButtonPrimary}>{resuming ? "Turning on..." : "Turn it back on"}</button>
     </div>
   );
 }

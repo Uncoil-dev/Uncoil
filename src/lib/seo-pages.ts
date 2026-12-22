@@ -303,7 +303,7 @@ export const comparisons: readonly Comparison[] = [
       ["Evaluation", "Datasets, experiments and LLM-as-a-judge metrics", uncoilRows.eval],
     ],
     faq: [
-      { q: "Is Uncoil an alternative to Opik?", a: "Yes. Both trace LLM apps and agents and help you evaluate quality. Both are open source and self-hostable. Uncoil also runs as a managed cloud, with alerts and an EU region built in." },
+      { q: "Is Uncoil an alternative to Opik?", a: "Yes. Both trace LLM apps and agents and help you evaluate quality. Both are open source and self-hostable. Opik has no span limit when you host it yourself, while a self-hosted Uncoil keeps the Free plan's limits. Uncoil also runs as a managed cloud with an EU region." },
       { q: "Can I send OpenTelemetry traces to Uncoil?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so OpenTelemetry-instrumented code can send traces without a proprietary SDK." },
       { q: "Can I move from Opik to Uncoil?", a: "Yes. Create a project, add the Uncoil SDK or OTLP exporter, and run both on the same traffic for a week. History does not move across, so export what you need first." },
     ],

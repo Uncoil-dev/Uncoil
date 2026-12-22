@@ -116,18 +116,27 @@ def guarded_run(recorder, calls, hooks=False, **policy):
 def test_loop_stop_sees_repeats_across_model_turns_and_hooks_can_end_the_run(run):
     recorder, _ = run
     with pytest.raises(uncoil.GuardStopError) as stop:
-        guarded_run(recorder, [("x", "none", None)] * 8, hooks=True, loop={"max_repeats": 3})
+        guarded_run(recorder, [("x", "none", None)] * 8, hooks=True, loop={"max_tool_repeats": 3})
     assert stop.value.reason == "repeated_action"
     assert len([s for s in by_type(recorder, "tool_call") if s["toolName"] == "lookup"]) == 5
 
 
+def test_an_endless_repeat_stops_after_ten_calls_by_default(run):
+    recorder, _ = run
+    with pytest.raises(uncoil.GuardStopError) as stop:
+        guarded_run(recorder, [("x", "none", None)] * 30, hooks=True)
+    assert (stop.value.reason, stop.value.limit) == ("repeated_action", 10)
+
+
 def test_different_calls_with_redacted_errors_and_finished_polling_are_not_loops(run):
     recorder, _ = run
-    assert len(guarded_run(recorder, [(q, None, REDACTED) for q in "abcd"], loop={"max_repeats": 3})) == 4
-    guarded_run(recorder, [("x", "pending", None)] * 3 + [("x", "finished", None)], loop={"max_repeats": 3})
+    assert len(guarded_run(recorder, [(q, None, REDACTED) for q in "abcd"], loop={"max_tool_repeats": 3})) == 4
+    guarded_run(recorder, [("x", "pending", None)] * 3 + [("x", "finished", None)], loop={"max_tool_repeats": 3})
+    # Long numbers count as the same in the text comparison, but these are different records.
+    guarded_run(recorder, [('{"id": 100000%d}' % n, None, REDACTED) for n in range(5)], loop={"max_tool_repeats": 3})
     # With sensitive data off the SDK sends neither inputs nor outputs, so nothing can be called a repeat.
-    guarded_run(recorder, [("", None, None)] * 5, loop={"max_repeats": 3})
-    guarded_run(recorder, [("", None, REDACTED)] * 5, loop={"max_repeats": 3})
+    guarded_run(recorder, [("", None, None)] * 5, loop={"max_tool_repeats": 3})
+    guarded_run(recorder, [("", None, REDACTED)] * 5, loop={"max_tool_repeats": 3})
     assert [s for s in recorder.sent if s["toolName"] == "guard_stop"] == []
 
 

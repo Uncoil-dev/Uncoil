@@ -43,8 +43,12 @@ export interface GuardPolicy {
    * Defaults to the most expensive step seen so far in this run for model calls (type "llm"), and 0 for other steps.
    */
   estimateCostUsd?: (step: GuardStep) => number;
-  /** Stop a run that repeats the same action with the same result, or keeps hitting the same error. `false` turns it off. */
-  loop?: false | { maxRepeats?: number; window?: number };
+  /**
+   * Stop a run that repeats the same action with the same result, or keeps hitting the same error. `false` turns it off.
+   * `maxRepeats` (3) counts back-to-back repeats. `maxToolRepeats` (10) counts tool calls that repeat with other
+   * kinds of steps, such as model calls, in between. It is higher because an agent that waits for a job does that too.
+   */
+  loop?: false | { maxRepeats?: number; maxToolRepeats?: number; window?: number };
   /**
    * Try limits without enforcing them: when a limit would stop the run, the guard records one receipt (marked
    * `dryRun`), calls `onStop` and lets the run carry on. Nothing is thrown or aborted.
@@ -159,6 +163,7 @@ export class GuardStopError extends Error {
 
 const TRAIL_SIZE = 10;
 const MAX_PERIOD = 4;
+const DEFAULT_TOOL_REPEATS = 10;
 
 /** FNV-1a: a small, deterministic hash that runs the same in Node, edge runtimes and browsers. */
 function hash(text: string): string {
@@ -185,6 +190,15 @@ export function fingerprint(value: unknown): string {
     .replace(/\d{6,}/g, "<n>")
     .replace(/\s+/g, " ").trim();
   return hash(text);
+}
+
+/** Hash of the complete value, so calls for different records never match. Undefined when the value cannot be read in full. */
+function exact(value: unknown): string | undefined {
+  try {
+    const text = typeof value === "string" ? value : JSON.stringify(value, (_k, v) => v instanceof Map || v instanceof Set ? [...v]
+      : v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+    return text === undefined ? undefined : `${text.length}:${hash(text)}`;
+  } catch { return undefined; }
 }
 
 const isTool = (type: string) => type === "tool" || type === "retrieval";
@@ -441,24 +455,36 @@ export class SpendGuard {
     const unknownInput = step.input === undefined || step.input === null || step.input === "";
     const unknown = unknownInput || (error === undefined && (result.output === undefined || result.output === null));
     const unique = `unknown:${++this.recorded}`;
+    const exactInput = unknown || !isTool(step.type) ? undefined : exact([step.name, step.input]);
     const entry: GuardTrailEntry = {
       name: step.name, type: step.type,
-      signature: step.lateInput && unknownInput ? unique : fingerprint([step.type, step.name, step.input]),
+      signature: fingerprint([step.type, step.name, step.input]),
       outcome: error ? `error:${fingerprint(error)}` : fingerprint(result.output),
       ...(cost ? { costUsd: cost } : {}), ...(error ? { error: error.slice(0, 300) } : {}),
     };
-    if (error && result.vagueError) entry.outcome = `error:${entry.signature}`;
+    if (error && step.lateInput) entry.outcome = `error:${result.vagueError ? exactInput ?? unique : exact(error)}`;
     this.trail = [...this.trail, entry].slice(-TRAIL_SIZE);
     if (this.policy.loop === false) return;
     const size = this.policy.loop?.window ?? 20;
     this.window = [...this.window, entry].slice(-size);
-    if (isTool(step.type)) this.toolWindow = [...this.toolWindow, unknown ? { ...entry, signature: unique } : entry].slice(-size);
+    if (isTool(step.type)) {
+      const outcome = error === undefined ? exact(result.output) : `error:${exact(error)}`;
+      const seen = exactInput && outcome ? { signature: exactInput, outcome } : { signature: unique, outcome: unique };
+      this.toolWindow = [...this.toolWindow, { ...entry, ...seen }].slice(-(MAX_PERIOD * this.toolRepeats() + 1));
+    }
+  }
+
+  /** Never below `maxRepeats`, so raising that one cannot be undone by this default. */
+  private toolRepeats() {
+    const loop = this.policy.loop || {};
+    return Math.max(2, Math.floor(loop.maxToolRepeats ?? Math.max(DEFAULT_TOOL_REPEATS, loop.maxRepeats ?? 0)) || DEFAULT_TOOL_REPEATS);
   }
 
   /**
    * Trips when the next step would continue a cycle (period 1 to 4) that already ran `maxRepeats` times with
    * the same results, or when the last `maxRepeats` failures in the window all share one error. Tool steps are
-   * also compared on their own, because the model turns between them differ every time.
+   * also compared on their own, by complete input and result and up to `maxToolRepeats`, because the model turns
+   * between them differ every time.
    */
   private checkLoop(step: GuardStep) {
     if (this.policy.loop === false) return;
@@ -466,11 +492,13 @@ export class SpendGuard {
     const repeats = Math.max(2, Math.floor(this.policy.loop?.maxRepeats ?? 3) || 3);
     if (step.lateInput) {
       // This step's input is not known yet, so look at whether the last one already went past the limit.
-      for (const w of [this.window, this.toolWindow]) if (w.length) this.checkCycle(step, w.slice(0, -1), w[w.length - 1], repeats);
+      const w = this.toolWindow;
+      if (w.length) this.checkCycle(step, w.slice(0, -1), w[w.length - 1], this.toolRepeats());
     } else {
       const next = { name: step.name, signature: fingerprint([step.type, step.name, step.input]) };
       this.checkCycle(step, this.window, next, repeats);
-      if (isTool(step.type)) this.checkCycle(step, this.toolWindow, next, repeats);
+      const signature = isTool(step.type) ? exact([step.name, step.input]) : undefined;
+      if (signature) this.checkCycle(step, this.toolWindow, { name: step.name, signature }, this.toolRepeats());
     }
     const last = this.window.filter((e) => e.error).slice(-repeats);
     if (last.length === repeats && last.every((e) => e.outcome === last[0].outcome)) {

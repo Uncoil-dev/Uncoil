@@ -553,11 +553,11 @@ def test_fingerprints_match_the_shared_cases(case):
 def _policy(spec):
     if spec == "safe":
         return uncoil.resolve_guard("safe")
-    names = {"maxCostUsd": "max_cost_usd", "maxTokens": "max_tokens", "maxSteps": "max_steps", "maxDurationMs": "max_duration_ms"}
+    names = {"maxCostUsd": "max_cost_usd", "maxTokens": "max_tokens", "maxSteps": "max_steps", "maxDurationMs": "max_duration_ms", "maxRepeats": "max_repeats", "maxToolRepeats": "max_tool_repeats"}
     kwargs = {names[k]: v for k, v in spec.items() if k in names}
     if "loop" in spec:
         loop = spec["loop"]
-        kwargs["loop"] = loop if loop is False else {"max_repeats": loop["maxRepeats"]}
+        kwargs["loop"] = loop if loop is False else {names[k]: v for k, v in loop.items()}
     if "estimateCostUsd" in spec:
         kwargs["estimate_cost_usd"] = lambda step, value=spec["estimateCostUsd"]: value
     return GuardPolicy(**kwargs)

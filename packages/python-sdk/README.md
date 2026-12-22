@@ -149,7 +149,7 @@ class StopWithGuard(RunHooks):
 result = await Runner.run(agent, question, hooks=StopWithGuard())
 ```
 
-If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
+If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats in a row (10 when model calls come in between), with no remote kill switch. Pass a policy object to set your own values.
 
 To try limits on production traffic first, set `dry_run=True` on the policy. The guard never raises: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `on_stop` and prints one line to stderr, and the run carries on.
 
@@ -161,8 +161,9 @@ To try limits on production traffic first, set `dry_run=True` on the policy. The
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited.
 - **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
   run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
-  long numbers are ignored when comparing, so near-identical calls count as repeats. Model turns between identical
-  tool calls do not hide the loop.
+  long numbers are ignored when comparing, so near-identical calls count as repeats. A tool call
+  that repeats with model calls in between is stopped after 10 repeats, so an agent can wait for a job; change it with
+  `loop={"max_tool_repeats": 20}`. That count compares the complete input and result, so different records never match.
 - **Kill switch:** `kill_run(run_id)`, `kill_agent(name)` or `kill_all()` stop runs at once; a killed agent
   refuses new runs until you call `resume_agent(name)` or `resume_all()`. A step already running cannot be
   interrupted, so watch `current_guard().stopped_event` in long calls; the run ends as stopped when the step returns.

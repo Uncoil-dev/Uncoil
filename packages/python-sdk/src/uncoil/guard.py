@@ -1,6 +1,7 @@
 """Spend Guard: hard limits enforced in code around every step of an agent run. Checks run before a step
 starts and raise a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped."""
 import contextvars
+import hashlib
 import json
 import math
 import re
@@ -14,6 +15,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 
 TRAIL_SIZE = 10
 MAX_PERIOD = 4
+DEFAULT_TOOL_REPEATS = 10
 
 
 @dataclass
@@ -46,6 +48,8 @@ class GuardPolicy:
     # Cost reserved for a step before it runs. Defaults to the most expensive model call so far for type "llm", else 0.
     estimate_cost_usd: Optional[Callable[[GuardStep], float]] = None
     # None or a dict (max_repeats, window) keeps loop stop on; False turns it off.
+    # max_repeats (3) counts back-to-back repeats. max_tool_repeats (10) counts tool calls that repeat with other kinds of
+    # steps, such as model calls, in between. It is higher because an agent that waits for a job does that too.
     loop: Union[None, bool, Dict[str, int]] = None
     on_stop: Optional[Callable[[Dict[str, Any]], None]] = None  # called once when the guard stops the run (or would, with dry_run)
     # Try limits without enforcing them: a limit that would stop the run records one receipt (dryRun: True),
@@ -155,6 +159,15 @@ def fingerprint(value: Any) -> str:
     text = _HEX.sub("<hex>", text)
     text = _NUM.sub("<n>", text)
     return _hash(re.sub(r"\s+", " ", text).strip())
+
+
+def _exact(value: Any) -> Optional[str]:
+    """Hash of the complete value, so calls for different records never match. None when it cannot be read in full."""
+    try:
+        text = value if isinstance(value, str) else json.dumps(_plain(value), sort_keys=True, default=str)
+        return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    except Exception:
+        return None
 
 
 def _is_tool(kind: str) -> bool:
@@ -464,16 +477,17 @@ class SpendGuard:
         with self._lock:
             self._recorded += 1
             unique = f"unknown:{self._recorded}"
+        exact_input = _exact([step.name, step.input]) if _is_tool(step.type) and not unknown else None
         entry: Dict[str, Any] = {
             "name": step.name, "type": step.type,
-            "signature": unique if step.late_input and unknown_input else fingerprint([step.type, step.name, step.input]),
+            "signature": fingerprint([step.type, step.name, step.input]),
             "outcome": f"error:{fingerprint(error)}" if error else fingerprint(result.get("output")),
         }
         if cost: entry["costUsd"] = cost
         if error:
             entry["error"] = error[:300]
             # This error text says nothing about the cause, so it only counts as the same error for the same step and input.
-            if result.get("vague_error"): entry["outcome"] = f"error:{entry['signature']}"
+            if step.late_input: entry["outcome"] = f"error:{(exact_input or unique) if result.get('vague_error') else _exact(error)}"
         with self._lock:
             self._reserved = max(0.0, self._reserved - reserved)
             self._cost += cost
@@ -491,12 +505,21 @@ class SpendGuard:
             if self.policy.loop is not False:
                 size = (self.policy.loop or {}).get("window", 20) if isinstance(self.policy.loop, dict) else 20
                 self._window = (self._window + [entry])[-size:]
-                if _is_tool(step.type): self._tool_window = (self._tool_window + [{**entry, "signature": unique} if unknown else entry])[-size:]
+                if _is_tool(step.type):
+                    outcome = _exact(result.get("output")) if error is None else f"error:{_exact(error)}"
+                    seen = {"signature": exact_input, "outcome": outcome} if exact_input and outcome else {"signature": unique, "outcome": unique}
+                    self._tool_window = (self._tool_window + [{**entry, **seen}])[-(MAX_PERIOD * self._tool_repeats() + 1):]
+
+    def _tool_repeats(self) -> int:
+        """Never below `max_repeats`, so raising that one cannot be undone by this default."""
+        loop = self.policy.loop if isinstance(self.policy.loop, dict) else {}
+        return max(2, int(loop.get("max_tool_repeats") or max(DEFAULT_TOOL_REPEATS, loop.get("max_repeats") or 0)))
 
     def _check_loop(self, step: GuardStep) -> None:
         """Trips when the next step would continue a cycle (period 1 to 4) that already ran `max_repeats` times
         with the same results, or when the last `max_repeats` failures in the window all share one error. Tool steps
-        are also compared on their own, because the model turns between them differ every time."""
+        are also compared on their own, by complete input and result and up to `max_tool_repeats`, because the model
+        turns between them differ every time."""
         if self.policy.loop is False:
             return
         # Fewer than two repeats would stop ordinary retries, so smaller values are raised to 2.
@@ -504,12 +527,13 @@ class SpendGuard:
         repeats = max(2, int(configured)) if configured else 3
         if step.late_input:
             # This step's input is not known yet, so look at whether the last one already went past the limit.
-            for w in (self._window, self._tool_window):
-                if w: self._check_cycle(step, w[:-1], w[-1], repeats)
+            w = self._tool_window
+            if w: self._check_cycle(step, w[:-1], w[-1], self._tool_repeats())
         else:
             nxt = {"name": step.name, "signature": fingerprint([step.type, step.name, step.input])}
             self._check_cycle(step, self._window, nxt, repeats)
-            if _is_tool(step.type): self._check_cycle(step, self._tool_window, nxt, repeats)
+            signature = _exact([step.name, step.input]) if _is_tool(step.type) else None
+            if signature: self._check_cycle(step, self._tool_window, {"name": step.name, "signature": signature}, self._tool_repeats())
         last = [e for e in self._window if e.get("error")][-repeats:]
         if len(last) == repeats and all(e["outcome"] == last[0]["outcome"] for e in last):
             self._limit(step, "repeated_error", repeats, repeats, f"The run hit the same error {repeats} times: {last[0]['error']}", "loop_stop")

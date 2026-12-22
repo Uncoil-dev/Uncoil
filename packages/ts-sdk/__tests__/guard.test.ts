@@ -488,17 +488,27 @@ describe("framework integrations", () => {
   const quiet = () => vi.spyOn(console, "warn").mockImplementation(() => {});
 
   it("OpenAI Agents: a loop of identical calls stops the run once it has the guard's signal", async () => {
-    const run = agentsRun(same(8), { loop: { maxRepeats: 3 } }, { signal: true });
+    const run = agentsRun(same(8), { loop: { maxToolRepeats: 3 } }, { signal: true });
     await expect(run.result).rejects.toMatchObject({ receipt: { primitive: "loop_stop", reason: "repeated_action" } });
     expect(run.ran).toHaveLength(4);
   });
 
+  it("stops an endless repeat after ten calls by default, and keeps a higher maxRepeats", async () => {
+    const run = agentsRun(same(30), {}, { signal: true });
+    await expect(run.result).rejects.toMatchObject({ receipt: { reason: "repeated_action", threshold: 10 } });
+    expect(run.ran).toHaveLength(11);
+    await expect(agentsRun(same(15), { loop: { maxRepeats: 20 } }, { signal: true }).result).resolves.toBe("the answer");
+  });
+
   it("OpenAI Agents: different calls and polling that finishes are not loops, whatever their errors look like", async () => {
-    const guard = { loop: { maxRepeats: 3 } };
+    const guard = { loop: { maxToolRepeats: 3 } };
     const failing = agentsRun(["a", "b", "c", "d"].map((input) => ({ input, error: redacted })), guard, { signal: true });
     await expect(failing.result).resolves.toBe("the answer");
     const polling = agentsRun([...same(3), { input: "x", output: "finished" }], guard, { signal: true });
     await expect(polling.result).resolves.toBe("the answer");
+    // Long numbers count as the same in the text comparison, but these are different records.
+    const records = agentsRun([1, 2, 3, 4, 5].map((n) => ({ input: `{"id":100000${n}}`, error: redacted })), guard, { signal: true });
+    await expect(records.result).resolves.toBe("the answer");
     // With sensitive data off the SDK sends neither inputs nor outputs, so nothing can be called a repeat.
     for (const error of [undefined, redacted]) {
       const hidden = agentsRun(Array.from({ length: 5 }, () => ({ input: "", error })), guard, { signal: true });
@@ -510,7 +520,7 @@ describe("framework integrations", () => {
 
   it("OpenAI Agents: a run that finishes past a stop it never saw keeps its answer and every step", async () => {
     const warn = quiet();
-    const run = agentsRun(same(5), { loop: { maxRepeats: 3 } });
+    const run = agentsRun(same(5), { loop: { maxToolRepeats: 3 } });
     await expect(run.result).resolves.toBe("the answer");
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain("currentGuard()?.signal");

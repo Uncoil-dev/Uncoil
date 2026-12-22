@@ -152,7 +152,7 @@ const support = traceAgent(
 );
 ```
 
-If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
+If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats in a row (10 when model calls come in between), with no remote kill switch. Pass a policy object to set your own values.
 
 - **Cost cap:** `maxCostUsd`, `maxTokens`, `maxSteps` and `maxDurationMs`. Before each step the guard
   reserves the cost of the most expensive model call so far (or your `estimateCostUsd`), so one more turn cannot
@@ -163,8 +163,9 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   `resetGuardSpend()` to forget the tracked spend, for example between tests.
 - **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
   run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
-  long numbers are ignored when comparing, so near-identical calls count as repeats. Model turns between identical
-  tool calls do not hide the loop. The OpenAI Agents SDK reports a tool's input late, so there the repeat after the
+  long numbers are ignored when comparing, so near-identical calls count as repeats. A tool call
+  that repeats with model calls in between is stopped after 10 repeats, so an agent can wait for a job; change it with
+  `loop: { maxToolRepeats: 20 }`. That count compares the complete input and result, so different records never match. The OpenAI Agents SDK reports a tool's input late, so there the repeat after the
   limit still runs and the next model call is stopped.
 - **Kill switch:** `killRun(runId)`, `killAgent(name)` or `killAll()` stop runs at once and cancel wrapped
   model calls in flight. A killed agent refuses new runs until you call `resumeAgent(name)` or `resumeAll()`.

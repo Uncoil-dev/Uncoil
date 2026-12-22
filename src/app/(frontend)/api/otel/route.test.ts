@@ -45,7 +45,7 @@ const stubs: Record<string, string> = {
     export const extendClaim = async () => undefined;
     export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
-    export const planLimitResponse = async () => null;
+    export const planLimitResponse = async (project, spans) => { globalThis.__counted.push(spans); return null; };
     export const refundPlanUsage = async (project, spans) => { globalThis.__refunded.push(spans); };
     export const recordRateLimitStrike = async () => undefined;`,
 };
@@ -66,7 +66,7 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
-  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[];
+  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __counted: number[];
 };
 const { POST } = await import("./route.ts");
 
@@ -102,6 +102,7 @@ beforeEach(() => {
   g.__inFlight = 0;
   g.__maxInFlight = 0;
   g.__refunded = [];
+  g.__counted = [];
 });
 
 test("spans are stored before the export is answered, with separate runs stored side by side", async () => {
@@ -314,6 +315,43 @@ test("a LiteLLM proxy span is kept, with its messages, tokens and LiteLLM's own 
   assert.equal(sent.costUsd, 0.0000135);
   assert.equal(sent.input, JSON.stringify([{ role: "system", content: "Be brief." }, { role: "user", content: "Say hi" }]));
   assert.equal(sent.output, "Hello there");
+});
+
+// Names, kinds and attributes as LiteLLM 1.115 exports them for one web request to its proxy.
+function proxyRequest(traceId: string, method: string, route: string, extra: Record<string, unknown>[] = []) {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  return [
+    span({ traceId, spanId: `${traceId}-endpoint`, parentSpanId: `${traceId}-root`, name: "fastapi.endpoint", attributes: [attr("code.function.name", "litellm.proxy.proxy_server.endpoint")] }),
+    ...extra.map((step) => span({ traceId, parentSpanId: `${traceId}-root`, ...step })),
+    span({ traceId, spanId: `${traceId}-root`, name: `${method} ${route}`, kind: 2, attributes: [
+      attr("http.request.method", method), attr("url.path", route), attr("http.route", route), { key: "http.response.status_code", value: { intValue: 200 } },
+    ] }),
+  ];
+}
+
+test("health checks of a LiteLLM proxy are not runs and take no room, also when the check fails", async () => {
+  const probes = ["/health/liveliness", "/health/liveness", "/health/readiness"].flatMap((route, index) => proxyRequest(`probe${index}`, "GET", route));
+  const failed = proxyRequest("probe-failed", "GET", "/health/readiness").map((step) => ({ ...step, status: { code: 2 } }));
+  const response = await exportSpans([...probes, ...failed, ...proxyRequest("probe-head", "HEAD", "/health/readiness")]);
+  assert.equal(response.status, 202);
+  assert.deepEqual(g.__sent, []);
+  assert.deepEqual(g.__counted, [0]);
+});
+
+test("requests that only look like health checks are kept", async () => {
+  const model = { spanId: "chat", name: "chat", attributes: [{ key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } }, { key: "gen_ai.prompt", value: { stringValue: "hi" } }] };
+  await exportSpans([
+    ...proxyRequest("probe", "GET", "/health/liveliness"),
+    ...proxyRequest("call", "POST", "/v1/chat/completions", [{ ...model, spanId: "call-chat" }]),
+    // Asking LiteLLM to test its models sends real, paid model calls.
+    ...proxyRequest("model-test", "GET", "/health", [{ ...model, spanId: "model-test-chat" }]),
+    ...proxyRequest("agent", "GET", "/health/readiness", [{ ...model, spanId: "agent-chat" }]),
+    ...proxyRequest("posted", "POST", "/health/readiness"),
+    ...proxyRequest("patients", "GET", "/api/health/readiness"),
+    span({ traceId: "named", spanId: "named-root", name: "GET /health/liveliness" }),
+  ]);
+  const runs = [...new Set(g.__sent.map((event) => event.data.runId))].sort();
+  assert.deepEqual(runs, ["agent", "call", "model-test", "named", "patients", "posted"].map((id) => `otel_${id}`));
 });
 
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {

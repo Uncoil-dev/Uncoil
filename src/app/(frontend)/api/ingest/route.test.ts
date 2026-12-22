@@ -273,6 +273,20 @@ describe("POST /api/ingest rejections", () => {
   });
 });
 
+it("masks the error text of a failed try from an older SDK", async () => {
+  state.seen.clear();
+  vi.mocked(persistSpan).mockReset();
+  const failedTry = {
+    ...span, spanType: "error", output: "no quota for ann@example.com",
+    metadata: { orchestrationError: true, orchestrationModel: "a", orchestrationOriginalModel: "a", orchestrationPolicy: JSON.stringify({ enforcementMode: "observe", fallbackChain: ["b"] }) },
+  };
+  for (const [redactionEnabled, text] of [[true, "no quota for [REDACTED_EMAIL]"], [false, "no quota for ann@example.com"]] as const) {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled };
+    expect((await call(JSON.stringify({ ...failedTry, spanId: `try-${redactionEnabled}` }))).status).toBe(202);
+    expect(vi.mocked(persistSpan).mock.lastCall![0]).toMatchObject({ spanType: "llm_call", output: text, errorMessage: text });
+  }
+});
+
 it("masks deeply nested metadata before persistence and honors disabled redaction", async () => {
   state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
   state.seen.clear();

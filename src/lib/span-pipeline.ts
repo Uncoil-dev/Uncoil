@@ -80,7 +80,9 @@ export async function recordRunSummary(span: SpanEvent) {
     stepFailed: Boolean(span.errorType) || Boolean(span.timedOut) || undefined,
     endedAtNano: span.endedAtNano,
     closesRun: span.spanType !== "error" ? undefined : !span.parentSpanId || (span.insideRun ? false : undefined),
-    stepWentWell: !(span.spanType === "error" || span.errorType || span.errorMessage || span.timedOut) || undefined,
+    // Also set for a failed try of orchestrate() that did not end its run: the SDKs never send one alone from a run they
+    // sampled out, so it proves the run is kept as well as a good step does.
+    stepWentWell: (span.spanType === "llm_call" && (span.metadata as Record<string, unknown> | null | undefined)?.orchestrationError === true) || !(span.spanType === "error" || span.errorType || span.errorMessage || span.timedOut) || undefined,
   }));
 }
 

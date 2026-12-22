@@ -208,6 +208,8 @@ async function handlePost(request: NextRequest) {
         timeoutMs: payload.timeoutMs ?? Number(payload.metadata?.timeoutMs ?? 0),
         createdAt: payload.createdAt,
   };
+  // Older SDKs send the error text of a failed orchestrate() try only as its output, which is masked by now.
+  if (payload.spanType === "llm_call" && payload.errorType && payload.metadata?.orchestrationError === true && !spanEvent.errorMessage) spanEvent.errorMessage = spanEvent.output;
   // The SDKs resend spans they kept on disk after a crash, so a span id seen in the last day is answered
   // without storing (or counting) it again. Without Redis every span is stored, as before.
   // createdAt is part of the key, so integrations that reuse an id for different messages are not merged.

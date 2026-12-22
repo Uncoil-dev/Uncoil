@@ -133,8 +133,9 @@ test("a failed try from an older SDK ends the run only when no other model is ce
   const followed = send("a", chain);
   assert.equal(followed.spanType, "llm_call");
   assert.equal(followed.errorType, "Error");
-  assert.equal(followed.errorMessage, "model down");
   assert.equal(followed.createdAt, "2026-01-01T00:00:01.000Z");
+  const endless = send("a", chain, { latencyMs: 9e15 });
+  assert.deepEqual([endless.spanType, endless.createdAt], ["llm_call", "2026-01-01T00:00:05.000Z"], "an impossible duration leaves the time alone");
   assert.equal(send("a", { ...chain, enforcementMode: "enforce" }).spanType, "llm_call");
   assert.equal(send("a", { ...chain, maxCostPerRun: 1 }).spanType, "llm_call");
 

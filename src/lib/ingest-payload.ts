@@ -189,12 +189,12 @@ export function withoutFalseRunFailure(payload: SpanPayload): SpanPayload {
   // The last place, because a model listed twice is tried twice.
   const place = models.lastIndexOf(metadata.orchestrationModel);
   if (place === -1 || place === models.length - 1) return payload;
+  // These SDKs stamped the step when it ended. A duration that would put the start before 1970 is not a real one.
+  const startedAt = Date.parse(payload.createdAt) - payload.latencyMs;
   return {
     ...payload,
     spanType: "llm_call",
     errorType: "Error",
-    errorMessage: typeof payload.output === "string" ? payload.output : undefined,
-    // These SDKs stamped the step when it ended.
-    createdAt: new Date(Date.parse(payload.createdAt) - payload.latencyMs).toISOString(),
+    createdAt: startedAt > 0 ? new Date(startedAt).toISOString() : payload.createdAt,
   };
 }

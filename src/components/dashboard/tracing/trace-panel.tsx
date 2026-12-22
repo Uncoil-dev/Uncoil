@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import Image from "next/image";
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
@@ -9,7 +10,7 @@ import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -52,7 +53,7 @@ type Span = {
   environment?: string; release?: string; promptVersionId?: string; endUserId?: string; sessionId?: string; tags?: string[];
   stackTrace?: string; timedOut?: boolean; attachments?: string;
 };
-type Summary = { traceName: string; durationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number; recovered?: number | boolean; status?: string; ok?: boolean } | undefined;
+type Summary = { traceName: string; durationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number; recovered?: number | boolean; status?: string; ok?: boolean } | undefined;
 
 const STEP_FILTERS = [
   { id: "all", label: "All" }, { id: "llm", label: "LLM" }, { id: "tool", label: "Tools" }, { id: "error", label: "Errors" },
@@ -501,6 +502,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
+  const unknownCostSteps = summary?.unknownCostSteps ?? (spans ?? []).filter((span) => unpriced(span.metadata)).length;
   const runSplit = useMemo(() => runTokenSplit(spans ?? []), [spans]);
   const whatIf = useMemo(() => modelWhatIf(spans ?? []), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
@@ -591,7 +593,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           {copied ? "copied" : `${runId.slice(0, 16)}… copy`}
         </button>
         <span>{formatDuration(summary?.durationMs ?? totalMs)}</span>
-        <span>{formatCost(cost)}</span>
+        {unknownCostSteps ? <Link href={`/dashboard/${encodeURIComponent(projectId)}/settings?tab=Model%20Definitions`} title={costNote(unknownCostSteps)} className="text-[#E8D88A] underline underline-offset-2 hover:text-white">{costText(cost, unknownCostSteps)}</Link> : <span>{formatCost(cost)}</span>}
         <span>{compactNumber(tokens)} tokens</span>
         {runSplit.cacheHitPct !== null && runSplit.cacheRead + runSplit.cacheWrite > 0 ? (
           <span title={`Fresh input ${runSplit.fresh.toLocaleString("en-US")} · cache read ${runSplit.cacheRead.toLocaleString("en-US")} · cache write ${runSplit.cacheWrite.toLocaleString("en-US")} · output ${runSplit.output.toLocaleString("en-US")}`}>{runSplit.cacheHitPct}% cached</span>

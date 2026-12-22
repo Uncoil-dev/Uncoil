@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { formatCost, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
+import { costText, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
 import { attentionHref } from "@/components/dashboard/hub/attention-items";
 import type { AgentVersions } from "@/lib/tinybird";
 
 type Hour = { start: number; runs: number; failed: number };
 export type ChartPin = { at: number; label: string };
-export type LatestRun = { runId: string; traceName: string; startedAt: string; durationMs: number; totalCostUsd: number; errorCount: number; inputPreview?: string };
+export type LatestRun = { runId: string; traceName: string; startedAt: string; durationMs: number; totalCostUsd: number; unknownCostSteps?: number; errorCount: number; inputPreview?: string };
 
 const HOUR = 3_600_000;
 const dim = "text-[#9BA3AF]";
@@ -88,7 +88,7 @@ export function LatestRuns({ rows, projectId, now }: { rows: LatestRun[]; projec
             <span className="min-w-0 truncate">{row.traceName || "run"}{row.inputPreview ? <span className={dim}> · {row.inputPreview}</span> : null}</span>
             <span className={`font-mono text-[11px] ${row.errorCount ? "text-[#FF6B5E]" : dim}`}>{row.errorCount ? "failed" : "ok"}</span>
             <span className="hidden text-right font-mono sm:block">{formatDuration(row.durationMs)}</span>
-            <span className="hidden text-right font-mono sm:block">{formatCost(row.totalCostUsd)}</span>
+            <span className="hidden text-right font-mono sm:block">{costText(row.totalCostUsd, row.unknownCostSteps)}</span>
           </Link>
         </li>
       ))}

@@ -21,8 +21,24 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/**
+ * A summed cost, honest about steps whose cost is unknown: the known part, and that some is missing. Nothing known
+ * reads "cost unknown"; a real zero with nothing missing stays $0.
+ */
+export function costText(usd: number | null | undefined, unknownSteps: number | string | null | undefined) {
+  if (!(Number(unknownSteps) > 0)) return formatCost(usd);
+  return Number(usd) > 0 ? `${formatCost(usd)} + unknown` : "cost unknown";
+}
+
+/** Why a cost reads unknown and what to do, or undefined when all of it is known. */
+export function costNote(unknownSteps: number | string | null | undefined) {
+  const count = Number(unknownSteps) || 0;
+  if (count <= 0) return undefined;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.`;
+}
+
 /** Errors, cost and median latency across the listed runs; null latency when there are none. */
-export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; durationMs?: number | string | null }[]) {
+export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; unknownCostSteps?: number | null; durationMs?: number | string | null }[]) {
   const durations = rows.map((row) => Number(row.durationMs) || 0).sort((a, b) => a - b);
   const mid = Math.floor(durations.length / 2);
   const p50 = !durations.length ? null : durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
@@ -30,6 +46,7 @@ export function traceTotals(rows: { errorCount?: number | string | null; totalCo
     count: rows.length,
     errors: rows.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0),
     costUsd: rows.reduce((sum, row) => sum + (Number(row.totalCostUsd) || 0), 0),
+    unknownCostSteps: rows.reduce((sum, row) => sum + (Number(row.unknownCostSteps) || 0), 0),
     p50Ms: p50,
   };
 }
@@ -290,7 +307,7 @@ export function unpriced(metadata: string | object | null | undefined): boolean 
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "none";
 }
 
-export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model Definitions, or check the cost function in your code.";
+export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.";
 
 export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
 

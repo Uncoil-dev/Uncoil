@@ -35,6 +35,8 @@ import {
   finishReason,
   listPaging,
   listQuery,
+  costNote,
+  costText,
   formatCost,
   formatDuration,
   formatErrorRate,
@@ -84,6 +86,15 @@ test("formatDuration: values that round up to the next unit use that unit", () =
 
 test("formatDuration: very large values stay in days", () => {
   assert.equal(formatDuration(86_400_000 * 400), "400d 0h");
+});
+
+test("costText: unknown is not $0, a part-known sum keeps the known part, a real zero stays $0", () => {
+  assert.equal(costText(0, 0), "$0");
+  assert.equal(costText(0, undefined), "$0");
+  assert.equal(costText(0, 1), "cost unknown");
+  assert.equal(costText(0.25, 2), "$0.2500 + unknown");
+  assert.equal(costNote(0), undefined);
+  assert.match(costNote(1) ?? "", /^1 step has no known cost/);
 });
 
 test("formatCost: zero, null and negative", () => {

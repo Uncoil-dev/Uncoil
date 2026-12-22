@@ -2,7 +2,7 @@
 
 import { findUnhappySignals } from "@/lib/unhappy-user";
 import { chip } from "./group-controls";
-import { compactNumber, formatCost, formatDuration, formatTime, previewText, relativeTime, runEndedFailed } from "../tracing/format";
+import { compactNumber, costText, formatDuration, formatTime, previewText, relativeTime, runEndedFailed } from "../tracing/format";
 import type { GroupView } from "./group-view";
 import { PixelId, RunCells } from "./pixel";
 import { useCopy, useGroupDetail } from "./use-group-detail";
@@ -22,7 +22,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
   const tracingBase = `${basePath}/tracing`;
   const encoded = encodeURIComponent(encodeURIComponent(id));
   const askedAgain = askedAgainCount(runRows.map((run) => previewText(run.inputPreview)));
-  const share = row && stats?.totalCostUsd ? row.totalCostUsd / stats.totalCostUsd : null;
+  const share = row && stats?.totalCostUsd && !stats.unknownCostSteps ? row.totalCostUsd / stats.totalCostUsd : null;
   return (
     <aside aria-label={`User ${id}`} className="fixed inset-y-0 right-0 z-30 flex min-h-0 w-full max-w-[480px] flex-col border-l border-[#f4d44d] bg-[#090909] text-[#eceae3] shadow-[-24px_0_48px_rgba(0,0,0,0.45)]">
       <div className="flex items-center gap-2 border-b border-[#2A2A25] px-4 py-3">
@@ -65,7 +65,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
               {([
                 ["Runs", compactNumber(row.runs), ""],
                 ["Failed", row.failedRuns ? compactNumber(row.failedRuns) : "–", row.failedRuns ? "text-[#FF6B6B]" : "text-[#8f8c7b]"],
-                ["Cost", formatCost(row.totalCostUsd), ""],
+                ["Cost", costText(row.totalCostUsd, row.unknownCostSteps), ""],
                 ["Tokens", compactNumber(row.inputTokens + row.outputTokens), ""],
                 ["Active for", row.spanSeconds ? formatDuration(row.spanSeconds * 1000) : "–", ""],
                 ["Share of spend", share === null ? "–" : `${Math.round(share * 100)}%`, "text-[#f4d44d]"],
@@ -94,7 +94,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
                     <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.id}</span>
                     <span className="font-mono text-[11px] text-[#a9a693]">{item.runs} runs</span>
                     {item.failedRuns ? <span className="font-mono text-[11px] text-[#FF8A8A]">{item.failedRuns} failed</span> : null}
-                    <span className="font-mono text-[11px] text-[#a9a693]">{formatCost(item.totalCostUsd)}</span>
+                    <span className="font-mono text-[11px] text-[#a9a693]">{costText(item.totalCostUsd, item.unknownCostSteps)}</span>
                   </button>
                 </li>
               ))}
@@ -123,7 +123,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
                       {prompt ? <p className="mt-1 line-clamp-2 text-xs text-[#eceae3]"><span className="text-[#8f8c7b]">In </span>{prompt}</p> : null}
                       {answer ? <p className="mt-0.5 line-clamp-2 text-xs text-[#a9a693]"><span className="text-[#8f8c7b]">Out </span>{answer}</p> : null}
                       <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[10px] text-[#8f8c7b]">
-                        <span>{formatDuration(run.durationMs)}</span><span>{formatCost(run.totalCostUsd)}</span><span>{run.spanCount} steps</span>
+                        <span>{formatDuration(run.durationMs)}</span><span>{costText(run.totalCostUsd, run.unknownCostSteps)}</span><span>{run.spanCount} steps</span>
                         {runEndedFailed(run) ? <span className="text-[#FF8A8A]">{run.errorCount} errors</span> : null}
                         {run.modelId ? <span>{run.modelId}</span> : null}
                       </div>

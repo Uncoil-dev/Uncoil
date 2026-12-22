@@ -1,7 +1,8 @@
 "use client";
 
+import { UnpricedNote } from "../costs/unpriced-note";
 import { PageTitle } from "@/components/dashboard/page-title";
-import { compactNumber, formatCost, formatDuration, formatTime, relativeTime } from "../tracing/format";
+import { compactNumber, costNote, costText, formatDuration, formatTime, relativeTime } from "../tracing/format";
 import { FilterChips, GroupControls, GroupFooter } from "./group-controls";
 import type { GroupView } from "./group-view";
 import { RunCells } from "./pixel";
@@ -26,7 +27,7 @@ export function SessionsView({ view }: { view: GroupView }) {
               ["Runs", stats ? compactNumber(stats.runs) : "–", ""],
               ["Failed", stats ? compactNumber(stats.failedRuns) : "–", stats?.failedRuns ? "text-[#FF6B6B]" : ""],
               ["With errors", stats ? compactNumber(stats.groupsWithErrors) : "–", ""],
-              ["Cost", stats ? formatCost(stats.totalCostUsd) : "–", ""],
+              ["Cost", stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "–", ""],
               ["Tokens", stats ? compactNumber(stats.tokens) : "–", ""],
             ] as const).map(([label, value, tone]) => (
               <div key={label}><dt className="text-[10px] uppercase tracking-[0.16em] text-[#8f8c7b]">{label}</dt><dd className={`text-xl leading-7 ${tone}`}>{value}</dd></div>
@@ -36,6 +37,8 @@ export function SessionsView({ view }: { view: GroupView }) {
         <div className="mt-4"><GroupControls view={view} /></div>
         <FilterChips view={view} />
       </header>
+
+      <UnpricedNote projectId={view.projectId} unknownSteps={stats?.unknownCostSteps} />
 
       <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(320px,400px)_minmax(0,1fr)]">
         <main className={`min-w-0 border-[#2A2A25] lg:border-r ${selected ? "hidden lg:block" : ""}`}>
@@ -77,7 +80,7 @@ export function SessionsView({ view }: { view: GroupView }) {
                       <span>{compactNumber(row.runs)} runs</span>
                       {row.failedRuns ? <span className="text-[#FF8A8A]">{compactNumber(row.failedRuns)} failed</span> : null}
                       <span className="ml-auto">{row.spanSeconds ? formatDuration(row.spanSeconds * 1000) : ""}</span>
-                      <span>{formatCost(row.totalCostUsd)}</span>
+                      <span title={costNote(row.unknownCostSteps)}>{costText(row.totalCostUsd, row.unknownCostSteps)}</span>
                     </span>
                   </button>
                 </li>

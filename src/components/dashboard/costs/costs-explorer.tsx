@@ -5,7 +5,7 @@ import { FirstTraceEmpty } from "../first-trace-empty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
-import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
+import { compactNumber, downloadFile, formatDuration, toCsv, costNote } from "../tracing/format";
 import { useActivityPoll } from "@/hooks/use-activity-poll";
 import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { StartedAt } from "./started-at";
@@ -38,6 +38,8 @@ const FILTER_PARAMS = TABS.map((tab) => tab.param);
 const SLICE_COLORS = ["#F4D44D", "#E6E9EE", "#9AA3B2", "#6B7380", "#454C58", "#2C323B"];
 
 const money = formatCostUsd;
+/** Like money, but says when part of the sum is unknown. */
+const spent = (usd: number, unknownSteps: number | undefined) => (!unknownSteps ? money(usd) : usd > 0 ? `${money(usd)} + unknown` : "cost unknown");
 const percent = (value: number) => `${value >= 10 || value === 0 ? value.toFixed(0) : value.toFixed(1)}%`;
 
 function niceMax(value: number) {
@@ -184,8 +186,8 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     if (!data) return;
     const total = data.totals.costUsd;
     downloadFile(`costs-by-${tab.id}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(
-      [tab.label, "Cost USD", "Share %", "Calls", "Traces", "Input tokens", "Output tokens", "Avg latency ms"],
-      rows.map((row) => [row.key, row.costUsd, total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs)]),
+      [tab.label, "Cost USD", "Steps with unknown cost", "Share %", "Calls", "Traces", "Input tokens", "Output tokens", "Avg latency ms"],
+      rows.map((row) => [row.key, row.costUsd, row.unknownCostSteps ?? 0, total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs)]),
     ), "text/csv;charset=utf-8");
   }
 
@@ -239,23 +241,23 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           <section aria-label="Spend summary" className="grid grid-cols-[minmax(0,1fr)] border-b border-[#1F242C] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <div className="border-b border-[#1F242C] p-5 lg:border-b-0 lg:border-r">
               <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#6B7380]">Total spend · {range && !fixedWindow ? range.label.toLowerCase() : "selected window"}</div>
-              <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="total-spend">{money(totals.costUsd)}</div>
+              <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="total-spend" title={costNote(totals.unknownCostSteps)}>{spent(totals.costUsd, totals.unknownCostSteps)}</div>
               <div className="mt-3 font-mono text-xs text-[#8B93A1]">
-                {change?.kind === "tiny" ? `The period before had only ${money(data.previous.costUsd)}, too little for a percentage` : delta === null ? "No spend in the period before to compare with" : (
+                {totals.unknownCostSteps || data.previous.unknownCostSteps ? "Some costs are unknown, so there is no comparison with the period before" : change?.kind === "tiny" ? `The period before had only ${money(data.previous.costUsd)}, too little for a percentage` : delta === null ? "No spend in the period before to compare with" : (
                   <><span className={delta > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}>{delta > 0 ? "▲" : delta < 0 ? "▼" : "■"} {percent(Math.abs(delta))}</span> vs {money(data.previous.costUsd)} in the period before</>
                 )}
               </div>
               {projected !== null ? (
-                <div className="mt-2 font-mono text-xs text-[#8B93A1]" data-testid="month-end-projection">At this pace: <span className="text-[#E6E9EE]">{money(projected)}</span> by month end</div>
+                <div className="mt-2 font-mono text-xs text-[#8B93A1]" data-testid="month-end-projection">At this pace: <span className="text-[#E6E9EE]">{spent(projected, totals.unknownCostSteps)}</span> by month end</div>
               ) : null}
               <dl className="mt-6 grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C] font-mono text-xs">
                 {[
                   ["Traces", compactNumber(totals.traces)],
-                  ["Average per trace", totals.traces ? money(totals.costUsd / totals.traces) : "–"],
-                  ["Per successful trace", (() => { const rate = costPerSuccessfulTrace(totals.costUsd, totals.traces, totals.erroredTraces); return rate === null ? "–" : money(rate); })()],
+                  ["Average per trace", totals.traces ? spent(totals.costUsd / totals.traces, totals.unknownCostSteps) : "–"],
+                  ["Per successful trace", (() => { const rate = costPerSuccessfulTrace(totals.costUsd, totals.traces, totals.erroredTraces); return rate === null ? "–" : spent(rate, totals.unknownCostSteps); })()],
                   ["Failed traces", compactNumber(totals.erroredTraces)],
-                  ["Median / 95th trace", `${money(totals.p50TraceCostUsd)} / ${money(totals.p95TraceCostUsd)}`],
-                  ["Per 1K tokens", (() => { const rate = costPerThousandTokens(totals.costUsd, totals.inputTokens + totals.outputTokens); return rate === null ? "–" : money(rate); })()],
+                  ["Median / 95th trace", `${spent(totals.p50TraceCostUsd, totals.unknownCostSteps)} / ${spent(totals.p95TraceCostUsd, totals.unknownCostSteps)}`],
+                  ["Per 1K tokens", (() => { const rate = costPerThousandTokens(totals.costUsd, totals.inputTokens + totals.outputTokens); return rate === null ? "–" : spent(rate, totals.unknownCostSteps); })()],
                   ["Input tokens", compactNumber(totals.inputTokens)],
                   ["Output tokens", compactNumber(totals.outputTokens)],
                 ].map(([label, value]) => (
@@ -266,7 +268,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
             <RunningTotal series={series} running={running} hover={hover} onHover={setHover} />
           </section>
 
-          <UnpricedNote projectId={projectId} unpricedCalls={totals.unpricedCalls} modelCalls={totals.modelCalls} />
+          <UnpricedNote projectId={projectId} unknownSteps={totals.unknownCostSteps} />
           <CostChangePanel projectId={projectId} from={Number(apiParams.get("from"))} to={Number(apiParams.get("to"))} />
 
           <section aria-label="Spend over time" className="border-b border-[#1F242C] px-5 py-4">
@@ -317,7 +319,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                       <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(trace.inputTokens + trace.outputTokens)}</td>
                       <td className="py-1.5 text-right text-[#C9CED6]">{formatDuration(trace.durationMs)}</td>
                       <td className="py-1.5 pl-3 text-[#8B93A1]"><StartedAt value={trace.startedAt} clock={clock} /></td>
-                      <td className="py-1.5 pl-3"><div className="flex items-center justify-end gap-2"><span aria-hidden="true" className="h-1 flex-1 bg-[#1A1F27]"><span className="block h-full bg-[#F4D44D]" style={{ width: `${data.totals.maxTraceCostUsd > 0 ? (trace.costUsd / data.totals.maxTraceCostUsd) * 100 : 0}%` }} /></span><span className="w-20 text-right text-[#E6E9EE]">{money(trace.costUsd)}</span></div></td>
+                      <td className="py-1.5 pl-3"><div className="flex items-center justify-end gap-2"><span aria-hidden="true" className="h-1 flex-1 bg-[#1A1F27]"><span className="block h-full bg-[#F4D44D]" style={{ width: `${data.totals.maxTraceCostUsd > 0 ? (trace.costUsd / data.totals.maxTraceCostUsd) * 100 : 0}%` }} /></span><span className="min-w-20 whitespace-nowrap text-right text-[#E6E9EE]" title={costNote(trace.unknownCostSteps)}>{spent(trace.costUsd, trace.unknownCostSteps)}</span></div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -428,8 +430,8 @@ function Ledger({ rows, total, label, one, onPick }: { rows: CostGroup[]; total:
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.inputTokens)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.outputTokens)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{formatDuration(row.avgLatencyMs)}</td>
-                <td className="py-1.5 text-right text-[#C9CED6]">{rate === null ? "–" : money(rate)}</td>
-                <td className="py-1.5 pr-4 text-right text-[#E6E9EE]">{money(row.costUsd)}</td>
+                <td className="py-1.5 text-right text-[#C9CED6]">{rate === null ? "–" : spent(rate, row.unknownCostSteps)}</td>
+                <td className="whitespace-nowrap py-1.5 pr-4 text-right text-[#E6E9EE]" title={costNote(row.unknownCostSteps)}>{spent(row.costUsd, row.unknownCostSteps)}</td>
               </tr>
             );
           })}
@@ -473,8 +475,8 @@ function MetadataLedger({ metaKey, onKey, metadata }: { metaKey: string; onKey: 
                   <tr key={row.key} className="border-t border-[#1A1F27] hover:bg-[#0E1115]">
                     <td className="max-w-[260px] truncate py-1.5 pl-4 text-[#C9CED6]">{row.key}</td>
                     <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.traces)}</td>
-                    <td className="py-1.5 text-right text-[#C9CED6]">{money(row.avgCostPerRunUsd)}</td>
-                    <td className="py-1.5 pr-4 text-right text-[#E6E9EE]">{money(row.costUsd)}</td>
+                    <td className="py-1.5 text-right text-[#C9CED6]">{spent(row.avgCostPerRunUsd, row.unknownCostSteps)}</td>
+                    <td className="py-1.5 pr-4 text-right text-[#E6E9EE]" title={costNote(row.unknownCostSteps)}>{spent(row.costUsd, row.unknownCostSteps)}</td>
                   </tr>
                 ))}
               </tbody>

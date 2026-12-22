@@ -104,20 +104,86 @@ describe("UncoilTracingProcessor", () => {
     expect(by("trace_2").endUserId).toBeUndefined();
   });
 
-  it("fails the run when its last agent run failed, and not when a retry worked", async () => {
+  const boom = { message: "Error in agent run", data: { error: "Error: boom" } };
+  const begin = async (p: UncoilTracingProcessor) => p.onTraceStart({ traceId: "trace_1", name: "flow" });
+  const model = (id: string, parent: string) => span(id, parent, { type: "generation", input: [{ role: "user", content: "hi" }] });
+
+  it("fails the run when an agent run failed, and not when a retry worked", async () => {
     const p = new UncoilTracingProcessor({ client: telemetry });
-    const failure = { message: "Error in agent run", data: { error: "Error: boom" } };
-    await p.onTraceStart({ traceId: "trace_1", name: "flow" });
-    await step(p, span("k1", null, { type: "task", name: "flow" }), {}, failure);
+    await begin(p);
+    const task = span("k1", null, { type: "task", name: "flow" });
+    await p.onSpanStart(task);
+    await step(p, model("m1", "k1"));
+    await p.onSpanEnd({ ...task, error: boom });
     await p.onTraceEnd({ traceId: "trace_1" });
     expect(by("trace_1")).toMatchObject({ spanType: "error", errorMessage: "Error in agent run: Error: boom" });
 
     records.splice(0);
-    await p.onTraceStart({ traceId: "trace_1", name: "flow" });
-    await step(p, span("a1", null, { type: "agent", name: "bot" }), {}, failure);
+    await begin(p);
+    await step(p, span("a1", null, { type: "agent", name: "bot" }), {}, boom);
     await step(p, span("a2", null, { type: "agent", name: "bot" }));
     await p.onTraceEnd({ traceId: "trace_1" });
     expect(by("trace_1")).toMatchObject({ spanType: "run_end" });
     expect(by("trace_1").errorMessage).toBeUndefined();
+  });
+
+  it("keeps a failure when an agent that was already running in parallel succeeds later", async () => {
+    const p = new UncoilTracingProcessor({ client: telemetry });
+    await begin(p);
+    const bad = span("a1", null, { type: "agent", name: "bad" });
+    const good = span("a2", null, { type: "agent", name: "good" });
+    await p.onSpanStart(bad);
+    await p.onSpanStart(good);
+    await p.onSpanEnd({ ...bad, error: boom });
+    await p.onSpanEnd(good);
+    await p.onTraceEnd({ traceId: "trace_1" });
+    expect(by("trace_1").spanType).toBe("error");
+  });
+
+  it("completes the run when an agent copes with a failed agent it called as a tool", async () => {
+    const p = new UncoilTracingProcessor({ client: telemetry });
+    await begin(p);
+    const main = span("a1", null, { type: "agent", name: "main" });
+    const tool = span("f1", "a1", { type: "function", name: "ask", input: "" });
+    await p.onSpanStart(main);
+    await p.onSpanStart(tool);
+    await step(p, span("a2", "f1", { type: "agent", name: "sub" }), {}, boom);
+    await p.onSpanEnd(tool);
+    await p.onSpanEnd(main);
+    await p.onTraceEnd({ traceId: "trace_1" });
+    expect(by("trace_1").spanType).toBe("run_end");
+  });
+
+  it("completes a run whose turn limit was handled", async () => {
+    const p = new UncoilTracingProcessor({ client: telemetry });
+    await begin(p);
+    await step(p, span("a1", null, { type: "agent", name: "bot" }), {}, { message: "Max turns exceeded", data: { max_turns: 2 } });
+    await p.onTraceEnd({ traceId: "trace_1" });
+    expect(by("a1").errorMessage).toBe("Max turns exceeded");
+    expect(by("trace_1").spanType).toBe("run_end");
+  });
+
+  // With traceIncludeSensitiveData off, older Agents SDK versions leave inputs empty but still fill in data.error.
+  it("leaves the cause out when the runner hides sensitive data, even if an agent called as a tool does not", async () => {
+    const p = new UncoilTracingProcessor({ client: telemetry });
+    await begin(p);
+    const main = span("a1", null, { type: "agent", name: "main" });
+    const tool = span("f1", "a1", { type: "function", name: "ask", input: "", output: "" });
+    const sub = span("a2", "f1", { type: "agent", name: "sub" });
+    await p.onSpanStart(main);
+    await step(p, span("m0", "a1", { type: "generation" }));
+    await p.onSpanStart(tool);
+    await p.onSpanStart(sub);
+    await step(p, model("m1", "a2"));
+    await p.onSpanEnd({ ...sub, error: boom });
+    const secret = (message: string) => ({ message, data: { error: "Error: private text" } });
+    tool.spanData.output = "private text";
+    await p.onSpanEnd({ ...tool, error: secret("Error running tool") });
+    await p.onSpanEnd({ ...main, error: secret("Error in agent run") });
+    await p.onTraceEnd({ traceId: "trace_1" });
+    expect(by("a2").errorMessage).toBe("Error in agent run: Error: boom");
+    expect(by("f1").errorMessage).toBe("Error running tool");
+    expect(by("a1").errorMessage).toBe("Error in agent run");
+    expect(by("trace_1").errorMessage).toBe("Error in agent run");
   });
 });

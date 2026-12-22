@@ -2,14 +2,24 @@ import { observation, type Observation, type IntegrationOptions } from "./observ
 
 type Value = Record<string, any>;
 
-/** The SDK keeps a generic message ("Error running tool") and puts the real cause under data.error; show both. */
-function failureText(failure: Value): string {
-  const message = String(failure.message ?? "Agent step failed");
-  const cause = failure.data?.error;
-  // With sensitive data turned off the SDK sends the bare word "Error" as the cause, which says nothing.
-  if (typeof cause !== "string" || !cause || cause === "Error" || message.includes(cause)) return message;
-  return `${message}: ${cause}`;
-}
+/** A span that has started and not ended yet. */
+type LiveSpan = {
+  type: string;
+  parentId?: string;
+  /** Position in the order of starts and failures, to tell a retry from an agent run that was already going. */
+  startedAt: number;
+  /** Prompts, answers or tool inputs were seen here, so the runner has `traceIncludeSensitiveData` on. */
+  hasContent?: boolean;
+};
+/** An agent run that failed, with the spans it ran inside. */
+type Failure = { error: Error; at: number; inside: Set<string> };
+type TraceState = {
+  /** The session and user every step of the run carries. */
+  identity: { sessionId?: string; endUserId?: string };
+  failures: Failure[];
+  /** Error texts already sent for this run. */
+  sentErrors: Set<string>;
+};
 
 /**
  * Tracing processor for the OpenAI Agents SDK for JavaScript (`@openai/agents`). Register it once:
@@ -25,16 +35,80 @@ export class UncoilTracingProcessor {
   private steps = new Map<string, Observation>();
   /** Spans the processor does not record (such as turns) point at their own parent so children stay attached. */
   private aliases = new Map<string, string | undefined>();
-  /** Per trace: the session and user every step of that run carries. */
-  private identity = new Map<string, { sessionId?: string; endUserId?: string }>();
-  /** Per trace: how the agent run that ended last failed, if it did. */
-  private failures = new Map<string, Error | undefined>();
+  private live = new Map<string, LiveSpan>();
+  private traces = new Map<string, TraceState>();
+  private clock = 0;
   constructor(private options: IntegrationOptions = {}) {}
 
   private begin(runId: string, id: string, parent: string | undefined, type: string, name: string, model: string, input?: unknown) {
     const step = observation("openai-agents", model, input, this.options, { runId, spanId: id, parentSpanId: parent, root: parent === undefined, type, name });
-    Object.assign(step.data, this.identity.get(runId));
+    Object.assign(step.data, this.traces.get(runId)?.identity);
     this.steps.set(id, step);
+  }
+
+  /** Yields the live spans around a span, nearest first. */
+  private *around(span: Value): Generator<[string, LiveSpan]> {
+    for (let id = span.parentId; id; id = this.live.get(id)?.parentId) {
+      const live = this.live.get(id);
+      if (!live) return;
+      yield [id, live];
+    }
+  }
+
+  /**
+   * With `traceIncludeSensitiveData` off, some Agents SDK versions still put private error text under data.error.
+   * The flag itself is not on the span, but with it off there are no inputs or outputs either, so content on this
+   * step or its agent proves that it is on. An agent called by a tool can have its own setting: stop at tool spans.
+   */
+  private noteContent(span: Value) {
+    const data: Value = span.spanData ?? {};
+    const own = this.live.get(span.spanId);
+    if (!own || !["function", "generation", "response"].includes(data.type)) return;
+    // A tool's output can be the SDK's own error text, so only its input counts.
+    const content = data.type === "function" ? [data.input] : [data.input, data._input, data.output, data._response];
+    if (!content.some((value) => value && value.length !== 0)) return;
+    own.hasContent = true;
+    for (const [, live] of this.around(span)) {
+      if (live.type === "function") return;
+      live.hasContent = true;
+    }
+  }
+
+  private contentAllowed(span: Value): boolean {
+    if (this.live.get(span.spanId)?.hasContent) return true;
+    if (["agent", "task"].includes(span.spanData?.type)) return false;
+    for (const [, live] of this.around(span)) {
+      if (live.type === "function") return false;
+      if (live.type === "agent") return Boolean(live.hasContent);
+    }
+    return false;
+  }
+
+  /** The SDK keeps a generic message ("Error running tool") and puts the real cause under data.error; show both. */
+  private failureText(span: Value): string {
+    const message = String(span.error.message ?? "Agent step failed");
+    const sent = this.traces.get(span.traceId)?.sentErrors;
+    sent?.add(message);
+    const cause = span.error.data?.error;
+    if (typeof cause !== "string" || !cause || cause === "Error" || message.includes(cause)) return message;
+    // "Error: 400 bad request" repeats an inner step's "400 bad request", so nothing new leaves the process.
+    if (!this.contentAllowed(span) && !sent?.has(cause.replace(/^\w+: /, ""))) return message;
+    sent?.add(cause);
+    return `${message}: ${cause}`;
+  }
+
+  /**
+   * A trace has no error of its own, so its agent runs decide whether it failed. A failure stands until an agent run
+   * that started after it, or one that it ran inside, succeeds. One that was already going in parallel does not count.
+   */
+  private noteOutcome(span: Value, error: Error | undefined) {
+    const trace = this.traces.get(span.traceId);
+    const own = this.live.get(span.spanId);
+    if (!trace || !own || !["task", "agent"].includes(own.type)) return;
+    // Older versions leave this bare message on the agent when an errorHandlers.maxTurns handler answered instead.
+    const failed = error && span.error.message !== "Max turns exceeded";
+    trace.failures = trace.failures.filter((failure) => !failure.inside.has(span.spanId) && (failed || own.startedAt < failure.at));
+    if (failed) trace.failures.push({ error, at: ++this.clock, inside: new Set([...this.around(span)].map(([id]) => id)) });
   }
 
   async start() {}
@@ -42,26 +116,27 @@ export class UncoilTracingProcessor {
   async onTraceStart(trace: Value) {
     const meta: Value = trace.metadata ?? {};
     const user = meta.end_user_id ?? meta.user_id ?? meta.endUserId ?? meta.userId;
-    this.identity.set(trace.traceId, {
-      ...(trace.groupId ? { sessionId: String(trace.groupId) } : {}),
-      ...(user ? { endUserId: String(user) } : {}),
+    this.traces.set(trace.traceId, {
+      identity: { ...(trace.groupId ? { sessionId: String(trace.groupId) } : {}), ...(user ? { endUserId: String(user) } : {}) },
+      failures: [],
+      sentErrors: new Set(),
     });
     this.begin(trace.traceId, trace.traceId, undefined, "agent", trace.name ?? "agent", "");
   }
 
   async onTraceEnd(trace: Value) {
     const root = this.steps.get(trace.traceId);
-    const failure = this.failures.get(trace.traceId);
+    const failure = this.traces.get(trace.traceId)?.failures.slice(-1)[0];
     this.steps.delete(trace.traceId);
-    this.identity.delete(trace.traceId);
-    this.failures.delete(trace.traceId);
-    root?.finish(undefined, failure);
+    this.traces.delete(trace.traceId);
+    root?.finish(undefined, failure?.error);
   }
 
   async onSpanStart(span: Value) {
     const data: Value = span.spanData ?? {};
     const parent = this.aliases.has(span.parentId) ? this.aliases.get(span.parentId) : span.parentId ?? span.traceId;
     const kind = data.type;
+    this.live.set(span.spanId, { type: kind, parentId: span.parentId ?? undefined, startedAt: ++this.clock });
     if (!["agent", "function", "generation", "response", "handoff"].includes(kind)) {
       this.aliases.set(span.spanId, parent);
       return;
@@ -74,9 +149,10 @@ export class UncoilTracingProcessor {
 
   async onSpanEnd(span: Value) {
     this.aliases.delete(span.spanId);
-    const failure = span.error ? new Error(failureText(span.error)) : undefined;
-    // A trace has no error of its own. Its last agent run to end decides whether it failed, so a retry that works still counts as a success.
-    if (["task", "agent"].includes(span.spanData?.type) && this.steps.has(span.traceId)) this.failures.set(span.traceId, failure);
+    this.noteContent(span);
+    const failure = span.error ? new Error(this.failureText(span)) : undefined;
+    this.noteOutcome(span, failure);
+    this.live.delete(span.spanId);
     const step = this.steps.get(span.spanId);
     if (!step) return;
     this.steps.delete(span.spanId);
@@ -100,8 +176,8 @@ export class UncoilTracingProcessor {
   async shutdown() {
     this.steps.clear();
     this.aliases.clear();
-    this.identity.clear();
-    this.failures.clear();
+    this.live.clear();
+    this.traces.clear();
   }
 
   async forceFlush() {}

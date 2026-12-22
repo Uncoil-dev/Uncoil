@@ -111,6 +111,8 @@ export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean)
 
 /** How long a half-stored span is remembered: as long as the ingest routes remember a stored one. */
 const SPAN_PROGRESS_TTL_SECONDS = 24 * 60 * 60;
+/** Longer than an exporter keeps trying after its request was cut off. */
+const ROW_SAVED_TTL_SECONDS = 10 * 60;
 /** "row": the row is saved. "run" and "new-run": the run summary too, and whether this span opened the run. */
 type Progress = "row" | "run" | "new-run";
 const progressKeyOf = (span: SpanEvent) => `span-progress:${span.projectDocId}:${span.spanId}:${span.streamSequence ?? 0}:${span.createdAt}`;
@@ -168,6 +170,8 @@ export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: Span
   const refused = await storeRows(newRows);
   for (const span of newRows) if (!refused.has(span)) progress.set(span, "row");
   const saved = spans.filter((span) => progress.has(span));
+  // Written down before the summaries, so a server that stops halfway does not leave rows that the retry saves again.
+  await setStrings(newRows.filter((span) => progress.has(span)).map((span) => [progressKeyOf(span), "row"]), ROW_SAVED_TTL_SECONDS);
   saved.forEach((span) => onRowStored?.(span));
   const serverSecret = process.env.EVALUATION_INTERNAL_SECRET ?? "";
   try {

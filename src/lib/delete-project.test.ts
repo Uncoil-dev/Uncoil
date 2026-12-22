@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "convex/_generated/api";
+import authSchema from "../../convex/betterAuth/schema";
 import schema from "../../convex/schema";
 
 // The real database functions run against stand-ins for Stripe and trace storage, so each test checks what is left in all three.
@@ -45,6 +46,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 /** A project with traces, a paid monthly AI check level and an old plan next to the plan its owner's account already pays for. */
 async function setup() {
   const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("../../convex/betterAuth/**/*.ts"));
   const projectId = await t.run(async (ctx) => {
     await ctx.db.insert("billingAccounts", { ownerId: "owner", planTier: "pro", stripeSubscriptionId: "sub_account", stripeSubscriptionStatus: "active", updatedAt: 0 });
     return ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner", aiCheckLevel: 20_000, aiCheckLevelSubscriptionId: "sub_level", stripeSubscriptionId: "sub_extra", stripeSubscriptionStatus: "active" });

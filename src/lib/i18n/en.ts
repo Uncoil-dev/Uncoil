@@ -134,7 +134,7 @@ export const en: Copy = {
         ["SDKs, OpenTelemetry, HTTP", "Included", "Included", "Included", ""],
         ["Cost analytics", "Included", "Included", "Included", ""],
         ["Evaluations + datasets", "Included", "Included", "Included", ""],
-        ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops are in the SDK on every plan. OpenAI Agents and Mastra need a few extra lines of code to be stopped."],
+        ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops are in the SDK on every plan. OpenAI Agents and Mastra need a few extra lines of code to be stopped. LlamaIndex only gets a warning."],
         ["Prompt versions", "Included", "Included", "Included", ""],
         ["Alerts (email + Slack)", "—", "Included", "Included", "Alerts stay off on Free."],
         ["Ask AI", "Ready-made questions", "Any question", "Any question", ""],

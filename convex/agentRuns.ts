@@ -77,13 +77,15 @@ const QUIET_ANNOUNCE_MAX_AGE_MS = 24 * 60 * 60_000;
 
 /** How many earlier runs to read when judging whether an SDK sampled a run out. */
 const SAMPLING_EVIDENCE_RUNS = 100;
+/** How many whole runs among those count. Few, so that runs from before a lower sample rate drop out soon. */
+const SAMPLING_EVIDENCE_WHOLE_RUNS = 10;
 
 /**
  * Whether a run that only ever sent failed steps may be one its SDK did not keep. With a sample rate below 1 the
  * SDKs still send the failed steps of such a run, but never its good steps or its end, so it can look dead when it
- * went well. The SDKs do not send the rate. They keep a run when its bucket is below the rate, so one recent run in
- * the same environment that arrived whole with an equal or higher bucket proves this one was kept too. A project
- * with no whole run yet, such as one whose first agent fails at once, is taken to record everything.
+ * went well. The SDKs do not send the rate. They keep a run when its bucket is below the rate, so one of the newest
+ * whole runs in the same environment with an equal or higher bucket shows this one was kept too. A project with no
+ * whole run yet, such as one whose first agent fails at once, is taken to record everything.
  */
 async function looksSampledOut(ctx: MutationCtx, run: Doc<"agentRuns">, now: number) {
   if (run.hadGoodStep) return false;
@@ -94,7 +96,7 @@ async function looksSampledOut(ctx: MutationCtx, run: Doc<"agentRuns">, now: num
     .withIndex("by_projectId_environment_createdAt", (q) => q.eq("projectId", run.projectId).eq("environment", run.environment).lt("createdAt", before))
     .order("desc")
     .take(SAMPLING_EVIDENCE_RUNS);
-  const whole = recent.filter((other) => (other.hadGoodStep || other.status === "completed") && !other.testTrace && !isSetupCheckRun(other.runId));
+  const whole = recent.filter((other) => (other.hadGoodStep || other.status === "completed") && !other.testTrace && !isSetupCheckRun(other.runId)).slice(0, SAMPLING_EVIDENCE_WHOLE_RUNS);
   const bucket = sampleBucket(run.runId);
   return whole.length > 0 && whole.every((other) => sampleBucket(other.runId) < bucket);
 }

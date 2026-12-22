@@ -341,7 +341,7 @@ describe("an agent that dies midway", () => {
   describe("a run that only ever sent failed steps", () => {
     const byBucket = Array.from({ length: 40 }, (_, i) => `run-${i}`).sort((a, b) => sampleBucket(a) - sampleBucket(b));
     const low = byBucket[0], middle = byBucket[20], high = byBucket[39];
-    const dies = async (wholeRuns: { runId: string; environment?: string; testTrace?: boolean }[], runId: string) => {
+    const dies = async (wholeRuns: { runId: string; createdAt?: string; environment?: string; testTrace?: boolean }[], runId: string) => {
       const { t, pass, ruleEmails, projectId } = await setup();
       const step = (id: string, ok: boolean, extra: object = {}) => t.mutation(api.agentRuns.upsertRunFromSpan, {
         serverSecret, runId: id, projectId, costUsd: 0, spanType: ok ? "run_end" : "tool_call", spanId: `${id}-${ok}`, latencyMs: 1000,
@@ -369,6 +369,14 @@ describe("an agent that dies midway", () => {
 
     test("is left alone when only runs that sampling keeps sooner arrived whole", async () => {
       expect(await dies([{ runId: low }, { runId: middle }], high)).toEqual({ status: "running", emails: 0 });
+    });
+
+    test("is judged by the newest whole runs, so turning sampling on is noticed", async () => {
+      const ids = Array.from({ length: 900 }, (_, i) => `job-${i * 7919}`);
+      const before = ids.filter((id) => sampleBucket(id) > 0.5).slice(0, 60), after = ids.filter((id) => sampleBucket(id) < 0.1).slice(0, 20);
+      expect([before.length, after.length]).toEqual([60, 20]);
+      const older = new Date(Date.parse("2026-01-01T09:00:00.000Z")).toISOString();
+      expect(await dies([...before.map((runId) => ({ runId, createdAt: older })), ...after.map((runId) => ({ runId }))], middle)).toEqual({ status: "running", emails: 0 });
     });
 
     test("is not judged by setup traces or another environment", async () => {

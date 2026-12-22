@@ -26,7 +26,8 @@ type MastraSpan = {
   output?: unknown;
   errorInfo?: { message: string; id?: string; name?: string };
 };
-type MastraTracingEvent = { type: string; exportedSpan: MastraSpan };
+/** Mastra types a span's attributes per span type, which no single shape here matches, so the span is left open. */
+type MastraTracingEvent = { type: string; exportedSpan: any };
 
 /** Mastra span types that become Uncoil steps. Chunk, inference, processor and other internal spans are folded into their parent. */
 const SPAN_TYPES: Record<string, string> = {

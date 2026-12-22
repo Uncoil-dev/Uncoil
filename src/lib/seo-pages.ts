@@ -39,8 +39,8 @@ const [free, pro, team] = plans;
 
 export const uncoilPlans = [
   { name: free.name, price: "$0", includes: `${free.spans} spans a month, ${free.retention} of history, ${free.members} ${free.members === "1" ? "member" : "members"}, ${free.projects} projects` },
-  { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, evaluations, Slack alerts` },
-  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, release gates` },
+  { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, email and Slack alerts, remote kill switch` },
+  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, company sign-in, priority support` },
 ] as const;
 
 export const uncoilRows = {
@@ -82,7 +82,7 @@ export const comparisons: readonly Comparison[] = [
       { name: "Enterprise", price: "$2,499 a month", includes: "Audit logs, SCIM, custom rate limits, uptime SLA" },
     ],
     theirEdge: [
-      "Longer history. Langfuse keeps 90 days on Core and 3 years on Pro. Uncoil keeps 7, 30 or 90 days.",
+      `Longer history. Langfuse keeps 90 days on Core and 3 years on Pro. Uncoil keeps ${free.retention} on Free and ${pro.retention} on Pro and Team.`,
       "Open source and self-hostable (Docker Compose, Kubernetes, Terraform). Uncoil is open source (MIT) too, with a managed cloud or self-hosting.",
       "Prompt management, human annotation queues, a larger set of regions (US, EU, Japan, HIPAA) and a bigger community.",
       "A new AI Gateway in public beta, announced on its changelog on 4 November 2026.",
@@ -123,7 +123,7 @@ export const comparisons: readonly Comparison[] = [
       { q: "Is Uncoil a LangSmith alternative?", a: "Yes, for teams who want framework-neutral tracing, cost tracking and evaluation in one managed product." },
       { q: "Is there a free LangSmith alternative?", a: `Uncoil's Free plan covers ${free.spans} spans a month with ${free.retention} of history and no card. LangSmith's Developer plan is also free for one seat and up to 5k base traces a month; more seats need Plus at $39 per seat.` },
       { q: "Can I trace LangGraph without LangSmith?", a: "Yes. Uncoil's LangGraph handler is a standard LangChain callback, so it needs no LangSmith account or key. Unset LANGSMITH_TRACING if you only want traces in Uncoil." },
-      { q: "How long does LangSmith keep traces?", a: "LangSmith's pricing FAQ says base traces are kept for 14 days and extended traces for 180 days. Upgrading a trace to extended costs extra. Uncoil keeps 7 days on Free, 30 on Pro and 90 on Team." },
+      { q: "How long does LangSmith keep traces?", a: `LangSmith's pricing FAQ says base traces are kept for 14 days and extended traces for 180 days. Upgrading a trace to extended costs extra. Uncoil keeps ${free.retention} on Free and ${pro.retention} on Pro and Team.` },
       { q: "Does LangSmith charge per seat?", a: `Yes. Plus is $39 per seat per month. Uncoil Pro is a flat $${pro.monthly} a month for up to ${pro.members} members, and Team is a flat $${team.monthly} a month for up to ${team.members}.` },
     ],
     plans: [

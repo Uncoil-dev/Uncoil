@@ -40,10 +40,10 @@ describe("buildPlanCards", () => {
     expect(price(id, interval)).toBe(expected);
   });
 
-  it("shows no per-month note on Free and lists Prompt versions on Pro", () => {
+  it("shows no per-month note on Free and lists the kill switch on Pro", () => {
     const cards = buildPlanCards("monthly");
     expect(cards.find((c) => c.id === "free")?.note).toBeUndefined();
-    expect(cards.find((c) => c.id === "pro")?.features).toContain("Prompt versions");
+    expect(cards.find((c) => c.id === "pro")?.features).toContain("Remote kill switch");
   });
 
   it("keeps the span limit casing and Enterprise card", () => {
@@ -88,7 +88,9 @@ describe("change plan popup", () => {
   it("lists Pro and Team extras when jumping from Free to Team, without repeating AI checks", () => {
     const extras = addedFeatures("free", "team");
     expect(extras).toContain("Alerts (email + Slack)");
-    expect(extras).toContain("Release gates");
+    expect(extras).toContain("Company sign-in (SAML SSO)");
+    // Every plan has these, so an upgrade must not offer them as new.
+    expect(extras.filter((feature) => /Evaluations|Prompt versions|Release gates|reviews/.test(feature))).toEqual([]);
     expect(extras.some((feature) => feature.includes("AI checks"))).toBe(false);
   });
 

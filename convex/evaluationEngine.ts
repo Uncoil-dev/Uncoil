@@ -422,10 +422,11 @@ export const checkMonitors = internalMutation({
     const monitors = await monitorsFor(ctx, projectId, evaluatorId);
     if (!monitors.length) return;
     const earliest = now - Math.max(...monitors.map((monitor) => monitor.windowMinutes)) * 60_000;
+    // Live scores only: test-set answers share this table, and leaving them out before the limit keeps a big set from crowding live scores out.
     const recentResults = await ctx.db.query("evaluationResults")
       .withIndex("by_projectId", (q) => q.eq("projectId", projectId).gte("_creationTime", earliest))
       .order("desc")
-      .filter((q) => q.and(q.neq(q.field("status"), "skipped"), q.or(q.eq(q.field("runAt"), undefined), q.gte(q.field("runAt"), earliest))))
+      .filter((q) => q.and(q.eq(q.field("datasetItemId"), undefined), q.neq(q.field("status"), "skipped"), q.or(q.eq(q.field("runAt"), undefined), q.gte(q.field("runAt"), earliest))))
       .take(500);
     const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(100);
     const evaluatorNames = new Map(evaluators.map((item) => [item._id, item.name]));

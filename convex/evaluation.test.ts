@@ -429,6 +429,24 @@ test("grades given to runs from before the window do not move a monitor", async 
   expect((await alerts()).map((alert) => alert.message)).toEqual(["ids missing crossed 0.5 with 2 samples (0.500)."]);
 });
 
+test("answers to a test set do not move a monitor, and a big set does not push live scores out", async () => {
+  stubChat();
+  const { t, projectId, grade, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });
+  await grade("good", "id");
+  await t.run(async (ctx) => {
+    const evaluatorId = (await ctx.db.query("evaluators").first())!._id;
+    const jobId = await ctx.db.insert("evaluationJobs", { projectId, mode: "offline", status: "running", itemCount: 501, completedCount: 0, failedCount: 0, createdBy: "owner", createdAt: Date.now() });
+    const datasetId = await ctx.db.insert("datasets", { projectId, name: "set", createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() });
+    const datasetItemId = await ctx.db.insert("datasetItems", { projectId, datasetId, input: "q", createdAt: Date.now() });
+    for (let i = 0; i < 501; i++) await ctx.db.insert("evaluationResults", { projectId, jobId, evaluatorId, evaluatorVersion: 1, datasetItemId, value: false, dataType: "boolean", status: "failed", createdAt: Date.now() });
+  });
+  await grade("good-2", "id");
+  expect(await alerts()).toEqual([]);
+  await grade("bad", "bad");
+  await grade("bad-2", "bad");
+  expect((await alerts()).map((alert) => alert.message)).toEqual(["ids missing crossed 0.5 with 4 samples (0.500)."]);
+});
+
 test("a score exactly on the line, or an average with a low recovery line, still alerts", async () => {
   stubChat();
   const onTheLine = await monitored({ aggregation: "failure_rate", threshold: 1, recoveryThreshold: undefined });

@@ -404,11 +404,13 @@ describe("formatVerify", () => {
   it("says what a handful of runs shows so far, and what would settle it", () => {
     const few = { ...base, status: "too_early" as const, runsBefore: 4, failedBefore: 3, runsAfter: 3, runsNeeded: 17 };
     expect(formatVerify(few)).toContain("No repeat so far: 3 runs since, none failed the same way. Not proven yet: about 17 more clean runs would show it is fixed.");
-    expect(formatVerify({ ...few, status: "weak_baseline", failedBefore: 1, runsNeeded: null })).toContain("It failed only once before, so clean runs alone cannot rule out a rare error.");
+    expect(formatVerify({ ...few, status: "weak_baseline", failedBefore: 1, runsNeeded: null })).toContain("It failed only once in the earlier runs compared, so clean runs alone cannot rule out a rare error.");
     expect(formatVerify({ ...few, failedAfter: 1, runsNeeded: null })).toContain("Happened again: 1 of 3 runs since failed the same way.");
     expect(formatVerify({ ...few, runsAfter: 0, runsWithoutStep: 2 })).toContain("Not tested yet: 2 runs since, but none reached the step that failed.");
     expect(formatVerify({ ...few, runsAfter: 0, runsWithoutStep: 0 })).toContain("Not tested yet: no runs since.");
     expect(formatVerify({ ...few, otherErrorsAfter: 1 })).toContain("1 of 3 runs since failed at the same step with a different error.");
+    expect(formatVerify({ ...few, status: "still_failing", runsAfter: 0, failedElsewhere: 5, runsNeeded: null })).toContain("Still failing.\n5 runs since failed this way in another setup.");
+    expect(formatVerify({ ...few, status: "weak_baseline", runsBefore: 19, failedBefore: 5, runsAfter: 20, runsNeeded: 8, quietRunsBefore: 14 })).toContain("It had already stayed away for the last 14 runs before.");
     // An older server sends no runsNeeded: the earlier wording stays.
     expect(formatVerify({ ...few, runsNeeded: undefined })).toContain("Too early to tell: fewer than 20 runs since.");
   });

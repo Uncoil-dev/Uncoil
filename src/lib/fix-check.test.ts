@@ -424,7 +424,7 @@ describe.skipIf(!url)("cohort evidence", () => {
     const group = (await errorGroupOfRun(project, "before"))!;
     expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
       runsBefore: 2, failedBefore: 2, runsAfter: 1, failedAfter: 0,
-      lastFailedRunId: null, status: "too_early",
+      failedElsewhere: 1, lastFailedRunId: "wrong-env", status: "still_failing",
     });
   });
   it("verifies the cohort with the most failing runs when the failure spans several, and names it", async () => {
@@ -439,7 +439,7 @@ describe.skipIf(!url)("cohort evidence", () => {
     const group = (await errorGroupOfRun(project, "prod0"))!;
     const check = await checkFix(project, group, NOW - 10 * HOUR, NOW);
     expect(check).toMatchObject({
-      runsBefore: 20, failedBefore: 3, runsAfter: 20, failedAfter: 0, status: "fixed",
+      runsBefore: 20, failedBefore: 3, runsAfter: 20, failedAfter: 0, failedElsewhere: 1, lastFailedRunId: "stage-after", status: "still_failing",
       cohort: { environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 1 },
     });
   });
@@ -601,6 +601,58 @@ describe("fixStatus with only a handful of runs", () => {
     expect(runsNeeded({ runsBefore: 200, failedBefore: 4, runsAfter: 30, failedAfter: 0 })).toBe(120);
     expect(runsNeeded({ runsBefore: 4, failedBefore: 1, runsAfter: 3, failedAfter: 0 })).toBeNull();
     expect(runsNeeded({ ...small, runsAfter: 3, failedAfter: 1 })).toBeNull();
+  });
+});
+
+describe.skipIf(!url)("answers that must not read as fixed", () => {
+  const runs = (prefix: string, count: number, from: number, to: number, step: Partial<Step> = {}): Step[] =>
+    Array.from({ length: count }, (_, i) => ({ run: `${prefix}${i}`, hoursAgo: from - ((from - to) * i) / count, ...step }));
+  const check = async (name: string, run: string, steps: Step[]) => {
+    const project = `${P}_not_${name}`;
+    await insert(steps, project);
+    return checkFix(project, (await errorGroupOfRun(project, run))!, NOW - HOUR, NOW);
+  };
+  const error = "same timeout";
+
+  it("reports the same error in another setup, seen before the fix or not", async () => {
+    const staging = [...runs("s", 10, 9, 3, { error, environment: "staging" }), ...runs("a", 20, 0.9, 0.5, { environment: "staging" })];
+    expect(await check("known_setup", "p0", [...staging, ...runs("p", 4, 9, 3, { error }), ...runs("q", 5, 0.4, 0.1, { error })])).toMatchObject({
+      runsAfter: 20, failedAfter: 0, failedElsewhere: 5, status: "still_failing", runsNeeded: null, lastFailedRunId: "q4",
+    });
+    expect(await check("new_setup", "s0", [...staging, ...runs("q", 5, 0.4, 0.1, { error })])).toMatchObject({ failedElsewhere: 5, status: "still_failing" });
+  });
+
+  it("reports runs of a renamed agent that still fail, and failures no setup can be named for", async () => {
+    expect(await check("renamed", "s0", [...runs("s", 10, 9, 3, { error }), ...runs("a", 20, 0.9, 0.1, { error, trace: "agent2" })])).toMatchObject({ runsAfter: 0, failedElsewhere: 20, status: "still_failing" });
+    const unnamed = { error, trace: "", operation: "" };
+    expect(await check("unnamed", "s0", [...runs("s", 3, 9, 3, unnamed), ...runs("a", 2, 0.9, 0.1, unnamed)])).toMatchObject({ failedElsewhere: 2, status: "still_failing" });
+  });
+
+  it("keeps recovered when a retry also saved the runs in the other setup, but not when one ended on the error", async () => {
+    const saved = (list: Step[]) => list.flatMap((step) => [step, { ...step, error: undefined, spanType: "run_end" }]);
+    const steps = [...runs("b", 10, 9, 3, { error }), ...saved(runs("a", 20, 0.9, 0.1, { error })), ...saved(runs("s", 2, 0.5, 0.1, { error, environment: "staging" }))];
+    expect(await check("retry_all", "b0", steps)).toMatchObject({ failedElsewhere: 2, status: "recovered" });
+    expect(await check("retry_some", "b0", [...steps, { run: "dead", hoursAgo: 0.2, error, environment: "staging" }])).toMatchObject({ failedElsewhere: 3, status: "still_failing" });
+  });
+
+  it("checks the agent's own error when it differs from the tool error inside it", async () => {
+    const nested = (prefix: string, count: number, from: number, to: number, tool?: string) => runs(prefix, count, from, to).flatMap((step): Step[] => [
+      { ...step, hoursAgo: step.hoursAgo! + 0.01, operation: "agent", spanType: "error", error: "max steps reached" }, { ...step, parent: `@${step.run}`, error: tool },
+    ]);
+    // insert() numbers span ids by position, so point each tool step at the agent step right before it.
+    const steps = [...nested("s", 10, 9, 3, error), ...nested("a", 20, 0.9, 0.1)].map((step, i) => (step.parent ? { ...step, parent: `${step.run}-${i - 1}` } : step));
+    expect(await check("own_error", "s0", steps)).toMatchObject({ runsAfter: 20, failedAfter: 20, status: "still_failing", cohort: { toolName: "agent" } });
+  });
+
+  it("asks for more clean runs than the error already stayed away for before the fix", async () => {
+    const burst = [...runs("b", 5, 125, 120, { error }), ...runs("c", 14, 110, 3)];
+    expect(await check("stopped", "b0", [...burst, ...runs("a", 20, 0.9, 0.1)])).toMatchObject({ runsBefore: 19, failedBefore: 5, quietRunsBefore: 14, runsAfter: 20, status: "weak_baseline", runsNeeded: 8 });
+    expect(await check("stopped_long", "b0", [...runs("b", 10, 225, 220, { error }), ...runs("c", 45, 200, 3), ...runs("a", 20, 0.9, 0.1)])).toMatchObject({ status: "weak_baseline", runsNeeded: 70 });
+  });
+
+  it("does not count runs where the step failed with a different error, also with 20 or more earlier runs", async () => {
+    const earlier = runs("b", 25, 200, 3).map((step, i) => (i % 2 ? { ...step, error } : step));
+    expect(await check("other_error", "b1", [...earlier, ...runs("a", 20, 0.9, 0.1, { error: "bad gateway" })])).toMatchObject({ otherErrorsAfter: 20, status: "weak_baseline", runsNeeded: 20 });
   });
 });
 

@@ -159,12 +159,21 @@ describe("ErrorGroupsPanel", () => {
       expect(fixCheckLine({ ...few, otherErrorsAfter: 2 }, clock)).toContain("2 failed at the same step with a different error.");
     });
     it("names a way to be sure when the error was seen too rarely for clean runs to settle it", () => {
-      expect(fixCheckLine({ ...few, runsBefore: 1, failedBefore: 1, runsNeeded: null }, clock)).toContain("It failed only once before, so clean runs alone cannot rule out a rare error. Run the input that failed before to be sure.");
+      expect(fixCheckLine({ ...few, runsBefore: 1, failedBefore: 1, runsNeeded: null }, clock)).toContain("It failed only once in the earlier runs compared, so clean runs alone cannot rule out a rare error. Run the input that failed before to be sure.");
     });
     it("says it happened again, and not that it is fixed, when one of the few runs failed", () => {
       const line = fixCheckLine({ ...few, failedAfter: 1, runsNeeded: null, latestRunFailed: true }, clock);
       expect(line).toContain("Happened again · 1 of 3 runs since resolution 5m ago failed the same way, previously 3 of 4. The latest run failed this way.");
       expect(line).not.toContain("fixed");
+    });
+    it("says still failing when the same error hit another setup, with or without runs in the checked one", () => {
+      const elsewhere = { ...few, status: "still_failing" as const, runsNeeded: null, failedElsewhere: 5 };
+      expect(fixCheckLine({ ...elsewhere, runsAfter: 0, runsWithoutStep: 0 }, clock)).toContain("Still failing · 5 runs since resolution 5m ago failed the same way in another setup.");
+      expect(fixCheckLine({ ...elsewhere, runsAfter: 20 }, clock)).toContain("Still failing · 0 of 20 runs in the checked setup hit this error since resolution 5m ago, previously 3 of 4. 5 runs failed the same way in another setup.");
+      expect(fixCheckLine({ ...elsewhere, runsBefore: 0, failedBefore: 0, runsAfter: 0 }, clock)).toContain("Error seen again");
+    });
+    it("says when the error had already stopped before the fix", () => {
+      expect(fixCheckLine({ ...few, status: "weak_baseline", runsBefore: 19, failedBefore: 5, runsAfter: 20, runsNeeded: 8, quietRunsBefore: 14 }, clock)).toContain("It had already stayed away for the last 14 runs before.");
     });
     it("tells runs that never reached the step from no runs at all", () => {
       const missed = fixCheckLine({ ...few, runsBefore: 120, failedBefore: 9, runsAfter: 0, runsNeeded: 40, runsWithoutStep: 2, cohort: { environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 0 } }, clock);

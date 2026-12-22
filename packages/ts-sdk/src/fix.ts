@@ -74,6 +74,10 @@ export interface VerifyResult {
   otherErrorsAfter?: number;
   /** Only when no run since reached the failing step: runs since in the same environment and trace name that did not reach it. */
   runsWithoutStep?: number;
+  /** Runs since the fix that failed this way in a setup other than the compared one. Any of them rules out "fixed". Missing from older servers. */
+  failedElsewhere?: number;
+  /** Only when the last 30 days were compared: runs right before the fix, after the last failure. */
+  quietRunsBefore?: number;
   /** came_back because the fix held for a clean stretch and the failure then returned. */
   returned?: boolean;
   /** The newest run since the fix failed this way, whatever the status. Missing from older servers. */
@@ -122,9 +126,10 @@ function unproven(result: VerifyResult): string {
   }
   if (failedAfter > 0) return `Happened again: ${rate(failedAfter, runsAfter)} since failed the same way. Too little seen to tell whether it happens less often.`;
   const seen = `No repeat so far: ${runsAfter} run${runsAfter === 1 ? "" : "s"} since, none failed the same way.`;
+  const quiet = (result.quietRunsBefore ?? 0) > 10 ? ` It had already stayed away for the last ${result.quietRunsBefore} runs before.` : "";
   return runsNeeded
-    ? `${seen} Not proven yet: about ${runsNeeded} more clean run${runsNeeded === 1 ? "" : "s"} would show it is fixed.`
-    : `${seen} It failed only ${failedBefore === 1 ? "once" : `${failedBefore} times`} before, so clean runs alone cannot rule out a rare error. Run the input that failed before to be sure.`;
+    ? `${seen}${quiet} Not proven yet: about ${runsNeeded} more clean run${runsNeeded === 1 ? "" : "s"} would show it is fixed.`
+    : `${seen}${quiet} It failed only ${failedBefore === 1 ? "once" : `${failedBefore} times`} in the earlier runs compared, so clean runs alone cannot rule out a rare error. Run the input that failed before to be sure.`;
 }
 
 export function formatVerify(result: VerifyResult): string {
@@ -146,11 +151,12 @@ export function formatVerify(result: VerifyResult): string {
     ? `The first ${result.cleanRunsAfter} runs since were clean, then ${rate(result.failedAfter, result.runsSinceReturn)} failed this way.`
     : "";
   const saved = result.recoveredAfter ? `A retry saved ${result.recoveredAfter} of those since, ${result.recoveredBefore ?? 0} before.` : "";
+  const elsewhere = result.failedElsewhere ? `${result.failedElsewhere} run${result.failedElsewhere === 1 ? "" : "s"} since failed this way in another setup.` : "";
   const other = result.otherErrorsAfter ? `${rate(result.otherErrorsAfter, result.runsAfter)} since failed at the same step with a different error.` : "";
   const recent = result.recent ? `Last ${result.recent.hours} hours: ${rate(result.recent.failed, result.recent.runs)} failed this way.` : "";
   const cohort = result.cohort;
   const setup = cohort
     ? `Checked ${[cohort.environment || "no environment", cohort.traceName || "unnamed trace", cohort.toolName && cohort.modelId ? `${cohort.toolName} (${cohort.modelId})` : cohort.toolName || cohort.modelId || "no tool or model"].join(" · ")}.${cohort.others > 0 ? ` Also seen in ${cohort.others} other ${cohort.others === 1 ? "setup" : "setups"}, not checked.` : ""}`
     : "";
-  return [verdict, latest, counts, returned, saved, other, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
+  return [verdict, elsewhere, latest, counts, returned, saved, other, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
 }

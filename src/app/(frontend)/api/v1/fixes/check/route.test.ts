@@ -30,7 +30,7 @@ function answer({ group, release }: { group: string | null; release: string | nu
     if (sql.includes("min(createdAt) AS first")) return [{ first: release ?? "1970-01-01 00:00:00", n: release ? 3 : 0 }];
     if (sql.includes("count() OVER () AS cohorts")) return [{ environment: "prod", traceName: "agent", operation: '["search",""]', cohorts: 1 }];
     checkSql.push(sql);
-    return [{ runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, lastFailedRunId: "", lastFailedAt: "1970-01-01 00:00:00" }];
+    return [{ runsSameLength: 120, runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, lastFailedRunId: "", lastFailedAt: "1970-01-01 00:00:00" }];
   });
 }
 const failing = [{ spanId: "s1", parentSpanId: "", spanType: "tool", toolName: "search", modelId: "", errorType: "TimeoutError", errorMessage: "timed out" }];
@@ -66,7 +66,7 @@ describe("/api/v1/fixes/check", () => {
   it("returns the fields the OpenAPI document and the SDK type name, with a readable cohort", async () => {
     const { check } = await (await get("?runId=r1")).json();
     const schema = openApiV1.components.schemas.FixCheck;
-    expect(Object.keys(check).sort()).toEqual(Object.keys(schema.properties).filter((key) => !["recent", "runsWithoutStep"].includes(key)).sort());
+    expect(Object.keys(check).sort()).toEqual(Object.keys(schema.properties).filter((key) => !["recent", "runsWithoutStep", "quietRunsBefore"].includes(key)).sort());
     expect(Object.keys(check.cohort).sort()).toEqual([...schema.properties.cohort.required].sort());
     expect(check.cohort).toEqual({ environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 0 });
   });

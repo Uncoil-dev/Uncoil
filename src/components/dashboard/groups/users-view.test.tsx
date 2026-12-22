@@ -66,7 +66,9 @@ describe("Users spend shares", () => {
     } as unknown as GroupView;
     const html = renderToStaticMarkup(<UsersView view={view} />);
     expect(html).toContain('aria-label="Cost share: user-1 10%"');
-    expect(html).toContain("10% of spend");
+    expect(html).toContain("10% of user spend");
+    // Runs without a user id are outside the base, so the sentence must not claim all spend.
+    expect(html).toContain("of spend with a user id comes from");
     expect(html).toContain("Everyone else 90%");
   });
 });

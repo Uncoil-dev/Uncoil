@@ -62,7 +62,7 @@ export function UsersView({ view }: { view: GroupView }) {
   const { rows, stats, selected, loading, data, error, fresh, clock, update, sort, direction, page, pageSize } = view;
   const maxRuns = Math.max(1, ...rows.map((row) => row.runs));
   const totalCost = stats?.totalCostUsd ?? 0;
-  // Bar shares are of all matching spend, the same base as the rows; "Everyone else" includes other pages.
+  // Bar and row shares are of the spend by matching users (runs without a user id are not in it); "Everyone else" includes other pages.
   const pageCost = rows.reduce((sum, row) => sum + row.totalCostUsd, 0);
   const barCost = Math.max(pageCost, totalCost);
   const byCost = [...rows].sort((a, b) => b.totalCostUsd - a.totalCostUsd).filter((row) => row.totalCostUsd > 0);
@@ -108,7 +108,7 @@ export function UsersView({ view }: { view: GroupView }) {
         <section aria-label="Where the spend goes" className="border-b border-[#1F242C] px-5 py-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Where the spend goes</h2>
-            <p className="text-[12px]"><span className="font-semibold">{percent(topShare)}</span> of all spend comes from {sort === "totalCostUsd" && direction === "desc" && page === 0 ? `the top ${Math.min(3, byCost.length)}` : `${Math.min(3, byCost.length)}`} {byCost.length === 1 ? "user" : "users"}{sort === "totalCostUsd" && direction === "desc" && page === 0 ? "" : " on this page"}.</p>
+            <p className="text-[12px]"><span className="font-semibold">{percent(topShare)}</span> of {view.filters.length ? "the matching users' spend" : "spend with a user id"} comes from {sort === "totalCostUsd" && direction === "desc" && page === 0 ? `the top ${Math.min(3, byCost.length)}` : `${Math.min(3, byCost.length)}`} {byCost.length === 1 ? "user" : "users"}{sort === "totalCostUsd" && direction === "desc" && page === 0 ? "" : " on this page"}.</p>
           </div>
           <div role="img" aria-label={`Cost share: ${top.map((row) => `${row.id} ${percent(row.totalCostUsd / barCost)}`).join(", ")}`} className="mt-3 flex h-7 border border-[#1F242C]">
             {top.map((row, index) => <span key={row.id} className="h-full min-w-[3px]" style={{ width: `${(row.totalCostUsd / barCost) * 100}%`, background: SHARES[index] }} />)}
@@ -177,7 +177,7 @@ export function UsersView({ view }: { view: GroupView }) {
                         <td className="px-3 py-3"><FailureMeter row={row} /></td>
                         <td className="px-3 py-3 text-right font-mono text-[13px]">{compactNumber(row.others)}</td>
                         <td className="px-3 py-3 text-right font-mono text-[13px]">{compactNumber(row.inputTokens + row.outputTokens)}</td>
-                        <td className="px-3 py-3 text-right"><span className="font-mono text-[13px] font-semibold">{formatCost(row.totalCostUsd)}</span>{totalCost > 0 ? <span className="block font-mono text-[10px] text-[#8B93A1]">{percent(row.totalCostUsd / totalCost)} of spend</span> : null}</td>
+                        <td className="px-3 py-3 text-right"><span className="font-mono text-[13px] font-semibold">{formatCost(row.totalCostUsd)}</span>{totalCost > 0 ? <span className="block font-mono text-[10px] text-[#8B93A1]">{percent(row.totalCostUsd / totalCost)} of {view.filters.length ? "matches" : "user spend"}</span> : null}</td>
                         <td className="px-3 py-3 pr-5 text-right font-mono text-[11px] text-[#8B93A1]" title={formatTime(row.lastSeenAt)}>{relativeTime(row.lastSeenAt, clock)}</td>
                         <td className="py-3 pr-5 text-right"><a href={userRunsHref(view.basePath, row.id)} aria-label={`Open ${row.id} in Tracing`} className="whitespace-nowrap font-mono text-[11px] uppercase underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#F4D44D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F4D44D]">Runs →</a></td>
                       </tr>

@@ -68,7 +68,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
                 ["Cost", formatCost(row.totalCostUsd), ""],
                 ["Tokens", compactNumber(row.inputTokens + row.outputTokens), ""],
                 ["Active for", row.spanSeconds ? formatDuration(row.spanSeconds * 1000) : "–", ""],
-                ["Share of spend", share === null ? "–" : `${Math.round(share * 100)}%`, "text-[#f4d44d]"],
+                [view.filters.length ? "Share of matches" : "Share of user spend", share === null ? "–" : `${Math.round(share * 100)}%`, "text-[#f4d44d]"],
               ] as const).map(([label, value, tone], index) => (
                 <div key={label} className={`px-4 py-3 ${index % 3 ? "border-l border-[#2A2A25]" : ""} ${index > 2 ? "border-t border-[#2A2A25]" : ""}`}>
                   <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8f8c7b]">{label}</dt>

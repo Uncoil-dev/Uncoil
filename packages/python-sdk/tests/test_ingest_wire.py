@@ -337,12 +337,17 @@ def test_steps_over_the_per_minute_limit_wait_and_each_arrives_once(tmp_path):
 
 def test_flush_returns_at_once_when_the_pause_is_longer_than_its_timeout(tmp_path):
     import time
-    client, _ = limited_client(LimitedServer(limit=1, window=30.0), str(tmp_path))
-    for i in range(5):
-        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    server = LimitedServer(limit=4, window=4.0)
+    client, _ = limited_client(server, str(tmp_path))
+    ids = [f"s{i}" for i in range(5)]
+    for span_id in ids:
+        client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
     started = time.monotonic()
-    assert client.flush(10) is False
-    assert time.monotonic() - started < 2
+    assert client.flush(3) is False
+    assert time.monotonic() - started < 1
+    # A step left waiting would also make uncoil.flush(), which covers every client, return False in later tests.
+    assert client.flush(20)
+    assert server.ids == ids
 
 
 def test_a_used_up_plan_is_not_asked_again_for_the_same_step(tmp_path):

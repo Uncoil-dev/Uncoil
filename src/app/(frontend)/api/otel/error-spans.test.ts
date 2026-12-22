@@ -22,6 +22,8 @@ const stubs: Record<string, string> = {
     export const inngest = { send: async (event) => { globalThis.__sent.push(event); } };`,
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const consumeBatchLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const returnRateLimit = async () => undefined;
     export const claimOnce = async () => true;
     export const getStrings = async (keys) => keys.map(() => null);
     export const extendClaim = async () => true;

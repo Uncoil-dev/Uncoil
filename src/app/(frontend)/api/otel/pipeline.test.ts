@@ -24,6 +24,13 @@ vi.mock("@/lib/inngest", () => ({ inngest: { send: async () => undefined } }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: async (where: string) => { services.problems.push(where); } }));
 vi.mock("@/lib/transactional-email", () => ({ sendTransactionalEmail: async () => undefined }));
 vi.mock("@/lib/redis-cache", () => ({
+  // Same rule as the Redis script, without the clock: a batch that starts below the limit gets in whole.
+  consumeBatchLimit: async (key: string, amount: number, limit: number) => {
+    const used = services.counters.get(key) ?? 0;
+    if (used >= limit) return { allowed: false, remaining: 0, retryAfterSeconds: 60 };
+    services.counters.set(key, used + amount);
+    return { allowed: true, remaining: Math.max(0, limit - used - amount), retryAfterSeconds: 60 };
+  },
   consumeRateLimit: async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 }),
   reserveQuota: async (key: string, amount: number, limit: number) => {
     const used = services.counters.get(key) ?? 0;
@@ -232,6 +239,35 @@ test("steps that could not be stored count only once the exporter's retry stores
   await send(plan, lookup, httpCall, root());
   expect(services.stored.map((row) => row.spanId).sort()).toEqual(["lookup", "plan", "root"]);
   expect(counted()).toEqual([3, 3]);
+});
+
+/** One run of `count` steps, its root last: the size of batch that OpenTelemetry exporters send by default is 512. */
+const batchOf = (count: number) => [...Array.from({ length: count - 1 }, (_, index) => span(`step${index}`, "root", 10 + index, 20 + index)), root()];
+
+test("a full exporter batch on Free is stored whole and once, and the steps after it wait for the per-minute limit", async () => {
+  await send(...batchOf(512));
+  expect(counted()).toEqual([512, 512]);
+  expect(new Set(services.stored.map((row) => row.spanId)).size).toBe(512);
+  expect(await post(lookup)).toBe(429);
+  expect(await post(...batchOf(512))).toBe(429);
+  expect(counted()).toEqual([512, 512]);
+});
+
+test("a full batch whose storage failed halfway gets in when it is sent again, and is still stored once", async () => {
+  services.storageDownFor = "step300";
+  expect(await post(...batchOf(512))).toBe(503);
+  expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
+  expect(services.stored.length).toBeGreaterThan(250);
+  expect(services.stored.length).toBeLessThan(400);
+  // Only one failed export a minute gets its room back.
+  expect(await post(...batchOf(512))).toBe(503);
+  expect(await post(...batchOf(512))).toBe(429);
+  expect(services.problems.splice(0)).toHaveLength(1);
+  services.counters.forEach((_, key) => key.startsWith("ingest:") && services.counters.delete(key));
+  services.storageDownFor = "";
+  await send(...batchOf(512));
+  expect(new Set(services.stored.map((row) => row.spanId)).size).toBe(512);
+  expect(counted()).toEqual([512, 512]);
 });
 
 test("an export over the monthly limit stores and counts nothing, and one that fits is taken up to the limit", async () => {

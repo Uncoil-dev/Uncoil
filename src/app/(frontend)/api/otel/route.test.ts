@@ -38,6 +38,8 @@ const stubs: Record<string, string> = {
     export const reportHandledError = async (where) => { globalThis.__reported.push(where); };`,
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const consumeBatchLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const returnRateLimit = async () => undefined;
     export const claimOnce = async (key) => {
       if (globalThis.__claims.has(key)) return false;
       globalThis.__claims.add(key);

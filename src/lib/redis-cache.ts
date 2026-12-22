@@ -144,7 +144,40 @@ export async function reserveQuota(key: string, amount: number, limit: number, w
   return { allowed: Number(granted) === 1, used: Number(used), remaining: Math.max(0, normalizedLimit - Number(used)) };
 }
 
-/** Gives back part of a count taken by `consumeRateLimit`, never below zero. A missing key (expired window) is left alone. */
+/**
+ * Per-minute limit for a request that carries many items at once, on the same counter as `consumeRateLimit`. A batch that starts
+ * while there is room is let in whole, also when it is bigger than the limit: exporters drop a batch they cannot send within
+ * seconds, so refusing it would lose it. What goes over the limit is paid back: the window stays full for as much longer as the
+ * extra items need at the normal rate, so the average never passes the limit. A refused batch changes nothing.
+ */
+export async function consumeBatchLimit(key: string, amount: number, limit: number, windowSeconds: number) {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  const normalizedAmount = Math.max(1, Math.floor(amount));
+  const normalizedLimit = Math.max(1, Math.floor(limit));
+  const normalizedWindow = Math.max(1, Math.floor(windowSeconds));
+  const [granted, used, leftMs] = (await client.eval(
+    `local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+     local limit = tonumber(ARGV[2])
+     local window = tonumber(ARGV[3])
+     local left = redis.call('PTTL', KEYS[1])
+     if current >= limit and left >= 0 then return {0, current, left} end
+     local total = redis.call('INCRBY', KEYS[1], ARGV[1])
+     if left < 0 or total > limit then
+       left = (left < 0 and window or left) + math.ceil(math.max(0, total - limit) * window / limit)
+       redis.call('PEXPIRE', KEYS[1], left)
+     end
+     return {1, total, left}`,
+    { keys: [key], arguments: [String(normalizedAmount), String(normalizedLimit), String(normalizedWindow * 1_000)] },
+  )) as [number, number, number];
+  return {
+    allowed: Number(granted) === 1,
+    remaining: Math.max(0, normalizedLimit - Number(used)),
+    retryAfterSeconds: Math.max(1, Math.ceil(Number(leftMs) / 1_000)),
+  };
+}
+
+/** Gives back part of a count taken by `consumeRateLimit` or `consumeBatchLimit`, never below zero. A missing key (expired window) is left alone. */
 export async function returnRateLimit(key: string, amount: number) {
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");

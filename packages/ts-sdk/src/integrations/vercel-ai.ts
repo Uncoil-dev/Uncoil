@@ -6,17 +6,22 @@ type Value = Record<string, any>; // The AI SDK changes its result shapes betwee
 const countOf = (value: unknown) => (value && typeof value === "object" ? (value as Value).total : value);
 
 // Cache and reasoning breakdowns go under input_token_details / output_token_details (the LangChain shape) so they reach
-// span metadata without being added to the totals a second time: the AI SDK totals already include them.
-function usageOf(usage: Value = {}) {
+// span metadata without being added to the totals a second time: the AI SDK totals already include them. The exception is
+// AI SDK v5 and older with Claude or Bedrock, where the input is a plain number that leaves cached tokens out.
+const EXCLUDES_CACHED = /^(anthropic|vertex\.anthropic|bedrock|amazon-bedrock)\b/;
+function usageOf(usage: Value = {}, provider: unknown, providerMetadata: Value = {}) {
   const nested = (value: unknown, key: string) => (value && typeof value === "object" ? (value as Value)[key] : undefined);
   const present = (details: Value) => Object.fromEntries(Object.entries(details).filter(([, count]) => typeof count === "number"));
+  const { anthropic, bedrock } = providerMetadata;
   const input = present({
-    cache_read: nested(usage.inputTokens, "cacheRead") ?? usage.cachedInputTokens,
-    cache_write: nested(usage.inputTokens, "cacheWrite"),
+    cache_read: nested(usage.inputTokens, "cacheRead") ?? usage.cachedInputTokens ?? anthropic?.cacheReadInputTokens ?? bedrock?.usage?.cacheReadInputTokens,
+    cache_write: nested(usage.inputTokens, "cacheWrite") ?? anthropic?.cacheCreationInputTokens ?? bedrock?.usage?.cacheWriteInputTokens,
   });
+  const total = countOf(usage.inputTokens) ?? usage.promptTokens ?? 0;
+  const apart = typeof usage.inputTokens !== "object" && EXCLUDES_CACHED.test(String(provider));
   const output = present({ reasoning: nested(usage.outputTokens, "reasoning") ?? usage.reasoningTokens });
   return {
-    input_tokens: countOf(usage.inputTokens) ?? usage.promptTokens ?? 0,
+    input_tokens: apart ? Number(total) + (input.cache_read ?? 0) + (input.cache_write ?? 0) : total,
     output_tokens: countOf(usage.outputTokens) ?? usage.completionTokens ?? 0,
     ...(Object.keys(input).length ? { input_token_details: input } : {}),
     ...(Object.keys(output).length ? { output_token_details: output } : {}),
@@ -66,7 +71,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
       const obs = start(model, params);
       try {
         const result = await doGenerate();
-        if (result.usage) obs.usage(usageOf(result.usage));
+        if (result.usage) obs.usage(usageOf(result.usage, model?.provider, result.providerMetadata));
         const toolCalls = toolCallsOf(result);
         const finishReason = finishReasonOf(result.finishReason);
         obs.data.metadata = { ...obs.data.metadata, finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
@@ -106,7 +111,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
             if (typeof part.toolName === "string") toolCalls.push(part.toolName);
           } else if (part?.type === "finish") {
             finishReason = finishReasonOf(part.finishReason);
-            if (part.usage) obs.usage(usageOf(part.usage));
+            if (part.usage) obs.usage(usageOf(part.usage, model?.provider, part.providerMetadata));
           } else if (part?.type === "error") { record(); obs.finish(text, part.error ?? new Error("Stream failed")); }
           controller.enqueue(part);
         },

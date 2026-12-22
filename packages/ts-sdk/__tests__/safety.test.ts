@@ -356,6 +356,45 @@ describe("spans over the per-minute limit", () => {
     limitedHost(100, 1500);
     expect(await client.flush()).toBe(true);
   });
+  it("do not hold up that flush when a score waits for one of them", async () => {
+    limitedHost(1, 1500);
+    const client = new UncoilClient({ apiKey: KEY, projectId: "p", onError: () => {} });
+    for (let i = 0; i < 5; i++) await client.ingest({ spanType: "tool", runId: "r", spanId: `s${i}` });
+    client.score("r", "quality", 1, { spanId: "s4" });
+    const started = Date.now();
+    expect(await client.flush(1000)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(400);
+    limitedHost(100, 1500);
+    expect(await client.flush()).toBe(true);
+  });
+  it("open few requests at once until a minute passes without a refusal", async () => {
+    vi.useFakeTimers();
+    try {
+      let open = 0, most = 0, refuse = true;
+      vi.stubGlobal("fetch", vi.fn(async () => {
+        most = Math.max(most, ++open);
+        const status = refuse ? 429 : 202;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        open--;
+        return Response.json(status === 429 ? { code: "rate_limit_exceeded" } : { ok: true }, { status, headers: { "Retry-After": "30" } });
+      }));
+      const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
+      // One span in each of many runs, so the limit per run plays no part.
+      const burst = async () => { most = 0; for (let i = 0; i < 200; i++) await client.ingest({ spanType: "tool", runId: `r${i}` }); };
+      await burst();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(most).toBe(100);
+      refuse = false;
+      most = 0;
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(most).toBe(16);
+      expect(await client.flush(0)).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await burst();
+      expect(most).toBe(100);
+      await vi.advanceTimersByTimeAsync(1_000);
+    } finally { vi.useRealTimers(); }
+  });
   it("are given up on when the plan is used up", async () => {
     const host = limitedHost(0, 30_000, "plan_limit_reached");
     const seen: UncoilError[] = [];

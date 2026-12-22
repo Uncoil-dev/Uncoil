@@ -390,6 +390,8 @@ export const MAX_IN_FLIGHT_SPANS = 1_000;
 /** Requests one client has open at once, and how many of them for the same run. Uncoil adds up a run one span at a time, so more of them only get in each other's way. */
 const MAX_OPEN_REQUESTS = 100;
 const MAX_OPEN_REQUESTS_PER_RUN = 16;
+/** Open requests per client from a "too many requests" answer until a minute passes without one. Everything open when the limit is reached is refused, and many refusals pause the key. */
+const MAX_OPEN_REQUESTS_NEAR_LIMIT = 16;
 /** How often one span is offered again after "too many requests". After that it stays on disk for the next start. */
 const MAX_RATE_LIMIT_RETRIES = 10;
 /** The rate limit is counted per minute, so no pause for it needs to be longer. */
@@ -671,6 +673,8 @@ export class UncoilClient {
   private planUsedUpUntil = 0;
   /** Spans wait until this time, after a 429 that said too many arrived this minute. */
   private pausedUntil = 0;
+  /** Fewer requests are open at once until this time, a minute after the last such pause. */
+  private nearLimitUntil = 0;
   private wakeTimer: ReturnType<typeof setTimeout> | undefined;
   private waiting: WaitingSpan[] = [];
   private openRequests = 0;
@@ -691,6 +695,7 @@ export class UncoilClient {
         return false;
       }
       this.pausedUntil = Date.now() + Math.min(pauseMs || 1000, MAX_RATE_LIMIT_PAUSE_MS);
+      this.nearLimitUntil = this.pausedUntil + MAX_RATE_LIMIT_PAUSE_MS;
     }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.
     // Read a clone so later handlers can still read the body.
@@ -762,7 +767,7 @@ export class UncoilClient {
     this.pending.add(send);
     this.pendingAll.add(send);
     pendingSends.add(send);
-    heldUntil.set(send, () => (this.openRequests === 0 ? this.pausedUntil : 0));
+    heldUntil.set(send, () => this.sendsHeldUntil());
     this.waiting.push({
       body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0,
       done: (accepted) => {
@@ -776,6 +781,10 @@ export class UncoilClient {
       },
     });
     this.sendWaiting();
+  }
+
+  private sendsHeldUntil() {
+    return this.waiting.length > 0 && this.openRequests === 0 ? this.pausedUntil : 0;
   }
 
   /** Starts as many waiting spans as may be open at once, oldest first. During a pause it only sets a timer for the end of it. */
@@ -794,7 +803,8 @@ export class UncoilClient {
       (this.wakeTimer as { unref?: () => void }).unref?.();
       return;
     }
-    for (let i = 0; i < this.waiting.length && this.openRequests < MAX_OPEN_REQUESTS;) {
+    const maxOpen = now < this.nearLimitUntil ? MAX_OPEN_REQUESTS_NEAR_LIMIT : MAX_OPEN_REQUESTS;
+    for (let i = 0; i < this.waiting.length && this.openRequests < maxOpen;) {
       const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
       if (open >= MAX_OPEN_REQUESTS_PER_RUN) { i++; continue; }
       const [span] = this.waiting.splice(i, 1);
@@ -903,7 +913,9 @@ export class UncoilClient {
     const deps = signals.dependencies(key, body.spanId as string | undefined);
     const payload = JSON.stringify(this.feedbackBody(body));
     const scoreKey = kind === "score" ? JSON.stringify([body.spanId, body.name]) : undefined;
+    let sending = false;
     const work = signals.signal(key, scoreKey, deps, async (accepted) => {
+      sending = true;
       if (!accepted) {
         this.report(new UncoilError(code, `Could not record ${kind} because its trace or span was not accepted.`, "Check the ingest errors for this run."), true);
         return;
@@ -920,7 +932,13 @@ export class UncoilClient {
     });
     this.pendingAll.add(work);
     pendingSends.add(work);
-    const cleanup = () => { this.pendingAll.delete(work); pendingSends.delete(work); };
+    // A score waits for its spans, so a pause that holds them back holds it back too.
+    heldUntil.set(work, () => (sending ? 0 : this.sendsHeldUntil()));
+    const cleanup = () => {
+      this.pendingAll.delete(work);
+      pendingSends.delete(work);
+      for (const listener of [...pauseListeners]) listener(); // only held spans may be left now
+    };
     void work.then(cleanup, cleanup);
   }
 

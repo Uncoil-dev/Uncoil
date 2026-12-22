@@ -78,10 +78,6 @@ export function describeBudget(name: string, level: Exclude<BudgetLevel, "ok">, 
 }
 
 type Totals = { runs: number; failed: number; costUsd: number };
-function totals(runs: Run[], from: number, to: number): Totals {
-  const inRange = runs.filter((run) => { const t = Date.parse(run.startedAt); return t >= from && t < to; });
-  return { runs: inRange.length, failed: inRange.filter((run) => run.status === "failed").length, costUsd: Math.round(inRange.reduce((sum, run) => sum + costOf(run), 0) * 100) / 100 };
-}
 
 export type WeeklySummary = {
   from: number;
@@ -96,24 +92,64 @@ export type WeeklySummary = {
 
 const GUARD_NAMES: Record<string, string> = { cost_cap: "cost cap", loop_stop: "loop stop", kill_switch: "kill switch" };
 
-function guardStopCounts(runs: Run[], from: number, to: number) {
-  const counts = new Map<string, number>();
-  for (const run of runs) {
-    const t = Date.parse(run.startedAt);
-    if (run.guardStop && t >= from && t < to) counts.set(run.guardStop, (counts.get(run.guardStop) ?? 0) + 1);
-  }
-  return [...counts.entries()].map(([primitive, count]) => ({ primitive, runs: count })).sort((a, b) => b.runs - a.runs || a.primitive.localeCompare(b.primitive));
-}
-
 const TOP_RUNS = 5;
 
-/** The most expensive runs started in the window, biggest first. Runs that cost nothing are left out. */
-export function costliestRuns(runs: Run[], from: number, to: number) {
-  return runs
-    .filter((run) => run.runId && costOf(run) > 0 && Date.parse(run.startedAt) >= from && Date.parse(run.startedAt) < to)
-    .sort((a, b) => costOf(b) - costOf(a) || Date.parse(b.startedAt) - Date.parse(a.startedAt))
-    .slice(0, TOP_RUNS)
-    .map((run) => ({ runId: run.runId as string, costUsd: Math.round(costOf(run) * 100) / 100, status: run.status, model: run.primaryModel }));
+type TopRun = { runId: string; costUsd: number; status: Run["status"]; model?: string; startedAt: number };
+
+/** What some of a project's runs add to a weekly summary. Tallies of separate runs can be merged, so a busy week is read in parts. */
+export type WeekTally = {
+  current: Totals;
+  previous: Totals;
+  models: { model: string; runs: number; costUsd: number }[];
+  /** The most expensive runs of the week, biggest first. Runs that cost nothing are left out. */
+  topRuns: TopRun[];
+  guardStops: { primitive: string; runs: number }[];
+};
+
+const addTotals = (a: Totals, b: Totals): Totals => ({ runs: a.runs + b.runs, failed: a.failed + b.failed, costUsd: a.costUsd + b.costUsd });
+const cents = (usd: number) => Math.round(usd * 100) / 100;
+const costliest = (runs: TopRun[]) => runs.sort((a, b) => b.costUsd - a.costUsd || b.startedAt - a.startedAt).slice(0, TOP_RUNS);
+
+/** Counts runs into the 7 days ending at `now` and the 7 days before. */
+export function tallyWeek(runs: Run[], now: number): WeekTally {
+  const from = now - 7 * DAY;
+  const current: Totals = { runs: 0, failed: 0, costUsd: 0 };
+  const previous: Totals = { runs: 0, failed: 0, costUsd: 0 };
+  const models = new Map<string, { runs: number; costUsd: number }>();
+  const topRuns: TopRun[] = [];
+  const guardStops = new Map<string, number>();
+  for (const run of runs) {
+    const startedAt = Date.parse(run.startedAt);
+    if (!(startedAt >= from - 7 * DAY && startedAt < now)) continue;
+    const costUsd = costOf(run);
+    const week = startedAt >= from ? current : previous;
+    week.runs += 1;
+    if (run.status === "failed") week.failed += 1;
+    week.costUsd += costUsd;
+    if (week === previous) continue;
+    const key = run.primaryModel || "unknown model";
+    const entry = models.get(key) ?? { runs: 0, costUsd: 0 };
+    entry.runs += 1;
+    entry.costUsd += costUsd;
+    models.set(key, entry);
+    if (run.runId && costUsd > 0) topRuns.push({ runId: run.runId, costUsd, status: run.status, model: run.primaryModel, startedAt });
+    if (run.guardStop) guardStops.set(run.guardStop, (guardStops.get(run.guardStop) ?? 0) + 1);
+  }
+  return { current, previous, models: [...models].map(([model, entry]) => ({ model, ...entry })), topRuns: costliest(topRuns), guardStops: [...guardStops].map(([primitive, count]) => ({ primitive, runs: count })) };
+}
+
+export function mergeTallies(a: WeekTally, b: WeekTally): WeekTally {
+  const models = new Map(a.models.map((entry) => [entry.model, entry]));
+  for (const { model, runs, costUsd } of b.models) models.set(model, { model, runs: runs + (models.get(model)?.runs ?? 0), costUsd: costUsd + (models.get(model)?.costUsd ?? 0) });
+  const stops = new Map(a.guardStops.map((stop) => [stop.primitive, stop.runs]));
+  for (const { primitive, runs } of b.guardStops) stops.set(primitive, runs + (stops.get(primitive) ?? 0));
+  return {
+    current: addTotals(a.current, b.current),
+    previous: addTotals(a.previous, b.previous),
+    models: [...models.values()],
+    topRuns: costliest([...a.topRuns, ...b.topRuns]),
+    guardStops: [...stops].map(([primitive, runs]) => ({ primitive, runs })),
+  };
 }
 
 export const runUrl = (dashboardUrl: string, runId: string) => `${dashboardUrl}/runs/${encodeURIComponent(runId)}`;
@@ -121,21 +157,19 @@ export const runUrl = (dashboardUrl: string, runId: string) => `${dashboardUrl}/
 const runLabel = (run: WeeklySummary["topRuns"][number]) => `$${run.costUsd.toFixed(2)} ${run.model ?? "unknown model"}, ${run.status}, run ${run.runId}`;
 
 /** The last 7 days ending at `now`, set against the 7 days before. */
-export function buildWeeklySummary(runs: Run[], now: number): WeeklySummary {
-  const from = now - 7 * DAY;
-  const models = new Map<string, { runs: number; costUsd: number }>();
-  for (const run of runs) {
-    const t = Date.parse(run.startedAt);
-    if (!(t >= from && t < now)) continue;
-    const key = run.primaryModel || "unknown model";
-    const entry = models.get(key) ?? { runs: 0, costUsd: 0 };
-    entry.runs += 1;
-    entry.costUsd += costOf(run);
-    models.set(key, entry);
-  }
-  const topModels = [...models.entries()].map(([model, value]) => ({ model, runs: value.runs, costUsd: Math.round(value.costUsd * 100) / 100 })).sort((a, b) => b.costUsd - a.costUsd).slice(0, 3);
-  return { from, to: now, current: totals(runs, from, now), previous: totals(runs, from - 7 * DAY, from), topModels, topRuns: costliestRuns(runs, from, now), guardStops: guardStopCounts(runs, from, now) };
+export function summaryFrom(tally: WeekTally, now: number): WeeklySummary {
+  return {
+    from: now - 7 * DAY,
+    to: now,
+    current: { ...tally.current, costUsd: cents(tally.current.costUsd) },
+    previous: { ...tally.previous, costUsd: cents(tally.previous.costUsd) },
+    topModels: tally.models.map((entry) => ({ ...entry, costUsd: cents(entry.costUsd) })).sort((a, b) => b.costUsd - a.costUsd).slice(0, 3),
+    topRuns: tally.topRuns.map(({ runId, costUsd, status, model }) => ({ runId, costUsd: cents(costUsd), status, model })),
+    guardStops: [...tally.guardStops].sort((a, b) => b.runs - a.runs || a.primitive.localeCompare(b.primitive)),
+  };
 }
+
+export const buildWeeklySummary = (runs: Run[], now: number) => summaryFrom(tallyWeek(runs, now), now);
 
 function change(now: number, before: number) {
   if (before === 0) return now === 0 ? "no change" : "new this week";

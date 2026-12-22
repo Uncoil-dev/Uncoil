@@ -112,7 +112,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
               ) : null}
               {data.preview.totals.runs === 0 ? <p className="mt-3 text-[12px]">No runs came in this week. If that’s unexpected, check that your app is still sending traces.</p> : null}
             </div>
-            {data.truncated ? <p className="mt-2 text-[11px] text-[#6B7380]">Busy project: only the most recent {data.scanLimit.toLocaleString("en-US")} runs are counted.</p> : null}
+            {data.truncated ? <p className="mt-2 text-[11px] text-[#6B7380]">Busy project: this preview counts your newest {data.scanLimit.toLocaleString("en-US")} runs. The summary you get counts every run.</p> : null}
           </section>
         </div>
       )}

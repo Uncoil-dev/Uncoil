@@ -475,8 +475,8 @@ test("bare digits are hidden when a field or the words nearby point at a person'
     assert.doesNotThrow(() => JSON.parse(output), text);
     assert.equal(redactPayload(output), output, text);
   }
-  assert.deepEqual(redactForShare({ to: n, list: [{ type: "phone", value: n }], json: JSON.stringify({ phone: n, order_id: n }) }), {
-    to: "[REDACTED_PHONE]", list: [{ type: "phone", value: "[REDACTED_PHONE]" }], json: JSON.stringify({ phone: "[REDACTED_PHONE]", order_id: n }),
+  assert.deepEqual(redactForShare({ to: n, list: [{ type: "phone", value: n }], json: JSON.stringify({ phone: Number(n) }) }), {
+    to: "[REDACTED_PHONE]", list: [{ type: "phone", value: "[REDACTED_PHONE]" }], json: JSON.stringify({ phone: "[REDACTED_PHONE]" }),
   });
   assert.deepEqual(redactRecord({ customer: { phone: n }, order_id: n }), { customer: { phone: "[REDACTED_PHONE]" }, order_id: n });
 });
@@ -493,6 +493,83 @@ test("order numbers, times, durations and IP addresses stay readable", () => {
   ]) assert.equal(redactPayload(text), text);
 });
 
+test("share pages hide every long number, with or without a clue", () => {
+  for (const text of ["paid 4155550132", "Mi número es 612345678", "order 1766412345", '["4155550132"]', '{"caller_id":4155550132}', '{"order_id":"4155550132"}', '{"a":"{\\"b\\":4155550132}"}', '{"value":"4155550132","ty']) {
+    assert.ok(!/\d{9}/.test(redactForShare(text)), text);
+  }
+  assert.deepEqual(redactForShare({ startedAt: 1766412345678, at: "2026-12-22" }), { startedAt: 1766412345678, at: "2026-12-22" });
+});
+
+test("JSON cut off by a size limit keeps its clues and its order numbers", () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({ order_id: String(1766412345 + i), contacts: [{ type: "phone", value: String(4155550100 + i) }, { value: String(4155550200 + i), type: "mobile" }], callerId: 4155550300 + i, note: 'said "ok" \\ \u00e9' }));
+  const whole = JSON.stringify(rows).replaceAll("é", "\\u00e9");
+  for (const note of ["", "… [truncated 120 chars]", "\n…[trimmed by Uncoil: Free plan keeps up to 64 KB of text per field]"]) {
+    for (let cut = whole.length - 330; cut < whole.length; cut++) {
+      const text = whole.slice(0, cut) + note;
+      const output = redactString(text);
+      assert.ok(!/41555\d{5}/.test(output), `cut at ${cut}: ${output.slice(-120)}`);
+      assert.ok(output.includes('"order_id":"1766412345"') && output.includes('"order_id":"1766412353"'), `cut at ${cut}`);
+      if (note) assert.ok(output.endsWith(note), `cut at ${cut}`);
+    }
+  }
+  assert.equal(redactString("[INFO] order 1766412345 done"), "[INFO] order 1766412345 done");
+  assert.equal(redactString("{'phone': 4155550132, 'order': 4155550133}"), "{'phone': \"[REDACTED_PHONE]\", 'order': 4155550133}");
+});
+
+test("phone clues work in other languages, scripts and field names", () => {
+  for (const text of [
+    "Mi número es 612345678", "Llámame al 612345678", "il mio numero è 3471234567", "Mój numer to 512345678", "telemóvel 912345678", "meu número é 11987654321",
+    "我的手机号是13812345678", "电话：13812345678", "電話番号は9012345678", "मेरा नंबर 9876543210", "Мой телефон 9161234567", "мій номер 380501234567", "رقم هاتفي 501234567", "전화번호 1012345678",
+    "Number: 4155550132", "Ph: 4155550132", "My phone for this order is 4155550132", "my number for the booking is 4155550132", "https://wa.me/4155550132", "CPF 52998224725", "my social is 219099999",
+  ]) assert.ok(!/\d{9}/.test(redactString(text)), text);
+  for (const key of ["caller_id", "callerId", "whatsapp_id", "customer_number", "number", "ph", "mob", "móvil", "rufnummer", "手机号", "телефон", "هاتف", "電話番号", "cpf"]) {
+    assert.deepEqual(JSON.parse(redactPayload({ [key]: "4155550132" })), { [key]: "[REDACTED_PHONE]" }, key);
+  }
+  assert.ok(!redactPayload({ customer: { number: "4155550132" } }).includes("4155"));
+  for (const [question, reply] of [["Quel est votre numéro ?", "612345678"], ["请提供您的手机号", "13812345678"], ["What number can we reach you at?", "4155550132"]]) {
+    assert.ok(!redactPayload([{ role: "assistant", content: question }, { role: "user", content: reply }]).includes(reply), question);
+  }
+  assert.ok(!redactPayload({ question: "What is your phone number?", answer: "4155550132" }).includes("4155"));
+  for (const text of [
+    "Mi número de pedido es 9912345678", "votre numéro de commande est 9912345678", "номер заказа 9912345678", "订单号 9912345678", "Order number: 9912345678",
+    '{"orderNumber":9912345678,"订单号":"9912345678","invoice":{"number":"9912345678"}}', '[{"content":"What is your order number?"},{"content":"9912345678"}]',
+    '{"a":"[REDACTED_PHONE], ref paid 9912345678"}',
+  ]) assert.equal(redactString(text), text);
+});
+
+test("a secret field is hidden with everything inside it, in any spelling and any shape", () => {
+  const value = "zq7Hidden9Value";
+  const names = ["password", "passwords", "userPassword", "passphrases", "secret", "secrets", "client_secrets", "clientSecretKey", "SECRET-KEY", "secretAccessKey", "aws_secret_access_key",
+    "apiKey", "apiKeys", "api_keys", "API-KEYS", "apikeys", "api keys", "openaiApiKeys", "token", "tokens", "accessTokens", "auth_tokens", "Authorization", "credentials", "cookie", "cookies", "privateKeys", "signingKey"];
+  const shapes: Record<string, (name: string) => Record<string, unknown>> = {
+    plain: (name) => ({ [name]: value }),
+    object: (name) => ({ [name]: { prod: { value } } }),
+    list: (name) => ({ [name]: ["short", value] }),
+    objects: (name) => ({ [name]: [{ name: "x", value }] }),
+    "JSON text": (name) => ({ args: JSON.stringify([{ [name]: { prod: [value] } }]) }),
+    "JSON inside a sentence": (name) => ({ log: `Loaded ${JSON.stringify({ a: 1, [name]: { prod: value }, b: 2 })} ok` }),
+    "escaped JSON inside a sentence": (name) => ({ log: `got ${JSON.stringify(JSON.stringify({ [name]: [value] }))} ok` }),
+    "Python text": (name) => ({ log: `{'${name}': {'prod': '${value}'}, 'n': None}` }),
+  };
+  for (const name of names) for (const [shape, build] of Object.entries(shapes)) {
+    const output = redactPayload(build(name));
+    assert.ok(!output.includes(value), `${name} as ${shape}`);
+    assert.doesNotThrow(() => JSON.parse(output), `${name} as ${shape}`);
+    assert.ok(!JSON.stringify(redactRecord(build(name))).includes(value), `record ${name} as ${shape}`);
+    assert.ok(!redactPayload(JSON.stringify({ a: build(name) }).slice(0, -3)).includes(value), `cut ${name} as ${shape}`);
+  }
+  const inText = redactString('Loaded {"region":"eu","apiKeys":{"prod":"a]b}c"},"retries":3} ok');
+  assert.equal(inText, 'Loaded {"region":"eu","apiKeys":"[REDACTED_SECRET]","retries":3} ok');
+  assert.equal(redactString(inText), inText);
+  // Usage counts and split-up text are not credentials.
+  for (const text of ['{"tokens":{"input":1200,"output":35}}', '{"tokens":["Hello"," world"],"max_tokens":4096}', 'usage {"tokens":{"input":1200}} done', '{"has_password":true,"token":null}', "the password policy [v2] is live"]) assert.equal(redactString(text), text);
+});
+
+test("phones and cards written as decimals are hidden whole", () => {
+  assert.equal(redactPayload('{"phone":4155550132.0,"card":4242424242424242.0,"mobile":-4155550132,"tel":"4155550132.0","order_id":4155550132.0,"ts":1766412345.0}'),
+    '{"phone":"[REDACTED_PHONE]","card":"[REDACTED_CARD]","mobile":"[REDACTED_PHONE]","tel":"[REDACTED_PHONE]","order_id":4155550132.0,"ts":1766412345.0}');
+});
+
 test("a mask never breaks the JSON around it", () => {
   const input = {
     phone: 4155550132, note: "line\njane@example.com", password: 1234, credentials: { user: "a" }, api_key: "two words", token: null, tokens: [1, 2],
@@ -506,7 +583,7 @@ test("a mask never breaks the JSON around it", () => {
 });
 
 test("number and JSON scanning stays fast on hostile input", () => {
-  for (const text of ["1 ".repeat(500_000), "[".repeat(300_000) + "]".repeat(300_000), '{"a":['.repeat(100_000) + "]}".repeat(100_000), JSON.stringify({ a: '\\"\n'.repeat(200_000) })]) {
+  for (const text of ["1 ".repeat(500_000), "[".repeat(300_000) + "]".repeat(300_000), '{"a":['.repeat(100_000) + "]}".repeat(100_000), JSON.stringify({ a: '\\"\n'.repeat(200_000) }), "\\".repeat(500_000), "password: [".repeat(90_000), "tokens={a'".repeat(100_000)]) {
     const start = performance.now();
     redactString(text);
     assert.ok(performance.now() - start < 3000, `${text.slice(0, 6)} took ${Math.round(performance.now() - start)}ms`);

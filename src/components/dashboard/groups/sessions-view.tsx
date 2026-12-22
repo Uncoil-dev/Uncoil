@@ -15,6 +15,8 @@ const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
 /** Sessions: a flight recorder. A dark reel of conversations on the left, the selected one read like a printed transcript on the right. */
 export function SessionsView({ view }: { view: GroupView }) {
   const { rows, stats, selected, loading, data, error, fresh, clock, update } = view;
+  // With no sessions at all there is nothing to pick, so the empty state gets the whole width.
+  const noSessions = Boolean(data && !rows.length && !error && !view.filters.length && !selected);
   return (
     <div className="flex min-h-svh min-w-0 flex-col bg-[#090909] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#eceae3]">
       <header className="border-b border-[#2A2A25] pb-4 pl-12 pr-5 pt-5">
@@ -37,8 +39,8 @@ export function SessionsView({ view }: { view: GroupView }) {
         <FilterChips view={view} />
       </header>
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(320px,400px)_minmax(0,1fr)]">
-        <main className={`min-w-0 border-[#2A2A25] lg:border-r ${selected ? "hidden lg:block" : ""}`}>
+      <div className={`grid min-h-0 flex-1 ${noSessions ? "content-start px-4" : "lg:grid-cols-[minmax(320px,400px)_minmax(0,1fr)]"}`}>
+        <main className={`min-w-0 border-[#2A2A25] ${noSessions ? "" : "lg:border-r"} ${selected ? "hidden lg:block" : ""}`}>
           {error ? (
             <div role="alert" className="m-4 border border-[#FF6B6B] p-4">
               <p className="text-[#FF8A8A]">{error}</p>
@@ -88,7 +90,7 @@ export function SessionsView({ view }: { view: GroupView }) {
 
         {selected ? (
           <SessionReader key={selected} view={view} id={selected} />
-        ) : (
+        ) : noSessions ? null : (
           <SessionEmptyDetail />
         )}
       </div>

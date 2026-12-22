@@ -56,7 +56,7 @@ def run_test_trace(api_key: Optional[str] = None, region: Optional[str] = None, 
     who = _get_json(f"{target}/api/sdk/whoami", timeout, {"Authorization": f"Bearer {key}"})
     project_id = (who or {}).get("projectId")
     url = dashboard_url(run_id if project_id or os.environ.get("UNCOIL_PROJECT_ID") else None, chosen, target, project_id)
-    return {"ok": True, "runId": run_id, "url": url, "message": f"Sent a 3-step test run (model call, tool call, final answer). Your key and connection work.\nOpen it: {url}\nIt is not from your agent. Run your agent once, then `uncoil doctor` to confirm its run arrived."}
+    return {"ok": True, "runId": run_id, "url": url, "message": f"Sent a 3-step test run (model call, tool call, final answer).\nOpen it: {url}"}
 
 
 def main(argv: Optional[List[str]] = None) -> int:

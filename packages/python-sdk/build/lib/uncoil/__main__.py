@@ -1,7 +1,7 @@
 import sys
 from typing import Callable, List, Optional, Tuple
 
-from . import check, cost, doctor, fix, guard_simulate, import_cmd, init_cmd, login, open_command, report, runs, status, tail, test_trace, topics
+from . import doctor, guard_simulate, import_cmd, init_cmd, login, open_command, report, runs, status, tail, test_trace, topics
 from .version import __version__
 
 
@@ -15,17 +15,14 @@ def _guard(args: List[str]) -> int:
 # One entry per command: (name, one-line help, handler). `uncoil --help` is built from this table.
 COMMANDS: Tuple[Tuple[str, str, Callable[[List[str]], int]], ...] = (
     ("login", "Sign in through your browser and save the API key for this folder.", lambda a: login.main(a)),
-    ("doctor", "Check your key and connection, then look for a run from your own agent.", lambda a: doctor.main(a)),
+    ("doctor", "Check your API key, region and network, then send one test trace.", lambda a: doctor.main(a)),
     ("status", "Show the key, host in use, and whether the host accepts the key.", lambda a: status.main(a)),
     ("test-trace", "Send one small sample run and print its dashboard link.", lambda a: test_trace.main(a)),
     ("open", "Open your dashboard in the browser.", lambda a: open_command.main(a)),
     ("tail", "Print recent runs, then each new run as it arrives. Ctrl+C stops.", lambda a: tail.main(a)),
     ("runs", "List recent runs, or only failed ones with --failed.", lambda a: runs.main(a)),
     ("topics", "List what your traces are about: topic names, counts and sample ids.", lambda a: topics.main(a)),
-    ("cost", "Show what each step of one run cost: uncoil cost <run_id>.", lambda a: cost.main(a)),
-    ("fix", 'Save a note on what fixed a failed run: uncoil fix <run_id> "note".', lambda a: fix.main(a)),
     ("report", "Print a Markdown postmortem of one run: uncoil report <run_id>.", lambda a: report.main(a)),
-    ("check", "Pass or fail a release against limits on fail rate, p95 latency and cost.", lambda a: check.main(a)),
     ("import", "Send a gateway export, usage CSV or OTLP/JSON traces file to Uncoil as runs: uncoil import <file>.", lambda a: import_cmd.main(a)),
     ("init", "Look at this project and say where tracing goes. Changes no files.", lambda a: init_cmd.main(a)),
     ("guard", "guard simulate: replay recent runs against a cost cap or step limit.", _guard),

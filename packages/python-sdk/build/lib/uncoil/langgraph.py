@@ -1,5 +1,4 @@
 """Optional LangGraph/LangChain callback integration."""
-import contextvars
 import threading
 try:
     from langchain_core.callbacks import BaseCallbackHandler
@@ -8,21 +7,6 @@ except ImportError as error:
 from .integrations import Observation, _dict
 from .guard import GuardStopError, _current as _current_guard
 from . import current_run_id, current_span_id
-
-
-# True while LangChain is inside a model call on this thread or task, so a provider patch underneath it stays quiet.
-model_call_active = contextvars.ContextVar("uncoil_langchain_model_call", default=False)
-
-
-def _restore_message_fields(response, raw):
-    """Serialising an LLMResult drops tool_calls and usage_metadata from each message; copy them back from the live objects."""
-    for row, live_row in zip(raw.get("generations") or [], getattr(response, "generations", None) or []):
-        for item, live in zip(row, live_row):
-            message, live_message = item.get("message"), getattr(live, "message", None)
-            if not isinstance(message, dict) or live_message is None: continue
-            for field in ("tool_calls", "usage_metadata"):
-                value = getattr(live_message, field, None)
-                if value and field not in message: message[field] = value
 
 
 class UncoilCallbackHandler(BaseCallbackHandler):
@@ -88,28 +72,21 @@ class UncoilCallbackHandler(BaseCallbackHandler):
         found = params.get("model") or params.get("model_name") or params.get("model_id") or meta.get("ls_model_name")
         model = found if isinstance(found, str) and found else (serialized or {}).get("name") or "model"
         self._start("llm_call", model, prompts, run_id, parent_run_id, model)
-        if self.enabled: model_call_active.set(True)
     def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, **kwargs): self.on_llm_start(serialized, messages, run_id=run_id, parent_run_id=parent_run_id, **kwargs)
     def on_llm_new_token(self, token, *, run_id, **kwargs):
         with self.lock: run = self.runs.get(run_id)
         if run: run.data.setdefault("ttftMs", int((__import__("time").time() - run.started) * 1000))
     def on_llm_end(self, response, *, run_id, **kwargs):
-        model_call_active.set(False)
         with self.lock: run = self.runs.get(run_id)
-        raw = None
         if run:
             raw = _dict(response)
             generations = raw.get("generations") or [[]]
             message = (generations[0][0].get("message") if generations and generations[0] else None) or {}
             output = raw.get("llm_output") or {}
-            _restore_message_fields(response, raw)
-            message = (generations[0][0].get("message") if generations and generations[0] else None) or {}
-            usage = output.get("token_usage") or output.get("usage") or message.get("usage_metadata")
+            usage = output.get("token_usage") or message.get("usage_metadata")
             # The provider reports the concrete model (e.g. a dated snapshot) that served the call.
             served = output.get("model_name") or (message.get("response_metadata") or {}).get("model_name")
             if usage: run.usage(usage, served if isinstance(served, str) and served else None)
             elif isinstance(served, str) and served: run.data["modelId"] = served
-        self._end(run_id, raw if run else _dict(response))
-    def on_llm_error(self, error, *, run_id, **kwargs):
-        model_call_active.set(False)
-        self._end(run_id, error=error)
+        self._end(run_id, _dict(response))
+    def on_llm_error(self, error, *, run_id, **kwargs): self._end(run_id, error=error)

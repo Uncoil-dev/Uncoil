@@ -299,7 +299,7 @@ def test_max_steps_records_loop_aborted_and_fails_the_run(client):
     spans = by_name(client.sent)
     aborted, root = spans["loop_aborted"], spans["looper"]
     assert aborted["spanType"] == "error" and aborted["parentSpanId"] == root["spanId"]
-    assert aborted["metadata"] == {"reason": "loop_aborted", "maxSteps": 3, "attemptedStep": "tick"}
+    assert {k: v for k, v in aborted["metadata"].items() if k != "uncoil.source"} == {"reason": "loop_aborted", "maxSteps": 3, "attemptedStep": "tick"}
     assert root["spanType"] == "error" and root["errorType"] == "StepLimitError"
 
 

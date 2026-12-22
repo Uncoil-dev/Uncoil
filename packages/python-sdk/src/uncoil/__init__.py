@@ -680,7 +680,9 @@ class UncoilClient:
     def _sampled_out(self, span: Dict[str, Any]) -> bool:
         if self.sample_rate >= 1:
             return False
-        if self.keep_errors and (span.get("errorType") or span.get("errorMessage")):
+        # A failed try of orchestrate() is not kept on its own: the call may still succeed, and nothing would say so.
+        recoverable = span.get("spanType") == "llm_call" and bool((span.get("metadata") or {}).get("orchestrationError"))
+        if self.keep_errors and (span.get("errorType") or span.get("errorMessage")) and not recoverable:
             return False
         return sample_bucket(span.get("runId") or "") >= self.sample_rate
 
@@ -1046,7 +1048,7 @@ class UncoilClient:
             self._report(UncoilError("cost_check_failed", f"Uncoil could not check spend ({failure}), so model calls go ahead.", "Until it answers again, only what this process has spent counts toward the caps in your policy."))
         return {"allowed": True, "reason": "check_failed"}
 
-    def _cost_cap_stop(self, policy: RuntimePolicy, run_id: str, end_user_id: Optional[str], span_id: str, attempt: int, current_model: str, model: str, input_data: Any) -> Optional[CostCeilingExceeded]:
+    def _cost_cap_stop(self, policy: RuntimePolicy, run_id: str, end_user_id: Optional[str], span_id: str, attempt: int, current_model: str, model: str, input_data: Any, ends_run: bool) -> Optional[CostCeilingExceeded]:
         """Ask the server whether a cost cap is already reached. Records and returns the stop, if any."""
         caps = [
             (policy.max_cost_per_run, "maxCostPerRun", "cost_ceiling", False, "Cost ceiling"),
@@ -1061,11 +1063,13 @@ class UncoilClient:
         for _, server_reason, reason, daily, label in caps:
             if check.get("allowed") or check.get("reason") != server_reason:
                 continue
+            stop = CostCeilingExceeded(f"{label} reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), daily)
             self.ingest(
                 spanId=span_id,
                 runId=run_id,
-                spanType="llm_call",
-                input=json.dumps(input_data) if input_data is not None else "",
+                spanType="error" if ends_run else "llm_call",
+                **({"errorType": stop.__class__.__name__, "errorMessage": str(stop)} if ends_run else {}),
+                input=input_data if input_data is not None else "",
                 output=json.dumps({"blocked": True, "reason": reason}),
                 modelId=current_model,
                 costUsd=0,
@@ -1082,7 +1086,7 @@ class UncoilClient:
                     "orchestrationPolicy": json.dumps(policy.to_dict()),
                 },
             )
-            return CostCeilingExceeded(f"{label} reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), daily)
+            return stop
         return None
 
     def orchestrate(
@@ -1095,8 +1099,29 @@ class UncoilClient:
         run_id: Optional[str] = None,
         end_user_id: Optional[str] = None,
     ) -> Any:
+        run_id = run_id or _current_run.get() or (os.environ.get("UNCOIL_CURRENT_RUN_ID") or os.environ.get("TRACIFY_CURRENT_RUN_ID"))
+        if run_id:
+            return self._call_models(policy, call, model, input_data, calculate_cost, run_id, end_user_id)
+        # Outside a run this call is the whole run, so it gets a root step that ends it as completed or failed.
+        with span("orchestrate", input=input_data, client=self, run_id=str(uuid.uuid4()), root=True) as step:
+            result = self._call_models(policy, call, model, input_data, calculate_cost, current_run_id(), end_user_id)
+            step.set_output(result)
+            return result
+
+    def _call_models(
+        self,
+        policy: RuntimePolicy,
+        call: Callable[[str, CancellationToken], Any],
+        model: str,
+        input_data: Any,
+        calculate_cost: Optional[Callable[[Any, str], float]],
+        run_id: str,
+        end_user_id: Optional[str],
+    ) -> Any:
         end_user_id = end_user_id or _trace_fields.get().get("endUserId") or self.end_user_id
-        run_id = run_id or _current_run.get() or (os.environ.get("UNCOIL_CURRENT_RUN_ID") or os.environ.get("TRACIFY_CURRENT_RUN_ID")) or str(uuid.uuid4())
+        # Only a root step has a trace name. Its end says how the run went, so a failed try inside it is an ordinary failed step.
+        root_ends_run = _current_run.get() == run_id and _current_trace.get() is not None
+        a_try_failed = False
         all_models = [model] + [m for m in policy.fallback_chain if m != model]
         last_error: Optional[Exception] = None
 
@@ -1116,12 +1141,16 @@ class UncoilClient:
             for attempt in range(1, max_attempts + 1):
                 span_id = str(uuid.uuid4())
                 start_time = time.time()
+                # The server adds the latency to find when a step ended, so it needs the start, not the moment of recording.
+                created_at = datetime.fromtimestamp(start_time, timezone.utc).isoformat().replace("+00:00", "Z")
 
                 # Server-side cost ceiling enforcement
                 if policy.enforcement_mode == "enforce":
                     if calculate_cost is None and (policy.max_cost_per_run is not None or policy.max_cost_per_day is not None or policy.max_cost_per_user_per_day is not None):
                         self._report(UncoilError("no_cost_function", "This policy has a cost cap, but orchestrate() got no calculate_cost, so every call counts as $0 and the cap never stops anything.", "Pass calculate_cost=lambda result, model: dollars."))
-                    stop = self._cost_cap_stop(policy, run_id, end_user_id, span_id, attempt, current_model, model, input_data)
+                    # The cap ends a run whose earlier tries failed and that nothing else will end.
+                    ends_run = a_try_failed and not root_ends_run and model_index == len(all_models) - 1
+                    stop = self._cost_cap_stop(policy, run_id, end_user_id, span_id, attempt, current_model, model, input_data, ends_run)
                     if stop is not None:
                         if model_index < len(all_models) - 1:
                             last_error = stop
@@ -1146,11 +1175,12 @@ class UncoilClient:
                         spanId=span_id,
                         runId=run_id,
                         spanType="llm_call",
-                        input=json.dumps(input_data) if input_data is not None else "",
-                        output=json.dumps(result) if not isinstance(result, str) else result,
+                        input=input_data if input_data is not None else "",
+                        output=result if result is not None else "null",
                         modelId=current_model,
                         costUsd=cost_usd,
                         latencyMs=latency_ms,
+                        createdAt=created_at,
                         metadata={
                             "orchestrationAttempt": attempt,
                             "orchestrationModel": current_model,
@@ -1167,21 +1197,28 @@ class UncoilClient:
                 except Exception as error:
                     latency_ms = int((time.time() - start_time) * 1000)
                     last_error = error
+                    a_try_failed = True
 
                     retryable = _is_retryable_error(error, policy.retryable_errors)
                     is_last_attempt = attempt == max_attempts
                     was_latency_abort = _is_latency_abort(error)
+                    will_retry = retryable and not is_last_attempt
+                    is_last_try = not will_retry and model_index == len(all_models) - 1
 
                     self.ingest(
                         spanId=span_id,
                         runId=run_id,
-                        spanType="llm_call" if (retryable and not is_last_attempt) else "error",
-                        input=json.dumps(input_data) if input_data is not None else "",
+                        # An `error` step ends the run as failed, so it is only right when no model is left to try.
+                        spanType="error" if is_last_try and not root_ends_run else "llm_call",
+                        errorType=error.__class__.__name__,
+                        errorMessage=_payload(str(error)),
+                        input=input_data if input_data is not None else "",
                         output=str(error),
                         modelId=current_model,
                         costUsd=0,
                         latencyMs=latency_ms,
-                        metadata={
+                        createdAt=created_at,
+                        metadata=with_error_code({
                             "orchestrationAttempt": attempt,
                             "orchestrationModel": current_model,
                             "orchestrationOriginalModel": model,
@@ -1190,13 +1227,13 @@ class UncoilClient:
                             "orchestrationError": True,
                             "orchestrationLatencyAbort": was_latency_abort,
                             "orchestrationRetryable": retryable,
-                            "orchestrationWillRetry": retryable and not is_last_attempt,
+                            "orchestrationWillRetry": will_retry,
                             "orchestrationFailOpen": self._last_fail_open,
                             "orchestrationPolicy": json.dumps(policy.to_dict()),
-                        },
+                        }, error),
                     )
 
-                    if retryable and not is_last_attempt:
+                    if will_retry:
                         delay = policy.backoff_ms * (policy.backoff_multiplier ** (attempt - 1))
                         time.sleep(delay / 1000)
                         continue

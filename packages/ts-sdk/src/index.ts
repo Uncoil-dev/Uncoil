@@ -623,7 +623,9 @@ export class UncoilClient {
   /** True when this span should be dropped by sampling. */
   private sampledOut(runId: string, data: SpanData) {
     if (this.sampleRate >= 1) return false;
-    if (this.keepErrors && (data.errorType || data.errorMessage)) return false;
+    // A failed try of orchestrate() is not kept on its own: the call may still succeed, and nothing would say so.
+    const recoverable = data.spanType === "llm_call" && Boolean(data.metadata?.orchestrationError);
+    if (this.keepErrors && (data.errorType || data.errorMessage) && !recoverable) return false;
     return sampleBucket(runId) >= this.sampleRate;
   }
 
@@ -929,12 +931,22 @@ export class UncoilClient {
   }
 
   async orchestrate<T>(options: OrchestrateOptions<T>): Promise<T> {
-    const { policy, call, model, input, calculateCost, runId: explicitRunId } = options;
+    const runId = options.runId || stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID'));
+    if (runId) return this.callModels(options, runId);
+    // Outside a run this call is the whole run, so it gets a root step that ends it as completed or failed.
+    return span("orchestrate", () => this.callModels(options, currentRunId()), { client: this, runId: createId(), root: true, input: options.input });
+  }
+
+  private async callModels<T>(options: OrchestrateOptions<T>, runId: string): Promise<T> {
+    const { policy, call, model, input, calculateCost } = options;
     const endUserId = options.endUserId ?? this.endUserId;
-    const runId = explicitRunId || stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || createId();
     const allModels = [model, ...policy.fallbackChain.filter((m) => m !== model)];
+    // Only a root step has a trace name. Its end says how the run went, so a failed try inside it is an ordinary failed step.
+    const context = stepContext.getStore();
+    const rootEndsRun = context?.runId === runId && context.traceName !== undefined;
 
     let lastError: unknown = null;
+    let aTryFailed = false;
 
     for (let modelIndex = 0; modelIndex < allModels.length; modelIndex++) {
       const currentModel = allModels[modelIndex];
@@ -950,6 +962,8 @@ export class UncoilClient {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const spanId = createId();
         const startTime = Date.now();
+        // The server adds the latency to find when a step ended, so it needs the start, not the moment of recording.
+        const createdAt = new Date(startTime).toISOString();
 
         // Server-side cost ceiling enforcement (shared across all instances)
         if (policy.enforcementMode === "enforce") {
@@ -964,10 +978,14 @@ export class UncoilClient {
               : check.reason === "maxCostPerUserPerDay" ? "user_cap"
               : undefined;
             if (blockedReason) {
+              const error = new CostCeilingError(blockedReason !== "cost_ceiling", check.currentCost, check.ceiling, blockedReason === "user_cap");
+              // The cap ends a run whose earlier tries failed and that nothing else will end.
+              const endsRun = aTryFailed && !rootEndsRun && modelIndex === allModels.length - 1;
               this.ingest({
                 spanId,
                 runId,
-                spanType: "llm_call",
+                spanType: endsRun ? "error" : "llm_call",
+                ...(endsRun ? { errorType: error.name, errorMessage: error.message } : {}),
                 input,
                 output: JSON.stringify({ blocked: true, reason: blockedReason }),
                 modelId: currentModel,
@@ -985,7 +1003,6 @@ export class UncoilClient {
                   orchestrationPolicy: JSON.stringify(policy),
                 },
               });
-              const error = new CostCeilingError(blockedReason !== "cost_ceiling", check.currentCost, check.ceiling, blockedReason === "user_cap");
               if (modelIndex < allModels.length - 1) {
                 lastError = error;
                 break;
@@ -1024,6 +1041,7 @@ export class UncoilClient {
             modelId: currentModel,
             costUsd,
             latencyMs,
+            createdAt,
             metadata: {
               orchestrationAttempt: attempt,
               orchestrationModel: currentModel,
@@ -1041,21 +1059,28 @@ export class UncoilClient {
           const latencyMs = Date.now() - startTime;
           if (latencyTimer) clearTimeout(latencyTimer);
           lastError = error;
+          aTryFailed = true;
 
           const retryable = isRetryableError(error, policy.retryPolicy.retryableErrors);
           const isLastAttempt = attempt === maxAttempts;
           const wasLatencyAbort = isLatencyAbort(error);
+          const willRetry = retryable && !isLastAttempt;
+          const isLastTry = !willRetry && modelIndex === allModels.length - 1;
 
           this.ingest({
             spanId,
             runId,
-            spanType: retryable && !isLastAttempt ? "llm_call" : "error",
+            // An `error` step ends the run as failed, so it is only right when no model is left to try.
+            spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
+            errorType: error instanceof Error ? error.name : "Error",
+            errorMessage: payload(error instanceof Error ? error.message : String(error)),
             input,
             output: error instanceof Error ? error.message : String(error),
             modelId: currentModel,
             costUsd: 0,
             latencyMs,
-            metadata: {
+            createdAt,
+            metadata: withErrorCode({
               orchestrationAttempt: attempt,
               orchestrationModel: currentModel,
               orchestrationOriginalModel: model,
@@ -1064,13 +1089,13 @@ export class UncoilClient {
               orchestrationError: true,
               orchestrationLatencyAbort: wasLatencyAbort,
               orchestrationRetryable: retryable,
-              orchestrationWillRetry: retryable && !isLastAttempt,
+              orchestrationWillRetry: willRetry,
               orchestrationFailOpen: this._lastFailOpen,
               orchestrationPolicy: JSON.stringify(policy),
-            },
+            }, error),
           });
 
-          if (retryable && !isLastAttempt) {
+          if (willRetry) {
             const delay = policy.retryPolicy.backoffMs * Math.pow(policy.retryPolicy.backoffMultiplier, attempt - 1);
             await sleep(delay);
             continue;

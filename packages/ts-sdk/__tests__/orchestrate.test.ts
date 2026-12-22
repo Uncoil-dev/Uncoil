@@ -4,6 +4,8 @@ import {
   CostCeilingError,
   RuntimePolicy,
   UNCOIL_REGION_HOSTS,
+  span,
+  traceAgent,
 } from "../src/index";
 
 // ─── Helpers ──────────────────────────────────────────────────────
@@ -733,5 +735,101 @@ describe("orchestrate without an API key", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// ─── orchestrate — how the run ends ───────────────────────────────
+describe("orchestrate: how the run ends", () => {
+  const ending = (type?: string) => type === "run_end" || type === "error";
+
+  /** Runs `body` with a real client and returns every span it sent. */
+  async function sent(body: (client: UncoilClient) => Promise<unknown>, config: ConstructorParameters<typeof UncoilClient>[0] = {}, caps: any[] = []) {
+    const spans: any[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any, init: any) => {
+      if (String(url).endsWith("/check-cost")) return new Response(JSON.stringify(caps.shift() ?? { allowed: true }));
+      spans.push(JSON.parse(init.body));
+      return new Response("{}", { status: 202 });
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await body(new UncoilClient({ apiKey: "test-key", host: "http://localhost:9999", ...config })).catch(() => {});
+    } finally {
+      fetchSpy.mockRestore();
+      vi.restoreAllMocks();
+    }
+    return spans;
+  }
+  const failing = (...models: string[]) => vi.fn(async (model: string) => {
+    if (models.includes(model)) throw new Error(`${model} overloaded`);
+    return `${model} answered`;
+  });
+  const both = ["gpt-4o", "claude-sonnet-4-20250514"];
+
+  it("completes a run of its own when the fallback answers, and still shows the failed try", async () => {
+    const spans = await sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing("gpt-4o"), calculateCost: () => 0.02 }));
+    expect(spans.map((s) => s.spanType)).toEqual(["llm_call", "llm_call", "run_end"]);
+    expect(new Set(spans.map((s) => s.runId)).size).toBe(1);
+    expect(spans[0]).toMatchObject({ modelId: "gpt-4o", errorType: "Error", errorMessage: "gpt-4o overloaded", parentSpanId: spans[2].spanId });
+    expect(spans[1]).toMatchObject({ modelId: "claude-sonnet-4-20250514", costUsd: 0.02, parentSpanId: spans[2].spanId });
+    expect(spans[1].errorType).toBeUndefined();
+    expect(spans[2].parentSpanId).toBeUndefined();
+  });
+
+  it("completes the run when a retry of the same model answers", async () => {
+    const call = vi.fn().mockRejectedValueOnce(new Error("rate limit exceeded")).mockResolvedValue("ok");
+    const spans = await sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy({ fallbackChain: [] }), call }));
+    expect(spans.map((s) => [s.spanType, s.errorType])).toEqual([["llm_call", "Error"], ["llm_call", undefined], ["run_end", undefined]]);
+  });
+
+  it("fails the run once when every model fails", async () => {
+    const spans = await sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...both) }));
+    expect(spans.map((s) => s.spanType)).toEqual(["llm_call", "llm_call", "error"]);
+    expect(spans[2]).toMatchObject({ errorMessage: "claude-sonnet-4-20250514 overloaded" });
+  });
+
+  it("leaves the end of an agent's run to the agent", async () => {
+    const agent = (models: string[], caught: boolean) => sent((client) => traceAgent(async () => {
+      try { return await client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...models) }); }
+      catch (error) { if (!caught) throw error; return "sorry"; }
+    }, { apiKey: "test-key", host: "http://localhost:9999" })());
+    expect((await agent(["gpt-4o"], false)).map((s) => s.spanType).filter(ending)).toEqual(["run_end"]);
+    expect((await agent(both, true)).map((s) => s.spanType).filter(ending)).toEqual(["run_end"]);
+    expect((await agent(both, false)).map((s) => s.spanType).filter(ending)).toEqual(["error"]);
+  });
+
+  it("ends a run with a given id only when no model is left, since nothing else will", async () => {
+    const run = (...models: string[]) => sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...models), runId: "mine" }));
+    expect((await run("gpt-4o")).map((s) => s.spanType)).toEqual(["llm_call", "llm_call"]);
+    expect((await run(...both)).map((s) => s.spanType)).toEqual(["llm_call", "error"]);
+    const inBareStep = await sent((client) => span("step", () => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...both) }), { client }));
+    expect(inBareStep.map((s) => s.spanType)).toEqual(["llm_call", "error", "span"]);
+  });
+
+  it("fails a run with a given id when the cost cap stops the fallback after a failure, not when it only caps", async () => {
+    const policy = makePolicy({ enforcementMode: "enforce", maxCostPerRun: 0.1 });
+    const blocked = { allowed: false, reason: "maxCostPerRun", currentCost: 0.2, ceiling: 0.1 };
+    const run = (caps: any[]) => sent((client) => client.orchestrate({ model: "gpt-4o", policy, call: failing(...both), runId: "mine", calculateCost: () => 0 }), {}, caps);
+    const failedThenCapped = await run([{ allowed: true }, blocked]);
+    expect(failedThenCapped.map((s) => s.spanType)).toEqual(["llm_call", "error"]);
+    expect(failedThenCapped[1]).toMatchObject({ errorType: "CostCeilingError", metadata: { orchestrationBlocked: true } });
+    expect((await run([blocked, { ...blocked }])).map((s) => s.spanType)).toEqual(["llm_call", "llm_call"]);
+  });
+
+  it("stamps each try with its start, so a slow failed try does not seem to end after the answer", async () => {
+    const call = vi.fn(async (model: string) => {
+      await new Promise((resolve) => setTimeout(resolve, model === "gpt-4o" ? 80 : 5));
+      if (model === "gpt-4o") throw new Error("down");
+      return "ok";
+    });
+    const spans = await sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call }));
+    const ends = spans.map((s) => Date.parse(s.createdAt) + s.latencyMs);
+    expect(ends[0]).toBeLessThanOrEqual(ends[1]);
+    expect(ends[1]).toBeLessThanOrEqual(ends[2]);
+  });
+
+  it("does not send the failed try of a run that sampling drops, but does send a run that failed", async () => {
+    const run = (...models: string[]) => sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...models) }), { sampleRate: 0 });
+    expect(await run("gpt-4o")).toEqual([]);
+    expect((await run(...both)).map((s) => s.spanType)).toEqual(["error"]);
   });
 });

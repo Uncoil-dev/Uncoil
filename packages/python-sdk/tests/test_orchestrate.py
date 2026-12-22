@@ -644,3 +644,151 @@ class TestRunWithTimeout:
         finally:
             uncoil._current_run.reset(token)
         assert seen == "run-from-caller"
+
+
+BOTH = ("gpt-4o", "claude-sonnet-4-20250514")
+
+
+class TestHowTheRunEnds:
+    @pytest.fixture
+    def sent(self, monkeypatch):
+        """Runs `body` with a real client and returns every span it sent. `caps` are the answers of the cost check."""
+        monkeypatch.delenv("UNCOIL_CURRENT_RUN_ID", raising=False)
+
+        def run(body, caps=(), **config):
+            spans, answers = [], list(caps)
+
+            def post(*args, **kwargs):
+                if any(str(arg).endswith("/check-cost") for arg in args):
+                    return MagicMock(status_code=200, json=lambda: answers.pop(0) if answers else {"allowed": True})
+                spans.append(kwargs["json"])
+                return MagicMock(status_code=202)
+
+            with patch(MOCK_TARGET, post):
+                client = UncoilClient(api_key="test-key", **config)
+                try:
+                    body(client)
+                except Exception:
+                    pass
+                assert client.flush()
+            return spans
+
+        return run
+
+    @staticmethod
+    def call(*failing):
+        def call(model, token):
+            if model in failing:
+                raise RuntimeError(f"{model} overloaded")
+            return f"{model} answered"
+        return call
+
+    @staticmethod
+    def policy(**options):
+        return RuntimePolicy(**{"fallback_chain": list(BOTH), "retryable_errors": ["rate_limit"], "max_attempts": 1, "backoff_ms": 0, **options})
+
+    @staticmethod
+    def types(spans):
+        return [s["spanType"] for s in spans]
+
+    def test_a_run_of_its_own_completes_when_the_fallback_answers(self, sent):
+        failed, answered, root = sent(lambda c: c.orchestrate(self.policy(), self.call("gpt-4o"), "gpt-4o", calculate_cost=lambda r, m: 0.02))
+        assert [failed["spanType"], answered["spanType"], root["spanType"]] == ["llm_call", "llm_call", "run_end"]
+        assert failed["runId"] == answered["runId"] == root["runId"]
+        assert failed["parentSpanId"] == answered["parentSpanId"] == root["spanId"]
+        assert "parentSpanId" not in root
+        assert (failed["modelId"], failed["errorType"], failed["errorMessage"]) == ("gpt-4o", "RuntimeError", "gpt-4o overloaded")
+        assert "errorType" not in answered and answered["costUsd"] == 0.02
+
+    def test_a_retry_that_answers_completes_the_run(self, sent):
+        answers = iter([RuntimeError("rate limit exceeded"), None])
+
+        def flaky(model, token):
+            error = next(answers)
+            if error:
+                raise error
+            return "ok"
+
+        spans = sent(lambda c: c.orchestrate(self.policy(fallback_chain=[]), flaky, "gpt-4o"))
+        assert [(s["spanType"], s.get("errorType")) for s in spans] == [("llm_call", "RuntimeError"), ("llm_call", None), ("run_end", None)]
+
+    def test_the_run_fails_once_when_every_model_fails(self, sent):
+        spans = sent(lambda c: c.orchestrate(self.policy(), self.call(*BOTH), "gpt-4o"))
+        assert self.types(spans) == ["llm_call", "llm_call", "error"]
+        assert spans[2]["errorMessage"] == "claude-sonnet-4-20250514 overloaded"
+
+    @pytest.mark.parametrize("failing, caught, end", [(BOTH[:1], False, "run_end"), (BOTH, True, "run_end"), (BOTH, False, "error")])
+    def test_an_agent_ends_its_own_run(self, sent, failing, caught, end):
+        def body(client):
+            @uncoil.trace_agent(client=client)
+            def agent():
+                try:
+                    return client.orchestrate(self.policy(), self.call(*failing), "gpt-4o")
+                except RuntimeError:
+                    if not caught:
+                        raise
+                    return "sorry"
+            agent()
+
+        assert [t for t in self.types(sent(body)) if t in ("run_end", "error")] == [end]
+
+    def test_a_run_with_a_given_id_ends_only_when_no_model_is_left(self, sent):
+        def run(*failing):
+            return self.types(sent(lambda c: c.orchestrate(self.policy(), self.call(*failing), "gpt-4o", run_id="mine")))
+
+        assert run("gpt-4o") == ["llm_call", "llm_call"]
+        assert run(*BOTH) == ["llm_call", "error"]
+
+        def in_a_bare_step(client):
+            with uncoil.span("step", client=client):
+                client.orchestrate(self.policy(), self.call(*BOTH), "gpt-4o")
+
+        assert self.types(sent(in_a_bare_step)) == ["llm_call", "error", "span"]
+
+    def test_a_cap_after_a_failure_fails_a_run_with_a_given_id(self, sent):
+        policy = self.policy(enforcement_mode="enforce", max_cost_per_run=0.1)
+        blocked = {"allowed": False, "reason": "maxCostPerRun", "currentCost": 0.2, "ceiling": 0.1}
+
+        def run(*caps):
+            return sent(lambda c: c.orchestrate(policy, self.call(*BOTH), "gpt-4o", run_id="mine", calculate_cost=lambda r, m: 0), caps=caps)
+
+        failed_then_capped = run({"allowed": True}, blocked)
+        assert self.types(failed_then_capped) == ["llm_call", "error"]
+        assert failed_then_capped[1]["errorType"] == "CostCeilingExceeded"
+        assert self.types(run(blocked, blocked)) == ["llm_call", "llm_call"]
+
+    def test_a_slow_failed_try_does_not_seem_to_end_after_the_answer(self, sent):
+        from datetime import datetime
+
+        def slow(model, token):
+            time.sleep(0.08 if model == "gpt-4o" else 0.005)
+            if model == "gpt-4o":
+                raise RuntimeError("down")
+            return "ok"
+
+        spans = sent(lambda c: c.orchestrate(self.policy(), slow, "gpt-4o"))
+        ends = [datetime.fromisoformat(s["createdAt"].replace("Z", "+00:00")).timestamp() + s["latencyMs"] / 1000 for s in spans]
+        assert ends[0] <= ends[1] + 0.002 and ends[1] <= ends[2] + 0.002
+
+    def test_an_answer_that_is_not_plain_json_is_not_a_failed_try(self, sent):
+        class Completion:
+            def __str__(self):
+                return "a completion object"
+
+        calls = []
+
+        def call(model, token):
+            calls.append(model)
+            return Completion()
+
+        spans = sent(lambda c: c.orchestrate(self.policy(), call, "gpt-4o", input_data={"when": Completion()}))
+        assert calls == ["gpt-4o"]
+        assert self.types(spans) == ["llm_call", "run_end"]
+        assert "a completion object" in spans[0]["output"]
+
+    def test_sampling_drops_a_failed_try_with_its_run_but_keeps_a_failed_run(self, sent):
+        def run(*failing):
+            return self.types(sent(lambda c: c.orchestrate(self.policy(), self.call(*failing), "gpt-4o"), sample_rate=0))
+
+        assert run("gpt-4o") == []
+        assert run(*BOTH) == ["error"]

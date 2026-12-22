@@ -109,7 +109,7 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
       <DialogContent className="max-h-[calc(100svh-2rem)] gap-0 [&_[data-slot=dialog-close]]:text-[#8B93A1] overflow-y-auto border-[#262C35] bg-[#0B0D10] p-0 text-[#E6E9EE] sm:max-w-4xl">
         <div className="border-b border-[#1F242C] px-5 py-4">
           <DialogTitle className="font-mono text-sm uppercase tracking-widest text-[#E6E9EE]">Change plan</DialogTitle>
-          <DialogDescription className="mt-1 text-xs text-[#8B93A1]">One plan covers every project on your account and in the workspaces you own. Pick one to see what changes.</DialogDescription>
+          <DialogDescription className="mt-1 text-xs text-[#8B93A1]">One plan covers every project you create. Team also covers the projects teammates make in workspaces you created. Pick one to see what changes.</DialogDescription>
         </div>
         <div className="grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div className="flex flex-col gap-2 border-[#1F242C] p-4 md:border-r">

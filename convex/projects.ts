@@ -1,7 +1,7 @@
 import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
 import { maxProjects, projectLimitMessage, workspaceProjectLimitMessage } from "../src/lib/free-plan-limits";
-import { isWorkspaceOwner, membership } from "./membership";
+import { workspaceCreator } from "./membership";
 import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, planProjects, projectOwner, projectPayer, refreshWorkspacePlan, workspacePlanFor } from "./billingAccounts";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
@@ -836,9 +836,9 @@ export const getProjectForAdmin = query({
     const found = await projectForAdmin(ctx, projectId);
     if (!found) return null;
     const { project, shown } = found;
-    // A plan covers what its payer made and the workspaces they own, so only those people can buy one for this project.
+    // A plan covers what its payer made, and a Team plan also the workspace they created, so only they can buy one for this project.
     const mine = projectOwner(project) === found.identity.subject;
-    const canPayForPlan = !projectOwner(project) || mine || (project.clerkOrgId ? isWorkspaceOwner(await membership(ctx, project.clerkOrgId, found.identity.subject)) : false);
+    const canPayForPlan = !projectOwner(project) || mine || (project.clerkOrgId ? (await workspaceCreator(ctx, project.clerkOrgId)) === found.identity.subject : false);
     return {
       ...shown,
       canPayForPlan,

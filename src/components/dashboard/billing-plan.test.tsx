@@ -13,12 +13,18 @@ describe("CheckoutButton", () => {
 });
 
 describe("PlanCard", () => {
-  const card = (paidByOwner: boolean) => renderToStaticMarkup(createElement(PlanCard, { plan: buildPlanCards("monthly")[2], current: false, interval: "monthly", hasSubscription: false, paidByOwner, onChoose: () => {} }));
+  const card = (paidByOwner: boolean, byTeammate = false, index = 2) => renderToStaticMarkup(createElement(PlanCard, { plan: buildPlanCards("monthly")[index], current: false, interval: "monthly", hasSubscription: false, paidByOwner, byTeammate, onChoose: () => {} }));
 
   it("sells nothing on a project the workspace owner pays for", () => {
     expect(card(false)).toContain("Choose Team");
     expect(card(true)).toContain("Ask the workspace owner");
     expect(card(true)).not.toContain("<button");
+  });
+
+  it("offers Team but not Pro on a project a teammate created", () => {
+    expect(card(false, true)).toContain("Choose Team");
+    expect(card(false, true, 1)).toContain("Covers only projects you created");
+    expect(card(false, true, 1)).not.toContain("<button");
   });
 });
 

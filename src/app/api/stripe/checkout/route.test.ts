@@ -108,6 +108,14 @@ describe("POST /api/stripe/checkout", () => {
     expect((await POST(post({ projectId: "p1", plan: "team", interval: "monthly" }))).status).toBe(200);
   });
 
+  it("does not sell Pro from a teammate's project, since only Team covers it", async () => {
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "teammate", workspacePlanOwnerId: null, canPayForPlan: true });
+    const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/Choose Team/);
+    expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
   it("does not sell a teammate a plan for a project the workspace owner's plan covers", async () => {
     query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "user_1", workspacePlanOwnerId: "boss", canPayForPlan: true });
     const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));

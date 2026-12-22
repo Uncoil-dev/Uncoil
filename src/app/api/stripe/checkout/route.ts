@@ -24,13 +24,14 @@ export async function POST(request: Request) {
   const account = client ? await client.query(api.billing.getMyBillingAccount, {}) : null;
   const guest = !account;
   const projectId = body.projectId;
-  // The plan lands on the payer's own account and covers their projects and the workspaces they own, so nobody else can
-  // pay for this project, and nobody pays for one that a workspace owner's plan already covers.
+  // The plan lands on the payer's own account. It covers their projects, and from Team up the workspaces they created, so
+  // nobody else can pay for this project, and nobody pays for one that the workspace owner's plan already covers.
   if (client && account && projectId) {
     const project = await client.query(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
     if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
     if (project.workspacePlanOwnerId && project.workspacePlanOwnerId !== account.ownerId) return NextResponse.json({ error: "The workspace owner's plan already covers this project, so you don't need to buy one. Ask them if it needs a bigger plan." }, { status: 409 });
-    if (!project.canPayForPlan) return NextResponse.json({ error: "Only an owner of the workspace or the person who created this project can pay for its plan." }, { status: 403 });
+    if (!project.canPayForPlan) return NextResponse.json({ error: "Only the person who created this project or this workspace can pay for its plan." }, { status: 403 });
+    if (body.plan === "pro" && project.ownerId && project.ownerId !== account.ownerId) return NextResponse.json({ error: "A teammate created this project, and Pro only covers projects you created. Choose Team to cover the whole workspace." }, { status: 409 });
   }
   if (account?.stripeSubscriptionId && !planEnded(account.stripeSubscriptionStatus)) {
     return NextResponse.json({ error: "Manage the existing subscription in the billing portal" }, { status: 409 });

@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); });
 
-/** Boss owns Acme, Mate is a member there and Second an admin. Everyone starts on Free, with one project each in Acme and a personal one for Boss and Mate. */
+/** Boss created and owns Acme, Mate is a member there and Second an admin. Everyone starts on Free, with one project each in Acme and a personal one for Boss and Mate. */
 async function setup() {
   const t = convexTest(schema, modules);
   t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
@@ -26,8 +26,8 @@ async function setup() {
   const person = (name: string) => create("user", { name, email: `${name.toLowerCase()}@acme.com`, emailVerified: true, createdAt: 1, updatedAt: 1 });
   const orgId = await create("organization", { name: "Acme", slug: "acme", createdAt: 1 });
   const [boss, mate, second] = [await person("Boss"), await person("Mate"), await person("Second")];
-  const join = (userId: string, role: string) => create("member", { organizationId: orgId, userId, role, createdAt: 1 });
-  const seat = { boss: await join(boss, "owner"), mate: await join(mate, "member"), second: await join(second, "admin") };
+  const join = (userId: string, role: string, createdAt = 60_000) => create("member", { organizationId: orgId, userId, role, createdAt });
+  const seat = { boss: await join(boss, "owner", 1), mate: await join(mate, "member"), second: await join(second, "admin") };
   let n = 0;
   /** A project whose key hash is its name, with spans already saved this month. */
   const project = (name: string, ownerId: string, clerkOrgId?: string, spans = 0) => t.run(async (ctx) => {
@@ -72,6 +72,31 @@ test("the workspace owner's plan covers teammates' projects there, and nobody's 
   expect(await s.alone(s.mate).query(api.billing.getMyUsage, {})).toMatchObject({ workspaceTier: null });
 });
 
+test("Pro covers only the projects its payer made, in a workspace they created too", async () => {
+  const s = await setup();
+  await s.pay(s.boss, "pro");
+  for (const name of ["boss", "bossOwn"]) expect(await s.ingest(name), name).toEqual(["pro", s.boss]);
+  for (const [name, id] of [["mate", s.mate], ["second", s.second]]) expect(await s.ingest(name), name).toEqual(["free", id]);
+  expect(await s.inAcme(s.boss, "owner").query(api.billing.getMyUsage, {})).toMatchObject({ projects: 2, spans: 1_001 });
+  expect(await s.inAcme(s.mate, "member").query(api.billing.getMyUsage, {})).toMatchObject({ workspaceTier: null });
+  // Up to Team and back down: the teammates' projects follow each time.
+  await s.pay(s.boss, "team");
+  expect(await s.ingest("mate")).toEqual(["team", s.boss]);
+  await s.pay(s.boss, "pro");
+  expect(await s.ingest("mate")).toEqual(["free", s.mate]);
+});
+
+test("someone made co-owner of a workspace does not share their plan with it", async () => {
+  const s = await setup();
+  await s.pay(s.second, "team");
+  await s.setRole(s.seat.second, "admin,owner");
+  await s.refresh();
+  await s.pay(s.second, "team");
+  expect(await s.ingest("second")).toEqual(["team", s.second]);
+  for (const [name, id] of [["mate", s.mate], ["boss", s.boss]]) expect(await s.ingest(name), name).toEqual(["free", id]);
+  expect(await s.alone(s.second).query(api.billing.getMyUsage, {})).toMatchObject({ projects: 1, spans: 100 });
+});
+
 test.each(["member", "admin", "viewer"])("a plan paid by someone who is only %s covers their own projects, not the workspace's", async (role) => {
   const s = await setup();
   await s.setRole(s.seat.mate, role);
@@ -95,11 +120,12 @@ test("when the owner's plan ends, every project falls back to its creator's own 
 
 test("a teammate's better plan keeps their project, and an equal one leaves it to the owner", async () => {
   const s = await setup();
-  await s.pay(s.boss, "pro");
-  await s.pay(s.mate, "team");
-  expect(await s.ingest("mate")).toEqual(["team", s.mate]);
-  await s.pay(s.mate, "pro");
-  expect(await s.ingest("mate")).toEqual(["pro", s.boss]);
+  await s.pay(s.boss, "team");
+  const mateHas = (planTier: "team" | "enterprise") => s.t.run((ctx) => ctx.db.patch(s.ids.mate, { planTier }));
+  await mateHas("enterprise");
+  expect((await s.ingest("mate"))[0]).toBe("enterprise");
+  await mateHas("team");
+  expect(await s.ingest("mate")).toEqual(["team", s.boss]);
 });
 
 test("a late payment by the owner covers teammates for seven days, then each falls back without any message from Stripe", async () => {
@@ -111,19 +137,6 @@ test("a late payment by the owner covers teammates for seven days, then each fal
   expect(await s.ingest("mate")).toEqual(["pro", s.mate]);
   expect(await s.ingest("second")).toEqual(["free", s.second]);
   expect(await s.inAcme(s.mate, "member").query(api.billing.getMonthlyUsage, { projectId: s.ids.mate })).toMatchObject({ planTier: "pro", projects: 2, paidByOwner: false });
-});
-
-test("with two paying owners the better plan covers the workspace, and a tie changes nothing", async () => {
-  const s = await setup();
-  await s.pay(s.boss, "pro");
-  await s.setRole(s.seat.second, "admin,owner");
-  await s.refresh();
-  await s.pay(s.second, "pro");
-  expect(await s.ingest("mate")).toEqual(["pro", s.boss]);
-  expect(await s.ingest("second")).toEqual(["pro", s.second]);
-  await s.pay(s.second, "team");
-  for (const name of ["boss", "mate", "second"]) expect(await s.ingest(name), name).toEqual(["team", s.second]);
-  expect(await s.ingest("bossOwn")).toEqual(["pro", s.boss]);
 });
 
 test("new projects in the workspace use the owner's plan and its cap, not the teammate's own allowance", async () => {
@@ -141,27 +154,43 @@ test("new projects in the workspace use the owner's plan and its cap, not the te
   await expect(s.alone(s.boss).mutation(api.projects.createProject, { name: "Too many" })).rejects.toThrow(/Your Team plan includes up to 10/);
 });
 
-test("becoming, stopping being and leaving as an owner moves the workspace's projects through the real sign-in endpoints", async () => {
+test("the plan follows the workspace's creator through the real sign-in endpoints, and no other owner's plan steps in", async () => {
   const s = await setup();
-  const token = "session-token-for-tests";
-  await s.create("session", { userId: s.boss, token, expiresAt: Date.now() + DAY, createdAt: Date.now(), updatedAt: Date.now(), activeOrganizationId: s.orgId });
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(process.env.BETTER_AUTH_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const signature = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token)))));
-  const cookie = ["better-auth.session_token", "__Secure-better-auth.session_token"].map((name) => `${name}=${encodeURIComponent(`${token}.${signature}`)}`).join("; ");
-  const post = async (path: string, body: object) => {
-    const response = await s.t.fetch(`/api/auth/organization/${path}`, { method: "POST", headers: { host: "eu.cloud.uncoil.dev", origin: "https://eu.cloud.uncoil.dev", "content-type": "application/json", cookie }, body: JSON.stringify(body) });
-    expect(response.status, await response.text()).toBe(200);
+  const signIn = async (userId: string) => {
+    const token = `session-token-${userId}`;
+    await s.create("session", { userId, token, expiresAt: Date.now() + DAY, createdAt: Date.now(), updatedAt: Date.now(), activeOrganizationId: s.orgId });
+    const signature = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token)))));
+    const cookie = ["better-auth.session_token", "__Secure-better-auth.session_token"].map((name) => `${name}=${encodeURIComponent(`${token}.${signature}`)}`).join("; ");
+    return async (path: string, body: object) => {
+      const response = await s.t.fetch(`/api/auth/organization/${path}`, { method: "POST", headers: { host: "eu.cloud.uncoil.dev", origin: "https://eu.cloud.uncoil.dev", "content-type": "application/json", cookie }, body: JSON.stringify(body) });
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+      return JSON.parse(text);
+    };
   };
+  const [boss, second] = [await signIn(s.boss), await signIn(s.second)];
+  const role = (post: typeof boss, memberId: string, role: string) => post("update-member-role", { memberId, role, organizationId: s.orgId });
+  await s.pay(s.boss, "team");
   await s.pay(s.second, "team");
+  await role(boss, s.seat.second, "owner");
+  expect(await s.ingest("mate")).toEqual(["team", s.boss]);
+  await role(boss, s.seat.boss, "admin");
   expect(await s.ingest("mate")).toEqual(["free", s.mate]);
-  await post("update-member-role", { memberId: s.seat.second, role: "owner", organizationId: s.orgId });
-  expect(await s.ingest("mate")).toEqual(["team", s.second]);
-  await post("update-member-role", { memberId: s.seat.second, role: "admin", organizationId: s.orgId });
+  await role(second, s.seat.boss, "owner");
+  expect(await s.ingest("mate")).toEqual(["team", s.boss]);
+  await second("remove-member", { memberIdOrEmail: s.seat.boss, organizationId: s.orgId });
   expect(await s.ingest("mate")).toEqual(["free", s.mate]);
-  await post("update-member-role", { memberId: s.seat.second, role: "owner", organizationId: s.orgId });
-  await post("remove-member", { memberIdOrEmail: s.seat.second, organizationId: s.orgId });
+  expect(await s.ingest("boss")).toEqual(["team", s.boss]);
+  // Invited back as an owner, they are one of the owners and no longer the creator.
+  await s.create("member", { organizationId: s.orgId, userId: s.boss, role: "owner", createdAt: Date.now() });
   expect(await s.ingest("mate")).toEqual(["free", s.mate]);
-  expect(await s.ingest("second")).toEqual(["team", s.second]);
+
+  // A workspace made through the real endpoint knows its creator.
+  const made = await second("create", { name: "Beta", slug: "beta" });
+  await s.project("beta", s.mate, made.id);
+  await s.t.mutation(internal.endedMemberships.ownersChanged, { organizationId: made.id });
+  expect(await s.ingest("beta")).toEqual(["team", s.second]);
 });
 
 test("a project that leaves the workspace is back on its creator's own plan at once", async () => {
@@ -208,12 +237,14 @@ test("a monthly AI check level stops only on projects that no plan covers any mo
   expect(((await s.pay(s.boss, "team", "canceled")) as { cancelAiCheckLevels: string[] }).cancelAiCheckLevels.sort()).toEqual(["ai_mate", "ai_second"]);
 });
 
-test("only the creator or an owner of the workspace can pay for a project's plan", async () => {
+test("only the person who made the project or the workspace can pay for a project's plan", async () => {
   const s = await setup();
   const canPay = async (id: string, role: string) => (await s.inAcme(id, role).query(api.projects.getProjectForAdmin, { projectId: s.ids.mate }))?.canPayForPlan;
   expect(await canPay(s.mate, "member")).toBe(true);
   expect(await canPay(s.boss, "owner")).toBe(true);
-  // The token of someone who is no longer an owner does not count.
+  // An owner who did not create the workspace cannot, and neither can a token that wrongly says owner.
+  expect(await canPay(s.second, "owner")).toBe(false);
+  await s.setRole(s.seat.second, "owner");
   expect(await canPay(s.second, "owner")).toBe(false);
 });
 

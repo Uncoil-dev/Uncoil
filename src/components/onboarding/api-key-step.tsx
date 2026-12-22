@@ -132,6 +132,7 @@ export function ApiKeyStep() {
               Download .env
             </button>
           </div>
+          <p className="mt-3 font-sans text-[12px] leading-5 text-[#8B93A1]">Your browser may save the file as env.txt. Rename it to .env in your project folder.</p>
           <div className="mt-6 border border-[#1F242C] bg-[#0E1115] p-4">
             <p className="font-mono text-[12px] text-[#E6E9EE]">Using Claude Code, Cursor or Codex?</p>
             <p className="mt-1 font-sans text-[12px] leading-5 text-[#8B93A1]">You don&apos;t need to copy this key. The next page has one prompt for your coding agent. It signs you in and saves a key for you.</p>

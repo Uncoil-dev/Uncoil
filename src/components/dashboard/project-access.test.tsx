@@ -17,6 +17,16 @@ const answers: Record<string, unknown> = {
   "llmConnections:list": [{ _id: "c", label: "Main", provider: "openai", baseUrl: "https://x", keyLast4: "abcd", isDefault: false }],
   "modelDefinitions:get": { prices: [{ pattern: "gpt-x", inputPerM: 1, outputPerM: 2 }], seen: [{ model: "other", runs: 1, costUsd: 0 }], scannedRuns: 1 },
   "scoreConfigs:list": { configs: [{ _id: "s", name: "grounded", dataType: "boolean", stats: { count: 0, judged: 0, passCount: 0, average: null } }], undefinedNames: [] },
+  "dashboards:list": [{ _id: "d", name: "Overview", isDefault: true, updatedAt: 0, widgets: [] }],
+  "prompts:list": [{ _id: "pr", name: "support", description: "", updatedAt: 0, versions: [{ _id: "v1", version: 1, labels: ["production"], content: "Hi", variables: [], createdAt: 0 }] }],
+  "evaluators:overview": [{ evaluator: { _id: "e", name: "polite", type: "llm_judge", criteria: "not_empty", active: true, createdAt: 0 }, config: null, stats: { runs: 0, passed: 0, failed: 0, errored: 0, passRate: null, lastRunAt: null, windowFull: false } }],
+  "evaluators:agreementSetup": { runs: [{ traceId: "r", good: true }] },
+  "experiments:list": ["x2", "x1"].map((id) => ({ _id: id, name: id, datasetId: "ds", promptVersionId: "v1", status: "draft", results: [], resultCount: 0, createdAt: 0 })),
+  "datasets:overview": [{ dataset: { _id: "ds", name: "questions", version: 1 }, itemCount: 1, countCapped: false, withExpected: 0, fromTraces: 0, experimentCount: 0 }],
+  "datasets:items": { rows: [{ _id: "i", input: "What is it?" }], more: false },
+  "evaluation:listDatasets": [{ _id: "ds", name: "questions", createdBy: "me", items: [] }],
+  "evaluationEngine:overview": { recentJobs: [] },
+  "evaluationEngine:listMonitors": [{ _id: "m", name: "policy", active: true, aggregation: "count", threshold: 1, windowMinutes: 15, minSamples: 1 }],
   "batchActions:preview": { matched: 1, scanned: 1, capped: false, problem: null, sample: [] },
 };
 vi.mock("convex/react", () => ({
@@ -25,21 +35,31 @@ vi.mock("convex/react", () => ({
   useAction: () => async () => null,
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/dashboard/p", useSearchParams: () => new URLSearchParams() }));
-vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: { user: { email: "me@acme.com" } } }) } }));
+vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: { user: { id: "me", email: "me@acme.com" } } }) } }));
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => state.usage }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ isAuthenticated: true }) }));
 
 import { ProjectUsage } from "./account/usage-tab";
+import { AddToTestSetButton } from "./add-to-test-set-button";
 import { AiChecksBilling } from "./ai-checks-billing";
 import { BudgetsPanel } from "./alerts/budgets-panel";
 import { WeeklySummaryPanel } from "./alerts/weekly-summary-panel";
 import { ApiKeysManager } from "./api-keys-manager";
 import { AutomationsWorkspace, NewAutomationForm } from "./automations-workspace";
 import { BillingPlan } from "./billing-plan";
+import { DatasetsWorkspace } from "./datasets/datasets-workspace";
+import { EvaluationEngineDashboard } from "./evaluation-engine-dashboard";
+import { EvaluatorsWorkspace, PastRuns } from "./evaluators/evaluators-workspace";
+import { ExperimentsWorkspace } from "./experiments/experiments-workspace";
 import { FoundingCard } from "./founding-card";
 import { ProjectDataControls } from "./project-data-controls";
+import { PromptManagement } from "./prompt-management";
+import { PlaygroundWorkspace } from "./prompts/playground-workspace";
+import { PromptsWorkspace } from "./prompts/prompts-workspace";
 import { SpendGuardSettings } from "./spend-guard-settings";
 import { UpgradeToPro } from "./tracing/ask-ai-panel";
+import { BatchBar } from "./tracing/batch-bar";
+import { ShareChoice } from "./tracing/saved-views";
 import { LockedRange } from "./tracing/time-range-picker";
 import { UncoilBatchActions } from "./uncoil-batch-actions";
 import { UncoilIntegrations } from "./uncoil-integrations";
@@ -49,6 +69,10 @@ import { UncoilScoreConfigs } from "./uncoil-score-configs";
 import { UpgradeBanner } from "./upgrade-banner";
 import { UpgradePrompt } from "./upgrade-prompt";
 import { UsageMeter } from "./usage-meter";
+import { useDemoBoards } from "./widgets/board-store";
+import { DashboardsBoard } from "./widgets/dashboards-board";
+import { DashboardsWorkspace } from "./widgets/dashboards-workspace";
+import { WidgetLibrary } from "./widgets/widget-library";
 
 const viewer = { canChange: false, canAdmin: false, canPay: false };
 const developer = { canChange: true, canAdmin: false, canPay: false };
@@ -75,6 +99,18 @@ describe("pages leave out what the person may not do", () => {
     ["Model prices", <UncoilModelDefinitions key="p" projectId="p" />, ["Add price", "Save prices", "Remove gpt-x"], viewer, developer, CHANGE],
     ["Scores", <UncoilScoreConfigs key="p" projectId="p" />, ["Edit grounded", "Remove grounded", "Add score type"], viewer, developer, CHANGE],
     ["Batch actions", <UncoilBatchActions key="p" projectId="p" />, ["Review and run"], viewer, developer, CHANGE],
+    ["Dashboards", <DashboardsWorkspace key="p" projectId="p" />, ["New board", "Edit board", "Add a widget"], viewer, developer, CHANGE],
+    ["Widget library", <WidgetLibrary key="p" projectId="p" />, ["Add to Overview"], viewer, developer, CHANGE],
+    ["Prompts", <PromptsWorkspace key="p" projectId="p" initialQuery={{ prompt: "pr" }} />, ["New prompt", "New version", "Edit details", "Roll back", "Point at v1", "Edit as new version"], viewer, developer, CHANGE],
+    ["New prompt", <PromptManagement key="p" projectId="p" />, ["Create prompt", "Save version", "Save details", ">staging<"], viewer, developer, CHANGE],
+    ["Evaluators", <EvaluatorsWorkspace key="p" projectId="p" initialQuery={{ id: "e" }} />, ["New evaluator", "Switch off", ">Edit<", "Compare with my labels"], viewer, developer, CHANGE],
+    ["Experiments", <ExperimentsWorkspace key="p" projectId="p" initialQuery={{}} />, ["New experiment", "Run it now"], viewer, developer, CHANGE],
+    ["Datasets", <DatasetsWorkspace key="p" projectId="p" />, ["New dataset", "Paste rows", "Run an experiment", "New input", "Edit input of row 1", "Delete row 1"], viewer, developer, CHANGE],
+    ["Evaluation overview", <EvaluationEngineDashboard key="p" projectId="p" />, ["Save evaluator", "Create suite", "Queue run", "Enable monitor"], viewer, developer, CHANGE],
+    ["Evaluation datasets", <EvaluationEngineDashboard key="p" projectId="p" section="datasets" />, ["Create dataset", "Add item", "Import JSON items"], viewer, developer, CHANGE],
+    ["Evaluation monitors", <EvaluationEngineDashboard key="p" projectId="p" section="monitors" />, ["Enable monitor", ">Disable<"], viewer, developer, CHANGE],
+    ["Playground", <PlaygroundWorkspace key="p" projectId="p" />, [">Run<"], viewer, developer, CHANGE],
+    ["Selected runs", <BatchBar key="p" projectId="p" runIds={["r"]} onClear={() => {}} />, ["Add to test set", "Run a check"], viewer, developer, CHANGE],
     ["API keys", <ApiKeysManager key="p" projectId="p" />, ["New key"], developer, admin, ADMIN],
     ["Model connections", <UncoilLlmConnections key="p" projectId="p" />, ["Remove Main", "Make default", "Save connection"], developer, admin, ADMIN],
     ["Integrations", <UncoilIntegrations key="p" projectId="p" />, ["Save integrations", "Send test alert"], developer, admin, ADMIN],
@@ -114,6 +150,36 @@ describe("pages leave out what the person may not do", () => {
     expect(refused).toContain(PAY);
     expect(allowed).toContain("plan=pro");
     expect(allowed).not.toContain(PAY);
+  });
+
+  it("lets everyone count past runs but offers grading only to people who can change the project", () => {
+    const plan = { matching: 5, alreadyGraded: 2, toGrade: 3, limitedBy: null, estimatedCostUsd: 0, ownKey: false, aiChecks: 0 } as never;
+    const refused = renderToStaticMarkup(<PastRuns projectId="p" evaluatorId="e" canChange={false} initialPlan={plan} />);
+    expect(refused).toContain("Count runs");
+    expect(refused).toContain("3 not graded yet.");
+    expect(refused).not.toContain("Grade 3 runs");
+    expect(renderToStaticMarkup(<PastRuns projectId="p" evaluatorId="e" canChange initialPlan={plan} />)).toContain("Grade 3 runs");
+  });
+
+  it("offers adding runs to a test set only to people who can change the project", () => {
+    const page = <AddToTestSetButton projectId="p" runId="r" input="hi" className="" />;
+    expect(show(page, viewer)).not.toContain("Add to test set");
+    expect(show(page, developer)).toContain("Add to test set");
+  });
+
+  it("lets only people who can change the project share a saved view", () => {
+    const choice = (canShare: boolean) => renderToStaticMarkup(<ShareChoice canShare={canShare} share={false} onShare={() => {}} stopsSharing />);
+    expect(choice(true)).toContain("Share with project members");
+    expect(choice(false)).not.toContain("checkbox");
+    expect(choice(false)).toContain("Updating the current one stops sharing it.");
+  });
+
+  it("keeps every control in the public demo", () => {
+    expect(show(<PlaygroundWorkspace projectId="demo" demo />, undefined)).toContain(">Run<");
+    const Demo = () => <DashboardsBoard projectId="demo" store={useDemoBoards()} demo basePath="/demo" />;
+    const page = show(<Demo />, undefined);
+    expect(page).toContain("New board");
+    expect(page).toContain("Edit board");
   });
 
   it("shows the founding code only to the person who can use it", () => {

@@ -11,6 +11,7 @@ import { WidgetBody } from "./widget-views";
 import { EmptyState } from "../empty/empty-state";
 import { SampleBoard } from "../empty/samples";
 import { StartScreen } from "./start-boards";
+import { RoleNote } from "../project-access";
 import { BoardGrid } from "./board-grid";
 import { ChartBuilder, CustomWidgetBody, describeConfig } from "./custom-widget";
 import type { WidgetConfig } from "../../../../convex/dashboardWidgetConfig";
@@ -38,7 +39,7 @@ function Plan({ board, active }: { board: Board; active: boolean }) {
 
 /** Dashboards: a control room. Boards on the left as floor plans, the open board on a dotted canvas with a readout strip and framed instrument panels. */
 export function DashboardsBoard({ projectId, store, initialDashboard, demo = false, basePath }: { projectId: string; store: BoardStore; initialDashboard?: string; demo?: boolean; basePath: string }) {
-  const { boards, scores } = store;
+  const { boards, scores, canEdit, readOnly } = store;
   const [pick, setPick] = useState<string | null>(initialDashboard ?? null);
   const [days, setDays] = useState(30);
   const [edit, setEdit] = useState(false);
@@ -140,9 +141,9 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
                 <input id="dash-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoFocus placeholder="Name this board" className={`${field} h-8 w-full`} />
                 <span className="mt-2 flex gap-2"><button type="submit" disabled={busy} className={solid}>Create</button><button type="button" onClick={() => { setNaming(null); setName(""); }} className={button}>Cancel</button></span>
               </form>
-            ) : (
+            ) : canEdit ? (
               <button type="button" onClick={() => { setNaming("new"); setName(""); }} className="grid h-[104px] w-[188px] shrink-0 place-items-center border border-dashed border-[#2C333D] font-mono text-[11px] uppercase tracking-[0.1em] text-[#8B93A1] hover:border-[#F4D44D] hover:text-[#F4D44D] lg:h-14 lg:w-auto">+ New board</button>
-            )}
+            ) : null}
           </nav>
           {demo ? null : <Link href={`${basePath}/widgets`} className="mt-4 hidden font-mono text-[11px] uppercase tracking-[0.1em] text-[#8B93A1] underline underline-offset-4 hover:text-[#F4D44D] lg:inline-block">Widget library →</Link>}
         </aside>
@@ -153,12 +154,13 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
               <div className="min-w-0">
                 <PageTitle className="break-words">{current ? current.name : "Dashboards"}</PageTitle>
                 {current ? <p className="mt-1.5 font-mono text-[11px] text-[#8B93A1]">{widgets.length} {widgets.length === 1 ? "widget" : "widgets"} · last {days} days</p> : null}
+                {readOnly && widgets.length ? <RoleNote need="change" className="mt-1.5" /> : null}
               </div>
               {current ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <DaysPicker value={days} options={RANGES} onChange={setDays} />
                   <button type="button" onClick={() => setRefresh((n) => n + 1)} className={button}>Refresh</button>
-                  <button type="button" aria-pressed={edit} onClick={() => setEdit(!edit)} className={edit ? solid : button}>{edit ? "Done editing" : "Edit board"}</button>
+                  {canEdit ? <button type="button" aria-pressed={edit} onClick={() => setEdit(!edit)} className={edit ? solid : button}>{edit ? "Done editing" : "Edit board"}</button> : null}
                 </div>
               ) : null}
             </div>
@@ -175,8 +177,10 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
           </header>
 
           {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-4 border px-3 py-2 text-xs sm:mx-6 ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
-          {boards === undefined ? <div className="grid gap-4 p-4 sm:p-6 md:grid-cols-2" role="status" aria-label="Loading dashboards">{Array.from({ length: 4 }, (_, i) => <div key={i} className="h-56 animate-pulse bg-[#11151A]" />)}</div>
-            : !current ? (
+          {boards === undefined || (!current && !canEdit && !readOnly) ? <div className="grid gap-4 p-4 sm:p-6 md:grid-cols-2" role="status" aria-label="Loading dashboards">{Array.from({ length: 4 }, (_, i) => <div key={i} className="h-56 animate-pulse bg-[#11151A]" />)}</div>
+            : !current && readOnly ? (
+              <div className="p-4 sm:p-6"><EmptyState eyebrow="Boards" title="No boards yet" why="A board keeps the charts your team watches in one place: runs, errors, cost by model." sample={<SampleBoard />}><RoleNote need="change" /></EmptyState></div>
+            ) : !current ? (
               <StartScreen name={name} onName={setName} onSubmit={submitName} busy={busy} onPick={(board) => void guarded(async () => { const id = await store.create(board.name, true); for (const type of board.widgets) await store.addWidget(id, type); setPick(id); setNotice({ tone: "ok", text: `${board.name} created with ${board.widgets.length} widgets.` }); }, "That did not save. Check your connection and try again.")} />
             ) : (
               <div className="p-4 sm:p-6">
@@ -193,9 +197,9 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
                   </div>
                 ) : null}
                 {!widgets.length ? (
-                  <EmptyState eyebrow="Board" title="Build the view you check every morning" why="Pick the charts that matter to you: runs, errors, cost by model. This board keeps them in one place." sample={<SampleBoard />} action={{ label: "Add a widget", onClick: () => setGallery(true) }} />
+                  <EmptyState eyebrow="Board" title="Build the view you check every morning" why="Pick the charts that matter to you: runs, errors, cost by model. This board keeps them in one place." sample={<SampleBoard />} action={canEdit ? { label: "Add a widget", onClick: () => setGallery(true) } : undefined}>{readOnly ? <RoleNote need="change" /> : null}</EmptyState>
                 ) : (
-                  <BoardGrid layout={layout} onSave={saveLayout} onDropWidget={gallery ? drop : undefined} tile={(id, rows) => {
+                  <BoardGrid readOnly={!canEdit} layout={layout} onSave={saveLayout} onDropWidget={gallery ? drop : undefined} tile={(id, rows) => {
                     const widget = widgets.find((w) => w.id === id);
                     if (!widget) return null;
                     const custom = widget.widgetType === "custom" && widget.config ? widget.config : null;
@@ -205,7 +209,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
                     return (
                       <section aria-label={info?.title ?? widget.widgetType} className={`group relative flex min-w-0 flex-col border bg-[#0B0D10] ${rows ? "h-full" : ""} ${edit ? "border-dashed border-[#F4D44D]/60" : "border-[#1F242C]"}`}>
                         <header className="flex items-center gap-3 border-b border-[#1F242C] px-4 py-2.5">
-                          {rows ? <span className="tile-grip -ml-1.5 grid h-6 w-4 cursor-grab place-items-center text-[#4A525E] hover:text-[#F4D44D] active:cursor-grabbing" title="Drag to move" aria-hidden><svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><rect width="3" height="3" /><rect x="5" width="3" height="3" /><rect y="5.5" width="3" height="3" /><rect x="5" y="5.5" width="3" height="3" /><rect y="11" width="3" height="3" /><rect x="5" y="11" width="3" height="3" /></svg></span> : null}
+                          {rows && canEdit ? <span className="tile-grip -ml-1.5 grid h-6 w-4 cursor-grab place-items-center text-[#4A525E] hover:text-[#F4D44D] active:cursor-grabbing" title="Drag to move" aria-hidden><svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><rect width="3" height="3" /><rect x="5" width="3" height="3" /><rect y="5.5" width="3" height="3" /><rect x="5" y="5.5" width="3" height="3" /><rect y="11" width="3" height="3" /><rect x="5" y="11" width="3" height="3" /></svg></span> : null}
                           <span className="font-mono text-[11px] text-[#F4D44D]">{String(index + 1).padStart(2, "0")}</span>
                           <div className="min-w-0 flex-1"><h2 className="truncate font-mono text-[11px] font-semibold uppercase tracking-[0.12em]">{info?.title ?? "Unknown widget"}</h2>{info?.description ? <p className="truncate text-[11px] text-[#6B7380]" title={info.description}>{info.description}</p> : null}</div>
                           {edit ? <div className="flex gap-1"><button type="button" aria-label={`Move ${title} earlier`} disabled={busy || index === 0} onClick={() => move(id, -1)} className={`${button} px-2`}>←</button><button type="button" aria-label={`Move ${title} later`} disabled={busy || index === order.length - 1} onClick={() => move(id, 1)} className={`${button} px-2`}>→</button>{custom ? <button type="button" aria-label={`Change ${title}`} disabled={busy} onClick={() => { setBuilding({ widgetId: id, initial: custom }); setGallery(true); }} className={`${button} px-2`}>Edit</button> : null}<button type="button" aria-label={`Remove ${title}`} disabled={busy} onClick={() => void remove(id)} className={`${button} px-2`}>×</button></div> : null}

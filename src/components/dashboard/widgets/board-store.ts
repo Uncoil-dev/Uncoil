@@ -6,6 +6,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { moveWidget } from "@/lib/widget-utils";
+import { useProjectAccess } from "../project-access";
 import type { WidgetConfig, WidgetLayout } from "../../../../convex/dashboardWidgetConfig";
 
 export type Scores = FunctionReturnType<typeof api.evaluation.scoreMetrics> | undefined;
@@ -15,6 +16,9 @@ export type Board = { id: string; name: string; isDefault: boolean; updatedAt: n
 export type BoardStore = {
   boards: Board[] | undefined;
   scores: Scores;
+  /** May this person change boards? False until the answer arrives; `readOnly` is a certain no. */
+  canEdit: boolean;
+  readOnly: boolean;
   create: (name: string, isDefault: boolean) => Promise<string>;
   addWidget: (boardId: string, widgetType: string, layout?: WidgetLayout, config?: WidgetConfig) => Promise<void>;
   updateWidget: (boardId: string, widgetId: string, config: WidgetConfig) => Promise<void>;
@@ -28,6 +32,7 @@ export type BoardStore = {
 
 export function useConvexBoards(projectId: string): BoardStore {
   const typed = projectId as Id<"projects">;
+  const { canChange, known } = useProjectAccess(projectId);
   const dashboards = useQuery(api.dashboards.list, { projectId: typed });
   const scores = useQuery(api.evaluation.scoreMetrics, { projectId: typed });
   const create = useMutation(api.dashboards.create);
@@ -45,6 +50,7 @@ export function useConvexBoards(projectId: string): BoardStore {
       widgets: dashboard.widgets.map((widget) => ({ id: widget._id, widgetType: widget.widgetType, position: widget.position, layout: widget.layout, config: widget.config as WidgetConfig | undefined })),
     })),
     scores,
+    canEdit: canChange, readOnly: known && !canChange,
     create: (name, isDefault) => create({ projectId: typed, name, isDefault }),
     addWidget: async (boardId, widgetType, layout, config) => { await addWidget({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetType, layout, config }); },
     updateWidget: async (boardId, widgetId, config) => { await updateWidget({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetId: widgetId as Id<"dashboardWidgets">, config }); },
@@ -68,7 +74,7 @@ export function useDemoBoards(): BoardStore {
   const [boards, setBoards] = useState<Board[]>(SEED);
   const patch = useCallback((boardId: string, change: (board: Board) => Board) => setBoards((current) => current.map((board) => (board.id === boardId ? { ...change(board), updatedAt: Date.now() } : board))), []);
   return {
-    boards, scores: [],
+    boards, scores: [], canEdit: true, readOnly: false,
     create: async (name, isDefault) => { const id = `board-${Date.now()}`; setBoards((current) => [...current, { id, name, isDefault, updatedAt: Date.now(), widgets: [] }]); return id; },
     addWidget: async (boardId, widgetType, layout, config) => patch(boardId, (board) => ({ ...board, widgets: [...board.widgets, { id: `w-${widgetType}-${Date.now()}`, widgetType, position: board.widgets.length, layout, config }] })),
     updateWidget: async (boardId, widgetId, config) => patch(boardId, (board) => ({ ...board, widgets: board.widgets.map((widget) => (widget.id === widgetId ? { ...widget, config } : widget)) })),

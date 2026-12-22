@@ -15,6 +15,7 @@ export function useProjectAccess(projectId: string) {
 
 const WHO = {
   change: "Your role can look but not change anything here. Ask a developer or an admin in your workspace.",
+  run: "Your role can read prompts but not run them. Ask a developer or an admin in your workspace.",
   admin: "Only a workspace owner or admin, or the person who created this project, can change this.",
   pay: "Only the person who created this project can change its plan. The plan covers all of that person's projects.",
 } as const;

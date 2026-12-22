@@ -96,16 +96,22 @@ function hideUnknownSecrets(line: string): string {
     .replace(/(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[a-z])(?=[\w-]*[A-Z])[\w-]{20,}/g, "[REDACTED_SECRET]");
 }
 
+/** The part of a raw error that says what went wrong, not yet masked: never show it, use `readableError`. */
+export function errorLine(raw: string | null | undefined): string {
+  const text = String(raw ?? "").trim();
+  if (!text) return "";
+  const multiline = PYDANTIC.test(text.replace(/\r/g, "")) || text.includes("Traceback (most recent call last)");
+  const found = multiline ? telling(text) : "";
+  return multiline ? fromBody(found) || found : fromBody(text) || telling(text);
+}
+
 /**
  * One line a person can read from a raw error message: the message inside a JSON error body, otherwise the line that
  * names the error. Secrets and personal data are masked. Used for display only; grouping keeps its own key.
  */
 export function readableError(raw: string | null | undefined): string {
-  const text = String(raw ?? "").trim();
-  if (!text) return "";
-  const multiline = PYDANTIC.test(text.replace(/\r/g, "")) || text.includes("Traceback (most recent call last)");
-  const found = multiline ? telling(text) : "";
-  const message = multiline ? fromBody(found) || found : fromBody(text) || telling(text);
+  const message = errorLine(raw);
+  if (!message) return "";
   const shown = hideUnknownSecrets(sanitizePromptLabel(message.replace(TOKEN_COUNT_FIELD, "$1 - "), 2000)).replace(/\s+/g, " ").trim();
   return shown.length > MAX ? `${shown.slice(0, MAX - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : shown;
 }

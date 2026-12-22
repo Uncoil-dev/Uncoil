@@ -481,7 +481,8 @@ test("topic inputs flag only runs that ended failed", async () => {
     { runId: "retried", firstInput: "a", errorCount: 1, recovered: 1, timeoutCount: 0, matched: 3 },
     { runId: "failed", firstInput: "b", errorCount: 1, recovered: 0, timeoutCount: 0, matched: 3 },
     { runId: "clean", firstInput: "c", errorCount: 0, recovered: 0, timeoutCount: 0, matched: 3 },
-  ] });
+  ].map((row) => ({ ...row, errorText: `${row.runId} broke` })) });
   const { traces } = await traceTopicInputs("proj_1", { fromMs: 0, toMs: 1 } as Parameters<typeof traceTopicInputs>[1]);
   assert.deepEqual(traces.map((trace) => [trace.runId, trace.hasError]), [["retried", false], ["failed", true], ["clean", false]]);
+  assert.deepEqual(traces.map((trace) => trace.errorMessage), [undefined, "failed broke", undefined]);
 });

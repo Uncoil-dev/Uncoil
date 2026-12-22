@@ -364,7 +364,7 @@ const DEMO_TOPIC_NAMES: Array<[RegExp, string]> = [
 export function demoTopics(runs: DemoRun[]) {
   const traces = [...runs].sort((a, b) => b.startMs - a.startMs).slice(0, TOPIC_TRACE_LIMIT);
   const inputs = new Map(traces.map((run) => [run.runId, run.input.toLowerCase()]));
-  const grouped = groupTraceTopics(traces.map((run) => ({ runId: run.runId, input: run.input, hasError: run.errorCount > 0, timedOut: run.timeouts > 0 })));
+  const grouped = groupTraceTopics(traces.map((run) => ({ runId: run.runId, input: run.input, hasError: run.errorCount > 0, timedOut: run.timeouts > 0, errorMessage: run.errors.at(-1)?.sample })));
   const topics = grouped.topics.map((topic) => {
     const votes = new Map<string, number>();
     for (const runId of topic.runIds) {

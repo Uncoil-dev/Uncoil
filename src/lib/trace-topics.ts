@@ -5,6 +5,7 @@
  * only, so the same traces always give the same topics.
  */
 
+import { errorLine, readableError } from "./readable-error.ts";
 import { errorSignature } from "./trace-diff.ts";
 
 /** `output` is the final output when known; an empty string or null on a trace without an error marks a silent failure. */
@@ -17,7 +18,7 @@ export type TraceTopic = {
   id: string; name: string; terms: string[]; count: number; errorRate: number; sampleRunIds: string[]; runIds: string[];
   outcome: TopicOutcome; issues: TopicIssue[]; silentFailures: number;
 };
-export type TopicOptions = { threshold?: number; minSize?: number; samples?: number };
+export type TopicOptions = { threshold?: number; minSize?: number; samples?: number; issues?: boolean };
 
 const STOPWORDS = new Set(("the and for you your are was were with that this have has had not but can could would should "
   + "will just from what when where which who how why all any some more most very into onto about over than then them "
@@ -68,27 +69,43 @@ function hash(value: string) {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-// Every trace lands in exactly one outcome bucket (timed out, then failed, then succeeded). Issues are the three most
-// common error groups, using the same message normalization as the run comparison; ties sort by message.
-function summarize(traces: TopicTrace[]) {
+// The three most common error groups. Errors are grouped on a cheap unmasked key and only the groups that get shown
+// are masked, because masking a long message costs milliseconds and a request can hold thousands of them.
+function topIssues(traces: TopicTrace[]): TopicIssue[] {
+  const groups = new Map<string, { raw: string; count: number }>();
+  for (const trace of traces) {
+    if (!trace.hasError) continue;
+    const key = errorSignature({ errorMessage: normalizeTopicText(errorLine(trace.errorMessage)) }).message;
+    const group = groups.get(key);
+    if (group) group.count++;
+    else groups.set(key, { raw: trace.errorMessage ?? "", count: 1 });
+  }
+  const issues = new Map<string, TopicIssue>();
+  const ranked = [...groups].sort(([a, x], [b, y]) => y.count - x.count || (a < b ? -1 : a > b ? 1 : 0));
+  for (const [key, group] of ranked) {
+    const message = readableError(group.raw);
+    // Messages that differ only in what gets masked read the same, so they are one issue.
+    const same = issues.get(message);
+    if (same) same.count += group.count;
+    else if (issues.size < 3) issues.set(message, { id: hash(key), message, count: group.count });
+    else break;
+  }
+  return [...issues.values()].sort((a, b) => b.count - a.count);
+}
+
+// Every trace lands in exactly one outcome bucket (timed out, then failed, then succeeded).
+function summarize(traces: TopicTrace[], withIssues: boolean) {
   const outcome: TopicOutcome = { succeeded: 0, failed: 0, timedOut: 0 };
-  const groups = new Map<string, TopicIssue>();
   let silentFailures = 0;
   for (const trace of traces) {
     if (trace.timedOut) outcome.timedOut++;
     else if (trace.hasError) outcome.failed++;
     else outcome.succeeded++;
-    if (trace.hasError) {
-      const message = errorSignature({ errorMessage: trace.errorMessage }).message;
-      const issue = groups.get(message) ?? { id: hash(message), message, count: 0 };
-      issue.count++;
-      groups.set(message, issue);
-    } else if (!trace.timedOut && trace.output !== undefined && (trace.output === null || String(trace.output).trim() === "")) {
+    if (!trace.hasError && !trace.timedOut && trace.output !== undefined && (trace.output === null || String(trace.output).trim() === "")) {
       silentFailures++;
     }
   }
-  const issues = [...groups.values()].sort((a, b) => b.count - a.count || (a.message < b.message ? -1 : a.message > b.message ? 1 : 0)).slice(0, 3);
-  return { outcome, issues, silentFailures };
+  return { outcome, issues: withIssues ? topIssues(traces) : [], silentFailures };
 }
 
 /** Topics that ended up with the same name become one: counts add up, the failure rate is recomputed, and the first topic's id is kept. "Other" never merges. */
@@ -158,7 +175,7 @@ export function groupTraceTopics(traces: TopicTrace[], options: TopicOptions = {
     const failed = members.filter((m) => m.trace.hasError || m.trace.timedOut).length;
     return {
       id, name, terms, count: members.length, errorRate: failed / members.length, sampleRunIds: runIds.slice(0, samples), runIds,
-      ...summarize(members.map((m) => m.trace)),
+      ...summarize(members.map((m) => m.trace), options.issues !== false),
     };
   };
 
@@ -187,5 +204,5 @@ export function isTopicId(value: string) {
 
 /** Run ids of one topic, or none for an unknown id. Uses the same grouping as the topics list, so counts agree. */
 export function topicRunIds(traces: TopicTrace[], topicId: string, options: TopicOptions = {}) {
-  return groupTraceTopics(traces, options).topics.find((topic) => topic.id === topicId)?.runIds ?? [];
+  return groupTraceTopics(traces, { ...options, issues: false }).topics.find((topic) => topic.id === topicId)?.runIds ?? [];
 }

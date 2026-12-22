@@ -219,3 +219,32 @@ test("only a project admin can see or change extra keys", async () => {
   await expect(member.mutation(api.projects.revokeExtraKey, { keyId })).rejects.toThrow("Admin access required");
   expect(await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "x" })).not.toBeNull();
 });
+
+test("an admin removing a teammate revokes only the keys picked, only that person's, and only in this workspace", async () => {
+  const { t, projectId } = await setup();
+  const admin = t.withIdentity({ subject: "boss", tokenIdentifier: "t|boss", email: "boss@example.com", org_id: "org_1", org_role: "admin" });
+  const ids = await t.run(async (ctx) => {
+    await ctx.db.patch(projectId, { clerkOrgId: "org_1" });
+    const elsewhere = await ctx.db.insert("projects", { name: "Elsewhere", clerkUserId: "sam", clerkOrgId: "org_2", apiKeyHash: "e", apiKeyStatus: "active" });
+    const add = (project: typeof projectId, hash: string, createdBy: string) =>
+      ctx.db.insert("projectApiKeys", { projectId: project, name: hash, hash, prefix: "p", last4: "0000", createdAt: 1, createdBy, createdByEmail: `${createdBy}@example.com` });
+    return { laptop: await add(projectId, "laptop", "sam"), server: await add(projectId, "server", "sam"), kims: await add(projectId, "kims", "kim"), other: await add(elsewhere, "other", "sam") };
+  });
+  const about = { organizationId: "org_1", userId: "sam" };
+  const listed = await admin.query(api.projects.listMemberKeys, about);
+  expect(listed?.map((key) => key.name).sort()).toEqual(["laptop", "server"]);
+  expect(Object.keys(listed![0])).not.toContain("hash");
+
+  expect(await admin.mutation(api.projects.revokeMemberKeys, { ...about, keyIds: [ids.laptop, ids.kims, ids.other] })).toBe(1);
+  expect((await t.run((ctx) => ctx.db.query("projectApiKeys").collect())).map((key) => key.name).sort()).toEqual(["kims", "other", "server"]);
+  const [log] = await t.run((ctx) => ctx.db.query("auditLogs").collect());
+  expect(log).toMatchObject({ action: "api_key.revoked", actorEmail: "boss@example.com", projectId });
+  expect(log.summary).toContain("made by sam@example.com revoked when they were removed");
+
+  const member = t.withIdentity({ subject: "m", tokenIdentifier: "t|m", org_id: "org_1", org_role: "member" });
+  const outsideAdmin = t.withIdentity({ subject: "o", tokenIdentifier: "t|o", org_id: "org_2", org_role: "owner" });
+  for (const caller of [t, member, outsideAdmin]) {
+    expect(await caller.query(api.projects.listMemberKeys, about)).toBeNull();
+    await expect(caller.mutation(api.projects.revokeMemberKeys, { ...about, keyIds: [ids.server] })).rejects.toThrow("Admin access required");
+  }
+});

@@ -1296,9 +1296,43 @@ export const revokeExtraKey = mutation({
   args: { keyId: v.id("projectApiKeys") },
   handler: async (ctx, args) => {
     const { key, identity } = await extraKeyForAdmin(ctx, args.keyId);
-    await ctx.db.delete(key._id);
-    await ctx.db.insert("auditLogs", { projectId: key.projectId, actorId: identity.subject, actorEmail: identity.email, action: "api_key.revoked", resource: "apiKey", summary: `API key "${key.name}" (ending ${key.last4}) revoked`, createdAt: Date.now() });
+    await revokeKey(ctx, key, identity, "revoked");
     return null;
+  },
+});
+
+async function revokeKey(ctx: MutationCtx, key: Doc<"projectApiKeys">, identity: KeyIdentity, how: string) {
+  await ctx.db.delete(key._id);
+  await ctx.db.insert("auditLogs", { projectId: key.projectId, actorId: identity.subject, actorEmail: identity.email, action: "api_key.revoked", resource: "apiKey", summary: `API key "${key.name}" (ending ${key.last4}) ${how}`, createdAt: Date.now() });
+}
+
+/** The extra keys someone made in a workspace's projects, whether or not they are still in it. Null unless the caller is an owner or admin there. */
+async function keysMadeBy(ctx: QueryCtx, organizationId: string, userId: string) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity || getOrgId(identity) !== organizationId || !["owner", "admin", "org:admin"].includes(getOrgRole(identity) ?? "")) return null;
+  const keys = await ctx.db.query("projectApiKeys").withIndex("by_createdBy", (q) => q.eq("createdBy", userId)).collect();
+  const withProject = await Promise.all(keys.map(async (key) => ({ key, project: await ctx.db.get(key.projectId) })));
+  return { identity, made: withProject.flatMap(({ key, project }) => (project?.clerkOrgId === organizationId ? [{ key, project }] : [])) };
+}
+
+/** What a teammate's extra keys are, for an owner or admin about to remove them. */
+export const listMemberKeys = query({
+  args: { organizationId: v.string(), userId: v.string() },
+  handler: async (ctx, args) => {
+    const found = await keysMadeBy(ctx, args.organizationId, args.userId);
+    return found && found.made.map(({ key, project }) => ({ _id: key._id, name: key.name, last4: key.last4, projectId: project._id, projectName: project.name, lastUsedAt: key.lastUsedAt ?? null }));
+  },
+});
+
+/** Revokes the picked keys of a teammate who is being removed. Keys that are already gone are skipped. */
+export const revokeMemberKeys = mutation({
+  args: { organizationId: v.string(), userId: v.string(), keyIds: v.array(v.id("projectApiKeys")) },
+  handler: async (ctx, args) => {
+    const found = await keysMadeBy(ctx, args.organizationId, args.userId);
+    if (!found) throw new Error("Admin access required");
+    const picked = found.made.filter(({ key }) => args.keyIds.includes(key._id));
+    for (const { key } of picked) await revokeKey(ctx, key, found.identity, `made by ${key.createdByEmail ?? "a teammate"} revoked when they were removed from the workspace`);
+    return picked.length;
   },
 });
 

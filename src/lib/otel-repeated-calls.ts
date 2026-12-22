@@ -96,7 +96,9 @@ export function countCallsOnce(state: string | null, reports: CallReport[]) {
       else calls.push({ tokens, members: [step] });
 
       // Steps can be paired again later, so what counts is compared over all calls with this usage and model.
-      const group = calls.filter((known) => known.tokens === tokens && known.members.some((other) => other.models.some((model) => step.models.includes(model))));
+      const home = calls.find((known) => known.members.includes(step))!;
+      const names = new Set(home.members.flatMap((other) => other.models));
+      const group = calls.filter((known) => known === home || (known.tokens === tokens && known.members.some((other) => other.models.some((model) => names.has(model)))));
       const members = group.flatMap((known) => known.members);
       step.countsTokens = members.filter((other) => other.countsTokens).length < group.length;
       // The first report may not know the price, so the cost can come from a later one.

@@ -357,7 +357,7 @@ export const measure = internalQuery({
 
 /** Acts on one measured rule. Opens an alert when it first goes over its limit and closes it when it recovers. */
 export const evaluate = internalMutation({
-  args: { ruleId: v.id("alertRules"), value: v.number(), over: v.boolean(), runs: v.array(v.object({ runId: v.string(), costUsd: v.number(), status: v.string() })) },
+  args: { ruleId: v.id("alertRules"), value: v.number(), over: v.boolean(), runs: v.array(v.object({ runId: v.string(), costUsd: v.number(), unknownCostSteps: v.optional(v.number()), status: v.string() })) },
   handler: async (ctx, { ruleId, value, over, runs }): Promise<{ fired: true; silenced?: "snoozed" | "quiet_hours"; message: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; runs: SpikeRun[] } | { fired: false; resolved?: { silent?: boolean; message: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string } }> => {
     const rule = await ctx.db.get(ruleId);
     if (!rule || !rule.enabled) return { fired: false };

@@ -1,11 +1,12 @@
 /** What we send to Slack and to webhooks. Pure, so the exact shape is tested. */
+import { spendText } from "./spendMetrics.ts";
 
 export type AlertEvent = "alert.fired" | "alert.resolved" | "alert.test";
 
 type Info = { event: AlertEvent; ruleId?: string; ruleName: string; metric: string; threshold: number; value?: number; message: string; projectId: string; dashboardUrl: string; at: string; runs?: AlertRun[] };
 
 /** A run behind a fired alert, with a link to its trace. */
-export type AlertRun = { runId: string; costUsd: number; status: string; url: string };
+export type AlertRun = { runId: string; costUsd: number; unknownCostSteps?: number; status: string; url: string };
 
 const HEADINGS: Record<AlertEvent, { emoji: string; title: string }> = {
   "alert.fired": { emoji: ":rotating_light:", title: "Alert" },
@@ -38,7 +39,7 @@ function slackEscapeTrimmed(value: string, max: number) {
 function slackRunList(runs: AlertRun[] = []) {
   if (runs.length === 0) return "";
   const lines = runs
-    .map((run) => `• <${run.url}|${slackEscapeTrimmed(run.runId.replace(/\|/g, ""), 80)}> · $${run.costUsd.toFixed(2)} · ${slackEscape(run.status)}`)
+    .map((run) => `• <${run.url}|${slackEscapeTrimmed(run.runId.replace(/\|/g, ""), 80)}> · ${spendText(run.costUsd, run.unknownCostSteps)} · ${slackEscape(run.status)}`)
     .filter((line) => line.length <= 500);
   return lines.length ? `\nRuns behind it:\n${lines.join("\n")}` : "";
 }

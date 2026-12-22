@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { spendText } from "../../../../convex/spendMetrics";
 import { authClient } from "@/lib/auth-client";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -105,7 +106,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
                   <p className="mt-3 text-[13px] font-bold">Costliest runs</p>
                   <ol className="mt-1 list-decimal space-y-1 pl-5 text-[13px]">
                     {data.preview.topRuns.map((run) => (
-                      <li key={run.runId}><Link href={`/dashboard/${projectId}/runs/${encodeURIComponent(run.runId)}`} className="underline">${run.costUsd.toFixed(2)} {run.model ?? "unknown model"}, {run.status}</Link></li>
+                      <li key={run.runId}><Link href={`/dashboard/${projectId}/runs/${encodeURIComponent(run.runId)}`} className="underline">{spendText(run.costUsd, run.unknownCostSteps)} {run.model ?? "unknown model"}, {run.status}</Link></li>
                     ))}
                   </ol>
                 </>

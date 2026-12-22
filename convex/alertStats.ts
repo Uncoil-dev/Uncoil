@@ -377,7 +377,7 @@ export async function loadTopRuns(ctx: QueryCtx, projectId: Id<"projects">, metr
     if (found.length >= limit) break;
     const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId)).unique();
     if (!run || (metric.startsWith("failed_runs") && run.status !== "failed")) continue;
-    found.push({ runId, costUsd: Math.round(finite(run.totalCostUsd) * 100) / 100, status: run.status });
+    found.push({ runId, costUsd: Math.round(finite(run.totalCostUsd) * 100) / 100, ...(run.unknownCostSteps ? { unknownCostSteps: run.unknownCostSteps } : {}), status: run.status });
   }
   return found;
 }

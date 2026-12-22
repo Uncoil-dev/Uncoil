@@ -42,6 +42,12 @@ export function describeUnknown(unknownSteps: number) {
   return `${unknownSteps.toLocaleString("en-US")} ${unknownSteps === 1 ? "step has" : "steps have"} no known cost, so the real total may be higher.`;
 }
 
+/** A summed cost in a message. With unknown costs in it, the known part is marked; with nothing known it is not called $0. */
+export function spendText(usd: number, unknownSteps = 0) {
+  if (unknownSteps <= 0) return `$${usd.toFixed(2)}`;
+  return usd > 0 ? `$${usd.toFixed(2)} + unknown` : "cost unknown";
+}
+
 export function spendBetween(runs: Run[], from: number, to: number) {
   let total = 0;
   for (const run of runs) {
@@ -86,8 +92,10 @@ export type WeeklySummary = {
   previous: Totals;
   /** Steps of this week whose cost is not known, so the spend is only the known part. */
   unknownCostSteps: number;
-  topModels: { model: string; runs: number; costUsd: number }[];
-  topRuns: { runId: string; costUsd: number; status: Run["status"]; model?: string }[];
+  /** The same for the week before. */
+  previousUnknownCostSteps: number;
+  topModels: { model: string; runs: number; costUsd: number; unknownCostSteps?: number }[];
+  topRuns: { runId: string; costUsd: number; unknownCostSteps?: number; status: Run["status"]; model?: string }[];
   /** Runs the Spend Guard stopped this week, by which guard did it. */
   guardStops: { primitive: string; runs: number }[];
 };
@@ -96,14 +104,15 @@ const GUARD_NAMES: Record<string, string> = { cost_cap: "cost cap", loop_stop: "
 
 const TOP_RUNS = 5;
 
-type TopRun = { runId: string; costUsd: number; status: Run["status"]; model?: string; startedAt: number };
+type TopRun = { runId: string; costUsd: number; unknownCostSteps?: number; status: Run["status"]; model?: string; startedAt: number };
 
 /** What some of a project's runs add to a weekly summary. Tallies of separate runs can be merged, so a busy week is read in parts. */
 export type WeekTally = {
   current: Totals;
   previous: Totals;
   unknownCostSteps: number;
-  models: { model: string; runs: number; costUsd: number }[];
+  previousUnknownCostSteps: number;
+  models: { model: string; runs: number; costUsd: number; unknownCostSteps: number }[];
   /** The most expensive runs of the week, biggest first. Runs that cost nothing are left out. */
   topRuns: TopRun[];
   guardStops: { primitive: string; runs: number }[];
@@ -119,7 +128,8 @@ export function tallyWeek(runs: Run[], now: number): WeekTally {
   const current: Totals = { runs: 0, failed: 0, costUsd: 0 };
   const previous: Totals = { runs: 0, failed: 0, costUsd: 0 };
   let unknownCostSteps = 0;
-  const models = new Map<string, { runs: number; costUsd: number }>();
+  let previousUnknownCostSteps = 0;
+  const models = new Map<string, { runs: number; costUsd: number; unknownCostSteps: number }>();
   const topRuns: TopRun[] = [];
   const guardStops = new Map<string, number>();
   for (const run of runs) {
@@ -130,28 +140,37 @@ export function tallyWeek(runs: Run[], now: number): WeekTally {
     week.runs += 1;
     if (run.status === "failed") week.failed += 1;
     week.costUsd += costUsd;
-    if (week === previous) continue;
-    unknownCostSteps += run.unknownCostSteps ?? 0;
+    const unknown = run.unknownCostSteps ?? 0;
+    if (week === previous) {
+      previousUnknownCostSteps += unknown;
+      continue;
+    }
+    unknownCostSteps += unknown;
     const key = run.primaryModel || "unknown model";
-    const entry = models.get(key) ?? { runs: 0, costUsd: 0 };
+    const entry = models.get(key) ?? { runs: 0, costUsd: 0, unknownCostSteps: 0 };
     entry.runs += 1;
     entry.costUsd += costUsd;
+    entry.unknownCostSteps += unknown;
     models.set(key, entry);
-    if (run.runId && costUsd > 0) topRuns.push({ runId: run.runId, costUsd, status: run.status, model: run.primaryModel, startedAt });
+    if (run.runId && costUsd > 0) topRuns.push({ runId: run.runId, costUsd, unknownCostSteps: unknown, status: run.status, model: run.primaryModel, startedAt });
     if (run.guardStop) guardStops.set(run.guardStop, (guardStops.get(run.guardStop) ?? 0) + 1);
   }
-  return { current, previous, unknownCostSteps, models: [...models].map(([model, entry]) => ({ model, ...entry })), topRuns: costliest(topRuns), guardStops: [...guardStops].map(([primitive, count]) => ({ primitive, runs: count })) };
+  return { current, previous, unknownCostSteps, previousUnknownCostSteps, models: [...models].map(([model, entry]) => ({ model, ...entry })), topRuns: costliest(topRuns), guardStops: [...guardStops].map(([primitive, count]) => ({ primitive, runs: count })) };
 }
 
 export function mergeTallies(a: WeekTally, b: WeekTally): WeekTally {
   const models = new Map(a.models.map((entry) => [entry.model, entry]));
-  for (const { model, runs, costUsd } of b.models) models.set(model, { model, runs: runs + (models.get(model)?.runs ?? 0), costUsd: costUsd + (models.get(model)?.costUsd ?? 0) });
+  for (const { model, runs, costUsd, unknownCostSteps } of b.models) {
+    const sofar = models.get(model);
+    models.set(model, { model, runs: runs + (sofar?.runs ?? 0), costUsd: costUsd + (sofar?.costUsd ?? 0), unknownCostSteps: unknownCostSteps + (sofar?.unknownCostSteps ?? 0) });
+  }
   const stops = new Map(a.guardStops.map((stop) => [stop.primitive, stop.runs]));
   for (const { primitive, runs } of b.guardStops) stops.set(primitive, runs + (stops.get(primitive) ?? 0));
   return {
     current: addTotals(a.current, b.current),
     previous: addTotals(a.previous, b.previous),
     unknownCostSteps: a.unknownCostSteps + b.unknownCostSteps,
+    previousUnknownCostSteps: a.previousUnknownCostSteps + b.previousUnknownCostSteps,
     models: [...models.values()],
     topRuns: costliest([...a.topRuns, ...b.topRuns]),
     guardStops: [...stops].map(([primitive, runs]) => ({ primitive, runs })),
@@ -160,7 +179,7 @@ export function mergeTallies(a: WeekTally, b: WeekTally): WeekTally {
 
 export const runUrl = (dashboardUrl: string, runId: string) => `${dashboardUrl}/runs/${encodeURIComponent(runId)}`;
 
-const runLabel = (run: WeeklySummary["topRuns"][number]) => `$${run.costUsd.toFixed(2)} ${run.model ?? "unknown model"}, ${run.status}, run ${run.runId}`;
+const runLabel = (run: WeeklySummary["topRuns"][number]) => `${spendText(run.costUsd, run.unknownCostSteps)} ${run.model ?? "unknown model"}, ${run.status}, run ${run.runId}`;
 
 /** The last 7 days ending at `now`, set against the 7 days before. */
 export function summaryFrom(tally: WeekTally, now: number): WeeklySummary {
@@ -170,8 +189,9 @@ export function summaryFrom(tally: WeekTally, now: number): WeeklySummary {
     current: { ...tally.current, costUsd: cents(tally.current.costUsd) },
     previous: { ...tally.previous, costUsd: cents(tally.previous.costUsd) },
     unknownCostSteps: tally.unknownCostSteps,
+    previousUnknownCostSteps: tally.previousUnknownCostSteps,
     topModels: tally.models.map((entry) => ({ ...entry, costUsd: cents(entry.costUsd) })).sort((a, b) => b.costUsd - a.costUsd).slice(0, 3),
-    topRuns: tally.topRuns.map(({ runId, costUsd, status, model }) => ({ runId, costUsd: cents(costUsd), status, model })),
+    topRuns: tally.topRuns.map(({ runId, costUsd, unknownCostSteps, status, model }) => ({ runId, costUsd: cents(costUsd), unknownCostSteps, status, model })),
     guardStops: [...tally.guardStops].sort((a, b) => b.runs - a.runs || a.primitive.localeCompare(b.primitive)),
   };
 }
@@ -196,12 +216,14 @@ const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "num
 export function summaryLines(projectName: string, summary: WeeklySummary, budgets: BudgetLine[]) {
   const { current, previous } = summary;
   const rate = current.runs ? Math.round((current.failed / current.runs) * 1000) / 10 : 0;
+  // A total with costs missing is not compared: the difference could be the missing part.
+  const spendChange = summary.unknownCostSteps > 0 ? "" : summary.previousUnknownCostSteps > 0 ? " (no comparison: some of last week's costs are unknown)" : ` (${change(current.costUsd, previous.costUsd)})`;
   const lines = [
     `Runs: ${current.runs.toLocaleString("en-US")} (${change(current.runs, previous.runs)})`,
     `Failed runs: ${current.failed.toLocaleString("en-US")}, ${rate}% of runs (${change(current.failed, previous.failed)})`,
-    `Spend: $${current.costUsd.toFixed(2)} (${change(current.costUsd, previous.costUsd)})${summary.unknownCostSteps > 0 ? `. ${describeUnknown(summary.unknownCostSteps)}` : ""}`,
+    `Spend: ${spendText(current.costUsd, summary.unknownCostSteps)}${spendChange}${summary.unknownCostSteps > 0 ? `. ${describeUnknown(summary.unknownCostSteps)}` : ""}`,
   ];
-  if (summary.topModels.length) lines.push(`Biggest spend: ${summary.topModels.map((m) => `${m.model} $${m.costUsd.toFixed(2)}`).join(", ")}`);
+  if (summary.topModels.length) lines.push(`Biggest spend: ${summary.topModels.map((m) => `${m.model} ${spendText(m.costUsd, m.unknownCostSteps)}`).join(", ")}`);
   if (summary.guardStops.length) {
     const total = summary.guardStops.reduce((sum, stop) => sum + stop.runs, 0);
     lines.push(`Spend Guard stopped ${total.toLocaleString("en-US")} ${total === 1 ? "run" : "runs"} (${summary.guardStops.map((stop) => `${stop.runs} ${GUARD_NAMES[stop.primitive] ?? stop.primitive}`).join(", ")})`);

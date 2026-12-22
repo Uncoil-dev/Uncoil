@@ -66,6 +66,20 @@ test("weekly summary says how many runs the Spend Guard stopped, and stays silen
   expect(summaryLines("Demo", none, []).lines.join()).not.toContain("no known cost");
 });
 
+test("weekly summary does not show an unknown cost as $0 or compare totals with costs missing", () => {
+  const now = Date.UTC(2026, 9, 19, 8);
+  const at = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const run = (days: number, totalCostUsd: number, primaryModel: string, unknownCostSteps?: number) => ({ runId: `r-${primaryModel}`, status: "completed" as const, totalCostUsd, startedAt: at(days), primaryModel, unknownCostSteps });
+  const text = (...runs: ReturnType<typeof run>[]) => renderSummaryEmail("Demo", buildWeeklySummary(runs, now), [], "https://x.test", 0).text;
+  const part = text(run(1, 2, "priced", 1), run(1, 0, "secret", 3), run(9, 1, "priced"));
+  expect(part).toContain("Spend: $2.00 + unknown. 4 steps have no known cost");
+  expect(part).toContain("Biggest spend: priced $2.00 + unknown, secret cost unknown");
+  expect(part).toContain("$2.00 + unknown priced, completed");
+  expect(text(run(1, 0, "secret", 3))).toContain("Spend: cost unknown. 3 steps have no known cost");
+  expect(text(run(1, 2, "priced"), run(9, 0, "secret", 1))).toContain("Spend: $2.00 (no comparison: some of last week's costs are unknown)");
+  expect(text(run(1, 0, "local"), run(9, 0, "local"))).toContain("Spend: $0.00 (no change)");
+});
+
 test("a run with a non-finite cost counts as zero in spend totals and the weekly summary", () => {
   const now = Date.parse("2026-12-07T12:00:00Z");
   const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();

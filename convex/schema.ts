@@ -659,6 +659,7 @@ export default defineSchema({
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
+    .index("by_projectId_traceId_createdBy", ["projectId", "traceId", "createdBy"])
     .index("by_datasetItemId", ["datasetItemId"]),
 
   annotations: defineTable({
@@ -824,7 +825,8 @@ export default defineSchema({
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_status", ["projectId", "status"])
-    .index("by_traceId", ["traceId"]),
+    .index("by_traceId", ["traceId"])
+    .index("by_projectId_and_traceId", ["projectId", "traceId"]),
 
   evaluationResults: defineTable({
     projectId: v.id("projects"),
@@ -1209,7 +1211,9 @@ export default defineSchema({
     sentiment: v.string(),
     outcome: v.string(),
     issues: v.array(v.string()),
-  }).index("by_projectId_and_runId", ["projectId", "runId"]),
+  })
+    .index("by_projectId", ["projectId"])
+    .index("by_projectId_and_runId", ["projectId", "runId"]),
 
   // A workspace that lets people with a confirmed email on its company domain join as members. One row per workspace.
   orgDomainJoins: defineTable({

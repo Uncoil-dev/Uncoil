@@ -7,6 +7,7 @@ import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { isInternalProject } from "../src/lib/internal-test";
+import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 
 const HOUR = 60 * 60_000;
 
@@ -24,7 +25,7 @@ export type NudgeCandidate = {
 
 /**
  * Returns the projects that are due for a setup nudge: created 24 to 72 hours
- * ago, no run received yet, never nudged, and the owner has not unsubscribed.
+ * ago, no run from the owner's agent yet, never nudged, and the owner has not unsubscribed.
  * Pure: no I/O and no email.
  */
 export function selectNudgeDue<T extends NudgeCandidate>(projects: readonly T[], now: number): T[] {
@@ -44,14 +45,19 @@ const SITE = siteBase(process.env.SITE_URL);
 
 /**
  * The one setup reminder, listing every quiet project the owner has.
- * Plain text, no tracking, points at the checklist and the test trace command.
+ * Plain text, no tracking. Asks for a real agent run, because a passing setup check only proves the connection.
  */
 export function setupNudgeEmail(projects: readonly { name: string; projectId: string }[], unsubscribeLink?: string) {
   const checklistUrl = `${SITE}/docs/troubleshooting`;
   const one = projects.length === 1;
-  const headline = one ? `"${projects[0].name}" has not received its first trace yet.` : "These projects have not received their first trace yet:";
+  const headline = one ? `"${projects[0].name}" has not received a run from your agent yet.` : "These projects have not received a run from your agent yet:";
   const lines = projects.map((p) => ({ name: p.name, url: `${SITE}/dashboard/${p.projectId}` }));
-  const detail = "To check your setup, run `npx @uncoil.dev/sdk test-trace`. It sends one small run and prints the link to it. If it fails, it says what to fix.";
+  const steps = [
+    "Check the key and the connection with `npx @uncoil.dev/sdk doctor` (JavaScript or TypeScript) or `uncoil doctor` (Python).",
+    "Run your agent once. The test trace from the setup check does not count: only a run from your own agent shows that it is traced.",
+  ];
+  const detail = steps.join("\n");
+  const htmlDetail = steps.map((step) => `<p>${escapeHtml(step).replace(/`([^`]+)`/g, "<code>$1</code>")}</p>`).join("");
   const tail = "This is the only reminder we send. Reply to this email if you are stuck.";
   const stop = unsubscribeLink ? `Stop setup reminders: ${unsubscribeLink}` : "";
   const textProjects = one ? `Your project: ${lines[0].url}` : lines.map((l) => `- ${l.name}: ${l.url}`).join("\n");
@@ -60,8 +66,8 @@ export function setupNudgeEmail(projects: readonly { name: string; projectId: st
     : `<ul>${lines.map((l) => `<li><a href="${l.url}">${escapeHtml(l.name)}</a></li>`).join("")}</ul>`;
   return {
     subject: one ? `Send your first trace to Uncoil for "${projects[0].name}"` : "Send your first trace to Uncoil",
-    text: `${headline}\n\n${one ? "" : `${textProjects}\n\n`}${detail}\n\nChecklist for a project with no traces: ${checklistUrl}${one ? `\n${textProjects}` : ""}\n\n${tail}${stop ? `\n${stop}` : ""}`,
-    html: `<p>${escapeHtml(headline)}</p>${one ? "" : htmlProjects}<p>To check your setup, run <code>npx @uncoil.dev/sdk test-trace</code>. It sends one small run and prints the link to it. If it fails, it says what to fix.</p><p><a href="${checklistUrl}">Checklist for a project with no traces</a>${one ? ` · ${htmlProjects}` : ""}</p><p>${escapeHtml(tail)}</p>${unsubscribeLink ? `<p><a href="${escapeHtml(unsubscribeLink)}">Stop setup reminders</a></p>` : ""}`,
+    text: `${headline}\n\n${one ? "" : `${textProjects}\n\n`}${detail}\n\nIf the run does not show up, work through this checklist: ${checklistUrl}${one ? `\n${textProjects}` : ""}\n\n${tail}${stop ? `\n${stop}` : ""}`,
+    html: `<p>${escapeHtml(headline)}</p>${one ? "" : htmlProjects}${htmlDetail}<p><a href="${checklistUrl}">Checklist for a run that does not show up</a>${one ? ` · ${htmlProjects}` : ""}</p><p>${escapeHtml(tail)}</p>${unsubscribeLink ? `<p><a href="${escapeHtml(unsubscribeLink)}">Stop setup reminders</a></p>` : ""}`,
   };
 }
 
@@ -96,9 +102,14 @@ export const due = internalQuery({
       if (now - createdAt > NUDGE_MAX_AGE_MS) continue;
       const ownerId = project.ownerId ?? project.clerkUserId;
       if (!ownerId || isInternalProject(project)) continue;
-      const firstRun = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id)).first();
+      let hasAgentRun = false;
+      for await (const run of ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id))) {
+        if (isSetupCheckRun(run.runId)) continue;
+        hasAgentRun = true;
+        break;
+      }
       const optedOut = await ctx.db.query("emailOptOuts").withIndex("by_ownerId_scope", (q) => q.eq("ownerId", ownerId).eq("scope", "setup")).first();
-      candidates.push({ createdAt, firstRunAt: firstRun ? createdAt : undefined, ownerEmailOptIn: !optedOut, nudgedAt: project.nudgedAt, projectId: project._id, name: project.name, ownerId });
+      candidates.push({ createdAt, firstRunAt: hasAgentRun ? createdAt : undefined, ownerEmailOptIn: !optedOut, nudgedAt: project.nudgedAt, projectId: project._id, name: project.name, ownerId });
     }
     return selectNudgeDue(candidates, now).map(({ projectId, name, ownerId }) => ({ projectId, name, ownerId }));
   },
@@ -115,7 +126,7 @@ export const claim = internalMutation({
   },
 });
 
-/** Daily run: one setup email per owner, listing each of their projects that got no trace within its first day. */
+/** Daily run: one setup email per owner, listing each of their projects that got no agent run within its first day. */
 export const sendAll = internalAction({
   args: {},
   handler: async (ctx) => {

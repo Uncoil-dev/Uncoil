@@ -9,6 +9,8 @@ export type JsonRules = {
   /** True for a field such as `tokens`, where only strings that look like credentials are hidden. */
   isTokenList: (key: string) => boolean;
   looksLikeCredential: (text: string) => boolean;
+  /** True for text that says what is wrong with a value, such as "must not be empty". */
+  isReason: (text: string) => boolean;
   /** The mask for a value whose field name marks it as a secret, or undefined. `null` stands for an object or array. */
   secret: (key: string, value: string | null, isNumber: boolean) => string | undefined;
 };
@@ -26,6 +28,15 @@ function nextChar(text: string, from: number) {
 
 // Size limits cut long payloads and leave a note like "… [truncated 120 chars]".
 const CUT_NOTE = /\s*…\s*\[(?:truncated|trimmed)[^\]\n]*\]\s*$/;
+
+function isJson(text: string) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Finds the characters that close a JSON text cut off at any point, or undefined when it is not JSON up to the cut. */
 function closeCutJson(text: string): string | undefined {
@@ -74,7 +85,7 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
   } catch {
     note = CUT_NOTE.exec(source.slice(-200))?.[0] ?? "";
     text = source.slice(0, source.length - note.length);
-    const missing = closeCutJson(text);
+    const missing = note && isJson(text) ? "" : closeCutJson(text);
     if (missing === undefined) return undefined;
     closing = missing;
     text += missing;
@@ -93,7 +104,10 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
       frame = { array: char === "[", key: name, parent: frame, labels: [], from: at, leaves: leaves.length, tokens: frame.tokens || rules.isTokenList(name), hidden: !frame.array && rules.secret(name, null, false) !== undefined };
     } else if (char === "}" || char === "]") {
       if (at >= cutAt) cutFrame ??= frame;
-      if (frame.hidden) {
+      const values = frame.hidden ? leaves.slice(frame.leaves).filter((leaf) => !leaf.isKey) : [];
+      // A validation error lists what is wrong with a secret field, not the secret.
+      const explains = values.length > 0 && values.every((leaf) => leaf.text !== undefined && rules.isReason(leaf.text));
+      if (frame.hidden && !explains) {
         leaves.length = frame.leaves;
         leaves.push({ from: frame.from, to: at + 1, key: frame.key, frame: frame.parent!, masked: true });
       }

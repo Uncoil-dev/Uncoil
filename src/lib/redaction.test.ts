@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 
-import { DEFAULT_REDACTION_RULES, redactCredentials, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
+import { DEFAULT_REDACTION_RULES, redactCredentials, redactError, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
 
 test("redactCredentials hides more token shapes and whole label values", () => {
   const shapes = [
@@ -587,5 +587,54 @@ test("number and JSON scanning stays fast on hostile input", () => {
     const start = performance.now();
     redactString(text);
     assert.ok(performance.now() - start < 3000, `${text.slice(0, 6)} took ${Math.round(performance.now() - start)}ms`);
+  }
+});
+
+const HIDDEN = "Vk3mirror" + "Canary81";
+
+test("secrets printed in log lines are hidden in every common form", () => {
+  const cases = [
+    `cookies: [Object: null prototype] { sid: '${HIDDEN}' }`, `password: Secret { value: '${HIDDEN}' }`, `secrets: Map(1) { 'db' => '${HIDDEN}' }`,
+    `tokens: Set(1) { '${HIDDEN}' }`, `secrets: <ref *1> { a: '${HIDDEN}' }`, `{'password': Secret('${HIDDEN}')}`, `{'password': b'${HIDDEN}'}`, `{'password': ('${HIDDEN}', 1)}`,
+    `authorization: 'Bearer ${HIDDEN}'`, `Authorization: Basic ${HIDDEN}==`, `Authorization: ${HIDDEN}`, `creds: '${HIDDEN}'`, `encryptionKey: ${HIDDEN}`, `signing_key=${HIDDEN}`,
+    `passcode: ${HIDDEN}`, `SecretString: '${HIDDEN}'`, `jwt: ${HIDDEN}`, `API key: ${HIDDEN}`, `Cookie: theme=dark; sid=${HIDDEN}; Path=/`,
+    `body: "{\\"password\\":\\"${HIDDEN}\\"}"`, `password: 'alpha beta ${HIDDEN}'`, `password="it's ${HIDDEN}" ok`, `{ password: { value: '${HIDDEN}', oth`,
+    `connect to postgres://app:p!${HIDDEN}@db.example.com:5432/x failed`, `password: \u001b[32m'${HIDDEN}'\u001b[39m`, `x {"password":{"v":"${HIDDEN}"}}`,
+    `{"a":1,"password":{"v":"${HIDDEN}"}}… [truncated 120 chars]`, `password: expired-${HIDDEN}`, `{"password":["is required","${HIDDEN}"]}`,
+  ];
+  for (const text of cases) {
+    const output = redactString(text);
+    assert.ok(!output.includes(HIDDEN), output);
+    assert.equal(redactString(output), output);
+    assert.doesNotThrow(() => JSON.parse(redactPayload({ log: text })));
+    assert.ok(!String(redactForShare(text)).includes(HIDDEN), `shared: ${redactForShare(text)}`);
+  }
+  assert.equal(redactString(`login(password='${HIDDEN}') failed for ann`), "login(password='[REDACTED_SECRET]') failed for ann");
+});
+
+test("an error keeps its code, field names, order numbers and reason", () => {
+  for (const errorMessage of [
+    '{"error":{"message":"API key expired","code":"api_key_expired_error"}}', "Invalid token: expired", "password: Field required", "Invalid password: must be at least 8 characters",
+    '{"errors":{"password":["is too short (minimum is 8 characters)"]}}', "{'password': ['This field is required.']}", "Unexpected token: { at line 1. The order lookup returned no rows",
+    "Missing API key: set OPENAI_API_KEY", "Bearer token is missing", "max_tokens: 4096 is too large", "Limit 30000 tokens per min, requested 2000 tokens: 31000",
+    "Order 1766412345 not found (order_id=9912345678)", "connect ECONNREFUSED 10.0.0.12:5432", "token: undefined", "ApiKeyLookupError: no rows", 'OpenAI(api_key=os.environ["OPENAI_API_KEY"])',
+  ]) assert.equal(redactError({ errorType: "ApiKeyServiceUnavailable", errorMessage, stackTrace: "" }).errorMessage, errorMessage);
+  for (const text of ["Invalid token: expired", '{"errors":{"password":["is too short"]}}']) assert.equal(redactString(redactCredentials(text)), text);
+  assert.equal(redactString(redactCredentials(`{"password":["${HIDDEN}"]} ok`)), '{"password":"[REDACTED_SECRET]"} ok');
+});
+
+test("an error's type, message and stack trace follow the project's rules", () => {
+  const error = { errorType: "http_401", errorMessage: `jane@example.com sent password=${HIDDEN}`, stackTrace: `at login (a.ts:120:15)\nAuthorization: Bearer ${HIDDEN}` };
+  assert.deepEqual(redactError(error), {
+    errorType: "http_401", errorMessage: "[REDACTED_EMAIL] sent password=[REDACTED_SECRET]", stackTrace: "at login (a.ts:120:15)\nAuthorization: Bearer [REDACTED_TOKEN]",
+  });
+  assert.equal(redactError(error, ["email"]).errorMessage, `[REDACTED_EMAIL] sent password=${HIDDEN}`);
+});
+
+test("secret scanning stays fast on hostile log text", () => {
+  for (const part of ['password: {"', "password: { at ", "password: '\\", 'password: "is a b c d e f g h i j k l m n o p q r s t 1x" ', "cookie: a=b;", "password: f(a=", "api_key_not"]) {
+    const start = performance.now();
+    redactString(part.repeat(Math.ceil(500_000 / part.length)));
+    assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
   }
 });

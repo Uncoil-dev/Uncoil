@@ -1,8 +1,8 @@
 import { columnLabel, isMetaColumn, isKnownColumn, type TraceRowExtras } from "./trace-columns";
-import { parseTime, previewText, runRecovered, toCsv } from "../components/dashboard/tracing/format";
+import { costCell, parseTime, previewText, runRecovered, toCsv } from "../components/dashboard/tracing/format";
 export type ExportTrace = TraceRowExtras & {
   runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number;
-  totalCostUsd: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
+  totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
   sessionId: string; environment: string; release: string; tags: string[]; inputPreview: string; outputPreview: string;
 };
 const FIELDS: Record<string, keyof ExportTrace> = {
@@ -22,6 +22,7 @@ export function csvColumnValue(id: string, row: ExportTrace): string | number {
     const parts = [row.inputTokens, row.outputTokens].map((n) => Number(n ?? 0));
     return row.inputTokens == null && row.outputTokens == null || !parts.every(Number.isFinite) ? "" : parts[0] + parts[1];
   }
+  if (id === "cost" && Number(row.unknownCostSteps) > 0) return costCell(Number(row.totalCostUsd), row.unknownCostSteps);
   if (id === "tags") return JSON.stringify(row.tags ?? []);
   if (id === "input" || id === "output") return previewText(id === "input" ? row.inputPreview : row.outputPreview);
   const value = row[FIELDS[id] ?? id as keyof ExportTrace];

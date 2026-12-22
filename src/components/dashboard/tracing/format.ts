@@ -30,6 +30,12 @@ export function costText(usd: number | null | undefined, unknownSteps: number | 
   return Number(usd) > 0 ? `${formatCost(usd)} + unknown` : "cost unknown";
 }
 
+/** A spreadsheet cell for a summed cost: the plain number when all of it is known, so an unknown never exports as 0. */
+export function costCell(usd: number, unknownSteps: number | null | undefined) {
+  if (!(Number(unknownSteps) > 0)) return usd;
+  return usd > 0 ? `${usd} + unknown` : "unknown";
+}
+
 /** Why a cost reads unknown and what to do, or undefined when all of it is known. */
 export function costNote(unknownSteps: number | string | null | undefined) {
   const count = Number(unknownSteps) || 0;

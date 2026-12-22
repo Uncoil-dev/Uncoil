@@ -35,6 +35,7 @@ import {
   finishReason,
   listPaging,
   listQuery,
+  costCell,
   costNote,
   costText,
   formatCost,
@@ -93,6 +94,7 @@ test("costText: unknown is not $0, a part-known sum keeps the known part, a real
   assert.equal(costText(0, undefined), "$0");
   assert.equal(costText(0, 1), "cost unknown");
   assert.equal(costText(0.25, 2), "$0.2500 + unknown");
+  assert.deepEqual([costCell(0, 0), costCell(0, 1), costCell(0.25, 2)], [0, "unknown", "0.25 + unknown"]);
   assert.equal(costNote(0), undefined);
   assert.match(costNote(1) ?? "", /^1 step has no known cost/);
 });

@@ -15,6 +15,7 @@ import { GATEWAY_PROVIDERS, GATEWAY_PROVIDER_LABELS, gatewayBaseUrl, gatewaySnip
 import { scoreSnippet } from "@/lib/score-snippets";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
 import { latestAgentRun } from "@/lib/onboarding-runs";
+import { SETUP_HINT, SETUP_SNIPPETS } from "@/lib/setup-snippets";
 
 type Lang = "python" | "typescript";
 
@@ -24,7 +25,7 @@ export const STEP_INFO: Record<StepId, { label: string; title: string; hint: str
   method: { label: "Start", title: "How do you want to connect?", hint: "Pick what suits you." },
   gateway: { label: "Edit your client", title: "Point your AI client at Uncoil", hint: "Your OpenAI or Anthropic client gets Uncoil's address instead of the provider's, plus one header with your Uncoil key. Uncoil passes each call straight on to the provider, so your app works the same. Every call shows up here as its own run, with its model, tokens and cost. Tool calls do not." },
   install: { label: "Install", title: "Install the library", hint: "One package, no config files." },
-  instrument: { label: "Instrument", title: "Instrument your agent", hint: "init() records each model call. Mark your tools and the function that runs your agent too, and one question becomes one run with every step in it." },
+  instrument: { label: "Instrument", title: "Instrument your agent", hint: SETUP_HINT },
   key: { label: "Add your key", title: "Add your key", hint: "Put it in your agent's environment. It is shown in full only once, at creation." },
   verify: { label: "First trace", title: "Run your agent once", hint: "Start your agent. This page updates by itself when the trace lands." },
 };
@@ -37,50 +38,8 @@ const BARS = [
 ] as const;
 
 export const SNIPPETS: Record<Lang, { install: string; doctor: string; code: string; file: string }> = {
-  python: {
-    install: "pip install uncoil-sdk",
-    doctor: "uncoil doctor",
-    file: "agent.py",
-    code: `import uncoil
-
-uncoil.init()  # once, at the top. Reads UNCOIL_API_KEY
-
-# Above each tool your agent can call
-@uncoil.observe(type="tool")
-def search_orders(email):
-    ...  # your code, as it is today
-
-# Above the function that runs your agent
-@uncoil.trace_agent(name="my-agent")
-def run_agent(question):
-    ...  # your code, as it is today
-
-# LangChain or LangGraph: init() is enough on its own.
-# Others: https://www.uncoil.dev/docs/provider-integrations`,
-  },
-  typescript: {
-    install: "npm install @uncoil.dev/sdk",
-    doctor: "npx @uncoil.dev/sdk doctor",
-    file: "agent.ts",
-    code: `import { init, observe, traceAgent } from "@uncoil.dev/sdk";
-
-const tracing = init(); // once, at the top. Reads UNCOIL_API_KEY
-
-// Around each tool your agent can call
-const searchOrders = observe(async function searchOrders(email: string) {
-  // your code, as it is today
-}, { type: "tool" });
-
-// Around the function that runs your agent
-const runAgent = traceAgent(async (question: string) => {
-  await tracing.ready; // before the first model call
-  // your code, as it is today
-}, { name: "my-agent" });
-
-// Vercel AI SDK: https://www.uncoil.dev/integrations/vercel-ai-sdk
-// LangGraph: use its handler alone. Leave out init(), or each call counts twice.
-// LangGraph and others: https://www.uncoil.dev/docs/provider-integrations`,
-  },
+  python: { ...SETUP_SNIPPETS.python, doctor: "uncoil doctor", file: "agent.py" },
+  typescript: { ...SETUP_SNIPPETS.typescript, doctor: "npx @uncoil.dev/sdk doctor", file: "agent.ts" },
 };
 
 const NO_KEY_HINT = "Your full key was shown only once, when it was made. Create a new key, then put it in your agent's environment.";

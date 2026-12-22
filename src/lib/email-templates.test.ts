@@ -12,13 +12,12 @@ test("welcome email escapes names and stays in the palette", () => {
   assert.ok(email.text.includes(`${origin}/onboarding`));
 });
 
-test("welcome email shows the one-line init() setup for both SDKs", () => {
+test("welcome email shows setup code that records the agent's tools, for both SDKs", () => {
   const email = renderWelcomeEmail({ origin });
   for (const body of [email.html, email.text]) {
-    assert.ok(body.includes("uncoil.init()"), "Python init");
-    assert.ok(body.includes("init();"), "TypeScript init");
+    assert.ok(body.includes("uncoil.init()") && body.includes("uncoil.trace_agent") && body.includes("uncoil.observe"), "Python");
+    assert.ok(body.includes("init();") && body.includes("traceAgent(") && body.includes("observe("), "TypeScript");
     assert.ok(body.includes("UNCOIL_API_KEY") && body.includes(".env.local"), "says where the key is saved");
-    assert.ok(!body.includes("traceAgent") && !body.includes("trace_agent"), "no wrapper code");
   }
 });
 

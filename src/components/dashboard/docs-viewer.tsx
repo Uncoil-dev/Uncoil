@@ -3,6 +3,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
+import { SETUP_HINT, SETUP_SNIPPETS } from "@/lib/setup-snippets";
 import { BookOpen, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import type { ComponentProps } from "react";
@@ -44,15 +45,14 @@ Never put the key in browser code.
 
 ## 3. Instrument your Agent
 
-Wrap your agent's main function with the \`@trace_agent\` decorator. Each call becomes one run.
+${SETUP_HINT}
 
 \`\`\`python
-from uncoil import trace_agent
+${SETUP_SNIPPETS.python.code}
+\`\`\`
 
-@trace_agent(name="support-agent")
-def run_agent(task):
-    # Your agent logic here
-    pass
+\`\`\`typescript
+${SETUP_SNIPPETS.typescript.code}
 \`\`\`
 
 ## 4. View your Traces

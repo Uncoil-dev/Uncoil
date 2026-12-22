@@ -3,12 +3,11 @@
 import { useState } from "react";
 import { agentLinks, buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
+import { SETUP_SNIPPETS } from "@/lib/setup-snippets";
 
 export const FIRST_TRACE_SNIPPETS = {
-  python: `import uncoil
-uncoil.init()  # reads UNCOIL_API_KEY`,
-  typescript: `import { init } from "@uncoil.dev/sdk";
-await init().ready; // reads UNCOIL_API_KEY`,
+  python: SETUP_SNIPPETS.python.code,
+  typescript: SETUP_SNIPPETS.typescript.code,
 } as const;
 
 export type FirstTraceLang = keyof typeof FIRST_TRACE_SNIPPETS;
@@ -16,7 +15,7 @@ export type FirstTraceLang = keyof typeof FIRST_TRACE_SNIPPETS;
 const LABELS: Record<FirstTraceLang, string> = { python: "Python", typescript: "TypeScript" };
 
 /**
- * Init snippet for the first-trace empty state, with a Python/TypeScript toggle and a copy button.
+ * Setup code for the first-trace empty state, with a Python/TypeScript toggle and a copy button.
  * With a project id it also offers the coding-agent setup prompt: buttons that open Claude Code or
  * Cursor with it typed in, and a copy button for any other agent.
  */
@@ -37,7 +36,7 @@ export function FirstTraceSnippet({ projectId }: { projectId?: string } = {}) {
   }
 
   return (
-    <div className="w-full max-w-sm border border-[#262C35] bg-[#090909] text-left">
+    <div className="w-full max-w-xl border border-[#262C35] bg-[#090909] text-left">
       <div className="flex items-center justify-between border-b border-[#262C35] px-3 py-1.5 font-mono text-xs">
         <div role="group" aria-label="Snippet language" className="flex gap-3">
           {(Object.keys(FIRST_TRACE_SNIPPETS) as FirstTraceLang[]).map((key) => (
@@ -56,7 +55,7 @@ export function FirstTraceSnippet({ projectId }: { projectId?: string } = {}) {
           {copied === "code" ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-xs leading-5 text-[#F4D44D]">
+      <pre className="max-h-72 overflow-auto p-3 font-mono text-xs leading-5 text-[#F4D44D]">
         <code>{code}</code>
       </pre>
       {prompt ? (

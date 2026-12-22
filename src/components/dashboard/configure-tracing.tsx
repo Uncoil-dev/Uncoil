@@ -8,10 +8,11 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
+import { SETUP_HINT, SETUP_SNIPPETS } from "@/lib/setup-snippets";
 
 export const SNIPPETS = {
-  typescript: { label: "TypeScript", install: "npm install @uncoil.dev/sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import { init } from "@uncoil.dev/sdk";\n\nawait init().ready; // once at startup, before the first model call\n// every OpenAI and Anthropic call is now traced` },
-  python: { label: "Python", install: "pip install uncoil-sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import uncoil\n\nuncoil.init()  # call once at startup\n# every OpenAI, Anthropic and LangChain call is now traced` },
+  typescript: { ...SETUP_SNIPPETS.typescript, label: "TypeScript", env: "UNCOIL_API_KEY=your_key_here" },
+  python: { ...SETUP_SNIPPETS.python, label: "Python", env: "UNCOIL_API_KEY=your_key_here" },
 } as const;
 
 export function Copyable({ label, value }: { label: string; value: string }) {
@@ -73,6 +74,7 @@ export function ConfigureTracing({ projectId }: { projectId: string }) {
             ))}
           </div>
         </div>
+        <p className="text-sm leading-6 text-[#8B93A1]">{SETUP_HINT}</p>
         <Copyable label="Install" value={snippet.install} />
         <Copyable label="Environment variable" value={snippet.env} />
         <Copyable label="Your code" value={snippet.code} />

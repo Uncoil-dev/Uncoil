@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { compactCost, compactNumber, duration, errorShare, WIDGETS, widgetInfo } from "@/lib/widget-utils";
 import type { Board, BoardStore } from "./board-store";
-import { useWidgetData } from "./widget-data";
+import { HistoryDays, useWidgetData } from "./widget-data";
 import { WidgetBody } from "./widget-views";
 import { EmptyState } from "../empty/empty-state";
 import { SampleBoard } from "../empty/samples";
@@ -119,6 +119,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
   ];
 
   return (
+    <HistoryDays.Provider value={store.historyDays ?? null}>
     <div className="relative min-h-svh min-w-0 bg-[#07090B] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE] [background-image:radial-gradient(#1A1F26_1px,transparent_1px)] [background-size:22px_22px]">
       <div className="grid min-h-svh grid-cols-[minmax(0,1fr)] lg:grid-cols-[252px_minmax(0,1fr)]">
         <aside aria-label="Your dashboards" className="border-b border-[#1F242C] bg-[#0B0D10] pb-3 pl-12 pr-4 pt-5 lg:border-b-0 lg:pt-14 lg:border-r lg:pl-4 lg:pr-4">
@@ -210,7 +211,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
                           <div className="min-w-0 flex-1"><h2 className="truncate font-mono text-[11px] font-semibold uppercase tracking-[0.12em]">{info?.title ?? "Unknown widget"}</h2>{info?.description ? <p className="truncate text-[11px] text-[#6B7380]" title={info.description}>{info.description}</p> : null}</div>
                           {edit ? <div className="flex gap-1"><button type="button" aria-label={`Move ${title} earlier`} disabled={busy || index === 0} onClick={() => move(id, -1)} className={`${button} px-2`}>←</button><button type="button" aria-label={`Move ${title} later`} disabled={busy || index === order.length - 1} onClick={() => move(id, 1)} className={`${button} px-2`}>→</button>{custom ? <button type="button" aria-label={`Change ${title}`} disabled={busy} onClick={() => { setBuilding({ widgetId: id, initial: custom }); setGallery(true); }} className={`${button} px-2`}>Edit</button> : null}<button type="button" aria-label={`Remove ${title}`} disabled={busy} onClick={() => void remove(id)} className={`${button} px-2`}>×</button></div> : null}
                         </header>
-                        <div className="min-h-0 flex-1 overflow-hidden p-4"><ChartHeight.Provider value={rows ? Math.max(80, tileHeight(rows) - 150) : 170}>{custom ? <CustomWidgetBody projectId={projectId} days={days} refresh={refresh} config={custom} board={data.traces} /> : <WidgetBody id={widget.widgetType} traces={data.traces} stats={data.stats} scores={scores} />}</ChartHeight.Provider></div>
+                        <div className="min-h-0 flex-1 overflow-hidden p-4"><ChartHeight.Provider value={rows ? Math.max(80, tileHeight(rows) - 150) : 170}>{custom ? <CustomWidgetBody projectId={projectId} days={days} refresh={refresh} config={custom} board={data.traces} /> : <WidgetBody id={widget.widgetType} traces={data.traces} stats={data.stats} scores={scores} days={days} />}</ChartHeight.Provider></div>
                       </section>
                     );
                   }} />
@@ -236,5 +237,6 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
         </aside>
       ) : null}
     </div>
+    </HistoryDays.Provider>
   );
 }

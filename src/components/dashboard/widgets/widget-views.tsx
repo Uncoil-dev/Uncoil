@@ -2,9 +2,11 @@
 
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../../../convex/_generated/api";
-import { bucketLabel, compactCost, compactNumber, duration, errorShare } from "@/lib/widget-utils";
+import { useContext, useState } from "react";
+import { beforeHistory, fillDays } from "@/lib/time-series";
+import { compactCost, compactNumber, duration, errorShare } from "@/lib/widget-utils";
 import { Columns, Lines, Ranking } from "./widget-charts";
-import type { Remote, StatsData, TracesData } from "./widget-data";
+import { HistoryDays, usePeriods, type Remote, type StatsData, type TracesData } from "./widget-data";
 
 type Scores = FunctionReturnType<typeof api.evaluation.scoreMetrics> | undefined;
 const percent = (value: number) => `${(value * 100).toFixed(value < 0.1 && value > 0 ? 1 : 0)}%`;
@@ -18,38 +20,64 @@ function State({ remote, children }: { remote: Remote<unknown>; children: () => 
   return <>{children()}</>;
 }
 
-export function WidgetBody({ id, traces, stats, scores }: { id: string; traces: Remote<TracesData>; stats: Remote<StatsData>; scores: Scores }) {
+function VolumeChart({ data }: { data: TracesData }) {
+  const periods = usePeriods(data);
+  return <><Headline value={compactNumber(data.stats.traces)} note={`runs, ${compactNumber(data.stats.errors)} failed`} />
+    <Columns label="Runs per period" format={compactNumber} extraLabel="failed" points={periods.map((p) => ({ label: p.label, title: p.title, value: p.unknown ? null : p.traces, extra: p.errors }))} /></>;
+}
+function FailureChart({ data, share }: { data: TracesData; share: number }) {
+  const periods = usePeriods(data);
+  return <><Headline value={percent(share)} note={`${compactNumber(data.stats.errors)} of ${compactNumber(data.stats.traces)} runs`} />
+    <Columns label="Failure rate per period" format={percent} points={periods.map((p) => ({ label: p.label, title: p.title, value: errorShare(p.traces, p.errors) }))} /></>;
+}
+function LatencyChart({ data }: { data: TracesData }) {
+  const periods = usePeriods(data);
+  return <><Headline value={duration(data.stats.p50DurationMs)} note={`typical, ${duration(data.stats.p95DurationMs)} for the slowest 5%`} />
+    <Lines label="Response time per period" format={duration} aLabel="Median" bLabel="Slowest 5%" points={periods.map((p) => ({ label: p.label, title: p.title, a: p.p50DurationMs, b: p.p95DurationMs }))} /></>;
+}
+function DailyCost({ data, days }: { data: StatsData; days: number }) {
+  const keptDays = useContext(HistoryDays);
+  const total = data.dailyCosts.reduce((sum, day) => sum + day.totalCostUsd, 0);
+  // Cached numbers stop at the time they were read, so later days are unknown rather than zero.
+  const [now] = useState(() => Date.now());
+  const to = data.meta?.updatedAt ?? now;
+  // `days` calendar days ending today; the day the window starts inside is listed only when it has spend.
+  const rows = fillDays(data.dailyCosts, { from: to - (days - 1) * 86_400_000, to }, (day) => ({ day, totalCostUsd: 0, spanCount: 0 }));
+  const points = rows.map(({ day, totalCostUsd, spanCount }) => {
+    const start = Date.parse(`${day}T00:00:00Z`);
+    const label = new Date(start).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+    return { label, title: start + 86_400_000 > to ? `${label} (so far)` : label, value: !spanCount && beforeHistory(start, to, keptDays) ? null : totalCostUsd };
+  });
+  return <><Headline value={compactCost(total)} note="in this period" /><Columns label="Cost per day" format={compactCost} points={points} /></>;
+}
+
+export function WidgetBody({ id, traces, stats, scores, days = 30 }: { id: string; traces: Remote<TracesData>; stats: Remote<StatsData>; scores: Scores; days?: number }) {
   switch (id) {
     case "trace_volume":
       return <State remote={traces}>{() => {
         const data = (traces as { data: TracesData }).data;
         if (!data.stats.traces) return <p className="py-6 text-center text-xs text-[#6B7380]">No runs in this period.</p>;
-        return <><Headline value={compactNumber(data.stats.traces)} note={`runs, ${compactNumber(data.stats.errors)} failed`} />
-          <Columns label="Runs per period" format={compactNumber} extraLabel="failed" points={data.histogram.buckets.map((b) => ({ label: bucketLabel(b.bucket, data.histogram.bucketSeconds), value: b.traces, extra: b.errors }))} /></>;
+        return <VolumeChart data={data} />;
       }}</State>;
     case "error_rate":
       return <State remote={traces}>{() => {
         const data = (traces as { data: TracesData }).data;
         const share = errorShare(data.stats.traces, data.stats.errors);
         if (share === null) return <p className="py-6 text-center text-xs text-[#6B7380]">No runs in this period.</p>;
-        const spark = data.histogram.buckets.map((b) => errorShare(b.traces, b.errors) ?? 0);
-        return <><Headline value={percent(share)} note={`${compactNumber(data.stats.errors)} of ${compactNumber(data.stats.traces)} runs`} />
-          <Columns label="Failure rate per period" format={percent} points={spark.map((value, i) => ({ label: bucketLabel(data.histogram.buckets[i].bucket, data.histogram.bucketSeconds), value }))} /></>;
+        return <FailureChart data={data} share={share} />;
       }}</State>;
     case "latency":
       return <State remote={traces}>{() => {
         const data = (traces as { data: TracesData }).data;
         if (!data.stats.traces) return <p className="py-6 text-center text-xs text-[#6B7380]">No runs in this period.</p>;
-        return <><Headline value={duration(data.stats.p50DurationMs)} note={`typical, ${duration(data.stats.p95DurationMs)} for the slowest 5%`} />
-          <Lines label="Response time per period" format={duration} aLabel="Median" bLabel="Slowest 5%" points={data.histogram.buckets.map((b) => ({ label: bucketLabel(b.bucket, data.histogram.bucketSeconds), a: b.p50DurationMs, b: b.p95DurationMs }))} /></>;
+        return <LatencyChart data={data} />;
       }}</State>;
     case "cost_daily":
       return <State remote={stats}>{() => {
         const data = (stats as { data: StatsData }).data;
-        const total = data.dailyCosts.reduce((sum, day) => sum + day.totalCostUsd, 0);
         if (data.unavailable) return <p className="py-6 text-center text-xs text-[#F4D44D]">Cost data is temporarily unavailable.</p>;
         if (!data.dailyCosts.length) return <p className="py-6 text-center text-xs text-[#6B7380]">No spend in this period.</p>;
-        return <><Headline value={compactCost(total)} note="in this period" /><Columns label="Cost per day" format={compactCost} points={data.dailyCosts.map((day) => ({ label: new Date(`${day.day}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }), value: day.totalCostUsd }))} /></>;
+        return <DailyCost data={data} days={days} />;
       }}</State>;
     case "cost_by_model":
       return <State remote={stats}>{() => <Ranking empty="No model calls in this period. They show up when your agent uses a wrapped client or records a model step." format={compactCost} rows={(stats as { data: StatsData }).data.modelCosts.filter((row) => row.modelId).slice(0, 6).map((row) => ({ label: row.modelId, value: row.totalCostUsd, note: `${compactNumber(row.spanCount)} calls` }))} />}</State>;

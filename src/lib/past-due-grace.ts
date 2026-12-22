@@ -19,13 +19,13 @@ export function effectivePlanTier<T extends string>(planTier: T | undefined, pas
 export const TIER_RANK: Record<string, number> = { free: 0, pro: 1, team: 2, enterprise: 3 };
 
 /** The plan of a workspace owner, as copied onto the workspace's projects made by other people. */
-type WorkspacePlan<T> = { ownerId: string; planTier: T; pastDueSince?: number };
-type PlannedProject<T> = { planTier?: T; pastDueSince?: number; workspacePlan?: WorkspacePlan<T> };
+type WorkspacePlan<T> = { ownerId: string; organizationId: string; planTier: T; pastDueSince?: number };
+type PlannedProject<T> = { clerkOrgId?: string; planTier?: T; pastDueSince?: number; workspacePlan?: WorkspacePlan<T> };
 
-/** The workspace owner's plan when it is the one a project runs on: it is paid up and at least as good as the project's own. */
+/** The workspace owner's plan when it is the one a project runs on: it is paid up, at least as good as the project's own, and the project is still in that workspace. */
 export function coveringPlan<T extends string>(project: PlannedProject<T>, now: number): WorkspacePlan<T> | null {
   const shared = project.workspacePlan;
-  if (!shared) return null;
+  if (!shared || shared.organizationId !== project.clerkOrgId) return null;
   const tier = effectivePlanTier(shared.planTier, shared.pastDueSince, now);
   const own = effectivePlanTier(project.planTier, project.pastDueSince, now);
   return tier !== "free" && TIER_RANK[tier] >= TIER_RANK[own] ? shared : null;

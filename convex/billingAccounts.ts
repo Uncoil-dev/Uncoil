@@ -97,17 +97,17 @@ async function ownerAccounts(ctx: QueryCtx, organizationId: string) {
  * the creator's own account comes first, then the one that covers the project already, so its usage does not hop
  * between accounts. Undefined when no owner pays, or when the creator is that owner and their own plan covers it.
  */
-function pickWorkspacePlan(accounts: Doc<"billingAccounts">[], creatorId: string | undefined, current: string | undefined, now: number): Doc<"projects">["workspacePlan"] {
+function pickWorkspacePlan(organizationId: string, accounts: Doc<"billingAccounts">[], creatorId: string | undefined, current: string | undefined, now: number): Doc<"projects">["workspacePlan"] {
   const rank = (account: Doc<"billingAccounts">) => TIER_RANK[effectivePlanTier(account.planTier, account.pastDueSince, now)];
   const first = (account: Doc<"billingAccounts">) => (account.ownerId === creatorId ? 2 : account.ownerId === current ? 1 : 0);
   const [best] = [...accounts].sort((a, b) => rank(b) - rank(a) || first(b) - first(a));
   if (!best || !best.planTier || best.planTier === "free" || rank(best) === 0 || best.ownerId === creatorId) return undefined;
-  return { ownerId: best.ownerId, planTier: best.planTier, ...(best.pastDueSince === undefined ? {} : { pastDueSince: best.pastDueSince }) };
+  return { ownerId: best.ownerId, organizationId, planTier: best.planTier, ...(best.pastDueSince === undefined ? {} : { pastDueSince: best.pastDueSince }) };
 }
 
 /** The workspace owner's plan a person's new project in this workspace would get. */
 export async function workspacePlanFor(ctx: QueryCtx, organizationId: string, creatorId: string, now: number) {
-  return pickWorkspacePlan(await ownerAccounts(ctx, organizationId), creatorId, undefined, now);
+  return pickWorkspacePlan(organizationId, await ownerAccounts(ctx, organizationId), creatorId, undefined, now);
 }
 
 /**
@@ -120,8 +120,8 @@ export async function refreshWorkspacePlan(ctx: MutationCtx, organizationId: str
   const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).collect();
   for (const project of projects) {
     const had = project.workspacePlan;
-    const next = pickWorkspacePlan(accounts, projectOwner(project), had?.ownerId, now);
-    if (had?.ownerId === next?.ownerId && had?.planTier === next?.planTier && had?.pastDueSince === next?.pastDueSince) continue;
+    const next = pickWorkspacePlan(organizationId, accounts, projectOwner(project), had?.ownerId, now);
+    if (had?.ownerId === next?.ownerId && had?.organizationId === next?.organizationId && had?.planTier === next?.planTier && had?.pastDueSince === next?.pastDueSince) continue;
     await ctx.db.patch(project._id, { workspacePlan: next, updatedAt: now });
   }
 }

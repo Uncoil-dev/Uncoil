@@ -32,6 +32,7 @@ export default defineSchema({
     // plan above, so the project falls back to that one when this ends. Read through coveringPlan and projectPlanTier.
     workspacePlan: v.optional(v.object({
       ownerId: v.string(),
+      organizationId: v.string(), // the workspace it was given in, so it ends when the project leaves
       planTier: v.union(v.literal("pro"), v.literal("team"), v.literal("enterprise")),
       pastDueSince: v.optional(v.number()),
     })),

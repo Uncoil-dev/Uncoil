@@ -164,6 +164,16 @@ test("becoming, stopping being and leaving as an owner moves the workspace's pro
   expect(await s.ingest("second")).toEqual(["team", s.second]);
 });
 
+test("a project that leaves the workspace is back on its creator's own plan at once", async () => {
+  const s = await setup();
+  await s.pay(s.boss, "team");
+  for (const clerkOrgId of [undefined, "another-workspace"]) {
+    await s.t.run((ctx) => ctx.db.patch(s.ids.mate, { clerkOrgId }));
+    expect(await s.ingest("mate")).toEqual(["free", s.mate]);
+    expect(await s.alone(s.boss).query(api.billing.getMyUsage, {})).toMatchObject({ projects: 3, spans: 1_101 });
+  }
+});
+
 test("the daily refresh covers workspaces from before, and clears a plan that no longer applies", async () => {
   vi.useFakeTimers();
   const s = await setup();

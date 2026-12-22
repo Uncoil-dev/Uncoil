@@ -138,6 +138,9 @@ Every pull request description has a Changelog section: one ticked category and 
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
 
+- Removing the sample data now also takes its runs off the Failures page, and never touches a real trace, even one in an environment called `sample`.
+- The chart on the Failures page keeps days and hours with no failed runs, so the time line is true.
+
 ### SDK changes
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.

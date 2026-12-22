@@ -45,6 +45,7 @@ import { PHONE_BOX_CLASS, PHONE_IDS, PhoneListBar, phoneCellClass, phoneRowClass
 import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
+import { SAMPLE_ENVIRONMENT, SAMPLE_TAG } from "@/lib/demo/sample-markers";
 import { markColdLoad } from "../cold-load-marks";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
@@ -908,7 +909,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           </div>
           )}
 
-          {!chartMode && projectId !== DEMO_PROJECT_ID && rows.some((row) => row.environment === "sample") ? <SampleDataBanner projectId={projectId} onDone={() => setRefreshKey((key) => key + 1)} /> : null}
+          {!chartMode && projectId !== DEMO_PROJECT_ID && rows.some((row) => row.environment === SAMPLE_ENVIRONMENT && row.tags?.includes(SAMPLE_TAG)) ? <SampleDataBanner projectId={projectId} onDone={() => setRefreshKey((key) => key + 1)} /> : null}
 
           <div id="trace-rows" tabIndex={-1} className={`${chartMode ? "min-h-0" : TABLE_REGION} flex-1 overflow-auto px-4 outline-none max-sm:px-2`}>
             {error ? (

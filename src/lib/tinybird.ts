@@ -1,3 +1,4 @@
+import { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG } from "./demo/sample-markers";
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
@@ -1685,21 +1686,46 @@ export async function ingestSpanRows(spans: Array<Parameters<typeof ingestSpan>[
   if (!res.ok) throw new Error(`Span ingest failed (${analyticsBackend()}): ${res.status} ${await res.text()}`);
 }
 
-/** How many sample-data steps and how many other steps a project holds. */
-export async function sampleDataCounts(projectId: string, environment: string) {
+/**
+ * A step the sample button stored. All three marks are needed: a real agent may name an environment "sample",
+ * and nothing that only shares the name may be counted or removed as sample data.
+ */
+const SAMPLE_STEP = `environment = '${SAMPLE_ENVIRONMENT}' AND startsWith(runId, '${SAMPLE_RUN_PREFIX}') AND has(tags, '${SAMPLE_TAG}')`;
+
+/** How many sample-data steps and how many steps in all a project holds. */
+export async function sampleDataCounts(projectId: string) {
   const [row] = await tinybirdRows<{ sample: string | number; total: string | number }>(
-    `SELECT countIf(environment = '${sqlString(environment)}') AS sample, count() AS total FROM spans WHERE projectId = '${sqlString(projectId)}'`,
+    `SELECT countIf(${SAMPLE_STEP}) AS sample, count() AS total FROM spans WHERE projectId = '${sqlString(projectId)}'`,
   );
   return { sample: Number(row?.sample ?? 0), total: Number(row?.total ?? 0) };
 }
 
-/** Removes only the steps stored under one environment name (the sample data), leaving every real trace alone. */
-export async function deleteSpansByEnvironment(projectId: string, environment: string) {
-  const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
-    method: "POST", headers: clickhouseHeaders(), cache: "no-store",
-    body: `ALTER TABLE spans DELETE WHERE projectId = '${sqlString(projectId)}' AND environment = '${sqlString(environment)}'`,
-  });
-  if (!res.ok) throw new Error(`Could not delete sample steps: ${res.status}`);
+/**
+ * Removes the sample data and nothing else: its steps, and the failure labels and scores of runs made of sample
+ * steps only. Labels carry no tags, so a run with any other step keeps its label and scores. Steps go last, so a
+ * failure leaves them and the removal can simply be repeated.
+ */
+export async function deleteSampleData(projectId: string) {
+  await ensureRunLabelsTable();
+  const project = `projectId = '${sqlString(projectId)}'`;
+  // Labels are looked at too, to clear the ones left behind when only the steps were removed.
+  const runs = await tinybirdRows<{ runId: string }>(`
+    SELECT DISTINCT runId FROM (
+      SELECT runId FROM spans WHERE ${project} AND ${SAMPLE_STEP}
+      UNION ALL
+      SELECT runId FROM run_labels WHERE ${project} AND environment = '${SAMPLE_ENVIRONMENT}' AND startsWith(runId, '${SAMPLE_RUN_PREFIX}')
+    ) WHERE runId NOT IN (SELECT runId FROM spans WHERE ${project} AND NOT (${SAMPLE_STEP}))`);
+  const ids = runs.map((run) => `'${sqlString(run.runId)}'`).join(",");
+  const deletes = [
+    ...(ids ? [["run_labels", `runId IN (${ids})`], ["evaluation_scores", `traceId IN (${ids})`]] : []),
+    ["spans", SAMPLE_STEP],
+  ];
+  for (const [table, condition] of deletes) {
+    const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+      method: "POST", headers: clickhouseHeaders(), cache: "no-store", body: `ALTER TABLE ${table} DELETE WHERE ${project} AND ${condition}`,
+    });
+    if (!res.ok) throw new Error(`Could not delete sample data from ${table}: ${res.status}`);
+  }
 }
 
 /**

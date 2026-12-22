@@ -8,11 +8,11 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
   const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
   const login = `${loginCommand}${region === "us" ? " --region us" : ""}`;
   const install = python
-    ? "pip install uncoil-sdk (use the project's own tool, such as uv or poetry, if it has one)"
+    ? "pip install \"uncoil-sdk[login]\" (use the project's own tool, such as uv or poetry, if it has one)"
     : "npm install @uncoil.dev/sdk (use the project's own package manager: npm, pnpm, yarn or bun)";
   const tracing = python
     ? "Call uncoil.init() once at startup, before the first model call:\n     import uncoil\n     uncoil.init()"
-    : 'Call init() once at startup, before the first model call:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;';
+    : 'Call init() once at startup, before the first model call. With the Vercel AI SDK skip this step, since init() does not see its calls:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;';
   const loadKey = python ? "" : " Next.js and Vite load .env.local on their own. For plain Node run scripts with: node --env-file=.env.local <file>.";
   const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
   const doctorPass = 'It must name the project under "Traces will land in". Its test trace is not my agent, so a pass does not finish the setup.';
@@ -26,7 +26,7 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
       ]
     : [
         '- My own loop with openai or Anthropic: wrap the function that runs the agent with traceAgent(fn, { name: "my-agent" }), and run each tool with span("tool_name", fn, { type: "tool" }).',
-        "- Vercel AI SDK: init() does not see its calls. Wrap the model with wrapLanguageModel({ model, middleware: uncoilMiddleware() }), the tools with traceTools(tools), and the agent function with traceAgent.",
+        "- Vercel AI SDK: wrap the model with wrapLanguageModel({ model, middleware: uncoilMiddleware() }), the tools with traceTools(tools), and the agent function with traceAgent.",
         "- LangChain or LangGraph: remove init() and pass callbacks: [new UncoilLangGraphHandler()] when you invoke it, so no call is recorded twice.",
         "- OpenAI Agents SDK: remove init() and call addTraceProcessor(new UncoilTracingProcessor()) once at startup, so no call is recorded twice.",
       ];

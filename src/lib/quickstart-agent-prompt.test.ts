@@ -14,7 +14,7 @@ describe("buildAgentPrompt", () => {
 
   it("uses the Python package, init and doctor for Python", () => {
     const prompt = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
-    expect(prompt).toContain("pip install uncoil-sdk");
+    expect(prompt).toContain("pip install \"uncoil-sdk[login]\"");
     expect(prompt).toContain("uncoil.init()");
     expect(prompt).toContain("Run: uncoil doctor");
     expect(prompt).toContain("Run: uncoil login");

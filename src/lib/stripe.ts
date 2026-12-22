@@ -25,6 +25,22 @@ export function planForPrice(priceId: string | null | undefined) {
 }
 
 /**
+ * The plan a subscription's price pays for. A price that is not one of the configured four (an older yearly price the
+ * billing portal still offers, say) is matched by its Stripe product, so the customer gets the plan they pay for.
+ */
+export async function planForSubscriptionPrice(stripe: Stripe, price: Stripe.Price | undefined) {
+  const known = planForPrice(price?.id);
+  if (known || !price) return known;
+  const productId = (product: Stripe.Price["product"]) => (typeof product === "string" ? product : product.id);
+  for (const plan of ["pro", "team"] as const) {
+    const configured = stripePriceIds[plan].monthly ?? stripePriceIds[plan].annual;
+    if (configured && productId((await stripe.prices.retrieve(configured)).product) === productId(price.product)) return plan;
+  }
+  console.error(JSON.stringify({ event: "billing.unknown_price", price: price.id }));
+  return undefined;
+}
+
+/**
  * Whether a subscription is set to end. The customer portal cancels by setting `cancel_at` (a date) and leaves
  * `cancel_at_period_end` false, so both count.
  */

@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { adoptProjectSubscription, billingAccountFor, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner } from "./billingAccounts";
+import { adoptProjectSubscription, billingAccountFor, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner, workspaceTiers } from "./billingAccounts";
 import { components } from "./_generated/api";
 import { canAccessProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
@@ -306,14 +306,22 @@ export const getDailyUsage = query({
   },
 });
 
-/** Member limit for a workspace, from the best plan among its projects (null = unlimited). Read by the invitation check in auth. */
+/** Member limit for a workspace, from the best plan it can draw on (null = unlimited). Read by the invitation check in auth. */
 async function orgMemberLimit(ctx: QueryCtx, organizationId: string) {
-  const projects = await ctx.db
-    .query("projects")
-    .withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId))
-    .take(200);
-  return memberLimit(projects.map((project) => project.planTier));
+  return memberLimit(await workspaceTiers(ctx, organizationId));
 }
+
+/** Member limit of the signed-in person's active workspace, for the seat counter; the same number the invitation check uses. */
+export const getMySeatLimit = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    // The token names a workspace only while the person is a member of it.
+    const organizationId = identity?.org_id;
+    if (typeof organizationId !== "string" || !organizationId) return null;
+    return { limit: await orgMemberLimit(ctx, organizationId) };
+  },
+});
 
 export const memberLimitForOrg = internalQuery({
   args: { organizationId: v.string() },

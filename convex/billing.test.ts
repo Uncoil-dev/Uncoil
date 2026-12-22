@@ -76,6 +76,7 @@ test("syncSubscription starts the past-due clock once and clears it after paymen
 
 test("memberLimitForOrg uses the best plan among the workspace's projects", async () => {
   const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
   expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "empty" })).toBe(2);
   await t.run((ctx) => ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", planTier: "free" }));
   expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(2);
@@ -116,6 +117,40 @@ test("inviteRefusalForOrg counts open invitations as seats and follows the plan"
   expect(await refusal()).not.toBeNull();
   await t.run((ctx) => ctx.db.patch(projectId, { planTier: "team" }));
   expect(await refusal()).toBeNull();
+});
+
+test.each(["no project yet", "a personal project only", "a teammate's free project in the workspace"])("a workspace owner who pays for Team can invite six people straight away: %s", async (order) => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const add = (model: "member" | "invitation", data: Record<string, unknown>) =>
+    t.mutation(components.betterAuth.adapter.create, { input: { model, data } as never });
+  const refusal = () => t.query(internal.billing.inviteRefusalForOrg, { organizationId: "org" });
+  const pay = (ownerId: string, status: string) =>
+    t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", ownerId, stripeCustomerId: `cus_${ownerId}`, stripeSubscriptionId: `sub_${ownerId}`, status, planTier: "team" });
+  const seatLimit = (orgId: string | undefined) => t.withIdentity({ subject: "buyer", org_id: orgId }).query(api.billing.getMySeatLimit, {});
+
+  await add("member", { organizationId: "org", userId: "buyer", role: "owner", createdAt: now });
+  await add("member", { organizationId: "org", userId: "mate", role: "member", createdAt: now });
+  if (order.startsWith("a personal")) await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkUserId: "buyer", ownerId: "buyer" }));
+  if (order.startsWith("a teammate")) await t.run((ctx) => ctx.db.insert("projects", { name: "Theirs", clerkOrgId: "org", clerkUserId: "mate", ownerId: "mate" }));
+  // A plan held by someone who does not own the workspace gives it no seats.
+  await pay("mate", "active");
+  if (!order.startsWith("a teammate")) expect(await refusal()).toBe("Your plan allows 2 members. Upgrade to invite more people.");
+  await pay("mate", "canceled");
+  expect(await refusal()).toBe("Your plan allows 2 members. Upgrade to invite more people.");
+
+  await pay("buyer", "trialing");
+  for (let i = 0; i < 6; i++) {
+    expect(await refusal()).toBeNull();
+    await add("invitation", { organizationId: "org", email: `p${i}@example.com`, role: "member", status: "pending", expiresAt: now + 60_000, createdAt: now, inviterId: "buyer" });
+  }
+  expect(await seatLimit("org")).toEqual({ limit: 10 });
+  expect(await seatLimit(undefined)).toBeNull();
+
+  await pay("buyer", "canceled");
+  expect(await refusal()).toBe("Your plan allows 2 members. Upgrade to invite more people.");
 });
 
 test("syncSubscription drops events for a missing project only when asked to", async () => {

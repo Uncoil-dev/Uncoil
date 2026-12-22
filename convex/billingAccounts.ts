@@ -1,5 +1,6 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { components } from "./_generated/api";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 /** The person a project's usage and plan count against: its creator. */
@@ -56,6 +57,22 @@ export async function copyPlanToProjects(ctx: MutationCtx, account: Doc<"billing
   const projects = await ownedProjects(ctx, account.ownerId);
   for (const project of projects) await ctx.db.patch(project._id, { ...fields, updatedAt: Date.now() });
   return projects;
+}
+
+/**
+ * The plans a workspace can draw on: those of its projects and those of its owners' accounts. The accounts count so
+ * that someone who pays before creating a project in the workspace still gets the plan's seats and company sign-in.
+ */
+export async function workspaceTiers(ctx: QueryCtx, organizationId: string) {
+  const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).take(200);
+  const { page: members } = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
+    model: "member",
+    where: [{ field: "organizationId", value: organizationId }],
+    paginationOpts: { cursor: null, numItems: 200 },
+  })) as { page: { userId: string; role?: string }[] };
+  const owners = members.filter((member) => (member.role ?? "").split(",").some((role) => role.trim() === "owner"));
+  const accounts = await Promise.all(owners.map((owner) => billingAccountFor(ctx, owner.userId)));
+  return [...projects, ...accounts].map((row) => row?.planTier);
 }
 
 /** The person's account, made on first use. */

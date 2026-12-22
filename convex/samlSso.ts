@@ -3,6 +3,7 @@ import { action, internalMutation, internalQuery, mutation, query, type Mutation
 import { components, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { seatRefusal } from "./billing";
+import { workspaceTiers } from "./billingAccounts";
 import { currentUser, membership, ownInvitations } from "./domainJoin";
 import { requireServer } from "./serverAuth";
 import { emailDomain } from "../src/lib/email-domains";
@@ -19,8 +20,7 @@ async function connectionFor(ctx: QueryCtx, organizationId: string) {
 }
 
 async function planAllows(ctx: QueryCtx, organizationId: string) {
-  const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).take(200);
-  return allowsCompanySignIn(projects.map((project) => project.planTier));
+  return allowsCompanySignIn(await workspaceTiers(ctx, organizationId));
 }
 
 /** A connection that may sign people in right now: turned on, its domain proven in DNS, and the workspace on Team or Enterprise. */

@@ -5,7 +5,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import { paginationOptsValidator } from "convex/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireServer } from "./serverAuth";
 import { keyAllows } from "./apiKeyAccess";
 import { MAX_RUNS_SCANNED } from "./budgets";
@@ -14,6 +14,7 @@ import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention"
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { touchProjectActivity } from "./projectActivity";
+import { sampleBucket } from "../src/lib/sample-bucket";
 import { isInternalProject } from "../src/lib/internal-test";
 import { recordAlert, resolveRunFailedAlert } from "./alerts";
 
@@ -74,11 +75,35 @@ export const QUIET_AFTER_FAILURE_MS = 5 * 60_000;
 /** A run that died longer ago than this (imported history) is marked failed without telling anyone. */
 const QUIET_ANNOUNCE_MAX_AGE_MS = 24 * 60 * 60_000;
 
+/** How many earlier runs to read when judging whether an SDK sampled a run out. */
+const SAMPLING_EVIDENCE_RUNS = 100;
+
+/**
+ * Whether a run that only ever sent failed steps may be one its SDK did not keep. With a sample rate below 1 the
+ * SDKs still send the failed steps of such a run, but never its good steps or its end, so it can look dead when it
+ * went well. The SDKs do not send the rate. They keep a run when its bucket is below the rate, so one recent run in
+ * the same environment that arrived whole with an equal or higher bucket proves this one was kept too. A project
+ * with no whole run yet, such as one whose first agent fails at once, is taken to record everything.
+ */
+async function looksSampledOut(ctx: MutationCtx, run: Doc<"agentRuns">, now: number) {
+  if (run.hadGoodStep) return false;
+  // Runs from the last minutes are left out so that this read does not collide with runs being written.
+  const before = new Date(now - QUIET_AFTER_FAILURE_MS).toISOString();
+  const recent = await ctx.db
+    .query("agentRuns")
+    .withIndex("by_projectId_environment_createdAt", (q) => q.eq("projectId", run.projectId).eq("environment", run.environment).lt("createdAt", before))
+    .order("desc")
+    .take(SAMPLING_EVIDENCE_RUNS);
+  const whole = recent.filter((other) => (other.hadGoodStep || other.status === "completed") && !other.testTrace && !isSetupCheckRun(other.runId));
+  const bucket = sampleBucket(run.runId);
+  return whole.length > 0 && whole.every((other) => sampleBucket(other.runId) < bucket);
+}
+
 /**
  * Marks a run failed when the last step to end was a failed one and nothing has arrived since. A run whose last
- * step went well may be slow or waiting for a person, so it is left alone. So is a run that only ever sent failed
- * steps: an SDK with a sample rate below 1 sends just those from a run it does not keep, however well the run went.
- * One check waits per run: it runs once after a failed step and again only while the run keeps sending.
+ * step went well may be slow or waiting for a person, so it is left alone. So is a run that looks
+ * sampled out (see `looksSampledOut`). One check waits per run: it runs once after a failed step and again only
+ * while the run keeps sending.
  */
 export const failIfQuiet = internalMutation({
   args: { runDocId: v.id("agentRuns") },
@@ -93,6 +118,10 @@ export const failIfQuiet = internalMutation({
     const wait = run.failedStepHeardAt + QUIET_AFTER_FAILURE_MS - now;
     if (wait > 0) {
       await ctx.scheduler.runAfter(wait, internal.agentRuns.failIfQuiet, { runDocId });
+      return false;
+    }
+    if (await looksSampledOut(ctx, run, now)) {
+      await ctx.db.patch(runDocId, { quietCheckPending: undefined });
       return false;
     }
     const finishedAt = run.lastStepEndedAt ?? run.lastSpanAt ?? run.startedAt;
@@ -183,9 +212,11 @@ async function upsertRunSummary(
       lastStepEndedAt: endsAt,
       failedStepHeardAt: status === "running" && args.stepFailed ? now : undefined,
       hadGoodStep: args.stepWentWell || undefined,
+      quietCheckPending: (status === "running" && args.stepFailed) || undefined,
     });
     await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
+    else if (status === "running" && args.stepFailed) await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: id });
     return { id, created: true };
   }
 
@@ -215,9 +246,7 @@ async function upsertRunSummary(
       : existing.failureCheck;
   // While the last step to end is a failed one, note when the run was heard from and keep one check waiting.
   const endedOnFailure = nextStatus === "running" && (endsLast ? Boolean(args.stepFailed) : existing.failedStepHeardAt !== undefined);
-  const hadGoodStep = existing.hadGoodStep || args.stepWentWell || undefined;
-  const mayGoQuiet = endedOnFailure && hadGoodStep === true;
-  if (mayGoQuiet && !existing.quietCheckPending) {
+  if (endedOnFailure && !existing.quietCheckPending) {
     await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: existing._id });
   }
   if (existing.wentQuiet && nextStatus !== "failed") await resolveRunFailedAlert(ctx, args.projectId, args.runId);
@@ -232,8 +261,8 @@ async function upsertRunSummary(
     failedAt: nextStatus !== "failed" ? undefined : existing.status === "failed" ? existing.failedAt : failedAt,
     lastStepEndedAt: endsLast ? endsAt : existing.lastStepEndedAt,
     failedStepHeardAt: endedOnFailure ? now : undefined,
-    hadGoodStep,
-    quietCheckPending: mayGoQuiet || existing.quietCheckPending,
+    hadGoodStep: existing.hadGoodStep || args.stepWentWell || undefined,
+    quietCheckPending: endedOnFailure || existing.quietCheckPending,
     wentQuiet: nextStatus === "failed" && !isLaterTerminal ? existing.wentQuiet : undefined,
     failureCheck,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,

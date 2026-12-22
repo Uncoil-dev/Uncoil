@@ -4,6 +4,8 @@ import { api, internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS, QUIET_AFTER_FAILURE_MS } from "./agentRuns";
 import schema from "./schema";
 import * as agentRuns from "./agentRuns";
+import { sampleBucket } from "../src/lib/sample-bucket";
+import { sampleBucket as sdkSampleBucket } from "../packages/ts-sdk/src/index";
 const modules = import.meta.glob("./**/*.ts");
 const serverSecret = "server-secret-for-tests";
 process.env.EVALUATION_INTERNAL_SECRET = serverSecret;
@@ -229,7 +231,7 @@ describe("an agent that dies midway", () => {
     const alertStates = () => t.run(async (ctx) => (await ctx.db.query("alerts").collect()).filter((alert) => alert.type === "run_failed").map((alert) => alert.state));
     const runAlerts = async () => (await alertStates()).length;
     const billingFailed = async () => (await owner.query(api.projects.getProjectManagementSummary, { projectId }))?.totals.failedRuns;
-    return { t, send, pass, run, ruleEmails, alertStates, runAlerts, billingFailed };
+    return { t, projectId, send, pass, run, ruleEmails, alertStates, runAlerts, billingFailed };
   };
   afterEach(() => {
     vi.useRealTimers();
@@ -336,15 +338,42 @@ describe("an agent that dies midway", () => {
   });
 
   // An SDK with a sample rate below 1 sends only the failed steps of a run it does not keep.
-  test("a run that only ever sent failed steps is left running without an alert", async () => {
-    const { send, pass, run, ruleEmails, runAlerts } = await setup();
-    await send("tool_call", true);
-    await pass(3);
-    await send("tool_call", true);
-    await pass(30);
-    expect(await run()).toMatchObject({ status: "running" });
-    expect(ruleEmails()).toBe(0);
-    expect(await runAlerts()).toBe(0);
+  describe("a run that only ever sent failed steps", () => {
+    const byBucket = Array.from({ length: 40 }, (_, i) => `run-${i}`).sort((a, b) => sampleBucket(a) - sampleBucket(b));
+    const low = byBucket[0], middle = byBucket[20], high = byBucket[39];
+    const dies = async (wholeRuns: { runId: string; environment?: string; testTrace?: boolean }[], runId: string) => {
+      const { t, pass, ruleEmails, projectId } = await setup();
+      const step = (id: string, ok: boolean, extra: object = {}) => t.mutation(api.agentRuns.upsertRunFromSpan, {
+        serverSecret, runId: id, projectId, costUsd: 0, spanType: ok ? "run_end" : "tool_call", spanId: `${id}-${ok}`, latencyMs: 1000,
+        createdAt: new Date(Date.now() - 1000).toISOString(), stepFailed: !ok || undefined, stepWentWell: ok || undefined, ...extra,
+      });
+      for (const { runId: id, ...extra } of wholeRuns) await step(id, true, extra);
+      await pass(1);
+      await step(runId, false);
+      await pass(15);
+      const status = await t.run(async (ctx) => (await ctx.db.query("agentRuns").collect()).find((run) => run.runId === runId)?.status);
+      return { status, emails: ruleEmails() };
+    };
+
+    test("is judged by the same number the SDK uses", () => {
+      expect(byBucket.map(sampleBucket)).toEqual(byBucket.map(sdkSampleBucket));
+    });
+
+    test("is alerted in a project that has no whole run yet", async () => {
+      expect(await dies([], high)).toEqual({ status: "failed", emails: 1 });
+    });
+
+    test("is alerted when a run that sampling drops sooner arrived whole", async () => {
+      expect(await dies([{ runId: low }, { runId: high }], middle)).toEqual({ status: "failed", emails: 1 });
+    });
+
+    test("is left alone when only runs that sampling keeps sooner arrived whole", async () => {
+      expect(await dies([{ runId: low }, { runId: middle }], high)).toEqual({ status: "running", emails: 0 });
+    });
+
+    test("is not judged by setup traces or another environment", async () => {
+      expect(await dies([{ runId: low }, { runId: high, environment: "dev" }, { runId: byBucket[38], testTrace: true }], middle)).toEqual({ status: "running", emails: 0 });
+    });
   });
 
   test("a good step that is delivered after the failed one that followed it still lets the run fail", async () => {

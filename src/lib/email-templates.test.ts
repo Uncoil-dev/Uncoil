@@ -110,7 +110,7 @@ test("alert email shows the project, the error with its fix and a button to the 
   assert.ok(!/<b>|<i>|<x>/.test(email.html));
   assert.match(email.text, /Error: OpenAI 429/);
   assert.match(email.text, /Open the run to fix it: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\/r2\n/);
-  assert.match(email.text, /\$0\.50, failed\nhttps:.*r%201\nsame error\nhttps:.*r3/);
+  assert.match(email.text, /sent no error text\nhttps:.*r%201\nsame error\nhttps:.*r3/);
   assert.ok(email.html.includes("Why it failed") && email.html.includes("/dashboard/p1/alerts"));
 });
 

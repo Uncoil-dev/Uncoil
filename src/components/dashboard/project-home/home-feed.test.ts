@@ -104,8 +104,8 @@ describe("buildFeed", () => {
 describe("what Home puts first", () => {
   it("leads with a rule that is still over its limit, even when it fired before the last visit", () => {
     const rule = { ruleId: "a1", name: "Failed runs", metric: "failed_runs", environment: "production", message: "3 failed runs in the last hour (limit 0).", triggeredAt: "2026-12-11T03:00:00Z" };
-    const items = feed({ firing: [rule], groups: [group({})] });
-    expect(items.map((i) => i.title)).toEqual(["Alert firing: Failed runs", "New problem: search_orders · TimeoutError"]);
+    const items = feed({ firing: [{ ...rule, ruleId: "a2", name: "Slow", metric: "slow_p95_seconds" }, rule], groups: [group({})] });
+    expect(items.map((i) => i.title)).toEqual(["Alert firing: Failed runs", "Alert firing: Slow", "New problem: search_orders · TimeoutError"]);
     expect(items[0].actions).toEqual([
       { label: "Open the failed runs", href: "/dashboard/p1/tracing?failedOnly=1&environment=production&range=24h" },
       { label: "See the alert", href: "/dashboard/p1/alerts" },

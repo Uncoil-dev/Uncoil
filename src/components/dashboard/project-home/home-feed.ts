@@ -43,7 +43,7 @@ export function groupFilters(g: FeedGroup): Record<string, string> {
   return { errorGroup: g.id, ...(!g.resolved && (g.recoveredTraces || g.runningTraces) ? { failedOnly: "1" } : {}) };
 }
 
-/** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. Rules over their limit come first, however long ago they fired. */
+/** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. Rules over their limit come first, failures before cost and speed, however long ago they fired. */
 export function buildFeed({ projectId, since, groups, versions, alerts, firing = [], firstVisit = false }: {
   projectId: string; since: number; groups: FeedGroup[]; versions: AgentVersions[]; alerts: FeedAlert[]; firing?: FiringRule[];
   /** With no stored visit, open problems from the whole window are listed even if last seen before `since`. */
@@ -115,7 +115,8 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
   }
 
   items.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.at - a.at);
-  return [...firing.map((rule): FeedItem => ({
+  const failure = (rule: FiringRule) => (rule.metric.startsWith("failed_") ? 0 : 1);
+  return [...[...firing].sort((a, b) => failure(a) - failure(b)).map((rule): FeedItem => ({
     id: `rule:${rule.ruleId}`, at: Date.parse(rule.triggeredAt), tone: "bad", title: `Alert firing: ${rule.name}`, detail: rule.message,
     actions: [alertRunsLink(projectId, rule), { label: "See the alert", href: `/dashboard/${projectId}/alerts` }],
   })), ...items];

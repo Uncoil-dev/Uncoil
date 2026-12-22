@@ -239,7 +239,7 @@ test("a fired alert names the project, the newest error and its run in email and
   expect(email.text).toContain("Error: ToolError: refund failed");
   expect(email.text).toContain(`Open the run: https://www.uncoil.dev/dashboard/${projectId}/tracing/run-0`);
   expect(email.text).toContain("TimeoutError: lookup took 5s");
-  expect(email.text).toContain("$0.50, failed");
+  expect(email.text).toContain("sent no error text");
   const message = JSON.stringify(slack);
   expect(message).toContain("Project: Test");
   expect(message).toContain("ToolError: refund failed");

@@ -9,6 +9,7 @@ import { authClient } from "@/lib/auth-client";
 import { relativeTime } from "@/components/dashboard/tracing/format";
 import { AlertChart } from "./alert-chart";
 import { UpgradePrompt } from "../upgrade-prompt";
+import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 import { AlertRuleForm } from "./alert-rule-form";
 import { METRICS } from "./alert-metrics";
 import { DeliveryLine, SendTest } from "./delivery-status";
@@ -95,6 +96,8 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
   function applyView(view: SavedView) { setStatus(view.status); setTag(view.tag); setQuery(view.query); }
   const isFiltered = status !== "all" || tag !== null || query.trim() !== "";
   const [creating, setCreating] = useState(startCreating);
+  const needsPlan = creating && data?.planTier === "free";
+  const trialAvailable = useMonthlyUsage(projectId, needsPlan)?.trialAvailable ?? false;
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
 
   function chooseView(next: View) {
@@ -256,7 +259,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
           </div>
         </>
       )}
-      {creating && data?.planTier === "free" ? <UpgradePrompt feature="Alerts" plan="pro" projectId={projectId} onClose={() => setCreating(false)}>Get told by email or Slack the moment your agent fails, slows down or costs too much.</UpgradePrompt> : null}
+      {needsPlan ? <UpgradePrompt feature="Alerts" plan="pro" trial={trialAvailable} projectId={projectId} onClose={() => setCreating(false)}>Get told by email or Slack the moment your agent fails, slows down or costs too much.</UpgradePrompt> : null}
       {creating && data && data.planTier !== "free" ? <AlertRuleForm projectId={projectId} defaultEmail={session?.user?.email ?? ""} onClose={() => setCreating(false)} /> : null}
     </div>
   );

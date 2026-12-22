@@ -8,6 +8,8 @@ vi.mock("convex/react", () => ({
   useQuery: (fn: FunctionReference<"query">) => (getFunctionName(fn) === "alertRules:overview" ? overview : undefined),
   useMutation: () => async () => null,
 }));
+const usage = { trialAvailable: true };
+vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: (_id: string, enabled: boolean) => (enabled ? usage : undefined) }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => "/dashboard/p1/alerts", useSearchParams: () => new URLSearchParams() }));
 
@@ -30,6 +32,9 @@ describe("alerts page", () => {
     const html = await renderAlerts({ view: "create" });
     expect(html).not.toContain('aria-label="New alert rule"');
     expect(html).toContain("Get told by email or Slack");
+    expect(html).toContain("7 days free, once per account");
+    usage.trialAvailable = false;
+    expect(await renderAlerts({ view: "create" })).not.toContain("7 days free");
   });
 });
 

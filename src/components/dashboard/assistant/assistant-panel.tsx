@@ -657,7 +657,7 @@ export function DashboardAssistant() {
                   </div>
                 </div>
               </div>
-              <p className="mt-2 text-[10px] text-white/35">AI can be wrong. {run ? "This chat reads the run and can't change anything." : "It only acts after you say yes."} Chats stay in this browser. Ctrl+J opens and closes this.</p>
+              <p className="mt-2 text-[10px] text-white/35">AI can be wrong. {run ? "This chat only reads the run. To change something, press General chat." : "It only acts after you say yes."} Chats stay in this browser. Ctrl+J opens and closes this.</p>
             </div>
           </form>
         </div>

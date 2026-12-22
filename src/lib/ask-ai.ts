@@ -6,6 +6,7 @@
 
 import { findValueMismatch, partialChunk, startTime, toolCallOnly } from "./answer-grounding.ts";
 import { isMaskedText } from "./masked-text.ts";
+import { redactCredentials, redactString } from "./redaction.ts";
 
 export type AskSpan = {
   spanId: string; parentSpanId?: string; spanType?: string; createdAt?: string; latencyMs?: number; costUsd?: number;
@@ -30,7 +31,19 @@ export const MAX_QUESTION_LENGTH = 1000;
 const MAX_DIGEST_STEPS = 60;
 const PAYLOAD_LIMIT = 500;
 
+// A secret inside JSON that was itself put in a string: \"password\":\"...\". The value ends at a quote escaped as often as the first one.
+const ESCAPED_SECRET = /(\b[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|access[_-]?key|credentials?|secrets?|token|api[_-]?key|authorization|cookie))(\\{1,16}["'])(\s*:\s*)(?:\2(?:(?!(?<!\\)\2)[\s\S])*(?:\2|$)|[^\s,}\]\\{["']+)/gi;
+
+// Encoded files are one long run of letters: useless to a model, and slow to search for emails.
+const SOLID_RUN = /([\w.+-]{300})[\w.+-]+/g;
+
+/** Text from a run as an AI model may see it: credentials first, as whole values, then personal data. */
 export function redactSecrets(value: string) {
+  const safe = redactCredentials(value.replace(ESCAPED_SECRET, "$1$2$3$2[redacted]$2"));
+  return redactString(redactKnownShapes(safe.replace(SOLID_RUN, "$1…")));
+}
+
+function redactKnownShapes(value: string) {
   return value
     .replace(/uncoil_sk_[a-z0-9_]+/gi, "[redacted-key]")
     .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted-key]")
@@ -60,6 +73,13 @@ function ms(value: number) {
 function usd(value: number) {
   if (!value) return "$0";
   return value < 0.01 ? `$${value.toFixed(5)}` : `$${value.toFixed(value < 1 ? 4 : 2)}`;
+}
+
+/** The step's name for the model. A model id keeps its digits, because its version date looks like a phone number. */
+function maskedName(span: AskSpan) {
+  const name = stepName(span);
+  const masked = !span.toolName && span.modelId ? redactString(redactCredentials(name), ["email", "api_key"]) : redactSecrets(name);
+  return neutralizeTags(masked).replace(/\s+/g, " ").slice(0, 80);
 }
 
 /** Trace text is untrusted: stop it from closing or opening our own tags and faking the conversation. */
@@ -100,7 +120,7 @@ export function buildDigest(spans: AskSpan[]) {
   const parentLabel = new Map(labeled.map((item) => [item.span.spanId, item.label]));
   const lines = kept.map(({ label, span }) => {
     const parts = [
-      `${label} ${span.spanType || "step"} "${neutralizeTags(stepName(span)).replace(/\s+/g, " ").slice(0, 80)}"`,
+      `${label} ${clip(span.spanType) || "step"} "${maskedName(span)}"`,
       span.parentSpanId && parentLabel.has(span.parentSpanId) ? `parent=${parentLabel.get(span.parentSpanId)}` : "",
       startTime(span) === null ? "start=unknown" : "",
       `time=${ms(Number(span.latencyMs ?? 0))}`,

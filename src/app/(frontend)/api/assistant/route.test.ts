@@ -109,6 +109,42 @@ describe("a chat about a run", () => {
     expect(user).not.toMatch(/sk-abcdef|ann@example\.com/);
     expect(system).not.toMatch(/delete_project|create_/);
   });
+
+  it("hides secrets and personal data in names, errors, outputs and the question", async () => {
+    const hidden = ["ann@example.com", "s3cretPw", "hunter2pass", "deep3pass", "dXNlcjpwYXNz", "AIzaSyA1234567890abcdefghijklmnopqrstuv", "github_pat_11ABCDEFG0abcdefghijkl", "glpat-abcdefghij1234567890", "hf_abcdefghijklmnopqrstuv", "sk_" + "test_abcdefghijklmnopqrstuvwx", "whsec_abcdefghijklmnopqrstuvwx", "MIIEowIBAAKCAQEA", "wJalrXUtnFEMI", "415.555.0132"];
+    const text = [
+      "for ann@example.com at postgres://admin:s3cretPw@db:5432/shop",
+      String.raw`{\"password\":\"hunter2pass\",\"order\":\"kept\"} {\\\"api_key\\\": \\\"deep3pass\\\"}`,
+      "Authorization: Basic dXNlcjpwYXNz", hidden[5], hidden[6], hidden[7], hidden[8], hidden[9], hidden[10],
+      "-----BEGIN PRIVATE KEY-----MIIEowIBAAKCAQEA-----END PRIVATE KEY-----", "aws_secret_access_key=wJalrXUtnFEMI", "call 415.555.0132",
+    ];
+    // One value per step, because each recorded text is cut to 500 characters.
+    state.spans = text.flatMap((value, index) => [
+      step({ spanId: `n${index}`, toolName: `email ${value}` }),
+      step({ spanId: `e${index}`, toolName: "send", errorType: value, errorMessage: value }),
+      step({ spanId: `o${index}`, toolName: "send", input: value, output: value }),
+    ]);
+    state.spans.push(step({ spanId: "m", spanType: "llm", modelId: "claude-haiku-4-5-20251001" }), step({ spanId: "t", spanType: "agent", traceName: "refund for ann@example.com" }));
+    await post("run-1", { text: `Is ${hidden[9]} the problem?` });
+    const { user } = state.sent[0]!;
+    expect(hidden.filter((value) => user.includes(value))).toEqual([]);
+    expect(user).toContain("kept");
+    expect(user).toContain("claude-haiku-4-5-20251001");
+  });
+
+  it("caps what a long run sends, and keeps the first failure and the steps before it whole", async () => {
+    const long = "注文が見つかりません。".repeat(60);
+    state.spans = Array.from({ length: 400 }, (_, index) => step({
+      spanId: `s${index}`, toolName: `step_${index}`, createdAt: new Date(Date.UTC(2026, 11, 22, 10, 0, index)).toISOString(),
+      input: `in ${index} ${long}`, output: `out ${index} ${long}`, ...(index >= 20 ? { errorType: "ApiError", errorMessage: long } : {}),
+    }));
+    await post("run-1");
+    const { user } = state.sent[0]!;
+    expect(user.length).toBeLessThanOrEqual(24_000);
+    expect(user).toMatch(/"step_20"[^\n]*FAILED[^\n]*\n {3}input: in 20 .*\n {3}output: out 20 /);
+    expect(user).toMatch(/left out because the run is too long/);
+    expect(user).toMatch(/Person: Why did this run fail\?/);
+  });
 });
 
 describe("a general chat", () => {

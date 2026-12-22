@@ -457,6 +457,7 @@ def _reset_clients_after_fork() -> None:
         live._senders = set()
         live._sender_lock = threading.Lock()
         live._finish_lock = threading.Lock()
+        live._warned_lock = threading.Lock()
         live._posting = 0
         if live._http is not None:
             # Open connections are shared with the parent, so an answer could reach the wrong process. The old client is
@@ -525,6 +526,7 @@ class UncoilClient:
         self.capture_content = resolve_capture_content(capture_content)
         self.capture_images = resolve_capture_images(capture_images)
         self._warned: set = set()
+        self._warned_lock = threading.Lock()
         if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
             load_uncoil_env()
         enabled = resolve_enabled(enabled)
@@ -595,6 +597,7 @@ class UncoilClient:
         self._queue: "queue.Queue[tuple[Dict[str, Any], _signals.Scope, Future[bool]]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
         self._senders: "set[threading.Thread]" = set()
         self._paused_until = 0.0  # monotonic time before which the senders hold back after a 429
+        self._plan_used_up_until = 0.0  # monotonic time before which nothing is sent, because Uncoil said the plan is used up
         self._posting = 0  # requests under way
         self._sender_lock = threading.Lock()
         self._finish_lock = threading.Lock()
@@ -633,9 +636,10 @@ class UncoilClient:
 
     def _report(self, error: "UncoilError", force: bool = False):
         """Tell the app about a problem once per kind: through on_error if given, otherwise as a printed warning."""
-        if not force and error.code in self._warned:
-            return
-        self._warned.add(error.code)
+        with self._warned_lock:  # several senders can run into the same problem at once
+            if not force and error.code in self._warned:
+                return
+            self._warned.add(error.code)
         if self.on_error:
             try:
                 self.on_error(error)
@@ -840,6 +844,8 @@ class UncoilClient:
         wait = self._paused_until - time.monotonic()
         if wait > 0:
             time.sleep(wait)  # runs on a sender thread, so the app is never held up
+        if time.monotonic() < self._plan_used_up_until:
+            return False  # Uncoil refuses every span until the plan resets; this one stays on disk for a later start
         with self._finish_lock:
             self._posting += 1
         try:
@@ -864,6 +870,7 @@ class UncoilClient:
                 self._spool.done(span.get("spanId", ""))
             if status == 429:
                 if self._report_plan_limit(response):
+                    self._plan_used_up_until = time.monotonic() + _retry_after_seconds(response, 3600.0)
                     return False
                 # Repeated 429s pause the key, so every sender holds back until Retry-After has passed. The limit is per minute.
                 self._paused_until = time.monotonic() + _retry_after_seconds(response, 60.0)

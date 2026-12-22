@@ -358,6 +358,61 @@ def test_a_used_up_plan_is_not_asked_again_for_the_same_step(tmp_path):
     assert server.refused == 1 and [e.code for e in seen] == ["plan_limit_reached"]
 
 
+def test_waiting_steps_are_not_sent_once_the_plan_is_used_up(tmp_path):
+    server = LimitedServer(limit=0, window=30.0, code="daily_limit_reached")
+    client, seen = limited_client(server, str(tmp_path))
+    for i in range(300):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(5)
+    client.ingest(spanId="later", runId="r", spanType="tool", input="x")
+    assert client.flush(5)
+    assert server.refused <= client.MAX_SENDERS
+    assert [e.code for e in seen] == ["daily_limit_reached"]
+    assert sum(len(path.read_text().splitlines()) for path in tmp_path.iterdir()) == 301  # kept for a later start
+
+
+def test_a_problem_that_many_senders_hit_at_once_is_reported_once():
+    class SlowSet(set):
+        def __contains__(self, item):
+            import time
+            found = super().__contains__(item)
+            time.sleep(0.02)
+            return found
+
+    seen = []
+    client = UncoilClient(api_key=KEY, spool=False, on_error=seen.append)
+    client._warned = SlowSet()
+    threads = [threading.Thread(target=client._check_response, args=(429,)) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert [e.code for e in seen] == ["rate_limited"]
+
+
+def test_a_full_spool_file_is_not_rewritten_for_every_step(tmp_path, monkeypatch):
+    from uncoil import spool as spool_module
+    spool = spool_module.Spool.create(KEY, str(tmp_path))
+    rewrites = []
+    compact = spool._compact
+    monkeypatch.setattr(spool, "_compact", lambda: (rewrites.append(1), compact()))
+
+    def line(span_id):
+        return json.dumps({"spanId": span_id, "input": "x" * 100_000})
+
+    fits = spool_module.MAX_SPOOL_FILE_BYTES // (len(line("s100")) + 1)
+    for i in range(fits + 200):
+        spool.write(f"s{100 + i}", line(f"s{100 + i}"))
+    assert rewrites == []
+    for i in range(fits // 2):
+        spool.done(f"s{100 + i}")
+    for i in range(20):
+        spool.write(f"n{i}", line(f"n{i}"))
+    assert len(rewrites) == 1
+    saved = next(tmp_path.iterdir()).read_text()
+    assert '"n19"' in saved and '"s100"' not in saved
+
+
 def test_a_few_steps_are_still_sent_in_order(tmp_path):
     server = LimitedServer(limit=1000, window=30.0)
     client, _ = limited_client(server, str(tmp_path))

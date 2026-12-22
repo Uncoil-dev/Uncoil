@@ -16,6 +16,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 # A spool file stops taking new spans past this size; those spans are still sent, just not kept on disk.
 MAX_SPOOL_FILE_BYTES = 10 * 1024 * 1024
+# A full spool file is rewritten only when that frees at least this much.
+MIN_COMPACT_BYTES = MAX_SPOOL_FILE_BYTES // 4
 # Spool files older than this are deleted unread on the next start.
 MAX_SPOOL_AGE_SECONDS = 7 * 24 * 60 * 60
 _IMPORTED_AT = time.time()
@@ -59,6 +61,7 @@ class Spool:
         self.file = os.path.join(self.dir, f"{self.prefix}.{self._pid}.{int(time.time() * 1000)}-{next(_COUNTER)}.jsonl")
         self._bytes = 0
         self._open: Dict[str, str] = {}
+        self._open_bytes = 0  # room the spans in _open take in the file; the rest of _bytes can be freed by a compact
         self._broken = False
         self._lock = threading.Lock()
 
@@ -106,22 +109,32 @@ class Spool:
         self._after_fork()
         if self._broken:
             return  # nothing is kept on disk, so nothing is kept in memory either
-        size = len(line.encode())
+        size = len(line.encode()) + 1
         with self._lock:
             # Answered spans only take room until the next compact, so a busy app clears them before giving up on the disk copy.
-            if self._bytes + size > MAX_SPOOL_FILE_BYTES:
+            # It rewrites the whole file, so it has to free a good part of it: otherwise every span of a full spool would rewrite it again.
+            if self._bytes + size > MAX_SPOOL_FILE_BYTES and self._bytes - self._open_bytes >= MIN_COMPACT_BYTES:
                 self._compact()
             if self._bytes + size > MAX_SPOOL_FILE_BYTES:
                 return
+            self._forget(span_id)
             self._open[span_id] = line
+            self._open_bytes += size
             self._append(line)
 
     def done(self, span_id: str) -> None:
         """Uncoil answered for this span, so it is not sent again after a crash."""
         self._after_fork()
         with self._lock:
-            if self._open.pop(span_id, None) is not None:
+            if self._forget(span_id):
                 self._append(json.dumps({"done": span_id}))
+
+    def _forget(self, span_id: str) -> bool:
+        line = self._open.pop(span_id, None)
+        if line is None:
+            return False
+        self._open_bytes -= len(line.encode()) + 1
+        return True
 
     def compact(self) -> None:
         self._after_fork()

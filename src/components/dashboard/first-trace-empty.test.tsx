@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("convex/react", () => ({ useQuery: () => ({ name: "Refund agent" }) }));
 import { FirstTraceEmpty } from "./first-trace-empty";
 
 describe("FirstTraceEmpty", () => {
@@ -14,6 +15,7 @@ describe("FirstTraceEmpty", () => {
     const html = renderToStaticMarkup(createElement(FirstTraceEmpty, { projectId: "p1", title: "t", description: "d" }));
     const claude = html.match(/href="(claude-cli:\/\/open\?q=[^"]+)"/)?.[1] ?? "";
     expect(decodeURIComponent(claude.replace(/&amp;/g, "&"))).toContain("/dashboard/p1/tracing");
+    expect(decodeURIComponent(claude.replace(/&amp;/g, "&"))).toContain('choose the project "Refund agent"');
     expect(html).toContain("https://cursor.com/link/prompt?text=");
     expect(html).toContain("Copy prompt");
   });

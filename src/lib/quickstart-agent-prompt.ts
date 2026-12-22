@@ -3,7 +3,7 @@ import { UNCOIL_REGIONS, type UncoilRegionId } from "@/lib/regions";
 export type QuickstartLang = "python" | "typescript";
 
 /** The prompt the in-app quickstart copies for a coding agent. Mirrors the steps on the agent setup docs page. */
-export function buildAgentPrompt({ lang, region, projectId }: { lang: QuickstartLang; region: UncoilRegionId; projectId: string }): string {
+export function buildAgentPrompt({ lang, region, projectId, projectName }: { lang: QuickstartLang; region: UncoilRegionId; projectId: string; projectName?: string }): string {
   const python = lang === "python";
   const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
   const login = `${loginCommand}${region === "us" ? " --region us" : ""}`;
@@ -19,6 +19,9 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
   const traceUrl = `${UNCOIL_REGIONS[region].origin}/dashboard/${projectId}/tracing`;
 
   const { name: regionName, hostname } = UNCOIL_REGIONS[region];
+  // The sign-in page lets the person pick any project. A name is typed by people, so it stays quoted on one line.
+  const name = projectName?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 80);
+  const pick = name ? `\n   In the browser I have to choose the project ${JSON.stringify(name)}. Tell me that with the address. If the command then reports another project, stop and tell me.` : "";
 
   return `Set up Uncoil tracing in this project. Uncoil records every model call and tool call of an AI agent so I can debug it. Follow these steps in order and stop to tell me if one fails.
 This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hostname}). Do not point the SDK at another host.
@@ -26,7 +29,7 @@ This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hos
 1. Look at the project first: which model SDK does it use (openai, Anthropic, LangChain or something else)? Tell me in one line.
 2. Install: ${install}
 3. Sign me in. Run: ${login}
-   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.
+   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.${pick}
 4. Check that .env.local is in .gitignore. Never print or commit it.${loadKey}
 5. Add tracing. ${tracing}
    Do not add it twice. Never put the key in browser or client code.

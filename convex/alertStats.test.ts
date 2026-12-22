@@ -252,3 +252,39 @@ test("events of a project whose rules are paused are added up once a day", async
   expect(await t.run((ctx) => ctx.db.query("alertEvents").collect())).toEqual([]);
   expect(metricAt(await stats(), "failed_runs", 60, Date.now())).toBe(1);
 });
+
+test("a duration that changes counts once, before and after the waiting steps are added up", async () => {
+  const { step, stats, fold } = await setup({ metric: "slow_p95_seconds", threshold: 20 });
+  const durations = async () => (await stats()).flatMap((minute) => Object.entries(minute.durations ?? {}));
+  await step("a", "error", 3, { latencyMs: 40_000 });
+  await fold();
+  await step("a", "run_end", 3, { latencyMs: 90_000 });
+  const waiting = await durations();
+  await fold();
+  expect(waiting).toHaveLength(1);
+  expect(await durations()).toEqual(waiting);
+});
+
+test("the preview sees every waiting step of a project whose rules are paused, or says since when", async () => {
+  const { t, projectId, owner } = await setup({ metric: "cost_usd", threshold: 10 });
+  await t.run(async (ctx) => { await ctx.db.patch((await ctx.db.query("alertRules").first())!._id, { enabled: false }); });
+  const wait = (count: number, costUsd: number) => t.run(async (ctx) => {
+    for (let i = 0; i < count; i++) await ctx.db.insert("alertEvents", { projectId, changes: [{ environment: "", at: Date.now(), runId: `r${i}`, runs: 1, costUsd }] });
+  });
+  const preview = () => owner.query(api.alertRules.preview, { projectId, metric: "cost_usd", threshold: 10, windowMinutes: 60 });
+  await wait(1_200, 0);
+  await wait(1, 50);
+  expect(await preview()).toMatchObject({ runs: 1_201, fires: 1, truncated: false });
+  await wait(12_000, 0);
+  expect((await preview())?.truncated).toBe(true);
+});
+
+test("a five-minute window catches a step that arrives just after a check", async () => {
+  vi.setSystemTime(Date.parse("2026-01-01T10:00:03.000Z") - FOLD_DELAY_MS - 1_000);
+  const { step, check } = await setup({ metric: "cost_usd", threshold: 0, windowMinutes: 5 });
+  expect(await check()).toBe(0);
+  vi.setSystemTime(Date.parse("2026-01-01T10:00:08.000Z"));
+  await step("a", "llm_call", 10 / 60, { costUsd: 1 });
+  vi.setSystemTime(Date.parse("2026-01-01T10:05:03.000Z") - FOLD_DELAY_MS - 1_000);
+  expect(await check()).toBe(1);
+});

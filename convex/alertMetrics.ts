@@ -14,6 +14,8 @@ export type MinuteStats = {
 export const MINUTE = 60_000;
 /** A failed run waits this long before it counts, as failed-run messages do, because a retry often saves it within seconds. */
 const FAILURE_SETTLE_MS = 90_000;
+/** How often rules are checked (convex/crons.ts). */
+const CHECK_EVERY_MS = 5 * MINUTE;
 /** Above this many different durations in one minute they are stored a little coarser, so a row stays small. */
 const MAX_DURATIONS_PER_MINUTE = 120;
 
@@ -65,15 +67,21 @@ export function isChangeMetric(metric: AlertMetric) {
   return metric === "failed_runs_change_pct" || metric === "cost_change_pct";
 }
 
+/**
+ * Minutes a window really looks back. One as short as the time between two checks gets a minute more, so a step that
+ * arrives up to a minute after it ended, just behind a check, is still there for the next check.
+ */
+const reach = (windowMinutes: number) => Math.max(windowMinutes, CHECK_EVERY_MS / MINUTE + 1);
+
 /** How far back a rule needs counters. */
 export function lookbackMs(metric: AlertMetric, windowMinutes: number) {
-  return ((isChangeMetric(metric) ? 2 : 1) * (windowMinutes + 1) + FAILURE_SETTLE_MS / MINUTE + 1) * MINUTE;
+  return ((isChangeMetric(metric) ? 2 : 1) * (reach(windowMinutes) + 1) + FAILURE_SETTLE_MS / MINUTE + 1) * MINUTE;
 }
 
-/** The minutes a window covers. It is rounded out to whole minutes, so nothing falls between two checks. */
+/** The minutes a window covers, rounded out to whole minutes. */
 function inWindow(minutes: MinuteStats[], windowMinutes: number, at: number, environment?: string) {
   const last = Math.floor(at / MINUTE) * MINUTE;
-  const first = last - windowMinutes * MINUTE;
+  const first = last - reach(windowMinutes) * MINUTE;
   return minutes.filter((minute) => minute.at >= first && minute.at <= last && (!environment || minute.environment === environment));
 }
 
@@ -83,7 +91,7 @@ const settled = (at: number) => at - FAILURE_SETTLE_MS - MINUTE;
 /** How many percent the window grew over the window right before it. 0 when the earlier window had nothing to compare to. */
 function changePct(minutes: MinuteStats[], metric: "failed_runs" | "cost_usd", windowMinutes: number, at: number, environment?: string): number {
   const current = metricAt(minutes, metric, windowMinutes, at, environment);
-  const previous = metricAt(minutes, metric, windowMinutes, at - (windowMinutes + 1) * MINUTE, environment);
+  const previous = metricAt(minutes, metric, windowMinutes, at - (reach(windowMinutes) + 1) * MINUTE, environment);
   if (previous <= 0) return 0;
   return Math.round(((current - previous) / previous) * 100);
 }
@@ -103,7 +111,7 @@ export function metricAt(minutes: MinuteStats[], metric: AlertMetric, windowMinu
     case "slow_p95_seconds": return percentile95(seen) / 1000;
     default: {
       const latest = seen.reduce((max, minute) => (minute.runs > 0 ? Math.max(max, minute.at + MINUTE) : max), 0);
-      return latest ? Math.max(0, Math.round((at - latest) / MINUTE)) : windowMinutes;
+      return latest ? Math.min(windowMinutes, Math.max(0, Math.round((at - latest) / MINUTE))) : windowMinutes;
     }
   }
 }
@@ -141,8 +149,6 @@ export function metricSeries(minutes: MinuteStats[], metric: AlertMetric, window
 
 /** After a rule fires it cannot open another alert for this long. */
 export const ALERT_COOLDOWN_MS = 30 * MINUTE;
-/** How often rules are checked (convex/crons.ts). */
-const CHECK_EVERY_MS = 5 * MINUTE;
 
 export type ReplayRule = { metric: AlertMetric; threshold: number; windowMinutes: number; minRuns?: number; environment?: string };
 

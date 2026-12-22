@@ -13,6 +13,7 @@ import type { BudgetLine } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { isInternalProject } from "../src/lib/internal-test";
+import { maskEmail } from "../src/lib/mask-address";
 
 const DAY = 24 * 60 * 60_000;
 export const DEFAULT_SEND_DAY = 0;
@@ -61,7 +62,7 @@ export const get = query({
     const built = await build(ctx, projectId, now);
     return {
       enabled: settings?.enabled ?? false,
-      emailTo: settings?.emailTo ?? [],
+      emailTo: roleCanChange(project, identity) ? settings?.emailTo ?? [] : (settings?.emailTo ?? []).map(maskEmail),
       hasSlack: Boolean(settings?.slackUrl),
       lastSentWeek: settings?.lastSentWeek ?? null,
       sendDay: settings?.sendDay ?? DEFAULT_SEND_DAY,

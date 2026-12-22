@@ -1,21 +1,38 @@
 import { convexTest } from "convex-test";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import schema from "../../../../../convex/schema";
 
-// The route, the span pipeline and the Convex run summary run for real here; only the services behind them are replaced.
-const services = vi.hoisted(() => ({ convex: null as unknown, stored: [] as { spanId: string; runId: string; parentSpanId: string; createdAt: string; latencyMs: number; inputTokens: number; outputTokens: number; costUsd: number }[] }));
+type StoredRow = { spanId: string; runId: string; parentSpanId: string; createdAt: string; latencyMs: number; inputTokens: number; outputTokens: number; costUsd: number };
+
+// The route, the span pipeline, the plan limits and the Convex run summary run for real here; only the services behind them are replaced.
+const services = vi.hoisted(() => ({
+  convex: null as unknown, stored: [] as StoredRow[], storageDownFor: "", problems: [] as string[],
+  counters: new Map<string, number>(), claims: new Set<string>(),
+}));
 vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
-vi.mock("@/lib/tinybird", () => ({ ingestSpan: async (row: (typeof services.stored)[number]) => { services.stored.push(row); }, getStoredUsage: async () => [...services.stored] }));
+vi.mock("@/lib/tinybird", () => ({
+  ingestSpan: async (row: StoredRow) => {
+    if (row.spanId === services.storageDownFor) throw new Error("storage down");
+    services.stored.push(row);
+  },
+  getStoredUsage: async () => [...services.stored],
+}));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: async () => undefined } }));
-vi.mock("@/lib/crash-report", () => ({ reportHandledError: async (where: string, error: unknown) => { throw new Error(where, { cause: error }); } }));
+vi.mock("@/lib/crash-report", () => ({ reportHandledError: async (where: string) => { services.problems.push(where); } }));
+vi.mock("@/lib/transactional-email", () => ({ sendTransactionalEmail: async () => undefined }));
 vi.mock("@/lib/redis-cache", () => ({
   consumeRateLimit: async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 }),
-  claimOnce: async () => true, extendClaim: async () => undefined, releaseClaim: async () => undefined,
-}));
-vi.mock("@/lib/plan-limits-server", () => ({
-  planLimitResponse: async () => null, refundPlanUsage: async () => undefined, recordRateLimitStrike: async () => undefined,
+  reserveQuota: async (key: string, amount: number, limit: number) => {
+    const used = services.counters.get(key) ?? 0;
+    if (used + amount > limit) return { allowed: false, used, remaining: limit - used };
+    services.counters.set(key, used + amount);
+    return { allowed: true, used: used + amount, remaining: limit - used - amount };
+  },
+  returnRateLimit: async (key: string, amount: number) => { services.counters.set(key, Math.max(0, (services.counters.get(key) ?? 0) - amount)); },
+  claimOnce: async (key: string) => !services.claims.has(key) && Boolean(services.claims.add(key)),
+  extendClaim: async () => undefined, releaseClaim: async (key: string) => { services.claims.delete(key); },
 }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
@@ -41,19 +58,25 @@ let keys = 0;
 beforeEach(async () => {
   t = convexTest(schema, import.meta.glob("../../../../../convex/**/*.ts"));
   services.convex = t;
-  services.stored = [];
+  Object.assign(services, { stored: [], storageDownFor: "", problems: [], counters: new Map(), claims: new Set() });
   // The route remembers keys between requests, so each test sends with its own.
   sender = `uncoil_sk_live_eu_duration_${++keys}`;
   await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: hashApiKey(sender), apiKeyStatus: "active" }));
 });
 
-async function send(...spans: object[]) {
+afterEach(() => expect(services.problems).toEqual([]));
+
+async function post(...spans: object[]) {
   const response = await POST(new Request("https://uncoil.test/api/otel", {
     method: "POST",
     headers: { authorization: `Bearer ${sender}`, "content-type": "application/json" },
     body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }),
   }) as never);
-  expect(response.status).toBe(202);
+  return response.status;
+}
+
+async function send(...spans: object[]) {
+  expect(await post(...spans)).toBe(202);
 }
 
 async function run() {
@@ -108,6 +131,7 @@ test.each([
   ["a nested agent that failed", [[m1, loop, genAi("agent", "root", "invoke_agent", 1, { failed: true }), root()]], 1],
   ["an agent inside an agent", [[m1, loop, genAi("agent", "outer", "invoke_agent", 1, { text: "hi" }), genAi("outer", undefined, "invoke_agent", 3)]], 3],
   ["a root agent whose model calls never arrive", [[genAi("agent", undefined, "invoke_agent", 2)]], 2],
+  ["a root agent with a model call sent twice and another missing", [[m1, m1, loop, genAi("agent", undefined, "invoke_agent", 3)]], 3],
   ["a root agent with one model call missing", [[m1, loop, genAi("agent", undefined, "invoke_agent", 2)]], 2],
 ])("%s counts each model call once", async (_case, batches, calls) => {
   for (const batch of batches) await send(...batch);
@@ -116,4 +140,41 @@ test.each([
   expect(total("costUsd")).toBeCloseTo(calls * 0.0075, 6);
   const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(row.totalCostUsd).toBeCloseTo(calls * 0.0075, 6);
+});
+
+/** Steps counted toward the plan: [today, this month]. */
+const counted = () => ["ingest-day:", "ingest-month:"].map((prefix) => [...services.counters].find(([key]) => key.startsWith(prefix))?.[1] ?? 0);
+const httpCall = { ...span("http", "root", 100, 200), attributes: [] };
+
+test("each stored step counts once toward the plan, whatever is resent or skipped", async () => {
+  await send(plan, plan, httpCall, m1);
+  expect(counted()).toEqual([2, 2]);
+  await send(plan, httpCall, m1);
+  await send(plan, lookup, root());
+  expect(services.stored.map((row) => row.spanId)).toEqual(["plan", "m1", "lookup", "root"]);
+  expect(counted()).toEqual([4, 4]);
+});
+
+test("steps that could not be stored count only once the exporter's retry stores them", async () => {
+  services.storageDownFor = "lookup";
+  expect(await post(plan, lookup, httpCall, root())).toBe(503);
+  expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
+  expect(counted()).toEqual([2, 2]);
+  services.storageDownFor = "";
+  await send(plan, lookup, httpCall, root());
+  expect(services.stored.map((row) => row.spanId).sort()).toEqual(["lookup", "plan", "root"]);
+  expect(counted()).toEqual([3, 3]);
+});
+
+test("an export over the monthly limit stores and counts nothing, and one that fits is taken up to the limit", async () => {
+  await send(plan);
+  const [month] = [...services.counters.keys()].filter((key) => key.startsWith("ingest-month:"));
+  services.counters.set(month, 49_998);
+  expect(await post(lookup, answer, root())).toBe(429);
+  expect(services.stored).toHaveLength(1);
+  expect(counted()).toEqual([1, 49_998]);
+  await send(lookup, answer);
+  expect(counted()).toEqual([3, 50_000]);
+  expect(await post(root())).toBe(429);
+  expect(counted()).toEqual([3, 50_000]);
 });

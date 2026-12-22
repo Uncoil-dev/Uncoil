@@ -732,7 +732,9 @@ async function handlePost(request: NextRequest) {
     for (const [runId, agents] of agentsWithUsage) {
       const earlier = stored.filter((step) => step.runId === runId && !inRequest.has(step.spanId));
       const parents = new Map([...earlier.map((step): [string, string] => [step.spanId, step.parentSpanId]), ...parentsInRequest]);
-      takeOffUsageInside(agents, [...earlier, ...pending.filter((span) => span.runId === runId)], parents);
+      // A step sent twice in one export is stored once, so it is taken off once.
+      const sent = new Map(pending.filter((span) => span.runId === runId).map((span) => [`${span.spanId}:${span.streamSequence}`, span]));
+      takeOffUsageInside(agents, [...earlier, ...sent.values()], parents);
     }
   }
 

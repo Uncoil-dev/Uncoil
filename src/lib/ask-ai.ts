@@ -40,7 +40,8 @@ export function redactSecrets(value: string) {
     .replace(/\b(?:gh[pousr]_|xox[abprs]-|sk_live_|rk_live_|pk_live_)[A-Za-z0-9_-]{10,}/g, "[redacted-key]")
     .replace(/(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth(?:orization)?|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi, "$1[redacted]")
     .replace(/\b(?:\d[ -]?){13,19}\b/g, "[redacted-number]")
-    .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, "[redacted-number]")
+    // Phone-like numbers, but not plain dates: a wrong date is often the reason a step failed.
+    .replace(/(?<![\w.])(?!\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\d-]))\+?\d[\d ()-]{8,}\d(?![\w.])/g, "[redacted-number]")
     .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
 }
 
@@ -67,7 +68,8 @@ export function neutralizeTags(value: string) {
   return value.replace(/<(\/?)(trace|conversation)\b/gi, "<\u200b$1$2");
 }
 
-function clip(value: string | undefined) {
+/** One payload as the model sees it: secrets hidden, whitespace folded and cut short. */
+export function clip(value: string | undefined) {
   if (!value || value === "{}" || value === "[]") return "";
   const text = neutralizeTags(redactSecrets(value)).replace(/\s+/g, " ").trim();
   return text.length > PAYLOAD_LIMIT ? `${text.slice(0, PAYLOAD_LIMIT)}… [cut]` : text;

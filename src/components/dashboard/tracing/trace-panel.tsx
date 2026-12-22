@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { markFailedRunSeen } from "@/components/dashboard/sidebar-extras";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
@@ -27,6 +27,7 @@ import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { actionableFailures, failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures } from "@/lib/step-fix";
 import { FixBox, type StepFixActions } from "./fix-box";
+import { LikelyCause } from "./likely-cause";
 import { RunInvestigationPanel, StaticRunInvestigation } from "./run-investigation";
 import { useFeedback } from "./feedback";
 import { withAncestors } from "@/lib/trace-flow";
@@ -732,7 +733,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); setReveal({ id }); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined} /> : null}</div>
+              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined}
+                likelyCause={!isDemo && isFailed(selected) && selected.spanId === problemId ? <LikelyCause key={selected.spanId} projectId={projectId} runId={runId} stepId={selected.spanId} onOpenStep={jumpToStep} /> : undefined} /> : null}</div>
             )}
           </div>
         </div>
@@ -746,7 +748,7 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixActions }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixActions?: StepFixActions }) {
+function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixActions, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixActions?: StepFixActions; likelyCause?: ReactNode }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = isFailed(span);
@@ -790,7 +792,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} /> : null}
+      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} likelyCause={likelyCause} /> : null}
       {drift ? (
         <p role="status" className="rounded-lg border border-[#3A3420] bg-[#16140C] p-3 text-sm text-[#E8D9A0]">
           Arguments differ from earlier {span.toolName} calls

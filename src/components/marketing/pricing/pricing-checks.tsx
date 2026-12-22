@@ -74,7 +74,7 @@ export function PricingChecks() {
             <span className="block text-[#eceae3]/40">Never billed after.</span>
           </h2>
           <p className="max-w-[44ch] text-lg leading-8 text-[#eceae3]/80 lg:pb-2">
-            AI judges and AI test grades run on our model. Each plan includes some. When they run out, checks pause until you add more. Code checks are always free.
+            AI judges, AI test grades and likely causes on failed runs use our model. Each plan includes some. When they run out, checks pause until you add more. Code checks are always free.
           </p>
         </div>
 

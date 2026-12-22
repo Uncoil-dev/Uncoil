@@ -535,3 +535,11 @@ test("rule advice for a lookup-named payment tool never says to repeat the call"
     }
   }
 });
+
+test("a missing file or module is not read as a network failure", () => {
+  for (const errorType of ["FileNotFoundError", "ModuleNotFoundError"]) {
+    const fix = suggestStepFix({ toolName: "upload_file", spanType: "tool", errorType, errorMessage: "[Errno 2] No such file or directory: './report.md'" });
+    assert.equal(fix?.cause, "upload_file was asked for something that doesn't exist.");
+  }
+  assert.match(suggestStepFix({ toolName: "upload_file", errorType: "Error", errorMessage: "getaddrinfo ENOTFOUND files.example.com" })!.cause, /network connection failure/);
+});

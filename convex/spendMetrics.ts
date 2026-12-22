@@ -1,7 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type BudgetPeriod = "week" | "month";
-type Run = Pick<Doc<"agentRuns">, "status" | "totalCostUsd" | "startedAt" | "primaryModel"> & { runId?: string; guardStop?: string };
+type Run = Pick<Doc<"agentRuns">, "status" | "totalCostUsd" | "startedAt" | "primaryModel"> & { runId?: string; unknownCostSteps?: number; guardStop?: string };
 
 const DAY = 24 * 60 * 60_000;
 
@@ -84,6 +84,8 @@ export type WeeklySummary = {
   to: number;
   current: Totals;
   previous: Totals;
+  /** Steps of this week whose cost is not known, so the spend is only the known part. */
+  unknownCostSteps: number;
   topModels: { model: string; runs: number; costUsd: number }[];
   topRuns: { runId: string; costUsd: number; status: Run["status"]; model?: string }[];
   /** Runs the Spend Guard stopped this week, by which guard did it. */
@@ -100,6 +102,7 @@ type TopRun = { runId: string; costUsd: number; status: Run["status"]; model?: s
 export type WeekTally = {
   current: Totals;
   previous: Totals;
+  unknownCostSteps: number;
   models: { model: string; runs: number; costUsd: number }[];
   /** The most expensive runs of the week, biggest first. Runs that cost nothing are left out. */
   topRuns: TopRun[];
@@ -115,6 +118,7 @@ export function tallyWeek(runs: Run[], now: number): WeekTally {
   const from = now - 7 * DAY;
   const current: Totals = { runs: 0, failed: 0, costUsd: 0 };
   const previous: Totals = { runs: 0, failed: 0, costUsd: 0 };
+  let unknownCostSteps = 0;
   const models = new Map<string, { runs: number; costUsd: number }>();
   const topRuns: TopRun[] = [];
   const guardStops = new Map<string, number>();
@@ -127,6 +131,7 @@ export function tallyWeek(runs: Run[], now: number): WeekTally {
     if (run.status === "failed") week.failed += 1;
     week.costUsd += costUsd;
     if (week === previous) continue;
+    unknownCostSteps += run.unknownCostSteps ?? 0;
     const key = run.primaryModel || "unknown model";
     const entry = models.get(key) ?? { runs: 0, costUsd: 0 };
     entry.runs += 1;
@@ -135,7 +140,7 @@ export function tallyWeek(runs: Run[], now: number): WeekTally {
     if (run.runId && costUsd > 0) topRuns.push({ runId: run.runId, costUsd, status: run.status, model: run.primaryModel, startedAt });
     if (run.guardStop) guardStops.set(run.guardStop, (guardStops.get(run.guardStop) ?? 0) + 1);
   }
-  return { current, previous, models: [...models].map(([model, entry]) => ({ model, ...entry })), topRuns: costliest(topRuns), guardStops: [...guardStops].map(([primitive, count]) => ({ primitive, runs: count })) };
+  return { current, previous, unknownCostSteps, models: [...models].map(([model, entry]) => ({ model, ...entry })), topRuns: costliest(topRuns), guardStops: [...guardStops].map(([primitive, count]) => ({ primitive, runs: count })) };
 }
 
 export function mergeTallies(a: WeekTally, b: WeekTally): WeekTally {
@@ -146,6 +151,7 @@ export function mergeTallies(a: WeekTally, b: WeekTally): WeekTally {
   return {
     current: addTotals(a.current, b.current),
     previous: addTotals(a.previous, b.previous),
+    unknownCostSteps: a.unknownCostSteps + b.unknownCostSteps,
     models: [...models.values()],
     topRuns: costliest([...a.topRuns, ...b.topRuns]),
     guardStops: [...stops].map(([primitive, runs]) => ({ primitive, runs })),
@@ -163,6 +169,7 @@ export function summaryFrom(tally: WeekTally, now: number): WeeklySummary {
     to: now,
     current: { ...tally.current, costUsd: cents(tally.current.costUsd) },
     previous: { ...tally.previous, costUsd: cents(tally.previous.costUsd) },
+    unknownCostSteps: tally.unknownCostSteps,
     topModels: tally.models.map((entry) => ({ ...entry, costUsd: cents(entry.costUsd) })).sort((a, b) => b.costUsd - a.costUsd).slice(0, 3),
     topRuns: tally.topRuns.map(({ runId, costUsd, status, model }) => ({ runId, costUsd: cents(costUsd), status, model })),
     guardStops: [...tally.guardStops].sort((a, b) => b.runs - a.runs || a.primitive.localeCompare(b.primitive)),
@@ -192,7 +199,7 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
   const lines = [
     `Runs: ${current.runs.toLocaleString("en-US")} (${change(current.runs, previous.runs)})`,
     `Failed runs: ${current.failed.toLocaleString("en-US")}, ${rate}% of runs (${change(current.failed, previous.failed)})`,
-    `Spend: $${current.costUsd.toFixed(2)} (${change(current.costUsd, previous.costUsd)})`,
+    `Spend: $${current.costUsd.toFixed(2)} (${change(current.costUsd, previous.costUsd)})${summary.unknownCostSteps > 0 ? `. ${describeUnknown(summary.unknownCostSteps)}` : ""}`,
   ];
   if (summary.topModels.length) lines.push(`Biggest spend: ${summary.topModels.map((m) => `${m.model} $${m.costUsd.toFixed(2)}`).join(", ")}`);
   if (summary.guardStops.length) {

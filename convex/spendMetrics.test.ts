@@ -62,6 +62,7 @@ test("weekly summary says how many runs the Spend Guard stopped, and stays silen
   expect(summaryLines("Demo", s, []).lines).toContain("Spend Guard stopped 3 runs (2 cost cap, 1 loop stop)");
   const none = buildWeeklySummary([run(at(1))], now);
   expect(summaryLines("Demo", none, []).lines.some((line) => line.includes("Spend Guard"))).toBe(false);
+  expect(summaryLines("Demo", none, []).lines.join()).not.toContain("no known cost");
 });
 
 test("a run with a non-finite cost counts as zero in spend totals and the weekly summary", () => {

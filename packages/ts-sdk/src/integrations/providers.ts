@@ -247,9 +247,10 @@ export function traced(
   markWrapped = true,
   label = provider,
   requestOptions?: any,
+  client?: any,
 ): any {
   const params = rawParams ?? {};
-  return observeCall(provider, endpoint, call, params, start(params, options, label), markWrapped, requestOptions);
+  return observeCall(provider, endpoint, call, params, start(params, options, label), markWrapped, requestOptions, client);
 }
 function start(params: any, options: IntegrationOptions, label: string): Observation {
   return observation(
@@ -268,6 +269,47 @@ function sentByHelper(requestOptions: any): boolean {
   return requestOptions?.__metadata?.helperMethod !== undefined
     || requestOptions?.headers?.["X-Stainless-Helper-Method"] !== undefined;
 }
+/** Address and model pairs that refused `stream_options`. Kept by address because many apps make a client per request. */
+const refusesUsage = new Set<string>();
+/** True when the provider turned the request down because of the usage option, which some do not know. */
+function refusedUsage(error: any): boolean {
+  if (error?.status !== 400 && error?.status !== 422) return false;
+  const reason = `${error.message} ${JSON.stringify(error.error)}`;
+  // OpenAI's package before version 7 reports a body it does not know, such as {"detail": [...]}, as "(no body)".
+  return /stream_options|include_usage|\(no body\)/.test(reason);
+}
+/** The first reply, or the one to `resend()` when the first was refused because of the usage option. */
+function acceptedReply(first: any, resend: () => any, onAccepted: () => void): any {
+  if (typeof first?.then !== "function") return first;
+  // Decided at once and not when the caller reads the reply, so a refusal never becomes an unhandled rejection of its own.
+  // The reply is kept in an object because returning a promise from `then` would unwrap it and lose its helper methods.
+  const chosen: Promise<{ reply: any }> = first.then(
+    () => ({ reply: first }),
+    async (error: unknown) => {
+      if (!refusedUsage(error)) throw error;
+      const reply = resend();
+      await reply;
+      onAccepted();
+      return { reply };
+    },
+  );
+  return replyOf(first, chosen);
+}
+/** A promise with the helper methods of OpenAI's own (`first`), answered by the chosen reply. */
+function replyOf(first: any, chosen: Promise<{ reply: any }>): any {
+  return new Proxy(first, {
+    get(target, key) {
+      if (key === "then" || key === "catch" || key === "finally")
+        return (...args: any[]) => (chosen.then(({ reply }) => reply) as Value)[key](...args);
+      const method = Reflect.get(target, key, target);
+      if (typeof method !== "function") return method;
+      if (key === "_thenUnwrap")
+        return (transform: any) => replyOf(target, chosen.then(({ reply }) => ({ reply: reply._thenUnwrap(transform) })));
+      if (key === "asResponse" || key === "withResponse") return () => chosen.then(({ reply }) => reply[key]());
+      return method.bind(target);
+    },
+  });
+}
 function observeCall(
   provider: string,
   endpoint: string,
@@ -276,24 +318,44 @@ function observeCall(
   obs: Observation,
   markWrapped: boolean,
   requestOptions?: any,
+  client?: any,
 ): any {
   const params = { ...rawParams };
   const helper = provider === "openai" && sentByHelper(requestOptions);
   const settings: CallSettings = helper ? { signal: requestOptions.signal } : {};
+  const usageKey = `${client?.baseURL} ${params.model}`;
+  let resendable = false;
   if (
     provider === "openai" &&
     endpoint.startsWith("chat.") &&
     params.stream &&
-    params.stream_options?.include_usage === undefined
+    params.stream_options?.include_usage === undefined &&
+    !refusesUsage.has(usageKey)
   ) {
+    // A refusal of an option the caller set as well is the caller's own error.
+    resendable = !params.stream_options;
     params.stream_options = { ...params.stream_options, include_usage: true };
     // The helpers turn each chunk into events, so the usage chunk the caller did not ask for stays out of them.
     settings.hideUsage = helper;
   }
   const before = insideWrapped;
   if (markWrapped) insideWrapped = true;
+  const resend = () => {
+    const outer = insideWrapped;
+    insideWrapped = true;
+    try {
+      return call({ ...rawParams });
+    } finally {
+      insideWrapped = outer;
+    }
+  };
+  const onAccepted = () => {
+    settings.hideUsage = false;
+    if (client?.baseURL) refusesUsage.add(usageKey);
+  };
   try {
-    return observeResult(call(params), obs, provider, settings);
+    const result = call(params);
+    return observeResult(resendable ? acceptedReply(result, resend, onAccepted) : result, obs, provider, settings);
   } catch (error) {
     obs.finish(undefined, error);
     throw error;
@@ -327,7 +389,7 @@ function tracedHelper(resource: any, helper: (...args: any[]) => any, endpoint: 
   const create = (params: any, ...rest: any[]) => {
     const obs = first ?? start(params ?? {}, options, label);
     first = undefined;
-    return observeCall("openai", createEndpoint, (sent) => creator.create(sent, ...withGuardSignal(rest)), params, obs, true, rest[0]);
+    return observeCall("openai", createEndpoint, (sent) => creator.create(sent, ...withGuardSignal(rest)), params, obs, true, rest[0], client);
   };
   const recorded = withProperty(creator, "create", create);
   const view = area === "chat"
@@ -412,7 +474,7 @@ function wrap<T extends object>(
               : traced(provider, endpoint, (params) => value.apply(obj, [params, ...withGuardSignal(args.slice(1))]), args[0], options, true, label);
         if (typeof value === "function" && allowed.includes(endpoint))
           return (...args: any[]) =>
-            traced(provider, endpoint, (params) => value.apply(obj, [params, ...withGuardSignal(args.slice(1))]), args[0], options, true, label);
+            traced(provider, endpoint, (params) => value.apply(obj, [params, ...withGuardSignal(args.slice(1))]), args[0], options, true, label, args[1], (obj as Value)._client);
         if (
           value &&
           typeof value === "object" &&

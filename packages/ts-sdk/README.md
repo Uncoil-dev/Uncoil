@@ -396,6 +396,9 @@ helper event/final-result APIs are observed. OpenAI `.withResponse()` retains he
 `.tee()` and `.toReadableStream()` are passed through and do not observe consumption: iterate the
 wrapped stream for complete usage/TTFT. Explicit `stream_options.include_usage: false` is respected.
 The `.stream()` and `runTools` helpers do not pass on the usage chunk Uncoil asks for, so your events stay the same.
+A plain `create` with `stream: true` does pass it on as an extra last chunk with an empty `choices` list, so read
+`chunk.choices[0]?.delta`. If a provider refuses `stream_options`, the call is sent once more exactly as you wrote it and
+recorded without tokens.
 Cancel/abort records partial output once; telemetry failure never replaces the provider's result or error.
 
 Payloads use the SDK's existing redaction and size caps. Disable capture with

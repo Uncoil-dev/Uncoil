@@ -377,6 +377,62 @@ describe("OpenAI stream and tool-loop helpers", () => {
     expect(final.usage?.total_tokens).toBe(16);
     expect(llms()[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
   });
+  const named = { error: { message: "Unrecognized request argument supplied: stream_options" } };
+  const refusals = [[400, named], [422, { detail: [{ loc: ["body", "stream_options"], msg: "Extra inputs are not permitted" }] }]] as const;
+  /** A provider that does not know `stream_options` and refuses any request that has it. `sent` lists which requests had it. */
+  const withoutUsageOption = (sent: boolean[], status: number, reply: object) => async (url: any, init: any) => {
+    sent.push("stream_options" in JSON.parse(init.body));
+    return sent.at(-1) ? new Response(JSON.stringify(reply), { status, headers: { "content-type": "application/json" } }) : api(url, init);
+  };
+  it.each(setups.flatMap((setup) => refusals.map(([status, reply]) => [setup, status, reply] as const)))("answers when the provider refuses the usage option (%s, %s)", async (setup, status, reply) => {
+    const uses: Record<string, (ai: OpenAI, params: any) => Promise<unknown>> = {
+      stream: (ai, params) => watch(ai.chat.completions.stream(params)),
+      runTools: (ai, params) => watch(ai.chat.completions.runTools({ ...params, tools, stream: true })),
+      create: async (ai, params) => { const seen = []; for await (const chunk of await ai.chat.completions.create({ ...params, stream: true }) as any) seen.push(chunk); return seen; },
+      withResponse: async (ai, params) => { const { data, response } = await ai.chat.completions.create({ ...params, stream: true }).withResponse(); const seen: unknown[] = [response.status]; for await (const chunk of data as any) seen.push(chunk); return seen; },
+    };
+    for (const [name, use] of Object.entries(uses)) {
+      const params = { ...body, model: `refuses-${setup}-${status}-${name}` };
+      uninit();
+      const expected = await use(plain(), params);
+      const sent: boolean[] = [];
+      const ai = await traced(setup, withoutUsageOption(sent, status, reply));
+      records.length = 0;
+      expect(await use(ai, params)).toEqual(expected);
+      const calls = name === "runTools" ? 2 : 1;
+      // Only the first request has the option; later ones already leave it out.
+      expect(sent).toEqual([true, ...Array(calls).fill(false)]);
+      expect(llms()).toHaveLength(calls);
+      for (const record of llms()) { expect(record.errorType).toBeUndefined(); expect(record.inputTokens).toBeUndefined(); }
+      await use(ai, params);
+      expect(sent.filter(Boolean)).toHaveLength(1);
+    }
+  });
+  it("does not leave an unhandled rejection when the caller reads a refused call later", async () => {
+    const unhandled: unknown[] = [];
+    const note = (error: unknown) => unhandled.push(error);
+    process.on("unhandledRejection", note);
+    const ai = await traced("wrap", withoutUsageOption([], 400, named));
+    const reply = ai.chat.completions.create({ ...body, model: "refuses-later", stream: true });
+    await settled();
+    process.off("unhandledRejection", note);
+    let text = "";
+    for await (const chunk of await reply) text += chunk.choices[0].delta.content;
+    expect([text, unhandled]).toEqual(["ok", []]);
+  });
+  it.each([
+    ["another reason", 400, { error: { message: "bad" } }, {}],
+    ["another status", 500, named, {}],
+    ["the caller's own usage option", 400, named, { stream_options: { include_usage: true } }],
+    ["the caller's own other option", 400, named, { stream_options: { include_obfuscation: false } }],
+  ])("sends a request refused for %s only once", async (_, status, reply, own) => {
+    let sent = 0;
+    const ai = await traced("wrap", async () => { sent++; return new Response(JSON.stringify(reply), { status, headers: { "content-type": "application/json" } }); });
+    await expect(ai.chat.completions.create({ ...body, stream: true, ...own })).rejects.toMatchObject({ status });
+    expect(sent).toBe(1);
+    expect(llms()).toHaveLength(1);
+    expect(llms()[0].errorType).toBeDefined();
+  });
   it.each(setups)("records a Responses stream once (%s)", async (setup) => {
     const params = { model: "test-model", input: "hi" };
     const expected = await watch(plain().responses.stream(params));

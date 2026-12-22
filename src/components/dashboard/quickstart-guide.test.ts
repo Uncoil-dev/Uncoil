@@ -17,17 +17,20 @@ describe("quickstart instrument snippets", () => {
 
   it("turns on tracing in TypeScript with init() and no sample model data", () => {
     const code = SNIPPETS.typescript.code;
-    expect(code).toContain('import { init } from "@uncoil.dev/sdk";');
     expect(code).toMatch(/^const tracing = init\(\);/m);
     expect(code).toContain("await tracing.ready;");
-    expect(code).toMatch(/^main\(\);/m);
     expect(code).not.toContain("What is Uncoil?");
   });
 
-  it("links Python users to the Python guide and TypeScript users to the TypeScript quickstart for recording their own steps", () => {
-    expect(SNIPPETS.python.code).toContain("https://www.uncoil.dev/docs/python");
-    expect(SNIPPETS.python.code).not.toContain("/docs/quickstart");
-    expect(SNIPPETS.typescript.code).toContain("https://www.uncoil.dev/docs/quickstart");
+  it("marks the agent and its tools, because init() alone splits one agent run up and leaves its tools out", () => {
+    expect(SNIPPETS.python.code).toMatch(/^@uncoil\.observe\(type="tool"\).*\ndef /m);
+    expect(SNIPPETS.python.code).toMatch(/^@uncoil\.trace_agent\(name="my-agent"\).*\ndef /m);
+    expect(SNIPPETS.typescript.code).toMatch(/= observe\([\s\S]*\{ type: "tool" \}\)/);
+    expect(SNIPPETS.typescript.code).toMatch(/= traceAgent\([\s\S]*\{ name: "my-agent" \}\)/);
+  });
+
+  it("links to the framework setups, where the snippet differs", () => {
+    for (const { code } of Object.values(SNIPPETS)) expect(code).toContain("https://www.uncoil.dev/docs/provider-integrations");
   });
 
   it("points to the setup check command for each language while waiting for the first trace", () => {

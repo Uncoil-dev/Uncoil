@@ -27,6 +27,7 @@ export function codingAgentPrompt(apiKey: string, region: string) {
     "Install the SDK (pip install uncoil-sdk, or npm install @uncoil.dev/sdk for TypeScript).",
     `Put UNCOIL_API_KEY=${apiKey} and UNCOIL_REGION=${region} in the .env file, never in code, and keep .env out of git.`,
     "Call uncoil.init() in Python, or init() from @uncoil.dev/sdk in TypeScript, once at startup before the model client is created.",
+    "Put uncoil.trace_agent (Python) or traceAgent (TypeScript) on the function that runs the agent, and observe with type \"tool\" on each tool, so one agent run shows up as one run with its tools. For a framework such as LangGraph or the Vercel AI SDK, follow https://www.uncoil.dev/docs/provider-integrations instead.",
     "Then run the agent once. Guide: https://www.uncoil.dev/docs/quickstart",
   ].join("\n");
 }

@@ -14,7 +14,7 @@ vi.mock("convex/react", async () => {
   };
 });
 
-const { AgentPrompt, KeyStep, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
+const { AgentPrompt, KeyStep, METHODS, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
 
 const env = keyEnvLines("uncoil_sk_live_eu_••••••••abcd", "eu");
 
@@ -24,11 +24,22 @@ describe("quickstart key step", () => {
     expect(quickstartSteps("manual")).toContain("key");
   });
 
-  it("leads with the one-line gateway setup, which needs no install and no key step", () => {
-    expect(quickstartSteps("gateway")).toEqual(["method", "gateway", "verify"]);
+  it("starts on the coding agent setup, which records the whole run, and keeps the one-line gateway last", () => {
     runIds.current = [];
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
-    expect(html.indexOf("Change one line")).toBeLessThan(html.indexOf("Use my coding agent"));
+    const pressed = html.match(/<button[^>]*aria-pressed="true"[\s\S]*?<\/button>/g) ?? [];
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0]).toContain("Use my coding agent");
+    expect(html).toContain("Prompt for your coding agent");
+    expect(METHODS.map((method) => method.id)).toEqual(["agent", "manual", "gateway"]);
+  });
+
+  it("says before the choice is made that the gateway leaves tools out", () => {
+    runIds.current = [];
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
+    const gateway = html.match(/<button(?:(?!<button)[\s\S])*Change one line[\s\S]*?<\/button>/)?.[0];
+    expect(gateway).toContain("Not your tools, so a broken tool won&#x27;t show.");
+    expect(quickstartSteps("gateway")).toEqual(["method", "gateway", "verify"]);
   });
 
   it("shows on the gateway choice which address the one line changes, from the provider to Uncoil", () => {
@@ -101,7 +112,7 @@ describe("quickstart progress counter", () => {
     runIds.current = [];
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
     expect(html).not.toContain("Setup · step");
-    expect(html).toContain("Part 1 of 3 · ");
+    expect(html).toContain("Part 1 of 2 · ");
     expect(html).toContain('aria-current="step"');
   });
 });

@@ -134,7 +134,7 @@ export const de: Copy = {
         ["SDKs, OpenTelemetry, HTTP", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Kostenanalyse", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Evaluierungen + Datensätze", "Enthalten", "Enthalten", "Enthalten", ""],
-        ["Fern-Notschalter", "—", "Enthalten", "Enthalten", "Stoppe einen Lauf, einen Agenten oder ein ganzes Projekt von außerhalb deines Codes. Kostengrenzen und Schleifenstopps im SDK gibt es in jedem Plan."],
+        ["Fern-Notschalter", "—", "Enthalten", "Enthalten", "Stoppe einen Lauf, einen Agenten oder ein ganzes Projekt von außerhalb deines Codes. Kostengrenzen und Schleifenstopps im SDK gibt es in jedem Plan. Damit sie OpenAI Agents und Mastra stoppen, braucht es ein paar zusätzliche Zeilen Code."],
         ["Prompt-Versionen", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Warnungen (E-Mail + Slack)", "—", "Enthalten", "Enthalten", ""],
         ["Ask AI", "Fertige Fragen", "Jede Frage", "Jede Frage", ""],

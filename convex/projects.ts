@@ -11,6 +11,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { roleCanChange } from "./memberRoles";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
+import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 
 type DeploymentRegion = "eu" | "us";
@@ -128,6 +129,7 @@ export function canLockRetention(
 
 export function validateSlackWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
 
   let parsed: URL;
   try {
@@ -149,6 +151,7 @@ export function validateSlackWebhookUrl(value: string | undefined) {
 
 export function validateTeamsWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
 
   let parsed: URL;
   try {
@@ -169,6 +172,7 @@ export function validateTeamsWebhookUrl(value: string | undefined) {
 /** Accepts only Discord's own webhook host over https, so alert text is never posted to another server. */
 export function validateDiscordWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
   const error = "Discord webhook must be a valid Discord webhook URL";
 
   let parsed: URL;
@@ -397,8 +401,9 @@ function publicProject(project: Doc<"projects">) {
     costThresholdUsd: project.costThresholdUsd,
     maxDurationSeconds: project.maxDurationSeconds,
     maxStallMinutes: project.maxStallMinutes,
-    slackWebhookUrl: project.slackWebhookUrl ?? null,
-    teamsWebhookUrl: project.teamsWebhookUrl ?? null,
+    // Anyone who has one of these addresses can post to the channel, so only the masked form leaves the server.
+    slackWebhookUrl: project.slackWebhookUrl ? maskAddress(project.slackWebhookUrl) : null,
+    teamsWebhookUrl: project.teamsWebhookUrl ? maskAddress(project.teamsWebhookUrl) : null,
     hasDiscordWebhook: Boolean(project.discordWebhookUrl),
     runtimePolicy: project.runtimePolicy ?? null,
     redactionEnabled: project.redactionEnabled ?? true,
@@ -1095,6 +1100,10 @@ export const updateProject = mutation({
     }
 
     const { projectId, ...rawUpdates } = args;
+    // A form that sends back the masked address it was shown is not changing it.
+    for (const field of ["slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl"] as const) {
+      if (project[field] && isMasked(rawUpdates[field])) delete rawUpdates[field];
+    }
     // Patch only the fields this form sent; a patched undefined would delete the stored value.
     const updates = Object.fromEntries(
       Object.entries(validateProjectSettings(rawUpdates)).filter(([key]) => key in rawUpdates),
@@ -1241,98 +1250,30 @@ export const sendTestAlert = action({
       throw new Error("Project not found or access denied");
     }
 
-    if (channel === "discord") {
-      const target = await ctx.runQuery(internal.discordAlerts.webhookForProject, { projectId });
-      if (!target) {
-        throw new Error("Add a Discord webhook URL before sending a test alert");
-      }
+    const address = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    const label = { slack: "Slack", teams: "Teams", discord: "Discord" }[channel];
+    if (!address) throw new Error(`Add a ${label} webhook URL before sending a test alert`);
+    const connected = `Project ${project.name} is connected to this ${label} channel.`;
+    const body = {
+      slack: {
+        text: "uncoil test alert",
+        blocks: ["*uncoil test alert*", connected].map((text) => ({ type: "section", text: { type: "mrkdwn", text } })),
+      },
+      teams: { "@type": "MessageCard", "@context": "http://schema.org/extensions", summary: "uncoil test alert", themeColor: "000000", title: "uncoil test alert", text: connected },
+      discord: { content: `uncoil test alert: project ${project.name} is connected to this Discord channel.`, allowed_mentions: { parse: [] } },
+    }[channel];
 
-      const response = await fetch(target.url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content: `uncoil test alert: project ${project.name} is connected to this Discord channel.`,
-          allowed_mentions: { parse: [] },
-        }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
-
-      if (!response.ok) {
-        console.error("Discord test alert failed", { status: response.status });
-        throw new Error("Discord test alert failed");
-      }
-
-      return { ok: true };
-    }
-
-    if (channel === "teams") {
-      if (!project.teamsWebhookUrl) {
-        throw new Error("Add a Teams webhook URL before sending a test alert");
-      }
-
-      const response = await fetch(project.teamsWebhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          "@type": "MessageCard",
-          "@context": "http://schema.org/extensions",
-          summary: "uncoil test alert",
-          themeColor: "000000",
-          title: "uncoil test alert",
-          text: `Project ${project.name} is connected to this Teams channel.`,
-        }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
-
-      if (!response.ok) {
-        console.error("Teams test alert failed", {
-          status: response.status,
-          statusText: response.statusText,
-        });
-        throw new Error("Teams test alert failed");
-      }
-
-      return { ok: true };
-    }
-
-    if (!project.slackWebhookUrl) {
-      throw new Error("Add a Slack webhook URL before sending a test alert");
-    }
-
-    const response = await fetch(project.slackWebhookUrl, {
+    // A failed fetch names the full address in its error, so that error is never passed on.
+    const status = await fetch(address, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: "uncoil test alert",
-        blocks: [
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: "*uncoil test alert*",
-            },
-          },
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: `Project ${project.name} is connected to this Slack channel.`,
-            },
-          },
-        ],
-      }),
+      body: JSON.stringify(body),
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!response.ok) {
-      console.error("Slack test alert failed", {
-        status: response.status,
-        statusText: response.statusText,
-      });
-      throw new Error("Slack test alert failed");
+    }).then((response) => (response.ok ? "ok" : response.status), () => "unreachable");
+    if (status !== "ok") {
+      console.error(`${label} test alert failed`, { status });
+      throw new Error(`${label} test alert failed`);
     }
 
     return { ok: true };

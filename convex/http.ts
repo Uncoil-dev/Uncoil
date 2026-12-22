@@ -105,7 +105,7 @@ async function fetchJudge(url: string, init: RequestInit, retries = 1) {
   throw lastError instanceof Error ? lastError : new Error("Judge request failed");
 }
 
-async function hmacApiKey(apiKey: string) {
+export async function hmacApiKey(apiKey: string) {
   const secret = (process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET);
   if (!secret) throw new Error("API key hashing is not configured");
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

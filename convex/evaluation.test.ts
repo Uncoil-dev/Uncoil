@@ -5,6 +5,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { latestChecks } from "./evaluation";
 import { EARLY_FEEDBACK_WAITS_MS, MAX_WAITING_FEEDBACK, WAITING_SHARDS } from "./evaluationEngine";
+import { hmacApiKey } from "./http";
 import schema from "./schema";
 import { FEEDBACK_DROPPED_SHOWN_MS } from "./setupHealth";
 
@@ -190,8 +191,7 @@ describe("API feedback sent before its run is stored", () => {
     expect(await send("last-place")).toBeNull();
     await expect(send("one-too-many")).rejects.toThrow("1,000 other scores");
     const apiKey = "uncoil_sk_live_eu_test";
-    // What the server computes for this key with the secret "hash".
-    await t.run((ctx) => ctx.db.patch(projectId, { apiKeyHash: "d9a0c8e5d4706b69e55b5e6edf884c80f09cf1fcf3887a4ead57d83b86bb89b1" }));
+    await t.run(async (ctx) => ctx.db.patch(projectId, { apiKeyHash: await hmacApiKey(apiKey) }));
     const viaHttp = await t.fetch("/evaluation/feedback", { method: "POST", body: JSON.stringify({ apiKey, projectId, traceId: "one-too-many", kind: "star", value: 4 }) });
     expect(viaHttp.status).toBe(429);
     expect((await viaHttp.json()).error).toContain("1,000 other scores");

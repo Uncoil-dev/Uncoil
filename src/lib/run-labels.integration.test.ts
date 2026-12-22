@@ -1,10 +1,10 @@
 // @vitest-environment node
 // Runs the run labelling queries against a real ClickHouse. Skipped unless CLICKHOUSE_URL is set:
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview npx vitest run src/lib/run-labels.integration.test.ts
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { labelProjectRuns } from "@/inngest/run-labels";
 import { buildSampleSpans } from "./demo/sample-data";
-import { deleteSampleData, ensureRunLabelsTable, failureImpact, getSpansForRun, ingestSpanRows, insertRunLabels, runsToLabel, sampleDataCounts } from "./tinybird";
+import { checkTinybirdHealth, deleteSampleData, ensureRunLabelsTable, failureImpact, getSpansForRun, ingestSpanRows, insertRunLabels, runsToLabel, sampleDataCounts } from "./tinybird";
 
 const url = process.env.CLICKHOUSE_URL;
 if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
@@ -21,7 +21,7 @@ let next = 0;
 const step = (runId: string, spanType: string, minutesAgo: number, errorType = "") =>
   run(`INSERT INTO spans (spanId, runId, projectId, spanType, input, output, latencyMs, toolName, errorType, createdAt)
     VALUES ('s${next++}', '${runId}', '${P}', '${spanType}', 'in', 'out', 100, 'search', '${errorType}', now() - ${Math.round(minutesAgo * 60)})`);
-const label = () => labelProjectRuns(P, { runs: (limit) => runsToLabel(P, limit), spans: (runId) => getSpansForRun(runId, P), save: insertRunLabels });
+const label = () => labelProjectRuns(P, { runs: (limit) => runsToLabel(P, limit), spans: (runId) => getSpansForRun(runId, P), save: insertRunLabels, check: checkTinybirdHealth });
 async function page(minutes = DAY) {
   const { types, pending } = await failureImpact(P, Date.now() - minutes * 60_000, Date.now() + 1000);
   return { runs: types.reduce((sum, row) => sum + row.runs, 0), failed: types.reduce((sum, row) => sum + row.failed, 0), pending };
@@ -63,6 +63,13 @@ describe.skipIf(!url)("run labels against ClickHouse", () => {
     expect((await page(30 * DAY)).pending).toEqual({ runs: 1, failed: 1, ready: 1 });
     await label();
     expect(await page(30 * DAY)).toEqual({ runs: 3, failed: 3, pending: none });
+  });
+
+  it("labels a run whose error text is cut inside an emoji, together with the other runs", async () => {
+    for (let pad = 160; pad < 200; pad++) await step(`emoji${pad}`, "error", 25 * DAY, `${"x".repeat(pad)}😀 more text`);
+    await step("normal", "error", 25 * DAY, "HTTPError");
+    expect(await label()).toEqual({ labelled: 41, settled: true });
+    expect(await page(30 * DAY)).toEqual({ runs: 44, failed: 44, pending: none });
   });
 
   it("reports a fresh failure before it can be labelled, and says nothing of a run still going", async () => {
@@ -114,7 +121,7 @@ describe.skipIf(!url)("removing sample data against ClickHouse", () => {
     await ensureRunLabelsTable();
     for (const name of ["spans", "run_labels", "evaluation_scores"]) await run(`ALTER TABLE ${name} DELETE WHERE projectId IN ('${MINE}', '${OTHER}') SETTINGS mutations_sync = 2`);
     await ingestSpanRows([...sample, ...real, ...buildSampleSpans(OTHER, hourAgo)]);
-    for (const projectId of [MINE, OTHER]) await labelProjectRuns(projectId, { runs: (limit) => runsToLabel(projectId, limit), spans: (runId) => getSpansForRun(runId, projectId), save: insertRunLabels });
+    for (const projectId of [MINE, OTHER]) await labelProjectRuns(projectId, { runs: (limit) => runsToLabel(projectId, limit), spans: (runId) => getSpansForRun(runId, projectId), save: insertRunLabels, check: checkTinybirdHealth });
     const sampleRuns = [...new Set(sample.map((s) => s.runId))];
     // A label left behind by a removal that only took the steps.
     await run(`INSERT INTO run_labels (projectId, runId, createdAt, environment, status) VALUES ('${MINE}', 'sample_left-behind', now() - 3600, 'sample', 'failed')`);
@@ -131,5 +138,22 @@ describe.skipIf(!url)("removing sample data against ClickHouse", () => {
     expect(await sampleDataCounts(MINE)).toEqual({ sample: 0, total: real.length });
     expect(await labelled(OTHER)).toEqual(others);
     expect((await sampleDataCounts(OTHER)).sample).toBeGreaterThan(0);
+  });
+
+  it("leaves no label when a labelling pass saves the sample runs again during the removal", async () => {
+    const spans = buildSampleSpans(MINE, hourAgo);
+    await ingestSpanRows(spans);
+    // Not the first sample run, which also holds a real step here and so keeps its label.
+    const runId = spans.find((s) => s.runId !== spans[0].runId)!.runId;
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      // Just before the steps go: a pass that still sees them saves a label.
+      if (String(init?.body).startsWith("ALTER TABLE spans DELETE")) await realFetch(`${url}/?database=tracify_preview`, { method: "POST", headers: init!.headers, body: `INSERT INTO run_labels (projectId, runId, createdAt, environment, status) VALUES ('${MINE}', '${runId}', now(), 'sample', 'failed')` });
+      return realFetch(input, init);
+    });
+    await deleteSampleData(MINE);
+    vi.restoreAllMocks();
+    await settled();
+    expect(await labelled(MINE)).toEqual(new Set(real.map((s) => s.runId)));
   });
 });

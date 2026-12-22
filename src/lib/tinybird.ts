@@ -114,7 +114,9 @@ async function missingLabelsTable(table: string, res: Response) {
 /** Saves failure labels for finished runs in one insert. A later row for the same run replaces the earlier one. */
 export async function insertRunLabels(rows: readonly RunLabelRow[]) {
   if (!rows.length) return;
-  const res = await analyticsInsert("run_labels", rows.map((row) => JSON.stringify(row)).join("\n"));
+  // ClickHouse refuses the whole insert over one lone surrogate (half an emoji), so those are replaced.
+  const wellFormed = (_key: string, value: unknown) => (typeof value === "string" ? value.replace(/[\uD800-\uDFFF]/gu, "\uFFFD") : value);
+  const res = await analyticsInsert("run_labels", rows.map((row) => JSON.stringify(row, wellFormed)).join("\n"));
   if (!res.ok) throw new Error(`Could not save run labels: ${res.status}`);
 }
 
@@ -979,15 +981,15 @@ function runsToLabelSql(projectId: string, sinceMs?: number) {
     ) AS labels USING (runId) WHERE stepCount > labelledSteps)`;
 }
 
-export type RunToLabel = { runId: string; steps: number; ready: boolean };
+export type RunToLabel = { runId: string; steps: number; ready: boolean; failed: boolean; startedAt: string };
 
 /** Runs waiting for a label, the ready ones first and newest first, so a large import never holds up today's failures. */
 export async function runsToLabel(projectId: string, limit: number): Promise<RunToLabel[]> {
-  const rows = await tinybirdRows<{ runId: string; stepCount: string | number; ready: number }>(`
-    SELECT runId, stepCount, ready FROM ${runsToLabelSql(projectId)}
+  const rows = await tinybirdRows<{ runId: string; stepCount: string | number; ready: number; failed: number; startedAtSeconds: string | number }>(`
+    SELECT runId, stepCount, ready, failed, toUnixTimestamp(startedAt) AS startedAtSeconds FROM ${runsToLabelSql(projectId)}
     ORDER BY ready DESC, startedAt DESC, runId
     LIMIT ${Math.max(1, Math.floor(limit))}`);
-  return rows.map((row) => ({ runId: row.runId, steps: Number(row.stepCount), ready: Boolean(Number(row.ready)) }));
+  return rows.map((row) => ({ runId: row.runId, steps: Number(row.stepCount), ready: Boolean(Number(row.ready)), failed: Boolean(Number(row.failed)), startedAt: new Date(Number(row.startedAtSeconds) * 1000).toISOString() }));
 }
 
 /**
@@ -1702,8 +1704,9 @@ export async function sampleDataCounts(projectId: string) {
 
 /**
  * Removes the sample data and nothing else: its steps, and the failure labels and scores of runs made of sample
- * steps only. Labels carry no tags, so a run with any other step keeps its label and scores. Steps go last, so a
- * failure leaves them and the removal can simply be repeated.
+ * steps only. Labels carry no tags, so a run with any other step keeps its label and scores. Labels and scores go
+ * before the steps, so a failure leaves the steps and the removal can simply be repeated. Labels go once more after
+ * the steps are gone, in case a labelling pass saved them again in between.
  */
 export async function deleteSampleData(projectId: string) {
   await ensureRunLabelsTable();
@@ -1716,12 +1719,12 @@ export async function deleteSampleData(projectId: string) {
       SELECT runId FROM run_labels WHERE ${project} AND environment = '${SAMPLE_ENVIRONMENT}' AND startsWith(runId, '${SAMPLE_RUN_PREFIX}')
     ) WHERE runId NOT IN (SELECT runId FROM spans WHERE ${project} AND NOT (${SAMPLE_STEP}))`);
   const ids = runs.map((run) => `'${sqlString(run.runId)}'`).join(",");
-  const deletes = [
-    ...(ids ? [["run_labels", `runId IN (${ids})`], ["evaluation_scores", `traceId IN (${ids})`]] : []),
-    ["spans", SAMPLE_STEP],
-  ];
+  const labels = ids ? [["run_labels", `runId IN (${ids})`]] : [];
+  const deletes = [...labels, ...(ids ? [["evaluation_scores", `traceId IN (${ids})`]] : []), ["spans", SAMPLE_STEP], ...labels];
+  // Each delete is waited for, so the steps are gone before the labels are removed the second time.
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, mutations_sync: "1" });
   for (const [table, condition] of deletes) {
-    const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+    const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
       method: "POST", headers: clickhouseHeaders(), cache: "no-store", body: `ALTER TABLE ${table} DELETE WHERE ${project} AND ${condition}`,
     });
     if (!res.ok) throw new Error(`Could not delete sample data from ${table}: ${res.status}`);

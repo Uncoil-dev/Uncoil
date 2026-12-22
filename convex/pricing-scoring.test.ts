@@ -86,8 +86,8 @@ test("list prices cover current and dotted model names at their own rate", () =>
 });
 
 test("suggested prices do not give a newer or pro model an older model's rate", () => {
-  // Not in the public list: both are shut down or deprecated, and only need a row so a shorter name does not price them.
-  const unlisted = ["gpt-5.1-codex-mini", "gpt-5-pro"];
+  // Not in the public list. They only need a row so a shorter name does not price them.
+  const unlisted = ["gpt-5.1-codex-mini", "gpt-5-pro", "gpt-5.3-chat-latest", "gpt-5.6-cyber"];
   for (const { pattern, inputPerM, outputPerM } of SUGGESTED_PRICES.filter((item) => !unlisted.includes(item.pattern))) {
     const list = findListPrice(pattern, LIST_PRICES);
     assert.deepEqual([list?.inputPerM, list?.outputPerM], [inputPerM, outputPerM], pattern);
@@ -108,7 +108,18 @@ test("a cached call costs the same from saved common prices as from list prices"
   assert.ok(Math.abs(costUsd - 0.0896) < 1e-9);
 });
 
-test("shut-down models that share a name with a listed one get their own common price", () => {
+test("the short name gpt-5.6 costs the same as GPT-5.6 Sol, the model it points to", () => {
+  const { pattern: saved, ...common } = findPrice("gpt-5.6", SUGGESTED_PRICES)!;
+  const { pattern: listed, ...list } = findListPrice("openai/gpt-5.6", LIST_PRICES)!;
+  assert.deepEqual([saved, listed, common.inputPerM, common.outputPerM], ["gpt-5.6", "gpt-5.6", 5, 30]);
+  assert.deepEqual({ ...common, note: undefined }, { ...list, note: undefined });
+  assert.equal(findPrice("gpt-5.6-luna", SUGGESTED_PRICES)?.pattern, "gpt-5.6-luna");
+  assert.equal(findListPrice("gpt-6", LIST_PRICES), null);
+});
+
+test("models that share the start of a listed name get their own common price", () => {
+  assert.equal(findPrice("gpt-5.3-chat-latest", SUGGESTED_PRICES)?.inputPerM, 1.75);
+  assert.equal(findPrice("gpt-5.6-cyber", SUGGESTED_PRICES)?.inputPerM, 12.5);
   assert.equal(findPrice("gpt-5.1-codex-mini", SUGGESTED_PRICES)?.inputPerM, 0.25);
   assert.equal(findPrice("gpt-5-pro-2025-10-06", SUGGESTED_PRICES)?.inputPerM, 15);
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { freeDayMessage } from "@/lib/plan-limits";
 
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
@@ -45,5 +46,18 @@ describe("POST /api/evaluation/run", () => {
     // Both count toward the project's daily cost limit for test sets.
     expect(mutation.mock.calls.flatMap(([, args]) => ("daily" in args ? [args.daily] : []))).toEqual(["tests", "tests"]);
     expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(2).fill(expect.objectContaining({ holdId: "h1", microUsd: 210 })));
+  });
+
+  it("answers 429 with the reason when the day's free AI is used up, and calls no model", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async (_name: unknown, args: object) => ("jobId" in args ? { job: { prompt: "Say hi" }, items: [{ _id: "i1", input: "hi" }], evaluators: [] } : null)), mutation: vi.fn(async () => ({ ok: false, reason: "day" })) });
+    const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(429);
+    expect((await response.json()).error).toBe(freeDayMessage("tests"));
+    expect(model).not.toHaveBeenCalled();
   });
 });

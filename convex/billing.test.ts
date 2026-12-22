@@ -522,3 +522,21 @@ test("getMyPlan says whether there is a customer and a running subscription for 
   expect(await plan("older")).toMatchObject({ planTier: "pro", hasCustomer: true, hasSubscription: true });
   expect(await t.query(api.billing.getMyPlan, {})).toBeNull();
 });
+
+test("a running plan is found behind an ended one, on the account or on an older project", async () => {
+  const t = convexTest(schema, modules);
+  const project = (clerkUserId: string, id: string, status: string) => ({ name: id, clerkOrgId: "org", clerkUserId, planTier: "pro" as const, stripeCustomerId: `cus_${id}`, stripeSubscriptionId: `sub_${id}`, stripeSubscriptionStatus: status });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("billingAccounts", { ownerId: "a", planTier: "free", stripeCustomerId: "cus_a", stripeSubscriptionId: "sub_a", stripeSubscriptionStatus: "canceled", updatedAt: 1 });
+    await ctx.db.insert("projects", project("a", "a_live", "active"));
+    await ctx.db.insert("projects", project("b", "b_ended", "canceled"));
+    await ctx.db.insert("projects", project("b", "b_live", "active"));
+    await ctx.db.insert("billingAccounts", { ownerId: "c", planTier: "free", stripeCustomerId: "cus_c", stripeSubscriptionId: "sub_c", stripeSubscriptionStatus: "canceled", updatedAt: 1 });
+    await ctx.db.insert("projects", project("c", "c_ended", "canceled"));
+  });
+  const mine = (subject: string) => t.withIdentity({ subject }).query(api.billing.getMyBillingAccount, {});
+  // The customer goes with the running plan, so the portal shows that plan.
+  expect(await mine("a")).toMatchObject({ planTier: "pro", stripeCustomerId: "cus_a_live", stripeSubscriptionId: "sub_a_live", stripeSubscriptionStatus: "active", trialAvailable: false });
+  expect(await mine("b")).toMatchObject({ planTier: "pro", stripeCustomerId: "cus_b_live", stripeSubscriptionId: "sub_b_live", stripeSubscriptionStatus: "active" });
+  expect(await mine("c")).toMatchObject({ planTier: "free", stripeCustomerId: "cus_c", stripeSubscriptionId: "sub_c", stripeSubscriptionStatus: "canceled" });
+});

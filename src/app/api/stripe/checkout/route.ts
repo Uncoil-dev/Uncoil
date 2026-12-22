@@ -3,9 +3,12 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getStripe, stripePriceIds } from "@/lib/stripe";
+import { createAccountCustomer, hasRunningPlan, keepOnlyCheckout } from "@/lib/stripe-checkout";
 import { getDeploymentRegion } from "@/lib/regions";
 import { getPublicOrigin } from "@/lib/public-origin";
 import { trialDaysFor } from "@/lib/checkout-trial";
+
+const ALREADY_PAID = "You already have a plan at Stripe. It can take a minute to show here.";
 
 export async function POST(request: Request) {
   try {
@@ -34,10 +37,10 @@ export async function POST(request: Request) {
 
   let customer = account?.stripeCustomerId ?? undefined;
   if (client && account && !customer) {
-    const created = await stripe.customers.create({ metadata: { ownerId: account.ownerId, uncoilRegion: region } });
-    customer = created.id;
+    customer = await createAccountCustomer(stripe, account.ownerId, region);
     await client.mutation(api.billing.attachCustomer, { syncSecret: process.env.STRIPE_SYNC_SECRET ?? "", ownerId: account.ownerId, stripeCustomerId: customer });
   }
+  if (customer && await hasRunningPlan(stripe, customer)) return NextResponse.json({ error: ALREADY_PAID }, { status: 409 });
   const origin = getPublicOrigin(request);
   const plan = body.plan;
   const trialDays = trialDaysFor(account);
@@ -63,6 +66,7 @@ export async function POST(request: Request) {
     },
     { apiVersion: "2026-02-25.preview" },
   );
+    if (customer && !(await keepOnlyCheckout(stripe, customer, session))) return NextResponse.json({ error: ALREADY_PAID }, { status: 409 });
     return NextResponse.json({ url: session.url });
   } catch (error) {
     console.error("Stripe checkout session creation failed", error);

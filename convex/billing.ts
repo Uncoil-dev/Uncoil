@@ -28,13 +28,20 @@ export const attachCustomer = mutation({
   },
 });
 
+function isRunning(plan: { stripeSubscriptionId?: string; stripeSubscriptionStatus?: string } | null) {
+  return Boolean(plan?.stripeSubscriptionId) && !["canceled", "incomplete_expired"].includes(plan?.stripeSubscriptionStatus ?? "");
+}
+
 async function myBillingAccount(ctx: QueryCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) return null;
   let account = await billingAccountFor(ctx, identity.subject);
   // A plan bought for one project before plans moved to the account still counts until its next Stripe event moves it.
-  const legacy = account?.stripeSubscriptionId ? null : (await ownedProjects(ctx, identity.subject)).find((project) => project.stripeSubscriptionId);
-  if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy), stripeCustomerId: account?.stripeCustomerId ?? legacy.stripeCustomerId };
+  // A running plan always wins over an ended one, wherever each is stored, so nobody is sold a second plan.
+  const projects = isRunning(account) ? [] : await ownedProjects(ctx, identity.subject);
+  const running = projects.find(isRunning);
+  const legacy = running ?? (account?.stripeSubscriptionId ? undefined : projects.find((project) => project.stripeSubscriptionId));
+  if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy), stripeCustomerId: (running && legacy.stripeCustomerId) ?? account?.stripeCustomerId ?? legacy.stripeCustomerId };
   return {
     ownerId: identity.subject,
     planTier: projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now()),

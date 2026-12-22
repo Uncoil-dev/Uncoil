@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 
 import { api } from "convex/_generated/api";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { usageLevel } from "@/lib/plan-limits";
@@ -18,8 +19,9 @@ function resetDate() {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 }
 
-function ProjectUsage({ projectId, name, tier }: { projectId: string; name: string; tier: string }) {
+export function ProjectUsage({ projectId, name, tier }: { projectId: string; name: string; tier: string }) {
   const usage = useMonthlyUsage(projectId);
+  const { canPay, known } = useProjectAccess(projectId);
   const plan = planById(tier as PlanId);
   const next = tier === "free" ? "pro" : tier === "pro" ? "team" : null;
   const level = usage ? usageLevel(usage.spans, tier) : "ok";
@@ -49,13 +51,14 @@ function ProjectUsage({ projectId, name, tier }: { projectId: string; name: stri
             <span>Resets {resetDate()} (UTC).</span>
             <span className="flex items-center gap-4">
               <Link href={`/dashboard/${projectId}/billing`} className="!text-[#8B93A1] hover:!text-[#F4D44D]">Billing</Link>
-              {next && level !== "ok" ? (
+              {next && level !== "ok" && canPay ? (
                 <Link href={pricingCheckoutHref(next, "monthly", projectId)} className="inline-flex items-center gap-1 !text-[#F4D44D]">
                   Upgrade to {planById(next).name} <ArrowRight className="size-3" />
                 </Link>
               ) : null}
             </span>
           </div>
+          {next && level !== "ok" && known && !canPay ? <RoleNote need="pay" className="mt-2" /> : null}
         </>
       )}
     </div>

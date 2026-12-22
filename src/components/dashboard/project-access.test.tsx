@@ -29,6 +29,7 @@ vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: {
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => state.usage }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ isAuthenticated: true }) }));
 
+import { ProjectUsage } from "./account/usage-tab";
 import { AiChecksBilling } from "./ai-checks-billing";
 import { BudgetsPanel } from "./alerts/budgets-panel";
 import { WeeklySummaryPanel } from "./alerts/weekly-summary-panel";
@@ -38,6 +39,8 @@ import { BillingPlan } from "./billing-plan";
 import { FoundingCard } from "./founding-card";
 import { ProjectDataControls } from "./project-data-controls";
 import { SpendGuardSettings } from "./spend-guard-settings";
+import { UpgradeToPro } from "./tracing/ask-ai-panel";
+import { LockedRange } from "./tracing/time-range-picker";
 import { UncoilBatchActions } from "./uncoil-batch-actions";
 import { UncoilIntegrations } from "./uncoil-integrations";
 import { UncoilLlmConnections } from "./uncoil-llm-connections";
@@ -98,6 +101,8 @@ describe("pages leave out what the person may not do", () => {
     ["prompt", <UpgradePrompt key="p" feature="Alerts" projectId="p">Why</UpgradePrompt>],
     ["banner", <UpgradeBanner key="p" projectId="p" />],
     ["usage meter", <UsageMeter key="p" projectId="p" />],
+    ["account usage tab", <ProjectUsage key="p" projectId="p" name="Bot" tier="free" />],
+    ["Ask AI answer", <UpgradeToPro key="p" projectId="p" />],
   ] as const)("tells people who can't pay who can, instead of the checkout link in the %s", (_name, page) => {
     state.usage = { spans: 50_000, planTier: "free", projects: 1, trialAvailable: true };
     const refused = show(page, admin);
@@ -114,6 +119,13 @@ describe("pages leave out what the person may not do", () => {
   it("shows the founding code only to the person who can use it", () => {
     expect(show(<FoundingCard projectId="p" />, admin)).toBe("");
     expect(show(<FoundingCard projectId="p" />, creator)).toContain("Founding members");
+  });
+
+  it("links a longer time range to checkout only for the person who can pay", () => {
+    expect(renderToStaticMarkup(<LockedRange label="Last 90 days" projectId="p" canPay />)).toContain("plan=pro");
+    const locked = renderToStaticMarkup(<LockedRange label="Last 90 days" projectId="p" canPay={false} />);
+    expect(locked).toContain("Last 90 days");
+    expect(locked).not.toContain("href");
   });
 
   it("does not put the viewer's own address in the weekly summary form", () => {

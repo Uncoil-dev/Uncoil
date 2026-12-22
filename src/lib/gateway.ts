@@ -129,7 +129,7 @@ export function gatewayCostUsd(usage: GatewayUsage, projectPrices: ModelPrice[] 
   if (!price) return 0;
   const cached = usage.model.toLowerCase().includes("claude") ? { cacheReadPerM: price.inputPerM * 0.1, cacheWritePerM: price.inputPerM * 1.25 } : {};
   const { cacheReadTokens: read, cacheWriteTokens: write, cacheWriteLongTokens: writeLong } = usage;
-  return costFromTokens({ ...cached, ...price }, usage.inputTokens + read + write, usage.outputTokens, { read, write, writeLong });
+  return costFromTokens({ ...cached, ...price }, usage.inputTokens + read + write, usage.outputTokens, { read, write, writeLong }, true);
 }
 
 export function clip(text: string) {

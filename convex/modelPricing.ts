@@ -1,11 +1,15 @@
 /** Model prices a project defines for itself, and the maths that turns tokens into dollars. Pure, so ingest and the settings page share it. */
 
+/** Some models cost more when one call's prompt is over a size. The whole call is then charged at these multiples of the normal rates. */
+export type LongPrompt = { over: number; input: number; output: number };
+
 /**
  * Prices in US dollars per million tokens. Cache prices are optional: without one, cached input tokens cost the normal input
  * price. cacheWriteLongPerM is for writes kept longer than the default (12 hours at OpenAI, 1 hour at Anthropic); without it
- * they cost the normal cache write price.
+ * they cost the normal cache write price. longPrompt is set only on the built-in list prices: a price a project saved is one
+ * rate for every prompt size.
  */
-export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number; cacheWriteLongPerM?: number; note?: string };
+export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number; cacheWriteLongPerM?: number; longPrompt?: LongPrompt; note?: string };
 
 /**
  * Input tokens a provider served from (read) or wrote to (write) its prompt cache. Both are part of the step's input tokens.
@@ -20,6 +24,18 @@ export type CacheTokens = { read: number; write: number; writeLong?: number };
 export function cacheWritePrices(model: string, inputPerM: number): Pick<ModelPrice, "cacheWritePerM" | "cacheWriteLongPerM"> {
   if (model.startsWith("claude-")) return { cacheWritePerM: inputPerM * 1.25, cacheWriteLongPerM: inputPerM * 2 };
   if (/^gpt-(?:5\.[6-9]|[6-9])/.test(model)) return { cacheWritePerM: inputPerM * 1.25, cacheWriteLongPerM: inputPerM * 2.5 };
+  return {};
+}
+
+/**
+ * Long prompt rates the providers publish. The size counts every prompt token, cached ones included, and the higher rate
+ * covers the whole call: input, cache reads, cache writes and output. xAI's starts at 200,000 tokens, the others above their limit.
+ */
+export function longPromptRates(model: string): Pick<ModelPrice, "longPrompt"> {
+  if (model === "claude-haiku-5-5") return { longPrompt: { over: 100_000, input: 5, output: 5 } };
+  if (/^gpt-(?:6(?:\.\d)?-(?:astra|sol|terra|luna)|5\.6(?:-(?:sol|terra|luna|cyber))?|5\.5(?:-pro)?|5\.4(?:-pro)?)$/.test(model)) return { longPrompt: { over: 272_000, input: 2, output: 1.5 } };
+  if (model === "gemini-3.1-pro-preview" || model === "gemini-2.5-pro") return { longPrompt: { over: 200_000, input: 2, output: 1.5 } };
+  if (/^grok-4\.[3567]$/.test(model)) return { longPrompt: { over: 199_999, input: 2, output: 2 } };
   return {};
 }
 
@@ -84,7 +100,7 @@ export const SUGGESTED_PRICES: ModelPrice[] = [
   { pattern: "gemini-3.8-flash", inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, note: "Launch price until 31 December 2026" },
   { pattern: "gemini-3.5-flash-lite", inputPerM: 0.3, outputPerM: 2.5, cacheReadPerM: 0.03 },
   { pattern: "gemini-2.5-flash-lite", inputPerM: 0.1, outputPerM: 0.4, cacheReadPerM: 0.01 },
-].map((price) => ({ ...price, ...cacheWritePrices(price.pattern, price.inputPerM) }));
+].map((price) => ({ ...price, ...cacheWritePrices(price.pattern, price.inputPerM), ...longPromptRates(price.pattern) }));
 
 /** Reads a price typed into a text field. A blank field is NaN (so the list check flags it) instead of Number("")'s silent 0, which would save the model as free. */
 export function parsePriceInput(text: string): number {
@@ -188,8 +204,10 @@ const count = (value: unknown) => {
 /**
  * Cached input tokens are priced at the cache rates and the rest at the input rate. Most sources count cached tokens inside
  * inputTokens; when the cache counts are larger than inputTokens, the source counted them apart, so they are added on top.
+ * oneCall says the tokens belong to a single model call. Only then can the long prompt rate apply: tokens added up over
+ * several calls say nothing about the size of any one prompt.
  */
-export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number, cache?: CacheTokens) {
+export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number, cache?: CacheTokens, oneCall = false) {
   const output = count(outputTokens);
   const read = count(cache?.read);
   const write = count(cache?.write);
@@ -197,7 +215,9 @@ export function costFromTokens(price: ModelPrice, inputTokens: number, outputTok
   const writePerM = price.cacheWritePerM ?? price.inputPerM;
   const reported = count(inputTokens);
   const input = read + write > reported ? reported + read + write : reported;
-  return ((input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + (write - writeLong) * writePerM + writeLong * (price.cacheWriteLongPerM ?? writePerM) + output * price.outputPerM) / 1_000_000;
+  const long = oneCall && price.longPrompt && input > price.longPrompt.over ? price.longPrompt : { input: 1, output: 1 };
+  const inputCost = (input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + (write - writeLong) * writePerM + writeLong * (price.cacheWriteLongPerM ?? writePerM);
+  return (inputCost * long.input + output * price.outputPerM * long.output) / 1_000_000;
 }
 
 const pick = (source: unknown, ...path: string[]): unknown =>
@@ -251,6 +271,7 @@ export type CostSource = "reported" | "project" | "list" | "none" | "unpriced";
 /**
  * Like resolveCostUsd, and also says where the cost came from. Order: a positive reported cost, a zero the caller marked
  * as known (costKnown, e.g. a local model), the project's own prices, then public list prices, then 0.
+ * Set oneCall when the tokens belong to a single model call, so a long prompt gets the provider's higher rate.
  */
 export function resolveCost(
   reported: number | undefined,
@@ -261,14 +282,15 @@ export function resolveCost(
   listPrices: ModelPrice[],
   reportedKnown = false,
   cache?: CacheTokens,
+  oneCall = false,
 ): { costUsd: number; source: CostSource } {
   if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) return { costUsd: reported, source: "reported" };
   if (reportedKnown && reported === 0) return { costUsd: 0, source: "reported" };
   if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: "none" };
   const own = findPrice(modelId, projectPrices);
-  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache), source: "project" };
+  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache, oneCall), source: "project" };
   const list = findListPrice(modelId, listPrices);
-  if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens, cache), source: "list" };
+  if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens, cache, oneCall), source: "list" };
   return { costUsd: 0, source: "unpriced" };
 }
 

@@ -121,6 +121,14 @@ function nanoToIso(nano: string | number | undefined, fallback: string | number 
   return new Date(ms || Date.now()).toISOString();
 }
 
+/** Agent and generation spans add up the tokens of several model calls, so only the spans of a single call can get a long prompt rate. */
+function isOneModelCall(attrs: OtlpKeyValue[] | undefined, spanType: string): boolean {
+  const aiSdkOperation = getAttr(attrs, "ai.operationId");
+  if (aiSdkOperation) return /\.do(?:Generate|Stream)$/.test(aiSdkOperation);
+  const operation = getAttr(attrs, "gen_ai.operation.name");
+  return operation ? ["chat", "text_completion", "generate_content"].includes(operation) : spanType === "llm_call";
+}
+
 function spanTypeFromKind(kind: number): string {
   switch (kind) {
     case 1: return "internal";
@@ -643,7 +651,7 @@ async function handlePost(request: NextRequest) {
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
+        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall(otelSpan.attributes, mappedSpanType));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
         const payload: SpanEvent = {

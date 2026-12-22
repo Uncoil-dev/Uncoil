@@ -114,6 +114,18 @@ describe("AI gateway", () => {
     expect((await send()).costUsd).toBeCloseTo(0.12, 10);
   });
 
+  it("charges a long prompt the higher rate, and a saved price its one rate", async () => {
+    const send = async () => {
+      state.spans = [];
+      upstream.mockResolvedValue(Response.json({ model: "claude-haiku-5-5", usage: { input_tokens: 20_000, cache_read_input_tokens: 100_000, output_tokens: 1_000 } }));
+      await finish(await call("anthropic", ["v1", "messages"], { model: "claude-haiku-5-5" }));
+      return state.spans[0].costUsd;
+    };
+    expect(await send()).toBeCloseTo((20_000 * 0.5 + 100_000 * 0.05 + 1_000 * 2.5) / 1_000_000, 10);
+    state.project = { _id: "p1", modelPrices: [{ pattern: "claude-haiku-5-5", inputPerM: 0.1, outputPerM: 0.5, cacheReadPerM: 0.01 }] };
+    expect(await send()).toBeCloseTo((20_000 * 0.1 + 100_000 * 0.01 + 1_000 * 0.5) / 1_000_000, 10);
+  });
+
   it("records a refused call as a failed run and passes the provider's answer back", async () => {
     upstream.mockResolvedValue(Response.json({ error: { message: "invalid x-api-key" } }, { status: 401 }));
     const response = await call("anthropic", ["v1", "messages"], { model: "claude-opus-5-5" });

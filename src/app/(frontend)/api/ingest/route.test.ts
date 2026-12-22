@@ -195,6 +195,20 @@ describe("POST /api/ingest rejections", () => {
     expect(event.costUsd).toBeCloseTo((100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6, 10);
   });
 
+  it("charges the long prompt rate on one model call, not on steps that add up several, and never on a saved price", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const step = { ...span, spanType: "llm_call", modelId: "gpt-6.3-astra", inputTokens: 300_000, outputTokens: 1000 };
+    const usage = { input_tokens: 300_000, output_tokens: 1000 };
+    await call(JSON.stringify(step));
+    await call(JSON.stringify({ ...step, spanId: "s2", spanType: "run_end", metadata: { usage } }));
+    await call(JSON.stringify({ ...step, spanId: "s3", spanType: "run_end" }));
+    await call(JSON.stringify({ ...step, spanId: "s4", tags: ["codex"] }));
+    await call(JSON.stringify({ ...step, spanId: "s5", metadata: { provider: "mastra" } }));
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), modelPrices: [{ pattern: "gpt-6.3-astra", inputPerM: 8, outputPerM: 40 }] };
+    await call(JSON.stringify({ ...step, spanId: "s6" }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([4.86, 4.86, 2.44, 2.44, 2.44, 2.44]);
+  });
+
   it("rejects with 401 when the last-used write reports the key is revoked", async () => {
     state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: 0 };
     state.markUsed.mockRejectedValueOnce(new Error("Invalid API key"));

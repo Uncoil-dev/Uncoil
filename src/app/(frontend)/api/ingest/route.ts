@@ -39,6 +39,16 @@ function jsonString(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/**
+ * Some steps add up the tokens of several model calls, so only the steps of a single call can get a long prompt rate. A run's
+ * closing step counts as one call when it carries that call's own usage. The Codex integrations send a whole turn as one
+ * model step, and Mastra sends every step of a generation as one.
+ */
+function isOneModelCall({ spanType, tags, metadata }: { spanType: string; tags?: string[]; metadata?: Record<string, unknown> }): boolean {
+  if (tags?.includes("codex") || metadata?.provider === "mastra") return false;
+  return spanType === "llm_call" || spanType === "error" || metadata?.usage !== undefined;
+}
+
 /** How long a stored span id is remembered for de-duplication. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 /** A claim taken before storage lapses this fast, so a request killed mid-store does not block the retry for a day. */
@@ -154,7 +164,7 @@ async function handlePost(request: NextRequest) {
   const now = Date.now();
   // A cost the SDK sent always wins. A step with tokens but no cost is priced from the project's own prices, then from
   // public list prices; a list-priced step is marked so the dashboard can say the figure is a list price.
-  const cost = resolveCost(payload.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata));
+  const cost = resolveCost(payload.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata), isOneModelCall(payload));
   payload.costUsd = cost.costUsd;
   if (payload.metadata || cost.source === "list" || cost.source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
   const redactionEnabled = project.redactionEnabled !== false;

@@ -178,6 +178,28 @@ test("costFromTokens prices cache reads and writes at their own rates, inside th
   assert.equal(costFromTokens(price("m", 2, 10), 1000, 0, { read: 800, write: 100 }), costFromTokens(price("m", 2, 10), 1000, 0));
 });
 
+test("a long prompt costs the higher rate for the whole call, cached tokens included", () => {
+  const cost = (id: string, input: number, own?: ModelPrice[], oneCall = true) => resolveCost(undefined, id, input, 1000, own, LIST_PRICES, false, { read: 50_000, write: 10_000 }, oneCall).costUsd;
+  const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+  // Up to 100,000 tokens Haiku 5.5 costs $0.10 in, above it $0.50, and the 50,000 cached tokens count toward the size.
+  near(cost("claude-haiku-5-5", 100_000), (40_000 * 0.1 + 50_000 * 0.01 + 10_000 * 0.125 + 1000 * 0.5) / 1e6);
+  near(cost("claude-haiku-5-5", 100_001), (40_001 * 0.5 + 50_000 * 0.05 + 10_000 * 0.625 + 1000 * 2.5) / 1e6);
+  near(cost("gpt-6.3-astra", 272_000), (212_000 * 8 + 50_000 * 0.4 + 10_000 * 10 + 1000 * 40) / 1e6);
+  near(cost("gpt-6.3-astra", 300_000), (240_000 * 16 + 50_000 * 0.8 + 10_000 * 20 + 1000 * 60) / 1e6);
+  // xAI starts at 200,000 tokens, the other providers above their limit.
+  near(cost("grok-4.7", 200_000), (140_000 * 4 + 50_000 * 1 + 10_000 * 4 + 1000 * 12) / 1e6);
+  // Tokens added up over several calls, and prices the project saved, stay at one rate.
+  near(cost("gpt-6.3-astra", 300_000, undefined, false), (240_000 * 8 + 50_000 * 0.4 + 10_000 * 10 + 1000 * 40) / 1e6);
+  near(cost("gpt-6.3-astra", 300_000, [price("gpt-6.3-astra", 8, 40)]), (300_000 * 8 + 1000 * 40) / 1e6);
+});
+
+test("long prompt rates are set only for models whose provider publishes one", () => {
+  const over = (id: string) => findListPrice(id, LIST_PRICES)?.longPrompt?.over;
+  for (const id of ["gpt-6.2-sol", "gpt-6-luna", "gpt-5.6", "gpt-5.6-terra", "gpt-5.5-2026-04-23", "gpt-5.5-pro", "gpt-5.4-pro"]) assert.equal(over(id), 272_000, id);
+  for (const id of ["gemini-3.1-pro-preview", "gemini-2.5-pro"]) assert.equal(over(id), 200_000, id);
+  for (const id of ["gpt-5.4-mini", "gpt-5.2", "gpt-4.1", "claude-opus-5-6", "claude-haiku-4-5", "gemini-4-carbon"]) assert.equal(over(id), undefined, id);
+});
+
 test("cacheTokensFrom reads the usage shapes providers and integrations send", () => {
   assert.deepEqual(cacheTokensFrom({ usage: { cache_read_input_tokens: 800, cache_creation_input_tokens: 100 } }), { read: 800, write: 100 });
   assert.deepEqual(cacheTokensFrom({ usage: { prompt_tokens_details: { cached_tokens: 64 } } }), { read: 64, write: 0 });

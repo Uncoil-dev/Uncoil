@@ -3,8 +3,8 @@ import { SUGGESTED_PRICES, checkPrices } from "../../convex/modelPricing";
 import { toPrice, toRow, withCommonPrices } from "./model-price-rows";
 
 describe("model price rows", () => {
-  it("round-trips every common price, and a blank cache price stays unset", () => {
-    for (const price of SUGGESTED_PRICES) expect(toPrice(toRow(price))).toEqual(price);
+  it("keeps the rates of every common price, saves one rate for every prompt size, and leaves a blank cache price unset", () => {
+    for (const price of SUGGESTED_PRICES) expect(toPrice(toRow(price))).toEqual({ ...price, longPrompt: undefined });
     expect(toPrice(toRow({ pattern: "mine", inputPerM: 1, outputPerM: 2 })).cacheReadPerM).toBeUndefined();
     expect(checkPrices([toPrice({ ...toRow({ pattern: "mine", inputPerM: 1, outputPerM: 2 }), cacheReadPerM: "abc" })])).toMatch(/between 0/);
   });

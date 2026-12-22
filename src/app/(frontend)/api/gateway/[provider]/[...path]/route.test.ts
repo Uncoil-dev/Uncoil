@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   project: null as unknown,
+  paused: false,
   afterResponse: [] as Array<() => unknown>,
   spans: [] as Array<Record<string, unknown>>,
 }));
@@ -11,13 +12,13 @@ vi.mock("next/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/server")>()),
   after: (task: () => unknown) => { state.afterResponse.push(task); },
 }));
-vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query: vi.fn() }) }));
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query: vi.fn(async () => state.paused) }) }));
 vi.mock("@/lib/api-keys", () => ({
   getWrongRegionApiKeyResponse: () => null,
   hashApiKey: (key: string) => `hash:${key}`,
   isUncoilApiKey: (key: string) => key.startsWith("uncoil_sk_live_"),
 }));
-vi.mock("@/lib/ingest-cache", () => ({ apiKeyProjectCache: new Map(), cachedProjectForKey: vi.fn(async () => state.project) }));
+vi.mock("@/lib/ingest-cache", () => ({ apiKeyProjectCache: new Map(), pausedKeyCache: { get: () => undefined, set: () => {} }, cachedProjectForKey: vi.fn(async () => state.project) }));
 vi.mock("../../../ingest/route", () => ({
   POST: vi.fn(async (request: Request) => {
     state.spans.push(await request.json());
@@ -52,6 +53,7 @@ async function finish(response: Response) {
 describe("AI gateway", () => {
   beforeEach(() => {
     state.project = { _id: "p1", modelPrices: [] };
+    state.paused = false;
     state.afterResponse = [];
     state.spans = [];
     upstream.mockReset();
@@ -105,6 +107,15 @@ describe("AI gateway", () => {
     await finish(response);
     expect(state.spans).toHaveLength(1);
     expect(state.spans[0]).toMatchObject({ spanType: "error", errorType: "http_401" });
+  });
+
+  it("tells a paused key it is paused, without calling out", async () => {
+    state.project = null;
+    state.paused = true;
+    const response = await call("openai", ["v1", "chat", "completions"], {});
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "key_paused" });
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it("refuses calls without an Uncoil key, and unknown providers or paths, without calling out", async () => {

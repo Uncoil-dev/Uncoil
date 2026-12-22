@@ -102,4 +102,5 @@ test("key paused email says why, links the API keys page and escapes the project
   assert.ok(!email.html.includes("<b>Bot</b>"));
   assert.match(email.text, /300 calls a minute/);
   assert.match(email.text, /turn the same key back on/);
+  assert.match(email.text, /gateway are refused/);
 });

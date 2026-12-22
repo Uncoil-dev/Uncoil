@@ -6,6 +6,7 @@ import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
 import { action, mutation, query } from "./functions";
+import { membership } from "./membership";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
@@ -864,12 +865,16 @@ export const getProjectRouteState = query({
     }
 
     const project = await ctx.db.get(normalizedProjectId);
+    // The page then switches to the project's workspace. Only a current member is told which one it is.
+    const workspaceId = project?.clerkOrgId && project.clerkOrgId !== getOrgId(identity)
+      && (await membership(ctx, project.clerkOrgId, identity.subject)) ? project.clerkOrgId : undefined;
     if (!project || !canAccessProject(project, identity)) {
       return {
         status: existingProjects.length
           ? ("not_found" as const)
           : ("no_projects" as const),
         projectId: null,
+        workspaceId,
       };
     }
 
@@ -877,6 +882,7 @@ export const getProjectRouteState = query({
       status: "ready" as const,
       projectId: project._id,
       projectName: project.name,
+      workspaceId,
     };
   },
 });

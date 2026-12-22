@@ -66,6 +66,25 @@ function nativePasswordHashing(ctx: GenericActionCtx<DataModel>) {
   };
 }
 
+/** The workspace a new session starts in, or null for the personal space. A failed lookup never stops a sign-in. */
+async function startingWorkspace(ctx: GenericCtx<DataModel>, userId: string) {
+  try {
+    return await ctx.runQuery(internal.lastWorkspace.forNewSession, { userId });
+  } catch (error) {
+    console.error("[auth] could not look up the last workspace", error);
+    return null;
+  }
+}
+
+async function rememberWorkspace(ctx: GenericCtx<DataModel>, userId: string, organizationId: unknown) {
+  if (!("runMutation" in ctx)) return;
+  try {
+    await ctx.runMutation(internal.lastWorkspace.remember, { userId, organizationId: typeof organizationId === "string" ? organizationId : undefined });
+  } catch (error) {
+    console.error("[auth] could not save the last workspace", error);
+  }
+}
+
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
   const database = authComponent.adapter(ctx);
   const siteUrl = process.env.SITE_URL ?? "https://eu.cloud.uncoil.dev";
@@ -192,6 +211,27 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
             clientSecret: process.env.GITHUB_CLIENT_SECRET,
           } }
       : {}),
+  },
+  // A new session has no workspace of its own. It starts in the one the person was last in.
+  databaseHooks: {
+    session: {
+      create: {
+        before: async (session) => {
+          if (session.activeOrganizationId) return;
+          return { data: { ...session, activeOrganizationId: await startingWorkspace(ctx, session.userId) } };
+        },
+        after: async (session) => {
+          if (typeof session.activeOrganizationId === "string") await rememberWorkspace(ctx, session.userId, session.activeOrganizationId);
+        },
+      },
+      update: {
+        // Only a change of workspace names one. The daily renewal of a session does not.
+        before: async (change, request) => {
+          const userId = request?.context.session?.user.id;
+          if (userId && "activeOrganizationId" in change) await rememberWorkspace(ctx, userId, change.activeOrganizationId);
+        },
+      },
+    },
   },
   plugins: [
     organization({

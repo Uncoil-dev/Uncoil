@@ -356,7 +356,7 @@ Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client 
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks
 record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. Use either framework model callbacks or a wrapped
-provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message.
+provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message and its cause, and a trace whose last agent run failed is a failed run. The trace's `groupId` becomes the session, and `user_id` or `end_user_id` in its metadata becomes the user.
 
 Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their structured-output `.parse()` and `.stream()` helpers;
 Anthropic `messages.create`, `messages.stream`, and beta messages equivalents. Async iteration and

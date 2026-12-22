@@ -106,6 +106,21 @@ export function errorLine(raw: string | null | undefined): string {
 }
 
 /**
+ * Cleans the two cuts in a long error read from both ends (`errorEnds`: 4,000 characters, a newline, 4,000 more),
+ * before anything is masked: half a key or address is too short to be recognised. The first part loses its cut word
+ * and any digit groups before it (a card number with spaces). The second keeps whole lines only, so a value never
+ * loses the words that mark it as a secret.
+ */
+export function dropCutWords(text: string): string {
+  const chars = text.length > 8000 ? Array.from(text) : [];
+  if (chars.length <= 8000) return text;
+  const head = chars.slice(0, 4000).join("").replace(/\S*$/, "").replace(/[\d -]+$/, "");
+  const tail = chars.slice(4001).join("");
+  const line = tail.indexOf("\n");
+  return `${head}\n${line === -1 ? "" : tail.slice(line + 1)}`;
+}
+
+/**
  * One line a person can read from a raw error message: the message inside a JSON error body, otherwise the line that
  * names the error. Secrets and personal data are masked. Used for display only; grouping keeps its own key.
  */

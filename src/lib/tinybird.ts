@@ -8,7 +8,7 @@ import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
-import { readableError } from "./readable-error";
+import { dropCutWords, readableError } from "./readable-error";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
 import type { RunLabelRow } from "./run-labels";
 /**
@@ -893,9 +893,9 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     LIMIT ${errorGroupLimit(limit)}`);
   return {
     total: Number(rows[0]?.totalGroups ?? 0),
-    groups: rows.map((row): ErrorGroup => ({
+    groups: rows.map((row) => ({ ...row, sample: dropCutWords(String(row.sample ?? "")) })).map((row): ErrorGroup => ({
       id: row.id, tool: row.tool, errorType: row.errorType, // `message` was the grouping key; people get the newest example in words. The id stays built from the key.
-      message: readableError(row.sample) || row.message, sample: String(row.sample ?? "").slice(0, 300), sampleRunId: row.sampleRunId || undefined,
+      message: readableError(row.sample) || row.message, sample: row.sample.slice(0, 300), sampleRunId: row.sampleRunId || undefined,
       count: Number(row.count), traces: Number(row.traces), recoveredTraces: Number(row.recoveredTraces ?? 0), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
     })),
   };

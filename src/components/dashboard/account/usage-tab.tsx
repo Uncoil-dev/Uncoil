@@ -7,7 +7,7 @@ import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { dayLimitComesFirst, dayUsageLevel, dayUsageSentence, usageLevel } from "@/lib/plan-limits";
+import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useDayUsage } from "@/hooks/use-day-usage";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
@@ -25,7 +25,8 @@ function ProjectUsage({ projectId, name, tier }: { projectId: string; name: stri
   const plan = planById(tier as PlanId);
   const next = tier === "free" ? "pro" : tier === "pro" ? "team" : null;
   const monthLevel = usage ? usageLevel(usage.spans, tier) : "ok";
-  const level = dayLimitComesFirst(monthLevel, day) ? dayUsageLevel(day) : monthLevel;
+  const dayFirst = dayLimitComesFirst(monthLevel, day);
+  const level = dayFirst ? dayUsageLevel(day) : monthLevel;
   const daySentence = dayUsageSentence(day, new Date());
   return (
     <div className="border border-[#1F242C] bg-[#0E1115] px-6 py-5">
@@ -35,7 +36,7 @@ function ProjectUsage({ projectId, name, tier }: { projectId: string; name: stri
           <div className="mt-0.5 text-[11px] uppercase tracking-widest text-[#6B7380]">{plan.name} plan</div>
         </div>
         {usage && tier !== "enterprise" ? (
-          <span className={`px-2 py-1 text-[10px] uppercase tracking-widest ${level === "ok" ? "border border-[#262C35] text-[#8B93A1]" : "bg-[#F4D44D] !text-[#090909]"}`}>{LABEL[level]}</span>
+          <span className={`px-2 py-1 text-[10px] uppercase tracking-widest ${level === "ok" ? "border border-[#262C35] text-[#8B93A1]" : "bg-[#F4D44D] !text-[#090909]"}`}>{day && dayFirst && level === "blocked" ? dayBlockedLabel(day) : LABEL[level]}</span>
         ) : null}
       </div>
       {!usage ? (

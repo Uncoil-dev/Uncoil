@@ -32,8 +32,8 @@ describe("UsageMeterView remaining spans", () => {
 });
 
 describe("Free daily cap", () => {
-  const day = (used: number): DayUsage => ({ used, limit: 10_000, refused: false });
-  const meter = (used: number) => renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans: 10_008, planTier: "free" }, day: day(used), projectId: "p1" }));
+  const day = (used: number, refused = false): DayUsage => ({ used, limit: 10_000, refused });
+  const meter = (used: number, refused = false) => renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans: 10_008, planTier: "free" }, day: day(used, refused), projectId: "p1" }));
   const banner = (spans: number, used: number) => {
     usage.month = { ...usage.month, spans };
     usage.day = day(used);
@@ -47,6 +47,12 @@ describe("Free daily cap", () => {
     expect(html).toContain("Upgrade to Pro");
     expect(html).not.toContain("On track");
     expect(html).not.toContain("before new data pauses");
+  });
+
+  it("does not say new data is paused while only a batch that did not fit was refused", () => {
+    expect(meter(9_100, true)).toContain("Some data not saved");
+    expect(meter(9_100, true)).not.toContain("New data paused");
+    expect(meter(10_000, true)).toContain("New data paused");
   });
 
   it("says nothing far from the cap", () => {

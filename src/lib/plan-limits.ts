@@ -169,6 +169,11 @@ export function dayUsageLevel(day: DayUsage | null | undefined): Exclude<UsageLe
   return day.used / day.limit >= 0.8 ? "warn" : "ok";
 }
 
+/** The usage pages' label once the daily cap turned data away. Under the cap only what did not fit was refused; smaller sends are still saved. */
+export function dayBlockedLabel(day: DayUsage) {
+  return day.used >= day.limit ? "New data paused" : "Some data not saved";
+}
+
 /** True when the daily cap is what stops, or will first stop, this account's data. The monthly limit wins a tie, since it lasts longer. */
 export function dayLimitComesFirst(month: UsageLevel, day: DayUsage | null | undefined) {
   const urgency: Record<UsageLevel, number> = { ok: 0, warn: 1, over: 2, blocked: 3 };

@@ -5,7 +5,7 @@ import { ArrowRight } from "lucide-react";
 
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { dayLimitComesFirst, dayUsageLevel, dayUsageSentence, enforcedSpanLimit, usageLevel, usageSentence, type DayUsage, type UsageLevel } from "@/lib/plan-limits";
+import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, enforcedSpanLimit, usageLevel, usageSentence, type DayUsage, type UsageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useDayUsage } from "@/hooks/use-day-usage";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
@@ -56,7 +56,8 @@ export function UsageMeterView({ usage, day, projectId }: { usage: { spans: numb
   const hard = enforcedSpanLimit(tier) ?? included;
   const level = usageLevel(usage.spans, tier);
   // The status names whichever limit is closest to stopping new data; the monthly bar keeps showing the month.
-  const status = dayLimitComesFirst(level, day) ? dayUsageLevel(day) : level;
+  const dayFirst = dayLimitComesFirst(level, day);
+  const status = dayFirst ? dayUsageLevel(day) : level;
   const daySentence = dayUsageSentence(day, new Date());
   const fill = Math.min(100, (usage.spans / hard) * 100);
   const includedAt = (included / hard) * 100;
@@ -93,7 +94,7 @@ export function UsageMeterView({ usage, day, projectId }: { usage: { spans: numb
             status === "ok" ? "border border-black/20 text-[#E6E9EE]" : status === "warn" ? "border border-[#F4D44D]/60 text-[#E6E9EE]" : "bg-[#F4D44D] text-[#0B0D10]"
           }`}
         >
-          {STATUS[status]}
+          {day && dayFirst && status === "blocked" ? dayBlockedLabel(day) : STATUS[status]}
         </span>
       </div>
 

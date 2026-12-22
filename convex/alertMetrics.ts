@@ -96,6 +96,57 @@ export function metricSeries(runs: Run[], metric: AlertMetric, windowMinutes: nu
   });
 }
 
+/** After a rule fires it cannot open another alert for this long. */
+export const ALERT_COOLDOWN_MS = 30 * MINUTE;
+/** How often rules are checked (convex/crons.ts). */
+const CHECK_EVERY_MS = 5 * MINUTE;
+
+export type ReplayRule = { metric: AlertMetric; threshold: number; windowMinutes: number; minRuns?: number; environment?: string };
+
+/**
+ * Runs the scheduled check over `from` to `to` as if the rule had existed: same values, floor, firing state and cooldown.
+ * `series` holds the highest value checked in each of `buckets` equal slices, so a short spike is never skipped.
+ * `from` must leave the rule's full lookback of runs before it.
+ */
+export function replayRule(allRuns: Run[], rule: ReplayRule, from: number, to: number, buckets = 84) {
+  const { metric, threshold, windowMinutes, minRuns, environment } = rule;
+  // `until` is the latest moment a run can still matter: a long run can fail well after it started.
+  const runs = allRuns
+    .filter((run) => !environment || run.environment === environment)
+    .map((run) => {
+      const t = Date.parse(run.startedAt);
+      return { run, t, until: Math.max(t, (run as { failedAt?: number }).failedAt ?? t) };
+    })
+    .filter((entry) => Number.isFinite(entry.t))
+    .sort((a, b) => a.t - b.t);
+  // The scheduled check reads this far back, plus a minute.
+  const lookbackMs = ((isChangeMetric(metric) ? 2 : 1) * windowMinutes + 1) * MINUTE;
+  const series: number[] = from < to ? new Array(buckets).fill(0) : [];
+  let recent: typeof runs = [];
+  let high = 0;
+  let fires = 0;
+  let peak = 0;
+  let firing = false;
+  let lastFiredAt = -Infinity;
+  for (let at = to - Math.floor((to - from) / CHECK_EVERY_MS) * CHECK_EVERY_MS; series.length && at <= to; at += CHECK_EVERY_MS) {
+    while (high < runs.length && runs[high].t <= at) recent.push(runs[high++]);
+    recent = recent.filter((entry) => entry.until >= at - lookbackMs);
+    const seen = recent.map((entry) => entry.run);
+    const value = metricAt(seen, metric, windowMinutes, at);
+    const over = value > threshold && meetsRunFloor(seen, minRuns, windowMinutes, at);
+    const bucket = Math.min(buckets - 1, Math.floor(((at - from) / (to - from)) * buckets));
+    series[bucket] = Math.max(series[bucket], value);
+    peak = Math.max(peak, value);
+    if (!over) firing = false;
+    else if (!firing && at - lastFiredAt >= ALERT_COOLDOWN_MS) {
+      firing = true;
+      lastFiredAt = at;
+      fires += 1;
+    }
+  }
+  return { series, fires, peak, runs: runs.filter((entry) => entry.t > from && entry.t <= to).length };
+}
+
 export function describeBreach(rule: Pick<Doc<"alertRules">, "name" | "metric" | "threshold" | "windowMinutes">, value: number) {
   const per = rule.windowMinutes >= 1440 ? "day" : rule.windowMinutes === 60 ? "hour" : `${rule.windowMinutes} min`;
   switch (rule.metric) {

@@ -9,7 +9,7 @@ import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
-import { describeBreach, isChangeMetric, meetsRunFloor, metricAt, metricSeries, topRunsAt, type SpikeRun } from "./alertMetrics";
+import { ALERT_COOLDOWN_MS, describeBreach, isChangeMetric, meetsRunFloor, metricAt, metricSeries, replayRule, topRunsAt, type SpikeRun } from "./alertMetrics";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { isInternalProject } from "../src/lib/internal-test";
 
@@ -151,18 +151,16 @@ export const preview = query({
     if (!project || !canAccessProject(project, identity)) return null;
     const now = Date.now();
     const windowMinutes = Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440);
-    const runs = await recentRuns(ctx, args.projectId, now - 8 * 24 * 60 * 60_000);
-    const series = metricSeries(runs, args.metric, windowMinutes, now, args.environment || undefined, 70, 7 * 24 * 60);
-    let fires = 0;
-    let previous = false;
-    const points = series.length;
-    for (const [index, value] of series.entries()) {
-      const at = points > 1 ? now - ((points - 1 - index) * 7 * 24 * 60 * 60_000) / (points - 1) : now;
-      const over = value > args.threshold && meetsRunFloor(runs, args.minRuns, windowMinutes, at, args.environment || undefined);
-      if (over && !previous) fires += 1;
-      previous = over;
-    }
-    return { series, fires, truncated: runs.length >= MAX_RUNS_SCANNED };
+    const lookbackMs = (isChangeMetric(args.metric) ? 2 : 1) * windowMinutes * 60_000;
+    // Newest by start time, so that when the cap is hit everything after the oldest one read is known.
+    const newest = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", args.projectId)).order("desc").take(MAX_RUNS_SCANNED);
+    const weekAgo = now - 7 * 24 * 60 * 60_000;
+    const oldest = newest.at(-1);
+    const completeSince = newest.length >= MAX_RUNS_SCANNED && oldest ? Date.parse(oldest.createdAt ?? oldest.startedAt) : -Infinity;
+    const truncated = completeSince + lookbackMs > weekAgo;
+    const from = truncated ? Math.min(completeSince + lookbackMs, now) : weekAgo;
+    const environment = args.environment || undefined;
+    return { ...replayRule(newest, { metric: args.metric, threshold: args.threshold, windowMinutes, minRuns: args.minRuns, environment }, from, now), from, truncated };
   },
 });
 
@@ -343,8 +341,6 @@ export const enabledRuleIds = internalQuery({
   },
 });
 
-/** After a rule fires it cannot open another alert for this long. */
-export const ALERT_COOLDOWN_MS = 30 * 60_000;
 
 /** Checks one rule. Opens an alert when it first goes over its limit and closes it when it recovers. */
 export const evaluate = internalMutation({

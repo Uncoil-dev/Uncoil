@@ -15,7 +15,7 @@ def _guard(args: List[str]) -> int:
 # One entry per command: (name, one-line help, handler). `uncoil --help` is built from this table.
 COMMANDS: Tuple[Tuple[str, str, Callable[[List[str]], int]], ...] = (
     ("login", "Sign in through your browser and save the API key for this folder.", lambda a: login.main(a)),
-    ("doctor", "Check your API key, region and network, then send one test trace.", lambda a: doctor.main(a)),
+    ("doctor", "Check your key and connection, then look for a run from your own agent.", lambda a: doctor.main(a)),
     ("status", "Show the key, host in use, and whether the host accepts the key.", lambda a: status.main(a)),
     ("test-trace", "Send one small sample run and print its dashboard link.", lambda a: test_trace.main(a)),
     ("open", "Open your dashboard in the browser.", lambda a: open_command.main(a)),

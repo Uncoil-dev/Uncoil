@@ -559,6 +559,7 @@ def test_test_trace_sends_a_three_step_run_and_prints_its_link(monkeypatch, caps
     assert [s["spanType"] for s in spans] == ["llm_call", "tool_call", "run_end"]
     assert {s["runId"] for s in spans} == {result["runId"]}
     assert result["url"] == f"{ingest_server['host']}/dashboard/p1/runs/{result['runId']}"
+    assert "It is not from your agent." in result["message"]
 
 
 def test_test_trace_explains_a_rejected_key_like_doctor(monkeypatch, capsys, ingest_server):

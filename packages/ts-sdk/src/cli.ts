@@ -49,7 +49,7 @@ export const HELP = `Usage: uncoil init [options]
 
 init    Look at this project and say where tracing goes. Changes no files unless you pass --write.
 login   Sign in through your browser and save the API key for this folder.
-doctor  Check your API key, region and network, then send one test trace.
+doctor  Check your API key, region and network, send one test trace, then look for a run from your own agent. Exits 1 until one arrived.
 topics  List what your traces are about: topic names, counts and sample trace ids.
 cost    Show what each step of one run cost and how much repeated identical calls wasted.
 status  Show the project, key prefix and host in use, and whether the host accepts the key.

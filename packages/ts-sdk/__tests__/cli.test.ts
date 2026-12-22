@@ -201,6 +201,7 @@ describe("test-trace", () => {
     expect(sent.map((s) => s.spanType)).toEqual(["llm_call", "tool_call", "run_end"]);
     expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
     expect(result.url).toBe(`https://eu.cloud.uncoil.dev/dashboard/p1/runs/${result.runId}`);
+    expect(result.message).toContain("It is not from your agent.");
   });
 
   it("explains a rejected key like doctor does", async () => {

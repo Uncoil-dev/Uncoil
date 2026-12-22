@@ -5,7 +5,7 @@ import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
 
 export interface DoctorCheck {
-  id: "runtime" | "sdk" | "libraries" | "key" | "region" | "otlp" | "network" | "project" | "recent" | "trace";
+  id: "runtime" | "sdk" | "libraries" | "key" | "region" | "otlp" | "network" | "project" | "trace" | "agent";
   title: string;
   status: DoctorStatus;
   message: string;
@@ -26,6 +26,7 @@ export interface DoctorOptions {
 }
 
 export interface DoctorReport {
+  /** True only when every check passed, including that a run from your own agent arrived. */
   ok: boolean;
   host: string;
   checks: DoctorCheck[];
@@ -80,17 +81,36 @@ function errorText(error: unknown) {
   return err?.cause?.code || err?.cause?.message || err?.message || String(error);
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const SILENT_HINT = "Likely causes: the agent code never calls the SDK (or exits before it flushes), the app runs with a different UNCOIL_API_KEY than this one, the key points at another region or host, tracing is switched off in this environment, or the library you call is not one the SDK instruments.";
+/** The newest run from the project's own agent, as `/api/sdk/whoami?agentRun=1` returns it. Setup checks and test traces never count. */
+interface AgentRun { runId: string; name: string; startedAt: string; steps: number; bareCall: boolean; missingTools: boolean }
 
-/** Warns when the key has never been used, or not within the last 24 hours. Runs before the test trace so the doctor's own trace cannot hide a silent app. */
-function recentUse(lastUsedAt: number | null | undefined, now = Date.now()): DoctorCheck | undefined {
-  if (lastUsedAt === undefined) return undefined; // older servers do not report it
-  if (lastUsedAt === null) return { id: "recent", title: "Recent traces", status: "warn", message: "No trace has arrived with this key yet.", hint: SILENT_HINT };
-  const age = now - lastUsedAt;
-  if (age <= DAY_MS) return { id: "recent", title: "Recent traces", status: "ok", message: "A trace arrived with this key in the last 24 hours." };
-  const days = Math.floor(age / DAY_MS);
-  return { id: "recent", title: "Recent traces", status: "warn", message: `No trace has arrived with this key for ${days} day${days === 1 ? "" : "s"}.`, hint: SILENT_HINT };
+const GUIDE_URL = "https://uncoil.dev/docs/provider-integrations";
+const HOW_TO_GROUP = `Wrap the function that runs your agent with traceAgent(), and each tool call with span(name, fn, { type: "tool" }). For the Vercel AI SDK use uncoilMiddleware(), traceTools() and traceAgent(). Other frameworks: ${GUIDE_URL}. Then run your agent and this check again.`;
+
+function ago(ms: number) {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  if (minutes === 0) return "just now";
+  const [count, unit] = minutes < 60 ? [minutes, "minute"] : minutes < 2880 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / 1440), "day"];
+  return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+}
+
+/**
+ * Passes only on a run from the user's own agent, recorded as one run with its tools. The checks before it only prove the
+ * key and the connection. `run` is null when none arrived and undefined when the server could not say.
+ */
+function agentCheck(run: AgentRun | null | undefined, libraries: string[], now = Date.now()): DoctorCheck {
+  const fail = (message: string, hint: string): DoctorCheck => ({ id: "agent", title: "Your agent", status: "fail", message, hint });
+  if (run === undefined) return fail("Could not confirm that a run from your own agent has arrived.", "Run your agent once and look for its run on the Tracing page of your dashboard. The test trace above is not from your agent.");
+  if (run === null) {
+    const vercel = libraries.includes("ai") ? "You have the Vercel AI SDK installed, and init() does not see its calls: wrap the model with uncoilMiddleware(), the tools with traceTools() and the agent function with traceAgent(). " : "";
+    return fail("No run from your own agent has arrived in the last 7 days. The test trace does not count.", `Run your agent once, then run this check again. ${vercel}If it still finds nothing: the agent never calls the SDK or exits before it flushes, it runs with a different UNCOIL_API_KEY, tracing is switched off, or the library you call needs its own setup (${GUIDE_URL}).`);
+  }
+  const age = now - Date.parse(run.startedAt);
+  const seen = `${run.name ? `"${run.name}"` : run.runId}, ${ago(age)}, ${run.steps} step${run.steps === 1 ? "" : "s"}`;
+  if (!(age <= 24 * 60 * 60 * 1000)) return fail(`The newest run from your agent is too old to prove this setup (${seen}).`, "Run your agent once, then run this check again.");
+  if (run.bareCall) return fail(`The newest run is a single model call, not an agent run (${seen}). An agent that makes several calls is split into several runs this way, and its tools and their failures are missing.`, HOW_TO_GROUP);
+  if (run.missingTools) return fail(`Your agent used a tool in its newest run, but no tool step was recorded (${seen}), so a failing tool would not show.`, HOW_TO_GROUP);
+  return { id: "agent", title: "Your agent", status: "ok", message: `Newest run: ${seen}. Check that this is the run you just made.` };
 }
 
 /** True when OTEL_EXPORTER_OTLP_HEADERS carries an Authorization bearer token (header names are case-insensitive, values may be URL-encoded). */
@@ -136,6 +156,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   let runId: string | undefined;
   let traceUrl: string | undefined;
   let projectId: string | undefined;
+  let agentRun: AgentRun | null | undefined;
 
   const nodeMajor = Number(process.versions?.node?.split(".")[0]);
   if (typeof fetch !== "function" || nodeMajor < 18) {
@@ -193,8 +214,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   // Which project does this key send to? Older servers have no such route, so anything unexpected is skipped quietly.
   const expectedProject = (options.projectId || (process.env.UNCOIL_PROJECT_ID ?? process.env.TRACIFY_PROJECT_ID) || "").trim();
   try {
-    const response = await fetch(`${host}/api/sdk/whoami`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) });
-    const data = response.ok ? await response.json() as { projectId?: string; projectName?: string; lastUsedAt?: number | null } : null;
+    const response = await fetch(`${host}/api/sdk/whoami?agentRun=1`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) });
+    const data = response.ok ? await response.json() as { projectId?: string; projectName?: string; agentRun?: AgentRun | null } : null;
+    agentRun = data?.agentRun;
     if (data?.projectId) {
       if (expectedProject && expectedProject !== data.projectId) {
         add({ id: "project", title: "Project", status: "fail", message: `UNCOIL_PROJECT_ID points at a different project than this key ("${data.projectName ?? data.projectId}").`, hint: "Run `npx @uncoil.dev/sdk login` in this folder again so the key and project are saved together." });
@@ -202,13 +224,12 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
       }
       projectId = data.projectId;
       add({ id: "project", title: "Project", status: "ok", message: `Traces will land in: ${data.projectName ?? data.projectId}` });
-      const recent = recentUse(data.lastUsedAt);
-      if (recent) add(recent);
     }
   } catch { /* the trace check below reports connection problems */ }
 
   if (options.send === false) {
     add({ id: "trace", title: "Test trace", status: "skip", message: "Skipped (--no-send)." });
+    add(agentCheck(agentRun, libraries));
     return report();
   }
 
@@ -223,7 +244,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     createdAt: new Date(started).toISOString(),
     latencyMs: 1,
     input: "Setup check from uncoil doctor",
-    output: "If you can see this trace in your dashboard, the SDK is set up correctly.",
+    output: "Your key and connection work. This trace is from the setup check: it does not show that your own agent is traced.",
     tags: ["uncoil-doctor"],
     metadata: { source: "uncoil doctor", sdk: "ts" },
   };
@@ -253,6 +274,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   } catch (error) {
     add({ id: "trace", title: "Test trace", status: "fail", message: `The test trace could not be sent (${errorText(error)}).`, hint: `Check your connection and try again.${proxyNote}` });
   }
+  if (runId) add(agentCheck(agentRun, libraries));
   return report();
 }
 
@@ -267,7 +289,9 @@ export function formatReport(report: DoctorReport) {
     lines.push(`${MARKS[check.status]} ${check.title}: ${check.message}`);
     if (check.hint && check.status !== "ok") lines.push(`    Fix: ${check.hint}`);
   }
-  lines.push("", report.ok ? "All good. Your setup is ready to send traces." : "Something needs fixing; see the Fix lines above.");
+  const failed = report.checks.filter((check) => check.status === "fail").map((check) => check.id);
+  const connected = failed.length === 1 && failed[0] === "agent";
+  lines.push("", report.ok ? "All good. A run from your own agent arrived." : connected ? "Setup is not finished. The key and connection work, but your agent is not confirmed; see the Fix line above." : "Something needs fixing; see the Fix lines above.");
   lines.push("", `Not seeing your traces? Work through the checklist: ${TROUBLESHOOTING_URL}`);
   return lines.join("\n");
 }

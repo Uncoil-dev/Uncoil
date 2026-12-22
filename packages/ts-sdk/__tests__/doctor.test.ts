@@ -7,12 +7,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatReport, maskKey, runDoctor } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
+/** A healthy newest run, as the server reports it. */
+const agentRun = (extra: Record<string, unknown> = {}) => ({ runId: "run_1", name: "support", startedAt: new Date(Date.now() - 120_000).toISOString(), steps: 7, toolSteps: 3, bareCall: false, missingTools: false, ...extra });
+const whoamiUrl = (url: string) => new URL(url).pathname === "/api/sdk/whoami";
 let calls: Array<{ url: string; init?: any }> = [];
 function mockFetch(ingestStatus = 200, reach: "ok" | "down" = "ok") {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: any) => {
     calls.push({ url, init });
     if (url.endsWith("/api/ingest")) return new Response("{}", { status: ingestStatus });
+    if (whoamiUrl(url) && reach === "ok") return Response.json({ projectId: undefined, agentRun: agentRun() });
     if (reach === "down") throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
     return new Response("<html>", { status: 200 });
   }));
@@ -36,30 +40,43 @@ describe("setup checker", () => {
   });
   it("links to the test trace in the dashboard when the key's project is known", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-      url.endsWith("/api/sdk/whoami") ? Response.json({ projectId: "proj 1", projectName: "My agent" })
+      whoamiUrl(url) ? Response.json({ projectId: "proj 1", projectName: "My agent" })
         : url.endsWith("/api/ingest") ? new Response("{}", { status: 202 })
           : new Response("<html>")));
     const report = await runDoctor({ apiKey: KEY });
     expect(report.traceUrl).toBe(`https://eu.cloud.uncoil.dev/dashboard/proj%201/runs/${report.runId}`);
     expect(formatReport(report)).toContain(report.traceUrl);
   });
-  it("warns, with likely causes, when the key has sent nothing in the last 24 hours", async () => {
-    const stub = (lastUsedAt?: number | null) => vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-      url.endsWith("/api/sdk/whoami") ? Response.json({ projectId: "p1", projectName: "Agent", ...(lastUsedAt === undefined ? {} : { lastUsedAt }) })
+  /** Runs the check against a server that reports `run` as the newest agent run; `undefined` stands for one that cannot say. */
+  const against = async (run: unknown, send = true) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      whoamiUrl(url) ? Response.json({ projectId: "p1", projectName: "Agent", lastUsedAt: Date.now(), ...(run === undefined ? {} : { agentRun: run }) })
         : url.endsWith("/api/ingest") ? new Response("{}", { status: 202 })
           : new Response("<html>")));
-    stub(Date.now() - 3 * 24 * 60 * 60 * 1000);
-    const stale = await runDoctor({ apiKey: KEY });
-    const staleCheck = stale.checks.find((c) => c.id === "recent");
-    expect(staleCheck).toMatchObject({ status: "warn", message: expect.stringContaining("3 days") });
-    expect(staleCheck?.hint).toContain("different UNCOIL_API_KEY");
-    expect(stale.ok).toBe(true);
-    stub(null);
-    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBe("warn");
-    stub(Date.now() - 60 * 60 * 1000);
-    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBe("ok");
-    stub();
-    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBeUndefined();
+    const report = await runDoctor({ apiKey: KEY, send });
+    return { report, agent: report.checks.at(-1)!, text: formatReport(report) };
+  };
+  it.each([
+    ["no run from the agent", null, "No run from your own agent"],
+    ["a server that cannot say", undefined, "Could not confirm"],
+    ["an old run", agentRun({ startedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() }), "too old"],
+    ["one agent run split into bare model calls", agentRun({ bareCall: true, steps: 2 }), "single model call"],
+    ["a tool that ran without a step", agentRun({ missingTools: true, toolSteps: 0 }), "no tool step was recorded"],
+  ])("does not pass on %s, even though the key and the test trace work", async (_name, run, message) => {
+    for (const send of [true, false]) {
+      const { report, agent, text } = await against(run, send);
+      expect(report.ok).toBe(false);
+      expect(agent).toMatchObject({ id: "agent", status: "fail", message: expect.stringContaining(message) });
+      expect(agent.hint).toMatch(/run your agent/i);
+      expect(text).toContain("Setup is not finished");
+      expect(text).not.toContain("All good");
+    }
+  });
+  it("passes on the agent's own recent run and names it", async () => {
+    const { report, agent, text } = await against(agentRun());
+    expect(report.ok).toBe(true);
+    expect(agent.message).toContain('"support", 2 minutes ago, 7 steps');
+    expect(text).toContain("All good. A run from your own agent arrived.");
   });
 
   it("points to the missing-traces guide whether or not the check passed", async () => {
@@ -196,9 +213,9 @@ describe("setup checker against a local server", () => {
     const host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     return { host, seen, close: () => { server.closeAllConnections(); server.close(); } };
   }
-  const project = (res: ServerResponse) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ projectId: "p_real", projectName: "Support agent" })); };
+  const project = (res: ServerResponse) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ projectId: "p_real", projectName: "Support agent", agentRun: agentRun() })); };
   const route = (req: IncomingMessage, res: ServerResponse) => {
-    if (req.url === "/api/sdk/whoami") return project(res);
+    if (req.url === "/api/sdk/whoami?agentRun=1") return project(res);
     res.statusCode = req.url === "/api/ingest" ? 202 : 200;
     res.end("{}");
   };
@@ -229,11 +246,13 @@ describe("setup checker against a local server", () => {
     } finally { server.close(); }
   });
 
-  it("still sends the trace when an older server has no whoami route", async () => {
-    const server = await serve((req, res) => { res.statusCode = req.url === "/api/sdk/whoami" ? 404 : 202; res.end("{}"); });
+  it("still sends the trace when an older server has no whoami route, but does not call the setup done", async () => {
+    const server = await serve((req, res) => { res.statusCode = req.url?.startsWith("/api/sdk/whoami") ? 404 : 202; res.end("{}"); });
     try {
       const report = await runDoctor({ apiKey: KEY, host: server.host });
-      expect(report.ok).toBe(true);
+      expect(status(report, "trace")).toBe("ok");
+      expect(status(report, "agent")).toBe("fail");
+      expect(report.ok).toBe(false);
       expect(report.checks.find((c) => c.id === "project")).toBeUndefined();
       expect(report.traceUrl).toBeUndefined();
     } finally { server.close(); }

@@ -128,7 +128,7 @@ describe("login flow", () => {
   it("prints the next step after connecting", async () => {
     server("approved");
     const { lines } = await run(tmp());
-    expect(lines.at(-1)).toBe("Next: call init() once at startup, then run `npx @uncoil.dev/sdk doctor` to send a test trace.");
+    expect(lines.at(-1)).toBe("Next: call init() once at startup and run your agent, then run `npx @uncoil.dev/sdk doctor` to confirm its run arrived.");
   });
   it("points coding agents at their plugin instead of init() when the key goes to ~/.uncoil/.env", async () => {
     server("approved");
@@ -205,7 +205,7 @@ describe("login flow", () => {
 describe("doctor project check", () => {
   const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
   function stub(projectId: string) {
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/api/sdk/whoami") ? Response.json({ projectId, projectName: "My agent" }) : url.endsWith("/api/ingest") ? new Response("{}", { status: 202 }) : new Response("<html>")));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/api/sdk/whoami?") ? Response.json({ projectId, projectName: "My agent" }) : url.endsWith("/api/ingest") ? new Response("{}", { status: 202 }) : new Response("<html>")));
   }
   it("says where traces will land", async () => {
     stub("proj123");

@@ -1,8 +1,16 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from uncoil import doctor
 
 KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
+
+
+def agent_run(minutes=2, **extra):
+    """A healthy newest run, as the server reports it."""
+    started = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"runId": "run_1", "name": "support", "startedAt": started, "steps": 7, "toolSteps": 3, "bareCall": False, "missingTools": False, **extra}
 
 
 @pytest.fixture(autouse=True)
@@ -19,7 +27,10 @@ class Calls(list):
 def calls(monkeypatch):
     made = Calls()
 
-    def fake(ingest=200, reach="ok", whoami=None):
+    def fake(ingest=200, reach="ok", whoami="connected"):
+        if whoami == "connected":
+            whoami = {"projectId": "proj_1", "projectName": "My agent", "agentRun": agent_run()}
+
         def get_json(url, timeout, headers=None):
             made.append(("GET", url, headers, None))
             return whoami
@@ -65,14 +76,41 @@ def test_reports_the_project_traces_land_in(calls):
     result = doctor.run_doctor(api_key=KEY)
     project = next(c for c in result["checks"] if c["id"] == "project")
     assert project["status"] == "ok" and project["message"] == "Traces will land in: My agent"
-    whoami = next(c for c in calls if c[1].endswith("/api/sdk/whoami"))
+    whoami = next(c for c in calls if c[1].endswith("/api/sdk/whoami?agentRun=1"))
     assert whoami[2]["Authorization"] == f"Bearer {KEY}"
 
 
 def test_skips_the_project_check_when_the_server_does_not_say(calls):
+    calls.fake(whoami=None)
+    result = doctor.run_doctor(api_key=KEY)
+    assert status(result, "project") is None and status(result, "trace") == "ok"
+    assert status(result, "agent") == "fail" and not result["ok"]
+
+
+@pytest.mark.parametrize("send", [True, False])
+@pytest.mark.parametrize("extra,message", [
+    ({"agentRun": None}, "No run from your own agent"),
+    ({}, "Could not confirm"),
+    ({"agentRun": agent_run(minutes=3 * 1440)}, "too old"),
+    ({"agentRun": agent_run(bareCall=True, steps=2)}, "single model call"),
+    ({"agentRun": agent_run(missingTools=True, toolSteps=0)}, "no tool step was recorded"),
+])
+def test_does_not_pass_without_a_whole_run_from_the_agent(calls, extra, message, send):
+    calls.fake(whoami={"projectId": "proj_1", "projectName": "My agent", **extra})
+    result = doctor.run_doctor(api_key=KEY, send=send)
+    agent = result["checks"][-1]
+    assert not result["ok"] and agent["id"] == "agent" and agent["status"] == "fail"
+    assert message in agent["message"] and "run your agent" in agent["hint"].lower()
+    text = doctor.format_report(result)
+    assert "Setup is not finished" in text and "All good" not in text
+    assert doctor.main(["--key", KEY] + ([] if send else ["--no-send"])) == 1
+
+
+def test_passes_on_the_agents_own_recent_run_and_names_it(calls):
     calls.fake()
     result = doctor.run_doctor(api_key=KEY)
-    assert status(result, "project") is None and result["ok"]
+    assert result["ok"] and '"support", 2 minutes ago, 7 steps' in result["checks"][-1]["message"]
+    assert "All good. A run from your own agent arrived." in doctor.format_report(result)
 
 
 def test_reads_key_from_environment(calls, monkeypatch):

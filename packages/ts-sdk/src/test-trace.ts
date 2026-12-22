@@ -54,5 +54,5 @@ export async function runTestTrace(options: DoctorOptions = {}): Promise<TestTra
     if (response.ok) projectId = ((await response.json()) as { projectId?: string }).projectId;
   } catch { /* the run was sent; fall back to the dashboard root */ }
   const url = dashboardUrl({ region, host, projectId: projectId ?? options.projectId, runId: projectId || options.projectId ? runId : undefined });
-  return { ok: true, runId, url, message: `Sent a 3-step test run (model call, tool call, final answer).\nOpen it: ${url}` };
+  return { ok: true, runId, url, message: `Sent a 3-step test run (model call, tool call, final answer). Your key and connection work.\nOpen it: ${url}\nIt is not from your agent. Run your agent once, then \`npx @uncoil.dev/sdk doctor\` to confirm its run arrived.` };
 }

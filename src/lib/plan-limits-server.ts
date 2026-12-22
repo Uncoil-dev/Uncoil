@@ -3,7 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
-import { consumeRateLimit, reserveQuota, returnRateLimit } from "@/lib/redis-cache";
+import { consumeRateLimit, peekRateLimit, reserveQuota, returnRateLimit } from "@/lib/redis-cache";
 
 /** Which usage counters a request was really charged on. */
 export type PlanReservation = { day: boolean; month: boolean };
@@ -27,6 +27,7 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
       if (daily.allowed) reserved.day = true;
       if (!daily.allowed) {
         void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free account hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`);
+        await reportDayLimit(project, counter, month, spanLimit);
         const retryAfterSeconds = secondsUntilNextDay(month);
         return Response.json(
           { error: `This Free account reached its daily limit of ${dayLimit.toLocaleString("en-US")} spans. New data is saved again after midnight UTC, or upgrade now: ${UPGRADE_URL}`, code: "daily_limit_reached", limit: dayLimit, retryAfterSeconds, upgradeUrl: UPGRADE_URL },
@@ -75,6 +76,23 @@ async function reportPausedAccount(project: { _id: unknown }, counter: string) {
     await getConvexClient().mutation(api.usageNotices.reportPaused, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: project._id as Id<"projects"> });
   } catch (error) {
     console.warn("Paused account email could not be requested:", error);
+  }
+}
+
+/**
+ * Asks Convex to email the owner that the daily limit turned data away. Asked at most once an hour per account; Convex sends one
+ * email a month. When the month's spans are used up too, saving does not start again at midnight, so the paused email goes out instead.
+ * Never throws.
+ */
+async function reportDayLimit(project: { _id: unknown }, counter: string, at: Date, monthLimit: number) {
+  try {
+    const first = await consumeRateLimit(`day-limit-notice:${counter}`, 1, 1, 3600);
+    if (!first.allowed) return;
+    const { used } = await peekRateLimit(`ingest-month:${counter}:${monthKey(at)}`, monthLimit);
+    if (used >= monthLimit) return await reportPausedAccount(project, counter);
+    await getConvexClient().mutation(api.usageNotices.reportDayLimit, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: project._id as Id<"projects">, at: at.getTime() });
+  } catch (error) {
+    console.warn("Daily limit email could not be requested:", error);
   }
 }
 

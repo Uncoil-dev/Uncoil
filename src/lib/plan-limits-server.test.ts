@@ -6,7 +6,7 @@ import test, { beforeEach } from "node:test";
 // resolve, so a resolve hook swaps the I/O ones for stubs. The pure
 // plan-limits module is used for real.
 const stubs: Record<string, string> = {
-  "convex/_generated/api": `export const api = { projects: { pauseApiKeyForAbuse: "pause" }, usageNotices: { reportPaused: "reportPaused" } };`,
+  "convex/_generated/api": `export const api = { projects: { pauseApiKeyForAbuse: "pause" }, usageNotices: { reportPaused: "reportPaused", reportDayLimit: "reportDayLimit" } };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
       mutation: async (...args) => { globalThis.__mutations.push(args); },
@@ -17,8 +17,10 @@ const stubs: Record<string, string> = {
     export const consumeRateLimit = async (key, amount, limit, window) => {
       globalThis.__calls.push({ key, amount, limit, window });
       if (globalThis.__redisDown) throw new Error("redis down");
-      const rule = globalThis.__deny.find((prefix) => key.startsWith(prefix));
-      return { allowed: !rule };
+      if (globalThis.__deny.some((prefix) => key.startsWith(prefix))) return { allowed: false };
+      const used = (globalThis.__counters.get(key) ?? 0) + amount;
+      globalThis.__counters.set(key, used);
+      return { allowed: used <= limit, used };
     };
     // Same rules as the Redis script: reserve only when the whole amount fits, a refusal changes nothing, a return never goes below zero.
     export const reserveQuota = async (key, amount, limit, window) => {
@@ -29,6 +31,10 @@ const stubs: Record<string, string> = {
       if (current + amount > limit) return { allowed: false, used: current, remaining: Math.max(0, limit - current) };
       globalThis.__counters.set(key, current + amount);
       return { allowed: true, used: current + amount, remaining: limit - current - amount };
+    };
+    export const peekRateLimit = async (key, limit) => {
+      const used = globalThis.__counters.get(key) ?? 0;
+      return { used, limit, remaining: limit - used, resetSeconds: 60 };
     };
     export const returnRateLimit = async (key, amount) => {
       globalThis.__returned.push({ key, amount });
@@ -113,7 +119,7 @@ test("a request refused on the monthly limit gives its daily charge back", async
   assert.deepEqual(reserved, { day: false, month: false });
 });
 
-test("a Free account refused at the monthly limit is reported for its paused email, a paid or daily refusal is not", async () => {
+test("a Free account refused at the monthly limit is reported for its paused email, a paid refusal is not", async () => {
   g.__deny = ["ingest-month:"];
   await planLimitResponse({ ...free, ownerId: "o1" }, 1);
   assert.deepEqual(g.__mutations.map(([name, args]) => [name, (args as { projectId: string }).projectId]), [["reportPaused", "p1"]]);
@@ -122,9 +128,24 @@ test("a Free account refused at the monthly limit is reported for its paused ema
   await planLimitResponse({ ...free, ownerId: "o1" }, 1);
   g.__deny = ["ingest-month:"];
   await planLimitResponse({ _id: "p2", planTier: "pro", ownerId: "o2" }, 1);
-  g.__deny = ["ingest-day:"];
-  await planLimitResponse({ ...free, ownerId: "o3" }, 1);
   assert.equal(g.__mutations.length, 1);
+});
+
+test("a daily refusal asks for its own email once an hour per account, with the time of the request", async () => {
+  const at = new Date("2026-12-31T23:59:59Z");
+  g.__counters.set("ingest-day:acct:o1:2026-12-31", FREE_DAILY_SPAN_LIMIT);
+  for (const _id of ["p1", "p2", "p1"]) assert.equal((await planLimitResponse({ ...free, _id, ownerId: "o1" }, 1, at))?.status, 429);
+  assert.deepEqual(g.__mutations.map(([name, args]) => [name, (args as { projectId: string }).projectId, (args as { at: number }).at]), [["reportDayLimit", "p1", at.getTime()]]);
+  await planLimitResponse({ _id: "p3", planTier: "pro", ownerId: "o1" }, 1, at);
+  assert.equal(g.__mutations.length, 1);
+});
+
+test("a daily refusal with the month used up too asks for the paused email, since midnight changes nothing", async () => {
+  const at = new Date("2026-12-10T12:00:00Z");
+  g.__counters.set("ingest-day:acct:o1:2026-12-10", FREE_DAILY_SPAN_LIMIT);
+  g.__counters.set("ingest-month:acct:o1:2026-12", 50_000);
+  await planLimitResponse({ ...free, ownerId: "o1" }, 1, at);
+  assert.deepEqual(g.__mutations.map(([name]) => name), ["reportPaused"]);
 });
 
 test("a request refused on the daily limit charged nothing", async () => {

@@ -534,6 +534,12 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
 
+  // Month (UTC, "2026-11") in which a Free account was last emailed that it hit the daily span limit. One row per account, so deleting a project never brings a second email.
+  dayLimitEmails: defineTable({
+    ownerId: v.string(),
+    month: v.string(),
+  }).index("by_ownerId", ["ownerId"]),
+
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
     projectId: v.id("projects"),

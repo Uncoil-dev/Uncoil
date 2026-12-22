@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -93,4 +93,17 @@ test("failure email carries the likely cause and fix when the error matches a kn
   assert.ok(email.html.includes("Open the run to fix it"));
   const plain = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "boom", cameBack: false, unsubscribe: "https://x", origin });
   assert.ok(!plain.html.includes("Why it failed") && !plain.text.includes("Fix:"));
+});
+
+test("daily limit email says what is not saved, when saving starts again and has one button to the project's plans", () => {
+  const args = { projectName: "<b>Bot</b>", projectId: "p 1", projects: 1, trial: true, at: Date.parse("2026-12-31T23:30:00Z"), origin };
+  const email = renderDayLimitEmail(args);
+  for (const body of [email.html, email.text]) {
+    for (const part of ["10,000 spans a day", "Friday, January 1, 00:00 UTC", "$19 a month for 200k spans", "first 7 days are free", `${origin}/dashboard/p%201/billing`, `${origin}/dashboard/account?tab=email`]) assert.ok(body.includes(part), part);
+  }
+  assert.ok(!email.html.includes("<b>Bot</b>"));
+  assert.equal(email.html.match(/&rarr;<\/a>/g)?.length, 1, "one button");
+  const several = renderDayLimitEmail({ ...args, projects: 2, trial: false });
+  assert.match(several.text, /Your 2 projects share that limit/);
+  assert.ok(!/days are free/.test(several.text), "an account that had its trial is not offered another");
 });

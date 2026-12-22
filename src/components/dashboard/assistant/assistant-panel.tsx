@@ -10,6 +10,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { projectCreateError } from "@/lib/project-errors";
 import { ASK_EVENT } from "@/lib/assistant-ask";
+import { splitUpgradeUrl } from "@/lib/plan-limits";
 import { describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
 
 type Status = "pending" | "running" | "done" | "denied" | "failed";
@@ -269,7 +270,8 @@ export function DashboardAssistant() {
       setMessages(next);
       if (message.kind === "assistant" && message.action && TOOL_RISK[message.action.tool] === "none") await run(next, next.length - 1, message.action);
     } catch (error) {
-      setMessages([...history, { kind: "result", text: error instanceof Error ? error.message : "Something went wrong. Try again.", ok: false }]);
+      const { text, upgrade } = splitUpgradeUrl(error instanceof Error ? error.message : "Something went wrong. Try again.");
+      setMessages([...history, { kind: "result", text, ok: false, ...(upgrade ? { href: currentId ? tracingHref(currentId, "billing") : "/pricing", linkLabel: "See plans" } : {}) }]);
     } finally {
       setBusy(false);
       setLive("");

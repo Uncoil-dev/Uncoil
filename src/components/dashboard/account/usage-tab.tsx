@@ -1,5 +1,6 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
@@ -65,7 +66,9 @@ function ProjectUsage({ projectId, name, tier }: { projectId: string; name: stri
 /** Account > Usage: this month's spans for every project the person can open, against each project's plan. */
 export function UsageTab() {
   const projects = useQuery(api.projects.getProjectsByUserOrOrg);
-  if (projects === undefined) return <div className="h-32 animate-pulse border border-[#1F242C] bg-[#0E1115]" />;
+  // The projects can already be loaded by the time React takes over the server's page, which only has the placeholder. The first render must match it.
+  const hydrated = useSyncExternalStore(() => () => undefined, () => true, () => false);
+  if (!hydrated || projects === undefined) return <div className="h-32 animate-pulse border border-[#1F242C] bg-[#0E1115]" />;
   if (projects.length === 0) return <p className="text-sm text-[#8B93A1]">No projects yet. Usage appears here once you create one.</p>;
   return (
     <div className="space-y-4">

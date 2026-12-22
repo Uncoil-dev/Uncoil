@@ -5,13 +5,15 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { roleCanChange } from "./memberRoles";
-import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
-import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
+import { postJson, sendEmail, type DeliveryResult } from "./notify";
+import { runCostText, slackPayload, webhookPayload, type AlertEvent, type AlertRun, siteBase } from "./alertMessages";
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, topRunIdsAt, type SpikeRun } from "./alertMetrics";
 import { loadStats, loadTopRuns } from "./alertStats";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { alertRunsLink } from "../src/lib/alert-links";
+import { renderAlertEmail } from "../src/lib/email-templates";
 import { isInternalProject } from "../src/lib/internal-test";
 
 const metricValidator = v.union(
@@ -132,6 +134,27 @@ export const hasAny = query({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return false;
     return Boolean(await ctx.db.query("alertRules").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first());
+  },
+});
+
+/** Rules over their limit right now, newest first. A rule someone snoozed, or whose alert they muted or closed, is left out: they have seen it. */
+export const firing = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return [];
+    const now = Date.now();
+    const rules = await ctx.db.query("alertRules").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_RULES_PER_PROJECT);
+    const found = await Promise.all(rules.map(async (rule) => {
+      if (!rule.enabled || rule.state !== "firing" || (rule.snoozedUntil ?? 0) > now) return [];
+      const alert = await ctx.db.query("alerts").withIndex("by_ruleId", (q) => q.eq("ruleId", rule._id)).order("desc").first();
+      if (!alert || (alert.state ?? "active") !== "active") return [];
+      const said = describeBreach(rule, rule.lastValue ?? 0).slice(rule.name.length + 2);
+      return [{ ruleId: rule._id, name: rule.name, metric: rule.metric, environment: rule.environment, message: said.charAt(0).toUpperCase() + said.slice(1), triggeredAt: alert.triggeredAt }];
+    }));
+    return found.flat().sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt));
   },
 });
 
@@ -357,10 +380,11 @@ export const measure = internalQuery({
 
 /** Acts on one measured rule. Opens an alert when it first goes over its limit and closes it when it recovers. */
 export const evaluate = internalMutation({
-  args: { ruleId: v.id("alertRules"), value: v.number(), over: v.boolean(), runs: v.array(v.object({ runId: v.string(), costUsd: v.number(), status: v.string() })) },
-  handler: async (ctx, { ruleId, value, over, runs }): Promise<{ fired: true; silenced?: "snoozed" | "quiet_hours"; message: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; runs: SpikeRun[] } | { fired: false; resolved?: { silent?: boolean; message: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string } }> => {
+  args: { ruleId: v.id("alertRules"), value: v.number(), over: v.boolean(), runs: v.array(v.object({ runId: v.string(), costUsd: v.number(), status: v.string(), error: v.optional(v.string()) })) },
+  handler: async (ctx, { ruleId, value, over, runs }): Promise<{ fired: true; silenced?: "snoozed" | "quiet_hours"; message: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; projectName: string; environment?: string; runs: SpikeRun[] } | { fired: false; resolved?: { silent?: boolean; message: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; projectName: string } }> => {
     const rule = await ctx.db.get(ruleId);
     if (!rule || !rule.enabled) return { fired: false };
+    const projectName = (await ctx.db.get(rule.projectId))?.name ?? "";
     const now = Date.now();
     await ctx.db.patch(ruleId, { lastValue: value, lastCheckedAt: now });
     const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", rule.projectId)).unique();
@@ -371,7 +395,7 @@ export const evaluate = internalMutation({
       const message = describeBreach(rule, value);
       await ctx.db.patch(ruleId, { state: "firing", lastFiredAt: now });
       await ctx.db.insert("alerts", { projectId: rule.projectId, ruleId, runId: `rule:${ruleId}:${now}`, type: rule.metric, message, triggeredAt: new Date(now).toISOString(), state: "active", silencedBy: silenced });
-      return { fired: true, silenced, message, emailTo: rule.emailTo, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, runs };
+      return { fired: true, silenced, message, emailTo: rule.emailTo, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, projectName, environment: rule.environment, runs };
     }
     if (!over && rule.state === "firing") {
       await ctx.db.patch(ruleId, { state: "ok" });
@@ -382,7 +406,7 @@ export const evaluate = internalMutation({
         if (alert.silencedBy) silent = true;
         await ctx.db.patch(alert._id, { state: "resolved", resolvedAt: now });
       }
-      return { fired: false, resolved: { silent, message: `Back under its limit. ${describeBreach(rule, value)}`, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId } };
+      return { fired: false, resolved: { silent, message: `Back under its limit. ${describeBreach(rule, value)}`, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, projectName } };
     }
     return { fired: false };
   },
@@ -390,15 +414,6 @@ export const evaluate = internalMutation({
 
 function dashboardUrl(projectId: string) {
   return `${SITE}/dashboard/${projectId}/alerts`;
-}
-
-/** Plain-text and HTML bodies for a fired-alert email, linking to the project's alerts page. */
-export function alertEmailBody(message: string, projectId: string) {
-  const url = dashboardUrl(projectId);
-  return {
-    text: `${message}\n\nOpen your Uncoil dashboard to see what happened: ${url}`,
-    html: `<p>${escapeHtml(message)}</p><p><a href="${escapeHtml(url)}">Open your Uncoil dashboard</a> to see what happened.</p>`,
-  };
 }
 
 /** Writes one delivery row and keeps only the newest few per rule. */
@@ -412,12 +427,12 @@ export const recordDelivery = internalMutation({
   },
 });
 
-type Targets = { slackUrl?: string; webhookUrl?: string; name: string; metric: string; threshold: number; projectId: string };
+type Targets = { slackUrl?: string; webhookUrl?: string; name: string; metric: string; threshold: number; projectId: string; projectName: string };
 
 /** Sends the Slack and webhook messages for one event and records how each one went. */
-async function sendToDestinations(ctx: { runMutation: (ref: typeof internal.alertRules.recordDelivery, args: never) => Promise<unknown> }, ruleId: Id<"alertRules">, kind: "fired" | "resolved" | "test", target: Targets, message: string, value: number | undefined, urls: { slack?: string; webhook?: string; webhookSecret?: string }, runs: SpikeRun[] = []): Promise<{ slack?: DeliveryResult; webhook?: DeliveryResult }> {
+async function sendToDestinations(ctx: { runMutation: (ref: typeof internal.alertRules.recordDelivery, args: never) => Promise<unknown> }, ruleId: Id<"alertRules">, kind: "fired" | "resolved" | "test", target: Targets, message: string, value: number | undefined, urls: { slack?: string; webhook?: string; webhookSecret?: string }, runs: AlertRun[] = []): Promise<{ slack?: DeliveryResult; webhook?: DeliveryResult }> {
   const event: AlertEvent = kind === "fired" ? "alert.fired" : kind === "resolved" ? "alert.resolved" : "alert.test";
-  const info = { event, ruleId, ruleName: target.name, metric: target.metric, threshold: target.threshold, value, message, projectId: target.projectId, dashboardUrl: dashboardUrl(target.projectId), at: new Date().toISOString(), runs: runs.map((run) => ({ ...run, url: runUrl(`${SITE}/dashboard/${target.projectId}`, run.runId) })) };
+  const info = { event, ruleId, ruleName: target.name, metric: target.metric, threshold: target.threshold, value, message, projectId: target.projectId, projectName: target.projectName, dashboardUrl: dashboardUrl(target.projectId), at: new Date().toISOString(), runs };
   const [slack, webhook] = await Promise.all([
     urls.slack ? postJson("slack", urls.slack, slackPayload(info)) : undefined,
     urls.webhook ? postJson("webhook", urls.webhook, webhookPayload(info), undefined, urls.webhookSecret) : undefined,
@@ -470,18 +485,19 @@ async function act(ctx: ActionCtx, reading: Reading) {
       return;
     }
     if (result.silenced) return;
+    const runs: AlertRun[] = result.runs.map((run) => ({ ...run, url: runUrl(`${SITE}/dashboard/${result.projectId}`, run.runId) }));
     const sends: Promise<unknown>[] = [];
     if (result.emailTo.length > 0) {
       sends.push(sendEmail({
         to: result.emailTo,
-        subject: `Uncoil alert: ${result.name}`,
-        ...alertEmailBody(result.message, result.projectId),
+        ...renderAlertEmail({ projectName: result.projectName, projectId: result.projectId, ruleName: result.name, message: result.message, runs: runs.map((run) => ({ ...run, cost: runCostText(run) })), runsLink: alertRunsLink(result.projectId, result), origin: SITE }),
         idempotencyKey: `alert-${ruleId}-${Date.now()}`,
       }));
     }
-    if (result.slackUrl || result.webhookUrl) sends.push(sendToDestinations(ctx, ruleId, "fired", result, result.message, result.value, { slack: result.slackUrl, webhook: result.webhookUrl, webhookSecret: result.webhookSecret }, result.runs));
+    if (result.slackUrl || result.webhookUrl) sends.push(sendToDestinations(ctx, ruleId, "fired", result, result.message, result.value, { slack: result.slackUrl, webhook: result.webhookUrl, webhookSecret: result.webhookSecret }, runs));
     await Promise.all(sends);
-    const data = { ruleId, metric: result.metric, value: result.value, threshold: result.threshold };
+    // GitHub takes at most ten fields in one event: these six and the four buildDelivery adds.
+    const data = { ruleId, metric: result.metric, value: result.value, threshold: result.threshold, projectName: result.projectName, runs };
     await ctx.runAction(internal.automationRuntime.dispatch, { projectId: result.projectId as Id<"projects">, source: "alert.created", title: result.name, message: result.message, data });
     if (result.metric === "cost_usd") await ctx.runAction(internal.automationRuntime.dispatch, { projectId: result.projectId as Id<"projects">, source: "cost.threshold", title: result.name, message: result.message, data });
   } catch (error) {
@@ -498,7 +514,7 @@ export const loadForTest = internalQuery({
     await requireProject(ctx, rule.projectId);
     const recent = await ctx.db.query("alertDeliveries").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).order("desc").take(4);
     const justTested = recent.some((item) => item.kind === "test" && Date.now() - item.at < 5_000);
-    return { name: rule.name, metric: rule.metric, threshold: rule.threshold, projectId: rule.projectId as string, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, justTested };
+    return { name: rule.name, metric: rule.metric, threshold: rule.threshold, projectId: rule.projectId as string, projectName: (await ctx.db.get(rule.projectId))?.name ?? "", slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, justTested };
   },
 });
 
@@ -513,7 +529,7 @@ type TestOutcome = { slack?: DeliveryResult; webhook?: DeliveryResult };
 export const sendTest = action({
   args: { ruleId: v.id("alertRules") },
   handler: async (ctx, { ruleId }): Promise<TestOutcome> => {
-    const rule: { name: string; metric: string; threshold: number; projectId: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; justTested: boolean } = await ctx.runQuery(internal.alertRules.loadForTest, { ruleId });
+    const rule: { name: string; metric: string; threshold: number; projectId: string; projectName: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; justTested: boolean } = await ctx.runQuery(internal.alertRules.loadForTest, { ruleId });
     if (!rule.slackUrl && !rule.webhookUrl) throw new Error("This rule has no Slack or webhook link to test");
     if (rule.justTested) throw new Error("A test was just sent. Wait a few seconds and try again.");
     return await sendToDestinations(ctx, ruleId, "test", rule, `This is a test from Uncoil for "${rule.name}". Real alerts will look like this.`, undefined, { slack: rule.slackUrl, webhook: rule.webhookUrl, webhookSecret: rule.webhookSecret });

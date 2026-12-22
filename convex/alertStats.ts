@@ -3,6 +3,8 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { MINUTE, addDuration, mergeTop, type AlertMetric, type MinuteStats, type SpikeRun, type TopRuns } from "./alertMetrics";
+import { noErrorMessage } from "../src/lib/run-failed-message";
+import { redactErrorText } from "../src/lib/redaction";
 
 /**
  * Small per-project counters that alert rules read instead of run documents. One row covers five minutes of one
@@ -26,6 +28,8 @@ const FOLD_PAGE = 1_000;
 export const FOLD_DELAY_MS = 5_000;
 /** Runs used for a project whose counters are not built yet. */
 const FALLBACK_RUNS = 2_000;
+/** Longest error shown per run, as in the failed-run email. */
+const MAX_ERROR_CHARS = 300;
 
 type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "failedAt" | "failedSteps" | "failedRoots" | "environment">;
 type Step = { at: number; costUsd: number; failedSteps: number };
@@ -301,6 +305,15 @@ export function minutesFromRuns(runs: Run[], now: number) {
   return byMinute(countChanges(changes, now), [], changes);
 }
 
+/** What a failed run said went wrong, from its failed-run alert. Hidden again here: the text is about to leave Uncoil, and an alert made by hand is stored as typed. */
+async function runError(ctx: QueryCtx, projectId: Id<"projects">, runId: string) {
+  const alerts = await ctx.db.query("alerts").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId)).take(50);
+  const message = alerts.find((alert) => alert.type === "run_failed")?.message.trim();
+  if (!message || message === noErrorMessage(runId)) return undefined;
+  const shown = redactErrorText(message).replace(/\s+/g, " ");
+  return shown.length > MAX_ERROR_CHARS ? `${shown.slice(0, MAX_ERROR_CHARS - 1)}…` : shown;
+}
+
 /** The runs behind an alert, worst first. A run that has recovered since, or was deleted, is left out. */
 export async function loadTopRuns(ctx: QueryCtx, projectId: Id<"projects">, metric: AlertMetric, runIds: string[], limit = 3): Promise<SpikeRun[]> {
   const found: SpikeRun[] = [];
@@ -308,7 +321,8 @@ export async function loadTopRuns(ctx: QueryCtx, projectId: Id<"projects">, metr
     if (found.length >= limit) break;
     const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId)).unique();
     if (!run || (metric.startsWith("failed_runs") && run.status !== "failed")) continue;
-    found.push({ runId, costUsd: Math.round(finite(run.totalCostUsd) * 100) / 100, status: run.status });
+    const error = run.status === "failed" && metric.startsWith("failed_") ? await runError(ctx, projectId, runId) : undefined;
+    found.push({ runId, costUsd: Math.round(finite(run.totalCostUsd) * 100) / 100, status: run.status, ...(error ? { error } : {}) });
   }
   return found;
 }

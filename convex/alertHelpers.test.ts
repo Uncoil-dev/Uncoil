@@ -92,6 +92,7 @@ test("webhookPayload maps fields and defaults missing ones to null", () => {
     value: 7,
     message: info.message,
     projectId: "proj_1",
+    projectName: null,
     dashboardUrl: info.dashboardUrl,
     firedAt: info.at,
     runs: [],
@@ -132,3 +133,15 @@ test("runAlertTeamsPayload upper-cases the label and links to the trace", () => 
   assert.equal(card.potentialAction[0].targets[0].uri, "https://example.com/r/1");
 });
 
+test("chat messages name the project and give each run's error, escaped and within Slack's limits", () => {
+  const runs = [{ ...spikeRuns[0], error: `Bad <input> ${"&".repeat(900)}` }, { ...spikeRuns[1], error: "Timed out" }];
+  const text = (slackPayload({ ...info, projectName: "Bot <a>", runs }).blocks[0] as { text: { text: string } }).text.text;
+  assert.match(text, /\nProject: Bot &lt;a&gt;\nToo many/);
+  assert.match(text, /failed · Bad &lt;input&gt; (&amp;)+…\n/);
+  assert.match(text, /completed · Timed out$/);
+  assert.ok(text.split("\n").every((line) => line.length <= 500));
+  assert.equal(webhookPayload({ ...info, projectName: "Bot", runs }).projectName, "Bot");
+  const failed = { label: "run failed", projectName: "Bot", message: "boom", runUrl: "https://example.com/r" };
+  assert.match((runAlertSlackPayload(failed).blocks[0] as { text: { text: string } }).text.text, /\nProject: Bot\nboom$/);
+  assert.deepEqual(runAlertTeamsPayload(failed).sections, [{ facts: [{ name: "Project", value: "Bot" }] }]);
+});

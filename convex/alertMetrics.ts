@@ -1,7 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type AlertMetric = Doc<"alertRules">["metric"];
-export type SpikeRun = { runId: string; costUsd: number; status: string };
+export type SpikeRun = { runId: string; costUsd: number; status: string; /** What a failed run said went wrong, with secrets hidden. */ error?: string };
 export type TopRuns = Doc<"alertStats">["top"];
 /** What happened in one minute of one environment. `at` is the start of the minute. */
 export type MinuteStats = {

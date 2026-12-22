@@ -134,3 +134,31 @@ export function renderFailureEmail(args: { projectName: string; projectId: strin
   const text = `${args.cameBack ? `An error you marked resolved came back in "${project}".` : `A run in "${project}" failed.`}\n\nError: ${error}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\nOpen the run: ${run}\n\nYou get at most one of these an hour, per project you own. Stop failure emails: ${args.unsubscribe}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: args.cameBack ? `Uncoil: an error came back in ${project}` : `Uncoil: a run failed in ${project}`, html, text };
 }
+
+/**
+ * Tells the addresses on an alert rule what went over its limit: the project, the newest error and a button to the run
+ * behind it. A rule with no single run to blame opens the list of runs it looked at.
+ */
+export function renderAlertEmail(args: { projectName: string; projectId: string; ruleName: string; message: string; runs: { runId: string; cost: string; status: string; error?: string }[]; runsLink: { label: string; href: string }; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const base = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}`;
+  const runUrl = (runId: string) => `${base}/tracing/${encodeURIComponent(runId)}`;
+  const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+  const about = (run: (typeof args.runs)[number]) => `${run.cost}, ${run.status}`;
+  const lead = args.runs.find((run) => run.error) ?? args.runs[0];
+  const others = args.runs.filter((run) => run !== lead);
+  const fix = lead?.error ? suggestGroupFix({ message: lead.error }) : null;
+  const main = lead ? { label: fix ? "Open the run to fix it" : "Open the run", url: runUrl(lead.runId) } : { label: args.runsLink.label, url: `${args.origin}${args.runsLink.href}` };
+  const all = `${args.origin}${args.runsLink.href}`;
+  const panelTitle = lead?.error ? "Error" : "Run behind it";
+  const panelLine = lead ? lead.error ?? `${short(lead.runId, 60)}: ${about(lead)}` : "";
+  const line = (run: (typeof args.runs)[number]) => (run.error ? (run.error === lead?.error ? "same error" : short(run.error, 90)) : about(run));
+  const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(label)}</a>`;
+  const paragraph = (html: string) => `<p style="margin:16px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;word-break:break-word;">${html}</p>`;
+  const more = others.length ? paragraph(`Also behind this alert:${others.map((run) => `<br>${link(short(run.runId, 40), runUrl(run.runId))}: ${escapeHtml(line(run))}`).join("")}`) : "";
+  const list = lead ? paragraph(link(args.runsLink.label, all)) : "";
+  const content = `${lead ? codePanel(panelTitle, [panelLine], true) : ""}${fix ? fixPanel(fix) : ""}<div style="height:16px;"></div>${button(main.label, main.url)}<div style="height:12px;"></div>${more}${list}${signoff()}`;
+  const html = shell({ tag: "Alert", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `An alert ${mark("fired.")}`, intro: `In <strong>${escapeHtml(project)}</strong>. ${escapeHtml(args.message)}`, content, footer: `You get this because your address is on the alert rule "${escapeHtml(args.ruleName)}". Change or pause it on the <a href="${escapeHtml(`${base}/alerts`)}" style="color:${YELLOW};">Alerts page</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `An alert fired in "${project}".\n\n${args.message}${lead ? `\n\n${panelTitle}: ${panelLine}` : ""}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\n${main.label}: ${main.url}${others.length ? `\n\nAlso behind this alert:\n${others.map((run) => `${line(run)}\n${runUrl(run.runId)}`).join("\n")}` : ""}${lead ? `\n\n${args.runsLink.label}: ${all}` : ""}\n\nYou get this because your address is on the alert rule "${args.ruleName}". Change or pause it: ${base}/alerts\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil alert: ${args.ruleName} in ${project}`, html, text };
+}

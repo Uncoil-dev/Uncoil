@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { slackProjectLine, slackRunList, type AlertRun } from "./alertMessages";
 
 export type AutomationEvent = { source: string; title: string; message: string; data?: Record<string, unknown> };
 
@@ -11,7 +12,7 @@ const THROTTLE_MS: Record<string, number> = { "run.failed": 60_000 };
 export function buildDelivery(actionType: string, destination: string, event: AutomationEvent, projectId: string, at: string) {
   const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": "Uncoil-Automations/1.0" };
   if (actionType === "slack") {
-    return { url: destination, headers, body: { text: `:zap: *${event.title}*\n${event.message}` } };
+    return { url: destination, headers, body: { text: `:zap: *${event.title}*\n${slackProjectLine(event.data?.projectName as string | undefined)}${event.message}${slackRunList(event.data?.runs as AlertRun[] | undefined)}` } };
   }
   if (actionType === "github_dispatch") {
     const token = process.env.AUTOMATIONS_GITHUB_TOKEN;

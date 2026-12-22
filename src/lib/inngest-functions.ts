@@ -11,6 +11,7 @@ import { recordJobRun } from "@/lib/job-health";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
 import { redactErrorText } from "./redaction.ts";
+import { noErrorMessage } from "./run-failed-message.ts";
 import { runRetention } from "@/lib/retention-job";
 import { convexSiteUrl } from "./convex-site-url.ts";
 
@@ -150,7 +151,7 @@ export const processSpan = inngest.createFunction(
  */
 function failedRunMessage(span: { runId?: unknown; errorType?: unknown; errorMessage?: unknown }): string {
   const text = [span.errorType, span.errorMessage].map((part) => (typeof part === "string" ? part.trim() : "")).filter(Boolean).join(": ");
-  if (!text) return `Run ${String(span.runId)} encountered an error span.`;
+  if (!text) return noErrorMessage(String(span.runId));
   const shown = redactErrorText(text);
   return shown.length > 500 ? `${shown.slice(0, 499)}…` : shown;
 }

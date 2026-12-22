@@ -89,11 +89,11 @@ export const dataLocations: readonly DataLocation[] = [
     note: "Page visits and clicks. Off until you accept it in the cookie banner.",
   },
   {
-    what: "AI checks",
+    what: "AI checks and search by meaning",
     where: "OpenAI, or the AI key you add",
     place: "United States (OpenAI)",
     eu: "no",
-    note: "Only the run text a check needs, when you run one or switch on automatic checks.",
+    note: "Only the run text a check needs, when you run one or switch on automatic checks. Search by meaning sends the first message of the runs it searches, always to OpenAI.",
   },
   {
     what: "Ask AI, the dashboard assistant, error explanations and plain-words search",

@@ -19,8 +19,10 @@ import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/reda
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
-import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, getStrings, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
+import { TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
+import { getStoredUsage } from "@/lib/tinybird";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -31,6 +33,12 @@ const STORE_SPANS_PER_RUN_CONCURRENCY = 4;
 /** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
+/**
+ * Spans this server stored while Redis could not remember them, oldest first. An exporter that sends them again
+ * soon after is still recognized; the list is bounded and is lost on a restart.
+ */
+const storedUnremembered = new Set<string>();
+const MAX_UNREMEMBERED_SPANS = 20_000;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
 // ─── OTLP protobuf-JSON types ────────────────────────────────────
@@ -209,6 +217,13 @@ function semconvMessages(value: string, isInput: boolean): string {
   return messages.length === 1 ? messages[0].content : JSON.stringify(messages);
 }
 
+// `gen_ai.operation.name` says what a GenAI step did. Other operations fall back to the span kind.
+const GENAI_OPERATION_TYPES = new Map([
+  ["chat", "llm_call"], ["text_completion", "llm_call"], ["generate_content", "llm_call"], ["embeddings", "llm_call"],
+  ["execute_tool", "tool_call"],
+  ["invoke_agent", "internal"], ["create_agent", "internal"], ["invoke_workflow", "internal"],
+]);
+
 // Indexed message attributes: OpenInference (`llm.input_messages.0.message.content`) and
 // OpenLLMetry (`gen_ai.prompt.0.content`, `gen_ai.completion.0.content`).
 const INDEXED_MESSAGE_KEY = /^(?:llm\.(input|output)_messages\.(\d+)\.message\.(role|content)|gen_ai\.(prompt|completion)\.(\d+)\.(role|content))$/;
@@ -380,6 +395,16 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         break;
       case "gen_ai.output.messages":
         output = semconvMessages(val, false);
+        break;
+      case "gen_ai.tool.call.arguments":
+        input ??= val;
+        break;
+      case "gen_ai.tool.call.result":
+        output ??= val;
+        break;
+      case "gen_ai.operation.name":
+        spanType ??= GENAI_OPERATION_TYPES.get(val);
+        metadata[attr.key] = val;
         break;
       case "ai.tool.name":
       case "gen_ai.tool.name":
@@ -583,11 +608,6 @@ async function handlePost(request: NextRequest) {
     );
   }
 
-  const countedAt = new Date();
-  const reserved = { day: false, month: false };
-  const overPlanLimit = await planLimitResponse(project, requestedSpanCount, countedAt, reserved);
-  if (overPlanLimit) return overPlanLimit;
-
   const projectDocId = project._id as Id<"projects">;
   const now = Date.now();
   const redactionEnabled = project.redactionEnabled !== false;
@@ -601,12 +621,15 @@ async function handlePost(request: NextRequest) {
     () => apiKeyProjectCache.delete(apiKeyHash),
   );
   if (keyUse === "revoked") {
-    await refundPlanUsage(project, requestedSpanCount, countedAt, reserved);
     return Response.json({ error: "Invalid API key" }, { status: 401 });
   }
 
   // Map OTel spans → internal span payloads
-  const pending: SpanEvent[] = [];
+  const mapped: SpanEvent[] = [];
+  /** Agent steps that report usage of their own, per run. */
+  const agentsWithUsage = new Map<string, SpanEvent[]>();
+  const parentsInRequest: [string, string][] = [];
+  const traceBySpan = new Map<unknown, string>();
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
@@ -614,8 +637,8 @@ async function handlePost(request: NextRequest) {
     for (const scopeSpans of resourceSpans.scopeSpans ?? []) {
       for (const otelSpan of scopeSpans.spans ?? []) {
         const attrs = mapSpanAttributes(otelSpan.attributes);
-        // Run status is read from spanType alone, so a failed span (status code 2) is sent
-        // as "error" and its original type is kept in metadata.
+        parentsInRequest.push([otelSpan.spanId, otelSpan.parentSpanId ?? ""]);
+        // A failed span (status code 2) is sent as "error" and its original type is kept in metadata.
         addResourceMetadata(attrs.metadata, resourceSpans.resource?.attributes);
         const mappedSpanType = attrs.spanType ?? spanTypeFromKind(otelSpan.kind);
         const isErrorSpan = otelSpan.status?.code === 2;
@@ -633,17 +656,22 @@ async function handlePost(request: NextRequest) {
         // A root span (no parent) closes its trace, so it is kept even when empty and
         // sent as run_end, or error when it failed, so the run stops showing as running.
         const isRootSpan = !otelSpan.parentSpanId;
-        if (!input && !output && !isRootSpan) continue; // skip empty child spans
+        // A model, tool or agent step counts even without content: exporters and routers can strip prompts and
+        // results, and a missing step also breaks the nesting under it. Other empty child spans are skipped.
+        const isAgentStep = Boolean(attrs.spanType || attrs.toolName || attrs.modelId);
+        if (!input && !output && !isRootSpan && !isAgentStep) continue;
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
-        const runId = getAttr(otelSpan.attributes, "ai.run.id")
-          ?? `otel_${otelSpan.traceId}`;
+        const ownRunId = getAttr(otelSpan.attributes, "ai.run.id");
+        const runId = ownRunId ?? `otel_${otelSpan.traceId}`;
 
-        const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
-        const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
+        // An agent step reports the usage of the model calls inside it, so one kept without content adds no tokens or cost of its own.
+        const repeatsChildUsage = !input && !output && !isRootSpan && attrs.spanType === "internal";
+        const inputTokens = repeatsChildUsage ? 0 : attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
+        const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
+        const cost = resolveCost(repeatsChildUsage ? 0 : attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
         const payload: SpanEvent = {
@@ -663,6 +691,8 @@ async function handlePost(request: NextRequest) {
           toolName: attrs.toolName ?? "",
           metadata: redactionEnabled ? redactRecord(metadata, redactionRules) : metadata,
           parentSpanId: otelSpan.parentSpanId ?? "",
+          insideRun: !isRootSpan || undefined,
+          endedAtNano: otelSpan.endTimeUnixNano ? String(otelSpan.endTimeUnixNano) : undefined,
           sessionId: attrs.sessionId ?? getAttr(resourceSpans.resource?.attributes, "session.id") ?? "",
           endUserId: attrs.endUserId ?? getAttr(resourceSpans.resource?.attributes, "enduser.id") ?? "",
           environment: attrs.environment ?? getAttr(resourceSpans.resource?.attributes, "deployment.environment.name") ?? "",
@@ -682,14 +712,46 @@ async function handlePost(request: NextRequest) {
           stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
-          // The root span is stamped with its end time, which becomes the run's finish time.
-          createdAt: isRootSpan
-            ? nanoToIso(otelSpan.endTimeUnixNano, otelSpan.startTimeUnixNano)
-            : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
+          // Every step is stamped with its start time; the run's finish time is worked out from start plus latency.
+          createdAt: nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };
 
-        pending.push(payload);
+        // Added after redaction, which could take the digits of an id for a card or phone number.
+        if (ownRunId !== undefined) payload.metadata = { ...(payload.metadata as Record<string, unknown>), [TRACE_ID_KEY]: otelSpan.traceId };
+        traceBySpan.set(payload, `otel_${otelSpan.traceId}`);
+        mapped.push(payload);
+        // `ai.span.type` is set by hand, so usage on such a step is taken as its own.
+        const isAgent = attrs.spanType === "internal" && getAttr(otelSpan.attributes, "ai.span.type") === undefined;
+        if (isAgent && inputTokens + outputTokens + cost.costUsd > 0) agentsWithUsage.set(runId, [...(agentsWithUsage.get(runId) ?? []), payload]);
       }
+    }
+  }
+
+  // Only new spans take up plan room, so resent or skipped ones cannot get an export refused near the limit.
+  const seenKeyOf = (span: SpanEvent) => `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
+  const unique = [...new Map(mapped.map((span) => [seenKeyOf(span), span])).entries()];
+  const seen = await getStrings(unique.map(([key]) => key));
+  const pending = unique.filter(([key], index) => !seen[index] && !storedUnremembered.has(key)).map(([, span]) => span);
+  let duplicates = mapped.length - pending.length;
+
+  const countedAt = new Date();
+  const reserved = { day: false, month: false };
+  const overPlanLimit = await planLimitResponse(project, pending.length, countedAt, reserved);
+  if (overPlanLimit) return overPlanLimit;
+
+  // Model calls end before the agent around them, so earlier exports may hold steps of the same run.
+  if (agentsWithUsage.size > 0) {
+    const stored = await getStoredUsage(projectDocId, [...agentsWithUsage.keys()]).catch(async (error) => {
+      await reportHandledError("POST /api/otel stored usage", error);
+      return [];
+    });
+    // Resent steps count here too: another request may still be storing them, so the lookup can miss them.
+    const inRequest = new Set(mapped.map((span) => span.spanId));
+    for (const [runId, agents] of agentsWithUsage) {
+      const earlier = stored.filter((step) => step.runId === runId && !inRequest.has(step.spanId));
+      for (const step of earlier) traceBySpan.set(step, step.traceId ? `otel_${step.traceId}` : step.runId);
+      const parents = new Map([...earlier.map((step): [string, string] => [step.spanId, step.parentSpanId]), ...parentsInRequest]);
+      takeOffUsageInside(agents, [...earlier, ...unique.map(([, span]) => span).filter((span) => span.runId === runId)], parents, (step) => traceBySpan.get(step) ?? "");
     }
   }
 
@@ -700,10 +762,9 @@ async function handlePost(request: NextRequest) {
   for (const span of pending) byRun.set(span.runId, [...(byRun.get(span.runId) ?? []), span]);
   const runs = [...byRun.values()];
   const stored: SpanEvent[] = [];
-  let duplicates = 0;
   let storageError: unknown;
   const storeOnce = async (span: SpanEvent) => {
-    const seenKey = `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
+    const seenKey = seenKeyOf(span);
     let claimed = false;
     try {
       claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
@@ -717,7 +778,10 @@ async function handlePost(request: NextRequest) {
     try {
       await persistSpan(span);
       stored.push(span);
-      if (claimed) await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS);
+      if (!claimed || !(await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS))) {
+        storedUnremembered.add(seenKey);
+        if (storedUnremembered.size > MAX_UNREMEMBERED_SPANS) storedUnremembered.delete(storedUnremembered.values().next().value!);
+      }
     } catch (error) {
       if (claimed) await releaseClaim(seenKey);
       storageError ??= error;
@@ -749,8 +813,8 @@ async function handlePost(request: NextRequest) {
       if (failed > 0) await reportHandledError(`POST /api/otel follow-up queue (${failed} of ${followUps.length} spans)`, lastError);
     });
   };
-  // Only stored spans count against the plan: duplicates, dropped spans and spans the retry will resend are given back.
-  await refundPlanUsage(project, requestedSpanCount - stored.length, countedAt, reserved);
+  // Only stored spans count against the plan: spans another request stored meanwhile and spans the retry will resend are given back.
+  await refundPlanUsage(project, pending.length - stored.length, countedAt, reserved);
   if (storageError !== undefined) {
     queueFollowUps();
     await reportHandledError("POST /api/otel span storage", storageError);

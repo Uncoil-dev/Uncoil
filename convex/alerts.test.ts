@@ -227,7 +227,7 @@ async function slackProjectWithFailedRun() {
     });
   await send("error", 1);
   const { alertId } = await t.mutation(api.alerts.createFromServer, { serverSecret, projectId, runId: "run-1", type: "run_failed", message: "boom", triggeredAt: "2026-01-01T00:00:01.000Z" });
-  const stateOf = () => t.run(async (ctx) => (await ctx.db.get(alertId))?.state);
+  const stateOf = () => t.run(async (ctx) => (await ctx.db.get(alertId!))?.state);
   // Runs whatever is due after `ms`, without jumping later timers forward.
   const waitOut = async (ms = FAILURE_ANNOUNCE_DELAY_MS) => {
     vi.advanceTimersByTime(ms);

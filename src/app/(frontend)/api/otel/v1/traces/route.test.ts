@@ -9,6 +9,7 @@ const stubs: Record<string, string> = {
   "next/server": `export const after = () => undefined;`,
   "@/lib/span-pipeline": `
     export const persistSpan = async (span) => { globalThis.__sent.push({ data: span }); return { created: true }; };`,
+  "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
   "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "convex/_generated/api": `
     export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused", markApiKeyUsed: "markApiKeyUsed" } };`,
@@ -21,8 +22,9 @@ const stubs: Record<string, string> = {
     export const inngest = { send: async (event) => { globalThis.__sent.push(event); } };`,
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
-    export const claimOnce = async () => { throw new Error("Redis is not set up in this test"); };
-    export const extendClaim = async () => undefined;
+    export const claimOnce = async () => true;
+    export const getStrings = async (keys) => keys.map(() => null);
+    export const extendClaim = async () => true;
     export const releaseClaim = async () => undefined;`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;

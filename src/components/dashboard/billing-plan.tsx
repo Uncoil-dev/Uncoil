@@ -114,7 +114,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           detail={(status ? `${status}. ` : "") + (usage && currentPlan !== "enterprise" ? `${usage.spans.toLocaleString()} of ${planById(currentPlan).spans} spans this month, shared by ${usage.projects} project${usage.projects === 1 ? "" : "s"}` : "From project metadata")}
         />
         <StatTile label="Saved spend" value={formatCurrency(summary.totals.totalCostUsd)} detail={`${summary.totals.totalRuns.toLocaleString()} saved runs`} />
-        <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} failed runs`} />
+        <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} ${summary.totals.failedRuns === 1 ? "run" : "runs"} failed or died midway`} />
         <StatTile
           label="Kept runs"
           value={kept ? `${kept.kept.toLocaleString()} / ${kept.limit.toLocaleString()}` : "-"}

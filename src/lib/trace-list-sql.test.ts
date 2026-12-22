@@ -60,6 +60,6 @@ test("error groups exclude propagated parents inside each filtered run", () => {
 test("terminal membership aggregates all spans in the supplied scope before filtering outcomes", () => {
   const sql = failedRunIdsSql("projectId = 'p' AND createdAt >= toDateTime(1) AND createdAt <= toDateTime(2)");
   assert.ok(sql.includes(ERROR_COUNT_EXPR));
-  assert.ok(sql.includes("argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs"));
+  assert.ok(sql.includes("argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs + if(parentSpanId = '', 1000, 0)"));
   assert.match(sql, /GROUP BY runId\s+\) AS runOutcomes WHERE \(errorCount > 0 AND NOT recovered\)/);
 });

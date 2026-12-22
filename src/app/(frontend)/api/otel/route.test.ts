@@ -33,6 +33,7 @@ const stubs: Record<string, string> = {
       globalThis.__sent.push({ data: span });
       return { created: true };
     };`,
+  "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
   "@/lib/crash-report": `
     export const reportHandledError = async (where) => { globalThis.__reported.push(where); };`,
   "@/lib/redis-cache": `
@@ -42,7 +43,8 @@ const stubs: Record<string, string> = {
       globalThis.__claims.add(key);
       return true;
     };
-    export const extendClaim = async () => undefined;
+    export const extendClaim = async () => true;
+    export const getStrings = async (keys) => keys.map((key) => globalThis.__claims.has(key) ? "1" : null);
     export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;
@@ -157,8 +159,8 @@ test("when storage fails the export gets a 503 so the exporter retries, and the 
   const retry = await exportSpans([span({ spanId: "kept" }), span({ spanId: "fixed" })]);
   assert.deepEqual(await retry.json(), { ok: true, accepted: 2, failed: 0 });
   assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["kept", "fixed"]);
-  // Each stored span counts once against the plan: the failed span is given back on the 503, the resent one on the retry.
-  assert.deepEqual(g.__refunded, [1, 1]);
+  // Each stored span counts once against the plan: the failed span is given back on the 503, the resent one is never counted.
+  assert.deepEqual(g.__refunded, [1, 0]);
 });
 
 test("projects without online evaluators only queue error spans for follow-up", async () => {
@@ -181,7 +183,7 @@ test("a root span without an error is stored as run_end", async () => {
     ["child", "llm_call"],
     ["root", "run_end"],
   ]);
-  assert.equal(g.__sent[1].data.createdAt, "2023-11-14T22:13:21.000Z");
+  assert.equal(g.__sent[1].data.createdAt, "2023-11-14T22:13:20.000Z");
 });
 
 test("a root span with status code 2 is stored as error", async () => {
@@ -255,6 +257,34 @@ test("OpenInference attributes are read as model, tokens, input, output, tool an
   const [llm, tool] = g.__sent.map((event) => event.data);
   assert.deepEqual([llm.spanType, llm.modelId, llm.costUsd, llm.input, llm.output], ["llm_call", "gpt-4o", 0.0075, "hi", "hello"]);
   assert.deepEqual([tool.spanType, tool.toolName], ["tool_call", "search"]);
+});
+
+test("GenAI tool and agent steps are kept with their type, arguments and result", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "tool", parentSpanId: "root", attributes: [attr("gen_ai.operation.name", "execute_tool"), attr("gen_ai.tool.name", "lookup_order"), attr("gen_ai.tool.call.arguments", '{"order_id":"A-1001"}'), attr("gen_ai.tool.call.result", '{"total":4200}')] }),
+    span({ spanId: "agent", parentSpanId: "tool", attributes: [attr("gen_ai.operation.name", "invoke_agent")] }),
+    span({ spanId: "chat", parentSpanId: "agent", attributes: [attr("gen_ai.operation.name", "chat"), attr("gen_ai.request.model", "gpt-4o"), attr("ai.input", "hi")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.spanType, data.toolName, data.input, data.output]), [
+    ["tool", "tool_call", "lookup_order", '{"order_id":"A-1001"}', '{"total":4200}'],
+    ["agent", "internal", "", "", ""],
+    ["chat", "llm_call", "", "hi", ""],
+  ]);
+});
+
+test("agent steps sent without their content are kept, and other empty steps are still skipped", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "model", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500")] }),
+    span({ spanId: "tool", parentSpanId: "root", attributes: [attr("tool.name", "search")] }),
+    span({ spanId: "agent", parentSpanId: "root", attributes: [attr("gen_ai.operation.name", "invoke_agent"), attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500")] }),
+    span({ spanId: "http", parentSpanId: "root", kind: 3, attributes: [attr("http.request.method", "GET")] }),
+  ]);
+
+  // The agent step repeats the usage of the model call inside it, so only the model call is counted.
+  assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.costUsd, data.inputTokens]), [["model", 0.0075, 1000], ["tool", 0, 0], ["agent", 0, 0]]);
 });
 
 test("indexed OpenInference and OpenLLMetry message attributes become input, output and tool calls", async () => {

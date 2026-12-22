@@ -10,6 +10,7 @@ import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
 import type { RunLabelRow } from "./run-labels";
+import { TRACE_ID_KEY } from "./otel-agent-usage";
 /**
  * ClickHouse query client (the file name is historical).
  * All span analytics queries go through here — never Convex.
@@ -248,6 +249,14 @@ export async function getSpansForRun(runId: string, projectId: string) {
   const data = await res.json();
   return (data.data as SpanRow[]).map(restorePrecision)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
+}
+
+/** Tokens and cost the stored steps of these runs already count, one row per step. */
+export async function getStoredUsage(projectId: string, runIds: string[]) {
+  const rows = await tinybirdRows<{ runId: string; spanId: string; parentSpanId: string; inputTokens: number; outputTokens: number; costUsd: number; traceId: string }>(
+    `SELECT runId, spanId, parentSpanId, inputTokens, outputTokens, costUsd, JSONExtractString(metadata, '${TRACE_ID_KEY}') AS traceId FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(", ")}) LIMIT 1 BY runId, spanId, streamSequence`,
+  );
+  return rows.map((row) => ({ ...row, inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens), costUsd: Number(row.costUsd) }));
 }
 
 /** Input, output and metadata of one stored span, for background jobs whose event carries only ids. */

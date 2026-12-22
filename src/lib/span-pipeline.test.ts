@@ -111,6 +111,33 @@ test("persistSpan passes the new-trace flag from the run upsert and returns the 
   assert.equal(call[2].isNewTrace, false);
 });
 
+test("persistSpan tells the run when a step failed or timed out without being an error step", async () => {
+  await persistSpan(makeSpan({ spanType: "tool_call", errorType: "HTTPError" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", timedOut: true }));
+  await persistSpan(makeSpan({ spanType: "tool_call" }));
+  const failed = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { stepFailed?: boolean }).stepFailed);
+  assert.deepEqual(failed, [true, true, undefined]);
+});
+
+test("persistSpan says whether a failed step closes its run", async () => {
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "" }));
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root" }));
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root", insideRun: true }));
+  await persistSpan(makeSpan({ spanType: "run_end", parentSpanId: "" }));
+  const closes = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { closesRun?: boolean }).closesRun);
+  assert.deepEqual(closes, [true, undefined, false, undefined]);
+});
+
+test("persistSpan tells the run when a step went well, and not for one that carries any error", async () => {
+  await persistSpan(makeSpan({ spanType: "tool_call" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", errorType: "HTTPError" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", errorMessage: "no luck" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", timedOut: true }));
+  await persistSpan(makeSpan({ spanType: "error" }));
+  const well = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { stepWentWell?: boolean }).stepWentWell);
+  assert.deepEqual(well, [true, undefined, undefined, undefined, undefined]);
+});
+
 test("persistSpan passes the guard primitive of a guard_stop step to the run, and nothing for other spans", async () => {
   await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "loop_stop" } }));
   await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "bogus" } }));

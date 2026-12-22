@@ -45,7 +45,7 @@ export function BudgetsPanel({ projectId }: { projectId: string }) {
             <span className={`font-mono text-3xl font-bold ${attention.length ? "text-[#FF6B6B]" : "text-[#5BE3A0]"}`}>{attention.length || "✓"}</span>
             <div>
               <b className="text-[15px]">{attention.length ? (attention.length === 1 ? "budget needs a look" : "budgets need a look") : "Spending is on track"}</b>
-              <div className="text-[11px] text-[#8B93A1]">{attention.length ? `${attention.map((b) => b.name).join(" and ")} ${attention.length === 1 ? "has" : "have"} passed the warning level.` : "Every active budget is under its warning level."} Checked every 15 minutes.{data.truncated ? " Older runs are still being added up, so totals can be too low until the next check." : ""}</div>
+              <div className="text-[11px] text-[#8B93A1]">{attention.length ? `${attention.map((b) => b.name).join(" and ")} ${attention.length === 1 ? "has" : "have"} passed the warning level.` : "Every active budget is under its warning level."} Checked every 15 minutes.{data.truncated ? " Some runs are still being added up, so totals can be too low for now." : ""}</div>
             </div>
           </div>
           <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">

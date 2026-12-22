@@ -43,7 +43,8 @@ async function build(ctx: QueryCtx, projectId: Id<"projects">, now: number) {
   const { runs, truncated } = await runsSince(ctx, projectId, since);
   const summary = buildWeeklySummary(runs, now);
   const spend = budgets.length > 0 ? await loadSpend(ctx, projectId, Math.min(periodBounds("month", now).start, periodBounds("week", now).start)) : null;
-  const lines: BudgetLine[] = budgets.map((budget) => ({ name: budget.name, period: budget.period, limitUsd: budget.limitUsd, ...budgetSpend(budget, spend, runs, now) }));
+  const partial = spend ? spend.truncated : truncated;
+  const lines: BudgetLine[] = budgets.map((budget) => ({ name: budget.name, period: budget.period, limitUsd: budget.limitUsd, ...budgetSpend(budget, spend, runs, now), ...(partial ? { partial } : {}) }));
   return { projectName: project?.name ?? "Your project", summary, budgets: lines, truncated, dashboardUrl: `${SITE}/dashboard/${projectId}` };
 }
 

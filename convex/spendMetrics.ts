@@ -143,7 +143,7 @@ function change(now: number, before: number) {
   return pct === 0 ? "no change" : `${pct > 0 ? "up" : "down"} ${Math.abs(pct)}% on last week`;
 }
 
-export type BudgetLine = { name: string; spent: number; unknownSteps: number; limitUsd: number; period: BudgetPeriod };
+export type BudgetLine = { name: string; spent: number; unknownSteps: number; limitUsd: number; period: BudgetPeriod; /** Set when runs are missing from `spent`. */ partial?: boolean };
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
@@ -165,7 +165,7 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
     const total = summary.guardStops.reduce((sum, stop) => sum + stop.runs, 0);
     lines.push(`Spend Guard stopped ${total.toLocaleString("en-US")} ${total === 1 ? "run" : "runs"} (${summary.guardStops.map((stop) => `${stop.runs} ${GUARD_NAMES[stop.primitive] ?? stop.primitive}`).join(", ")})`);
   }
-  for (const budget of budgets) lines.push(`Budget "${budget.name}": $${budget.spent.toFixed(2)} of ${limitText(budget.limitUsd)} ${budget.period === "week" ? "this week" : "this month"}${budget.unknownSteps > 0 ? `. ${describeUnknown(budget.unknownSteps)}` : ""}`);
+  for (const budget of budgets) lines.push(`Budget "${budget.name}": ${budget.partial ? "at least " : ""}$${budget.spent.toFixed(2)} of ${limitText(budget.limitUsd)} ${budget.period === "week" ? "this week" : "this month"}${budget.unknownSteps > 0 ? `. ${describeUnknown(budget.unknownSteps)}` : ""}`);
   return { title: `${projectName}: ${day(summary.from)} to ${day(summary.to - 1)}`, lines };
 }
 

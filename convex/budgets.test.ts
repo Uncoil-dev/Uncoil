@@ -148,6 +148,25 @@ test("counters built before daily spend existed are built again, without countin
   expect(rows.flatMap((row) => row.minutes).reduce((sum, minute) => sum + minute.runs, 0)).toBe(2);
 });
 
+test("between two checks a busy project shows every waiting step, or says the total can be too low", async () => {
+  const { t, projectId, owner, step, check, shown } = await setup();
+  await owner.mutation(api.budgets.create, { projectId, ...budget, limitUsd: 1_200 });
+  await check();
+  await step(1, { runId: "busy" });
+  const waiting = (count: number) => t.run(async (ctx) => {
+    const { changes } = (await ctx.db.query("alertEvents").first())!;
+    for (let i = 0; i < count; i++) await ctx.db.insert("alertEvents", { projectId, changes: changes.slice(-1) });
+  });
+  await waiting(1_299);
+  expect(await shown()).toEqual({ truncated: false, budgets: [{ spent: 1_300, unknownSteps: 0, level: "over" }] });
+  await waiting(8_700);
+  expect((await shown()).truncated).toBe(true);
+  await owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["me@example.com"] });
+  expect((await owner.query(api.weeklySummary.get, { projectId }))?.preview.lines.at(-1)).toContain('Budget "Monthly spend": at least $');
+  expect((await check())[0]).toContain("$10000.00 spent this month");
+  expect(await shown()).toEqual({ truncated: false, budgets: [{ spent: 10_000, unknownSteps: 0, level: "over" }] });
+});
+
 test("a run that names its environment late moves its spend there, unknown steps included", async () => {
   const { projectId, owner, step, check, shown } = await setup();
   await owner.mutation(api.budgets.create, { projectId, ...budget, environment: "prod" });

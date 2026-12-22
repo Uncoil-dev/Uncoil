@@ -273,13 +273,28 @@ export async function catchUp(ctx: ActionCtx, projectId: Id<"projects">) {
   while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
 }
 
-/** The project's spend per day since `since`, steps that arrived a moment ago included. Null until its stored runs are counted. */
+/** Changes not added up yet, oldest first. When there are too many to read, the oldest are left out and `cutAt` says from when. */
+async function waitingChanges(ctx: QueryCtx, projectId: Id<"projects">) {
+  const waiting: Doc<"alertEvents">[] = [];
+  let size = 0;
+  let cutAt: number | undefined;
+  for await (const event of ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc")) {
+    if ((size += JSON.stringify(event).length) > MAX_WAITING_CHARS) { cutAt = event._creationTime; break; }
+    waiting.push(event);
+  }
+  return { changes: waiting.reverse().flatMap((event) => event.changes), cutAt };
+}
+
+/**
+ * The project's spend per day since `since`, steps that arrived a moment ago included. Null until its stored runs are
+ * counted. `truncated` means there was more than one read may load, so totals can be too low.
+ */
 export async function loadSpend(ctx: QueryCtx, projectId: Id<"projects">, since: number): Promise<{ days: SpendDay[]; truncated: boolean } | null> {
   const state = await stateOf(ctx, projectId);
   if (!state?.complete || !state.countsSpend) return null;
   const days: SpendDay[] = await ctx.db.query("spendDays").withIndex("by_projectId_and_day_and_environment", (q) => q.eq("projectId", projectId).gte("day", since)).order("desc").take(MAX_SPEND_ROWS);
-  const waiting = await ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(FOLD_PAGE);
-  return { days: [...days, ...byDay(waiting.flatMap((event) => event.changes), Date.now())], truncated: days.length === MAX_SPEND_ROWS };
+  const { changes, cutAt } = await waitingChanges(ctx, projectId);
+  return { days: [...days, ...byDay(changes, Date.now())], truncated: days.length === MAX_SPEND_ROWS || cutAt !== undefined };
 }
 
 export type LoadedStats = { minutes: MinuteStats[]; ready: boolean; /** Everything after this moment was read. */ completeSince: number };
@@ -303,14 +318,8 @@ export async function loadStats(ctx: QueryCtx, projectId: Id<"projects">, since:
         durations.push(row);
       }
     }
-    // Steps not added up yet, newest first so that a cut leaves out the oldest.
-    const waiting: Doc<"alertEvents">[] = [];
-    size = 0;
-    for await (const event of ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc")) {
-      if ((size += JSON.stringify(event).length) > MAX_WAITING_CHARS) { completeSince = Math.max(completeSince, event._creationTime); break; }
-      waiting.push(event);
-    }
-    const fresh = waiting.reverse().flatMap((event) => event.changes);
+    const { changes: fresh, cutAt } = await waitingChanges(ctx, projectId);
+    if (cutAt !== undefined) completeSince = Math.max(completeSince, cutAt);
     rows.push(...countChanges(fresh, Date.now()));
     return { minutes: byMinute(rows, durations, withDurations ? fresh : []), ready, completeSince };
   } else {

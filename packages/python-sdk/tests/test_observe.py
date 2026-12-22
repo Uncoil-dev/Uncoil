@@ -243,7 +243,7 @@ def test_dead_network_never_blocks_the_caller():
         while not client._queue.empty():
             try:
                 client._queue.get_nowait()
-                client._queue.task_done()
+                client._span_done()
             except Exception:
                 break
         client.flush(timeout=5)

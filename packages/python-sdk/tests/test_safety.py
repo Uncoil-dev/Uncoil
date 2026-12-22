@@ -664,9 +664,9 @@ def abandon():
 """
 
 
-def run_script(code):
+def run_script(code, first=""):
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
-    done = subprocess.run([sys.executable, "-c", ABANDONED + code], env=env, capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-c", first + ABANDONED + code], env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, f"exit code {done.returncode}: {done.stderr[-2000:]}"
     return done.stdout.split()
 
@@ -747,3 +747,14 @@ with uncoil.span("open", client=client):
     print(before == (uncoil.current_run_id(), uncoil.current_span_id()))
 print(uncoil.current_run_id(), uncoil.current_span_id())
 """) == ["True", "unknown", "None"]
+
+
+def test_flush_works_when_gevent_has_replaced_the_queue():
+    assert run_script("""
+@uncoil.trace_agent(client=client)
+def agent():
+    return "x"
+
+agent()
+print(uncoil.flush(), len(client.sent))
+""", first="from gevent import monkey; monkey.patch_all()") == ["True", "1"]

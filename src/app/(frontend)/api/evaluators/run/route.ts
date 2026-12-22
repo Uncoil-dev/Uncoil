@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { runCodeRule } from "@/lib/evaluator-rules";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
@@ -22,6 +23,8 @@ export async function POST(request: NextRequest) {
   }
   let evaluator;
   try {
+    const denied = await denyWithoutEditAccess(convex, body.projectId, "Your role can read evaluator results but not run an evaluator. Ask a developer or an admin in your workspace.");
+    if (denied) return denied;
     evaluator = await convex.query(api.evaluators.get, { projectId: body.projectId as never, evaluatorId: body.evaluatorId as never });
   } catch (error) {
     console.error("Evaluator lookup failed:", error);

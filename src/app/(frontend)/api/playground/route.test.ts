@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: vi.fn(async () => ({ query: async () => ({ _id: "p1" }) })) }));
+const access = vi.hoisted(() => ({ canChange: true }));
+vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: vi.fn(async () => ({ query: async () => ({ _id: "p1", canChange: access.canChange }) })) }));
 const ownConnection = vi.hoisted(() => ({ value: null as null | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));
 vi.mock("@/lib/project-llm", async (load) => ({ ...(await load<typeof import("@/lib/project-llm")>()), getProjectLlm: async () => ownConnection.value }));
 
@@ -61,3 +62,18 @@ describe("playground with a project model connection", () => {
   });
 });
 
+describe("playground for a role that cannot edit", () => {
+  it("still says which providers are set up, but refuses to run a prompt", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    access.canChange = false;
+    expect((await GET(new NextRequest("http://localhost/api/playground?projectId=p1"))).status).toBe(200);
+    const response = await post(JSON.stringify({ projectId: "p1", prompt: "Say hi" }));
+    access.canChange = true;
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(403);
+    expect(model).not.toHaveBeenCalled();
+  });
+});

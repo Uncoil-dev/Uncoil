@@ -6,7 +6,7 @@ vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedCo
 
 const { POST } = await import("./route");
 
-const setup = { evaluator: { name: "Polite", type: "llm_judge", criteria: "Answer is polite" }, config: null, runs: [{ traceId: "a", good: true }, { traceId: "b", good: false }, { traceId: "c", good: true }] };
+const setup = { canChange: true, evaluator: { name: "Polite", type: "llm_judge", criteria: "Answer is polite" }, config: null, runs: [{ traceId: "a", good: true }, { traceId: "b", good: false }, { traceId: "c", good: true }] };
 const items = [{ traceId: "a", input: "hi", output: "hello" }, { traceId: "b", input: "hi", output: "go away" }, { traceId: "c", input: "hi", output: "hey" }];
 const post = (body: unknown) => POST(new NextRequest("http://localhost/api/evaluators/agreement", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }));
 const judgeSays = (passed: boolean) => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify({ score: passed ? 1 : 0, passed }) } }], usage: {} }), headers: new Headers() });
@@ -50,5 +50,20 @@ describe("POST /api/evaluators/agreement", () => {
   it("refuses code checks", async () => {
     getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => ({ ...setup, evaluator: { ...setup.evaluator, type: "code" } })), mutation: vi.fn() });
     expect((await post({ projectId: "p", evaluatorId: "e", items })).status).toBe(422);
+  });
+
+  it("refuses a role that cannot edit before any model call", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    const mutation = vi.fn(async () => true);
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ ...setup, canChange: false })), mutation });
+    const response = await post({ projectId: "p", evaluatorId: "e", items });
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toContain("Your role");
+    expect(model).not.toHaveBeenCalled();
+    expect(mutation).not.toHaveBeenCalled();
   });
 });

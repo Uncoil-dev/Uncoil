@@ -14,7 +14,7 @@ import { FirstRunPanel } from "@/components/onboarding/first-run-panel";
 import { WaitingChecklist, WaitingLinks } from "@/components/onboarding/waiting-links";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { clearOneTimeApiKey, getOneTimeApiKey, oneTimeKeyMatches, secondsSinceSignup } from "@/lib/onboarding-client-state";
-import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
+import { getStoredOnboardingProjectId, startingSetupMethod } from "@/lib/onboarding-navigation";
 import { firstTraceProperties, latestAgentRun } from "@/lib/onboarding-runs";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
 import { setTemporaryTitle } from "@/lib/document-title";
@@ -30,6 +30,7 @@ export function InstallStep() {
   const [projectId, setProjectId] = useState("");
   const [fallbackName, setFallbackName] = useState(FALLBACK_PROJECT_NAME);
   const [apiKey, setApiKey] = useState("");
+  const [startOn, setStartOn] = useState<"agent" | "manual">("agent");
   const capturedFirstTrace = useRef(false);
   const { data: session } = authClient.useSession();
   const region = getUncoilRegion(getDeploymentRegion());
@@ -40,6 +41,7 @@ export function InstallStep() {
       setProjectId(getStoredOnboardingProjectId());
       setFallbackName(window.sessionStorage.getItem(PROJECT_NAME_STORAGE_KEY) ?? FALLBACK_PROJECT_NAME);
       setApiKey(getOneTimeApiKey());
+      setStartOn(startingSetupMethod());
       window.sessionStorage.setItem(INSTALL_READY_STORAGE_KEY, "true");
     }, 0);
     return () => window.clearTimeout(id);
@@ -134,7 +136,7 @@ export function InstallStep() {
   return projectId ? (
     <>
       <EmailSetupCard projectId={projectId} lang={onboardingState?.onboardingSdk === "typescript" ? "typescript" : "python"} />
-      <QuickstartGuide projectId={projectId} apiKey={liveKey} aside={listening} />
+      <QuickstartGuide projectId={projectId} apiKey={liveKey} startOn={startOn} aside={listening} />
     </>
   ) : (
     <div className="max-w-xl space-y-4">{listening}</div>

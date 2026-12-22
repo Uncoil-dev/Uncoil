@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearOneTimeApiKey, setOneTimeApiKey } from "@/lib/onboarding-client-state";
-import { continueSetupHref, getOnboardingHref, getStoredOnboardingProjectId } from "./onboarding-navigation";
+import { CODING_AGENT_SETUP_PATH, continueSetupHref, getOnboardingHref, getStoredOnboardingProjectId, startingSetupMethod } from "./onboarding-navigation";
 
 function createStorage() {
   const data = new Map<string, string>();
@@ -88,6 +88,21 @@ describe("getOnboardingHref", () => {
     setOneTimeApiKey("uncoil_sk_live_test");
     session.setItem("uncoil.onboarding.apiKeyCopied", "true");
     expect(getOnboardingHref("proj_1")).toBe("/onboarding/install");
+  });
+
+  it("opens step 3 on the steps that use a copied key, so the page does not hand out a second one", () => {
+    const open = (path: string) => vi.stubGlobal("window", { ...window, location: new URL(path, "https://uncoil.test") });
+    open("/onboarding/install");
+    expect(startingSetupMethod()).toBe("agent");
+    setOneTimeApiKey("uncoil_sk_live_test");
+    session.setItem("uncoil.onboarding.apiKeyCopied", "true");
+    expect(startingSetupMethod()).toBe("manual");
+    open(CODING_AGENT_SETUP_PATH);
+    expect(startingSetupMethod()).toBe("agent");
+    // A terminal sign-in or a first run makes the page forget the key.
+    open("/onboarding/install");
+    clearOneTimeApiKey();
+    expect(startingSetupMethod()).toBe("agent");
   });
 
   it("does not skip the project step just because a key is pending", () => {

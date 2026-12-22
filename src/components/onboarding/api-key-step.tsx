@@ -7,7 +7,7 @@ import { captureAnalytics } from "@/lib/analytics";
 
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
-import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
+import { CODING_AGENT_SETUP_PATH, getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { copyText } from "@/lib/clipboard";
 import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion } from "@/lib/regions";
 import { useMutation } from "convex/react";
@@ -20,23 +20,9 @@ const isPostHogConfigured = Boolean(
     process.env.NEXT_PUBLIC_POSTHOG_HOST,
 );
 
-/** A prompt with the key inside, for people who let Claude Code, Cursor or Codex add the SDK to their agent. */
-export function codingAgentPrompt(apiKey: string, region: string) {
-  return [
-    "Add Uncoil tracing to the AI agent in this repo.",
-    "Install the SDK (pip install uncoil-sdk, or npm install @uncoil.dev/sdk for TypeScript).",
-    `Put UNCOIL_API_KEY=${apiKey} and UNCOIL_REGION=${region} in the .env file, never in code, and keep .env out of git.`,
-    "Call uncoil.init() in Python, or init() from @uncoil.dev/sdk in TypeScript, once at startup before the model client is created.",
-    "Put uncoil.trace_agent (Python) or traceAgent (TypeScript) on the function that runs the agent, and observe with type \"tool\" on each tool, so one agent run shows up as one run with its tools.",
-    "Frameworks differ. Vercel AI SDK: follow https://www.uncoil.dev/integrations/vercel-ai-sdk instead. LangChain or LangGraph in Python: init() is enough on its own. LangGraph in TypeScript: use its handler alone. Leave out init(), or each call counts twice. The handler and other frameworks: https://www.uncoil.dev/docs/provider-integrations",
-    "Then run the agent once. Guide: https://www.uncoil.dev/docs/quickstart",
-  ].join("\n");
-}
-
 export function ApiKeyStep() {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
-  const [promptCopied, setPromptCopied] = useState(false);
   const [copyBlocked, setCopyBlocked] = useState(false);
   const keyRef = useRef<HTMLElement>(null);
   const [confirmSkip, setConfirmSkip] = useState(false);
@@ -78,12 +64,9 @@ export function ApiKeyStep() {
     publishOnboardingDraft({ keyCopied: true });
   }
 
-  async function copyPrompt() {
-    if (!apiKey || !(await copyText(codingAgentPrompt(apiKey, region.id)))) return;
-    window.sessionStorage.setItem(API_KEY_COPIED_STORAGE_KEY, "true");
-    setCopied(true);
-    setPromptCopied(true);
-    publishOnboardingDraft({ keyCopied: true });
+  function goToInstall(path = "/onboarding/install") {
+    if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, step: "install" });
+    router.push(path);
   }
 
   function downloadEnv() {
@@ -121,7 +104,7 @@ export function ApiKeyStep() {
               onClick={copyKey}
               className="h-11 bg-[#f4d44d] px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-[#090909] shadow-[4px_4px_0_#000] transition-colors hover:bg-[#fff4b5]"
             >
-              {copied && !promptCopied ? "Copied ✓" : "Copy key"}
+              {copied ? "Copied ✓" : "Copy key"}
             </button>
             <button
               type="button"
@@ -133,9 +116,9 @@ export function ApiKeyStep() {
           </div>
           <div className="mt-6 border border-[#1F242C] bg-[#0E1115] p-4">
             <p className="font-mono text-[12px] text-[#E6E9EE]">Using Claude Code, Cursor or Codex?</p>
-            <p className="mt-1 font-sans text-[12px] leading-5 text-[#8B93A1]">Copy one prompt with your key inside and paste it into your coding agent. It adds Uncoil and runs your agent once.</p>
-            <button type="button" onClick={() => void copyPrompt()} className={`mt-3 ${secondary}`}>
-              {promptCopied ? "Prompt copied ✓" : "Copy prompt for my coding agent"}
+            <p className="mt-1 font-sans text-[12px] leading-5 text-[#8B93A1]">You don&apos;t need to copy this key. The next page has one prompt for your coding agent. It signs you in and saves a key for you.</p>
+            <button type="button" onClick={() => goToInstall(CODING_AGENT_SETUP_PATH)} className={`mt-3 ${secondary}`}>
+              Use my coding agent →
             </button>
           </div>
           <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -143,8 +126,7 @@ export function ApiKeyStep() {
               type="button"
               onClick={() => {
                 if (!copied && !confirmSkip) { setConfirmSkip(true); return; }
-                if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, step: "install" });
-                router.push("/onboarding/install");
+                goToInstall();
               }}
               className={secondary}
             >

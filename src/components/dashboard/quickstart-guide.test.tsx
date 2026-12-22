@@ -34,6 +34,13 @@ describe("quickstart key step", () => {
     expect(METHODS.map((method) => method.id)).toEqual(["agent", "manual", "gateway"]);
   });
 
+  it("shows no sign-in prompt to someone who starts on the steps for the key they copied", () => {
+    runIds.current = [];
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1", apiKey: "k", startOn: "manual" }));
+    expect(html.match(/<button[^>]*aria-pressed="true"[\s\S]*?<\/button>/)?.[0]).toContain("Do it step by step");
+    expect(html).not.toContain("Prompt for your coding agent");
+  });
+
   it("says before the choice is made that the gateway leaves tools out", () => {
     runIds.current = [];
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));

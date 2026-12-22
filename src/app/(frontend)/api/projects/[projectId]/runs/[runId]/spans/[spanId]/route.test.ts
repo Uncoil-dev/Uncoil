@@ -32,6 +32,11 @@ test("returns only the requested span, with defaults filled in", async () => {
   expect(body.spans).toBeUndefined();
 });
 
+test("a secret in a stored error is hidden", async () => {
+  vi.mocked(getSpansForRun).mockResolvedValue([{ ...span("s2"), errorType: "AuthError", errorMessage: "password=Tr0ub4dor-9x" }] as never);
+  expect(await (await request()).text()).not.toContain("Tr0ub4dor-9x");
+});
+
 test("an unknown span id returns 404", async () => {
   expect((await request("missing")).status).toBe(404);
 });

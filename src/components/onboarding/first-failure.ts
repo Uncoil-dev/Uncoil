@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { agentPrefixedName, hiddenErrorReason, parseTime } from "@/components/dashboard/tracing/format";
 import { spansUrl } from "@/components/dashboard/tracing/span-prefetch";
 import { readableError } from "@/lib/readable-error";
-import { actionableFailures, failedOrTimedOut, isTimeout, recoveredFailures } from "@/lib/step-fix";
+import { endingFailure } from "@/lib/ending-failure";
+import { isTimeout } from "@/lib/step-fix";
 
 type FailedSpan = {
   spanId: string; parentSpanId?: string; spanType: string; createdAt: string; toolName?: string; modelId?: string; traceName?: string;
@@ -13,41 +14,12 @@ type FailedSpan = {
 
 export type FirstFailure = { stepId: string; step: string; errorType: string; message: string };
 
-const byTime = (a: FailedSpan, b: FailedSpan) => a.createdAt.localeCompare(b.createdAt);
-
-/** True when `step`'s error is the one that ended the run: the same error, or one message quoting the other. */
-function sameError(step: FailedSpan, root: FailedSpan) {
-  const [a, b] = [step.errorMessage?.trim() ?? "", root.errorMessage?.trim() ?? ""];
-  if (a === b) return (step.errorType ?? "") === (root.errorType ?? "");
-  return Math.min(a.length, b.length) >= 8 && (a.includes(b) || b.includes(a));
-}
-
-/**
- * The step whose error ended the run. An agent can catch one error and die on another, so the error on the failed
- * root decides: the step that raised it, or the root itself when the agent's own code did. Without a failed root
- * (not sent, or not stored yet) it is the first failure that no retry got past.
- */
-function endingStep(spans: FailedSpan[]): FailedSpan | undefined {
-  const ids = new Set(spans.map((span) => span.spanId));
-  const isRoot = (span: FailedSpan) => !span.parentSpanId || !ids.has(span.parentSpanId);
-  const root = spans.filter((span) => isRoot(span) && failedOrTimedOut(span)).sort(byTime).at(-1);
-  if (!root) {
-    const actionable = actionableFailures(spans);
-    return spans.filter((span) => actionable.has(span.spanId)).sort(byTime)[0];
-  }
-  const recovered = recoveredFailures(spans);
-  const raised = spans.filter((span) => !isRoot(span) && failedOrTimedOut(span) && !recovered.has(span.spanId) && sameError(span, root));
-  // The error passes up through each parent; the step furthest down raised it.
-  const parents = new Set(raised.map((span) => span.parentSpanId));
-  return raised.filter((span) => !parents.has(span.spanId)).sort(byTime).at(-1) ?? root;
-}
-
 /** The step that broke a run and its error in plain words. Null when no step failed. */
 export function firstFailure(spans: FailedSpan[]): FirstFailure | null {
-  const span = endingStep(spans.map((item) => {
+  const span = endingFailure(spans.map((item) => {
     const at = parseTime(item.createdAt);
     return { ...item, createdAt: Number.isFinite(at) ? new Date(at).toISOString() : item.createdAt };
-  }));
+  }))?.step;
   if (!span) return null;
   const hidden = hiddenErrorReason(span);
   return {

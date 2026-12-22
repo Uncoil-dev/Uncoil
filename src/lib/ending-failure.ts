@@ -1,0 +1,39 @@
+import { actionableFailures, failedOrTimedOut, recoveredFailures } from "./step-fix.ts";
+
+type StepLike = {
+  spanId: string; parentSpanId?: string; spanType: string; createdAt: string;
+  toolName?: string; input?: string | null; errorType?: string; errorMessage?: string; timedOut?: boolean;
+};
+
+const byTime = (a: StepLike, b: StepLike) => a.createdAt.localeCompare(b.createdAt);
+
+/** True when `step`'s error is the one that ended the run: the same error, or one message quoting the other. */
+function sameError(step: StepLike, root: StepLike) {
+  const [a, b] = [step.errorMessage?.trim() ?? "", root.errorMessage?.trim() ?? ""];
+  if (a === b) return (step.errorType ?? "") === (root.errorType ?? "");
+  return Math.min(a.length, b.length) >= 8 && (a.includes(b) || b.includes(a));
+}
+
+/**
+ * The step whose error ended the run. An agent can catch one error and die on another, so the error on the failed
+ * root decides: the step that raised it, or the root itself when the agent's own code did. Without a failed root
+ * (not sent, or not stored yet) it is the first failure that no retry got past, and `endedRun` is false.
+ * Times must share one format, because they are compared as text.
+ */
+export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedRun: boolean } | undefined {
+  const ids = new Set(spans.map((span) => span.spanId));
+  const isRoot = (span: T) => !span.parentSpanId || !ids.has(span.parentSpanId);
+  const root = spans.filter((span) => isRoot(span) && failedOrTimedOut(span)).sort(byTime).at(-1);
+  if (!root) {
+    const actionable = actionableFailures(spans);
+    const step = spans.filter((span) => actionable.has(span.spanId)).sort(byTime)[0];
+    return step && { step, endedRun: false };
+  }
+  // A step whose parent is not stored yet only looks like the root, and a later root that worked means the run went on.
+  const endedRun = !root.parentSpanId && !spans.some((span) => !span.parentSpanId && !failedOrTimedOut(span) && byTime(span, root) > 0);
+  const recovered = recoveredFailures(spans);
+  const raised = spans.filter((span) => !isRoot(span) && failedOrTimedOut(span) && !recovered.has(span.spanId) && sameError(span, root));
+  // The error passes up through each parent; the step furthest down raised it.
+  const parents = new Set(raised.map((span) => span.parentSpanId));
+  return { step: raised.filter((span) => !parents.has(span.spanId)).sort(byTime).at(-1) ?? root, endedRun };
+}

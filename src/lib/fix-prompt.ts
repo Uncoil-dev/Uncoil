@@ -1,6 +1,7 @@
 import { needsReconciliation } from "./delivery-uncertainty.ts";
 import { suggestStepFix, type GroupFix } from "./error-group-fix.ts";
 import { classifyRefusal, classifyRepeatedCalls, isWriteTool, type EvidenceKind } from "./evidence-classifier.ts";
+import { endingFailure } from "./ending-failure.ts";
 import { explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
 import { sanitizePromptLabel, sanitizePromptText, UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
@@ -113,6 +114,8 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
   const ordered = [...spans].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const failures = actionableFailures(ordered);
   const firstFailure = ordered.find((span) => failures.has(span.spanId));
+  // When the agent's own code crashed, the step that ended the run is the agent itself, which can also hold failed steps.
+  const endingId = endingFailure(ordered)?.step.spanId;
   const root = ordered.find((s) => !s.parentSpanId) ?? ordered[0];
   const task = data(root?.input) || label(root?.traceName) || "(not recorded)";
   const models = unique(ordered.map((s) => s.modelId));
@@ -124,7 +127,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
   return {
     failures,
     build(selectedStepId?: string): string | null {
-      const failing = selectedStepId ? (failures.has(selectedStepId) ? byId.get(selectedStepId) : undefined) : firstFailure;
+      const failing = selectedStepId ? (failures.has(selectedStepId) || selectedStepId === endingId ? byId.get(selectedStepId) : undefined) : firstFailure;
       if (!failing) return null;
       const isFirst = firstFailure === failing;
       const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, failing.errorMessage].filter(Boolean).join(": ") || "The step was marked as an error without a message.";

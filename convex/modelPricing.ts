@@ -176,6 +176,8 @@ const BEDROCK_ONE_PRICE = /^claude-(?:opus-4(?:-1)?|sonnet-4)$/;
  */
 function bedrockPrice(modelId: string | undefined, price: ModelPrice): ModelPrice | null {
   const bedrockId = idCandidates(modelId).find((candidate) => BEDROCK_PREFIX.test(candidate));
+  // GovCloud can also be named in front of the model: "bedrock/us-gov-west-1/..." or "arn:aws-us-gov:bedrock:...".
+  if (bedrockId && /\bus-gov\b/i.test(modelId ?? "")) return null;
   if (!bedrockId || bedrockId.startsWith("global.")) return price;
   if (!/^(?:[a-z]+\.)?(?:anthropic|openai)\./.test(bedrockId)) return null;
   if (BEDROCK_ONE_PRICE.test(price.pattern)) return price;

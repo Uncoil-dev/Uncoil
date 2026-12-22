@@ -3,7 +3,6 @@
  * square corners. Email clients ignore web fonts and most CSS, so everything is inline tables.
  */
 import { suggestGroupFix, type GroupFix } from "./error-group-fix.ts";
-import { SETUP_HINT, SETUP_SNIPPETS } from "./setup-snippets.ts";
 
 const CREAM = "#eceae3";
 const INK = "#090909";
@@ -77,17 +76,13 @@ function signoff() {
   return `<p style="margin:28px 0 24px;font-family:${SANS};font-size:15px;line-height:24px;color:${INK};">Kristoffer<br><span style="color:#77776f;">Founder, Uncoil</span></p>`;
 }
 
-/** One language's install line and setup code. Long lines wrap so phones can read them. */
-function setupPanel(label: string, snippet: { install: string; code: string }) {
-  return codePanel(label, [snippet.install, "", ...snippet.code.split("\n")], true);
-}
-
 export function renderWelcomeEmail(args: { name?: string; origin: string; assets?: string }): RenderedEmail {
   const hi = `Hi ${firstName(args.name)},`;
   const url = `${args.origin}/onboarding`;
-  const content = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">${step(1, "Install the SDK", "One line for Python or TypeScript.")}${step(2, "Mark your agent and its tools", `${SETUP_HINT} Your agent keeps working as before. It reads your API key from UNCOIL_API_KEY, which <code>npx @uncoil.dev/sdk login</code> saves to .env.local.`)}${step(3, "Run it once", "The trace shows up in your dashboard within seconds.")}</table>${setupPanel("Python", SETUP_SNIPPETS.python)}${setupPanel("TypeScript", SETUP_SNIPPETS.typescript)}<div style="height:16px;"></div>${button("Send your first trace", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Building something real? Reply to this email and tell me what. I read every answer and I'm happy to help you get the first trace working.</p>${signoff()}`;
-  const html = shell({ tag: "Welcome", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `See what your agent ${mark("actually did.")}`, intro: "Your account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.", content, footer: `You're getting this because you created a Uncoil account. Questions? Just reply, or write to <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
-  const text = `${hi}\n\nYour Uncoil account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.\n\n1. Install the SDK\n   ${SETUP_SNIPPETS.python.install}   (Python)\n   ${SETUP_SNIPPETS.typescript.install}   (TypeScript)\n2. Mark your agent and its tools. ${SETUP_HINT} It reads your API key from UNCOIL_API_KEY, which npx @uncoil.dev/sdk login saves to .env.local.\n\nPython:\n\n${SETUP_SNIPPETS.python.code}\n\nTypeScript:\n\n${SETUP_SNIPPETS.typescript.code}\n\n3. Run it once. The trace shows up in your dashboard within seconds.\n\nSend your first trace: ${url}\n\nBuilding something real? Reply and tell me what. I'm happy to help you get the first trace working.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
+  const intro = "Your account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.";
+  const content = `${button("Send your first trace", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Building something real? Reply to this email and tell me what. I read every answer and I'm happy to help you get the first trace working.</p>${signoff()}`;
+  const html = shell({ tag: "Welcome", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `See what your agent ${mark("actually did.")}`, intro, content, footer: `You're getting this because you created a Uncoil account. Questions? Just reply, or write to <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${hi}\n\n${intro}\n\nSend your first trace: ${url}\n\nBuilding something real? Reply and tell me what. I'm happy to help you get the first trace working.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
   return { subject: "Welcome to Uncoil. Send your first trace", html, text };
 }
 

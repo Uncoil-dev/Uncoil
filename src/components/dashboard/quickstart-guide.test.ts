@@ -7,7 +7,6 @@ import { codingAgentPrompt } from "@/components/onboarding/api-key-step";
 import { SNIPPETS } from "./quickstart-guide";
 import { SNIPPETS as SETUP_PAGE_SNIPPETS } from "./configure-tracing";
 import { FIRST_TRACE_SNIPPETS } from "./first-trace-snippet";
-import { renderWelcomeEmail } from "@/lib/email-templates";
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 
@@ -50,18 +49,14 @@ describe("quickstart instrument snippets", () => {
     expect(SNIPPETS.typescript.doctor).toBe("npx @uncoil.dev/sdk doctor");
   });
 
-  it("gives the same code in the guide, the empty Tracing page, the setup page, the welcome email and the in-app docs", () => {
-    const email = renderWelcomeEmail({ origin: "https://www.uncoil.dev" });
+  it("gives the same code in the guide, the empty Tracing page, the setup page and the in-app docs", () => {
     const docs = read("src/components/dashboard/docs-viewer.tsx");
     for (const lang of ["python", "typescript"] as const) {
       const { code } = SNIPPETS[lang];
       expect(FIRST_TRACE_SNIPPETS[lang]).toBe(code);
       expect(SETUP_PAGE_SNIPPETS[lang].code).toBe(code);
-      for (const line of code.split("\n")) expect(email.text).toContain(line.trim());
       expect(docs).toContain(`\${SETUP_SNIPPETS.${lang}.code}`);
     }
-    expect(email.html).toContain("trace_agent");
-    expect(email.html).toContain("traceAgent");
   });
 });
 

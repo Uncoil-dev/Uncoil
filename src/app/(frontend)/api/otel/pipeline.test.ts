@@ -13,10 +13,10 @@ const services = vi.hoisted(() => ({
 vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
 vi.mock("@/lib/tinybird", () => ({
-  ingestSpan: async (row: StoredRow) => {
+  ingestSpanRows: async (rows: StoredRow[]) => {
     await services.storing;
-    if (row.spanId === services.storageDownFor) throw new Error("storage down");
-    services.stored.push(row);
+    if (rows.some((row) => row.spanId === services.storageDownFor)) throw new Error("storage down");
+    services.stored.push(...rows);
   },
   getStoredUsage: async () => services.lookupDown ? Promise.reject(new Error("lookup down")) : services.stored.map((row) => ({ ...row, traceId: row.metadata["otel.trace_id"] })),
 }));
@@ -39,7 +39,8 @@ vi.mock("@/lib/redis-cache", () => ({
     return { allowed: true, used: used + amount, remaining: limit - used - amount };
   },
   returnRateLimit: async (key: string, amount: number) => { services.counters.set(key, Math.max(0, (services.counters.get(key) ?? 0) - amount)); },
-  getStrings: async (keys: string[]) => keys.map((key) => (services.claims.has(key) ? "1" : null)),
+  getStrings: async (keys: string[]) => keys.map((key) => (services.claims.has(key) ? "1" : services.values.get(key) ?? null)),
+  setStrings: async (entries: [string, string][]) => { for (const [key, value] of entries) services.values.set(key, value); },
   claimOnce: async (key: string) => {
     if (services.trackingDown) throw new Error("tracking down");
     return !services.claims.has(key) && Boolean(services.claims.add(key));
@@ -234,7 +235,8 @@ test("steps that could not be stored count only once the exporter's retry stores
   services.storageDownFor = "lookup";
   expect(await post(plan, lookup, httpCall, root())).toBe(503);
   expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
-  expect(counted()).toEqual([2, 2]);
+  // Steps are saved in groups, all or nothing.
+  expect(counted()).toEqual([0, 0]);
   services.storageDownFor = "";
   await send(plan, lookup, httpCall, root());
   expect(services.stored.map((row) => row.spanId).sort()).toEqual(["lookup", "plan", "root"]);
@@ -405,7 +407,7 @@ test("a step that failed after its call was left to it counts the call on the re
 test("a step that was saved without its run summary keeps the usage it was saved with", async () => {
   const convex = t;
   services.convex = { query: convex.query.bind(convex), mutation: async (name: Parameters<typeof convex.mutation>[0], args: object) => {
-    if ("spanId" in args) throw new Error("summary down");
+    if ("steps" in args) throw new Error("summary down");
     return convex.mutation(name, args as never);
   } };
   expect(await postScoped(client)).toBe(503);
@@ -413,7 +415,7 @@ test("a step that was saved without its run summary keeps the usage it was saved
   await sendScoped(framework);
   await sendScoped(client);
   expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
-  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client", 1000], ["framework", 0], ["client", 1000]]);
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client", 1000], ["framework", 0]]);
   const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(row.totalCostUsd).toBeCloseTo(0.0075, 6);
 });

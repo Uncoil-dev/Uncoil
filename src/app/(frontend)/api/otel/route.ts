@@ -4,7 +4,7 @@ import { keyAccessError } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
-import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { MAX_SPANS_PER_WRITE, persistSpans, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -28,9 +28,6 @@ import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
 const QUEUE_SEND_CONCURRENCY = 25;
-/** Runs stored side by side. Spans of one run update the same run summary, so only a few of them are stored at once. */
-const STORE_RUN_CONCURRENCY = 10;
-const STORE_SPANS_PER_RUN_CONCURRENCY = 4;
 /** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
@@ -813,44 +810,42 @@ async function handlePost(request: NextRequest) {
   // Spans are stored before the export is answered, so a queue outage only delays alerts and
   // evaluations and never loses a span. If storage fails, the whole export gets a 503 and the
   // exporter retries it; spans already stored are then skipped by their de-duplication claim.
-  const byRun = new Map<string, SpanEvent[]>();
-  for (const span of pending) byRun.set(span.runId, [...(byRun.get(span.runId) ?? []), span]);
-  const runs = [...byRun.values()];
   const stored: SpanEvent[] = [];
   /** Steps whose usage is saved, here or by another request, also when their run summary failed. */
   const usageSaved = new Set<SpanEvent>();
   let storageError: unknown;
-  const storeOnce = async (span: SpanEvent) => {
-    const seenKey = seenKeyOf(span);
-    let claimed = false;
-    try {
-      claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
-      if (!claimed) {
-        duplicates++;
-        usageSaved.add(span);
-        return;
+  /** Claims the spans no other request is storing, saves them together and remembers them. */
+  const storeTogether = async (spans: SpanEvent[]) => {
+    const claims = await Promise.all(spans.map(async (span): Promise<"ours" | "taken" | "untracked"> => {
+      try {
+        return (await claimOnce(seenKeyOf(span), PENDING_SPAN_TTL_SECONDS)) ? "ours" : "taken";
+      } catch {
+        // Redis is unavailable: store the span rather than risk dropping it.
+        return "untracked";
       }
-    } catch {
-      // Redis is unavailable: store the span rather than risk dropping it.
+    }));
+    for (const span of spans.filter((_, index) => claims[index] === "taken")) {
+      duplicates++;
+      usageSaved.add(span);
     }
+    const ours = spans.flatMap((span, index) => (claims[index] === "taken" ? [] : [{ span, key: seenKeyOf(span), claimed: claims[index] === "ours" }]));
+    if (ours.length === 0) return;
     try {
-      await persistSpan(span, () => usageSaved.add(span));
-      stored.push(span);
-      if (!claimed || !(await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS))) {
-        storedUnremembered.add(seenKey);
+      await persistSpans(ours.map(({ span }) => span), (span) => usageSaved.add(span));
+      await Promise.all(ours.map(async ({ span, key, claimed }) => {
+        stored.push(span);
+        if (claimed && (await extendClaim(key, SEEN_SPAN_TTL_SECONDS))) return;
+        storedUnremembered.add(key);
         if (storedUnremembered.size > MAX_UNREMEMBERED_SPANS) storedUnremembered.delete(storedUnremembered.values().next().value!);
-      }
+      }));
     } catch (error) {
-      if (claimed) await releaseClaim(seenKey);
+      await Promise.all(ours.filter(({ claimed }) => claimed).map(({ key }) => releaseClaim(key)));
       storageError ??= error;
     }
   };
-  for (let start = 0; start < runs.length && storageError === undefined; start += STORE_RUN_CONCURRENCY) {
-    await Promise.all(runs.slice(start, start + STORE_RUN_CONCURRENCY).map(async (spans) => {
-      for (let first = 0; first < spans.length && storageError === undefined; first += STORE_SPANS_PER_RUN_CONCURRENCY) {
-        await Promise.all(spans.slice(first, first + STORE_SPANS_PER_RUN_CONCURRENCY).map(storeOnce));
-      }
-    }));
+  // One group after another: every span adds to the same project counters, so groups side by side would only collide.
+  for (let start = 0; start < pending.length && storageError === undefined; start += MAX_SPANS_PER_WRITE) {
+    await storeTogether(pending.slice(start, start + MAX_SPANS_PER_WRITE));
   }
   // Evaluations and failed-run alerts run in the background on spans that are already stored.
   // Each job is billed as several queue executions, so projects known to have no evaluators only queue errors.

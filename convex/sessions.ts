@@ -1,5 +1,5 @@
-import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { v, type ObjectType } from "convex/values";
+import { mutation, query, type MutationCtx } from "./_generated/server";
 import { RECENT_SPAN_ID_LIMIT } from "./agentRuns";
 import { requireServer } from "./serverAuth";
 
@@ -27,75 +27,89 @@ function isEarlier(a: string, b: string) {
   return Number.isNaN(ta) || Number.isNaN(tb) ? a < b : ta < tb;
 }
 
-export const upsertFromSpan = mutation({
-  args: {
-    serverSecret: v.string(),
-    projectId: v.id("projects"),
-    sessionId: v.string(),
-    endUserId: v.optional(v.string()),
-    environment: v.optional(v.string()),
-    release: v.optional(v.string()),
-    traceName: v.optional(v.string()),
-    tags: v.array(v.string()),
-    createdAt: v.string(),
-    costUsd: v.number(),
-    status: sessionStatus,
-    isNewTrace: v.boolean(),
-    spanId: v.optional(v.string()),
-  },
-  handler: async (ctx, { serverSecret, ...args }) => {
-    requireServer(serverSecret);
-    const existing = await ctx.db
-      .query("sessions")
-      .withIndex("by_projectId_and_sessionId", (q) =>
-        q.eq("projectId", args.projectId).eq("sessionId", args.sessionId),
-      )
-      .unique();
+const sessionStep = {
+  projectId: v.id("projects"),
+  sessionId: v.string(),
+  endUserId: v.optional(v.string()),
+  environment: v.optional(v.string()),
+  release: v.optional(v.string()),
+  traceName: v.optional(v.string()),
+  tags: v.array(v.string()),
+  createdAt: v.string(),
+  costUsd: v.number(),
+  status: sessionStatus,
+  isNewTrace: v.boolean(),
+  spanId: v.optional(v.string()),
+};
 
-    if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) return existing._id;
-    const recentSpanIds = args.spanId
-      ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
-      : existing?.recentSpanIds;
+async function addToSession(ctx: MutationCtx, args: ObjectType<typeof sessionStep>) {
+  const existing = await ctx.db
+    .query("sessions")
+    .withIndex("by_projectId_and_sessionId", (q) =>
+      q.eq("projectId", args.projectId).eq("sessionId", args.sessionId),
+    )
+    .unique();
 
-    if (!existing) {
-      return await ctx.db.insert("sessions", {
-        projectId: args.projectId,
-        sessionId: args.sessionId,
-        endUserId: args.endUserId,
-        environment: args.environment,
-        release: args.release,
-        traceName: args.traceName,
-        tags: [...new Set(args.tags)].slice(0, 50),
-        firstSeenAt: args.createdAt,
-        lastSeenAt: args.createdAt,
-        traceCount: args.isNewTrace ? 1 : 0,
-        spanCount: 1,
-        totalCostUsd: args.costUsd,
-        latestStatus: args.status,
-        recentSpanIds,
-      });
-    }
+  if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) return existing._id;
+  const recentSpanIds = args.spanId
+    ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
+    : existing?.recentSpanIds;
 
-    const terminal = ["completed", "failed", "cancelled"] as const;
-    // A session spans many runs, so a later failure must show even after an earlier run finished.
-    const nextStatus = args.status === "failed" || !terminal.includes(existing.latestStatus as typeof terminal[number])
-      ? args.status
-      : existing.latestStatus;
-    await ctx.db.patch(existing._id, {
-      endUserId: existing.endUserId ?? args.endUserId,
-      environment: existing.environment ?? args.environment,
-      release: existing.release ?? args.release,
-      traceName: existing.traceName ?? args.traceName,
-      tags: [...new Set([...existing.tags, ...args.tags])].slice(0, 50),
-      firstSeenAt: isEarlier(args.createdAt, existing.firstSeenAt) ? args.createdAt : existing.firstSeenAt,
-      lastSeenAt: isEarlier(existing.lastSeenAt, args.createdAt) ? args.createdAt : existing.lastSeenAt,
-      traceCount: existing.traceCount + (args.isNewTrace ? 1 : 0),
-      spanCount: existing.spanCount + 1,
-      totalCostUsd: existing.totalCostUsd + args.costUsd,
-      latestStatus: nextStatus,
+  if (!existing) {
+    return await ctx.db.insert("sessions", {
+      projectId: args.projectId,
+      sessionId: args.sessionId,
+      endUserId: args.endUserId,
+      environment: args.environment,
+      release: args.release,
+      traceName: args.traceName,
+      tags: [...new Set(args.tags)].slice(0, 50),
+      firstSeenAt: args.createdAt,
+      lastSeenAt: args.createdAt,
+      traceCount: args.isNewTrace ? 1 : 0,
+      spanCount: 1,
+      totalCostUsd: args.costUsd,
+      latestStatus: args.status,
       recentSpanIds,
     });
-    return existing._id;
+  }
+
+  const terminal = ["completed", "failed", "cancelled"] as const;
+  // A session spans many runs, so a later failure must show even after an earlier run finished.
+  const nextStatus = args.status === "failed" || !terminal.includes(existing.latestStatus as typeof terminal[number])
+    ? args.status
+    : existing.latestStatus;
+  await ctx.db.patch(existing._id, {
+    endUserId: existing.endUserId ?? args.endUserId,
+    environment: existing.environment ?? args.environment,
+    release: existing.release ?? args.release,
+    traceName: existing.traceName ?? args.traceName,
+    tags: [...new Set([...existing.tags, ...args.tags])].slice(0, 50),
+    firstSeenAt: isEarlier(args.createdAt, existing.firstSeenAt) ? args.createdAt : existing.firstSeenAt,
+    lastSeenAt: isEarlier(existing.lastSeenAt, args.createdAt) ? args.createdAt : existing.lastSeenAt,
+    traceCount: existing.traceCount + (args.isNewTrace ? 1 : 0),
+    spanCount: existing.spanCount + 1,
+    totalCostUsd: existing.totalCostUsd + args.costUsd,
+    latestStatus: nextStatus,
+    recentSpanIds,
+  });
+  return existing._id;
+}
+
+export const upsertFromSpan = mutation({
+  args: { serverSecret: v.string(), ...sessionStep },
+  handler: async (ctx, { serverSecret, ...args }) => {
+    requireServer(serverSecret);
+    return await addToSession(ctx, args);
+  },
+});
+
+/** Adds the steps to their sessions in the given order, all or none. */
+export const upsertFromSpans = mutation({
+  args: { serverSecret: v.string(), steps: v.array(v.object(sessionStep)) },
+  handler: async (ctx, { serverSecret, steps }) => {
+    requireServer(serverSecret);
+    for (const step of steps) await addToSession(ctx, step);
   },
 });
 

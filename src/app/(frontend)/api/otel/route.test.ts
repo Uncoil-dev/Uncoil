@@ -24,14 +24,15 @@ const stubs: Record<string, string> = {
       },
     };`,
   "@/lib/span-pipeline": `
-    export const persistSpan = async (span) => {
+    export const MAX_SPANS_PER_WRITE = 3;
+    export const persistSpans = async (spans) => {
       globalThis.__inFlight++;
       globalThis.__maxInFlight = Math.max(globalThis.__maxInFlight, globalThis.__inFlight);
+      globalThis.__groups.push(spans.length);
       await new Promise((resolve) => setTimeout(resolve, 1));
       globalThis.__inFlight--;
-      if (span.spanId.startsWith("storefail")) throw new Error("ClickHouse down");
-      globalThis.__sent.push({ data: span });
-      return { created: true };
+      if (spans.some((span) => span.spanId.startsWith("storefail"))) throw new Error("ClickHouse down");
+      for (const span of spans) globalThis.__sent.push({ data: span });
     };`,
   "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
   "@/lib/crash-report": `
@@ -71,7 +72,7 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
-  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[];
+  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __groups: number[];
 };
 const { POST } = await import("./route.ts");
 
@@ -107,15 +108,16 @@ beforeEach(() => {
   g.__inFlight = 0;
   g.__maxInFlight = 0;
   g.__refunded = [];
+  g.__groups = [];
 });
 
-test("spans are stored before the export is answered, with separate runs stored side by side", async () => {
+test("spans of separate runs are stored together before the export is answered", async () => {
   const response = await exportSpans([
     span({ traceId: "t1", spanId: "a" }), span({ traceId: "t2", spanId: "b" }), span({ traceId: "t3", spanId: "c" }),
   ]);
 
   assert.deepEqual(await response.json(), { ok: true, accepted: 3, failed: 0 });
-  assert.equal(g.__maxInFlight, 3);
+  assert.deepEqual(g.__groups, [3]);
   assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
   // Every span was stored, so nothing is given back to the plan count.
   assert.deepEqual(g.__refunded, [0]);
@@ -128,12 +130,13 @@ test("spans are stored before the export is answered, with separate runs stored 
   }
 });
 
-test("at most four spans of one run are stored at once", async () => {
+test("an export is stored in groups, one after another", async () => {
   const input = [{ key: "ai.input", value: { stringValue: "hi" } }];
-  await exportSpans(["a", "b", "c", "d", "e", "f"].map((spanId) => span({ spanId, parentSpanId: "root", attributes: input })));
+  await exportSpans(["a", "b", "c", "d", "e", "f", "g"].map((spanId) => span({ spanId, parentSpanId: "root", attributes: input })));
 
-  assert.equal(g.__maxInFlight, 4);
-  assert.equal(g.__sent.length, 6);
+  assert.deepEqual(g.__groups, [3, 3, 1]);
+  assert.equal(g.__maxInFlight, 1);
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["a", "b", "c", "d", "e", "f", "g"]);
 });
 
 test("with the background queue down, the spans are still stored and the export is accepted", async () => {
@@ -149,7 +152,8 @@ test("with the background queue down, the spans are still stored and the export 
 });
 
 test("when storage fails the export gets a 503 so the exporter retries, and the retry skips spans already stored", async () => {
-  const response = await exportSpans([span({ spanId: "kept" }), span({ spanId: "storefail" })]);
+  const kept = ["kept", "kept2", "kept3"].map((spanId) => span({ spanId }));
+  const response = await exportSpans([...kept, span({ spanId: "storefail" })]);
 
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("retry-after"), "5");
@@ -157,11 +161,11 @@ test("when storage fails the export gets a 503 so the exporter retries, and the 
   assert.deepEqual(g.__reported, ["POST /api/otel span storage"]);
   // The stored span is skipped on the retry, so its follow-up work is queued with the 503.
   await Promise.all(g.__after);
-  assert.deepEqual(g.__queued.map((event) => [event.data.spanId, event.data.persisted]), [["kept", true]]);
+  assert.deepEqual(g.__queued.map((event) => [event.data.spanId, event.data.persisted]), [["kept", true], ["kept2", true], ["kept3", true]]);
 
-  const retry = await exportSpans([span({ spanId: "kept" }), span({ spanId: "fixed" })]);
-  assert.deepEqual(await retry.json(), { ok: true, accepted: 2, failed: 0 });
-  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["kept", "fixed"]);
+  const retry = await exportSpans([...kept, span({ spanId: "fixed" })]);
+  assert.deepEqual(await retry.json(), { ok: true, accepted: 4, failed: 0 });
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["kept", "kept2", "kept3", "fixed"]);
   // Each stored span counts once against the plan: the failed span is given back on the 503, the resent one is never counted.
   assert.deepEqual(g.__refunded, [1, 0]);
 });

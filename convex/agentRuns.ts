@@ -178,26 +178,38 @@ async function upsertRunSummary(
   return { id: existing._id, created: false };
 }
 
+const runStep = {
+  runId: v.string(),
+  projectId: v.id("projects"),
+  costUsd: v.number(),
+  spanType: v.string(),
+  createdAt: v.string(),
+  modelId: v.optional(v.string()),
+  sessionId: v.optional(v.string()),
+  environment: v.optional(v.string()),
+  release: v.optional(v.string()),
+  spanId: v.optional(v.string()),
+  testTrace: v.optional(v.boolean()),
+  guardStop: v.optional(v.string()),
+  latencyMs: v.optional(v.number()),
+};
+
 export const upsertRunFromSpan = mutation({
-  args: {
-    serverSecret: v.string(),
-    runId: v.string(),
-    projectId: v.id("projects"),
-    costUsd: v.number(),
-    spanType: v.string(),
-    createdAt: v.string(),
-    modelId: v.optional(v.string()),
-    sessionId: v.optional(v.string()),
-    environment: v.optional(v.string()),
-    release: v.optional(v.string()),
-    spanId: v.optional(v.string()),
-    testTrace: v.optional(v.boolean()),
-    guardStop: v.optional(v.string()),
-    latencyMs: v.optional(v.number()),
-  },
+  args: { serverSecret: v.string(), ...runStep },
   handler: async (ctx, { serverSecret, ...args }) => {
     requireServer(serverSecret);
     return await upsertRunSummary(ctx, args);
+  },
+});
+
+/** Adds the steps to their runs in the given order, all or none. Returns for each step whether it opened its run. */
+export const upsertRunsFromSpans = mutation({
+  args: { serverSecret: v.string(), steps: v.array(v.object(runStep)) },
+  handler: async (ctx, { serverSecret, steps }) => {
+    requireServer(serverSecret);
+    const created: boolean[] = [];
+    for (const step of steps) created.push((await upsertRunSummary(ctx, step)).created);
+    return created;
   },
 });
 

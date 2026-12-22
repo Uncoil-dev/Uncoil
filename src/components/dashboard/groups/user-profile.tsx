@@ -60,7 +60,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
                 <p className="mt-1 font-mono text-[11px] text-[#a9a693]" title={formatTime(row.lastSeenAt)}>Active {relativeTime(row.lastSeenAt, clock)} · since {formatTime(row.firstSeenAt)}</p>
               </div>
             </div>
-            <RunCells runs={row.runs} failed={row.failedRuns} max={40} className="mx-5" />
+            <RunCells runs={row.runs} failed={row.failedRuns} order={row.outcomes} max={40} className="mx-5" />
             <dl className="mt-5 grid grid-cols-3 border-y border-[#2A2A25]">
               {([
                 ["Runs", compactNumber(row.runs), ""],

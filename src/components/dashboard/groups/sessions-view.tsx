@@ -72,7 +72,7 @@ export function SessionsView({ view }: { view: GroupView }) {
                         {row.labels.map((label) => <span key={label} className="border px-1.5 py-px" style={{ borderColor: "#FF6B6B", color: "#FF8A8A" }}>{label}</span>)}
                       </span>
                     ) : null}
-                    <RunCells runs={row.runs} failed={row.failedRuns} className="mt-2.5" />
+                    <RunCells runs={row.runs} failed={row.failedRuns} order={row.outcomes} className="mt-2.5" />
                     <span className="mt-2 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.06em] text-[#8f8c7b]">
                       <span>{compactNumber(row.runs)} runs</span>
                       {row.failedRuns ? <span className="text-[#FF8A8A]">{compactNumber(row.failedRuns)} failed</span> : null}

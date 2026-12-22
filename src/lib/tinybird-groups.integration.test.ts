@@ -493,3 +493,18 @@ describe.skipIf(!url)("Costs page totals against ClickHouse", () => {
     expect([cents(claudeCode.totals.costUsd), claudeCode.totals.sessions]).toEqual([200, 1]);
   });
 });
+
+describe.skipIf(!url)("run order against ClickHouse", () => {
+  it("says which runs failed in the order they started", async () => {
+    const project = "order_fixture";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "o3", session: "s", user: "u", cost: 0, at: 10 },
+      { run: "o1", session: "s", user: "u", cost: 0, at: 30 },
+      { run: "o2", session: "s", user: "u", cost: 0, at: 20, err: "x" },
+    ], project);
+    const window = parseGroupFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW);
+    expect((await listGroups(project, "session", window)).rows[0]?.outcomes).toEqual([false, true, false]);
+    expect((await groupDetail(project, "user", "u", NOW)).row?.outcomes).toEqual([false, true, false]);
+  });
+});

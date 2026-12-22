@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Loads the SDK as a fresh process started in `cwd` would. */
-async function startIn(cwd: string) {
+async function loadFrom(cwd: string) {
   vi.resetModules();
   vi.spyOn(process, "cwd").mockReturnValue(cwd);
   return { ...(await import("../src/recent-runs")), ...(await import("../src/index")) };
@@ -26,18 +26,18 @@ describe("recent runs", () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
   it("keeps each agent's runs apart and finds them from anywhere in its folder, newest first", async () => {
-    const support = await startIn(join(repo, "support"));
+    const support = await loadFrom(join(repo, "support"));
     vi.spyOn(process, "cwd").mockReturnValue(join(repo, "billing")); // changes directory before its first step
     for (const run of ["run_1", "run_2", "run_1"]) support.rememberRun(run);
-    expect((await startIn(join(repo, "support", "src"))).recentRuns()).toEqual(["run_2", "run_1"]);
-    expect((await startIn(join(repo, "billing"))).recentRuns()).toEqual([]);
+    expect((await loadFrom(join(repo, "support", "src"))).recentRuns()).toEqual(["run_2", "run_1"]);
+    expect((await loadFrom(join(repo, "billing"))).recentRuns()).toEqual([]);
     // The Python SDK's test holds the same file name, so either SDK's setup check finds the other's runs.
     const name = createHash("sha256").update(join(repo, "support")).digest("hex").slice(0, 16);
     expect(readFileSync(join(home, ".uncoil", "runs", `${name}.txt`), "utf8")).toBe("run_1\nrun_2\n");
   });
 
   it("stays small", async () => {
-    const { rememberRun, recentRuns } = await startIn(join(repo, "support"));
+    const { rememberRun, recentRuns } = await loadFrom(join(repo, "support"));
     for (let i = 0; i < 3000; i++) rememberRun(`run_${i}_${"x".repeat(60)}`);
     expect(recentRuns()).toHaveLength(50);
     expect(recentRuns()[0]).toMatch(/^run_2999_/);
@@ -48,7 +48,7 @@ describe("recent runs", () => {
   it("notes the run of a sent step only while the spool is on, and sends nothing about the folder", async () => {
     const bodies: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response("{}", { status: 202 }); }));
-    const { UncoilClient, recentRuns } = await startIn(join(repo, "support"));
+    const { UncoilClient, recentRuns } = await loadFrom(join(repo, "support"));
     for (const [runId, spool] of [["off", false], ["on", join(home, "spool")]] as const) {
       const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_test", spool });
       await client.ingest({ runId, spanType: "tool", input: "x" });

@@ -2,11 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sessionsCreate = vi.fn();
 const customersCreate = vi.fn();
+const sessionsExpire = vi.fn();
+const sessionsRetrieve = vi.fn();
+let openSessions: { id: string; mode: string; metadata: Record<string, string> }[] = [];
+let subscriptions: { id: string; status: string; metadata: Record<string, string> }[] = [];
+const subscriptionsList = vi.fn();
+async function* each<T>(items: T[]) { yield* items; }
 const query = vi.fn();
 const mutation = vi.fn();
 
 vi.mock("@/lib/stripe", () => ({
-  getStripe: () => ({ checkout: { sessions: { create: sessionsCreate } }, customers: { create: customersCreate } }),
+  getStripe: () => ({ checkout: { sessions: { create: sessionsCreate, list: () => each(openSessions), expire: sessionsExpire, retrieve: sessionsRetrieve } }, subscriptions: { list: subscriptionsList }, customers: { create: customersCreate } }),
   stripePriceIds: { pro: { monthly: "price_pro_m", annual: "price_pro_a" }, team: { monthly: "price_team_m", annual: undefined } },
 }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query, mutation }) }));
@@ -24,7 +30,11 @@ function post(body: unknown, headers: Record<string, string> = {}) {
 describe("POST /api/stripe/checkout", () => {
   beforeEach(() => {
     vi.stubEnv("STRIPE_SECRET_KEY", ["sk", "test", "placeholder"].join("_"));
-    sessionsCreate.mockResolvedValue({ url: "https://checkout.stripe.test/s" });
+    sessionsCreate.mockResolvedValue({ id: "cs_mine", url: "https://checkout.stripe.test/s" });
+    openSessions = [];
+    subscriptions = [];
+    subscriptionsList.mockImplementation(() => each(subscriptions));
+    sessionsExpire.mockResolvedValue({});
     customersCreate.mockResolvedValue({ id: "cus_new" });
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
@@ -59,7 +69,7 @@ describe("POST /api/stripe/checkout", () => {
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 
-  const account = (over: Record<string, unknown> = {}) => ({ ownerId: "user_1", stripeCustomerId: null, stripeSubscriptionId: null, stripeSubscriptionStatus: null, trialAvailable: true, ...over });
+  const account = (over: Record<string, unknown> = {}) => ({ ownerId: "user_1", stripeCustomerId: null, stripeSubscriptionId: null, stripeSubscriptionStatus: null, trialAvailable: true, canPayForPlan: true, ...over });
 
   it("refuses a second subscription on an account that already has an active one", async () => {
     query.mockResolvedValue(account({ stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", stripeCustomerId: "cus_1" }));
@@ -87,9 +97,30 @@ describe("POST /api/stripe/checkout", () => {
   });
 
   it("refuses a signed-in admin paying from a project someone else created", async () => {
-    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else" });
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else", workspacePlanOwnerId: null, canPayForPlan: false });
     const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(res.status).toBe(403);
+    expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("lets a workspace owner pay from a project a teammate created", async () => {
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "teammate", workspacePlanOwnerId: null, canPayForPlan: true });
+    expect((await POST(post({ projectId: "p1", plan: "team", interval: "monthly" }))).status).toBe(200);
+  });
+
+  it("does not sell Pro from a teammate's project, since only Team covers it", async () => {
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "teammate", workspacePlanOwnerId: null, canPayForPlan: true });
+    const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/Choose Team/);
+    expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("does not sell a teammate a plan for a project the workspace owner's plan covers", async () => {
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "user_1", workspacePlanOwnerId: "boss", canPayForPlan: true });
+    const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/already covers this project/);
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 
@@ -105,6 +136,7 @@ describe("POST /api/stripe/checkout", () => {
     query.mockResolvedValue(account());
     await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(customersCreate).toHaveBeenCalledOnce();
+    expect(customersCreate.mock.calls[0][1]).toEqual({ idempotencyKey: expect.stringMatching(/user_1$/) });
     expect(mutation).toHaveBeenCalledWith(expect.anything(), { syncSecret: expect.any(String), ownerId: "user_1", stripeCustomerId: "cus_new" });
     expect(sessionsCreate.mock.calls[0][0].customer).toBe("cus_new");
   });
@@ -126,6 +158,61 @@ describe("POST /api/stripe/checkout", () => {
     expect(args.client_reference_id).toBeUndefined();
     expect(args.success_url).toBe("https://uncoil.dev/pricing/checkout/welcome?session_id={CHECKOUT_SESSION_ID}");
     expect(args.cancel_url).toBe("https://uncoil.dev/pricing");
+  });
+
+  const returning = () => account({ stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_old", stripeSubscriptionStatus: "canceled", trialAvailable: false });
+  const buy = () => POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
+
+  it("asks Stripe first, so a plan paid a moment ago is not sold twice", async () => {
+    query.mockResolvedValue(returning());
+    for (const status of ["trialing", "active", "past_due", "unpaid", "paused", "incomplete"]) {
+      subscriptions = [{ id: "sub_new", status, metadata: { ownerId: "user_1" } }];
+      expect((await buy()).status, status).toBe(409);
+    }
+    expect(sessionsCreate).not.toHaveBeenCalled();
+    subscriptions = [{ id: "a", status: "canceled", metadata: {} }, { id: "b", status: "incomplete_expired", metadata: {} }, { id: "c", status: "active", metadata: { kind: "ai_checks_level" } }];
+    expect((await buy()).status).toBe(200);
+  });
+
+  it("opens no checkout when Stripe cannot say whether there is a plan", async () => {
+    query.mockResolvedValue(returning());
+    subscriptionsList.mockImplementation(() => { throw new Error("down"); });
+    expect((await buy()).status).toBe(502);
+    expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("closes the person's other plan checkouts and leaves AI check ones open", async () => {
+    query.mockResolvedValue(returning());
+    openSessions = [
+      { id: "cs_mine", mode: "subscription", metadata: { plan: "pro" } },
+      { id: "cs_tab", mode: "subscription", metadata: { plan: "team" } },
+      { id: "cs_level", mode: "subscription", metadata: { kind: "ai_checks_level" } },
+      { id: "cs_pack", mode: "payment", metadata: { kind: "ai_checks" } },
+    ];
+    expect((await buy()).status).toBe(200);
+    expect(sessionsExpire.mock.calls).toEqual([["cs_tab"]]);
+  });
+
+  it("hands out no checkout when another tab was paid while this one was opening", async () => {
+    query.mockResolvedValue(returning());
+    openSessions = [{ id: "cs_tab", mode: "subscription", metadata: {} }];
+    sessionsExpire.mockImplementation(async (id: string) => {
+      if (id === "cs_mine") return {};
+      subscriptions = [{ id: "sub_tab", status: "active", metadata: {} }];
+      throw new Error("Only open sessions can be expired");
+    });
+    sessionsRetrieve.mockResolvedValue({ status: "complete" });
+    expect((await buy()).status).toBe(409);
+    expect(sessionsExpire).toHaveBeenLastCalledWith("cs_mine");
+  });
+
+  it("closes its own checkout and fails when another one cannot be closed", async () => {
+    query.mockResolvedValue(returning());
+    openSessions = [{ id: "cs_tab", mode: "subscription", metadata: {} }];
+    sessionsExpire.mockImplementation(async (id: string) => { if (id === "cs_tab") throw new Error("down"); return {}; });
+    sessionsRetrieve.mockResolvedValue({ status: "open" });
+    expect((await buy()).status).toBe(502);
+    expect(sessionsExpire).toHaveBeenLastCalledWith("cs_mine");
   });
 
   it("surfaces a Stripe failure as 502", async () => {

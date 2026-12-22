@@ -2,9 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { getFunctionName } from "convex/server";
+const canManageLinks = vi.hoisted(() => ({ value: true }));
 vi.mock("convex/react", () => ({
   useQuery: (ref: Parameters<typeof getFunctionName>[0]) =>
-    getFunctionName(ref) === "sharedTraces:listForProject" ? [] : { name: "Support agent", planTier: "pro" },
+    getFunctionName(ref) === "sharedTraces:canManage" ? canManageLinks.value : getFunctionName(ref) === "sharedTraces:listForProject" ? [] : { name: "Support agent", planTier: "pro" },
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
 }));
@@ -20,5 +21,14 @@ describe("ProjectSettings markup", () => {
     expect(html).toContain("Danger zone");
     expect(html).toContain("Alert thresholds");
     expect(html).not.toMatch(/bg-white|text-black|border-black|bg-\[#eceae3\]/);
+  });
+
+  it("does not tell a viewer that nothing is shared, because they are not allowed to know", () => {
+    expect(renderToStaticMarkup(<ProjectSettings projectId="p1" />)).toContain("No run is shared right now.");
+    canManageLinks.value = false;
+    const html = renderToStaticMarkup(<ProjectSettings projectId="p1" />);
+    canManageLinks.value = true;
+    expect(html).not.toContain("No run is shared right now.");
+    expect(html).toContain("see or create public share links");
   });
 });

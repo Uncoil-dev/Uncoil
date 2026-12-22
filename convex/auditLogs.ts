@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
 
 function canAccessProject(project: { clerkUserId?: string; clerkOrgId?: string }, identity: { subject: string; orgId?: string; org_id?: string }) {
   const orgId = identity.orgId ?? identity.org_id;

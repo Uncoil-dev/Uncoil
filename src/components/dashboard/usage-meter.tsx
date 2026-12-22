@@ -37,7 +37,7 @@ export function UsageMeter({ projectId }: { projectId: string }) {
   return <UsageMeterView usage={usage} projectId={projectId} />;
 }
 
-export function UsageMeterView({ usage, projectId }: { usage: { spans: number; planTier: string; truncated?: boolean }; projectId?: string }) {
+export function UsageMeterView({ usage, projectId }: { usage: { spans: number; planTier: string; truncated?: boolean; paidByOwner?: boolean }; projectId?: string }) {
   const tier = usage.planTier;
   const plan = planById(tier as PlanId);
   if (tier === "enterprise") {
@@ -56,7 +56,7 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
   const fill = Math.min(100, (usage.spans / hard) * 100);
   const includedAt = (included / hard) * 100;
   const warnAt = includedAt * 0.8;
-  const next = tier === "free" ? "pro" : tier === "pro" ? "team" : null;
+  const next = usage.paidByOwner ? null : tier === "free" ? "pro" : tier === "pro" ? "team" : null;
   const left = Math.max(0, hard - usage.spans);
 
   return (

@@ -11,10 +11,10 @@ import { Panel, StatTile, adminButton, adminButtonPrimary } from "@/components/d
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
-import { openPortal } from "@/lib/billing-portal";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
 import { keptRunsLine } from "@/lib/retention";
-import { trialDaysFor } from "@/lib/checkout-trial";
+import { TRIAL_DAYS } from "@/lib/checkout-trial";
+import { BillingPortalButton, openBillingPortal } from "./billing-portal-button";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
@@ -83,7 +83,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   const usage = useMonthlyUsage(projectId);
 
   // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
-  const account = useQuery(api.billing.getMyBillingAccount, {});
+  const account = useQuery(api.billing.getMyPlan, {});
 
   const kept = useQuery(api.keptRuns.keptRunUsage, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
 
@@ -105,7 +105,13 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   }
 
   const currentPlan = summary.project.planTier ?? "free";
-  const status = subscriptionLine(currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name, account);
+  const planName = currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name;
+  // On a workspace owner's plan there is nothing for anyone else to buy or change here.
+  const payer = summary.project.workspacePlanOwnerId;
+  const paidByOwner = payer !== null && account !== undefined && payer !== account?.ownerId;
+  // Pro covers only what its payer made, so it is no use on a teammate's project.
+  const byTeammate = account !== undefined && summary.project.ownerId !== null && summary.project.ownerId !== account?.ownerId;
+  const status = paidByOwner ? "Paid by the workspace owner" : subscriptionLine(planName, account);
 
   return (
     <div className="space-y-6">
@@ -126,11 +132,13 @@ export function BillingPlan({ projectId }: { projectId: string }) {
 
       <Panel
         title="Plans"
-        hint="One plan covers every project on your account, and they share its spans. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."
+        hint={paidByOwner
+          ? `This project is on the workspace owner's ${planName} plan and uses its spans, so you don't need a plan for it. Only that owner can change the plan.`
+          : "One plan covers every project you create, and they share its spans. Team also covers the projects teammates make in workspaces you created. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."}
         action={
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={adminButtonPrimary}>Change plan</button>
-            {account?.stripeCustomerId ? <PortalButton projectId={projectId} /> : null}
+            {paidByOwner ? null : <button type="button" onClick={() => setDialogPlan(currentPlan === "free" && !byTeammate ? "pro" : currentPlan === "enterprise" ? currentPlan : "team")} className={adminButtonPrimary}>Change plan</button>}
+            {account?.hasCustomer ? <BillingPortalButton projectId={projectId} className={adminButton} /> : null}
             <div className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
               <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
               <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Annual −20%</button>
@@ -145,7 +153,9 @@ export function BillingPlan({ projectId }: { projectId: string }) {
               plan={plan}
               current={plan.id === currentPlan}
               interval={annual ? "annual" : "monthly"}
-              hasSubscription={Boolean(account?.stripeSubscriptionId)}
+              hasSubscription={account?.hasSubscription ?? false}
+              paidByOwner={paidByOwner}
+              byTeammate={byTeammate}
               onChoose={() => setDialogPlan(plan.id)}
             />
           ))}
@@ -161,26 +171,30 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           initialInterval={annual ? "annual" : "monthly"}
           projectId={projectId}
           usedSpans={usage?.spans}
-          trialDays={trialDaysFor(account ?? null)}
-          hasSubscription={Boolean(account?.stripeSubscriptionId)}
-          onPortal={() => void openPortal(projectId)}
+          trialDays={account && !account.trialAvailable ? 0 : TRIAL_DAYS}
+          hasSubscription={account?.hasSubscription ?? false}
+          onPortal={() => void openBillingPortal(projectId)}
         />
       ) : null}
     </div>
   );
 }
 
-function PlanCard({
+export function PlanCard({
   plan,
   current,
   interval,
   hasSubscription,
+  paidByOwner,
+  byTeammate,
   onChoose,
 }: {
   plan: PlanCardData;
   current: boolean;
   interval: "monthly" | "annual";
   hasSubscription: boolean;
+  paidByOwner: boolean;
+  byTeammate: boolean;
   onChoose: () => void;
 }) {
   const Icon = plan.icon;
@@ -221,6 +235,10 @@ function PlanCard({
       </ul>
       {current ? (
         <div className={footer}>Active plan</div>
+      ) : paidByOwner && (plan.id === "pro" || plan.id === "team") ? (
+        <div className={footer}>Ask the workspace owner</div>
+      ) : byTeammate && plan.id === "pro" ? (
+        <div className={footer}>Covers only projects you created</div>
       ) : hasSubscription && (plan.id === "pro" || plan.id === "team") ? (
         <div className={footer}>Change in billing portal</div>
       ) : plan.id === "pro" || plan.id === "team" ? (
@@ -261,13 +279,4 @@ export function CheckoutButton({ projectId, plan, interval }: { projectId: strin
       {error ? <p role="alert" className="mt-2 font-mono text-[11px] text-[#8B93A1]">{error}</p> : null}
     </>
   );
-}
-
-function PortalButton({ projectId }: { projectId: string }) {
-  const [pending, setPending] = useState(false);
-  const onClick = async () => {
-    setPending(true);
-    if (!(await openPortal(projectId))) setPending(false);
-  };
-  return <button type="button" onClick={onClick} disabled={pending} className={adminButton}>{pending ? "Opening…" : "Manage billing"}</button>;
 }

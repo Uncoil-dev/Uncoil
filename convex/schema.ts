@@ -28,6 +28,15 @@ export default defineSchema({
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),
     pastDueSince: v.optional(v.number()),
+    // The Team or Enterprise plan of the owner who created the project's workspace, when someone else made the project. Kept
+    // beside the project's own plan above, so the project falls back to that one when this ends. Read through coveringPlan
+    // and projectPlanTier.
+    workspacePlan: v.optional(v.object({
+      ownerId: v.string(),
+      organizationId: v.string(), // the workspace it was given in, so it ends when the project leaves
+      planTier: v.union(v.literal("team"), v.literal("enterprise")),
+      pastDueSince: v.optional(v.number()),
+    })),
     stripePriceId: v.optional(v.string()),
     subscriptionCurrentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
@@ -93,6 +102,7 @@ export default defineSchema({
     .index("by_clerkOrgId", ["clerkOrgId"])
     .index("by_clerkUserId", ["clerkUserId"])
     .index("by_ownerId", ["ownerId"])
+    .index("by_workspacePlanOwner", ["workspacePlan.ownerId"])
     .index("by_slug", ["slug"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"])
@@ -138,6 +148,12 @@ export default defineSchema({
     .index("by_deviceCodeHash", ["deviceCodeHash"])
     .index("by_userCode", ["userCode"])
     .index("by_expiresAt", ["expiresAt"]),
+
+  // People whose membership of a workspace ended at some point. They need a new invitation to come back, and their
+  // sign-in token's workspace is checked against their current membership.
+  endedMemberships: defineTable({
+    organizationId: v.string(), userId: v.string(), endedAt: v.number(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
 
   savedViews: defineTable({
     projectId: v.id("projects"), ownerId: v.string(), name: v.string(),

@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, mutation, query } from "./functions";
 import { escapeHtml, sendEmail } from "./notify";
 import { adminChange, requireAdmin } from "./adminGuard";
 import { inboxRows } from "../src/lib/browser-lead";

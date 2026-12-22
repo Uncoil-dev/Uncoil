@@ -32,7 +32,8 @@ export function Switch({ on, label, onToggle }: { on: boolean; label: string; on
   );
 }
 
-export type Destination = { name: string; connected: boolean };
+/** `address` is the masked form of where the alerts go. */
+export type Destination = { name: string; connected: boolean; address?: string | null };
 
 export function NotificationsView({ projectId, destinations, prefs, onChange }: { projectId: string; destinations: Destination[]; prefs: EmailPrefs; onChange: (next: EmailPrefs) => void }) {
   const emails: { key: EmailKey; title: string; text: string }[] = [
@@ -56,6 +57,7 @@ export function NotificationsView({ projectId, destinations, prefs, onChange }: 
                 {d.connected ? <span aria-hidden className="size-2 bg-[#5BE3A0]" /> : null}
                 {d.connected ? "Connected" : "Not connected"}
               </p>
+              {d.address ? <p className="mt-2 break-all font-mono text-[11px] text-[#8B93A1]">{d.address}</p> : null}
               <Link href={`/dashboard/${projectId}/settings?tab=Integrations`} className={actionLink}>{d.connected ? "Test" : "Connect"} →</Link>
             </div>
           ))}
@@ -94,8 +96,8 @@ export function ProjectNotifications({ projectId }: { projectId: string }) {
 
   const value = { operational: prefs?.operational ?? true, product: prefs?.product ?? false };
   const destinations = [
-    { name: "Slack", connected: Boolean(project.slackWebhookUrl) },
-    { name: "Microsoft Teams", connected: Boolean(project.teamsWebhookUrl) },
+    { name: "Slack", connected: Boolean(project.slackWebhookUrl), address: project.slackWebhookUrl },
+    { name: "Microsoft Teams", connected: Boolean(project.teamsWebhookUrl), address: project.teamsWebhookUrl },
     { name: "Discord", connected: project.hasDiscordWebhook },
   ];
   return <NotificationsView projectId={projectId} destinations={destinations} prefs={value} onChange={(next) => void savePrefs(next)} />;

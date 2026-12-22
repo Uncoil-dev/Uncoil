@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { ownerEmail } from "./ownerEmail";
+import { ownerEmail, projectContact } from "./ownerEmail";
 import { sendEmail } from "./notify";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { renderFailureEmail } from "../src/lib/email-templates";
@@ -45,7 +45,7 @@ export const target = internalQuery({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
     const project = await ctx.db.get(projectId);
-    const ownerId = project?.ownerId ?? project?.clerkUserId;
+    const ownerId = project ? await projectContact(ctx, project) : undefined;
     if (!project || !ownerId || isInternalProject(project)) return null;
     const optedOut = await ctx.db.query("emailOptOuts").withIndex("by_ownerId_scope", (q) => q.eq("ownerId", ownerId).eq("scope", "alerts")).first();
     return optedOut ? null : { ownerId, name: project.name };

@@ -1,4 +1,4 @@
-import { createClient } from "@convex-dev/better-auth";
+import { createClient, type AuthFunctions } from "@convex-dev/better-auth";
 import { dash, sentinel } from "@better-auth/infra";
 import { convex } from "@convex-dev/better-auth/plugins";
 import { isActionCtx, type GenericCtx } from "@convex-dev/better-auth/utils";
@@ -15,10 +15,30 @@ import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
 import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
+import { isWorkspaceOwner } from "../membership";
+
+const authFunctions: AuthFunctions = internal.endedMemberships;
 
 export const authComponent = createClient<DataModel, typeof schema>(
   components.betterAuth,
-  { local: { schema }, verbose: false },
+  {
+    local: { schema },
+    verbose: false,
+    authFunctions,
+    triggers: {
+      member: {
+        onCreate: async (ctx, member) => {
+          if (isWorkspaceOwner(member)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId: member.organizationId });
+        },
+        onUpdate: async (ctx, member, before) => {
+          if (isWorkspaceOwner(member) !== isWorkspaceOwner(before)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId: member.organizationId });
+        },
+        onDelete: async (ctx, { organizationId, userId }) => {
+          await ctx.runMutation(internal.endedMemberships.record, { organizationId, userId });
+        },
+      },
+    },
+  },
 );
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);

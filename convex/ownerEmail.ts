@@ -1,5 +1,24 @@
 import { components } from "./_generated/api";
-import type { ActionCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import type { ActionCtx, QueryCtx } from "./_generated/server";
+import { projectOwner } from "./billingAccounts";
+import { membership, membershipEnded } from "./membership";
+
+/**
+ * Who emails about a project go to: its owner. When the owner is no longer in the project's workspace, one of the
+ * workspace's owners gets them instead.
+ */
+export async function projectContact(ctx: QueryCtx, project: Doc<"projects">): Promise<string | undefined> {
+  const ownerId = projectOwner(project);
+  const organizationId = project.clerkOrgId;
+  if (!ownerId || !organizationId || !(await membershipEnded(ctx, organizationId, ownerId)) || (await membership(ctx, organizationId, ownerId))) return ownerId;
+  const { page } = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
+    model: "member",
+    where: [{ field: "organizationId", value: organizationId }],
+    paginationOpts: { cursor: null, numItems: 200 },
+  })) as { page: { userId: string; role?: string }[] };
+  return page.find((member) => (member.role ?? "").split(",").some((role) => role.trim() === "owner"))?.userId;
+}
 
 /**
  * The email address of a project owner, or null when the account is gone.

@@ -9,6 +9,7 @@ import { Button, Notice, cleanError } from "./settings-kit";
 /** Every live public share link in the project, with a two-step "Unshare all". */
 export function SharedLinksPanel({ projectId }: { projectId: string }) {
   const id = projectId as Id<"projects">;
+  const canManage = useQuery(api.sharedTraces.canManage, { projectId: id });
   const links = useQuery(api.sharedTraces.listForProject, { projectId: id });
   const revokeAll = useMutation(api.sharedTraces.revokeAll);
   const [confirming, setConfirming] = useState(false);
@@ -27,7 +28,8 @@ export function SharedLinksPanel({ projectId }: { projectId: string }) {
     setConfirming(false);
   }
 
-  if (links === undefined) return null;
+  if (links === undefined || canManage === undefined) return null;
+  if (!canManage) return <p className="text-[12px] text-[#8B93A1]">Your role can&apos;t see or create public share links.</p>;
   return (
     <div className="space-y-3">
       <p className="font-mono text-[11px] uppercase text-[#E6E9EE]">Public share links ({links.length})</p>

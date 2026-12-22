@@ -1,15 +1,18 @@
 import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
-import { maxProjects, projectLimitMessage } from "../src/lib/free-plan-limits";
-import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, projectOwner } from "./billingAccounts";
+import { maxProjects, projectLimitMessage, workspaceProjectLimitMessage } from "../src/lib/free-plan-limits";
+import { workspaceCreator } from "./membership";
+import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, planProjects, projectOwner, projectPayer, refreshWorkspacePlan, workspacePlanFor } from "./billingAccounts";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
-import { action, mutation, query } from "./_generated/server";
+import { INTERNAL_TEST_SENDS_NOTHING } from "../src/lib/internal-test";
+import { action, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { TIER_RANK, coveringPlan, effectivePlanTier, projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
+import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 
 type DeploymentRegion = "eu" | "us";
@@ -127,6 +130,7 @@ export function canLockRetention(
 
 export function validateSlackWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
 
   let parsed: URL;
   try {
@@ -148,6 +152,7 @@ export function validateSlackWebhookUrl(value: string | undefined) {
 
 export function validateTeamsWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
 
   let parsed: URL;
   try {
@@ -168,6 +173,7 @@ export function validateTeamsWebhookUrl(value: string | undefined) {
 /** Accepts only Discord's own webhook host over https, so alert text is never posted to another server. */
 export function validateDiscordWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
   const error = "Discord webhook must be a valid Discord webhook URL";
 
   let parsed: URL;
@@ -361,24 +367,22 @@ function validateRuntimePolicy(policy: {
   };
 }
 
+/** What every member of the project may see. Stripe ids stay out: see getProjectForAdmin. */
 function publicProject(project: Doc<"projects">) {
   return {
     _id: project._id,
     name: project.name,
     slug: project.slug,
     clerkUserId: project.clerkUserId,
-    // The person whose account plan covers this project.
     ownerId: projectOwner(project) ?? null,
+    // The workspace owner whose plan covers this project, when that is not its creator's own plan.
+    workspacePlanOwnerId: coveringPlan(project, Date.now())?.ownerId ?? null,
     clerkOrgId: project.clerkOrgId ?? null,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
     planTier: projectPlanTier(project, Date.now()),
-    stripeCustomerId: project.stripeCustomerId ?? null,
-    stripeSubscriptionId: project.stripeSubscriptionId ?? null,
     stripeSubscriptionStatus: project.stripeSubscriptionStatus ?? null,
     aiCheckLevel: project.aiCheckLevel ?? 0,
-    aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
-    stripePriceId: project.stripePriceId ?? null,
     subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd ?? null,
     cancelAtPeriodEnd: project.cancelAtPeriodEnd ?? false,
     clientName: project.clientName ?? null,
@@ -396,8 +400,9 @@ function publicProject(project: Doc<"projects">) {
     costThresholdUsd: project.costThresholdUsd,
     maxDurationSeconds: project.maxDurationSeconds,
     maxStallMinutes: project.maxStallMinutes,
-    slackWebhookUrl: project.slackWebhookUrl ?? null,
-    teamsWebhookUrl: project.teamsWebhookUrl ?? null,
+    // Anyone who has one of these addresses can post to the channel, so only the masked form leaves the server.
+    slackWebhookUrl: project.slackWebhookUrl ? maskAddress(project.slackWebhookUrl) : null,
+    teamsWebhookUrl: project.teamsWebhookUrl ? maskAddress(project.teamsWebhookUrl) : null,
     hasDiscordWebhook: Boolean(project.discordWebhookUrl),
     runtimePolicy: project.runtimePolicy ?? null,
     redactionEnabled: project.redactionEnabled ?? true,
@@ -442,21 +447,24 @@ export async function insertProjectWithKey(
   }
 
   // The plan belongs to the account and its spans are shared by its projects, so each plan caps how many projects it covers.
+  // In a workspace whose owner has at least as good a plan, the project goes on that plan and counts toward its cap instead.
+  const now = Date.now();
+  const clerkOrgId = getOrgId(identity);
   const account = await billingAccountFor(ctx, identity.subject);
-  const owned = await ownedProjects(ctx, identity.subject);
-  const { tier, fields: plan } = creatorPlan(account, owned, Date.now());
+  const own = creatorPlan(account, await ownedProjects(ctx, identity.subject), now);
+  const workspacePlan = clerkOrgId ? await workspacePlanFor(ctx, clerkOrgId, identity.subject, now) : undefined;
+  const covered = workspacePlan && TIER_RANK[workspacePlan.planTier] >= TIER_RANK[own.tier] ? workspacePlan : null;
+  const tier = covered?.planTier ?? own.tier;
   const limit = maxProjects(tier);
-  if (limit !== null && owned.length >= limit) {
-    throw new ConvexError({ code: "project_limit", message: projectLimitMessage(tier, limit) });
+  if (limit !== null && (await planProjects(ctx, covered?.ownerId ?? identity.subject, now)).length >= limit) {
+    throw new ConvexError({ code: "project_limit", message: covered ? workspaceProjectLimitMessage(tier, limit) : projectLimitMessage(tier, limit) });
   }
 
-  const clerkOrgId = getOrgId(identity);
   await assertProjectNameFree(ctx, { clerkOrgId, clerkUserId: identity.subject }, name);
   const slug = `${projectSlugBase(name)}-${randomHex(3)}`;
   const prefix = apiKeyPrefix();
   const plaintextApiKey = presetApiKey ?? `${prefix}${randomHex(16)}`;
   const apiKeyHash = await hmacSha256(plaintextApiKey);
-  const now = Date.now();
 
   const projectId = await ctx.db.insert("projects", {
     name,
@@ -466,7 +474,8 @@ export async function insertProjectWithKey(
     clerkOrgId,
     createdAt: now,
     updatedAt: now,
-    ...plan,
+    ...own.fields,
+    workspacePlan,
     apiKeyPrefix: prefix,
     apiKeyLast4: plaintextApiKey.slice(-4),
     apiKeyHash,
@@ -626,6 +635,7 @@ export const createProjectForUser = mutation({
       maxDurationSeconds: 300,
       maxStallMinutes: 5,
     });
+    if (args.clerkOrgId) await refreshWorkspacePlan(ctx, args.clerkOrgId);
 
     return {
       projectId,
@@ -662,8 +672,11 @@ export const getProjectByApiKey = query({
     if (!project || !keyAllows(project, "runtime", Date.now())) {
       return null;
     }
-    const owner = projectOwner(project);
-    const account = owner ? await billingAccountFor(ctx, owner) : null;
+    const now = Date.now();
+    const owner = projectPayer(project, now);
+    // On a workspace owner's plan the copy on the project decides, so the plan and the account it counts against always match.
+    const account = owner && !coveringPlan(project, now) ? await billingAccountFor(ctx, owner) : null;
+    const planTier = account ? effectivePlanTier(account.planTier, account.pastDueSince, now) : projectPlanTier(project, now);
 
     return {
       hasOnlineEvaluators: await hasOnlineEvaluators(ctx, project._id),
@@ -676,11 +689,11 @@ export const getProjectByApiKey = query({
       redactionEnabled: project.redactionEnabled ?? true,
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
-      planTier: account ? projectPlanTier({ planTier: account.planTier, pastDueSince: account.pastDueSince }, Date.now()) : projectPlanTier(project, Date.now()),
+      planTier,
       // The account whose shared monthly spans this project draws from. A Free owner who never opened checkout has no account row
       // yet and still shares one count across their Free projects. A paid project without an account row (an older per-project plan)
       // counts alone, so its spans never use up the owner's Free allowance.
-      ownerId: account ? account.ownerId : projectPlanTier(project, Date.now()) === "free" ? owner : undefined,
+      ownerId: account || planTier === "free" || coveringPlan(project, now) ? owner : undefined,
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };
@@ -805,18 +818,42 @@ export const getProjectById = query({
   },
 });
 
+async function projectForAdmin(ctx: QueryCtx, projectId: Id<"projects">) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return null;
+
+  const project = await ctx.db.get(projectId);
+  if (!project || !canAccessProject(project, identity)) return null;
+  if (!canAdminProject(project, identity)) return null;
+
+  return { identity, project, shown: { ...publicProject(project), canLockRetention: canLockRetention(project, identity) } };
+}
+
+/** For the web server's own routes: also holds the Stripe ids they need. Pages use getProjectSettings instead. */
 export const getProjectForAdmin = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
-
-    const project = await ctx.db.get(projectId);
-    if (!project || !canAccessProject(project, identity)) return null;
-    if (!canAdminProject(project, identity)) return null;
-
-    return { ...publicProject(project), canLockRetention: canLockRetention(project, identity) };
+    const found = await projectForAdmin(ctx, projectId);
+    if (!found) return null;
+    const { project, shown } = found;
+    // A plan covers what its payer made, and a Team plan also the workspace they created, so only they can buy one for this project.
+    const mine = projectOwner(project) === found.identity.subject;
+    const canPayForPlan = !projectOwner(project) || mine || (project.clerkOrgId ? (await workspaceCreator(ctx, project.clerkOrgId)) === found.identity.subject : false);
+    return {
+      ...shown,
+      canPayForPlan,
+      stripeCustomerId: project.stripeCustomerId ?? null,
+      stripeSubscriptionId: project.stripeSubscriptionId ?? null,
+      aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
+      stripePriceId: project.stripePriceId ?? null,
+    };
   },
+});
+
+/** The project as an admin's settings page shows it. Null for anyone who is not an admin. */
+export const getProjectSettings = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => (await projectForAdmin(ctx, projectId))?.shown ?? null,
 });
 
 /** Locks or unlocks both retention windows. Locked, only an organization admin can change them. */
@@ -1080,6 +1117,10 @@ export const updateProject = mutation({
     }
 
     const { projectId, ...rawUpdates } = args;
+    // A form that sends back the masked address it was shown is not changing it.
+    for (const field of ["slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl"] as const) {
+      if (project[field] && isMasked(rawUpdates[field])) delete rawUpdates[field];
+    }
     // Patch only the fields this form sent; a patched undefined would delete the stored value.
     const updates = Object.fromEntries(
       Object.entries(validateProjectSettings(rawUpdates)).filter(([key]) => key in rawUpdates),
@@ -1226,98 +1267,31 @@ export const sendTestAlert = action({
       throw new Error("Project not found or access denied");
     }
 
-    if (channel === "discord") {
-      const target = await ctx.runQuery(internal.discordAlerts.webhookForProject, { projectId });
-      if (!target) {
-        throw new Error("Add a Discord webhook URL before sending a test alert");
-      }
+    const { address, internalTest } = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    if (internalTest) throw new Error(INTERNAL_TEST_SENDS_NOTHING);
+    const label = { slack: "Slack", teams: "Teams", discord: "Discord" }[channel];
+    if (!address) throw new Error(`Add a ${label} webhook URL before sending a test alert`);
+    const connected = `Project ${project.name} is connected to this ${label} channel.`;
+    const body = {
+      slack: {
+        text: "uncoil test alert",
+        blocks: ["*uncoil test alert*", connected].map((text) => ({ type: "section", text: { type: "mrkdwn", text } })),
+      },
+      teams: { "@type": "MessageCard", "@context": "http://schema.org/extensions", summary: "uncoil test alert", themeColor: "000000", title: "uncoil test alert", text: connected },
+      discord: { content: `uncoil test alert: project ${project.name} is connected to this Discord channel.`, allowed_mentions: { parse: [] } },
+    }[channel];
 
-      const response = await fetch(target.url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content: `uncoil test alert: project ${project.name} is connected to this Discord channel.`,
-          allowed_mentions: { parse: [] },
-        }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
-
-      if (!response.ok) {
-        console.error("Discord test alert failed", { status: response.status });
-        throw new Error("Discord test alert failed");
-      }
-
-      return { ok: true };
-    }
-
-    if (channel === "teams") {
-      if (!project.teamsWebhookUrl) {
-        throw new Error("Add a Teams webhook URL before sending a test alert");
-      }
-
-      const response = await fetch(project.teamsWebhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          "@type": "MessageCard",
-          "@context": "http://schema.org/extensions",
-          summary: "uncoil test alert",
-          themeColor: "000000",
-          title: "uncoil test alert",
-          text: `Project ${project.name} is connected to this Teams channel.`,
-        }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
-
-      if (!response.ok) {
-        console.error("Teams test alert failed", {
-          status: response.status,
-          statusText: response.statusText,
-        });
-        throw new Error("Teams test alert failed");
-      }
-
-      return { ok: true };
-    }
-
-    if (!project.slackWebhookUrl) {
-      throw new Error("Add a Slack webhook URL before sending a test alert");
-    }
-
-    const response = await fetch(project.slackWebhookUrl, {
+    // A failed fetch names the full address in its error, so that error is never passed on.
+    const status = await fetch(address, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: "uncoil test alert",
-        blocks: [
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: "*uncoil test alert*",
-            },
-          },
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: `Project ${project.name} is connected to this Slack channel.`,
-            },
-          },
-        ],
-      }),
+      body: JSON.stringify(body),
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!response.ok) {
-      console.error("Slack test alert failed", {
-        status: response.status,
-        statusText: response.statusText,
-      });
-      throw new Error("Slack test alert failed");
+    }).then((response) => (response.ok ? "ok" : response.status), () => "unreachable");
+    if (status !== "ok") {
+      console.error(`${label} test alert failed`, { status });
+      throw new Error(`${label} test alert failed`);
     }
 
     return { ok: true };

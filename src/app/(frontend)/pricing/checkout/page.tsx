@@ -27,7 +27,7 @@ function PricingCheckout() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const auth = useConvexAuthReadiness();
-  const account = useQuery(api.billing.getMyBillingAccount, auth.isAuthenticated ? {} : "skip");
+  const account = useQuery(api.billing.getMyPlan, auth.isAuthenticated ? {} : "skip");
   const plan = isPaidPlan(searchParams.get("plan")) ? searchParams.get("plan") as PaidPlan : "pro";
   const interval = isBillingInterval(searchParams.get("interval")) ? searchParams.get("interval") as BillingInterval : "monthly";
   const projectId = searchParams.get("project");
@@ -60,7 +60,7 @@ function PricingCheckout() {
     void openStripe().then((message) => { setError(message); if (message) setPending(false); });
   }
 
-  const alreadyPaid = Boolean(account?.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled");
+  const alreadyPaid = account?.hasSubscription ?? false;
   const start = useEffectEvent(() => {
     if (started.current || cancelled || auth.status === "loading") return;
     if (auth.status === "unauthenticated") {

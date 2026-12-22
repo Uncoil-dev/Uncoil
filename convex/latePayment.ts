@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalAction, internalMutation, internalQuery, query } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { query } from "./functions";
 import { siteBase } from "./alertMessages";
 import { billingAccountFor, ownedProjects } from "./billingAccounts";
 import { sendEmail } from "./notify";

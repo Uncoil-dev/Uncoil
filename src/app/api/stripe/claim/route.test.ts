@@ -2,15 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const retrieve = vi.fn();
 const subsUpdate = vi.fn();
+const subsRetrieve = vi.fn();
 const custUpdate = vi.fn();
 const query = vi.fn();
 const syncMutation = vi.fn();
 
 vi.mock("@/lib/stripe", () => ({
-  getStripe: () => ({ checkout: { sessions: { retrieve } }, subscriptions: { update: subsUpdate }, customers: { update: custUpdate } }),
-  planForPrice: (id?: string) => (id === "price_pro_m" ? "pro" : undefined),
+  getStripe: () => ({ checkout: { sessions: { retrieve } }, subscriptions: { update: subsUpdate, retrieve: subsRetrieve }, customers: { update: custUpdate } }),
+  planForSubscription: async (_stripe: unknown, subscription: { items: { data: { price: { id: string } }[] } }) => (subscription.items.data[0]?.price.id === "price_pro_m" ? "pro" : undefined),
   isCancelling: (subscription: { cancel_at_period_end: boolean; cancel_at?: number | null }) => subscription.cancel_at_period_end || subscription.cancel_at != null,
 }));
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query }) }));
 vi.mock("convex/browser", () => ({ ConvexHttpClient: class { mutation = syncMutation; } }));
 
@@ -40,6 +42,8 @@ describe("POST /api/stripe/claim", () => {
     vi.stubEnv("NEXT_PUBLIC_UNCOIL_REGION", "eu");
     query.mockResolvedValue({ ownerId: "user_1", stripeSubscriptionId: null, stripeSubscriptionStatus: null });
     retrieve.mockResolvedValue(paidGuestSession());
+    subsRetrieve.mockResolvedValue({ ...paidGuestSession().subscription, customer: "cus_1", metadata: { ownerId: "user_1" } });
+    syncMutation.mockResolvedValue({ synced: true, cancelAiCheckLevels: [] });
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {

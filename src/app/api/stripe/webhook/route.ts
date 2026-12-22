@@ -3,10 +3,9 @@ import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { getStripe, isCancelling, planForPrice } from "@/lib/stripe";
+import { getStripe } from "@/lib/stripe";
+import { syncAiCheckLevel, syncPlan } from "@/lib/stripe-sync";
 import { getDeploymentRegion } from "@/lib/regions";
-import { aiCheckLevelForCents } from "@/lib/ai-check-packs";
-import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
 
 // The project this event refers to no longer exists, so a retry can never succeed.
 // Acknowledge it (200) so Stripe stops redelivering; real failures still throw and return 500.
@@ -63,61 +62,34 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true });
     }
   }
+  // Plans and AI check levels: the message names the subscription, and what we save is read from Stripe.
+  const sync = { stripe, client, syncSecret };
+  let plan: { id: string; projectId?: string } | undefined;
   if (event.type === "checkout.session.completed") {
     const session = event.data.object;
     // A monthly AI check level is its own subscription; its subscription events set the level.
     if (session.metadata?.kind === "ai_checks_level") return NextResponse.json({ received: true });
-    // Pay-first checkout: no account exists yet. The welcome page claims it after sign-up.
-    const ownerId = session.metadata?.ownerId || undefined;
-    if (!ownerId && !session.client_reference_id) return NextResponse.json({ received: true, deferred: "guest" });
-    const result = await client.mutation(api.billing.syncSubscription, {
-      syncSecret,
-      ignoreMissing: true,
-      ownerId,
-      // Plans bought before they moved to the account name the project instead.
-      projectId: ownerId ? undefined : session.client_reference_id as Id<"projects">,
-      stripeCustomerId: String(session.customer),
-      stripeSubscriptionId: session.subscription ? String(session.subscription) : undefined,
-    });
-    if (result && !result.synced) return skippedMissingProject(event);
+    // Plans bought before they moved to the account name the project here.
+    if (session.subscription) plan = { id: String(session.subscription), projectId: session.metadata?.ownerId ? undefined : session.client_reference_id ?? undefined };
   }
-  if (["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"].includes(event.type)) {
-    const subscription = event.data.object as Stripe.Subscription;
+  if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {
+    const subscription = event.data.object;
     if (subscription.metadata.kind === "ai_checks_level") {
-      const result = await client.mutation(api.billing.setAiCheckLevel, {
-        syncSecret,
-        projectId: subscription.metadata.projectId as Id<"projects">,
-        stripeSubscriptionId: subscription.id,
-        status: subscription.status,
-        // The paid price says the level, so an upgrade waiting on payment is not counted early.
-        // A price that is no longer listed falls back to the level recorded when the subscription was bought.
-        level: aiCheckLevelForCents(subscription.items.data[0]?.price.unit_amount) || (AI_CHECK_LEVELS as readonly number[]).find((level) => level === Number(subscription.metadata.level)) || 0,
-        eventCreated: event.created,
-      });
+      const result = await syncAiCheckLevel(sync, subscription.id);
       if (!result.synced) return skippedMissingProject(event);
       // A second level bought for the same project (two checkouts at once) is cancelled so only one bills.
       if (result.cancelDuplicate) await cancelIgnoringGone(stripe, result.cancelDuplicate);
       return NextResponse.json({ received: true });
     }
-    const item = subscription.items.data[0];
-    if (subscription.metadata.guest === "1" && !subscription.metadata.projectId && !subscription.metadata.ownerId) return NextResponse.json({ received: true, deferred: "guest" });
-    const result = await client.mutation(api.billing.syncSubscription, {
-      syncSecret,
-      ignoreMissing: true,
-      ownerId: subscription.metadata.ownerId || undefined,
-      projectId: subscription.metadata.projectId as Id<"projects"> | undefined,
-      stripeCustomerId: String(subscription.customer),
-      stripeSubscriptionId: subscription.id,
-      status: subscription.status,
-      stripePriceId: item?.price.id,
-      planTier: planForPrice(item?.price.id),
-      currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
-      cancelAtPeriodEnd: isCancelling(subscription),
-      eventCreated: event.created,
-    });
-    if (result && !result.synced) return skippedMissingProject(event);
+    plan = { id: subscription.id };
+  }
+  if (plan) {
+    const result = await syncPlan(sync, plan.id, plan.projectId);
+    // Pay-first checkout: no account exists yet. The welcome page claims it after sign-up.
+    if (result === "guest") return NextResponse.json({ received: true, deferred: "guest" });
+    if (!result.synced) return skippedMissingProject(event);
     // The plan has ended, so the monthly AI check level must stop billing too. Any failure but "already gone" is retried.
-    for (const id of result?.synced ? result.cancelAiCheckLevels : []) await cancelIgnoringGone(stripe, id);
+    for (const id of result.cancelAiCheckLevels) await cancelIgnoringGone(stripe, id);
   }
   // A disputed top-up payment is treated like a full refund.
   if (event.type === "charge.dispute.created") {

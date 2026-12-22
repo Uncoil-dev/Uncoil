@@ -41,11 +41,13 @@ import type * as domainJoin from "../domainJoin.js";
 import type * as errorGroups from "../errorGroups.js";
 import type * as evaluation from "../evaluation.js";
 import type * as emailUnsubscribe from "../emailUnsubscribe.js";
+import type * as endedMemberships from "../endedMemberships.js";
 import type * as evaluationEngine from "../evaluationEngine.js";
 import type * as evaluators from "../evaluators.js";
 import type * as experiments from "../experiments.js";
 import type * as failureEmail from "../failureEmail.js";
 import type * as fixes from "../fixes.js";
+import type * as functions from "../functions.js";
 import type * as guardHalts from "../guardHalts.js";
 import type * as healthReports from "../healthReports.js";
 import type * as http from "../http.js";
@@ -86,6 +88,7 @@ import type * as spendMetrics from "../spendMetrics.js";
 import type * as usageNotices from "../usageNotices.js";
 import type * as userFeedback from "../userFeedback.js";
 import type * as weeklySummary from "../weeklySummary.js";
+import type * as workspacePlans from "../workspacePlans.js";
 import type * as welcomeEmail from "../welcomeEmail.js";
 
 import type {
@@ -128,11 +131,13 @@ declare const fullApi: ApiFromModules<{
   errorGroups: typeof errorGroups;
   evaluation: typeof evaluation;
   emailUnsubscribe: typeof emailUnsubscribe;
+  endedMemberships: typeof endedMemberships;
   evaluationEngine: typeof evaluationEngine;
   evaluators: typeof evaluators;
   experiments: typeof experiments;
   failureEmail: typeof failureEmail;
   fixes: typeof fixes;
+  functions: typeof functions;
   guardHalts: typeof guardHalts;
   healthReports: typeof healthReports;
   http: typeof http;
@@ -173,6 +178,7 @@ declare const fullApi: ApiFromModules<{
   usageNotices: typeof usageNotices;
   userFeedback: typeof userFeedback;
   weeklySummary: typeof weeklySummary;
+  workspacePlans: typeof workspacePlans;
   welcomeEmail: typeof welcomeEmail;
 }>;
 

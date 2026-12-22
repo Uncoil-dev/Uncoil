@@ -3,8 +3,7 @@
  * square corners. Email clients ignore web fonts and most CSS, so everything is inline tables.
  */
 import { suggestGroupFix, type GroupFix } from "./error-group-fix.ts";
-import { freeDay, latePayment, latePaymentText, type PaymentState } from "./late-payment.ts";
-import { PLAN_RETENTION_DAYS } from "./retention.ts";
+import { freeDay, latePayment, latePaymentText, oldRunsDeleted, type PaymentState } from "./late-payment.ts";
 
 const CREAM = "#eceae3";
 const INK = "#090909";
@@ -144,7 +143,7 @@ export function renderLatePaymentEmail(args: { state: PaymentState; now: number;
   const url = `${args.origin}/dashboard/projects`;
   const { failed, next } = latePaymentText(late);
   const lead = late.freeAt ? `${failed} You keep ${plan} until ${freeDay(late.freeAt)}.` : `${failed} ${next}`;
-  const loss = late.freeAt ? `If it is still unpaid then, your account moves to Free. Runs older than ${PLAN_RETENTION_DAYS.free} days are deleted after that, except the ones you kept.` : "";
+  const loss = late.freeAt ? `If it is still unpaid then, your account moves to Free. ${oldRunsDeleted()}, except the ones you kept. Pay before then and nothing is deleted.` : "";
   const how = "Press Update card at the top of your Projects page. In the billing portal, change the card and pay the open invoice.";
   const done = "If you have already paid, there is nothing to do.";
   const paragraph = (text: string) => `<p style="margin:24px 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${escapeHtml(text)}</p>`;

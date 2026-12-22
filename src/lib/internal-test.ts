@@ -5,6 +5,9 @@ export function isInternalProject(project: { isInternalTest?: boolean } | null |
   return project?.isInternalTest === true;
 }
 
+/** Shown when someone presses "Send a test" in one of those projects. */
+export const INTERNAL_TEST_SENDS_NOTHING = "This is an internal test project, so it never sends alerts";
+
 /**
  * Uncoil's own test projects (flagged by hand in the database) are kept out of admin totals.
  * Returns the projects that count, the ids of the flagged ones, and the owners of those, so users, runs and alerts can be filtered the same way.

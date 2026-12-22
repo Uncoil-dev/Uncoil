@@ -13,7 +13,7 @@ from urllib.parse import quote, urlencode
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._cli import Parser
-from .source import agent_source
+from .recent_runs import recent_runs
 from .version import __version__
 
 REGION_HOSTS = {
@@ -23,13 +23,6 @@ REGION_HOSTS = {
 # Checklist for runs that do not show up in the dashboard.
 TROUBLESHOOTING_URL = "https://uncoil.dev/docs/troubleshooting"
 MARKS = {"ok": "✓", "warn": "!", "fail": "✗", "skip": "-"}
-
-
-def mask_key(api_key: str) -> str:
-    """Shows enough of a key to recognise it without leaking it."""
-    if len(api_key) <= 12:
-        return "***"
-    return f"{api_key[:16]}…{api_key[-4:]}"
 
 
 def _key_region(api_key: str) -> Optional[str]:
@@ -81,7 +74,6 @@ def _error_text(error: BaseException) -> str:
 
 
 GUIDE_URL = "https://uncoil.dev/docs/provider-integrations"
-CANNOT_CHECK = "This server could not say whether a run from your own agent has arrived."
 HOW_TO_RECORD_MODEL = (
     "Call uncoil.init() once at startup, before the OpenAI or Anthropic client is used. LiteLLM is not seen by uncoil.init(): put its calls in "
     f'uncoil.span(name, type="llm"). Other libraries: {GUIDE_URL}. Then run your agent and this check again.'
@@ -103,21 +95,21 @@ def _ago(seconds: float) -> str:
 def _agent_check(who: Optional[Dict[str, Any]], agent: Optional[str] = None) -> Tuple[str, str, Optional[str]]:
     """Status, message and hint of the last check. It passes only on a run from the user's own agent, recorded as one run with its tools."""
     if not who or "agentRun" not in who:
-        return "fail", CANNOT_CHECK, "Run your agent once, then `uncoil runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it."
+        return "fail", "Couldn't confirm it: this server could not say whether a run from it has arrived.", "Run your agent once, then `uncoil runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it."
     run = who["agentRun"]
     other = who.get("otherRun")
     if not run and other:
         since = (datetime.now(timezone.utc) - datetime.fromisoformat(other["startedAt"].replace("Z", "+00:00"))).total_seconds()
         newest = f"{json.dumps(other['name'], ensure_ascii=False) if other.get('name') else 'a run'}, {_ago(since)}"
         if agent:
-            return "fail", f'No run named "{agent}" has arrived in the last 7 days. The newest run in this project is {newest}.', "Run your agent once, then run this check again with the name its run has on the Tracing page."
-        return "fail", f"No run that belongs to this folder has arrived in the last 7 days. The newest run in this project is {newest}, and it may be from another agent.", (
-            "Run your agent once from this folder, then run this check again. If your agent runs in a container, on a server or in another folder, "
+            return "fail", f'Couldn\'t confirm it: no run named "{agent}" has arrived in the last 7 days. The newest run in this project is {newest}.', "Run your agent once, then run this check again with the name its run has on the Tracing page."
+        return "fail", f"Couldn't confirm it: no run made from this folder has arrived in the last 7 days. The newest run in this project is {newest}, and it may be from another agent.", (
+            "Run your agent once from this folder, then run this check again. If your agent runs in a container, on a server, in another folder or with the spool turned off, "
             'name its run: `uncoil doctor --agent "my-agent"`.'
         )
     if not run:
         litellm = "You have LiteLLM installed, and uncoil.init() does not see its calls: put them in uncoil.span(name, type=\"llm\") inside a function with @uncoil.trace_agent. " if importlib.util.find_spec("litellm") else ""
-        return "fail", "No run from your own agent has arrived in the last 7 days. The test trace does not count.", (
+        return "fail", "Couldn't confirm it: no run from it has arrived in the last 7 days. The test trace does not count.", (
             f"Run your agent once, then run this check again. {litellm}If it still finds nothing: the agent never calls the SDK or exits before it flushes, "
             f"it runs with a different UNCOIL_API_KEY, tracing is switched off, or the library you call needs its own setup ({GUIDE_URL})."
         )
@@ -125,13 +117,13 @@ def _agent_check(who: Optional[Dict[str, Any]], agent: Optional[str] = None) -> 
     name, steps = run.get("name"), run["steps"]
     seen = f"{json.dumps(name, ensure_ascii=False) if name else run['runId']}, {_ago(age)}, {steps} step{'' if steps == 1 else 's'}"
     if age > 24 * 60 * 60:
-        return "fail", f"The newest run from your agent is too old to prove this setup ({seen}).", "Run your agent once, then run this check again."
+        return "fail", f"Couldn't confirm it: its newest run is more than a day old ({seen}).", "Run your agent once, then run this check again."
     if run.get("bareCall"):
-        return "fail", f"The newest run is a single model call, not an agent run ({seen}). An agent that makes several calls is split into several runs this way, and its tools and their failures are missing.", HOW_TO_GROUP
+        return "fail", f"Couldn't confirm it: its newest run is a single model call outside an agent run ({seen}). An agent that makes several calls is split into several runs this way, and its tools and their failures are missing.", HOW_TO_GROUP
     if run.get("modelSteps") == 0:
-        return "fail", f"Your agent's newest run arrived without any model call in it ({seen}), so its prompts, costs and model errors are missing.", HOW_TO_RECORD_MODEL
+        return "fail", f"Couldn't confirm it: its newest run holds no model call ({seen}), so prompts, costs and model errors may be missing.", HOW_TO_RECORD_MODEL
     if run.get("missingTools"):
-        return "fail", f"Your agent used a tool in its newest run, but no tool step was recorded ({seen}), so a failing tool would not show.", HOW_TO_GROUP
+        return "fail", f"Couldn't confirm it: its newest run holds a tool result but no tool step ({seen}), so a failing tool may not show.", HOW_TO_GROUP
     return "ok", f"Newest run: {seen}. Check that this is the run you just made.", None
 
 
@@ -162,9 +154,9 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         add("key", "API key", "fail", "No API key was found.", "Set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard.")
         return report()
     if not re.match(r"^(uncoil|tracify)_sk_", key):
-        add("key", "API key", "fail", f"{mask_key(key)} does not look like an Uncoil key (they start with uncoil_sk_).", "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake.")
+        add("key", "API key", "fail", "This does not look like an Uncoil key (they start with uncoil_sk_).", "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake.")
         return report()
-    add("key", "API key", "ok", f"Found {mask_key(key)}")
+    add("key", "API key", "ok", f"Found a key for the {found.upper()} region." if found else "Found.")
 
     if wanted and wanted not in REGION_HOSTS:
         add("region", "Region and host", "fail", f"The region {wanted!r} is not one Uncoil offers.", "Set UNCOIL_REGION to eu or us (or run with --region eu or us); the SDK refuses to start with any other value.")
@@ -189,8 +181,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         return report()
 
     # Which project does this key send to? Older servers have no such route, so anything unexpected is skipped.
-    source = agent_source()
-    query = urlencode({"agentRun": 1, **({"agent": agent} if agent else {"source": source} if source else {})})
+    query = urlencode([("agentRun", 1), *([("agent", agent)] if agent else [("run", run) for run in recent_runs()])])
     who = _get_json(f"{target}/api/sdk/whoami?{query}", timeout, {"Authorization": f"Bearer {key}"})
     if who and who.get("projectId"):
         add("project", "Project", "ok", f"Traces will land in: {who.get('projectName') or who['projectId']}")
@@ -250,10 +241,8 @@ def format_report(result: Dict[str, Any]) -> str:
     failed = [check["id"] for check in result["checks"] if check["status"] == "fail"]
     if result["ok"]:
         lines.append("All good. A run from your own agent arrived.")
-    elif failed == ["agent"] and any(check["message"] == CANNOT_CHECK for check in result["checks"]):
-        lines.append("The key and connection work, but this check could not look for your agent's run. Confirm it with the Fix line above.")
     elif failed == ["agent"]:
-        lines.append("Setup is not finished. The key and connection work, but your agent is not confirmed; see the Fix line above.")
+        lines.append("Not confirmed yet. The key and connection work, but this check couldn't confirm your agent; see the Fix line above.")
     else:
         lines.append("Something needs fixing; see the Fix lines above.")
     lines.append("")

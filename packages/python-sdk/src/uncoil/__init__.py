@@ -24,7 +24,7 @@ from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
 from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
-from .source import agent_source
+from .recent_runs import remember_run
 from .spool import Spool
 from . import _signals
 from ._diagnostic_tokens import redact_numeric_parts
@@ -818,9 +818,6 @@ class UncoilClient:
             span["metadata"] = {**self.metadata, **(span.get("metadata") or {})}
         if isinstance(span.get("metadata"), dict):
             span["metadata"] = _cap_metadata(span["metadata"])
-            source = agent_source()
-            if source:
-                span["metadata"]["uncoil.source"] = source
         for key, value in _trace_fields.get().items():
             span.setdefault(key, value)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
@@ -836,6 +833,8 @@ class UncoilClient:
             self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: run not kept by sampling (sample_rate {self.sample_rate})")
             return
         self._log(f"sending span {span.get('toolName') or span.get('spanType')!r} to {self.ingest_url}")
+        if self._spool and isinstance(span.get("runId"), str):
+            remember_run(span["runId"])
         self._send_span(span)
 
     def guard_halt(self, run_id: str, agent: Optional[str] = None) -> Dict[str, Any]:

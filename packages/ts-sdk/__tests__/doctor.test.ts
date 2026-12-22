@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatReport, maskKey, runDoctor } from "../src/index";
-import { agentSource } from "../src/source";
+import * as recentRuns from "../src/recent-runs";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 /** A healthy newest run, as the server reports it. */
@@ -58,23 +58,24 @@ describe("setup checker", () => {
     return { report, agent: report.checks.at(-1)!, text: formatReport(report) };
   };
   it.each([
-    ["no run from the agent", null, "No run from your own agent"],
-    ["a server that cannot say", undefined, "could not say", "could not look for your agent's run"],
-    ["an old run", agentRun({ startedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() }), "too old"],
+    ["no run from the agent", null, "no run from it has arrived"],
+    ["a server that cannot say", undefined, "could not say"],
+    ["an old run", agentRun({ startedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() }), "more than a day old"],
     ["one agent run split into bare model calls", agentRun({ bareCall: true, steps: 2 }), "single model call"],
-    ["a tool that ran without a step", agentRun({ missingTools: true, toolSteps: 0 }), "no tool step was recorded"],
-    ["an agent run with no model call in it", agentRun({ modelSteps: 0 }), "without any model call"],
-  ])("does not pass on %s, even though the key and the test trace work", async (_name, run, message, closing = "Setup is not finished") => {
+    ["a tool that ran without a step", agentRun({ missingTools: true, toolSteps: 0 }), "holds a tool result but no tool step"],
+    ["an agent run with no model call in it", agentRun({ modelSteps: 0 }), "holds no model call"],
+  ])("does not pass on %s, even though the key and the test trace work", async (_name, run, message) => {
     for (const send of [true, false]) {
       const { report, agent, text } = await against(run, send);
       expect(report.ok).toBe(false);
       expect(agent).toMatchObject({ id: "agent", status: "fail", message: expect.stringContaining(message) });
       expect(agent.hint).toMatch(/run your agent/i);
-      expect(text).toContain(closing);
+      expect(text).toContain("Not confirmed yet");
       expect(text).not.toContain("All good");
     }
   });
   it("names the other agent's run instead of passing on it, and looks by name when given one", async () => {
+    vi.spyOn(recentRuns, "recentRuns").mockReturnValue(["run_2", "run_1"]);
     const urls: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (whoamiUrl(url)) { urls.push(url); return Response.json({ projectId: "p1", agentRun: null, otherRun: { name: "billing", startedAt: new Date().toISOString() } }); }
@@ -83,9 +84,10 @@ describe("setup checker", () => {
     const here = await runDoctor({ apiKey: KEY });
     const named = await runDoctor({ apiKey: KEY, agent: "support" });
     expect(here.ok || named.ok).toBe(false);
-    expect(here.checks.at(-1)).toMatchObject({ message: expect.stringMatching(/belongs to this folder.*"billing", just now/), hint: expect.stringContaining("--agent") });
-    expect(named.checks.at(-1)?.message).toContain('No run named "support"');
-    expect(new URL(urls[0]).searchParams.get("source")).toBe(agentSource());
+    expect(here.checks.at(-1)).toMatchObject({ message: expect.stringMatching(/made from this folder.*"billing", just now/), hint: expect.stringContaining("--agent") });
+    expect(named.checks.at(-1)?.message).toContain('no run named "support"');
+    expect(new URL(urls[0]).searchParams.getAll("run")).toEqual(["run_2", "run_1"]);
+    expect(new URL(urls[1]).searchParams.has("run")).toBe(false);
     expect(new URL(urls[1]).searchParams.get("agent")).toBe("support");
   });
   it("passes on the agent's own recent run and names it", async () => {
@@ -231,7 +233,7 @@ describe("setup checker against a local server", () => {
   }
   const project = (res: ServerResponse) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ projectId: "p_real", projectName: "Support agent", agentRun: agentRun() })); };
   const route = (req: IncomingMessage, res: ServerResponse) => {
-    if (req.url?.startsWith("/api/sdk/whoami?agentRun=1&source=")) return project(res);
+    if (req.url?.startsWith("/api/sdk/whoami?agentRun=1")) return project(res);
     res.statusCode = req.url === "/api/ingest" ? 202 : 200;
     res.end("{}");
   };

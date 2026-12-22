@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentSource } from "./source";
+import { recentRuns } from "./recent-runs";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
@@ -90,7 +90,6 @@ interface AgentRun { runId: string; name: string; startedAt: string; steps: numb
 interface WhoAmI { projectId?: string; projectName?: string; agentRun?: AgentRun | null; otherRun?: { name: string; startedAt: string } | null }
 
 const GUIDE_URL = "https://uncoil.dev/docs/provider-integrations";
-const CANNOT_CHECK = "This server could not say whether a run from your own agent has arrived.";
 const HOW_TO_RECORD_MODEL = `Call init() once at startup, before the OpenAI or Anthropic client is used. For the Vercel AI SDK wrap the model with uncoilMiddleware(), since init() does not see its calls. Other libraries: ${GUIDE_URL}. Then run your agent and this check again.`;
 const HOW_TO_GROUP = `Wrap the function that runs your agent with traceAgent(), and each tool call with span(name, fn, { type: "tool" }). For the Vercel AI SDK use uncoilMiddleware(), traceTools() and traceAgent(). Other frameworks: ${GUIDE_URL}. Then run your agent and this check again.`;
 
@@ -107,23 +106,23 @@ function ago(ms: number) {
  */
 function agentCheck({ agentRun: run, otherRun }: WhoAmI, libraries: string[], agent?: string, now = Date.now()): DoctorCheck {
   const fail = (message: string, hint: string): DoctorCheck => ({ id: "agent", title: "Your agent", status: "fail", message, hint });
-  if (run === undefined) return fail(CANNOT_CHECK, "Run your agent once, then `npx @uncoil.dev/sdk runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it.");
+  if (run === undefined) return fail("Couldn't confirm it: this server could not say whether a run from it has arrived.", "Run your agent once, then `npx @uncoil.dev/sdk runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it.");
   if (run === null && otherRun) {
     const other = `${otherRun.name ? `"${otherRun.name}"` : "a run"}, ${ago(now - Date.parse(otherRun.startedAt))}`;
     return agent
-      ? fail(`No run named "${agent}" has arrived in the last 7 days. The newest run in this project is ${other}.`, "Run your agent once, then run this check again with the name its run has on the Tracing page.")
-      : fail(`No run that belongs to this folder has arrived in the last 7 days. The newest run in this project is ${other}, and it may be from another agent.`, 'Run your agent once from this folder, then run this check again. If your agent runs in a container, on a server, in another folder or on Node.js before 20.16, name its run: `npx @uncoil.dev/sdk doctor --agent "my-agent"`.');
+      ? fail(`Couldn't confirm it: no run named "${agent}" has arrived in the last 7 days. The newest run in this project is ${other}.`, "Run your agent once, then run this check again with the name its run has on the Tracing page.")
+      : fail(`Couldn't confirm it: no run made from this folder has arrived in the last 7 days. The newest run in this project is ${other}, and it may be from another agent.`, 'Run your agent once from this folder, then run this check again. If your agent runs in a container, on a server, in another folder, with the spool turned off or on Node.js before 20.16, name its run: `npx @uncoil.dev/sdk doctor --agent "my-agent"`.');
   }
   if (run === null) {
     const vercel = libraries.includes("ai") ? "You have the Vercel AI SDK installed, and init() does not see its calls: wrap the model with uncoilMiddleware(), the tools with traceTools() and the agent function with traceAgent(). " : "";
-    return fail("No run from your own agent has arrived in the last 7 days. The test trace does not count.", `Run your agent once, then run this check again. ${vercel}If it still finds nothing: the agent never calls the SDK or exits before it flushes, it runs with a different UNCOIL_API_KEY, tracing is switched off, or the library you call needs its own setup (${GUIDE_URL}).`);
+    return fail("Couldn't confirm it: no run from it has arrived in the last 7 days. The test trace does not count.", `Run your agent once, then run this check again. ${vercel}If it still finds nothing: the agent never calls the SDK or exits before it flushes, it runs with a different UNCOIL_API_KEY, tracing is switched off, or the library you call needs its own setup (${GUIDE_URL}).`);
   }
   const age = now - Date.parse(run.startedAt);
   const seen = `${run.name ? `"${run.name}"` : run.runId}, ${ago(age)}, ${run.steps} step${run.steps === 1 ? "" : "s"}`;
-  if (!(age <= 24 * 60 * 60 * 1000)) return fail(`The newest run from your agent is too old to prove this setup (${seen}).`, "Run your agent once, then run this check again.");
-  if (run.bareCall) return fail(`The newest run is a single model call, not an agent run (${seen}). An agent that makes several calls is split into several runs this way, and its tools and their failures are missing.`, HOW_TO_GROUP);
-  if (run.modelSteps === 0) return fail(`Your agent's newest run arrived without any model call in it (${seen}), so its prompts, costs and model errors are missing.`, HOW_TO_RECORD_MODEL);
-  if (run.missingTools) return fail(`Your agent used a tool in its newest run, but no tool step was recorded (${seen}), so a failing tool would not show.`, HOW_TO_GROUP);
+  if (!(age <= 24 * 60 * 60 * 1000)) return fail(`Couldn't confirm it: its newest run is more than a day old (${seen}).`, "Run your agent once, then run this check again.");
+  if (run.bareCall) return fail(`Couldn't confirm it: its newest run is a single model call outside an agent run (${seen}). An agent that makes several calls is split into several runs this way, and its tools and their failures are missing.`, HOW_TO_GROUP);
+  if (run.modelSteps === 0) return fail(`Couldn't confirm it: its newest run holds no model call (${seen}), so prompts, costs and model errors may be missing.`, HOW_TO_RECORD_MODEL);
+  if (run.missingTools) return fail(`Couldn't confirm it: its newest run holds a tool result but no tool step (${seen}), so a failing tool may not show.`, HOW_TO_GROUP);
   return { id: "agent", title: "Your agent", status: "ok", message: `Newest run: ${seen}. Check that this is the run you just made.` };
 }
 
@@ -189,10 +188,10 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     return report();
   }
   if (!/^(uncoil|tracify)_sk_/.test(apiKey)) {
-    add({ id: "key", title: "API key", status: "fail", message: `${maskKey(apiKey)} does not look like an Uncoil key (they start with uncoil_sk_).`, hint: "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake." });
+    add({ id: "key", title: "API key", status: "fail", message: "This does not look like an Uncoil key (they start with uncoil_sk_).", hint: "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake." });
     return report();
   }
-  add({ id: "key", title: "API key", status: "ok", message: `Found ${maskKey(apiKey)}` });
+  add({ id: "key", title: "API key", status: "ok", message: found ? `Found a key for the ${found.toUpperCase()} region.` : "Found." });
 
   try { new URL(host); } catch {
     add({ id: "region", title: "Region and host", status: "fail", message: `The host "${host}" is not a valid web address.`, hint: 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.' });
@@ -228,8 +227,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   // Which project does this key send to? Older servers have no such route, so anything unexpected is skipped quietly.
   const expectedProject = (options.projectId || (process.env.UNCOIL_PROJECT_ID ?? process.env.TRACIFY_PROJECT_ID) || "").trim();
   try {
-    const source = agentSource();
-    const query = new URLSearchParams({ agentRun: "1", ...(options.agent ? { agent: options.agent } : source ? { source } : {}) });
+    const query = new URLSearchParams({ agentRun: "1" });
+    if (options.agent) query.set("agent", options.agent);
+    else for (const run of recentRuns()) query.append("run", run);
     const response = await fetch(`${host}/api/sdk/whoami?${query}`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) });
     const data = response.ok ? await response.json() as WhoAmI : null;
     who = data ?? {};
@@ -307,8 +307,7 @@ export function formatReport(report: DoctorReport) {
   }
   const failed = report.checks.filter((check) => check.status === "fail").map((check) => check.id);
   const connected = failed.length === 1 && failed[0] === "agent";
-  const cannotCheck = connected && report.checks.some((check) => check.message === CANNOT_CHECK);
-  lines.push("", report.ok ? "All good. A run from your own agent arrived." : cannotCheck ? "The key and connection work, but this check could not look for your agent's run. Confirm it with the Fix line above." : connected ? "Setup is not finished. The key and connection work, but your agent is not confirmed; see the Fix line above." : "Something needs fixing; see the Fix lines above.");
+  lines.push("", report.ok ? "All good. A run from your own agent arrived." : connected ? "Not confirmed yet. The key and connection work, but this check couldn't confirm your agent; see the Fix line above." : "Something needs fixing; see the Fix lines above.");
   lines.push("", `Not seeing your traces? Work through the checklist: ${TROUBLESHOOTING_URL}`);
   return lines.join("\n");
 }

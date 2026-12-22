@@ -6,7 +6,7 @@ import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
-import { agentSource } from "./source";
+import { rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
@@ -692,8 +692,8 @@ export class UncoilClient {
       tags: this.limitTags(data.tags ?? this.tags),
     };
     const span = this.captureContent ? built : stripSpanContent(built);
-    const source = agentSource();
-    this.send(source ? { ...span, metadata: { ...span.metadata, "uncoil.source": source } } : span);
+    if (this.spool) rememberRun(span.runId);
+    this.send(span);
   }
 
   private send(span: SpanData & { spanId: string }) {

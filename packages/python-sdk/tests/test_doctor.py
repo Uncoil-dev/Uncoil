@@ -1,12 +1,8 @@
-import hashlib
-import os
-import socket
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from uncoil import doctor
-from uncoil.source import agent_source
 
 KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
 
@@ -80,7 +76,7 @@ def test_reports_the_project_traces_land_in(calls):
     result = doctor.run_doctor(api_key=KEY)
     project = next(c for c in result["checks"] if c["id"] == "project")
     assert project["status"] == "ok" and project["message"] == "Traces will land in: My agent"
-    whoami = next(c for c in calls if c[1].endswith(f"/api/sdk/whoami?agentRun=1&source={agent_source()}"))
+    whoami = next(c for c in calls if c[1].endswith(f"/api/sdk/whoami?agentRun=1"))
     assert whoami[2]["Authorization"] == f"Bearer {KEY}"
 
 
@@ -93,12 +89,12 @@ def test_skips_the_project_check_when_the_server_does_not_say(calls):
 
 @pytest.mark.parametrize("send", [True, False])
 @pytest.mark.parametrize("extra,message", [
-    ({"agentRun": None}, "No run from your own agent"),
+    ({"agentRun": None}, "no run from it has arrived"),
     ({}, "could not say"),
-    ({"agentRun": agent_run(minutes=3 * 1440)}, "too old"),
+    ({"agentRun": agent_run(minutes=3 * 1440)}, "more than a day old"),
     ({"agentRun": agent_run(bareCall=True, steps=2)}, "single model call"),
-    ({"agentRun": agent_run(missingTools=True, toolSteps=0)}, "no tool step was recorded"),
-    ({"agentRun": agent_run(modelSteps=0)}, "without any model call"),
+    ({"agentRun": agent_run(missingTools=True, toolSteps=0)}, "holds a tool result but no tool step"),
+    ({"agentRun": agent_run(modelSteps=0)}, "holds no model call"),
 ])
 def test_does_not_pass_without_a_whole_run_from_the_agent(calls, extra, message, send):
     calls.fake(whoami={"projectId": "proj_1", "projectName": "My agent", **extra})
@@ -107,33 +103,25 @@ def test_does_not_pass_without_a_whole_run_from_the_agent(calls, extra, message,
     assert not result["ok"] and agent["id"] == "agent" and agent["status"] == "fail"
     assert message in agent["message"] and "run your agent" in agent["hint"].lower()
     text = doctor.format_report(result)
-    assert ("Setup is not finished" if extra else "could not look for your agent's run") in text and "All good" not in text
+    assert "Not confirmed yet" in text and "All good" not in text
     assert doctor.main(["--key", KEY] + ([] if send else ["--no-send"])) == 1
 
 
 def test_names_another_agents_run_instead_of_passing_on_it(calls, capsys):
     calls.fake(whoami={"projectId": "proj_1", "agentRun": None, "otherRun": {"name": "billing", "startedAt": agent_run()["startedAt"]}})
     agent = doctor.run_doctor(api_key=KEY)["checks"][-1]
-    assert agent["status"] == "fail" and "belongs to this folder" in agent["message"] and '"billing", 2 minutes ago' in agent["message"]
+    assert agent["status"] == "fail" and "made from this folder" in agent["message"] and '"billing", 2 minutes ago' in agent["message"]
     assert "--agent" in agent["hint"]
     assert doctor.main(["--key", KEY, "--agent", "my support"]) == 1
-    assert 'No run named "my support"' in capsys.readouterr().out
+    assert 'no run named "my support"' in capsys.readouterr().out
     assert any(c[1].endswith("?agentRun=1&agent=my+support") for c in calls)
 
 
-def test_the_source_is_one_value_per_agent_folder(tmp_path, monkeypatch):
-    root = os.path.realpath(tmp_path)
-    for app in ("support", "billing"):
-        os.makedirs(os.path.join(root, app, "src"))
-        open(os.path.join(root, app, "pyproject.toml"), "w").close()
-
-    def source(*parts):
-        monkeypatch.chdir(os.path.join(root, *parts))
-        return agent_source()
-    assert source("support", "src") == source("support") != source("billing")
-    # The TypeScript SDK's test holds the same formula, so either SDK's setup check recognises the other's runs.
-    folder = os.path.join(root, "support")
-    assert source("support") == hashlib.sha256(f"{socket.gethostname()}\n{folder}".encode()).hexdigest()[:16].translate(str.maketrans("0123456789", "ghijklmnop"))
+def test_asks_about_the_runs_made_from_this_folder(calls, monkeypatch):
+    calls.fake()
+    monkeypatch.setattr(doctor, "recent_runs", lambda: ["run_2", "run 1"])
+    assert doctor.run_doctor(api_key=KEY)["ok"]
+    assert any(c[1].endswith("/api/sdk/whoami?agentRun=1&run=run_2&run=run+1") for c in calls)
 
 
 def test_passes_on_the_agents_own_recent_run_and_names_it(calls):
@@ -164,7 +152,7 @@ def test_key_in_env_file_is_used_without_printing_it(calls, monkeypatch, tmp_pat
     (tmp_path / ".env.local").write_text(f"OTHER=1\nexport UNCOIL_API_KEY={KEY}\n")
     report = doctor.format_report(doctor.run_doctor())
     assert "No API key" not in report
-    assert KEY not in report and "abcdefghijklmnop" not in report
+    assert KEY not in report and "mnop" not in report
 
 
 def test_region_mismatch_is_caught(calls):
@@ -304,10 +292,8 @@ def test_get_json_gives_none_for_errors_redirects_and_non_objects(local_server):
     assert doctor._get_json("http://127.0.0.1:1/json", 1) is None
 
 
-def test_key_region_and_masking():
+def test_key_region():
     assert doctor._key_region("uncoil_sk_live_us_abc") == "us"
     assert doctor._key_region("uncoil_sk_live_eu_abc") == "eu"
     assert doctor._key_region("uncoil_sk_live_abc") == "eu"
     assert doctor._key_region("sk-other") is None
-    assert doctor.mask_key("short") == "***"
-    assert "abcdefghijkl" not in doctor.mask_key("uncoil_sk_live_eu_abcdefghijklmnop")

@@ -388,12 +388,14 @@ calls get a completed root, so unrelated requests never share an `unknown` run. 
 record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. Use either framework model callbacks or a wrapped
 provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message.
 
-Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their structured-output `.parse()` and `.stream()` helpers;
+Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their `.parse()` and `.stream()` helpers, and
+`chat.completions.runTools` with one step for each model call it makes (record the tools yourself with `span` or `observe`);
 Anthropic `messages.create`, `messages.stream`, and beta messages equivalents. Async iteration and
 helper event/final-result APIs are observed. OpenAI `.withResponse()` retains headers/request IDs;
 `.asResponse()` remains unparsed and records request timing only. Stream conversion helpers such as
 `.tee()` and `.toReadableStream()` are passed through and do not observe consumption: iterate the
 wrapped stream for complete usage/TTFT. Explicit `stream_options.include_usage: false` is respected.
+The `.stream()` and `runTools` helpers do not pass on the usage chunk Uncoil asks for, so your events stay the same.
 Cancel/abort records partial output once; telemetry failure never replaces the provider's result or error.
 
 Payloads use the SDK's existing redaction and size caps. Disable capture with

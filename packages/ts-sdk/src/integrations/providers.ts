@@ -89,10 +89,18 @@ function capture(obs: Observation, value: Value, partial = "") {
   }
   return delta ?? "";
 }
+/** Settings of one observed call. */
+type CallSettings = {
+  /** Keep the usage chunk that was only asked for to count tokens away from the caller. */
+  hideUsage?: boolean;
+  /** Aborted when the caller stopped the request, so its rejection counts as cancelled and not as a failure. */
+  signal?: AbortSignal;
+};
 function observeStream<T extends object>(
   stream: T,
   obs: Observation,
   provider: string,
+  settings: CallSettings = {},
 ): T {
   let text = "";
   const collect = (event: Value) => {
@@ -117,12 +125,17 @@ function observeStream<T extends object>(
           try {
             for await (const event of target as AsyncIterable<Value>) {
               collect(event);
+              if (settings.hideUsage && "usage" in event) {
+                if (event.usage && event.choices?.length === 0) continue;
+                if (event.usage === null) delete event.usage;
+              }
               yield event;
             }
             // The OpenAI SDK ends iteration quietly when the request is aborted.
             complete = !(target as Value).controller?.signal?.aborted;
           } catch (error) {
-            obs.finish(text, error);
+            if (settings.signal?.aborted) obs.finish(text, undefined, true);
+            else obs.finish(text, error);
             throw error;
           } finally {
             obs.finish(text, undefined, !complete);
@@ -134,25 +147,44 @@ function observeStream<T extends object>(
   });
 }
 /** Preserve APIPromise helpers and stream/controller identity. Do not eagerly parse raw HTTP responses. */
-function observeResult(result: any, obs: Observation, provider: string): any {
-  let parsed: Promise<any> | undefined;
+function observeResult(result: any, obs: Observation, provider: string, settings: CallSettings = {}): any {
   const consume = (value: any) => {
     if (value && typeof value[Symbol.asyncIterator] === "function")
-      return observeStream(value, obs, provider);
+      return observeStream(value, obs, provider, settings);
     capture(obs, value ?? {});
     obs.finish(value?.choices ?? value?.output ?? value?.content ?? value);
     return value;
   };
   if (result && typeof result.then === "function")
-    return new Proxy(result, {
+    return observePromise(result, obs, consume, settings);
+  if (result && typeof result[Symbol.asyncIterator] === "function")
+    return observeStream(result, obs, provider, settings);
+  return consume(result);
+}
+function observePromise(promise: any, obs: Observation, consume: (value: any) => any, settings: CallSettings): any {
+  let parsed: Promise<any> | undefined;
+  const fail = (error: unknown) => {
+    if (settings.signal?.aborted) obs.finish(undefined, undefined, true);
+    else obs.finish(undefined, error);
+  };
+  return new Proxy(promise, {
       get(target, key) {
         const parse = () =>
           (parsed ??= Promise.resolve(target)
             .then(consume)
             .catch((error) => {
-              obs.finish(undefined, error);
+              fail(error);
               throw error;
             }));
+        // OpenAI's `.parse()` and `responses.stream()` read the reply through this method of its promise.
+        if (key === "_thenUnwrap" && typeof target._thenUnwrap === "function")
+          return (transform: (value: any, ...rest: any[]) => any) =>
+            observePromise(
+              target._thenUnwrap((value: any, ...rest: any[]) => transform(consume(value), ...rest)),
+              obs,
+              (value) => value,
+              settings,
+            );
         if (key === "then")
           return (ok: any, fail: any) => parse().then(ok, fail);
         if (key === "catch") return (fail: any) => parse().catch(fail);
@@ -163,7 +195,7 @@ function observeResult(result: any, obs: Observation, provider: string): any {
               const full = await target.withResponse(...args);
               return { ...full, data: await parse() };
             } catch (error) {
-              obs.finish(undefined, error);
+              fail(error);
               throw error;
             }
           };
@@ -174,17 +206,14 @@ function observeResult(result: any, obs: Observation, provider: string): any {
               obs.finish("[raw response not consumed]");
               return response;
             } catch (error) {
-              obs.finish(undefined, error);
+              fail(error);
               throw error;
             }
           };
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
       },
-    });
-  if (result && typeof result[Symbol.asyncIterator] === "function")
-    return observeStream(result, obs, provider);
-  return consume(result);
+  });
 }
 /** Aborts when either signal aborts; built by hand where AbortSignal.any is missing (Node before 20.3). */
 function anySignal(a: AbortSignal, b: AbortSignal): AbortSignal {
@@ -217,16 +246,13 @@ export function traced(
   options: IntegrationOptions,
   markWrapped = true,
   label = provider,
+  requestOptions?: any,
 ): any {
-  const params = { ...(rawParams ?? {}) };
-  if (
-    provider === "openai" &&
-    endpoint.startsWith("chat.") &&
-    params.stream &&
-    params.stream_options?.include_usage === undefined
-  )
-    params.stream_options = { ...params.stream_options, include_usage: true };
-  const obs = observation(
+  const params = rawParams ?? {};
+  return observeCall(provider, endpoint, call, params, start(params, options, label), markWrapped, requestOptions);
+}
+function start(params: any, options: IntegrationOptions, label: string): Observation {
+  return observation(
     label,
     params.model ?? "",
     params.system
@@ -236,16 +262,84 @@ export function traced(
         : (params.messages ?? params.input ?? params.prompt ?? ""),
     options,
   );
+}
+/** True when one of OpenAI's own helpers (`.stream()`, `runTools`) sends the request. */
+function sentByHelper(requestOptions: any): boolean {
+  return requestOptions?.__metadata?.helperMethod !== undefined
+    || requestOptions?.headers?.["X-Stainless-Helper-Method"] !== undefined;
+}
+function observeCall(
+  provider: string,
+  endpoint: string,
+  call: (params: any) => any,
+  rawParams: any,
+  obs: Observation,
+  markWrapped: boolean,
+  requestOptions?: any,
+): any {
+  const params = { ...rawParams };
+  const helper = provider === "openai" && sentByHelper(requestOptions);
+  const settings: CallSettings = helper ? { signal: requestOptions.signal } : {};
+  if (
+    provider === "openai" &&
+    endpoint.startsWith("chat.") &&
+    params.stream &&
+    params.stream_options?.include_usage === undefined
+  ) {
+    params.stream_options = { ...params.stream_options, include_usage: true };
+    // The helpers turn each chunk into events, so the usage chunk the caller did not ask for stays out of them.
+    settings.hideUsage = helper;
+  }
   const before = insideWrapped;
   if (markWrapped) insideWrapped = true;
   try {
-    return observeResult(call(params), obs, provider);
+    return observeResult(call(params), obs, provider, settings);
   } catch (error) {
     obs.finish(undefined, error);
     throw error;
   } finally {
     insideWrapped = before;
   }
+}
+/** The same object with one property replaced. Methods still run on the original, which may hold private fields. */
+function withProperty(target: any, name: string, replacement: unknown): any {
+  return new Proxy(target, {
+    get(obj, key) {
+      if (key === name) return replacement;
+      const value = Reflect.get(obj, key, obj);
+      return typeof value === "function" ? value.bind(obj) : value;
+    },
+  });
+}
+/**
+ * Run an OpenAI helper (`.stream()` or `runTools`) and record the `create` requests it makes. The helper works on a view
+ * of its resource whose client has a recorded `create`, so each request is counted once, with its tokens, and the
+ * caller gets OpenAI's own helper object back without extra listeners on it.
+ */
+function tracedHelper(resource: any, helper: (...args: any[]) => any, endpoint: string, args: any[], options: IntegrationOptions, label: string): any {
+  const [area] = endpoint.split(".");
+  const createEndpoint = endpoint.replace(/\.\w+$/, ".create");
+  const client = resource._client;
+  const creator = area === "chat" ? client.chat.completions : client.responses;
+  // `.stream()` makes one request and starts its step here, so a guard stop still throws from the call itself.
+  let first: Observation | undefined = endpoint.endsWith(".stream") ? start(args[0] ?? {}, options, label) : undefined;
+  const single = first;
+  const create = (params: any, ...rest: any[]) => {
+    const obs = first ?? start(params ?? {}, options, label);
+    first = undefined;
+    return observeCall("openai", createEndpoint, (sent) => creator.create(sent, ...withGuardSignal(rest)), params, obs, true, rest[0]);
+  };
+  const recorded = withProperty(creator, "create", create);
+  const view = area === "chat"
+    ? withProperty(client, "chat", withProperty(client.chat, "completions", recorded))
+    : withProperty(client, "responses", recorded);
+  const runner = helper.apply(withProperty(resource, "_client", view), args);
+  // A request the helper refused to send never reaches `create`; its step still ends.
+  if (single && typeof runner?.on === "function")
+    runner.on("end", () => {
+      if (first) single.finish("", runner.aborted ? undefined : new Error("The request was not sent"), Boolean(runner.aborted));
+    });
+  return runner;
 }
 const OPENAI_COMPATIBLE_HOSTS: [string, string][] = [
   ["api.groq.com", "groq"],
@@ -288,13 +382,15 @@ function wrap<T extends object>(
       get(obj, key) {
         const value = Reflect.get(obj, key, obj);
         const next = [...path, String(key)];
-        const endpoint = next.join(".");
+        // Older OpenAI versions offer the chat helpers under `client.beta.chat`.
+        const endpoint = next.join(".").replace(provider === "openai" ? /^beta\.(?=chat(\.|$))/ : /^$/, "");
         const allowed =
           provider === "openai"
             ? [
                 "chat.completions.create",
                 "chat.completions.parse",
                 "chat.completions.stream",
+                "chat.completions.runTools",
                 "responses.create",
                 "responses.parse",
                 "responses.stream",
@@ -305,6 +401,15 @@ function wrap<T extends object>(
                 "beta.messages.create",
                 "beta.messages.stream",
               ];
+        if (
+          typeof value === "function" && provider === "openai" && obj && (obj as Value)._client &&
+          (endpoint === "chat.completions.runTools" || endpoint.endsWith(".stream") && allowed.includes(endpoint))
+        )
+          return (...args: any[]) =>
+            // Reading a stored response again is not a new request, so it keeps the plain path below.
+            args[0]?.response_id === undefined
+              ? tracedHelper(obj, value, endpoint, args, options, label)
+              : traced(provider, endpoint, (params) => value.apply(obj, [params, ...withGuardSignal(args.slice(1))]), args[0], options, true, label);
         if (typeof value === "function" && allowed.includes(endpoint))
           return (...args: any[]) =>
             traced(provider, endpoint, (params) => value.apply(obj, [params, ...withGuardSignal(args.slice(1))]), args[0], options, true, label);
@@ -319,7 +424,7 @@ function wrap<T extends object>(
               "messages",
               "beta",
               "beta.messages",
-            ].includes(next.join(".")))
+            ].includes(endpoint))
         )
           return proxy(value, next);
         return typeof value === "function" ? value.bind(obj) : value;

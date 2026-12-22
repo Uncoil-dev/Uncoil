@@ -134,6 +134,18 @@ test("secrets in a failed span's status and exception are hidden before it is st
   assert.equal(g.__sent[0].data.errorMessage, "order_id 9912345678 refused for [REDACTED_EMAIL], password='[REDACTED_SECRET]'");
 });
 
+test("URL-encoded text in a span's input and attributes is cleaned before it is stored", async () => {
+  const secret = "Vk3mirror" + "Canary81";
+  const url = `https://a.example/cb?x=${encodeURIComponent(`{"password": "${secret}"}`)}`;
+  const kept = "https://a.example/search?q=red%20shoes%2C%20size%2042";
+  await exportSpans([
+    span({ spanId: "call", parentSpanId: "root", attributes: [{ key: "ai.input", value: { stringValue: `${kept} ${url}` } }, { key: "url.full", value: { stringValue: url } }] }),
+  ]);
+  const stored = JSON.stringify(g.__sent[0].data);
+  assert.ok(!stored.includes(secret), stored);
+  assert.ok(stored.includes(kept));
+});
+
 test("status.message wins over the exception message", async () => {
   await exportSpans([
     span({

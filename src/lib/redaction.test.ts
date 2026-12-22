@@ -649,6 +649,68 @@ test("an error is cleaned the same way when its text is URL encoded", () => {
   assert.ok(performance.now() - start < 3000, `took ${performance.now() - start} ms`);
 });
 
+test("stored inputs, outputs, logs and metadata are cleaned when their text is URL encoded", () => {
+  const strict = (text: string) => encodeURIComponent(text).replace(/'/g, "%27");
+  const form = (text: string) => new URLSearchParams({ x: text }).toString().slice(2);
+  const twice = (text: string) => encodeURIComponent(encodeURIComponent(text));
+  for (const plain of [
+    `password=${HIDDEN}`, `{"password": "${HIDDEN}"}`, `{'password': '${HIDDEN}'}`, `login(password='${HIDDEN}')`, `The token '${HIDDEN}' has expired`, `Authorization: Bearer ${HIDDEN}`,
+    `Cookie: a=b; sid=${HIDDEN}`, `postgres://svc:${HIDDEN}@db/x`, `X-Amz-Signature=${HIDDEN}`, "ann.lee@example.org", "+1 415 555 0143", "4242 4242 4242 4242",
+  ]) {
+    for (const encode of [encodeURIComponent, strict, form, twice]) {
+      const url = `GET https://a.example/cb?x=${encode(plain)}&page=2 done`;
+      for (const out of [redactString(url), redactPayload({ rows: [{ url }] }), redactPayload(JSON.stringify({ log: JSON.stringify({ url }) })), JSON.stringify(redactRecord({ http: { url } }))]) {
+        const shown = out.replace(/%25/g, "%").replace(/%40/g, "@");
+        assert.ok(![HIDDEN, "ann.lee", "0143", "4242"].some((secret) => shown.includes(secret)), `${url} gave ${out}`);
+      }
+      assert.equal(redactString(redactString(url)), redactString(url));
+      assert.doesNotThrow(() => JSON.parse(redactPayload({ rows: [{ url }] })));
+    }
+  }
+});
+
+test("harmless URLs and percent signs in stored text stay as they were sent", () => {
+  for (const text of [
+    "https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "https://a.example/wiki/K%C3%B8benhavn", "https://a.example/?at=2026-12-22T14%3A05%3A00%2B01%3A00",
+    "https://a.example/?ll=59.913868%2C10.752245", "https://a.example/?filter=%7B%22status%22%3A%22open%22%2C%22max_tokens%22%3A500%7D", "https://a.example/?q=forgot%20password%20help", "https://a.example/?q=100+200+300",
+    "https://a.example/?page%5Bsize%5D=20", "width:100%;height:50%", "a LIKE '%25abc%'", "printf('%20s|%5.2f|%d%s')", "bad escape %ZZ, %FF and %E2%8", "['https://a.example/x%20y','https://b.example/c%2Fd']",
+  ]) {
+    assert.equal(redactString(text), text);
+    assert.equal(redactPayload({ text }), JSON.stringify({ text }));
+    assert.deepEqual(redactRecord({ text }), { text });
+  }
+  const list = "['https://a.example/x%20y','https://b.example/?e=ann.lee%40example.org']";
+  assert.equal(redactString(list), "['https://a.example/x%20y','https://b.example/?e=[REDACTED_EMAIL]']");
+});
+
+test("a project that hides only emails keeps the rest of an encoded URL", () => {
+  const url = `https://a.example/?X-Amz-Signature%3D${HIDDEN}%20ok`;
+  assert.equal(redactString(url, ["email"]), url);
+  assert.equal(redactString("e=ann.lee%40example.org", ["email"]), "e=[REDACTED_EMAIL]");
+});
+
+// The largest accepted request is 4 MB. A linear pass over 1 MB takes about a second at worst, a quadratic one takes minutes.
+for (const part of ["%41 ", "a%40b ", "a%40", "%25", "%2525252541 ", "%C3%28", "%E2%8", "password%3Da ", "password%3D'", "'%41", "x'%3D", "a%3A+'", "4242+4242+4242+4242 ", "password%3A%5B", "%7B%22password%22%3A", "x-signature%3D", "-%20", ";+%20"]) {
+  test(`cleaning 1 MB of ${JSON.stringify(part)} stays fast`, () => {
+    const text = `${part.repeat(Math.ceil(1_000_000 / part.length))}%41`;
+    for (const clean of [redactString, (value: string) => redactPayload({ value })]) {
+      const start = performance.now();
+      clean(text);
+      const took = performance.now() - start;
+      assert.ok(took < 5000, `took ${Math.round(took)}ms`);
+    }
+  });
+}
+
+test("cleaning many short encoded values stays fast", () => {
+  const value = Array(120_000).fill("a%40b");
+  for (const clean of [() => redactPayload({ value }), () => redactRecord({ value })]) {
+    const start = performance.now();
+    clean();
+    assert.ok(performance.now() - start < 5000, `took ${Math.round(performance.now() - start)}ms`);
+  }
+});
+
 test("words that explain an error can be a passphrase in any other text", () => {
   for (const text of ['{"passphrase":"no more secrets please"}', "login {password: 'missing you tonight'}", '{"a":{"password":["is too short"]}}']) {
     assert.match(redactString(text), /REDACTED_SECRET/);

@@ -290,6 +290,23 @@ it("masks deeply nested metadata before persistence and honors disabled redactio
   expect(vi.mocked(persistSpan).mock.calls[1][0].metadata).toEqual(metadata);
 });
 
+it("masks URL-encoded text in input, output, attachments and metadata before persistence", async () => {
+  const secret = "Vk3mirror" + "Canary81";
+  const url = `https://a.example/cb?x=${encodeURIComponent(`{"password": "${secret}"}`)}`;
+  const kept = "https://a.example/search?q=red%20shoes%2C%20size%2042";
+  const sent = { input: { url, kept }, output: `log: ${url}`, attachments: [{ url }], metadata: { http: { url, kept } } };
+  for (const redactionEnabled of [true, false]) {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled };
+    state.seen.clear();
+    vi.mocked(persistSpan).mockReset();
+    vi.mocked(inngest.send).mockReset();
+    expect((await call(JSON.stringify({ ...span, ...sent }))).status).toBe(202);
+    const stored = JSON.stringify([vi.mocked(persistSpan).mock.calls, vi.mocked(inngest.send).mock.calls]);
+    expect(stored.includes(secret)).toBe(!redactionEnabled);
+    expect(stored).toContain(kept);
+  }
+});
+
 it("masks the error message and stack trace before persistence and honors disabled redaction", async () => {
   const secret = "Vk3mirror" + "Canary81";
   const error = { errorType: "http_401", errorMessage: `order_id 9912345678 refused, password='${secret}'`, stackTrace: `login(password='${secret}')` };

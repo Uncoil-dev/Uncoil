@@ -56,7 +56,7 @@ export function redactString(value: string, rules?: string[]) {
 
 const MAX_NESTED_JSON = 8;
 
-function redactText(value: string, selected: RedactionRule[], diagnostics: boolean, hint?: NumberHint, depth = 0, reasons = false, decode = reasons): string {
+function redactText(value: string, selected: RedactionRule[], diagnostics: boolean, hint?: NumberHint, depth = 0, reasons = false, decode = true): string {
   if (depth < MAX_NESTED_JSON) {
     const rules: JsonRules = {
       clean: (text, field) => redactText(text, selected, diagnostics, field, depth + 1, reasons, decode),
@@ -68,7 +68,7 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
     const json = redactJson(value, rules, hint);
     if (json !== undefined) return json;
   }
-  if (decode && /[%+]/.test(value)) value = redactEncoded(value, (text) => redactText(text, selected, diagnostics, hint, depth + 1, reasons, false));
+  if (decode && /[%+]/.test(value)) value = redactEncoded(value, selected.includes("api_key"), reasons, (text) => redactText(text, selected, diagnostics, hint, depth + 1, reasons, false));
   // Whole credentials go first, so the email and phone rules cannot take a piece out of the middle of one.
   if (selected.includes("api_key")) value = redactCredentialShapes(value);
   return selected.reduce((current, rule) => {
@@ -79,29 +79,28 @@ function redactText(value: string, selected: RedactionRule[], diagnostics: boole
   }, value);
 }
 
-const ENCODED = /(?:%[0-9a-f]{2})+/gi;
+// Only whole UTF-8 characters, so decoding never throws. The rest, such as a character cut in the middle, stays as it is.
+const ENCODED = /(?:%[0-7][0-9a-f]|%(?:c[2-9a-f]|d[0-9a-f])%[89ab][0-9a-f]|%(?:e0%[ab][0-9a-f]|ed%[89][0-9a-f]|e[1-9a-cef]%[89ab][0-9a-f])%[89ab][0-9a-f]|%(?:f0%[9ab][0-9a-f]|f[1-3]%[89ab][0-9a-f]|f4%8[0-9a-f])%[89ab][0-9a-f]%[89ab][0-9a-f])+/gi;
+// JavaScript leaves single quotes as they are, so a quote inside encoded text does not end the word. One that closes a list item or a field does.
+const ENCODED_WORD = /[^\s"'`<>]+(?:'(?![,\])}]|:')[^\s"'`<>]+)*/g;
 const MAX_ENCODINGS = 5;
+// "pwd=x" is the shortest text with something to hide. Skipping shorter words keeps a long list of them fast.
+const MIN_SECRET = 5;
 const CARD_WITH_PLUSES = /\d{4}\+\d{4,6}\+\d{4,5}/;
 // In a decoded piece the start of the query string can be missing, so the name alone marks a signature.
 const SIGNATURE = /(?<![\w-])([\w-]{0,40}(?:signature|credential|[_-]sig)=)(?!\[REDACTED)[^&\s"'#]+/gi;
 
 function decodeOnce(text: string) {
-  return text.replace(ENCODED, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      // Cut in the middle of a character, or not UTF-8: the plain letters still count.
-      return run.replace(/%([2-7][0-9a-f])/gi, (_whole, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-    }
-  });
+  return text.replace(ENCODED, (run) => decodeURIComponent(run));
 }
 
 /**
  * Cleans words written in URL encoding. A word with something to hide is shown decoded and cleaned; every other word stays as it was sent.
  * `clean` must not decode again, or a word with many layers would take time that grows with each one.
+ * `secrets` is false in a project that hides personal data only.
  */
-function redactEncoded(value: string, clean: (text: string) => string) {
-  return value.replace(/[^\s"'`<>]+/g, (word) => {
+function redactEncoded(value: string, secrets: boolean, reasons: boolean, clean: (text: string) => string) {
+  return value.replace(ENCODED_WORD, (word) => {
     if (!word.includes("%") && !CARD_WITH_PLUSES.test(word)) return word;
     let decoded = word;
     for (let i = 0; i <= MAX_ENCODINGS; i++) {
@@ -111,15 +110,19 @@ function redactEncoded(value: string, clean: (text: string) => string) {
       if (i === MAX_ENCODINGS) return SECRET_MASK;
       decoded = next;
     }
-    if (decoded === word && !CARD_WITH_PLUSES.test(word)) return word;
-    const once = clean(decoded).replace(SIGNATURE, `$1${SECRET_MASK}`);
-    // Forms write a space as a plus.
+    if (decoded.length < MIN_SECRET || (decoded === word && !CARD_WITH_PLUSES.test(word))) return word;
+    // Forms write a space as a plus. In a cookie list or before a quoted value it cannot be part of the secret.
+    decoded = decoded.replace(/;\+|[:=,]\+(?=["'`{[(])/g, (match) => `${match[0]} `);
+    const cleaned = clean(decoded);
+    const once = secrets ? cleaned.replace(SIGNATURE, `$1${SECRET_MASK}`) : cleaned;
     const spaced = once.replace(/\+/g, " ");
-    const twice = clean(spaced);
-    if (twice !== spaced) return twice;
+    if (spaced !== once) {
+      const twice = clean(spaced);
+      if (twice !== spaced) return twice;
+    }
     if (once !== decoded) return once;
     // "password%20is%20required" holds no value, but its code letters look like one to the plain-text rule.
-    return /\s/.test(decoded) && redactSecretFields(word, true) !== word ? decoded : word;
+    return secrets && /\s/.test(decoded) && redactSecretFields(word, reasons) !== word ? decoded : word;
   });
 }
 

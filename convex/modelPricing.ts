@@ -113,7 +113,7 @@ export function checkPrices(prices: ModelPrice[]): string | null {
 }
 
 /** Bedrock ids lead with an optional inference-profile region and a vendor, e.g. "eu.anthropic." or "meta.". */
-const BEDROCK_PREFIX = /^(?:(?:us-gov|us|eu|apac|au|ca|jp|global)\.)?(?:anthropic|meta|amazon|mistral|cohere|ai21|deepseek|openai|qwen|writer)\./;
+const BEDROCK_PREFIX = /^(?:(?:us-gov|us|eu|apac|au|ca|in|jp|global)\.)?(?:anthropic|meta|amazon|mistral|cohere|ai21|deepseek|openai|qwen|writer)\./;
 
 /**
  * The longest saved name that the model id starts with wins, so "gpt-4o-mini" beats "gpt-4o".
@@ -163,10 +163,37 @@ export function idCandidates(modelId: string | undefined): string[] {
 /** What may follow a list-price model name: full release dates, Bedrock versions, "-latest" and "-preview" tags. A short tag such as "-2411" often names another model generation, so it never matches. */
 export const VERSION_TAIL = /^(?:[-@](?:\d{4}-\d{2}-\d{2}|\d{8}|v\d+(?::\d+)?|latest|preview(?:-\d{2}-\d{2})?))+$/;
 
+/** AWS charges the provider's list price on global Bedrock ids and 10% more when a call stays in one region or geography. */
+const BEDROCK_REGIONAL_FACTOR = 1.1;
+
+/** Claude models older than 4.5 have one Bedrock price everywhere. */
+const BEDROCK_ONE_PRICE = /^claude-(?:opus-4(?:-1)?|sonnet-4)$/;
+
+/**
+ * What a listed model costs when it is called through Amazon Bedrock; other ids keep the list price. Checked for Claude and
+ * OpenAI models against the AWS price list on 22 December 2026. GovCloud and other vendors have their own rates, which are
+ * not listed here, so they get no price.
+ */
+function bedrockPrice(modelId: string | undefined, price: ModelPrice): ModelPrice | null {
+  const bedrockId = idCandidates(modelId).find((candidate) => BEDROCK_PREFIX.test(candidate));
+  if (!bedrockId || bedrockId.startsWith("global.")) return price;
+  if (!/^(?:[a-z]+\.)?(?:anthropic|openai)\./.test(bedrockId)) return null;
+  if (BEDROCK_ONE_PRICE.test(price.pattern)) return price;
+  const regional = (perM: number) => Number((perM * BEDROCK_REGIONAL_FACTOR).toPrecision(12));
+  return {
+    ...price,
+    inputPerM: regional(price.inputPerM),
+    outputPerM: regional(price.outputPerM),
+    ...(price.cacheReadPerM === undefined ? {} : { cacheReadPerM: regional(price.cacheReadPerM) }),
+    ...(price.cacheWritePerM === undefined ? {} : { cacheWritePerM: regional(price.cacheWritePerM) }),
+    ...(price.cacheWriteLongPerM === undefined ? {} : { cacheWriteLongPerM: regional(price.cacheWriteLongPerM) }),
+  };
+}
+
 /**
  * Finds a public list price for a model. Stricter than findPrice: the id must be the listed name, optionally followed by a
  * date or version tag, so "gpt-4o-2024-08-06" is priced as "gpt-4o" but a newer model such as "gpt-5.6-luna" is never
- * priced as an older "gpt-5". An unknown model gets no price rather than a guess.
+ * priced as an older "gpt-5". An unknown model gets no price rather than a guess. Bedrock ids get the price AWS charges.
  */
 export function findListPrice(modelId: string | undefined, prices: ModelPrice[]): ModelPrice | null {
   let best: ModelPrice | null = null;
@@ -177,7 +204,7 @@ export function findListPrice(modelId: string | undefined, prices: ModelPrice[])
       if (candidate === pattern || (candidate.startsWith(pattern) && VERSION_TAIL.test(candidate.slice(pattern.length)))) best = price;
     }
   }
-  return best;
+  return best && bedrockPrice(modelId, best);
 }
 
 const count = (value: unknown) => {

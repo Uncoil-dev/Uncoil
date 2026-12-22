@@ -218,6 +218,28 @@ test("list prices carry the cache rates each provider publishes", () => {
   assert.deepEqual(writes("gpt-4o"), [undefined, undefined]);
 });
 
+test("Bedrock ids are priced as AWS lists them, and a model without a confirmed price stays unknown", () => {
+  // Input, output, cache read and cache write per million tokens, from the AWS price list for us-east-1 on 22 December 2026.
+  const rows: [string, (number | undefined)[]][] = [
+    ["global.anthropic.claude-sonnet-5-5", [2, 10, 0.1, 2.5]],
+    ["eu.anthropic.claude-sonnet-5-5", [2.2, 11, 0.11, 2.75]],
+    ["anthropic.claude-sonnet-5-5", [2.2, 11, 0.11, 2.75]],
+    ["global.anthropic.claude-haiku-4-5-20251001-v1:0", [1, 5, 0.1, 1.25]],
+    ["bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0", [1.1, 5.5, 0.11, 1.375]],
+    ["in.anthropic.claude-haiku-5-5", [0.11, 0.55, 0.011, 0.1375]],
+    ["us.anthropic.claude-opus-4-1-20250805-v1:0", [15, 75, 1.5, 18.75]],
+    ["openai.gpt-5.4", [2.75, 16.5, 0.275, undefined]],
+    ["anthropic/claude-sonnet-5-5", [2, 10, 0.1, 2.5]],
+  ];
+  for (const [id, expected] of rows) {
+    const price = findListPrice(id, LIST_PRICES);
+    assert.deepEqual([price?.inputPerM, price?.outputPerM, price?.cacheReadPerM, price?.cacheWritePerM], expected, id);
+  }
+  for (const id of ["anthropic.claude-3-5-sonnet-20240620-v1:0", "us-gov.anthropic.claude-sonnet-5-5", "mistral.mistral-large", "amazon.nova-pro-v1:0"]) {
+    assert.deepEqual(resolveCost(undefined, id, 1200, 300, undefined, LIST_PRICES), { costUsd: 0, source: "unpriced" }, id);
+  }
+});
+
 test("findListPrice takes date and version tags but never prices a newer model as an older one", () => {
   const list = [price("gpt-5"), price("gpt-4o"), price("gpt-4o-mini"), price("claude-3-5-sonnet")];
   assert.equal(findListPrice("gpt-4o-2024-08-06", list)?.pattern, "gpt-4o");

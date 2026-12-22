@@ -135,6 +135,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - In the Developers menu, the "Open the quickstart" card now opens the quickstart guide instead of the docs home.
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
+- Claude and OpenAI models called through Amazon Bedrock now cost what AWS lists: the provider's list price for `global.` ids, and 10% more for ids that stay in one region or geography, such as `us.` or `eu.`. GovCloud and other models without a confirmed price are shown without a cost. The Bedrock setup page uses a model AWS still offers.
 
 ### SDK changes
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.

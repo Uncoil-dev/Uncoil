@@ -294,12 +294,13 @@ export function converse(modelId: string, prompt: string) {
 }` },
       { title: "Group calls into one run", body: "Wrap your agent's entry point with trace_agent (Python) or traceAgent (TypeScript). Every Bedrock step made inside it joins the same trace, in order.", language: "python", code: `@uncoil.trace_agent(name="bedrock-agent")
 def run(question: str):
-    plan = converse("anthropic.claude-3-5-sonnet-20240620-v1:0", question)
-    return converse("anthropic.claude-3-5-sonnet-20240620-v1:0", plan)` },
+    plan = converse("global.anthropic.claude-sonnet-5-5", question)
+    return converse("global.anthropic.claude-sonnet-5-5", plan)` },
       verify("Your Bedrock call"),
     ],
     notes: [
       { title: "Manual, on purpose", body: "The SDK wraps the OpenAI and Anthropic client shapes. Bedrock uses a different API, so there is no one-line wrapper. The step above gives you the same fields with a few lines of your own." },
+      { title: "Prices on Bedrock", body: "Claude and OpenAI models get the price AWS lists: ids that start with global. cost the provider's list price, and ids for one region or geography, such as us. or eu., cost 10% more. For other models, save the price in the project settings." },
       { title: "Anthropic models on Bedrock", body: "If you call Claude through the Anthropic library's Bedrock client, you can wrap that client with wrap_anthropic instead and skip the manual step." },
       COST_NOTE,
     ],

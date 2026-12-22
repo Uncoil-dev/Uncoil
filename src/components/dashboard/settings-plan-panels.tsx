@@ -15,7 +15,7 @@ export function BillingSettings({ projectId, showFounding }: { projectId: string
   return (
     <div className="settings-embed space-y-6">
       {checkout === "success" && <PaymentReceived projectId={projectId} />}
-      {showFounding && <FoundingCard />}
+      {showFounding && <FoundingCard projectId={projectId} />}
       <BillingPlan projectId={projectId} />
       <AiChecksBilling projectId={projectId} />
     </div>

@@ -7,6 +7,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, parsePriceInput, type ModelPrice } from "../../../convex/modelPricing";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, usd } from "./settings-kit";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 type Row = { pattern: string; inputPerM: string; outputPerM: string; note: string };
 const toRow = (price: ModelPrice): Row => ({ pattern: price.pattern, inputPerM: String(price.inputPerM), outputPerM: String(price.outputPerM), note: price.note ?? "" });
@@ -15,6 +16,7 @@ const toPrice = (row: Row): ModelPrice => ({ pattern: row.pattern.trim(), inputP
 /** Prices a project sets for its own models. A step that arrives with tokens but no cost is priced from this list. */
 export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   const id = projectId as Id<"projects">;
+  const { canChange, known } = useProjectAccess(projectId);
   const data = useQuery(api.modelDefinitions.get, { projectId: id });
   const save = useMutation(api.modelDefinitions.save);
   const [draft, setDraft] = useState<Row[] | null>(null);
@@ -57,29 +59,30 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
         <PanelHeading kicker="Project settings / Pricing" title="Price your own models.">
           When a step arrives with token counts but no cost, Uncoil prices it from this list. A cost your code already reports is never changed. A name matches every model that starts with it, and the longest match wins.
         </PanelHeading>
+        {known && !canChange ? <RoleNote need="change" className="mb-4" /> : null}
 
-        <div className="overflow-x-auto">
+        <fieldset disabled={!canChange} className="min-w-0 overflow-x-auto">
           <div className="grid min-w-[640px] grid-cols-[1.6fr_1fr_1fr_1.2fr_36px] gap-2 pb-2">
             {["Model name starts with", "Input $ / 1M", "Output $ / 1M", "Note", ""].map((head) => <span key={head} className={eyebrow}>{head}</span>)}
           </div>
-          {rows.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] text-[#8B93A1]">No prices yet. Add the models you use, or start from common prices below.</p> : null}
+          {rows.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] text-[#8B93A1]">No prices yet. {canChange ? "Add the models you use, or start from common prices below." : ""}</p> : null}
           {rows.map((row, index) => (
             <div key={index} className="mb-2 grid min-w-[640px] grid-cols-[1.6fr_1fr_1fr_1.2fr_36px] gap-2">
               <input aria-label="Model name" className={field} value={row.pattern} placeholder="gpt-4o-mini" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, pattern: event.target.value } : item)))} />
               <input aria-label="Input price per million tokens" className={field} inputMode="decimal" value={row.inputPerM} placeholder="0.15" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, inputPerM: event.target.value } : item)))} />
               <input aria-label="Output price per million tokens" className={field} inputMode="decimal" value={row.outputPerM} placeholder="0.60" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, outputPerM: event.target.value } : item)))} />
               <input aria-label="Note" className={field} value={row.note} placeholder="Negotiated rate" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, note: event.target.value } : item)))} />
-              <Button aria-label={`Remove ${row.pattern || "row"}`} className="justify-center !px-0" onClick={() => edit(rows.filter((_, i) => i !== index))}><Trash2 className="size-3.5" /></Button>
+              {canChange ? <Button aria-label={`Remove ${row.pattern || "row"}`} className="justify-center !px-0" onClick={() => edit(rows.filter((_, i) => i !== index))}><Trash2 className="size-3.5" /></Button> : null}
             </div>
           ))}
-        </div>
+        </fieldset>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        {canChange ? <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button onClick={() => addRow()}><Plus className="size-3.5" />Add price</Button>
           <Button onClick={() => edit([...rows, ...SUGGESTED_PRICES.filter((item) => !rows.some((row) => row.pattern.toLowerCase() === item.pattern)).map(toRow)])}><Wand2 className="size-3.5" />Start from common prices</Button>
           <Button tone="primary" disabled={!dirty || Boolean(problem) || saving} onClick={() => void submit()}>{saving ? "Saving…" : "Save prices"}</Button>
           {dirty ? <Button onClick={() => { setDraft(null); setNotice({ text: "" }); }}>Discard</Button> : null}
-        </div>
+        </div> : null}
         <div className="mt-3 grid gap-2">
           {dirty && problem ? <Notice bad text={problem} /> : null}
           <Notice text={notice.text} bad={notice.bad} />
@@ -101,7 +104,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
                       <p className="mt-1 font-mono text-[10px] text-[#8B93A1]">{item.runs} run{item.runs === 1 ? "" : "s"} · {usd(item.costUsd / item.runs)} average per run</p>
                     </div>
                     {match ? <span className="border border-[#F4D44D]/50 px-2 py-1 font-mono text-[9px] uppercase tracking-widest text-[#F4D44D]">Priced · {usd(match.inputPerM)} in / {usd(match.outputPerM)} out</span>
-                      : <Button onClick={() => addRow(suggestion ? { ...suggestion, pattern: item.model } : { pattern: item.model, inputPerM: 0, outputPerM: 0 })}><Plus className="size-3.5" />{suggestion ? "Add list price" : "Add price"}</Button>}
+                      : !canChange ? null : <Button onClick={() => addRow(suggestion ? { ...suggestion, pattern: item.model } : { pattern: item.model, inputPerM: 0, outputPerM: 0 })}><Plus className="size-3.5" />{suggestion ? "Add list price" : "Add price"}</Button>}
                   </li>
                 );
               })}

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { effectiveRetentionDays } from "@/lib/retention";
+import { RoleNote } from "@/components/dashboard/project-access";
 
 export type ProjectFactsInput = {
   planTier?: string;
@@ -34,7 +35,7 @@ const input = "w-full border border-[#262C35] bg-[#0B0D10] px-3 py-2.5 font-mono
 // `!` because the settings stylesheet gives every bare button a white fill.
 const yellowButton = "!m-0 h-8 rounded-md !border-[#F4D44D] !bg-[#F4D44D] !px-3 !py-0 text-xs font-medium !text-[#0B0D10] hover:!bg-[#FFF4B5] disabled:opacity-50";
 
-export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, notice, facts, createdAt, onOpenTab }: {
+export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, notice, facts, createdAt, onOpenTab, canRename = true }: {
   projectId: string;
   name: string;
   onName: (value: string) => void;
@@ -44,6 +45,8 @@ export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, n
   facts: ProjectFact[];
   createdAt?: string;
   onOpenTab: (tab: string) => void;
+  /** False for people the server would not let rename the project. */
+  canRename?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
@@ -80,11 +83,12 @@ export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, n
       </header>
       <div className="grid gap-4 md:grid-cols-2">
         <section aria-label="Project name" className={`${panel} p-5`}>
-          <label className="grid gap-2"><span className={eyebrow}>Project name</span><input value={name} onChange={(event) => onName(event.target.value)} className={input} /></label>
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          <label className="grid gap-2"><span className={eyebrow}>Project name</span><input value={name} onChange={(event) => onName(event.target.value)} readOnly={!canRename} className={input} /></label>
+          {!canRename ? <RoleNote need="admin" className="!mb-0 mt-3" /> : null}
+          {canRename ? <div className="mt-4 flex flex-wrap items-center gap-3">
             <button type="button" disabled={saving} onClick={onSave} className={yellowButton}>{saving ? "Saving…" : "Save name"}</button>
             {notice ? <p role="status" className="m-0 font-mono text-[11px] text-[#8B93A1]">{notice}</p> : null}
-          </div>
+          </div> : null}
         </section>
         <section aria-label="Project ID" className={`${panel} p-5`}>
           <span className={eyebrow}>Project ID · for the SDK and API</span>

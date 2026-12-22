@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 
 const overview = { rules: [] as unknown[], planTier: "pro", now: 0, history: [] as unknown[], quietHours: null };
+const access = { canChange: true, canAdmin: true, canPay: true };
 
 vi.mock("convex/react", () => ({
-  useQuery: (fn: FunctionReference<"query">) => (getFunctionName(fn) === "alertRules:overview" ? overview : undefined),
+  useQuery: (fn: FunctionReference<"query">) => (getFunctionName(fn) === "alertRules:overview" ? overview : getFunctionName(fn) === "projects:myAccess" ? access : undefined),
   useMutation: () => async () => null,
+  useAction: () => async () => null,
 }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => "/dashboard/p1/alerts", useSearchParams: () => new URLSearchParams() }));
@@ -23,6 +25,26 @@ describe("alerts page", () => {
     overview.planTier = "pro";
     expect(await renderAlerts({ view: "create" })).toContain('aria-label="New alert rule"');
     expect(await renderAlerts({})).not.toContain('aria-label="New alert rule"');
+  });
+
+  it("shows a viewer the rules without the buttons the server would refuse, and says who can change them", async () => {
+    const buttons = /New rule|Create your first rule|Set quiet hours|Pause Old|Delete Old|Snooze Old|Send a test|Add a tag|Remove tag|New alert rule/g;
+    const rule = { _id: "a", name: "Old", metric: "failed_runs", threshold: 5, windowMinutes: 60, emailTo: [], hasSlack: true, tags: ["api"], value: 1, series: [1, 2], enabled: true, state: "ok" };
+    overview.planTier = "pro";
+    overview.rules = [rule];
+    const editor = await renderAlerts({ view: "create" });
+    access.canChange = false;
+    const viewer = await renderAlerts({ view: "create" });
+    overview.rules = [];
+    const emptyForViewer = await renderAlerts({ view: "create" });
+    access.canChange = true;
+    expect(new Set(editor.match(buttons)).size).toBe(9);
+    expect(editor).not.toContain("Your role can look");
+    expect(viewer).toContain("Old");
+    for (const html of [viewer, emptyForViewer]) {
+      expect(html.match(buttons)).toBeNull();
+      expect(html).toContain("Ask a developer or an admin in your workspace.");
+    }
   });
 
   it("shows the upgrade prompt instead of the form on the Free plan", async () => {

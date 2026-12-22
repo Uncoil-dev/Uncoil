@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { enforcedSpanLimit, usageLevel, usageSentence, type UsageLevel } from "@/lib/plan-limits";
@@ -32,12 +33,13 @@ function resetDate(now = new Date()) {
 export function UsageMeter({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
   const usage = useMonthlyUsage(projectId, isAuthenticated);
+  const { canPay, known } = useProjectAccess(projectId);
 
   if (!usage) return <div className="h-44 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
-  return <UsageMeterView usage={usage} projectId={projectId} />;
+  return <UsageMeterView refused={known && !canPay} usage={usage} projectId={projectId} />;
 }
 
-export function UsageMeterView({ usage, projectId }: { usage: { spans: number; planTier: string; truncated?: boolean }; projectId?: string }) {
+export function UsageMeterView({ usage, projectId, refused = false }: { refused?: boolean; usage: { spans: number; planTier: string; truncated?: boolean }; projectId?: string }) {
   const tier = usage.planTier;
   const plan = planById(tier as PlanId);
   if (tier === "enterprise") {
@@ -114,7 +116,7 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
             : `${spanCount(left)} left before new data pauses. Counts reset on ${resetDate()}.`}
         {usage.truncated ? " Very large months are counted approximately." : ""}
       </p>
-      {next && level !== "ok" ? (
+      {next && level !== "ok" && refused ? <RoleNote need="pay" className="mt-4" /> : next && level !== "ok" ? (
         <Link
           href={pricingCheckoutHref(next, "monthly", projectId)}
           className="mt-4 inline-flex items-center gap-2 bg-[#F4D44D] px-3 py-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#0B0D10] hover:bg-[#fff4b5]"

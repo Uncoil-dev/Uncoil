@@ -6,7 +6,8 @@ const rows = [
   { _id: "a2", name: "Post to ops", eventSource: "alert.created", actionType: "slack", destination: "https://hooks.slack.com/services/x", active: false },
 ];
 
-vi.mock("convex/react", () => ({ useQuery: () => rows, useMutation: () => async () => null }));
+// Every query answers with the rows, so they also say this person may change rules.
+vi.mock("convex/react", () => ({ useQuery: () => Object.assign(rows, { canChange: true }), useMutation: () => async () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const { AutomationsWorkspace } = await import("./automations-workspace");

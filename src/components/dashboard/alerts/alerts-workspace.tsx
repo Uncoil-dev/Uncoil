@@ -8,6 +8,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { relativeTime } from "@/components/dashboard/tracing/format";
 import { AlertChart } from "./alert-chart";
+import { RoleNote, useProjectAccess } from "../project-access";
 import { UpgradePrompt } from "../upgrade-prompt";
 import { AlertRuleForm } from "./alert-rule-form";
 import { METRICS } from "./alert-metrics";
@@ -95,6 +96,8 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
   function applyView(view: SavedView) { setStatus(view.status); setTag(view.tag); setQuery(view.query); }
   const isFiltered = status !== "all" || tag !== null || query.trim() !== "";
   const [creating, setCreating] = useState(startCreating);
+  // A link such as view=create opens the form only for people whose rule the server would save.
+  const { canChange, known } = useProjectAccess(projectId);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
 
   function chooseView(next: View) {
@@ -130,16 +133,17 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
             ))}
           </div>
           <span className="hidden items-center gap-1.5 text-[11px] text-[#5BE3A0] sm:flex"><i className="block size-1.5 animate-pulse bg-[#5BE3A0]" />Live</span>
-          <button type="button" onClick={() => setCreating(true)} className="h-7 bg-[#F4D44D] px-3 font-bold text-[#090909]">+ New rule</button>
+          {canChange ? <button type="button" onClick={() => setCreating(true)} className="h-7 bg-[#F4D44D] px-3 font-bold text-[#090909]">+ New rule</button> : null}
         </div>
       </header>
 
-      {data ? <QuietHoursBar key={`${data.quietHours?.startMinute}-${data.quietHours?.endMinute}-${data.quietHours?.timezone}-${data.quietHours?.enabled}`} projectId={projectId} quiet={data.quietHours} /> : null}
+      {data && known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
+      {data ? <QuietHoursBar canChange={canChange} key={`${data.quietHours?.startMinute}-${data.quietHours?.endMinute}-${data.quietHours?.timezone}-${data.quietHours?.enabled}`} projectId={projectId} quiet={data.quietHours} /> : null}
 
       {data && rules.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-4 py-2 text-[12px]" aria-label="Tags and saved views">
           <span className="mr-1 text-[11px] tracking-[0.08em] text-[#6B7380]">TAGS</span>
-          {allTags.length === 0 ? <span className="text-[#6B7380]">None yet. Add one on any rule.</span> : allTags.map((name) => (
+          {allTags.length === 0 ? <span className="text-[#6B7380]">{canChange ? "None yet. Add one on any rule." : "None yet."}</span> : allTags.map((name) => (
             <button key={name} type="button" aria-pressed={tag === name} onClick={() => setTag(tag === name ? null : name)} className={`h-6 border px-2 font-mono text-[11px] ${tag === name ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8B93A1] hover:text-[#E6E9EE]"}`}>#{name}</button>
           ))}
           <span className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -170,7 +174,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
       ) : data === null ? (
         <p className="p-6 text-[#8B93A1]">You don’t have access to this project’s alerts.</p>
       ) : rules.length === 0 ? (
-        <div className="p-4"><EmptyState eyebrow="Alert rules" title="Hear about a problem before your users do" why="Get an email, Slack message or webhook when failed runs, spend or speed pass a limit. Rules are checked every 5 minutes." sample={<SampleAlertRules />} action={{ label: "Create your first rule", onClick: () => setCreating(true) }} /></div>
+        <div className="p-4"><EmptyState eyebrow="Alert rules" title="Hear about a problem before your users do" why="Get an email, Slack message or webhook when failed runs, spend or speed pass a limit. Rules are checked every 5 minutes." sample={<SampleAlertRules />} action={canChange ? { label: "Create your first rule", onClick: () => setCreating(true) } : undefined} /></div>
       ) : (
         <>
           <div className={`border-b border-[#1F242C] px-4 py-4 ${firing.length ? "bg-gradient-to-r from-[#2a1214] to-[#0B0D10]" : ""}`} role="status">
@@ -203,18 +207,18 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                         </div>
                         <div className="mb-2 mt-3 flex items-baseline gap-2.5"><span className="font-mono text-3xl font-bold leading-none" style={{ color: rule.status === "paused" ? "#6B7380" : color }}>{config.format(rule.value)}</span><span className="font-mono text-[11px] text-[#6B7380]">limit {config.condition(rule.threshold, rule.windowMinutes).replace("> ", "")}</span></div>
                         <AlertChart series={rule.series} threshold={rule.threshold} color={rule.status === "paused" ? "#3A4250" : color} label={`${rule.name}, last 24 hours`} />
-                        <TagEditor name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next })} />
+                        <TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next })} />
                         {rule.hasSlack || rule.webhookHost ? (
                           <div className="mt-2 space-y-0.5 text-[11px]">
                             {rule.hasSlack ? <div><DeliveryLine label="Slack" delivery={rule.slackDelivery} now={data.now} /></div> : null}
                             {rule.webhookHost ? <div><DeliveryLine label={`Webhook (${rule.webhookHost})`} delivery={rule.webhookDelivery} now={data.now} /></div> : null}
-                            <SendTest ruleId={rule._id} name={rule.name} />
+                            {canChange ? <SendTest ruleId={rule._id} name={rule.name} /> : null}
                           </div>
                         ) : null}
                         <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B7380]">
                           <span className="font-mono">{destinations(rule)}</span>
                           <span>{lastFiredLabel(rule.lastFiredAt, data.now)}</span>
-                          <RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes })} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled })} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }); setConfirmingDelete(null); }} />
+                          {canChange ? <RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes })} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled })} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }); setConfirmingDelete(null); }} /> : null}
                         </div>
                       </article>
                     );
@@ -229,12 +233,12 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                     return (
                       <tr key={rule._id} className="h-9 border-t border-[#1F242C] hover:bg-[#111418]">
                         <td className="px-3 font-mono text-[10px] font-semibold tracking-[0.1em]" style={{ color }}><i className="mr-1.5 inline-block size-1.5" style={{ background: color }} />{rule.status.toUpperCase()}</td>
-                        <td className="px-3"><b>{rule.name}</b><TagEditor name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next })} /></td>
+                        <td className="px-3"><b>{rule.name}</b><TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next })} /></td>
                         <td className="px-3 font-mono text-[12px] text-[#8B93A1]">{config.condition(rule.threshold, rule.windowMinutes)}</td>
                         <td className="px-3 text-[#8B93A1]">{rule.environment ?? "all"}</td>
                         <td className="w-[130px] px-3"><AlertChart series={rule.series} threshold={rule.threshold} color={color} height={22} label={`${rule.name}, last 24 hours`} /></td>
                         <td className="px-3 font-mono text-[12px]" style={{ color: rule.status === "firing" ? color : "#E6E9EE" }}>{config.format(rule.value)}</td>
-                        <td className="px-3 text-right"><RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes })} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled })} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }); setConfirmingDelete(null); }} /></td>
+                        <td className="px-3 text-right">{canChange ? <RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes })} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled })} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }); setConfirmingDelete(null); }} /> : null}</td>
                       </tr>
                     );
                   })}</tbody>
@@ -256,13 +260,13 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
           </div>
         </>
       )}
-      {creating && data?.planTier === "free" ? <UpgradePrompt feature="Alerts" plan="pro" projectId={projectId} onClose={() => setCreating(false)}>Get told by email or Slack the moment your agent fails, slows down or costs too much.</UpgradePrompt> : null}
-      {creating && data && data.planTier !== "free" ? <AlertRuleForm projectId={projectId} defaultEmail={session?.user?.email ?? ""} onClose={() => setCreating(false)} /> : null}
+      {creating && canChange && data?.planTier === "free" ? <UpgradePrompt feature="Alerts" plan="pro" projectId={projectId} onClose={() => setCreating(false)}>Get told by email or Slack the moment your agent fails, slows down or costs too much.</UpgradePrompt> : null}
+      {creating && canChange && data && data.planTier !== "free" ? <AlertRuleForm projectId={projectId} defaultEmail={session?.user?.email ?? ""} onClose={() => setCreating(false)} /> : null}
     </div>
   );
 }
 
-function TagEditor({ name, tags, onChange }: { name: string; tags: string[]; onChange: (next: string[]) => Promise<unknown> }) {
+function TagEditor({ canChange, name, tags, onChange }: { canChange: boolean; name: string; tags: string[]; onChange: (next: string[]) => Promise<unknown> }) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const [failed, setFailed] = useState(false);
@@ -275,14 +279,14 @@ function TagEditor({ name, tags, onChange }: { name: string; tags: string[]; onC
       {tags.map((item) => (
         <span key={item} className="flex items-center border border-[#262C35] font-mono text-[10px] text-[#8B93A1]">
           <span className="px-1.5">#{item}</span>
-          <button type="button" aria-label={`Remove tag ${item} from ${name}`} onClick={() => void commit(tags.filter((t) => t !== item))} className="px-1 hover:text-[#FF8A8A]">×</button>
+          {canChange ? <button type="button" aria-label={`Remove tag ${item} from ${name}`} onClick={() => void commit(tags.filter((t) => t !== item))} className="px-1 hover:text-[#FF8A8A]">×</button> : null}
         </span>
       ))}
       {adding ? (
         <form onSubmit={(event) => { event.preventDefault(); if (draft.trim()) void commit([...tags, draft]); setDraft(""); setAdding(false); }}>
           <input autoFocus aria-label={`New tag for ${name}`} value={draft} maxLength={24} onChange={(event) => setDraft(event.target.value)} onBlur={() => { setAdding(false); setDraft(""); }} placeholder="tag" className="h-5 w-20 border border-[#4A5260] bg-[#111418] px-1.5 font-mono text-[10px] outline-none" />
         </form>
-      ) : tags.length < 8 ? <button type="button" onClick={() => setAdding(true)} aria-label={`Add a tag to ${name}`} className="h-5 border border-dashed border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] hover:text-[#E6E9EE]">+ tag</button> : null}
+      ) : canChange && tags.length < 8 ? <button type="button" onClick={() => setAdding(true)} aria-label={`Add a tag to ${name}`} className="h-5 border border-dashed border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] hover:text-[#E6E9EE]">+ tag</button> : null}
       {failed ? <span role="alert" className="text-[10px] text-[#FF8A8A]">Couldn’t save</span> : null}
     </div>
   );

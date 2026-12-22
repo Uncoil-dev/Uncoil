@@ -1,4 +1,4 @@
-import { createClient } from "@convex-dev/better-auth";
+import { createClient, type AuthFunctions } from "@convex-dev/better-auth";
 import { dash, sentinel } from "@better-auth/infra";
 import { convex } from "@convex-dev/better-auth/plugins";
 import { isActionCtx, type GenericCtx } from "@convex-dev/better-auth/utils";
@@ -16,9 +16,22 @@ import { samlFinish } from "./samlFinish";
 import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
 
+const authFunctions: AuthFunctions = internal.endedMemberships;
+
 export const authComponent = createClient<DataModel, typeof schema>(
   components.betterAuth,
-  { local: { schema }, verbose: false },
+  {
+    local: { schema },
+    verbose: false,
+    authFunctions,
+    triggers: {
+      member: {
+        onDelete: async (ctx, { organizationId, userId }) => {
+          await ctx.runMutation(internal.endedMemberships.record, { organizationId, userId });
+        },
+      },
+    },
+  },
 );
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);

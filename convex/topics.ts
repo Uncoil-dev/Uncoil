@@ -6,7 +6,7 @@ import {
   internalMutation,
   type QueryCtx,
   type MutationCtx,
-} from "./_generated/server";
+} from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject, canAdminProject } from "./projects";
 import { isJobAuthorized } from "./retention";

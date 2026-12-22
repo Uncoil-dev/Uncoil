@@ -5,7 +5,7 @@ import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
-import { action, mutation, query } from "./_generated/server";
+import { action, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";

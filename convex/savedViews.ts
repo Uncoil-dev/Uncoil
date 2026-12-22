@@ -4,7 +4,7 @@ import {
   mutation,
   type QueryCtx,
   type MutationCtx,
-} from "./_generated/server";
+} from "./functions";
 import type { Id } from "./_generated/dataModel";
 import { savedViewQuery, savedViewColumns } from "../src/lib/saved-view-state";
 const target = v.union(v.literal("traces"), v.literal("steps"));

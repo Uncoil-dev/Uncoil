@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { internalAction, internalQuery, mutation, query } from "./_generated/server";
+import { internalAction, internalQuery, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
 import { ownerEmail } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";

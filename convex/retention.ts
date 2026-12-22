@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
 import { v } from "convex/values";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { canAdminProject } from "./projects";

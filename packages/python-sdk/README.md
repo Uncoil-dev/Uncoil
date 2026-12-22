@@ -154,9 +154,12 @@ def chat():
     return Response(stream_model(request.json["question"]), mimetype="text/event-stream")
 ```
 
-A Flask view may also return the generator itself, alone or with a status and headers. After `uncoil.flush()`, a normal (not
-async) Flask or Django answer is not held up at all: its last spans are waited for when the server closes the response. Files
-from `send_file` and `FileResponse` are left alone, and their run ends at once.
+A Flask view may also return the generator itself, alone or with a status and headers. Files from `send_file` and
+`FileResponse` are left alone, and their run ends at once.
+
+After `uncoil.flush()`, the end of the answer can wait for up to 2 seconds here too. When a normal (not async) view returns a
+response object, the wait comes while the server closes the response. Over HTTP/1.1 the visitor then usually has the whole
+answer already. Over HTTP/1.0, which some proxies use, the connection closes after the wait.
 
 ### Stop runaway loops
 

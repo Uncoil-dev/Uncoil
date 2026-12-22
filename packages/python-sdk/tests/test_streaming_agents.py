@@ -970,10 +970,17 @@ def test_a_file_that_the_server_sends_itself_is_left_as_it_is(client):
 
 
 @wsgi
-def test_a_flask_or_django_answer_is_complete_before_the_last_spans_are_waited_for(respond):
+@pytest.mark.parametrize("inside", [True, False])
+def test_a_flask_or_django_answer_is_complete_before_the_last_spans_are_waited_for(respond, inside):
     client = SlowSender(0.05)
-    response = uncoil.trace_agent(client=client, name="agent")(lambda: respond(chunks()))()
-    client.flush()
+
+    @uncoil.trace_agent(client=client, name="agent")
+    def view():
+        if inside: client.flush()
+        return respond(chunks())
+
+    response = view()
+    if not inside: client.flush()
     body = response.iter_encoded() if isinstance(response, flask.Response) else response
     assert list(body) == [b"a", b"b"] and client.arrived == []
     response.close()

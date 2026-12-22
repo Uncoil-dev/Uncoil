@@ -5,7 +5,7 @@
 
 export type GuardPrimitive = "cost_cap" | "loop_stop" | "kill_switch";
 
-export interface GuardStep { name: string; type: string; input?: unknown }
+export interface GuardStep { name: string; type: string; input?: unknown; /** The agent that takes the step, when that is not the one running now. */ agent?: object }
 
 export interface GuardStepResult {
   costUsd?: number;
@@ -241,6 +241,10 @@ const sessionSpend = new SpendLedger();
 /** Forget all per-user and per-session spend, for tests and processes that reset state. */
 export function resetGuardSpend() { userSpend.clear(); sessionSpend.clear(); }
 
+let currentAgent: () => object | undefined = () => undefined;
+/** Tells the guards how to find the agent that is running, so each agent's steps are only compared with its own. */
+export function setCurrentAgent(find: typeof currentAgent) { currentAgent = find; }
+
 export class SpendGuard {
   readonly runId?: string;
   readonly agent?: string;
@@ -255,7 +259,8 @@ export class SpendGuard {
   private tokens = 0;
   private steps = 0;
   private trail: GuardTrailEntry[] = [];
-  private window: GuardTrailEntry[] = [];
+  /** The latest steps of each agent: agents working side by side often take the same step, which is no loop. */
+  private readonly windows = new WeakMap<object, GuardTrailEntry[]>();
   private lastCheckpoint?: unknown;
   private receipt?: GuardReceipt;
   /** Dry run: the first stop the guard would have made. The run is never stopped. */
@@ -266,6 +271,7 @@ export class SpendGuard {
   /** Set when the run ends: a check answering late, or the deadline timer, must not stop a finished run. */
   private closed = false;
   private readonly outerReserves = new WeakMap<GuardStep, number>();
+  private readonly stepAgents = new WeakMap<GuardStep, object>();
   private readonly followOuter = () => this.controller.abort(this.outer!.signal.reason);
 
   /** `outer` is the guard of the agent that called this one: it sees every step too, and stopping it stops this one. */
@@ -359,6 +365,8 @@ export class SpendGuard {
    * for the step, which `afterStep` releases. A check that throws stops the run (fail closed).
    */
   beforeStep(step: GuardStep): number {
+    const agent = step.agent ?? currentAgent();
+    if (agent) this.stepAgents.set(step, agent);
     const reserve = this.checkStep(step);
     if (this.outer) this.outerReserves.set(step, this.outer.beforeStep(step));
     return reserve;
@@ -372,6 +380,8 @@ export class SpendGuard {
 
   private checkStep(step: GuardStep): number {
     if (this.receipt) throw new GuardStopError(this.receipt);
+    // An agent still running after the one around it has ended is no longer held to that one's limits.
+    if (this.closed) return 0;
     let primitive: GuardPrimitive = "kill_switch";
     try {
       const remote = this.policy.remote;
@@ -436,8 +446,11 @@ export class SpendGuard {
       ...(cost ? { costUsd: cost } : {}), ...(error ? { error: error.slice(0, 300) } : {}),
     };
     this.trail = [...this.trail, entry].slice(-TRAIL_SIZE);
-    if (this.policy.loop !== false) this.window = [...this.window, entry].slice(-(this.policy.loop?.window ?? 20));
+    if (this.policy.loop !== false) this.windows.set(this.agentOf(step), [...this.windowOf(step), entry].slice(-(this.policy.loop?.window ?? 20)));
   }
+
+  private agentOf(step: GuardStep): object { return this.stepAgents.get(step) ?? step.agent ?? currentAgent() ?? this; }
+  private windowOf(step: GuardStep) { return this.windows.get(this.agentOf(step)) ?? []; }
 
   /**
    * Trips when the next step would continue a cycle (period 1 to 4) that already ran `maxRepeats` times with
@@ -448,7 +461,7 @@ export class SpendGuard {
     // Fewer than two repeats would stop ordinary retries, so smaller values are raised to 2.
     const repeats = Math.max(2, Math.floor(this.policy.loop?.maxRepeats ?? 3) || 3);
     const next = fingerprint([step.type, step.name, step.input]);
-    const w = this.window;
+    const w = this.windowOf(step);
     for (let period = 1; period <= MAX_PERIOD; period++) {
       const span = period * repeats;
       if (w.length < span) break;

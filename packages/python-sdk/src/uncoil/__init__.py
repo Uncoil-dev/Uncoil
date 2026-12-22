@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, count_step, _limit as _current_limit
-from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
+from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard, _current_agent
 from .version import __version__
 from .spool import Spool
 from . import _signals
@@ -74,8 +74,6 @@ class _AgentScope:
         self.nested = nested
         self.open = True
 
-
-_current_agent: "contextvars.ContextVar[Optional[_AgentScope]]" = contextvars.ContextVar("uncoil_agent", default=None)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -1434,7 +1432,11 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         raise
     finally:
         restore(_current_span, span_token, current.id)
-        if agent and is_agent: agent.open = False
+        if agent and is_agent:
+            # What is still running inside from here on is no longer held to this agent's limits.
+            agent.open = False
+            if limit is not None and limit_token is not None and limit is not limit_token.old_value: limit.ended = True
+            if own_guard: own_guard.close()
         payload: Dict[str, Any] = {
             "spanId": current.id, "spanType": current.span_type, "toolName": current.name,
             "input": current.input, "output": current.output if error is None else str(error),
@@ -1462,8 +1464,6 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         finally:
             if deadline is not None:
                 deadline.cancel()
-            if own_guard:
-                own_guard.close()
             if guard_token is not None:
                 restore(_current_guard, guard_token, inner_guard)
             if limit_token is not None:
@@ -1549,8 +1549,9 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
 
-    Called while another traced agent of the same project is running, it is a step of that agent's run instead. With
-    `separate_run` it always gets a run of its own, for batch scripts and background jobs.
+    Called while another traced agent of the same project is running, it is a step of that agent's run instead, unless it
+    names a session or user that is not the run's. With `separate_run` it always gets a run of its own, for batch scripts
+    and background jobs.
     """
     tags = _normalize_tags(tags)
 
@@ -1571,7 +1572,10 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             """Where a call is recorded: as a step in the run of the agent that calls it, or as a run of its own."""
             own = make_client()
             caller = None if separate_run else _current_agent.get()
-            if caller is None or not caller.open or not caller.client._sends_with(own):
+            named = {**(own._run_fields() if caller and own is not caller.client else {}), **trace_fields}
+            # One run belongs to one session and one user, so an agent that names another one gets its own run.
+            someone_else = caller and any(named.get(key) and named[key] != caller.fields.get(key) for key in ("sessionId", "endUserId"))
+            if caller is None or not caller.open or someone_else or not caller.client._sends_with(own):
                 run_id = str(uuid.uuid4())
                 return run_id, trace_fields, {"run_id": run_id, "root": True}
             # The run's values come first; this agent's own fill in what the run leaves out, and its tags go on its own steps.

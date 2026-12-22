@@ -649,6 +649,25 @@ def test_the_outer_guard_stops_a_nested_agent(nested):
     assert events[0].is_set()
 
 
+def test_loops_are_looked_for_within_one_agent_not_between_agents_side_by_side(nested):
+    @uncoil.trace_agent(name="inner", client=uncoil.UncoilClient(api_key="uncoil_sk_live_eu_test", failure_links=False))
+    async def inner(i, reads):
+        await asyncio.sleep(i * 0.005)
+        for _ in range(reads):
+            with uncoil.span("get_schema", type="tool", input={"db": "main"}) as step: step.set_output({"tables": 3})
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.04)
+        return i
+
+    @uncoil.trace_agent(name="outer", client=uncoil.UncoilClient(api_key="uncoil_sk_live_eu_test", failure_links=False), guard=GuardPolicy(loop={"max_repeats": 3, "max_tool_repeats": 3}))
+    async def outer(agents, reads):
+        return await asyncio.gather(*[inner(i, reads) for i in range(agents)])
+
+    assert asyncio.run(outer(6, 2)) == list(range(6))
+    with pytest.raises(GuardStopError) as stop: asyncio.run(outer(1, 9))
+    assert stop.value.reason == "repeated_action"
+
+
 def test_a_users_spend_is_added_once_when_both_agents_cap_it(nested):
     build, sent, _ = nested
     policy = GuardPolicy(max_cost_per_user_usd=1)

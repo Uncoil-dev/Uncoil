@@ -353,7 +353,7 @@ def make_child(name="child", client=None, **options):
 
 
 def test_a_nested_agent_is_a_step_of_the_outer_run_with_its_name_session_and_user(sent):
-    child = make_child(end_user_id="other")
+    child = make_child(end_user_id="u1")
 
     @uncoil.trace_agent(client=new_client(), name="middle", tags=["mid"])
     async def middle(label):
@@ -396,6 +396,55 @@ def test_a_nested_agent_stays_a_run_of_its_own_when_asked_with_another_key_or_af
     assert len(named(sent, "child")) == 4
     for root in named(sent, "child"):
         assert root["spanType"] == "run_end" and "parentSpanId" not in root and "sessionId" not in root
+
+
+def test_a_nested_agent_that_names_another_session_or_user_is_a_run_of_its_own(sent):
+    def jobs():
+        for user in ("u1", "u2"): make_child(end_user_id=user, session_id="s1")(user)
+
+    uncoil.trace_agent(client=new_client(), name="outer")(jobs)()
+    assert [(s["spanType"], s["endUserId"]) for s in named(sent, "child")] == [("run_end", "u1"), ("run_end", "u2")]
+    assert len({s["runId"] for s in sent}) == 3
+    sent.clear()
+    uncoil.trace_agent(client=new_client(), name="outer", end_user_id="u1", session_id="s1")(jobs)()
+    assert [(s["spanType"], s["endUserId"]) for s in named(sent, "child")] == [("agent", "u1"), ("run_end", "u2")]
+    assert len({s["runId"] for s in sent}) == 2
+
+
+def test_a_shared_clients_default_session_does_not_split_the_run(sent):
+    shared = new_client(session_id="default")
+    uncoil.trace_agent(client=shared, name="outer", session_id="s2")(lambda: make_child(client=shared)("a"))()
+    assert {(s["runId"], s["sessionId"]) for s in sent} == {(sent[0]["runId"], "s2")}
+
+
+@pytest.mark.parametrize("limits", [{"max_steps": 2}, {"guard": uncoil.GuardPolicy(max_cost_usd=0.01)}, {"guard": uncoil.GuardPolicy(max_duration_ms=30)}], ids=["steps", "cost", "time"])
+def test_the_limits_of_an_outer_agent_that_has_ended_let_go(sent, limits):
+    def work(i):
+        with uncoil.span("work", type="llm", input=i) as step: step.set(cost_usd=0.01)
+
+    @uncoil.trace_agent(client=new_client(), name="job")
+    async def job(ended):
+        work(0)
+        await ended.wait()
+        for i in range(1, 4): work(i)
+        return "done"
+
+    async def main():
+        ended, running = asyncio.Event(), []
+
+        @uncoil.trace_agent(client=new_client(), name="outer", **limits)
+        async def outer():
+            running.append(asyncio.ensure_future(job(ended)))
+            await asyncio.sleep(0.005)
+
+        await outer()
+        await asyncio.sleep(0.04)
+        ended.set()
+        return await running[0]
+
+    assert asyncio.run(main()) == "done"
+    assert len(named(sent, "work")) == 4
+    assert closing(sent) == named(sent, "outer") and named(sent, "outer")[0]["spanType"] == "run_end"
 
 
 def test_a_nested_agent_that_fails_or_reaches_its_own_limit_does_not_end_the_run(sent):

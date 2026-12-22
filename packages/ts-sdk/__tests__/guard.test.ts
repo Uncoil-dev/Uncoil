@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { GuardStopError, SpendGuard, resetGuardSpend, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
+import { GuardStopError, SAFE_GUARD, SpendGuard, resetGuardSpend, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
 import { UncoilClient, UncoilLangGraphHandler, UncoilTracingProcessor, currentGuard, span, traceAgent } from "../src/index";
 import { wrapOpenAI } from "../src/integrations/providers";
 
@@ -587,6 +587,23 @@ describe("an agent with a guard inside another agent with a guard", () => {
     await expect(run()).rejects.toMatchObject({ reason: "max_cost_usd", limit: 0.7 });
     expect(count()).toBe(2);
     expect(seen.signal!.aborted).toBe(true);
+  });
+
+  it("compares steps for loops within one agent, not between agents that work side by side", async () => {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const run = (agents: number, reads: number) => {
+      const inner = traceAgent(async function inner(i: number) {
+        await wait(i * 5);
+        for (let n = 0; n < reads; n++) { await span("get_schema", () => ({ tables: 3 }), { type: "tool", input: { db: "main" } }); await wait(1); }
+        await wait(40);
+        return i;
+      }, { apiKey });
+      return traceAgent(async function outer() { return Promise.all(Array.from({ length: agents }, (_, i) => inner(i))); }, { apiKey, guard: { ...SAFE_GUARD, loop: { maxRepeats: 3, maxToolRepeats: 3 } } as GuardPolicy, failureLinks: false })();
+    };
+    vi.stubGlobal("fetch", async () => new Response("{}"));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    expect(await run(6, 2)).toEqual([0, 1, 2, 3, 4, 5]);
+    await expect(run(1, 9)).rejects.toMatchObject({ reason: "repeated_action" });
   });
 
   it("adds what a user spends once", async () => {

@@ -8,7 +8,7 @@ import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./st
 import { Spool } from "./spool";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
-import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
+import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
 export { GuardStopError, SAFE_GUARD, resetGuardSpend, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
@@ -233,6 +233,7 @@ export interface OrchestrateOptions<T> {
  */
 interface StepContext { runId: string; spanId?: string; traceName?: string; client?: UncoilClient; agent?: AgentScope; stepLimit?: StepLimit; guard?: SpendGuard }
 const stepContext = new AsyncLocalStorage<StepContext>();
+setCurrentAgent(() => stepContext.getStore()?.agent);
 
 /** What describes a whole run, so every step in it carries the same values. */
 type RunFields = Pick<SpanData, 'sessionId' | 'endUserId' | 'environment' | 'release' | 'deploymentId' | 'tags'>;
@@ -1211,11 +1212,16 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const ownGuard = guardPolicy ? startGuard(guardPolicy, name, context, client, guard) : undefined;
   context.stepLimit = isAgent ? createStepLimit(options.maxSteps, !options.root, outer?.stepLimit) : outer?.stepLimit;
   context.guard = ownGuard ?? guard;
-  const guardStep = { name, type: step.type, input: options.input };
+  const guardStep = { name, type: step.type, input: options.input, agent: outer?.agent };
   let reserved = 0;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
-    if (isAgent) context.agent!.open = false;
+    if (isAgent) {
+      // What is still running inside from here on is no longer held to this agent's limits.
+      context.agent!.open = false;
+      if (context.stepLimit && context.stepLimit !== outer?.stepLimit) context.stepLimit.ended = true;
+      ownGuard?.close();
+    }
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
@@ -1286,6 +1292,11 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ownGuard?.close();
     }
   });
+}
+
+/** Whether an agent names a session or user that is not the run's. One run belongs to one session and one user. */
+function namesSomeoneElse(own: RunFields, run: RunFields) {
+  return (['sessionId', 'endUserId'] as const).some((key) => own[key] && own[key] !== run[key]);
 }
 
 /** The outer agent's values, with the nested agent's own where it has none. */
@@ -1403,7 +1414,7 @@ function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: 
  * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
  * inside it hangs from. The root is sent as run_end (or error) when the call settles, or when the stream ends for an
  * agent written as an `async function*`. Called while another traced agent of the same project is running, it is a
- * step of that agent's run instead, unless `separateRun` is set.
+ * step of that agent's run instead, unless it names a session or user that is not the run's, or `separateRun` is set.
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGenerator<any, any, any>>(
   func: T,
@@ -1417,7 +1428,7 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
   const name = config.name || func.name || 'agent';
   const record = <R>(args: any[], fn: (step: Step) => R | Promise<R>) => {
     const caller = config.separateRun ? undefined : stepContext.getStore()?.agent;
-    const place = caller?.open && caller.client.sendsWith(client) ? { nested: true } : { runId: createId(), root: true };
+    const place = caller?.open && caller.client.sendsWith(client) && !namesSomeoneElse(client.runFields(), caller.fields) ? { nested: true } : { runId: createId(), root: true };
     return span<R>(name, fn, { type: 'agent', client, input: args, maxSteps: config.maxSteps, guard: config.guard, ...place });
   };
   if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {

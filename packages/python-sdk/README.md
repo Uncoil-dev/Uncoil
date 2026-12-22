@@ -141,14 +141,18 @@ def plan(question):
     return [research(topic) for topic in topics(question)]  # one run, called "planner"
 ```
 
-If the inner agent fails and the outer one carries on, the inner step shows the error and the run completes. An inner
-agent's `max_steps` and `guard` cover its own steps. The outer agent's limits also count the steps and spend of the
-agents it calls.
+If the inner agent fails and the outer one carries on, the inner step shows the error and the run completes, so
+failed-run alerts stay quiet. An inner agent's `max_steps` and `guard` cover its own steps. While the outer agent runs, its
+limits also count the steps and spend of the agents it calls; loops are looked for within each agent.
 
-Pass `separate_run=True` to the inner `trace_agent` to give each call a run of its own, for example when a traced batch
-script starts many unrelated jobs. An agent that uses another API key, or that starts after the outer one has ended, is
-always a run of its own. So is one started in a plain thread, because Python does not tell a new thread which run is
-current.
+These calls stay runs of their own: an inner agent that names a session or user that is not the run's, one that uses
+another API key, and one that starts after the outer agent has ended. So is one started in a
+plain thread, because Python does not tell a new thread which run is current.
+
+Before you upgrade from 0.8.1 or older, set `separate_run=True` on the inner agents of traced batch scripts, queue
+workers and background jobs. Without it, a whole batch is one run, a worker that never returns never completes its run,
+and a job still going when the outer agent returns adds its steps to a finished run. Expect fewer runs, and the outer
+agent's name in views by agent.
 
 ### Stop runaway loops
 

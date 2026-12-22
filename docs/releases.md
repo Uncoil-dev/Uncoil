@@ -139,7 +139,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ### SDK changes
 - Cost caps in `orchestrate()` (`enforcementMode: "enforce"`) now follow real spend. A cap written in your code works without a project setting, a call that goes past the cap is counted so the next one is refused, and cheap calls no longer use up the cap early. If Uncoil cannot be reached, calls go ahead until the client alone has spent the cap in your policy. Upgrade both SDKs to get this: version 0.8.1 and older keep the old behavior.
 - Agents that stream their answer with `yield` are now one run in both SDKs, with every model call and tool inside it, the right duration and an end when the stream finishes, fails or is left early. Before, they were split into several runs. Upgrade the SDK to get this: version 0.8.1 and older keep the old behavior.
-- An agent called by another traced agent is now a step of that agent's run in both SDKs, so the run shows the full cost and every step, with one name, session and user. Before, each inner agent was a separate run and the outer one showed only its own calls. The outer agent's `max_steps` and Spend Guard now count the inner steps too, so a tight limit can be reached sooner. Pass `separateRun: true` (Python: `separate_run=True`) to keep separate runs, for example in a batch script. Upgrade the SDK to get this: version 0.8.1 and older keep the old behavior.
+- An agent called by another traced agent is now a step of that agent's run in both SDKs, so the run shows the full cost and every step. This changes how existing code shows up: see Breaking changes.
 - Both SDKs warn once when a dollar cap cannot work because the model calls report no cost.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.
@@ -159,7 +159,12 @@ Every pull request description has a Changelog section: one ticked category and 
 - TypeScript and Python SDKs: setting `UNCOIL_DISABLED=1` (or `enabled: false` / `enabled=False` on the client) turns the client into a no-op for staging, tests and CI. Your code still runs; nothing is sent and no warnings are printed.
 
 ### Breaking changes
-- None.
+- TypeScript and Python SDKs newer than 0.8.1: an agent called by another traced agent is part of that agent's run, where it used to be a run of its own. What you will notice:
+  - An inner agent that fails while the outer one carries on is a failed step in a completed run. It no longer counts as a failed run, so failed-run alerts stay quiet about it.
+  - Run counts drop, and views by agent name show the outer agent's name.
+  - The outer agent's `maxSteps` (Python: `max_steps`) and Spend Guard also count the inner agents' steps and spend while it runs, so a tight limit can be reached sooner.
+  - A traced worker that never returns never completes its run, and a background job that is still going when the outer agent returns adds its steps to that finished run.
+- Before you upgrade, set `separateRun: true` (Python: `separate_run=True`) on the inner agents of traced batch scripts, queue workers and background jobs. Inner agents that name a session or user that is not the outer run's stay runs of their own without it.
 
 ### Migrations
 - None.

@@ -7,6 +7,7 @@ import re
 import sys
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -168,6 +169,8 @@ _lock = threading.RLock()
 _active: "set[SpendGuard]" = set()
 _killed_agents: Dict[str, str] = {}
 _killed_everything: Optional[str] = None
+# The agent running now, so each agent's steps are only compared with its own.
+_current_agent: "contextvars.ContextVar[Any]" = contextvars.ContextVar("uncoil_agent", default=None)
 _current: "contextvars.ContextVar[Optional[SpendGuard]]" = contextvars.ContextVar("uncoil_guard", default=None)
 
 
@@ -272,6 +275,7 @@ class SpendGuard:
         # The guard of the agent that called this one: it sees every step too, and stopping it stops this one.
         self._outer = outer
         self._outer_reserves: Dict[int, Tuple[GuardStep, float]] = {}  # the step is kept with its id, so the id stays taken
+        self._step_agents: Dict[int, Tuple[GuardStep, Any]] = {}
         self._inner: "set[SpendGuard]" = set()
         self.stopped_event = threading.Event()  # set when the guard stops the run, so in-flight work can watch it
         self._lock = threading.RLock()
@@ -282,7 +286,8 @@ class SpendGuard:
         self._tokens = 0
         self._steps = 0
         self._trail: List[Dict[str, Any]] = []
-        self._window: List[Dict[str, Any]] = []
+        # The latest steps of each agent: agents working side by side often take the same step, which is no loop.
+        self._windows: "weakref.WeakKeyDictionary[Any, List[Dict[str, Any]]]" = weakref.WeakKeyDictionary()
         self._checkpoint: Any = None
         self._receipt: Optional[Dict[str, Any]] = None
         self._would_stop: Optional[Dict[str, Any]] = None  # dry run: the first stop the guard would have made
@@ -401,6 +406,8 @@ class SpendGuard:
         """Check a step before it runs. Raises GuardStopError when any limit is reached; returns the cost reserved
         for the step, which `after_step` releases. A check that raises stops the run (fail closed)."""
         reserve = self._check_step(step)
+        with self._lock:
+            self._step_agents[id(step)] = (step, _current_agent.get())
         if self._outer:
             outer_reserve = self._outer.before_step(step)
             with self._lock:
@@ -416,6 +423,8 @@ class SpendGuard:
         with self._lock:
             if self._receipt:
                 raise GuardStopError(self._receipt)
+            # An agent still running after the one around it has ended is no longer held to that one's limits.
+            if self._closed: return 0.0
             primitive = "kill_switch"
             try:
                 remote = self.policy.remote
@@ -486,6 +495,8 @@ class SpendGuard:
         if error: entry["error"] = error[:300]
         with self._lock:
             self._reserved = max(0.0, self._reserved - reserved)
+            # The agent that started the step, which is not always the one running when it is reported finished.
+            agent = self._step_agents.pop(id(step), (step, _current_agent.get()))[1] or self
             self._cost += cost
             self._max_step_cost = max(self._max_step_cost, cost)
             if cost:
@@ -500,7 +511,7 @@ class SpendGuard:
             self._trail = (self._trail + [entry])[-TRAIL_SIZE:]
             if self.policy.loop is not False:
                 size = (self.policy.loop or {}).get("window", 20) if isinstance(self.policy.loop, dict) else 20
-                self._window = (self._window + [entry])[-size:]
+                self._windows[agent] = (self._windows.get(agent, []) + [entry])[-size:]
 
     def _check_loop(self, step: GuardStep) -> None:
         """Trips when the next step would continue a cycle (period 1 to 4) that already ran `max_repeats` times
@@ -511,7 +522,7 @@ class SpendGuard:
         configured = self.policy.loop.get("max_repeats") if isinstance(self.policy.loop, dict) else None
         repeats = max(2, int(configured)) if configured else 3
         nxt = fingerprint([step.type, step.name, step.input])
-        w = self._window
+        w = self._windows.get(_current_agent.get() or self, [])
         for period in range(1, MAX_PERIOD + 1):
             span = period * repeats
             if len(w) < span:

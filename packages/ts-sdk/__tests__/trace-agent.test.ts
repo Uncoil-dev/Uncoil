@@ -211,7 +211,7 @@ describe("a traced agent called inside another one", () => {
 
   it("is a step of the outer run, with its own steps below it and the run's name, session and user", async () => {
     const sent = recordFetch() as Array<Record<string, any>>;
-    const middle = traceAgent(async function middle(name: string) { return child({ endUserId: "other" })(name); }, { apiKey, tags: ["mid"] });
+    const middle = traceAgent(async function middle(name: string) { return child({ endUserId: "u1" })(name); }, { apiKey, tags: ["mid"] });
     const outer = traceAgent(async function outer() { return Promise.all([middle("a"), middle("b")]); }, { apiKey, sessionId: "s1", endUserId: "u1", environment: "prod" });
     expect(await outer()).toEqual(["a", "b"]);
 
@@ -248,6 +248,34 @@ describe("a traced agent called inside another one", () => {
       expect(root).not.toHaveProperty("parentSpanId");
       expect(root).not.toHaveProperty("sessionId");
     }
+  });
+
+  it("stays a run of its own when it names a session or user that is not the run's", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const jobs = async () => { for (const endUserId of ["u1", "u2"]) await child({ endUserId, sessionId: "s1" })(endUserId); };
+    await traceAgent(jobs, { apiKey, name: "outer" })();
+    expect(named(sent, "child").map((s) => [s.spanType, s.endUserId])).toEqual([["run_end", "u1"], ["run_end", "u2"]]);
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(3);
+    sent.length = 0;
+    await traceAgent(jobs, { apiKey, name: "outer", endUserId: "u1", sessionId: "s1" })();
+    expect(named(sent, "child").map((s) => [s.spanType, s.endUserId])).toEqual([["agent", "u1"], ["run_end", "u2"]]);
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(2);
+  });
+
+  it.each([{ maxSteps: 2 }, { guard: { maxCostUsd: 0.01 } }, { guard: { maxDurationMs: 30 } }])("is let go by the limits of an outer agent that has ended (%j)", async (limits) => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    let release!: () => void;
+    const ended = new Promise<void>((resolve) => { release = resolve; });
+    const work = (i: number) => span("work", (step) => { step.set({ costUsd: 0.01 }); }, { type: "llm", input: i });
+    const job = traceAgent(async function job() { await work(0); await ended; for (let i = 1; i < 4; i++) await work(i); return "done"; }, { apiKey });
+    let running!: Promise<string>;
+    await traceAgent(async function outer() { running = job(); await new Promise((r) => setTimeout(r, 5)); }, { apiKey, ...limits })();
+    await new Promise((r) => setTimeout(r, 40));
+    release();
+    expect(await running).toBe("done");
+    expect(named(sent, "work")).toHaveLength(4);
+    expect(closing(sent)).toEqual(named(sent, "outer"));
+    expect(named(sent, "outer")[0]!.spanType).toBe("run_end");
   });
 
   it("does not end or fail the run when it fails or reaches its own step limit and the outer agent goes on", async () => {

@@ -16,13 +16,14 @@ class StepLimitError(RuntimeError):
 
 
 class StepLimit:
-    """Counts the steps started under one agent. `outer` is the limit of the agent that called it, which counts them too."""
+    """Counts the steps started under one agent. `outer` is the limit of the agent that called it, which counts them too until it has `ended`."""
 
     def __init__(self, max_steps: int, outer: "Optional[StepLimit]" = None, nested: bool = False):
         self.max = max_steps
         self.outer = outer
         self.nested = nested
         self.started = 0
+        self.ended = False
 
 
 _limit: "contextvars.ContextVar[Optional[StepLimit]]" = contextvars.ContextVar("uncoil_step_limit", default=None)
@@ -39,7 +40,9 @@ def count_step() -> Optional[StepLimit]:
     """Count one more step. Raises StepLimitError once an agent has started more than its limit."""
     current = limit = _limit.get()
     while limit is not None:
-        limit.started += 1
+        # A limit that was reached keeps refusing; one of an agent that ended below it lets go of what still runs inside.
+        if not limit.ended or limit.started > limit.max:
+            limit.started += 1
         if limit.started > limit.max:
             raise StepLimitError(limit.max, limit.nested)
         limit = limit.outer

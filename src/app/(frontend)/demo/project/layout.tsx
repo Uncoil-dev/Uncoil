@@ -11,10 +11,10 @@ export const metadata: Metadata = { ...noIndex, title: "Demo project" };
 export default function DemoProjectLayout({ children }: { children: React.ReactNode }) {
   return (
     <DashboardShell preview previewProjectId={DEMO_PROJECT_ID} previewProjectName="Support agent (demo)" demo>
-      <div className="pb-14 [&>div>header]:pl-11">{children}</div>
       <DemoCta>
         <DemoUpgradeLinks />
       </DemoCta>
+      <div className="pb-14 [&>div>header]:pl-11">{children}</div>
     </DashboardShell>
   );
 }

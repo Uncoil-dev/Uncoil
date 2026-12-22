@@ -49,9 +49,13 @@ export function observation(
     reportOnly?: boolean;
     /** The framework fills in the input after the step has started; `finish` takes it. */
     lateInput?: boolean;
+    /** The trace this step belongs to, for frameworks whose callbacks may run outside it. */
+    context?: ReturnType<typeof currentTraceContext>;
+    /** The integration checks and counts this step with the guard itself. */
+    ownGuard?: boolean;
   },
 ) {
-  const context = currentTraceContext(),
+  const context = scope?.context ?? currentTraceContext(),
     inheritedRun = currentRunId();
   const implicit = !scope && inheritedRun === "unknown";
   const runId = scope?.runId ?? (implicit ? randomUUID() : inheritedRun);
@@ -61,7 +65,7 @@ export function observation(
   // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
   // Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
   // enclosing agent, trace and chain spans are not steps.
-  const countsAsStep = !scope || (!scope.root && (scope.type === "llm_call" || scope.type === "tool_call"));
+  const countsAsStep = !scope || (!scope.root && !scope.ownGuard && (scope.type === "llm_call" || scope.type === "tool_call"));
   const guard = countsAsStep ? context?.guard : undefined;
   const scopedTool = scope?.type === "tool_call";
   const guardStep: GuardStep = {

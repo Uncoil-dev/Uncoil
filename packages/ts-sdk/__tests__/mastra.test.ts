@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilMastraExporter } from "../src/index";
+import { currentGuard, mastraGuard, traceAgent, UncoilClient, UncoilMastraExporter } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 type Sent = Record<string, any>;
@@ -67,5 +67,71 @@ describe("UncoilMastraExporter", () => {
     await flush();
     expect(sent).toHaveLength(1);
     expect(sent[0].input).toBe("[not captured]");
+  });
+});
+
+describe("Spend Guard on a Mastra agent", () => {
+  /** Plays Mastra: one generation span around every model call, hooks before a tool, an abort before a model call. */
+  async function run(guard: any, turns: number, options: { helper?: boolean; onTool?: () => void } = {}) {
+    const e = exporter({ calculateCost: () => 1 });
+    const seen = { modelCalls: 0, toolsRun: 0 };
+    const usage = { inputTokens: 5, outputTokens: 5 };
+    const traced = traceAgent(async () => {
+      const { abortSignal, hooks } = options.helper === false ? {} as ReturnType<typeof mastraGuard> : mastraGuard();
+      const agent = span("a1", "agent_run");
+      const gen = span("g1", "model_generation", { parentSpanId: "a1" });
+      await e.exportTracingEvent(started(agent));
+      await e.exportTracingEvent(started(gen));
+      let text = "";
+      for (let i = 1; i <= turns + 1; i++) {
+        const step = span(`s${i}`, "model_step", { parentSpanId: "g1" });
+        await e.exportTracingEvent(started(step));
+        if (abortSignal?.aborted) { await e.exportTracingEvent(ended(step)); break; }
+        seen.modelCalls++;
+        const input = { row: i };
+        if (i > turns) text = "the answer";
+        else if (hooks?.beforeToolCall({ toolName: "save", input })?.proceed !== false) {
+          const tool = span(`t${i}`, "tool_call", { parentSpanId: `s${i}`, name: "tool: 'save'", input });
+          await e.exportTracingEvent(started(tool));
+          seen.toolsRun++;
+          options.onTool?.();
+          await e.exportTracingEvent(ended({ ...tool, output: "ok" }));
+        }
+        await e.exportTracingEvent(ended({ ...step, attributes: { usage } }));
+      }
+      const finishReason = text ? "stop" : "aborted";
+      await e.exportTracingEvent(ended({ ...gen, attributes: { finishReason, usage: { inputTokens: 5 * seen.modelCalls, outputTokens: 5 * seen.modelCalls } } }));
+      await e.exportTracingEvent(ended(agent));
+      return text;
+    }, { apiKey: KEY, guard });
+    const outcome = await traced().then((answer) => ({ answer, stop: undefined }), (stop) => ({ answer: undefined, stop }));
+    return { ...outcome, ...seen };
+  }
+  beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each([
+    [{ maxCostUsd: 3 }, "max_cost_usd", 3, 3],
+    [{ maxSteps: 3 }, "max_steps", 2, 1],
+    [{ maxSteps: 4 }, "max_steps", 2, 2],
+  ])("stops the agent before its next call with mastraGuard: %o", async (guard, reason, modelCalls, toolsRun) => {
+    const outcome = await run(guard, 5);
+    expect(outcome.stop).toMatchObject({ name: "GuardStopError", reason });
+    expect(outcome).toMatchObject({ modelCalls, toolsRun });
+  });
+
+  it("keeps the answer and warns when the agent has no mastraGuard", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await run({ maxCostUsd: 3 }, 5, { helper: false })).answer).toBe("the answer");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("defaultOptions: mastraGuard"));
+  });
+
+  it("keeps the answer of a run that ends exactly at its limit", async () => {
+    expect(await run({ maxCostUsd: 2, maxSteps: 3 }, 1)).toMatchObject({ answer: "the answer", modelCalls: 2 });
+  });
+
+  it("still ends a killed run as stopped", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await run({}, 2, { helper: false, onTool: () => currentGuard()?.kill("off") })).stop?.reason).toBe("killed");
   });
 });

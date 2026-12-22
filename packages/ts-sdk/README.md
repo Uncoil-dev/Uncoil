@@ -138,7 +138,22 @@ try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) t
 ### Spend Guard: cost cap, loop stop, kill switch
 
 Pass `guard` to `traceAgent` and every step, wrapped model call and wrapped tool call in the run is checked
-in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
+in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too. LangGraph and Claude Agent runs are stopped on their own (for Claude, pass the hooks as shown under [Provider integrations](#provider-integrations)). OpenAI Agents and Mastra runs need one more line from you, because they ignore errors from tracing code. A run that finished anyway keeps its answer.
+
+For Mastra, set `mastraGuard` on each agent. It aborts the next model call and skips the next tool call:
+
+```ts
+import { mastraGuard } from "@uncoil.dev/sdk";
+
+const support = new Agent({ /* your settings */ defaultOptions: mastraGuard });
+// or for one call: agent.generate(question, { ...mastraGuard(), maxSteps: 20 })
+```
+
+Your own `abortSignal` or `hooks` in a call replace the ones from `mastraGuard`. Tools the model calls together in one turn
+can all run before the limit is seen.
+
+Dollar caps on Mastra and Claude agents need `calculateCost` on the exporter or on `UncoilClaudeAgent`. Claude reports the
+full output token count of a turn only with `includePartialMessages: true`; its own `maxBudgetUsd` option is a good second cap.
 
 The OpenAI Agents SDK ignores errors from tracing processors, so give it the guard's signal. Without it a limit is
 recorded and a warning printed, but the run goes on and returns its answer:

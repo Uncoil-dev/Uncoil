@@ -41,8 +41,9 @@ class Observation:
         # Calls observed before they run (no scope) are checked by the run's guard first; a stop raises before the call.
         # Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
         # enclosing agent, trace and chain spans are not steps.
-        counts_as_step = not scope or (not scope.get("root") and scope.get("type", "llm_call") in ("llm_call", "tool_call"))
-        self.guard = _current_guard.get() if counts_as_step else None
+        # `own_guard` means the integration does this itself; `guard` is the run's guard when its hooks may run elsewhere.
+        counts_as_step = not scope or (not scope.get("root") and not scope.get("own_guard") and scope.get("type", "llm_call") in ("llm_call", "tool_call"))
+        self.guard = (scope.get("guard") or _current_guard.get()) if counts_as_step else None
         is_tool = scope.get("type") == "tool_call"
         self.guard_step = GuardStep(scope.get("name") if is_tool and scope.get("name") else "%s.%s" % (provider, model or "call"), "tool" if is_tool else "llm", input_data, scope.get("late_input", False))
         # Some frameworks drop errors raised in their tracing hooks, so there a guard stop is noted instead of raised.

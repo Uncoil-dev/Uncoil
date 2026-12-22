@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PROVIDER_PRESETS, checkBaseUrl, lastFour, presetFor } from "./llm-providers.ts";
+import { PROVIDER_PRESETS, checkBaseUrl, jsonAnswer, lastFour, liveModel, ownChatBody, ownConnectionModel, presetFor } from "./llm-providers.ts";
 
 test("presetFor returns the matching preset for every known id", () => {
   for (const preset of PROVIDER_PRESETS) assert.equal(presetFor(preset.id), preset);
@@ -71,4 +71,33 @@ test("checkBaseUrl rejects private, loopback, IPv6 and numeric hosts", () => {
 test("lastFour trims and returns the final four characters", () => {
   assert.equal(lastFour("  sk-abcd1234  "), "1234");
   assert.equal(lastFour("ab"), "ab");
+});
+
+test("a connection to another service uses the model typed for it", () => {
+  assert.equal(ownConnectionModel("custom", "llama-3.3-70b", "gpt-4o-mini"), "llama-3.3-70b");
+  assert.equal(ownConnectionModel("custom", null, "gpt-4o-mini"), "gpt-4o-mini");
+  assert.equal(ownConnectionModel("openai", "gpt-4o", "gpt-4o-mini"), "gpt-4o-mini");
+});
+
+test("a saved model that was switched off is replaced", () => {
+  assert.equal(liveModel("gemini-2.0-flash"), "gemini-3.8-flash");
+  assert.equal(liveModel("my-model"), "my-model");
+  assert.equal(liveModel(undefined), null);
+  for (const preset of PROVIDER_PRESETS) assert.equal(liveModel(preset.defaultModel), preset.defaultModel || null);
+});
+
+test("Claude requests leave out the fields its OpenAI-format endpoint refuses", () => {
+  const messages = [{ role: "user" as const, content: "hi" }];
+  const options = { temperature: 0, json: true };
+  assert.deepEqual(ownChatBody("claude-haiku-5-5", messages, options), { model: "claude-haiku-5-5", messages });
+  assert.deepEqual(ownChatBody("anthropic/claude-haiku-5.5", messages, options), { model: "anthropic/claude-haiku-5.5", messages });
+  assert.deepEqual(ownChatBody("gpt-6-luna", messages, options), { model: "gpt-6-luna", messages, response_format: { type: "json_object" } });
+  assert.deepEqual(ownChatBody("gpt-4o-mini", messages, options), { model: "gpt-4o-mini", messages, temperature: 0, response_format: { type: "json_object" } });
+});
+
+test("jsonAnswer reads JSON with or without text around it", () => {
+  assert.deepEqual(jsonAnswer('{"score":1}'), { score: 1 });
+  assert.deepEqual(jsonAnswer('Here it is:\n```json\n{"score":0.5,"explanation":"uses {id}"}\n```'), { score: 0.5, explanation: "uses {id}" });
+  assert.deepEqual(jsonAnswer(undefined), {});
+  assert.throws(() => jsonAnswer("I can't grade this."));
 });

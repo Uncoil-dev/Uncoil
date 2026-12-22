@@ -2,7 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import type { ConvexHttpClient } from "convex/browser";
 import { decryptIntegrationSecret } from "@/lib/integration-crypto";
-import { checkBaseUrl } from "./llm-providers.ts";
+import { checkBaseUrl, liveModel } from "./llm-providers.ts";
 
 /** Needs UNCOIL_CONNECTION_KEY: 32 random bytes as base64. It lives only on the web server, never in Convex. */
 export function connectionKey() {
@@ -28,7 +28,7 @@ export async function getProjectLlm(convex: ConvexHttpClient, projectId: string,
     // The stored address is checked again right before use, not only when it was saved.
     const address = checkBaseUrl(secret.baseUrl);
     if (!address.ok) return null;
-    return { apiKey: await decryptIntegrationSecret(secret.ciphertext, key, projectId, true), baseUrl: address.url, model: secret.defaultModel, provider: secret.provider };
+    return { apiKey: await decryptIntegrationSecret(secret.ciphertext, key, projectId, true), baseUrl: address.url, model: liveModel(secret.defaultModel), provider: secret.provider };
   } catch (error) {
     console.warn("Project model connection could not be used:", error instanceof Error ? error.message : error);
     return null;

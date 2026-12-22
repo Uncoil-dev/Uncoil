@@ -11,7 +11,7 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getSpansForRun } from "@/lib/tinybird";
 import { buildDigest, type AskSpan } from "@/lib/ask-ai";
 import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
-import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 
@@ -21,7 +21,7 @@ async function askOwnModel(own: ProjectLlm, prompt: { system: string; user: stri
   const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Assistant", keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000),
     headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
-    body: JSON.stringify({ model, temperature: 0.2, messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] }),
+    body: JSON.stringify(ownChatBody(model, [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }], { temperature: 0.2 })),
   })).catch(() => ({ response: null, data: null }));
   if (response && !response.ok) return { text: "", error: ownKeyErrorMessage(response.status) };
   return { text: data?.choices?.[0]?.message?.content ?? "" };

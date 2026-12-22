@@ -1,12 +1,14 @@
 /** Model providers a project can connect, and the checks that keep a typed address safe to call from our server. Pure. */
 
+import { isReasoningModel } from "./openai-chat.ts";
+
 export type ProviderPreset = { id: string; label: string; baseUrl: string; defaultModel: string; keyHint: string };
 
 /** All of these speak the OpenAI chat format, so one code path covers them. */
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", keyHint: "sk-…" },
-  { id: "anthropic", label: "Anthropic", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-5-haiku-latest", keyHint: "sk-ant-…" },
-  { id: "google", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-2.0-flash", keyHint: "AIza…" },
+  { id: "anthropic", label: "Anthropic", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-haiku-5-5", keyHint: "sk-ant-…" },
+  { id: "google", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-3.8-flash", keyHint: "AIza…" },
   { id: "xai", label: "xAI Grok", baseUrl: "https://api.x.ai/v1", defaultModel: "grok-4.7", keyHint: "xai-…" },
   { id: "opencode", label: "OpenCode", baseUrl: "https://opencode.ai/inference/openai/v1", defaultModel: "deepseek-v4.1-flash", keyHint: "Your OpenCode key" },
   { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "openai/gpt-4o-mini", keyHint: "sk-or-…" },
@@ -56,7 +58,43 @@ export function ownKeyErrorMessage(status: number) {
   return `The model provider returned an error (${status}).`;
 }
 
-/** Model for a call on a project's own connection: OpenAI-format connections keep the configured model, others use the connection's own model. */
+/** Models we used to fill in for a new connection that their provider has since switched off, with what replaces them. */
+const REPLACED_MODELS: Record<string, string> = { "claude-3-5-haiku-latest": "claude-haiku-5-5", "gemini-2.0-flash": "gemini-3.8-flash" };
+
+/** The model saved with a connection, or its replacement when the provider has switched it off. */
+export function liveModel(model: string | null | undefined) {
+  return model ? REPLACED_MODELS[model] ?? model : null;
+}
+
+/** Model for a call on a project's own connection: an OpenAI connection keeps the configured model, others use the model saved with the connection. */
 export function ownConnectionModel(provider: string, connectionModel: string | null, configured: string) {
-  return ["openai", "custom"].includes(provider) ? configured : connectionModel || configured;
+  return provider === "openai" ? configured : connectionModel || configured;
+}
+
+export function isClaudeModel(model: string) {
+  return /(^|\/)claude-/i.test(model);
+}
+
+type ChatMessage = { role: "system" | "user"; content: string };
+
+/**
+ * Request body for a chat call that may run on a customer's own model. Claude's OpenAI-format endpoint answers 400 to
+ * a temperature below 1 (from Claude 4.7) and to JSON mode, and OpenAI's reasoning models refuse a custom temperature,
+ * so those fields are left out for them. Every prompt that needs JSON also asks for it in words.
+ */
+export function ownChatBody(model: string, messages: ChatMessage[], options: { temperature: number; json?: boolean }) {
+  const claude = isClaudeModel(model);
+  return {
+    model,
+    messages,
+    ...(claude || isReasoningModel(model.replace(/^openai\//, "")) ? {} : { temperature: options.temperature }),
+    ...(options.json && !claude ? { response_format: { type: "json_object" } } : {}),
+  };
+}
+
+/** Reads the JSON object in a model's answer, also when the model wrote text or a code fence around it. Throws when there is none. */
+export function jsonAnswer(text: string | null | undefined) {
+  if (!text) return {};
+  const [start, end] = [text.indexOf("{"), text.lastIndexOf("}")];
+  return JSON.parse(start >= 0 && end > start ? text.slice(start, end + 1) : text);
 }

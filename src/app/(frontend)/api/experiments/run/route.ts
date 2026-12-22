@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { ownChatBody } from "@/lib/llm-providers";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
 
@@ -26,12 +27,12 @@ export async function POST(request: NextRequest) {
   if (!setup.promptVersion) return Response.json({ error: "Choose a prompt version before running this experiment" }, { status: 422 });
   await convex.mutation(api.experiments.setStatus, { projectId: body.projectId as never, experimentId: body.experimentId as never, status: "running" });
   const results: Array<{ itemId: string; ok: boolean }> = [];
-  const model = own && !["openai", "custom"].includes(own.provider) ? own.model || "gpt-4o-mini" : setup.experiment.model || setup.promptVersion.model || own?.model || "gpt-4o-mini";
+  const model = own && own.provider !== "openai" && own.model ? own.model : setup.experiment.model || setup.promptVersion.model || own?.model || "gpt-4o-mini";
   const promptVersion = setup.promptVersion;
   await traceOperation("Experiment", async () => { for (const item of setup.items) {
     const startedAt = Date.now();
     try {
-      const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, temperature: 0.2, messages: [{ role: "user", content: compilePrompt(promptVersion.content, item.input) }] }) }));
+      const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify(ownChatBody(model, [{ role: "user", content: compilePrompt(promptVersion.content, item.input) }], { temperature: 0.2 })) }));
       if (!response.ok) throw new Error(data.error?.message || "Provider request failed");
       const output = data.choices?.[0]?.message?.content || "";
       await convex.mutation(api.experiments.recordResult, { projectId: body.projectId as never, experimentId: body.experimentId as never, datasetItemId: item._id, output, latencyMs: Date.now() - startedAt, costUsd: 0 });

@@ -3,7 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { completeWithFallback } from "@/lib/llm-chain";
-import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { providerForKey } from "@/lib/openai-chat";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
@@ -49,7 +49,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Plain-words filter", keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
       headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
-      body: JSON.stringify({ model, temperature: 0, messages: [{ role: "system", content: system }, { role: "user", content: text }] }),
+      body: JSON.stringify(ownChatBody(model, [{ role: "system", content: system }, { role: "user", content: text }], { temperature: 0 })),
     })).catch(() => ({ response: null, data: null }));
     if (response && !response.ok) return NextResponse.json({ error: ownKeyErrorMessage(response.status) }, { status: 502 });
     raw = data?.choices?.[0]?.message?.content ?? "";

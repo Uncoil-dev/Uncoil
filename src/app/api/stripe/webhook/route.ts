@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { getStripe, isCancelling, planForSubscriptionPrice } from "@/lib/stripe";
+import { getStripe, isCancelling, planForSubscription } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
 import { aiCheckLevelForCents } from "@/lib/ai-check-packs";
 import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
@@ -110,7 +110,7 @@ export async function POST(request: Request) {
       stripeSubscriptionId: subscription.id,
       status: subscription.status,
       stripePriceId: item?.price.id,
-      planTier: await planForSubscriptionPrice(stripe, item?.price),
+      planTier: await planForSubscription(stripe, subscription),
       currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
       cancelAtPeriodEnd: isCancelling(subscription),
       eventCreated: event.created,

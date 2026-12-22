@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { AI_CHECK_TOPUP_DAYS } from "../src/lib/plan-limits";
 const modules = import.meta.glob("./**/*.ts");
@@ -151,6 +151,21 @@ test.each(["no project yet", "a personal project only", "a teammate's free proje
 
   await pay("buyer", "canceled");
   expect(await refusal()).toBe("Your plan allows 2 members. Upgrade to invite more people.");
+});
+
+test.each(["account", "project"])("a late payment keeps a workspace's seats for 7 days, then drops them to the Free limit: plan on the %s", async (where) => {
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const day = 24 * 60 * 60 * 1000;
+  await t.mutation(components.betterAuth.adapter.create, { input: { model: "member", data: { organizationId: "org", userId: "buyer", role: "owner", createdAt: 0 } } as never });
+  const plan = { planTier: "team" as const, stripeSubscriptionStatus: "past_due", pastDueSince: Date.now() - 6 * day };
+  const id = await t.run(async (ctx): Promise<Id<"billingAccounts"> | Id<"projects">> => where === "account"
+    ? await ctx.db.insert("billingAccounts", { ownerId: "buyer", updatedAt: 0, ...plan })
+    : await ctx.db.insert("projects", { name: "Paid", clerkOrgId: "org", ...plan }));
+  const limit = () => t.query(internal.billing.memberLimitForOrg, { organizationId: "org" });
+  expect(await limit()).toBe(10);
+  await t.run((ctx) => ctx.db.patch(id, { pastDueSince: Date.now() - 8 * day }));
+  expect(await limit()).toBe(2);
 });
 
 test("syncSubscription drops events for a missing project only when asked to", async () => {

@@ -8,7 +8,7 @@ const syncMutation = vi.fn();
 
 vi.mock("@/lib/stripe", () => ({
   getStripe: () => ({ checkout: { sessions: { retrieve } }, subscriptions: { update: subsUpdate }, customers: { update: custUpdate } }),
-  planForSubscriptionPrice: async (_stripe: unknown, price?: { id: string }) => (price?.id === "price_pro_m" ? "pro" : undefined),
+  planForSubscription: async (_stripe: unknown, subscription: { items: { data: { price: { id: string } }[] } }) => (subscription.items.data[0]?.price.id === "price_pro_m" ? "pro" : undefined),
   isCancelling: (subscription: { cancel_at_period_end: boolean; cancel_at?: number | null }) => subscription.cancel_at_period_end || subscription.cancel_at != null,
 }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query }) }));

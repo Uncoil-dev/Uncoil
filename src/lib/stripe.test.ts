@@ -2,16 +2,19 @@ import type Stripe from "stripe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+const reportHandledError = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/crash-report", () => ({ reportHandledError }));
 
 const products: Record<string, string> = { price_pro_m: "prod_pro", price_team_m: "prod_team" };
 const retrieve = vi.fn(async (id: string) => ({ id, product: products[id] }));
 const stripe = { prices: { retrieve } } as unknown as Stripe;
-const price = (id: string, product: string) => ({ id, product }) as Stripe.Price;
+const on = (id: string, product: string) => ({ id: "sub_1", items: { data: [{ price: { id, product } }] } }) as unknown as Stripe.Subscription;
 
-describe("planForSubscriptionPrice", () => {
+describe("planForSubscription", () => {
   beforeEach(() => {
     vi.resetModules();
     retrieve.mockClear();
+    reportHandledError.mockClear();
     vi.stubEnv("STRIPE_PRICE_PRO_MONTHLY", "price_pro_m");
     vi.stubEnv("STRIPE_PRICE_PRO_ANNUAL", "price_pro_a");
     vi.stubEnv("STRIPE_PRICE_TEAM_MONTHLY", "price_team_m");
@@ -23,27 +26,28 @@ describe("planForSubscriptionPrice", () => {
   });
 
   it("reads a configured price without asking Stripe", async () => {
-    const { planForSubscriptionPrice } = await import("./stripe");
-    expect(await planForSubscriptionPrice(stripe, price("price_team_a", "prod_team"))).toBe("team");
+    const { planForSubscription } = await import("./stripe");
+    expect(await planForSubscription(stripe, on("price_team_a", "prod_team"))).toBe("team");
     expect(retrieve).not.toHaveBeenCalled();
   });
 
   it("gives an older price of the same product its plan", async () => {
-    const { planForSubscriptionPrice } = await import("./stripe");
-    expect(await planForSubscriptionPrice(stripe, price("price_team_old", "prod_team"))).toBe("team");
-    expect(await planForSubscriptionPrice(stripe, price("price_pro_old", "prod_pro"))).toBe("pro");
+    const { planForSubscription } = await import("./stripe");
+    expect(await planForSubscription(stripe, on("price_team_old", "prod_team"))).toBe("team");
+    expect(await planForSubscription(stripe, on("price_pro_old", "prod_pro"))).toBe("pro");
   });
 
-  it("logs a price of a product that is not a plan and names no plan for it", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { planForSubscriptionPrice } = await import("./stripe");
-    expect(await planForSubscriptionPrice(stripe, price("price_other", "prod_other"))).toBeUndefined();
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("price_other"));
+  it("reports a price of a product that is not a plan and names no plan for it", async () => {
+    const { planForSubscription } = await import("./stripe");
+    expect(await planForSubscription(stripe, on("price_other", "prod_other"))).toBeUndefined();
+    const [, error] = reportHandledError.mock.calls[0] as [string, Error];
+    expect(error.message).toContain("sub_1");
+    expect(error.message).toContain("price_other");
   });
 
   it("lets a Stripe failure through, so the webhook is retried instead of saving the wrong plan", async () => {
     retrieve.mockRejectedValueOnce(new Error("Stripe unavailable"));
-    const { planForSubscriptionPrice } = await import("./stripe");
-    await expect(planForSubscriptionPrice(stripe, price("price_team_old", "prod_team"))).rejects.toThrow("Stripe unavailable");
+    const { planForSubscription } = await import("./stripe");
+    await expect(planForSubscription(stripe, on("price_team_old", "prod_team"))).rejects.toThrow("Stripe unavailable");
   });
 });

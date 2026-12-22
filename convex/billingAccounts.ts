@@ -62,6 +62,7 @@ export async function copyPlanToProjects(ctx: MutationCtx, account: Doc<"billing
 /**
  * The plans a workspace can draw on: those of its projects and those of its owners' accounts. The accounts count so
  * that someone who pays before creating a project in the workspace still gets the plan's seats and company sign-in.
+ * A plan whose payment is past the grace period counts as Free, as it does for every other limit.
  */
 export async function workspaceTiers(ctx: QueryCtx, organizationId: string) {
   const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).take(200);
@@ -72,7 +73,8 @@ export async function workspaceTiers(ctx: QueryCtx, organizationId: string) {
   })) as { page: { userId: string; role?: string }[] };
   const owners = members.filter((member) => (member.role ?? "").split(",").some((role) => role.trim() === "owner"));
   const accounts = await Promise.all(owners.map((owner) => billingAccountFor(ctx, owner.userId)));
-  return [...projects, ...accounts].map((row) => row?.planTier);
+  const now = Date.now();
+  return [...projects, ...accounts].map((row) => projectPlanTier({ planTier: row?.planTier, pastDueSince: row?.pastDueSince }, now));
 }
 
 /** The person's account, made on first use. */

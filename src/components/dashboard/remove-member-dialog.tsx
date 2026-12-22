@@ -46,7 +46,7 @@ export function RemoveMemberDialog({ member, organization, remove, onClose, onDo
         setRemoved(true);
       }
       const count = picked.length ? await revokeKeys({ organizationId: organization.id, userId: member.userId, keyIds: picked }) : 0;
-      onDone(removedMessage(member.name, count));
+      onDone(removedMessage(member.name, count, (keys?.length ?? 0) - picked.length));
     } catch (err) {
       setError(cleanError(err, `${member.name} was removed, but their keys still work. Try again.`));
     } finally {
@@ -60,14 +60,14 @@ export function RemoveMemberDialog({ member, organization, remove, onClose, onDo
     setKept(next);
   }
 
-  const close = () => (removed ? onDone(removedMessage(member.name, 0)) : onClose());
+  const close = () => (removed ? onDone(removedMessage(member.name, 0, keys?.length ?? 0)) : onClose());
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) close(); }}>
       <DialogContent className="max-h-[calc(100svh-2rem)] gap-0 overflow-y-auto border-[#262C35] bg-[#0B0D10] p-0 text-[#E6E9EE] sm:max-w-lg [&_[data-slot=dialog-close]]:text-[#8B93A1]">
         <div className="border-b border-[#1F242C] px-5 py-4 pr-12">
-          <DialogTitle className="break-words text-[16px] text-[#E6E9EE]">Remove {member.name} from {organization.name}?</DialogTitle>
-          <DialogDescription className="mt-1 text-[13px] text-[#8B93A1]">They lose access right away.</DialogDescription>
+          <DialogTitle className="break-words text-[16px] text-[#E6E9EE]">{removed ? `${member.name} was removed from ${organization.name}` : `Remove ${member.name} from ${organization.name}?`}</DialogTitle>
+          <DialogDescription className="mt-1 text-[13px] text-[#8B93A1]">{removed ? "Choose what happens to their keys." : "They lose access right away."}</DialogDescription>
         </div>
         <div className="space-y-4 px-5 py-4">
           <MemberKeyChoices keys={keys} kept={kept} disabled={busy} onToggle={toggle} />
@@ -82,8 +82,10 @@ export function RemoveMemberDialog({ member, organization, remove, onClose, onDo
   );
 }
 
-export function removedMessage(name: string, revoked: number) {
-  return `${name} was removed.${revoked ? ` ${revoked} ${revoked === 1 ? "key was" : "keys were"} revoked and will stop working within half a minute.` : ""}`;
+export function removedMessage(name: string, revoked: number, left: number) {
+  const gone = revoked ? ` ${revoked} ${revoked === 1 ? "key was" : "keys were"} revoked and will stop working within half a minute.` : "";
+  const working = left ? ` ${left} ${left === 1 ? "key they made still works" : "keys they made still work"}.` : "";
+  return `${name} was removed.${gone}${working}`;
 }
 
 export function confirmLabel(picked: number, removed: boolean, busy: boolean) {
@@ -95,14 +97,14 @@ export function confirmLabel(picked: number, removed: boolean, busy: boolean) {
 
 /** The keys the person made, each ticked to be revoked unless it is in `kept`. */
 export function MemberKeyChoices({ keys, kept, disabled, onToggle }: { keys: MemberKeys; kept: ReadonlySet<KeyId>; disabled: boolean; onToggle: (id: KeyId) => void }) {
-  const shared = "They may also have a copy of a project key. If so, make a new one on that project's API keys page.";
+  const shared = "They may still have the main key of a project they created or connected. If so, make a new one on that project's API keys page.";
   if (keys === undefined) return <p role="status" className="text-[13px] text-[#8B93A1]">Checking which API keys they made...</p>;
   if (keys === null) return <p className="text-[13px] leading-6 text-[#8B93A1]">We could not check which API keys they made. Look on each project&apos;s API keys page after removing them.</p>;
-  if (keys.length === 0) return <p className="text-[13px] leading-6 text-[#8B93A1]">They made no keys by terminal sign-in. {shared}</p>;
+  if (keys.length === 0) return <p className="text-[13px] leading-6 text-[#8B93A1]">No extra keys to revoke. {shared}</p>;
   return (
     <>
       <fieldset disabled={disabled}>
-        <legend className="text-[13px] text-[#E6E9EE]">Revoke the API keys they made by terminal sign-in</legend>
+        <legend className="text-[13px] text-[#E6E9EE]">Revoke the extra API keys they made</legend>
         <div className="mt-3 divide-y divide-[#1F242C] border border-[#1F242C]">
           {keys.map((key) => (
             <label key={key._id} className="flex cursor-pointer items-start gap-3 bg-[#0E1115] px-3 py-2.5 has-focus-visible:outline-2 has-focus-visible:outline-[#F4D44D]">

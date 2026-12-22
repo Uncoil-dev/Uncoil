@@ -21,7 +21,11 @@ describe("MemberKeyChoices", () => {
   it("does not claim there are no keys while loading or when the server would not say", () => {
     expect(render(undefined)).toContain("Checking");
     expect(render(null)).toContain("could not check");
-    expect(render([])).toContain("made no keys by terminal sign-in");
+  });
+
+  it("points out the main keys it cannot list, with and without extra keys", () => {
+    expect(render([])).toContain("No extra keys to revoke");
+    for (const keys of [[], [key("a")]]) expect(render(keys)).toContain("may still have the main key of a project they created or connected");
   });
 });
 
@@ -30,7 +34,8 @@ describe("the button and result", () => {
     expect(confirmLabel(0, false, false)).toBe("Remove");
     expect(confirmLabel(2, false, false)).toBe("Remove and revoke 2 keys");
     expect(confirmLabel(1, true, false)).toBe("Revoke 1 key");
-    expect(removedMessage("Sam", 0)).toBe("Sam was removed.");
-    expect(removedMessage("Sam", 1)).toContain("1 key was revoked");
+    expect(removedMessage("Sam", 0, 0)).toBe("Sam was removed.");
+    expect(removedMessage("Sam", 1, 0)).toContain("1 key was revoked");
+    expect(removedMessage("Sam", 0, 2)).toBe("Sam was removed. 2 keys they made still work.");
   });
 });

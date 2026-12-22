@@ -83,7 +83,7 @@ export const comparisons: readonly Comparison[] = [
     ],
     theirEdge: [
       `Longer history. Langfuse keeps 90 days on Core and 3 years on Pro. Uncoil keeps ${free.retention} on Free and ${pro.retention} on Pro and Team.`,
-      "Open source and self-hostable (Docker Compose, Kubernetes, Terraform). Uncoil is open source (MIT) too, but you connect its services yourself.",
+      "Open source and self-hostable (Docker Compose, Kubernetes, Terraform). Uncoil is open source (MIT) too, with a managed cloud or self-hosting.",
       "Prompt management, human annotation queues, a larger set of regions (US, EU, Japan, HIPAA) and a bigger community.",
       "A new AI Gateway in public beta, announced on its changelog on 4 November 2026.",
     ],
@@ -110,7 +110,7 @@ export const comparisons: readonly Comparison[] = [
     oneLine: "LangSmith is the observability and evaluation product from the LangChain team, hosted in the US, EU or APAC. Uncoil is an agent observability platform with flat monthly prices and MIT-licensed code.",
     theirs: "Tracing for LLM applications, evaluation with offline and online evaluators, and prompt management from the LangChain team, with the tightest fit for LangChain and LangGraph. Self-hosting is an add-on to their Enterprise plan.",
     pickThem: ["Your stack is mostly LangChain or LangGraph", "You want tooling from the framework's own maintainers", "You need a self-hosted deployment with vendor support, or a vendor with SOC 2 Type II"],
-    pickUncoil: ["You use several frameworks or call model providers directly", "Several people need access and you don't want to pay per seat", "You want to self-host without an Enterprise contract"],
+    pickUncoil: ["You use several frameworks or call model providers directly", "Several people need access and you don't want to pay per seat", "You want MIT-licensed code you can host without a contract, and can raise its built-in Free plan limits yourself"],
     rows: [
       ["Tracing", "LLM traces for apps and agents, strongest for LangChain and LangGraph", uncoilRows.tracing],
       ["Framework fit", "Built by the LangChain team", "Framework-neutral; works with LangGraph, CrewAI, OpenAI, Anthropic and more"],
@@ -134,7 +134,7 @@ export const comparisons: readonly Comparison[] = [
     theirEdge: [
       "The tightest fit for LangChain and LangGraph, from the team that builds them.",
       "A wider product: deployment, an LLM gateway with fallbacks and cost controls, and a prompt hub.",
-      "Self-hosted and hybrid options on Enterprise. Uncoil is open source (MIT) and self-hostable on every plan.",
+      "Self-hosted and hybrid options on Enterprise. Uncoil is open source (MIT) and self-hostable without a contract, but you run it yourself and it starts with the Free plan's limits.",
       "SOC 2 Type 2 and HIPAA statements on its regions page.",
     ],
     unitNote: "LangSmith counts traces and sells extra products in LangChain Standard Units ($1.00 per LSU). A trace is one whole run, however many steps it has. Uncoil counts each step as a span, so long runs are often cheaper on LangSmith.",
@@ -433,7 +433,7 @@ export const comparisons: readonly Comparison[] = [
     oneLine: "Datadog sells agent monitoring, now called Agent Observability, as part of a general monitoring platform. Uncoil only does agents, for a flat monthly price.",
     theirs: "Agent tracing, evaluation and cost tracking inside Datadog's broader monitoring platform. It bills only for calls to a model provider, and the first 40k a month are free.",
     pickThem: ["Your whole company already runs on Datadog and wants one pane of glass", "You want LLM traces next to infrastructure and APM data", "You make fewer than 40k model calls a month, which its free allowance covers", "You need a vendor with SOC 2 or HIPAA"],
-    pickUncoil: ["You are past 40k model calls a month and want a flat price of $19 or $39", "You want 90 days of history without paying more for it", "You want to self-host the code"],
+    pickUncoil: ["You are past 40k model calls a month and want a flat price of $19 or $39", "You want 90 days of history without paying more for it", "You want MIT-licensed code you can host, and can raise its built-in Free plan limits yourself"],
     rows: [
       ["Scope", "Full monitoring platform with an agent product", "Focused on AI agents"],
       ["Tracing", "Prompts, model calls, tools and agent steps, linked to APM", uncoilRows.tracing],

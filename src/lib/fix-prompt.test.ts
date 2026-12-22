@@ -637,7 +637,7 @@ describe("steps before the failure", () => {
   });
 
   // Payloads go through the storage redaction first, because that is the text the app really keeps.
-  const names = ["password", "passwords", "token", "tokens", "credentials", "secrets", "apiKeys", "api_keys", "cookies", "secret_value", "secretAccessKey", "accessToken"];
+  const names = ["password", "passwords", "token", "tokens", "credentials", "secrets", "apiKeys", "api_keys", "cookies", "secret_value", "secretAccessKey", "accessToken", "cookie", "signature", "authorization"];
   const shapes = names.flatMap((name) => [{ [name]: { v: "Zq7canary" } }, { [name]: { user: "svc", value: "Zq7canary" } }, { [name]: ["Zq7canary", "Zq7canary"] }, { [name]: [1, "Zq7canary"] }, { a: { [name]: { b: { c: "Zq7canary" } } } }]);
 
   it("hides nested secrets in every field, stored or not", () => {
@@ -650,6 +650,25 @@ describe("steps before the failure", () => {
           for (const prompt of [buildFixPrompt(everywhere, "t2"), buildFixPrompt(earlier, "t2"), buildFixPrompt(earlier, "t1"), buildFixPrompt(asked)]) expect(prompt, stored).not.toContain("canary");
         }
       }
+    }
+  });
+
+  it("hides plain name and value pairs in text and in the What broke line", () => {
+    for (const name of names) {
+      const flat = { [name]: "Zq7canary99" };
+      for (const text of [`${name}=Zq7canary99`, `${name}: Zq7canary99`, ...(name === "authorization" ? [`${name}: Basic Zq7canary99`] : []), `tokens: 512 ${name}=Zq7canary99`, `signature: bad ${name}=Zq7canary99`, `${name}="" ${name}="Zq7canary99"`, `Failed: ${JSON.stringify(flat)}`, inspect(flat), `{'${name}': 'Zq7canary99'}`, JSON.stringify(flat), JSON.stringify({ note: JSON.stringify(flat) }), `x ${JSON.stringify({ note: JSON.stringify(flat) })}`, `${name}='it\\'s Zq7canary99'`]) {
+        for (const stored of [text, redactPayload(text)]) {
+          const everywhere = refund.map((step) => ({ ...step, input: stored, output: stored, errorMessage: step.errorType ? stored : "", stackTrace: stored }));
+          for (const prompt of [buildFixPrompt(everywhere, "t2"), buildFixPrompt(everywhere.map((step) => (step.spanId === "t1" ? { ...step, errorType: "ConfigError", errorMessage: stored } : step)))]) expect(prompt, stored).not.toContain("canary");
+        }
+      }
+    }
+  });
+
+  it("leaves status words, counters and signature errors readable", () => {
+    for (const text of ["authorization_status: denied", "password_reset=failed", "invalid signature: timestamp too old", "tokens: 5120 used", '{"cookies":[],"rows":[],"x":[1']) {
+      const prompt = buildFixPrompt(refund.map((step) => (step.spanId === "t1" ? { ...step, output: text } : step)))!;
+      expect(section(prompt)).toContain(`output: ${text}`);
     }
   });
 

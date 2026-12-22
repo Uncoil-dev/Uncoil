@@ -136,7 +136,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
   const models = unique(ordered.map((s) => s.modelId));
   const tools = toolNames(ordered);
   const recovered = recoveredFailures(ordered);
-  const explanation = failures.size ? explainFailure(ordered.filter((span) => !recovered.has(span.spanId))) : null;
+  const explanation = failures.size ? explainFailure(ordered.filter((span) => !recovered.has(span.spanId)).map((span) => (span.errorMessage ? { ...span, errorMessage: hideSecrets(span.errorMessage) } : span))) : null;
   const byId = new Map(ordered.map((span) => [span.spanId, span]));
 
   return {

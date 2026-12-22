@@ -47,10 +47,11 @@ export async function ownInvitations(ctx: QueryCtx, organizationId: string, emai
 }
 
 /**
- * Whether someone who is not in the workspace was in it before, so that only a new invitation lets them back in.
- * An accepted invitation says so for memberships that ended before endings were recorded.
+ * Whether someone who is not in the workspace needs an invitation to join: they were in it before, or their address has
+ * a plus sign. An accepted invitation tells the first for memberships that ended before endings were recorded.
  */
-async function wasMember(ctx: QueryCtx, organizationId: string, user: { userId: string; email: string }) {
+async function needsInvitation(ctx: QueryCtx, organizationId: string, user: { userId: string; email: string }) {
+  if (user.email.slice(0, user.email.lastIndexOf("@")).includes("+")) return true;
   if (await membershipEnded(ctx, organizationId, user.userId)) return true;
   return (await ctx.runQuery(components.betterAuth.adapter.findOne, {
     model: "invitation",
@@ -130,7 +131,7 @@ async function joinableFor(ctx: QueryCtx | MutationCtx, user: NonNullable<Awaite
     })) as { name: string } | null;
     if (!org) continue;
     const invitations = await ownInvitations(ctx, row.organizationId, user.email);
-    if (!invitations.length && (await wasMember(ctx, row.organizationId, user))) continue;
+    if (!invitations.length && (await needsInvitation(ctx, row.organizationId, user))) continue;
     result.push({ organizationId: row.organizationId, name: org.name, full: (await seatRefusal(ctx, row.organizationId, invitations.length)) !== null });
   }
   return result;
@@ -145,7 +146,7 @@ export const listJoinable = query({
   },
 });
 
-/** Joins a workspace, with the role from an open invitation or else as a member. Every rule is checked again here: confirmed company email, matching domain, not a member now or before (unless invited again), a free seat. */
+/** Joins a workspace, with the role from an open invitation or else as a member. Every rule is checked again here: confirmed company email, matching domain, not a member now, no invitation needed or one open, a free seat. */
 export const joinByDomain = mutation({
   args: { organizationId: v.string() },
   handler: async (ctx, { organizationId }) => {
@@ -156,8 +157,8 @@ export const joinByDomain = mutation({
     }
     if (await membership(ctx, organizationId, user.userId)) return { joined: false };
     const invitations = await ownInvitations(ctx, organizationId, user.email);
-    if (!invitations.length && (await wasMember(ctx, organizationId, user))) {
-      throw new ConvexError({ code: "invitation_needed", message: "You were in this workspace before. Ask one of its admins for a new invitation." });
+    if (!invitations.length && (await needsInvitation(ctx, organizationId, user))) {
+      throw new ConvexError({ code: "invitation_needed", message: "You need an invitation to join this workspace. Ask one of its admins to send you a new one." });
     }
     if (await seatRefusal(ctx, organizationId, invitations.length)) {
       throw new ConvexError({ code: "workspace_full", message: "This workspace has no free seats. Ask one of its admins to make room." });

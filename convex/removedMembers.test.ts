@@ -112,7 +112,7 @@ test("joining by email domain is for people who were not in the workspace before
     const id = await s.userId(email);
     const as = s.t.withIdentity({ subject: id });
     expect(await as.query(api.domainJoin.listJoinable, {})).toEqual([]);
-    await expect(as.mutation(api.domainJoin.joinByDomain, { organizationId: s.orgId })).rejects.toThrow(/new invitation/);
+    await expect(as.mutation(api.domainJoin.joinByDomain, { organizationId: s.orgId })).rejects.toThrow(/need an invitation/);
     expect(await s.roleIn(s.orgId, id)).toBeUndefined();
   }
 });
@@ -123,7 +123,7 @@ test("an accepted invitation counts as having been in the workspace", async () =
   await s.create("invitation", { organizationId: s.orgId, email: "dev@acme.com", role: "viewer", status: "accepted", expiresAt: s.now, createdAt: s.now, inviterId: "someone" });
   const as = s.t.withIdentity({ subject: dev });
   expect(await as.query(api.domainJoin.listJoinable, {})).toEqual([]);
-  await expect(as.mutation(api.domainJoin.joinByDomain, { organizationId: s.orgId })).rejects.toThrow(/new invitation/);
+  await expect(as.mutation(api.domainJoin.joinByDomain, { organizationId: s.orgId })).rejects.toThrow(/need an invitation/);
 });
 
 test("removal ends access to the workspace and leaves the person's other workspace alone", async () => {
@@ -184,4 +184,44 @@ test("removing someone cancels their open invitations to that workspace only", a
   expect(await s.roleIn(s.orgId, dev)).toBeUndefined();
   expect((await s.find("invitation", { _id: elsewhere }))?.status).toBe("pending");
   expect((await s.find("invitation", { _id: colleague }))?.status).toBe("pending");
+});
+
+test("joining by email domain takes a plain address, and one with a plus sign needs an invitation", async () => {
+  const s = await setup();
+  const id = await s.create("user", { name: "Dev", email: "dev+2@acme.com", emailVerified: true, createdAt: s.now, updatedAt: s.now });
+  const as = s.t.withIdentity({ subject: id });
+  expect(await as.query(api.domainJoin.listJoinable, {})).toEqual([]);
+  await expect(as.mutation(api.domainJoin.joinByDomain, { organizationId: s.orgId })).rejects.toThrow(/invitation/);
+  await s.invite(s.orgId, "dev+2@acme.com", "viewer");
+  expect(await as.query(api.domainJoin.listJoinable, {})).toMatchObject([{ organizationId: s.orgId }]);
+  expect(await as.mutation(api.domainJoin.joinByDomain, { organizationId: s.orgId })).toEqual({ joined: true });
+  expect(await s.roleIn(s.orgId, id)).toBe("viewer");
+});
+
+test("emails about a project go to a workspace owner while its creator is not in the workspace", async () => {
+  const s = await setup();
+  await s.companySignIn("dev@acme.com");
+  const dev = await s.userId("dev@acme.com");
+  const boss = await s.userId("boss@acme.com");
+  const made = await s.project(s.orgId, dev);
+  const personal = await s.t.run((ctx) => ctx.db.insert("projects", { name: "Own", clerkUserId: dev, ownerId: dev }));
+  // A setup check run that is over the plan's spans: the usage email is due, and so is the setup reminder.
+  const at = new Date().toISOString();
+  await s.t.run((ctx) => ctx.db.insert("agentRuns", { projectId: made, runId: "test_trace_9f8e7d6c5b4a3210", status: "completed", spanCount: 900_000_000, totalCostUsd: 0, startedAt: at, createdAt: at }));
+  const recipients = async (projectId: Id<"projects">) => ({
+    failure: (await s.t.query(internal.failureEmail.target, { projectId }))?.ownerId,
+    aiChecks: (await s.t.query(internal.aiChecks.noticeTarget, { projectId }))?.ownerId,
+    setup: (await s.t.query(internal.setupNudge.due, { now: Date.now() + 1.5 * DAY })).find((item) => item.projectId === projectId)?.ownerId,
+  });
+  const usage = async () => (await s.t.query(internal.usageNotices.pageToCheck, { cursor: null })).due.find((item) => item.projectId === made)?.ownerId;
+  const all = (id: string) => ({ failure: id, aiChecks: id, setup: id });
+  expect([await recipients(made), await usage()]).toEqual([all(dev), dev]);
+
+  await s.remove("dev@acme.com");
+  expect([await recipients(made), await usage()]).toEqual([all(boss), boss]);
+  expect(await recipients(personal)).toEqual(all(dev));
+
+  await s.invite(s.orgId, "dev@acme.com", "member");
+  await s.companySignIn("dev@acme.com");
+  expect((await recipients(made)).failure).toBe(dev);
 });

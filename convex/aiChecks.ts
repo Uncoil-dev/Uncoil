@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internalAction, internalQuery, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
-import { ownerEmail } from "./ownerEmail";
+import { ownerEmail, projectContact } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
@@ -63,7 +63,7 @@ export const noticeTarget = internalQuery({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
     const project = await ctx.db.get(projectId);
-    const ownerId = project?.ownerId ?? project?.clerkUserId;
+    const ownerId = project ? await projectContact(ctx, project) : undefined;
     return project && ownerId && !project.aiCheckAlertsOff && !isInternalProject(project) ? { name: project.name, ownerId } : null;
   },
 });

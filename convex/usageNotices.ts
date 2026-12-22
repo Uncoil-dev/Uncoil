@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { ownerEmail } from "./ownerEmail";
+import { ownerEmail, projectContact } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
@@ -27,7 +27,7 @@ export const pageToCheck = internalQuery({
     const due: Due[] = [];
     for (const project of page.page) {
       const tier = projectPlanTier(project, Date.now());
-      const ownerId = project.ownerId ?? project.clerkUserId;
+      const ownerId = await projectContact(ctx, project);
       if (!ownerId || tier === "enterprise" || isInternalProject(project)) continue;
       const free = tier === "free";
       if (free ? project.usagePausedMonth === month : project.usageReachedMonth === month) continue;

@@ -101,7 +101,7 @@ export function MoveReview({ projectId, projectName, target }: { projectId: Id<"
       <li>The project still uses your plan and counts toward your limits.</li>
       <li>AI features in the project use the AI keys you saved in it, for teammates too. Nobody can read the keys.</li>
       <li>Owners and admins of {target.name} can change its settings, replace the API key or delete it.</li>
-      <li>If you leave {target.name}, the project stays there and you lose access.</li>
+      <li>If you leave {target.name}, the project stays there. You can&apos;t open or delete it then, but it still uses your plan and counts toward your limits until an owner or admin of {target.name} deletes it.</li>
       <li className="text-[#E6E9EE]">You can&apos;t move it back.</li>
     </ul>
     {review.nameTaken ? <div className="mt-4"><Notice text={`${target.name} already has a project called "${projectName}". Rename this one under General first.`} bad /></div> : null}

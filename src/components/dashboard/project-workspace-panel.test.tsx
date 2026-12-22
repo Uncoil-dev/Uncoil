@@ -20,7 +20,7 @@ const moveButton = (html: string) => /<button[^>]*>Move to Acme<\/button>/.exec(
 describe("moving a project into a workspace", () => {
   it("names everyone who gains access and says it can't be undone, before the button", () => {
     const html = review({ people: [{ userId: "u2", name: "Bo", email: "bo@acme.com", role: "viewer" }], more: false, nameTaken: false });
-    for (const text of ["bo@acme.com", "Viewer", "You can&#x27;t move it back"]) expect(html.indexOf(text)).toBeGreaterThan(0);
+    for (const text of ["bo@acme.com", "Viewer", "it still uses your plan and counts toward your limits until an owner or admin of Acme deletes it", "You can&#x27;t move it back"]) expect(html.indexOf(text)).toBeGreaterThan(0);
     expect(html.indexOf("You can&#x27;t move it back")).toBeLessThan(html.indexOf("Move to Acme"));
     expect(moveButton(html)).not.toContain('disabled=""');
   });

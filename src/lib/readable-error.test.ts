@@ -61,5 +61,10 @@ test("keeps the reason in multi-line Python errors", () => {
   assert.equal(readableError(`${trace}pydantic_core._pydantic_core.ValidationError: ${pydantic}`), "order_id is required (and 1 more)");
   assert.equal(readableError(`${trace}ValueError: Order 12 was refused\nReason: card expired`), "ValueError: Order 12 was refused Reason: card expired");
   assert.equal(readableError(`Tool failed: ${trace}KeyError: 'order_id'`), "KeyError: 'order_id'");
+  // A check on the whole model has no field line, and its input must not be shown.
+  const whole = "1 validation error for Refund\n  Value error, amount is above the refund limit [type=value_error, input_value={'customer': 'Jane Doe', 'amount': 900}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.9/v/value_error";
+  for (const raw of [whole, `${trace}pydantic_core._pydantic_core.ValidationError: ${whole}`]) {
+    assert.equal(readableError(raw), "Value error, amount is above the refund limit");
+  }
   assert.equal(readableError("Error:\n  something real broke"), "Error: something real broke");
 });

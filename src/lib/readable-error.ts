@@ -54,7 +54,8 @@ function fromBody(text: string, depth = 0): string {
     .replace(/\\(["'\\/])/g, "$1").replace(/\\[nrt]/g, " ") ?? "";
 }
 
-const PYDANTIC = /(\d+) validation errors? for [^\n]+\n([^\n]+)\n[ \t]+([^\n]+?)(?: \[type=[^\n]*)?(?:\n|$)/;
+// Pydantic: a heading, the field (absent for a check on the whole model), then the indented reason.
+const PYDANTIC = /(\d+) validation errors? for [^\n]+\n(?:([^ \t\n][^\n]*)\n)?[ \t]+([^\n]+?)(?: \[type=[^\n]*)?(?:\n|$)/;
 const PYTHON_ERROR = /^[A-Za-z_][\w.]*(?:Error|Exception|Warning|Exit|Interrupt|Iteration)\b/;
 
 /** The part of a multi-line error that names what went wrong. */
@@ -62,7 +63,8 @@ function telling(text: string): string {
   const pydantic = PYDANTIC.exec(text.replace(/\r/g, ""));
   if (pydantic) {
     const more = Number(pydantic[1]) - 1;
-    return `${fieldError(pydantic[2].trim(), pydantic[3].trim())}${more > 0 ? ` (and ${more} more)` : ""}`;
+    const reason = pydantic[3].trim();
+    return `${pydantic[2] ? fieldError(pydantic[2].trim(), reason) : reason}${more > 0 ? ` (and ${more} more)` : ""}`;
   }
   const lines = text.split(/\r?\n/).filter((line) => line.trim());
   const traceback = text.lastIndexOf("Traceback (most recent call last)");

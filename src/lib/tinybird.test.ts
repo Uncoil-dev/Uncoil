@@ -115,7 +115,7 @@ test("exportAnalyticsPage escapes the project id, floors paging and picks the or
   assert.deepEqual(rows, [{ spanId: "s1" }]);
   const body = String(calls[0].init.body);
   assert.match(body, /projectId = 'p''1'/);
-  assert.match(body, /ORDER BY createdAt, JSONExtractUInt\(metadata, 'uncoil\.start_ms'\), spanId LIMIT 5 OFFSET 10\n/);
+  assert.match(body, /ORDER BY createdAt, spanId LIMIT 5 OFFSET 10\n/);
   await exportAnalyticsPage("evaluation_scores", "p", 0);
   assert.match(String(calls[1].init.body), /ORDER BY createdAt, scoreId LIMIT 2000/);
   reply = () => new Response("", { status: 400 });

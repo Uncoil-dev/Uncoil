@@ -1146,8 +1146,9 @@ export type AgentPath = {
 /**
  * Batch number of each step in `ordered`. Steps that ran side by side share one: same parent, started within a second
  * of each other, and the step before had not finished. They have no fixed order, so the path lists them by name.
+ * Pushing before popping keeps both lists the same length for a run with no steps to order.
  */
-const PATH_BATCHES = `arrayCumSum(arrayMap((x, before) -> NOT (x.4 = before.4 AND x.1 < before.1 + greatest(1, least(1000, before.5))), ordered, arrayPushFront(arrayPopBack(ordered), ordered[1])))`;
+const PATH_BATCHES = `arrayCumSum(arrayMap((x, before) -> NOT (x.4 = before.4 AND x.1 < before.1 + greatest(1, least(1000, before.5))), ordered, arrayPopBack(arrayPushFront(ordered, ordered[1]))))`;
 
 /**
  * One row per run with its path: the steps in start order (parallel steps by name, so a run always gets the same
@@ -1600,13 +1601,16 @@ export async function traceSteps(projectId: string, filters: TraceListFilters, g
   return {rows:rows.map(row=>({...row,...Object.fromEntries(["latencyMs","costUsd","inputTokens","outputTokens","calls","errors","p50LatencyMs","p95LatencyMs"].map(key=>[key,Number(row[key as keyof StepListRow]??0)]))})),total:Number(totals[0]?.total??0),stats:Object.fromEntries(Object.entries(stats[0]??{}).map(([k,v])=>[k,Number(v)])),facets,page,pageSize,grouped};
 }
 
-/** One page of raw rows for a project data export, oldest first. */
+/**
+ * One page of raw rows for a project data export, oldest first. Steps are put in exact start order within the page only:
+ * sorting by the milliseconds in the query would read the whole project's metadata for every page.
+ */
 export async function exportAnalyticsPage(table: "spans" | "evaluation_scores", projectId: string, offset: number, limit = 2000) {
-  const order = table === "spans" ? `createdAt, ${START_MS_EXPR}, spanId` : "createdAt, scoreId";
+  const order = table === "spans" ? "createdAt, spanId" : "createdAt, scoreId";
   const res = await analyticsSql(`SELECT * FROM ${table} WHERE projectId = '${sqlString(projectId)}' ORDER BY ${order} LIMIT ${Math.floor(limit)} OFFSET ${Math.floor(offset)}`);
   if (!res.ok) throw new Error(`Analytics export failed: ${res.status}`);
   const rows = ((await res.json()).data ?? []) as Record<string, unknown>[];
-  return table === "spans" ? (rows as unknown as SpanRow[]).map(restorePrecision) as unknown as typeof rows : rows;
+  return table === "spans" ? inStartOrder((rows as unknown as SpanRow[]).map(restorePrecision)) as unknown as typeof rows : rows;
 }
 
 /** Permanently removes every analytics row that belongs to a project. */

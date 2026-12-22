@@ -100,6 +100,9 @@ describe.skipIf(!url)("steps inside one second against ClickHouse", () => {
     // Two tools launched together finish the race in either order.
     await insertQuick("side-1", "side", [["a0", "agent", "root", 0, 900], ["a1", "llm", "gpt", 5, 100, "a0"], ["a2", "tool", "weather", 110, 300, "a0"], ["a3", "tool", "news", 112, 300, "a0"], ["a4", "llm", "sum", 420, 100, "a0"]]);
     await insertQuick("side-2", "side", [["b0", "agent", "root", 0, 900], ["b1", "llm", "gpt", 5, 100, "b0"], ["b2", "tool", "news", 109, 300, "b0"], ["b3", "tool", "weather", 110, 300, "b0"], ["b4", "llm", "sum", 420, 100, "b0"]]);
+    // A range that starts mid-run can leave only the closing marker or stream chunks.
+    await insertQuick("end-only", "tail", [["e0", "run_end", "tail", 500, 900]]);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,traceName,isStreamChunk,createdAt) VALUES ('c0','chunk-only','${S}','llm','tail',true,toDateTime(${second}))`);
     // Steps stored without milliseconds.
     await insertQuick("old", "old", [["o0", "agent", "root", null, 900], ["o1", "tool", "zebra", null, 30, "o0"], ["o2", "tool", "ant", null, 30, "o0"]]);
   });
@@ -110,6 +113,11 @@ describe.skipIf(!url)("steps inside one second against ClickHouse", () => {
 
   it("keeps runs whose parallel steps start in another order on one path", async () => {
     expect((await pathOf("side")).map((path) => [path.steps, path.runs])).toEqual([[["llm:gpt", "tool:news", "tool:weather", "llm:sum"], 2]]);
+  });
+
+  it("leaves out runs without an ordinary step and still lists the others", async () => {
+    expect(await pathOf("tail")).toEqual([]);
+    expect(await pathOf("quick")).toHaveLength(1);
   });
 
   it("orders steps stored without milliseconds by name", async () => {

@@ -677,10 +677,13 @@ export default defineSchema({
     adjudicatedBy: v.optional(v.string()),
     createdBy: v.string(),
     createdAt: v.number(),
+    // When the item last joined the waiting line. Rows from before this field have none and sort first.
+    queuedAt: v.optional(v.number()),
     completedAt: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_status", ["projectId", "status"])
+    .index("by_projectId_and_status_and_queuedAt", ["projectId", "status", "queuedAt"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"]),
 
   annotationReviews: defineTable({

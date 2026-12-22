@@ -118,7 +118,7 @@ export const queueTraceForReview = mutation({
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     const existing = await ctx.db.query("annotations").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", args.projectId).eq("traceId", args.traceId.trim())).first();
     if (existing) return existing._id;
-    return ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, status: "queued", label: args.label?.trim() || "manual_review", notes: args.notes?.trim(), createdBy: identity.subject, createdAt: Date.now() });
+    return ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, status: "queued", label: args.label?.trim() || "manual_review", notes: args.notes?.trim(), createdBy: identity.subject, createdAt: Date.now(), queuedAt: Date.now() });
   },
 });
 
@@ -406,7 +406,7 @@ export const persistExecutionResult = internalMutation({
     await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, name: evaluator?.name ?? "evaluation", value: args.value, dataType: args.dataType, source: evaluator?.type === "llm_judge" ? "llm" : "code", comment: args.explanation?.slice(0, 4000), createdBy: "system", createdAt: now });
     if (args.status === "failed" || args.status === "error") {
       const existingAnnotation = await ctx.db.query("annotations").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", args.projectId).eq("traceId", args.traceId)).first();
-      if (!existingAnnotation) await ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, status: "queued", label: evaluator?.name ?? "evaluation_failure", notes: args.explanation?.slice(0, 2000) || args.error?.slice(0, 2000), createdBy: "system", createdAt: now });
+      if (!existingAnnotation) await ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, status: "queued", label: evaluator?.name ?? "evaluation_failure", notes: args.explanation?.slice(0, 2000) || args.error?.slice(0, 2000), createdBy: "system", createdAt: now, queuedAt: now });
     }
 
     const monitors = await ctx.db.query("evaluationMonitors").withIndex("by_projectId_and_active", (q) => q.eq("projectId", args.projectId).eq("active", true)).take(100);

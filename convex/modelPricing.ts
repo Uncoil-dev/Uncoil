@@ -39,6 +39,27 @@ export function longPromptRates(model: string): Pick<ModelPrice, "longPrompt"> {
   return {};
 }
 
+/** What to multiply the normal input and output rates by for one call with a prompt of this many tokens. */
+export function longPromptFactors(longPrompt: LongPrompt | undefined, promptTokens: number): { input: number; output: number } {
+  return longPrompt && promptTokens > longPrompt.over ? longPrompt : { input: 1, output: 1 };
+}
+
+/**
+ * Some steps add up the tokens of several model calls, so only the steps of a single call can get a long prompt rate.
+ * The Codex integrations send a whole turn as one model step, Mastra sends every step of a generation as one, and a row of an
+ * imported usage CSV can be a whole day. OpenTelemetry steps name their operation, which tells an agent or a generation from
+ * a call. A run's closing step counts as one call when it carries that call's own usage.
+ */
+export function isOneModelCall({ spanType, tags, metadata }: { spanType?: string; tags?: string[]; metadata?: unknown }): boolean {
+  if (tags?.includes("codex") || pick(metadata, "provider") === "mastra" || pick(metadata, "source") === "usage-csv") return false;
+  const aiSdkOperation = pick(metadata, "ai.operationId");
+  if (aiSdkOperation) return /\.do(?:Generate|Stream)$/.test(String(aiSdkOperation));
+  const operation = pick(metadata, "gen_ai.operation.name");
+  if (operation) return ["chat", "text_completion", "generate_content"].includes(String(operation));
+  const type = pick(metadata, "otelSpanType") ?? spanType;
+  return type === "llm_call" || type === "error" || pick(metadata, "usage") !== undefined;
+}
+
 export const MAX_MODEL_PRICES = 100;
 export const MAX_PRICE_PER_M = 10_000;
 
@@ -215,7 +236,7 @@ export function costFromTokens(price: ModelPrice, inputTokens: number, outputTok
   const writePerM = price.cacheWritePerM ?? price.inputPerM;
   const reported = count(inputTokens);
   const input = read + write > reported ? reported + read + write : reported;
-  const long = oneCall && price.longPrompt && input > price.longPrompt.over ? price.longPrompt : { input: 1, output: 1 };
+  const long = longPromptFactors(oneCall ? price.longPrompt : undefined, input);
   const inputCost = (input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + (write - writeLong) * writePerM + writeLong * (price.cacheWriteLongPerM ?? writePerM);
   return (inputCost * long.input + output * price.outputPerM * long.output) / 1_000_000;
 }

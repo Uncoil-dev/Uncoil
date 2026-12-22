@@ -3,6 +3,7 @@
  * works out what each prompt cost at API list prices. Runs in the browser.
  */
 
+import { longPromptFactors, longPromptRates } from "../../../convex/modelPricing.ts";
 import { models, type Model } from "./models.ts";
 
 export type Agent = "claude-code" | "codex" | "unknown";
@@ -217,7 +218,8 @@ export function callPrice(call: Call): number | undefined {
   if (!m) return undefined;
   const cached = m.cached ?? m.input;
   const writeRate = m.provider === "Anthropic" ? m.input * CACHE_WRITE_FACTOR : m.input;
-  return (call.freshInput * m.input + call.cacheRead * cached + call.cacheWrite * writeRate + call.output * m.output) / 1e6;
+  const long = longPromptFactors(longPromptRates(m.id).longPrompt, call.freshInput + call.cacheRead + call.cacheWrite);
+  return ((call.freshInput * m.input + call.cacheRead * cached + call.cacheWrite * writeRate) * long.input + call.output * m.output * long.output) / 1e6;
 }
 
 function pct(part: number, whole: number) {

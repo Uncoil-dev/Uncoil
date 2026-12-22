@@ -502,7 +502,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
   const runSplit = useMemo(() => runTokenSplit(spans ?? []), [spans]);
-  const whatIf = useMemo(() => modelWhatIf(spans ?? []), [spans]);
+  const whatIf = useMemo(() => modelWhatIf((spans ?? []).map((span) => ({ ...span, metadata: parsePayload(span.metadata) }))), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
   const firstWithSession = spans?.find((span) => span.sessionId);
   const user = summary?.endUserId || firstWithUser?.endUserId || "";

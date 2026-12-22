@@ -74,3 +74,12 @@ test("text that is not a session file reads as nothing, with bad lines counted",
   assert.equal(r.turns.length, 0);
   assert.equal(r.skippedLines, 3);
 });
+
+test("the long prompt rate goes by the size of each call, not by the session total", () => {
+  const call = (id: string, cacheRead: number) => ({ type: "assistant", timestamp: "2026-12-01T10:00:02Z", message: { id, model: "claude-haiku-5-5", content: [], usage: { input_tokens: 10_000, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: 10_000, output_tokens: 1000 } } });
+  const prompt = { type: "user", timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Go" } };
+  const small = (10_000 * 0.1 + 80_000 * 0.01 + 10_000 * 0.125 + 1000 * 0.5) / 1e6;
+  const large = ((10_000 * 0.1 + 90_000 * 0.01 + 10_000 * 0.125 + 1000 * 0.5) * 5) / 1e6;
+  assert.ok(Math.abs(analyzeSession(jsonl([prompt, call("a", 80_000), call("b", 80_000)])).totals.cost - small * 2) < 1e-12);
+  assert.ok(Math.abs(analyzeSession(jsonl([prompt, call("a", 80_000), call("b", 90_000)])).totals.cost - small - large) < 1e-12);
+});

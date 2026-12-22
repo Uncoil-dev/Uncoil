@@ -32,7 +32,7 @@ export default function Page() {
       toolTitle="Every prompt, priced."
       steps={steps}
       faqs={faqs}
-      notes={<p>{`Costs use public API list prices checked ${PRICES_CHECKED_LABEL}, not your plan's flat fee. Model names in the file are matched to the closest listed model, for example a dated or "-codex" version is priced as its base model, and each one is shown in the Models table. Batch, priority and long-prompt surcharges are not included.`}</p>}
+      notes={<p>{`Costs use public API list prices checked ${PRICES_CHECKED_LABEL}, not your plan's flat fee. Model names in the file are matched to the closest listed model, for example a dated or "-codex" version is priced as its base model, and each one is shown in the Models table. Calls with a very long prompt use the higher rate some models charge for them. Batch and priority pricing are not included.`}</p>}
     >
       <SessionCost />
     </ToolPage>

@@ -14,7 +14,7 @@ import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
-import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
+import { cacheTokensFrom, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
@@ -37,16 +37,6 @@ function payloadTooLargeResponse() {
 function jsonString(value: unknown) {
   if (value === undefined || value === null) return "";
   return typeof value === "string" ? value : JSON.stringify(value);
-}
-
-/**
- * Some steps add up the tokens of several model calls, so only the steps of a single call can get a long prompt rate. A run's
- * closing step counts as one call when it carries that call's own usage. The Codex integrations send a whole turn as one
- * model step, Mastra sends every step of a generation as one, and a row of an imported usage CSV can be a whole day.
- */
-function isOneModelCall({ spanType, tags, metadata }: { spanType: string; tags?: string[]; metadata?: Record<string, unknown> }): boolean {
-  if (tags?.includes("codex") || metadata?.provider === "mastra" || metadata?.source === "usage-csv") return false;
-  return spanType === "llm_call" || spanType === "error" || metadata?.usage !== undefined;
 }
 
 /** How long a stored span id is remembered for de-duplication. */

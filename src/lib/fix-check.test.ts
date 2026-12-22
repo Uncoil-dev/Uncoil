@@ -563,7 +563,7 @@ describe("fixStatus with only a handful of runs", () => {
     expect(fixStatus({ ...small, runsAfter: 3 })).toBe("too_early");
     expect(fixStatus({ ...small, runsAfter: 19 })).toBe("too_early");
     expect(fixStatus({ ...small, runsAfter: 20 })).toBe("fixed");
-    // 3 failures in 19 runs come and go: 20 clean runs in a row could well be luck, 33 rarely are.
+    // 3 failures in 19 runs come and go: 20 clean runs in a row could well be luck, 31 rarely are.
     expect(fixStatus({ runsBefore: 19, failedBefore: 3, runsAfter: 20, failedAfter: 0 })).toBe("weak_baseline");
     expect(fixStatus({ runsBefore: 19, failedBefore: 3, runsAfter: cleanRunsNeeded(19, 3)!, failedAfter: 0 })).toBe("fixed");
     // Seen once or twice: no number of clean runs rules out a rare error.
@@ -647,6 +647,25 @@ describe.skipIf(!url)("a new project with a handful of runs", () => {
     expect(await check("changed", [{ run: "a0", at: ago(2), error: "bad argument" }, { run: "a1", at: ago(1) }])).toMatchObject({
       runsAfter: 2, failedAfter: 0, otherErrorsAfter: 1, status: "too_early", runsNeeded: 19,
     });
+  });
+
+  const spread = (prefix: string, count: number, from: number, to: number, failing = 0, extra: Partial<Step> = {}): Step[] => Array.from({ length: count }, (_, i) => ({
+    run: `${prefix}${i}`, hoursAgo: from - ((from - to) * i) / count, ...(i < failing ? { error: "spike timeout" } : {}), ...extra,
+  }));
+  it("does not let an older spike turn a recently rare or already gone error into a fix", async () => {
+    // Fix 48 hours ago, 40 clean runs since. Three weeks ago 30 of 40 runs failed.
+    const old = spread("old", 40, 500, 400, 30), clean = spread("a", 40, 47, 1);
+    // In the 48 hours before the fix: 2 of 60 runs failed, or none of 60.
+    await insert([...old, ...clean, ...spread("b", 60, 95, 49, 2)], `${P}_spike_rare`);
+    expect(await checkFix(`${P}_spike_rare`, (await errorGroupOfRun(`${P}_spike_rare`, "old0"))!, NOW - 48 * HOUR, NOW)).toMatchObject({ runsBefore: 60, failedBefore: 2, status: "weak_baseline" });
+    await insert([...old, ...clean, ...spread("b", 60, 95, 49)], `${P}_spike_gone`);
+    expect(await checkFix(`${P}_spike_gone`, (await errorGroupOfRun(`${P}_spike_gone`, "old0"))!, NOW - 48 * HOUR, NOW)).toMatchObject({ failedBefore: 0, status: "no_baseline" });
+  });
+
+  it("checks the setup that just failed, not one that failed more often weeks ago", async () => {
+    const project = `${P}_setups`;
+    await insert([...spread("prod", 10, 500, 400, 10), ...spread("stage", 4, 13, 11, 3, { environment: "staging" }), ...spread("a", 3, 9, 1, 0, { environment: "staging" })], project);
+    expect(await checkFix(project, (await errorGroupOfRun(project, "prod0"))!, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 4, failedBefore: 3, runsAfter: 3, status: "too_early", cohort: { environment: "staging", others: 1 } });
   });
 
   it("keeps the same-length window when it already holds a solid baseline", async () => {

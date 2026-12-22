@@ -6,7 +6,7 @@ import { ENDED_WITH_RUN_END } from "./trace-list-sql";
 export const MIN_RUNS_AFTER = 20;
 /**
  * The "before" window is as long as the time since the fix, up to this many days; the "after" window is not capped.
- * When that window has no solid baseline (see hasSolidBaseline), the whole MAX_BEFORE_DAYS are used instead.
+ * When that window holds under MIN_BASELINE_RUNS runs, the whole MAX_BEFORE_DAYS are used instead (see checkFix).
  */
 const MAX_BEFORE_DAYS = 30;
 /** A check can start at most this many days back, so one call never scans a project's whole history. */
@@ -181,20 +181,25 @@ function operationParts(operation: string) {
 
 /**
  * Compares runs before and after a fix. The window before it is as long as the time since, which is minutes for someone
- * who resolves an error right after fixing it, so without a solid baseline there the last 30 days are compared instead.
+ * who resolves an error right after fixing it, so with under 20 runs there the last 30 days are compared instead. A
+ * window with enough runs is kept however rare the error was in it: an older spike must not stand in for the recent rate.
  */
 export async function checkFix(projectId: string, groupId: string, sinceMs: number, nowMs = Date.now()): Promise<FixCheck> {
   const maxBefore = MAX_BEFORE_DAYS * 86_400_000;
   const sameLength = Math.min(Math.max(nowMs - sinceMs, 0), maxBefore);
-  const check = await checkFixWindow(projectId, groupId, sinceMs, nowMs, sameLength);
-  return hasSolidBaseline(check) || sameLength === maxBefore ? check : checkFixWindow(projectId, groupId, sinceMs, nowMs, maxBefore);
+  const { check, runsSameLength } = await checkFixWindow(projectId, groupId, sinceMs, nowMs, sameLength, sameLength);
+  if (runsSameLength >= MIN_BASELINE_RUNS || sameLength === maxBefore) return check;
+  const wide = await checkFixWindow(projectId, groupId, sinceMs, nowMs, maxBefore, sameLength);
+  // The setup that failed earlier ran often enough right before the fix without failing: the error had already stopped.
+  return wide.runsSameLength >= MIN_BASELINE_RUNS && check.failedBefore === 0 ? check : wide.check;
 }
 
 /**
- * Runs that failed with one error group and comparable runs in the `beforeMs` before a fix and since it. A run belongs to the side its first step falls on, and counts as failed this way when any of
+ * Runs that failed with one error group and comparable runs in the `beforeMs` before a fix and since it, and how many
+ * of those earlier runs fall in the last `sameLengthMs` before the fix. A run belongs to the side its first step falls on, and counts as failed this way when any of
  * its steps has that error group.
  */
-async function checkFixWindow(projectId: string, groupId: string, sinceMs: number, nowMs: number, beforeMs: number): Promise<FixCheck> {
+async function checkFixWindow(projectId: string, groupId: string, sinceMs: number, nowMs: number, beforeMs: number, sameLengthMs: number): Promise<{ check: FixCheck; runsSameLength: number }> {
   if (!GROUP_ID.test(groupId)) throw new Error("Invalid error group id");
   if (!Number.isFinite(sinceMs) || !Number.isFinite(nowMs)) throw new Error("Invalid fix time");
   const since = seconds(sinceMs);
@@ -203,7 +208,8 @@ async function checkFixWindow(projectId: string, groupId: string, sinceMs: numbe
   const window = `createdAt >= toDateTime(${seconds(sinceMs - beforeMs)}) AND createdAt <= toDateTime(${Math.ceil(nowMs / 1000)})`;
   const operation = "if(toolName != '' OR modelId != '', toJSONString([toolName, modelId]), '')";
   // An empty environment, trace name or operation is a value like any other (the SDK sends no environment by default).
-  // When the error happened in several cohorts before the fix, the one with the most failing runs is compared.
+  // When the error happened in several cohorts before the fix, one that failed in the same-length window comes first,
+  // then the one with the most failing runs.
   // Only runs with a matching error are looked up for their start, through the sort key, so the run set stays as
   // small as the failure instead of holding every run from before the fix.
   const [cohort] = await tinybirdRows<{ environment: string; traceName: string; operation: string; cohorts: number }>(`
@@ -215,7 +221,7 @@ async function checkFixWindow(projectId: string, groupId: string, sinceMs: numbe
         GROUP BY runId HAVING min(createdAt) < toDateTime(${since})
       )
     GROUP BY environment, traceName, operation
-    ORDER BY uniqExact(runId) DESC, environment, traceName, operation
+    ORDER BY max(createdAt) >= toDateTime(${seconds(sinceMs - sameLengthMs)}) DESC, uniqExact(runId) DESC, environment, traceName, operation
     LIMIT 1`);
   if (!cohort) {
     // It never failed this way before the fix: project-wide run counts give context only,
@@ -232,15 +238,15 @@ async function checkFixWindow(projectId: string, groupId: string, sinceMs: numbe
         GROUP BY runId
       )`);
     const recurring = num(recurrence?.n) > 0;
-    return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0,
+    return { runsSameLength: 0, check: { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0,
       runsAfter: num(recurrence?.total), failedAfter: num(recurrence?.n), status: recurring ? "still_failing" : "no_baseline", runsNeeded: null,
-      latestRunFailed: num(recurrence?.latestFailed) > 0, returned: false, lastFailedRunId: recurring ? recurrence.run : null, lastFailedAt: recurring ? iso(recurrence.at) : null };
+      latestRunFailed: num(recurrence?.latestFailed) > 0, returned: false, lastFailedRunId: recurring ? recurrence.run : null, lastFailedAt: recurring ? iso(recurrence.at) : null } };
   }
   // A step with no tool, model or trace name says nothing about which task ran, so any run could be pooled with it.
   const cohortInfo = { environment: cohort.environment, traceName: cohort.traceName, ...operationParts(cohort.operation), others: num(cohort.cohorts) - 1 };
   if (!cohort.traceName && !cohort.operation) {
-    return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0,
-      status: "not_comparable", runsNeeded: null, cohort: cohortInfo, latestRunFailed: false, returned: false, lastFailedRunId: null, lastFailedAt: null };
+    return { runsSameLength: 0, check: { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0,
+      status: "not_comparable", runsNeeded: null, cohort: cohortInfo, latestRunFailed: false, returned: false, lastFailedRunId: null, lastFailedAt: null } };
   }
   const recentFrom = seconds(nowMs - RECENT_HOURS * 3_600_000);
   const wantsRecent = nowMs - sinceMs > 2 * RECENT_HOURS * 3_600_000;
@@ -249,6 +255,7 @@ async function checkFixWindow(projectId: string, groupId: string, sinceMs: numbe
   const [row] = await tinybirdRows<Record<string, string | number>>(`
     SELECT
       countIf(NOT ${after}) AS runsBefore, countIf(NOT ${after} AND failed) AS failedBefore,
+      countIf(NOT ${after} AND start >= toDateTime(${seconds(sinceMs - sameLengthMs)})) AS runsSameLength,
       countIf(${after}) AS runsAfter, countIf(${after} AND failed) AS failedAfter,
       countIf(NOT ${after} AND failed AND recovered) AS recoveredBefore, countIf(${after} AND failed AND recovered) AS recoveredAfter,
       countIf(${recent}) AS runsRecent, countIf(${recent} AND failed) AS failedRecent, countIf(${recent} AND failed AND recovered) AS recoveredRecent,
@@ -280,13 +287,14 @@ async function checkFixWindow(projectId: string, groupId: string, sinceMs: numbe
   const [missed] = runsAfter > 0 ? [] : await tinybirdRows<{ n: number }>(`
     SELECT count() AS n FROM (
       SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${window}
-      GROUP BY runId
-      HAVING min(createdAt) >= toDateTime(${since}) AND countIf(environment = '${sqlString(cohort.environment)}' AND traceName = '${sqlString(cohort.traceName)}') > 0
+        AND runId IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${since})
+          AND environment = '${sqlString(cohort.environment)}' AND traceName = '${sqlString(cohort.traceName)}')
+      GROUP BY runId HAVING min(createdAt) >= toDateTime(${since})
     )`);
   const failedSince = counts.failedAfter > 0 && row?.lastFailedRunId;
   const recentCounts = wantsRecent ? { runs: num(row?.runsRecent), failed: num(row?.failedRecent), recovered: num(row?.recoveredRecent) } : undefined;
   const status = fixStatus(counts, recentCounts);
-  return {
+  return { runsSameLength: num(row?.runsSameLength), check: {
     groupId, since: new Date(sinceMs).toISOString(), ...counts, status, runsNeeded: runsNeeded(counts),
     ...(runsAfter === 0 && { runsWithoutStep: num(missed?.n) }),
     latestRunFailed: num(row?.latestFailed) > 0,
@@ -295,7 +303,7 @@ async function checkFixWindow(projectId: string, groupId: string, sinceMs: numbe
     returned: status === "came_back" && returnedAfterCleanStretch(counts),
     lastFailedRunId: failedSince ? String(row.lastFailedRunId) : null,
     lastFailedAt: failedSince ? iso(String(row.lastFailedAt)) : null,
-  };
+  } };
 }
 
 const DURATION = /^(\d{1,4})\s*(m|h|d)$/i;

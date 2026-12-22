@@ -91,7 +91,7 @@ export interface VerifyResult {
 /**
  * Asks whether a fix worked: how many runs failed the same way as `runId` (or error group `group`) since `since`
  * (2h, 7d, a date or a release name; default: the newest saved fix note), against the same stretch before it, or
- * against the last 30 days before it when that stretch has too few runs.
+ * against the last 30 days before it when that stretch has under 20 runs.
  */
 export async function runVerify(target: { runId?: string; group?: string; since?: string }, options: FixOptions = {}): Promise<VerifyResult> {
   const env = options.env ?? process.env;
@@ -120,7 +120,7 @@ function unproven(result: VerifyResult): string {
       ? `Not tested yet: ${runsWithoutStep} run${runsWithoutStep === 1 ? "" : "s"} since, but none reached the step that failed. Run the input that failed before, or check whether the step was removed or renamed.`
       : "Not tested yet: no runs since. Run the input that failed before to check the fix.";
   }
-  if (failedAfter > 0) return `Happened again: ${rate(failedAfter, runsAfter)} since failed the same way. Too few runs to tell whether it happens less often.`;
+  if (failedAfter > 0) return `Happened again: ${rate(failedAfter, runsAfter)} since failed the same way. Too little seen to tell whether it happens less often.`;
   const seen = `No repeat so far: ${runsAfter} run${runsAfter === 1 ? "" : "s"} since, none failed the same way.`;
   return runsNeeded
     ? `${seen} Not proven yet: about ${runsNeeded} more clean run${runsNeeded === 1 ? "" : "s"} would show it is fixed.`
@@ -135,7 +135,7 @@ export function formatVerify(result: VerifyResult): string {
     better: "Better: it still happens, but less than half as often.",
     still_failing: "Still failing.",
     too_early: "Too early to tell: fewer than 20 runs since.",
-    no_baseline: "Nothing to compare: it did not fail this way before either, up to 30 days back.",
+    no_baseline: "Nothing to compare: it did not fail this way in the stretch before either.",
     came_back: result.returned ? "Came back: the fix held for a clean stretch, then it failed again at over half the earlier rate." : "Came back: the last 24 hours failed at over half the earlier rate.",
     weak_baseline: "Cannot tell: the earlier rate rests on under 20 earlier runs or under 3 earlier failures, or is too low to expect 3 failures since the fix.",
     not_comparable: "Cannot compare: the failing step names no trace and no tool or model, so no runs can be matched to it.",

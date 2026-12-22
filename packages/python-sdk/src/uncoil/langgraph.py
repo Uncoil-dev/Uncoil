@@ -1,17 +1,17 @@
 """Optional LangGraph/LangChain callback integration."""
-import contextvars
 import threading
 try:
     from langchain_core.callbacks import BaseCallbackHandler
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[langgraph] to use LangGraph tracing") from error
+from ._collecting import Var
 from .integrations import Observation, _dict
 from .guard import GuardStopError, _current as _current_guard
 from . import current_run_id, current_span_id
 
 
 # True while LangChain is inside a model call on this thread or task, so a provider patch underneath it stays quiet.
-model_call_active = contextvars.ContextVar("uncoil_langchain_model_call", default=False)
+model_call_active = Var("uncoil_langchain_model_call", default=False)
 
 
 def _restore_message_fields(response, raw):

@@ -1,5 +1,7 @@
 import asyncio
 import os
+import subprocess
+import sys
 import threading
 import tracemalloc
 import pytest
@@ -632,3 +634,116 @@ def test_shared_client_with_a_bad_setup_keeps_the_app_running_and_warns_once(mon
     assert KEY not in warnings[0]
     assert "Nothing will be recorded" in warnings[0]
     assert sent == []
+
+
+ABANDONED = """
+import gc, sys, threading
+import uncoil
+
+class Client(uncoil.UncoilClient):
+    sent = []
+
+    def _post_span(self, span):
+        self.sent.append(span)
+        return True
+
+client = Client(api_key="uncoil_sk_live_eu_abcdefghijklmnop", spool=False, failure_links=False)
+
+def steps():
+    with uncoil.span("left", client=client):
+        yield
+
+def abandon():
+    # The error and this frame refer to each other, so only the garbage collector can end the step.
+    stream = steps()
+    next(stream)
+    try:
+        raise ValueError
+    except ValueError as error:
+        kept = error
+"""
+
+
+def run_script(code):
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    done = subprocess.run([sys.executable, "-c", ABANDONED + code], env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, f"exit code {done.returncode}: {done.stderr[-2000:]}"
+    return done.stdout.split()
+
+
+@pytest.mark.parametrize("threshold", [50, 97])
+def test_a_step_ended_by_the_garbage_collector_does_not_crash_python(threshold):
+    # Up to Python 3.11 this ended the whole process: the collector ran in the middle of setting a context variable.
+    assert run_script(f"""
+@uncoil.trace_agent(client=client)
+def agent():
+    return "x"
+
+gc.set_threshold({threshold})
+for _ in range(400):
+    abandon()
+    agent()
+gc.collect()
+print(client.flush(), sum(span["toolName"] == "left" for span in client.sent))
+""") == ["True", "400"]
+
+
+def test_reading_a_variable_in_the_garbage_collector_does_not_bring_back_a_freed_value():
+    # Up to Python 3.11 a read in the middle of a reset kept the old value in the variable's cache after it was freed.
+    assert run_script("""
+import contextvars, weakref
+from uncoil._collecting import Var
+
+var, others = Var("var", default=None), [Var(f"other-{number}", default=None) for number in range(6)]
+
+class Garbage:
+    pass
+
+def use():
+    for other in others:
+        other.set(1)
+    left_over = 0
+    for threshold in (31, 53, 97, 211):
+        gc.set_threshold(threshold)
+        for _ in range(10_000):
+            garbage = Garbage()
+            garbage.me = garbage
+            weakref.finalize(garbage, var.get)
+            undo = var.set(Garbage())
+            var.reset(undo)
+            del undo
+            left_over += var.get() is not None
+    print(left_over)
+
+contextvars.Context().run(use)
+""") == ["0"]
+
+
+def test_a_step_ended_by_the_garbage_collector_never_waits_for_a_lock_its_thread_holds():
+    assert run_script("""
+def work():
+    abandon()
+    with client._sender_lock, client._queue.mutex:
+        gc.collect()
+
+gc.disable()
+thread = threading.Thread(target=work, daemon=True)
+thread.start()
+thread.join(10)
+print(thread.is_alive())
+sys.stdout.flush()
+if not thread.is_alive():
+    print(client.flush(), len(client.sent))
+""") == ["False", "True", "1"]
+
+
+def test_a_step_ended_by_the_garbage_collector_leaves_the_open_step_alone():
+    assert run_script("""
+gc.disable()
+abandon()
+with uncoil.span("open", client=client):
+    before = uncoil.current_run_id(), uncoil.current_span_id()
+    gc.collect()
+    print(before == (uncoil.current_run_id(), uncoil.current_span_id()))
+print(uncoil.current_run_id(), uncoil.current_span_id())
+""") == ["True", "unknown", "None"]

@@ -3,6 +3,7 @@ import math
 import sys
 import time
 import atexit
+import collections
 import queue
 import weakref
 import json
@@ -26,6 +27,7 @@ from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, Guard
 from .version import __version__
 from .spool import Spool
 from . import _signals
+from ._collecting import Var, in_collection
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -48,14 +50,14 @@ INGEST_TIMEOUT_SECONDS = 10
 
 # The current run and step for this thread or async task. Context variables keep concurrent runs apart, so
 # steps from two agents running at once never land in each other's trace.
-_current_run: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_run", default=None)
-_last_run: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_last_run", default=None)
-_current_span: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_span", default=None)
+_current_run: "Var[Optional[str]]" = Var("uncoil_run", default=None)
+_last_run: "Var[Optional[str]]" = Var("uncoil_last_run", default=None)
+_current_span: "Var[Optional[str]]" = Var("uncoil_span", default=None)
 
-_current_client: "contextvars.ContextVar[Optional[UncoilClient]]" = contextvars.ContextVar("uncoil_client", default=None)
-_current_trace: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_trace", default=None)
+_current_client: "Var[Optional[UncoilClient]]" = Var("uncoil_client", default=None)
+_current_trace: "Var[Optional[str]]" = Var("uncoil_trace", default=None)
 # Identity fields (sessionId, endUserId, ...) given to trace_agent for the current call; they apply to every step in it.
-_trace_fields: "contextvars.ContextVar[Dict[str, Any]]" = contextvars.ContextVar("uncoil_trace_fields", default={})
+_trace_fields: "Var[Dict[str, Any]]" = Var("uncoil_trace_fields", default={})
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -406,6 +408,7 @@ def _reset_clients_after_fork() -> None:
         live._signals = set()
         live._sender = None
         live._sender_lock = threading.Lock()
+        live._set_aside.clear()
 
 
 if hasattr(os, "register_at_fork"):
@@ -518,8 +521,10 @@ class UncoilClient:
         self._sender: Optional[threading.Thread] = None
         self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
         self._sender_lock = threading.Lock()
+        self._set_aside: "collections.deque[Dict[str, Any]]" = collections.deque(maxlen=self.MAX_QUEUED_SPANS)
         self._signal_lock = threading.Lock()
         self._signals: "set[Future[None]]" = set()
+        _LIVE_CLIENTS.add(self)
         # Spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
         if self._spool:
@@ -619,7 +624,7 @@ class UncoilClient:
 
     def _announce_failed_run(self, run_id: str, step_name: str):
         """Print where a run failed, with a link to it when the project is known. Called by root steps."""
-        if not self.failure_links:
+        if not self.failure_links or in_collection():  # the collector may have interrupted a print
             return
         project = (self.project_id or os.environ.get("UNCOIL_PROJECT_ID") or "").strip()
         where = f" -> {self.host}/dashboard/{quote(project, safe='')}/tracing/{quote(run_id, safe='')}" if project else f" (run {run_id})"
@@ -628,7 +633,7 @@ class UncoilClient:
     def _announce_finished_run(self, run_id: str):
         """Print the link to a finished run in an interactive terminal. Off in production, without a project id, and when UNCOIL_RUN_LINKS is 0, false, no or off."""
         project = (self.project_id or os.environ.get("UNCOIL_PROJECT_ID") or "").strip()
-        if not self.failure_links or not project or not (sys.stderr and sys.stderr.isatty()):
+        if in_collection() or not self.failure_links or not project or not (sys.stderr and sys.stderr.isatty()):
             return
         if (os.environ.get("UNCOIL_RUN_LINKS") or "").strip().lower() in ("0", "false", "no", "off"):
             return
@@ -650,6 +655,23 @@ class UncoilClient:
 
     def _send_span(self, span: Dict[str, Any]):
         """Hand the span to the background sender so tracing never waits on the network."""
+        if in_collection():
+            # The garbage collector may have interrupted this very thread while it held one of the locks below. The span
+            # goes out with the next one, when the sender is idle, at a flush or at the end of the program.
+            self._set_aside.append(span)
+            return
+        self._queue_span(span)
+        self._send_set_aside()
+
+    def _send_set_aside(self) -> None:
+        while self._set_aside:
+            try:
+                span = self._set_aside.popleft()
+            except IndexError:
+                return  # another thread took it
+            self._queue_span(span)
+
+    def _queue_span(self, span: Dict[str, Any]) -> None:
         if self._spool and isinstance(span.get("spanId"), str):
             try:
                 self._spool.write(span["spanId"], json.dumps(span, default=str))
@@ -669,7 +691,6 @@ class UncoilClient:
                     startup_failed = True
                 else:
                     self._sender = sender
-                    _LIVE_CLIENTS.add(self)
             if not startup_failed:
                 try:
                     self._queue.put_nowait((span, key, ticket))
@@ -689,6 +710,7 @@ class UncoilClient:
             try:
                 span, key, ticket = self._queue.get(timeout=self.SENDER_IDLE_SECONDS)
             except queue.Empty:
+                self._send_set_aside()
                 with self._sender_lock:
                     if self._queue.empty():
                         self._sender = None
@@ -710,6 +732,7 @@ class UncoilClient:
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
+        self._send_set_aside()
         with self._queue.all_tasks_done:
             while self._queue.unfinished_tasks:
                 remaining = deadline - time.monotonic()
@@ -907,7 +930,6 @@ class UncoilClient:
             # Reserve work before exposing it to flush.
             reservation: "Future[None]" = Future()
             self._signals.add(reservation)
-            _LIVE_CLIENTS.add(self)
         def finished(failed):
             with self._signal_lock:
                 self._signals.discard(reservation)
@@ -1279,7 +1301,8 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     if fields: current.set(**fields)
     if not run_id and current_run_id() == "unknown":
         run_id = str(uuid.uuid4())
-    run_token = _current_run.set(run_id) if run_id else None
+    # Set for every step: the step around this one may end first, when the garbage collector closes an abandoned generator.
+    run_token = _current_run.set(run_id or current_run_id())
     # A root starts the run's guard; nested steps use the guard of the run they belong to.
     guard_state = _start_guard(guard, current_run_id(), name, current.id, _client(client)) if root and guard else None if root else _current_guard.get()
     guard_step = GuardStep(name, current.span_type, input)
@@ -1289,7 +1312,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         try:
             reserved = guard_state.before_step(guard_step)
         except GuardStopError as stop:
-            if run_token is not None: _current_run.reset(run_token)
+            _current_run.reset(run_token)
             _mark_failed_step(stop, name)
             raise
     guard_token = _current_guard.set(guard_state) if root else None
@@ -1360,8 +1383,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
                 _current_guard.reset(guard_token)
             if limit_token is not None:
                 close_limit(limit_token)
-            if run_token is not None:
-                _current_run.reset(run_token)
+            _current_run.reset(run_token)
             _current_client.reset(client_token)
             _current_trace.reset(trace_token)
 

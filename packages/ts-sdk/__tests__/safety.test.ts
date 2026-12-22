@@ -407,7 +407,7 @@ describe("framework helpers", () => {
     expect(sent.find((s) => s.output === "nested")).toMatchObject({ inputTokens: 8, outputTokens: 3 });
     expect(sent.find((s) => s.output === "s")).toMatchObject({ inputTokens: 8, outputTokens: 3 });
   });
-  it("keeps cache and reasoning token details without changing the totals", async () => {
+  it("keeps cache and reasoning token details and counts cached tokens once", async () => {
     mockFetch();
     const mw = uncoilMiddleware({ client: new UncoilClient({ apiKey: KEY }) });
     const model = { provider: "anthropic.messages", modelId: "claude-test" };
@@ -420,7 +420,8 @@ describe("framework helpers", () => {
     expect(six).toMatchObject({ inputTokens: 100, outputTokens: 9 });
     expect(six.metadata.usage).toMatchObject({ input_token_details: { cache_read: 70, cache_write: 10 }, output_token_details: { reasoning: 5 } });
     const five = sent.find((s) => s.output === "v5");
-    expect(five).toMatchObject({ inputTokens: 40, outputTokens: 6 });
+    // v5 passes on Claude's own input count, which leaves the cached tokens out.
+    expect(five).toMatchObject({ inputTokens: 65, outputTokens: 6 });
     expect(five.metadata.usage).toMatchObject({ input_token_details: { cache_read: 25 }, output_token_details: { reasoning: 2 } });
   });
 });

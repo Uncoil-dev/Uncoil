@@ -55,7 +55,7 @@ export function ExtraKeysView({ keys, onRename, onRevoke }: ExtraKeysViewProps) 
 
   if (keys.length === 0) return null;
   return (
-    <Panel title="Extra keys" hint="Each one works on its own. Revoking one leaves the project key and the others working.">
+    <Panel title="Extra keys" hint="One for each terminal sign-in. Revoking one leaves the project key and the others working.">
       {error ? <p role="alert" className="mb-4 font-mono text-[12px] text-[#E6E9EE]">{error}</p> : null}
       <ul className="divide-y divide-[#1F242C] border border-[#1F242C]">
         {keys.map((key) => {

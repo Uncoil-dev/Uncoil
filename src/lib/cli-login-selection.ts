@@ -1,10 +1,5 @@
 import { ConvexError } from "convex/values";
 
-/** A terminal login must name its destination; replacing a key already in use needs a separate confirmation. */
-export function canApproveTerminalLogin(choice: string | null, needsReplace: boolean, replaceOk: boolean) {
-  return Boolean(choice) && (!needsReplace || replaceOk);
-}
-
 /** When the terminal asked for a new project by name (`login --new <name>`), that is the destination to start from; the person still has to press connect. */
 export function startingTerminalChoice(choice: string | null, requestedNewProjectName: string | null | undefined, newProject: string) {
   if (choice !== null) return choice;
@@ -24,7 +19,7 @@ export function approvalErrorMessage(error: unknown) {
   return "Something went wrong on our side and no key was made. Run the login command again; if it keeps failing, contact support. (code: unknown)";
 }
 
-export type TerminalChoice = { kind: "none" } | { kind: "new"; name: string } | { kind: "existing"; name: string; replacesKey: boolean };
+export type TerminalChoice = { kind: "none" } | { kind: "new"; name: string } | { kind: "existing"; name: string };
 
 /** What the connect button says and what connecting will do, spelled out for the chosen destination. */
 export function terminalLoginSummary(choice: TerminalChoice): { button: string; steps: string[] } {
@@ -38,6 +33,6 @@ export function terminalLoginSummary(choice: TerminalChoice): { button: string; 
   }
   return {
     button: `Connect to ${choice.name}`,
-    steps: [`A new API key is made for ${choice.name}.`, ...(choice.replacesKey ? ["The old key stops working."] : []), toTerminal],
+    steps: [`A new API key is made for ${choice.name}.`, "Keys the project already has keep working.", toTerminal],
   };
 }

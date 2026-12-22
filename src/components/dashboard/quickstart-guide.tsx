@@ -70,7 +70,7 @@ const NO_KEY_HINT = "Your full key was shown only once, when it was made. Create
 
 /**
  * Agent setup shows its prompt right under the choice, so it has no step of its own, and no key step:
- * the agent's `login` makes the project a new key, so a key copied here would stop working.
+ * the agent's `login` gives it a key of its own.
  */
 export function quickstartSteps(mode: "gateway" | "agent" | "manual"): StepId[] {
   if (mode === "gateway") return ["method", "gateway", "verify"];

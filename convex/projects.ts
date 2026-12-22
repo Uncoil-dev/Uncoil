@@ -486,6 +486,36 @@ export async function insertProjectWithKey(
   return { projectId, slug, plaintextApiKey, apiKeyPrefix: prefix, apiKeyLast4: plaintextApiKey.slice(-4) };
 }
 
+/**
+ * Gives a project one more full-access key beside those it has, or returns false when it has as many as it may.
+ * The owner gets an email, since a new key changes nothing else they would notice. The caller must already have checked admin access.
+ */
+export async function addProjectKey(ctx: MutationCtx, project: Doc<"projects">, identity: KeyIdentity, keyName: string, plaintextApiKey: string) {
+  const existing = await ctx.db.query("projectApiKeys").withIndex("by_projectId", (q) => q.eq("projectId", project._id)).take(MAX_EXTRA_KEYS);
+  if (existing.length >= MAX_EXTRA_KEYS) return false;
+  const now = Date.now();
+  const name = cleanKeyName(keyName) || `Terminal, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+  const last4 = plaintextApiKey.slice(-4);
+  await ctx.db.insert("projectApiKeys", {
+    projectId: project._id,
+    name,
+    hash: await hmacSha256(plaintextApiKey),
+    prefix: apiKeyPrefix(),
+    last4,
+    createdAt: now,
+    createdBy: identity.subject,
+    createdByEmail: identity.email,
+  });
+  await ctx.db.insert("auditLogs", { projectId: project._id, actorId: identity.subject, actorEmail: identity.email, action: "api_key.added", resource: "apiKey", summary: `API key "${name}" (ending ${last4}) added by terminal sign-in`, createdAt: now });
+  const ownerId = projectOwner(project);
+  // The first sign-in of a project with no data yet is its own setup, so it sends no notice.
+  const settingUp = existing.length === 0 && !lastKeyUse(project);
+  if (ownerId && !settingUp && !isInternalProject(project)) {
+    await ctx.scheduler.runAfter(0, internal.keyAddedEmail.send, { projectId: project._id, projectName: project.name, ownerId, keyName: name, last4, addedBy: identity.email });
+  }
+  return true;
+}
+
 /** Replaces a project's API key and writes the audit entry. The caller must already have checked admin access. */
 export async function rotateProjectKey(
   ctx: MutationCtx,

@@ -7,7 +7,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { ArrowRight, Check } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { approvalErrorMessage, canApproveTerminalLogin, startingTerminalChoice, terminalLoginSummary } from "@/lib/cli-login-selection";
+import { approvalErrorMessage, startingTerminalChoice, terminalLoginSummary } from "@/lib/cli-login-selection";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
@@ -53,7 +53,7 @@ export function CliLoginConfirm() {
 
   const [choice, setChoice] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
-  const [replaceOk, setReplaceOk] = useState(false);
+  const [keyName, setKeyName] = useState("");
   const [phase, setPhase] = useState<"idle" | "working" | "approved" | "denied">("idle");
   const [message, setMessage] = useState("");
   const [connectedName, setConnectedName] = useState("");
@@ -63,7 +63,6 @@ export function CliLoginConfirm() {
   const requestedName = request && request.state === "pending" ? request.newProjectName : null;
   const selected = startingTerminalChoice(choice, requestedName, NEW_PROJECT);
   const selectedProject = list.find((project) => String(project._id) === selected);
-  const needsReplace = Boolean(selectedProject?.apiKeyLastUsedAt);
   const defaultName = request && request.state === "pending" ? request.newProjectName ?? "My first project" : "My first project";
 
   const summary = terminalLoginSummary(
@@ -71,17 +70,17 @@ export function CliLoginConfirm() {
       ? { kind: "none" }
       : selected === NEW_PROJECT
         ? { kind: "new", name: newName.trim() || defaultName }
-        : { kind: "existing", name: selectedProject?.name ?? "this project", replacesKey: needsReplace },
+        : { kind: "existing", name: selectedProject?.name ?? "this project" },
   );
 
   async function confirm() {
-    if (!canApproveTerminalLogin(selected, needsReplace, replaceOk)) return;
+    if (!selected) return;
     setPhase("working");
     setMessage("");
     try {
       const result = await approve({
         userCode: code,
-        ...(selected === NEW_PROJECT ? { newProjectName: newName.trim() || defaultName } : { projectId: selected as Id<"projects">, confirmReplace: replaceOk }),
+        ...(selected === NEW_PROJECT ? { newProjectName: newName.trim() || defaultName } : { projectId: selected as Id<"projects">, keyName }),
       });
       setConnectedName(result.projectName);
       setPhase("approved");
@@ -134,17 +133,17 @@ export function CliLoginConfirm() {
           <legend className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Send traces to</legend>
           <div className="mt-3 grid gap-2">
             {list.map((project) => (
-              <Choice key={String(project._id)} checked={selected === String(project._id)} onSelect={() => { setChoice(String(project._id)); setReplaceOk(false); }} label={project.name} hint={project.apiKeyLastUsedAt ? "Already sending data" : "No data yet"} />
+              <Choice key={String(project._id)} checked={selected === String(project._id)} onSelect={() => setChoice(String(project._id))} label={project.name} hint={project.apiKeyLastUsedAt ? "Already sending data" : "No data yet"} />
             ))}
             <Choice checked={selected === NEW_PROJECT} onSelect={() => setChoice(NEW_PROJECT)} label="Create a new project" />
           </div>
           {selected === NEW_PROJECT ? (
             <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80} placeholder={defaultName} aria-label="New project name" className="mt-3 h-12 w-full border border-black/30 bg-white px-3 text-base text-black outline-none transition-colors focus:border-black" />
           ) : null}
-          {needsReplace ? (
-            <label className="mt-3 flex cursor-pointer items-start gap-3 border border-black bg-[#fff4b5] p-3 text-sm leading-6 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-[#090909]">
-              <input type="checkbox" checked={replaceOk} onChange={(event) => setReplaceOk(event.target.checked)} className="mt-1 size-4 shrink-0 accent-[#090909]" />
-              <span>This project is already sending data. Anything using the old key will stop until it gets the new one.</span>
+          {selectedProject ? (
+            <label className="mt-3 block text-sm leading-6 text-black/80">
+              Name this key, so you can tell your computers apart (optional)
+              <input value={keyName} onChange={(event) => setKeyName(event.target.value)} maxLength={60} placeholder="Work laptop" className="mt-1 h-12 w-full border border-black/30 bg-white px-3 text-base text-black outline-none transition-colors focus:border-black" />
             </label>
           ) : null}
         </fieldset>
@@ -158,8 +157,8 @@ export function CliLoginConfirm() {
             </ol>
           ) : <p className="mt-2 text-sm leading-6 text-black/70">Choose a project above, or create a new one, to see what changes.</p>}
         </section>
-        {message ? <p role="alert" className="mt-4 border-l-[6px] border-[#f4d44d] bg-[#090909] p-3 text-sm leading-6 text-[#eceae3]">{message}</p> : null}
-        <button disabled={phase === "working" || !canApproveTerminalLogin(selected, needsReplace, replaceOk)} onClick={() => void confirm()} className="active-press mt-4 flex min-h-12 w-full items-center justify-between gap-3 border-2 border-[#090909] bg-[#f4d44d] px-4 py-2 text-left font-mono text-[11px] font-medium uppercase leading-4 tracking-[0.14em] text-[#090909] shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[7px_7px_0_0_#090909] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-[5px_5px_0_0_#090909]">
+        {message ? <p role="alert" className="mt-4 border-l-[6px] border-[#f4d44d] bg-[#090909] p-3 text-sm leading-6 text-[#eceae3]">{message}{selectedProject && /key_(paused|limit)/.test(message) ? <> <Link href={`/dashboard/${selectedProject._id}/settings?tab=API+Keys`} target="_blank" className="underline underline-offset-4">Open its API keys</Link></> : null}</p> : null}
+        <button disabled={phase === "working" || !selected} onClick={() => void confirm()} className="active-press mt-4 flex min-h-12 w-full items-center justify-between gap-3 border-2 border-[#090909] bg-[#f4d44d] px-4 py-2 text-left font-mono text-[11px] font-medium uppercase leading-4 tracking-[0.14em] text-[#090909] shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[7px_7px_0_0_#090909] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-[5px_5px_0_0_#090909]">
           <span className="min-w-0 break-words">{phase === "working" ? "Connecting…" : summary.button}</span><ArrowRight className="size-4 shrink-0" aria-hidden="true" />
         </button>
         <button onClick={() => void refuse()} className="mt-2 inline-flex min-h-11 items-center font-mono text-[10px] uppercase tracking-[0.13em] text-black/70 underline underline-offset-4 hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]">Cancel</button>

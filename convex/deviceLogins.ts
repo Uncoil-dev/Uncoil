@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
-import { canAccessProject, canAdminProject, insertProjectWithKey, newPlaintextApiKey, rotateProjectKey } from "./projects";
+import { addProjectKey, canAccessProject, canAdminProject, insertProjectWithKey, newPlaintextApiKey, rotateProjectKey } from "./projects";
+import { MAX_EXTRA_KEYS } from "./projectApiKeys";
 
 /** How long a terminal sign-in request stays valid. */
 export const DEVICE_LOGIN_TTL_MS = 10 * 60 * 1000;
@@ -128,7 +129,9 @@ const approveArgs = {
   userCode: v.string(),
   projectId: v.optional(v.id("projects")),
   newProjectName: v.optional(v.string()),
-  /** Required when the chosen project already has a key that has sent data, since replacing it stops that app. */
+  /** What the new key is called in the project's key list, such as the computer it is for. */
+  keyName: v.optional(v.string()),
+  /** Not used: a sign-in adds a key and replaces none. Still accepted, so an older open page can finish its sign-in. */
   confirmReplace: v.optional(v.boolean()),
 };
 
@@ -144,7 +147,7 @@ export const publicKeyFor = internalQuery({
   },
 });
 
-/** Saves the choice: replaces the project's key or makes a new project, and stores the key encrypted for the terminal. */
+/** Saves the choice: gives the project one more key or makes a new project, and stores the key encrypted for the terminal. */
 export const completeApproval = internalMutation({
   args: { ...approveArgs, plaintextApiKey: v.string(), encryptedKey: v.string() },
   handler: async (ctx, args) => {
@@ -160,10 +163,14 @@ export const completeApproval = internalMutation({
       const project = await ctx.db.get(args.projectId);
       if (!project || !canAccessProject(project, identity)) throw approvalError("project_not_found", "We could not find that project on your account. Pick another one or create a new one.");
       if (!canAdminProject(project, identity)) throw approvalError("not_project_admin", "Only a project admin can make a new key for this project. Pick a project you manage or create a new one.");
-      if (project.apiKeyStatus === "active" && project.apiKeyLastUsedAt && !args.confirmReplace) {
-        throw approvalError("replace_confirm_required", "This project is already sending data. Tick the box to confirm replacing its key.");
+      if (project.apiKeyStatus === "paused") throw approvalError("key_paused", "This project's keys are paused, so a new one would not work yet. Turn them back on from the project's API keys page, then connect again.");
+      if (project.apiKeyStatus === "active") {
+        const added = await addProjectKey(ctx, project, identity, args.keyName ?? "", args.plaintextApiKey);
+        if (!added) throw approvalError("key_limit", `This project already has ${MAX_EXTRA_KEYS} extra keys. Revoke one you no longer use on the project's API keys page, then connect again.`);
+      } else {
+        // No working key to keep, so the new one becomes the project's main key.
+        await rotateProjectKey(ctx, project, identity, "Project API key made by terminal sign-in", args.plaintextApiKey);
       }
-      await rotateProjectKey(ctx, project, identity, "Project API key replaced by terminal sign-in", args.plaintextApiKey);
       result = { projectId: String(project._id), name: project.name };
     } else {
       const name = (args.newProjectName ?? row.newProjectName ?? "").trim().slice(0, MAX_PROJECT_NAME) || "My first project";
@@ -185,7 +192,7 @@ export const completeApproval = internalMutation({
 });
 
 /**
- * The signed-in person confirms: pick a project (its key is replaced) or make a new one.
+ * The signed-in person confirms: pick a project (it gets one more key, and those it has keep working) or make a new one.
  * This is an action because encrypting for the terminal needs secure randomness, which mutations do not allow.
  * The key is made and encrypted first, then one mutation saves everything, so a failure changes nothing.
  */

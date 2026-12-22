@@ -165,7 +165,7 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
     <div className="space-y-6">
       <Panel
         title="Project key"
-        hint="Lets your agents send runs to this project, or your scripts read them."
+        hint="Lets your agents send runs to this project, or your scripts read them. Each terminal sign-in adds a key of its own."
         action={
           <button type="button" onClick={() => onChoose?.(!choosing)} disabled={rotating} aria-expanded={choosing} className={adminButton}>
             <RefreshCw className="size-3" aria-hidden /> {rotating ? "Rotating..." : "New key"}

@@ -170,6 +170,7 @@ async function upsertRunSummary(
     stepFailed?: boolean;
     closesRun?: boolean;
     stepWentWell?: boolean;
+    endedAtNano?: string;
   },
 ) {
   const existing = await ctx.db
@@ -229,6 +230,8 @@ async function upsertRunSummary(
       failedRoots: failedRoot || undefined,
       failedAt,
       lastStepEndedAt: endsAt,
+      lastStepStartedAt: args.createdAt,
+      lastStepEndedAtNano: args.endedAtNano,
       failedStepHeardAt: status === "running" && stepFailed ? now : undefined,
       hadGoodStep: args.stepWentWell || undefined,
       quietCheckPending: (status === "running" && stepFailed) || undefined,
@@ -249,7 +252,12 @@ async function upsertRunSummary(
   // A run_end wins a tie: a run can close in the same millisecond as the last error inside it.
   const isLaterTerminal =
     finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt || (isCompleted && (existing.wentQuiet === true || finishedAt === existing.finishedAt)));
-  const endsLast = endsAt >= (existing.lastStepEndedAt ?? "");
+  // A step and the one around it often end in the same millisecond and are stored in any order. The exact end time
+  // decides then, or without one the start: the step that started earlier is the outer one and ends last.
+  const endsLastInTie = args.endedAtNano !== existing.lastStepEndedAtNano
+    ? (args.endedAtNano ?? "") > (existing.lastStepEndedAtNano ?? "")
+    : args.createdAt <= (existing.lastStepStartedAt ?? args.createdAt);
+  const endsLast = endsAt > (existing.lastStepEndedAt ?? "") || (endsAt === existing.lastStepEndedAt && endsLastInTie);
   // A run counted as failed for going quiet was still alive after all if a later step went well.
   const isBack = existing.wentQuiet === true && status === "running" && endsLast && !stepFailed;
   const nextStatus =
@@ -288,6 +296,8 @@ async function upsertRunSummary(
     errorCount,
     failedAt: nextStatus !== "failed" ? undefined : existing.status === "failed" ? existing.failedAt : failedAt,
     lastStepEndedAt: endsLast ? endsAt : existing.lastStepEndedAt,
+    lastStepStartedAt: endsLast ? args.createdAt : existing.lastStepStartedAt,
+    lastStepEndedAtNano: endsLast ? args.endedAtNano : existing.lastStepEndedAtNano,
     failedStepHeardAt: endedOnFailure ? now : undefined,
     hadGoodStep: existing.hadGoodStep || args.stepWentWell || undefined,
     quietCheckPending: endedOnFailure || existing.quietCheckPending,
@@ -329,6 +339,8 @@ export const upsertRunFromSpan = mutation({
     closesRun: v.optional(v.boolean()),
     // The step carries no error of any kind.
     stepWentWell: v.optional(v.boolean()),
+    // The exact end in nanoseconds since 1970, when the sender gives one. Only used between steps that end in the same millisecond.
+    endedAtNano: v.optional(v.string()),
   },
   handler: async (ctx, { serverSecret, ...args }) => {
     requireServer(serverSecret);

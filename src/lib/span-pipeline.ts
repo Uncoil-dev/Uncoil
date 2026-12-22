@@ -17,6 +17,8 @@ export type SpanEvent = {
   persisted?: boolean;
   /** Set on OpenTelemetry steps with a parent: their run ends with its root, so an error here does not end it. */
   insideRun?: boolean;
+  /** The exact end in nanoseconds, to order OpenTelemetry steps that end in the same millisecond. */
+  endedAtNano?: string;
 };
 
 /**
@@ -76,6 +78,7 @@ export async function recordRunSummary(span: SpanEvent) {
     spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
     testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
     stepFailed: Boolean(span.errorType) || Boolean(span.timedOut) || undefined,
+    endedAtNano: span.endedAtNano,
     closesRun: span.spanType !== "error" ? undefined : !span.parentSpanId || (span.insideRun ? false : undefined),
     stepWentWell: !(span.spanType === "error" || span.errorType || span.errorMessage || span.timedOut) || undefined,
   }));

@@ -692,6 +692,7 @@ async function handlePost(request: NextRequest) {
           metadata: redactionEnabled ? redactRecord(metadata, redactionRules) : metadata,
           parentSpanId: otelSpan.parentSpanId ?? "",
           insideRun: !isRootSpan || undefined,
+          endedAtNano: otelSpan.endTimeUnixNano ? String(otelSpan.endTimeUnixNano) : undefined,
           sessionId: attrs.sessionId ?? getAttr(resourceSpans.resource?.attributes, "session.id") ?? "",
           endUserId: attrs.endUserId ?? getAttr(resourceSpans.resource?.attributes, "enduser.id") ?? "",
           environment: attrs.environment ?? getAttr(resourceSpans.resource?.attributes, "deployment.environment.name") ?? "",

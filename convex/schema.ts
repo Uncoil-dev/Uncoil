@@ -202,6 +202,9 @@ export default defineSchema({
     failedAt: v.optional(v.number()),
     // When the step that ended last ended. Tells whether a failed step was followed by a good one.
     lastStepEndedAt: v.optional(v.string()),
+    // When that same step started and its exact end in nanoseconds, to order steps that end in the same millisecond.
+    lastStepStartedAt: v.optional(v.string()),
+    lastStepEndedAtNano: v.optional(v.string()),
     // Epoch ms the run was last heard from, set only while the step that ended last is a failed one.
     failedStepHeardAt: v.optional(v.number()),
     // True once a step without any error arrived. Runs an SDK sampled out send only their failed steps.

@@ -183,6 +183,7 @@ describe("failed-run alerts while a run is still going", () => {
     // An earlier whole run, which must not make this one look like a run an SDK left out.
     await t.mutation(api.agentRuns.upsertRunFromSpan, { ...SECRET, projectId, runId: "otel_low-29", costUsd: 0, spanType: "run_end", spanId: "whole", createdAt: new Date(START).toISOString(), stepWentWell: true });
     if (hadGoodStep) await report(step("model", "root", 5));
+    vi.advanceTimersByTime(3000);
     await report(step("search", "root", 2, true));
     await pass(4);
     const run = () => t.run(async (ctx) => (await ctx.db.query("agentRuns").collect()).find((row) => row.runId === "otel_t1")?.status);
@@ -197,6 +198,23 @@ describe("failed-run alerts while a run is still going", () => {
     await report(step("search", "root", 2, true), step("root", undefined, 5, true));
     await pass(9);
     expect(await seen()).toEqual({ status: "failed", ruleEmails: 1, alerts: ["active"] });
+  });
+
+  // The top step has a parent that another service keeps to itself, so no root ever closes the run.
+  describe.each([
+    ["exact times, stored outer first", 5, "900000", false], ["exact times, stored inner first", 5, "900000", true],
+    ["whole milliseconds, stored outer first", 6, "000000", false], ["whole milliseconds, stored inner first", 6, "000000", true],
+  ])("two steps that end in the same millisecond: %s", (_order, outerSeconds, outerNanos, innerFirst) => {
+    test.each([
+      ["a step that fails around a good one fails the run", true, { status: "failed", ruleEmails: 1, alerts: ["active"] }],
+      ["a step that recovers from a failed one inside it does not", false, { status: "running", ruleEmails: 0, alerts: [] }],
+    ])("%s", async (_case, outerFails, expected) => {
+      const outer = step("outer", "remote", outerSeconds, outerFails), inner = step("inner", "outer", 5, !outerFails);
+      outer.endTimeUnixNano = outer.endTimeUnixNano.replace(/000000$/, outerNanos);
+      for (const one of innerFirst ? [inner, outer] : [outer, inner]) await report(one);
+      await pass(12);
+      expect(await seen()).toEqual(expected);
+    });
   });
 
   test("a run that fails in a second trace after its first one ended is alerted", async () => {

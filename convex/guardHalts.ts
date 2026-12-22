@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
+import { projectForKeyHash } from "./projectApiKeys";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import type { Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
@@ -16,7 +17,7 @@ const MAX_TARGET = 200;
 const MAX_REASON = 500;
 
 async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
-  const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+  const project = await projectForKeyHash(ctx, apiKeyHash);
   return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 

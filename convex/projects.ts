@@ -12,6 +12,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
+import { lastKeyUse, projectForKeyHash, recordKeyUse } from "./projectApiKeys";
 
 type DeploymentRegion = "eu" | "us";
 
@@ -389,7 +390,9 @@ function publicProject(project: Doc<"projects">) {
     apiKeyStatus: project.apiKeyStatus,
     apiKeyPausedAt: project.apiKeyStatus === "paused" ? project.apiKeyPausedAt ?? null : null,
     apiKeyCreatedAt: project.apiKeyCreatedAt,
-    apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
+    // Any key of the project, so pages can tell whether it has data. The main key's own time is separate.
+    apiKeyLastUsedAt: lastKeyUse(project),
+    mainKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
     apiKeyScope: project.apiKeyScope ?? "full",
     apiKeyExpiresAt: project.apiKeyExpiresAt ?? null,
     onboardingStep: project.onboardingStep ?? null,
@@ -657,10 +660,7 @@ async function hasOnlineEvaluators(ctx: QueryCtx, projectId: Id<"projects">) {
 export const getProjectByApiKey = query({
   args: { apiKeyHash: v.string() },
   handler: async (ctx, { apiKeyHash }) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash))
-      .unique();
+    const project = await projectForKeyHash(ctx, apiKeyHash);
 
     // Expired keys resolve to nothing; scope is returned so each route checks what the key may do.
     if (!project || !keyAllows(project, "runtime", Date.now())) {
@@ -695,7 +695,7 @@ export const getProjectByApiKey = query({
 export const isApiKeyPaused = query({
   args: { apiKeyHash: v.string() },
   handler: async (ctx, { apiKeyHash }) => {
-    const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+    const project = await projectForKeyHash(ctx, apiKeyHash);
     return project?.apiKeyStatus === "paused";
   },
 });
@@ -707,7 +707,7 @@ export const isApiKeyPaused = query({
 export const pauseApiKeyForAbuse = mutation({
   args: { projectId: v.id("projects"), apiKeyHash: v.string(), reason: v.string() },
   handler: async (ctx, args) => {
-    const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash)).unique();
+    const project = await projectForKeyHash(ctx, args.apiKeyHash);
     if (!project || project._id !== args.projectId || project.apiKeyStatus !== "active" || projectPlanTier(project, Date.now()) !== "free") return null;
     const now = Date.now();
     await ctx.db.patch(project._id, { apiKeyStatus: "paused", apiKeyPausedAt: now, apiKeyPauseReason: args.reason, updatedAt: now });
@@ -753,16 +753,11 @@ export const resumeApiKey = mutation({
 export const markApiKeyUsed = mutation({
   args: { projectId: v.id("projects"), apiKeyHash: v.string(), lastUsedAt: v.number() },
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash))
-      .unique();
+    const project = await projectForKeyHash(ctx, args.apiKeyHash);
     if (!project || project._id !== args.projectId || !keyAllows(project, "runtime", Date.now())) {
       throw new Error("Invalid API key");
     }
-    // Skip the write when a recent one is stored, and leave updatedAt alone: it tracks edits to the project, not key traffic.
-    if (project.apiKeyLastUsedAt && args.lastUsedAt - project.apiKeyLastUsedAt < 10 * 60_000) return null;
-    await ctx.db.patch(args.projectId, { apiKeyLastUsedAt: args.lastUsedAt });
+    await recordKeyUse(ctx, project, args.lastUsedAt);
     return null;
   },
 });
@@ -1235,10 +1230,7 @@ export const getRuntimePolicy = query({
 export const getRuntimePolicyByApiKey = query({
   args: { apiKeyHash: v.string() },
   handler: async (ctx, { apiKeyHash }) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash))
-      .unique();
+    const project = await projectForKeyHash(ctx, apiKeyHash);
 
     if (!project || !keyAllows(project, "runtime", Date.now())) return null;
 

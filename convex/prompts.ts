@@ -3,6 +3,7 @@ import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { apiKeyExpired, scopeAllows } from "./apiKeyAccess";
+import { projectForKeyHash } from "./projectApiKeys";
 
 function getOrgId(identity: unknown) {
   const value = (identity as { orgId?: unknown; org_id?: unknown }).orgId ??
@@ -190,8 +191,8 @@ export const linkTrace = mutation({
 export const linkTraceFromApiKey = mutation({
   args: { projectId: v.id("projects"), apiKeyHash: v.string(), promptVersionId: v.id("promptVersions"), traceId: v.string(), spanId: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const project = await ctx.db.get(args.projectId);
-    if (!project || project.apiKeyHash !== args.apiKeyHash || apiKeyExpired(project, Date.now()) || !scopeAllows(project.apiKeyScope, "send")) throw new Error("Invalid API key");
+    const project = await projectForKeyHash(ctx, args.apiKeyHash);
+    if (!project || project._id !== args.projectId || apiKeyExpired(project, Date.now()) || !scopeAllows(project.apiKeyScope, "send")) throw new Error("Invalid API key");
     const version = await ctx.db.get(args.promptVersionId);
     if (!version || version.projectId !== args.projectId) throw new Error("Prompt version not found");
     return ctx.db.insert("promptTraceLinks", { projectId: args.projectId, promptId: version.promptId, promptVersionId: args.promptVersionId, traceId: args.traceId, spanId: args.spanId, createdAt: Date.now() });
@@ -214,7 +215,7 @@ export const resolveByApiKey = query({
   // `now` (rounded to the minute by the caller) keeps a cached result from outliving the key's expiry.
   args: { apiKeyHash: v.string(), name: v.string(), environment: v.string(), now: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash)).first();
+    const project = await projectForKeyHash(ctx, args.apiKeyHash);
     if (!project || project.apiKeyStatus === "revoked" || apiKeyExpired(project, args.now ?? Date.now())) return null;
     const prompt = await ctx.db.query("prompts").withIndex("by_projectId_and_name", (q) => q.eq("projectId", project._id).eq("name", args.name.trim())).first();
     if (!prompt) return null;

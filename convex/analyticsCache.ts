@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { apiKeyExpired, scopeAllows } from "./apiKeyAccess";
+import { projectForKeyHash } from "./projectApiKeys";
 import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -400,10 +401,7 @@ export const upsertRunSpanCache = mutation({
   },
   handler: async (ctx, args) => {
     if (args.apiKeyHash) {
-      const project = await ctx.db
-        .query("projects")
-        .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash!))
-        .unique();
+      const project = await projectForKeyHash(ctx, args.apiKeyHash);
       if (!project || project._id !== args.projectId || apiKeyExpired(project, Date.now()) || !scopeAllows(project.apiKeyScope, "send")) throw new Error("Invalid API key");
     } else {
       await requireProjectAccess(ctx, args.projectId);

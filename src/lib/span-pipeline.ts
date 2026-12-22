@@ -73,6 +73,7 @@ export async function recordRunSummary(span: SpanEvent) {
     environment: span.environment || undefined, release: span.release || undefined,
     spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
     testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
+    stepFailed: Boolean(span.errorType) || Boolean(span.timedOut) || undefined,
   }));
 }
 

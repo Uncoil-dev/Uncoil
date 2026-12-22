@@ -15,6 +15,7 @@ import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { touchProjectActivity } from "./projectActivity";
 import { isInternalProject } from "../src/lib/internal-test";
+import { recordAlert } from "./alerts";
 
 const MAX_COUNTABLE_RUNS = 1000;
 /** How many recent span ids a run remembers to recognise a span that is delivered again. */
@@ -60,7 +61,52 @@ export const announceFailureIfStillFailed = internalMutation({
     if (check !== undefined && run.failureCheck !== check) return false;
     const { projectId, runId, environment } = run;
     if (isInternalProject(await ctx.db.get(projectId))) return false;
-    await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+    await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ${run.wentQuiet ? "stopped after a failed step" : "ended in an error"}${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+    return true;
+  },
+});
+
+/**
+ * How long a run may stay silent after a failed step before it counts as failed. An agent that dies midway
+ * never sends its end. Tracing, run labels and "a resolved error came back" use the same five minutes.
+ */
+export const QUIET_AFTER_FAILURE_MS = 5 * 60_000;
+/** A run that died longer ago than this (imported history) is marked failed without telling anyone. */
+const QUIET_ANNOUNCE_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/**
+ * Marks a run failed when the last step to end was a failed one and nothing has arrived since. A run whose last
+ * step went well may be slow or waiting for a person, so it is left alone. One check waits per run: it runs once
+ * after a failed step and again only while the run keeps sending.
+ */
+export const failIfQuiet = internalMutation({
+  args: { runDocId: v.id("agentRuns") },
+  handler: async (ctx, { runDocId }) => {
+    const run = await ctx.db.get(runDocId);
+    if (!run) return false;
+    if (run.status !== "running" || run.failedStepHeardAt === undefined) {
+      await ctx.db.patch(runDocId, { quietCheckPending: undefined });
+      return false;
+    }
+    const now = Date.now();
+    const wait = run.failedStepHeardAt + QUIET_AFTER_FAILURE_MS - now;
+    if (wait > 0) {
+      await ctx.scheduler.runAfter(wait, internal.agentRuns.failIfQuiet, { runDocId });
+      return false;
+    }
+    const finishedAt = run.lastStepEndedAt ?? run.lastSpanAt ?? run.startedAt;
+    const failedAt = Math.min(Date.parse(finishedAt) + QUIET_AFTER_FAILURE_MS, now);
+    const announce = now - failedAt < QUIET_ANNOUNCE_MAX_AGE_MS;
+    await ctx.db.patch(runDocId, {
+      status: "failed", finishedAt, failedAt, wentQuiet: true, quietCheckPending: undefined,
+      ...(announce ? { failureCheck: await scheduleFailureCheck(ctx, runDocId, run.failureCheck) } : {}),
+    });
+    if (announce) {
+      await recordAlert(ctx, {
+        projectId: run.projectId, runId: run.runId, type: "run_failed", triggeredAt: new Date(now).toISOString(),
+        message: "The run stopped after a failed step and has sent nothing for 5 minutes.",
+      });
+    }
     return true;
   },
 });
@@ -81,6 +127,7 @@ async function upsertRunSummary(
     testTrace?: boolean;
     guardStop?: string;
     latencyMs?: number;
+    stepFailed?: boolean;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
@@ -92,6 +139,8 @@ async function upsertRunSummary(
   const latencyMs = Number.isFinite(args.latencyMs) && (args.latencyMs ?? 0) > 0 ? args.latencyMs! : 0;
   const endsAt = latencyMs ? new Date(Date.parse(args.createdAt) + latencyMs).toISOString() : args.createdAt;
   const finishedAt = isFailed || isCompleted ? endsAt : undefined;
+  const now = Date.now();
+  const failedAt = isFailed ? Math.min(Date.parse(endsAt), now) : undefined;
 
   const existing = await ctx.db
     .query("agentRuns")
@@ -128,23 +177,31 @@ async function upsertRunSummary(
       testTrace: args.testTrace || undefined,
       guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
+      failedAt,
+      lastStepEndedAt: endsAt,
+      failedStepHeardAt: status === "running" && args.stepFailed ? now : undefined,
+      quietCheckPending: (status === "running" && args.stepFailed) || undefined,
     });
     await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
+    else if (status === "running" && args.stepFailed) await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: id });
     return { id, created: true };
   }
 
   // A run's status follows its latest terminal span by time, so a retry that succeeds after an
   // error completes the run, and spans that arrive out of order cannot undo a later outcome.
   // Runs stored before errorCount existed count their earlier failure as one error.
-  const priorErrors = existing.errorCount ?? (existing.status === "failed" ? 1 : 0);
+  const priorErrors = existing.errorCount ?? (existing.status === "failed" && !existing.wentQuiet ? 1 : 0);
   const errorCount = isFailed ? priorErrors + 1 : existing.errorCount;
   const isLaterTerminal =
-    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt);
+    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt || (isCompleted && existing.wentQuiet === true));
+  const endsLast = endsAt >= (existing.lastStepEndedAt ?? "");
+  // A run counted as failed for going quiet was still alive after all if a later step went well.
+  const isBack = existing.wentQuiet === true && status === "running" && endsLast && !args.stepFailed;
   const nextStatus =
     existing.status === "cancelled"
       ? existing.status
-      : existing.status === "running" || isLaterTerminal
+      : existing.status === "running" || isLaterTerminal || isBack
         ? status
         : existing.status;
 
@@ -155,14 +212,24 @@ async function upsertRunSummary(
     nextStatus === "failed" && existing.status !== "failed"
       ? await scheduleFailureCheck(ctx, existing._id, existing.failureCheck)
       : existing.failureCheck;
+  // While the last step to end is a failed one, note when the run was heard from and keep one check waiting.
+  const endedOnFailure = nextStatus === "running" && (endsLast ? Boolean(args.stepFailed) : existing.failedStepHeardAt !== undefined);
+  if (endedOnFailure && !existing.quietCheckPending) {
+    await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: existing._id });
+  }
   await ctx.db.patch(existing._id, {
     status: nextStatus,
     spanCount: existing.spanCount + 1,
     totalCostUsd: existing.totalCostUsd + args.costUsd,
     startedAt: args.createdAt < existing.startedAt ? args.createdAt : existing.startedAt,
     lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
-    finishedAt: isLaterTerminal ? finishedAt : existing.finishedAt,
+    finishedAt: isBack ? undefined : isLaterTerminal ? finishedAt : existing.finishedAt,
     errorCount,
+    failedAt: nextStatus !== "failed" ? undefined : existing.status === "failed" ? existing.failedAt : failedAt,
+    lastStepEndedAt: endsLast ? endsAt : existing.lastStepEndedAt,
+    failedStepHeardAt: endedOnFailure ? now : undefined,
+    quietCheckPending: endedOnFailure || existing.quietCheckPending,
+    wentQuiet: nextStatus === "failed" && !isLaterTerminal ? existing.wentQuiet : undefined,
     failureCheck,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
     sessionId: existing.sessionId || sessionId,
@@ -193,6 +260,8 @@ export const upsertRunFromSpan = mutation({
     testTrace: v.optional(v.boolean()),
     guardStop: v.optional(v.string()),
     latencyMs: v.optional(v.number()),
+    // The step itself failed, whatever its type. Only an `error` step ends the run.
+    stepFailed: v.optional(v.boolean()),
   },
   handler: async (ctx, { serverSecret, ...args }) => {
     requireServer(serverSecret);

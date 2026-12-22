@@ -1,7 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
+import { FAILURE_ANNOUNCE_DELAY_MS, QUIET_AFTER_FAILURE_MS } from "./agentRuns";
 import schema from "./schema";
 import * as agentRuns from "./agentRuns";
 const modules = import.meta.glob("./**/*.ts");
@@ -194,6 +194,132 @@ describe("a failed run waits for a retry before automations hear about it", () =
     await send("error", 3);
     await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an agent that dies midway", () => {
+  const MINUTE = 60_000;
+  const setup = async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T10:00:00.000Z") });
+    const sent: { url: string; body: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { sent.push({ url: String(url), body: String(init?.body ?? "") }); return new Response("{}"); }));
+    vi.stubEnv("RESEND_API_KEY", "test-key");
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }));
+    const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+    await owner.mutation(api.alertRules.create, { projectId, name: "Failures", metric: "failed_runs", threshold: 0, windowMinutes: 60, emailTo: ["me@example.com"] });
+    let count = 0;
+    /** A step that ends now, after `latencyMs`. */
+    const send = (spanType: string, stepFailed = false, latencyMs = 1000, endedAgoMs = 0) =>
+      t.mutation(api.agentRuns.upsertRunFromSpan, {
+        serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `step-${++count}`, latencyMs,
+        createdAt: new Date(Date.now() - endedAgoMs - latencyMs).toISOString(), stepFailed: stepFailed || undefined,
+      });
+    /** Lets time pass a minute at a time, with the alert check every five minutes as in production. */
+    const pass = async (minutes: number) => {
+      for (let i = 0; i < minutes; i++) {
+        vi.advanceTimersByTime(MINUTE);
+        await t.finishInProgressScheduledFunctions();
+        if (new Date().getUTCMinutes() % 5 === 0) await t.action(internal.alertRules.checkAll, {});
+      }
+    };
+    const run = () => t.run((ctx) => ctx.db.query("agentRuns").first());
+    const ruleEmails = () => sent.filter((item) => item.body.includes("Uncoil alert: Failures")).length;
+    const runAlerts = () => t.run(async (ctx) => (await ctx.db.query("alerts").collect()).filter((alert) => alert.type === "run_failed").length);
+    const billingFailed = async () => (await owner.query(api.projects.getProjectManagementSummary, { projectId }))?.totals.failedRuns;
+    return { t, send, pass, run, ruleEmails, runAlerts, billingFailed };
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  test("a run that goes quiet after a failed step is failed, counted on Billing and alerted once", async () => {
+    const { send, pass, run, ruleEmails, runAlerts, billingFailed } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await pass(4);
+    expect(await run()).toMatchObject({ status: "running" });
+    await pass(6);
+    expect(await run()).toMatchObject({ status: "failed", finishedAt: "2026-01-01T10:00:00.000Z" });
+    expect(await billingFailed()).toBe(1);
+    expect(ruleEmails()).toBe(1);
+    await pass(120);
+    expect(ruleEmails()).toBe(1);
+    expect(await runAlerts()).toBe(1);
+  });
+
+  test("a run that starts long before the alert window and dies inside it is alerted", async () => {
+    const { send, pass, ruleEmails } = await setup();
+    await send("llm_call", false, 1000);
+    await pass(180);
+    await send("tool_call", true);
+    await pass(10);
+    expect(ruleEmails()).toBe(1);
+  });
+
+  test("a slow or waiting run whose last step went well is never failed", async () => {
+    const { send, pass, run, ruleEmails } = await setup();
+    await send("tool_call", true);
+    await send("tool_call");
+    await pass(180);
+    expect(await run()).toMatchObject({ status: "running" });
+    expect(ruleEmails()).toBe(0);
+  });
+
+  test("a retry that keeps the run going within five minutes is not a failure", async () => {
+    const { send, pass, run, ruleEmails } = await setup();
+    for (let i = 0; i < 4; i++) {
+      await send("tool_call", true);
+      await pass(3);
+    }
+    await send("tool_call");
+    await send("run_end", false, 12 * MINUTE);
+    await pass(30);
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect(ruleEmails()).toBe(0);
+  });
+
+  test("a failed step that arrives after the good step that followed it does not fail the run", async () => {
+    const { send, pass, run } = await setup();
+    await send("tool_call");
+    await send("tool_call", true, 1000, 5000);
+    await pass(30);
+    expect(await run()).toMatchObject({ status: "running" });
+  });
+
+  test("a run that comes back after going quiet is running again and can still complete", async () => {
+    const { send, pass, run, billingFailed } = await setup();
+    await send("tool_call", true);
+    await pass(6);
+    expect(await run()).toMatchObject({ status: "failed" });
+    await send("llm_call");
+    expect(await run()).toMatchObject({ status: "running" });
+    expect((await run())?.finishedAt).toBeUndefined();
+    await send("run_end", false, 7 * MINUTE);
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect(await billingFailed()).toBe(0);
+  });
+
+  test("the run's own error arriving late does not alert a second time", async () => {
+    const { send, pass, run, ruleEmails, runAlerts } = await setup();
+    await send("tool_call", true);
+    await pass(90);
+    await send("error", true, 90 * MINUTE);
+    await pass(30);
+    expect(await run()).toMatchObject({ status: "failed", errorCount: 1 });
+    expect(ruleEmails()).toBe(1);
+    expect(await runAlerts()).toBe(1);
+  });
+
+  test("imported history that ended on a failed step is failed without an alert", async () => {
+    const { send, pass, run, ruleEmails, runAlerts } = await setup();
+    await send("tool_call", true, 1000, 10 * 24 * 60 * MINUTE);
+    await pass(QUIET_AFTER_FAILURE_MS / MINUTE + 10);
+    expect(await run()).toMatchObject({ status: "failed" });
+    expect(ruleEmails()).toBe(0);
+    expect(await runAlerts()).toBe(0);
   });
 });
 

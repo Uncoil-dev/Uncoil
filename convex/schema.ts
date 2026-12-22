@@ -193,6 +193,16 @@ export default defineSchema({
     errorCount: v.optional(v.number()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
+    // Epoch ms at which the run became failed; cleared when it recovers. Failed-run alerts count by this time.
+    failedAt: v.optional(v.number()),
+    // When the step that ended last ended. Tells whether a failed step was followed by a good one.
+    lastStepEndedAt: v.optional(v.string()),
+    // Epoch ms the run was last heard from, set only while the step that ended last is a failed one.
+    failedStepHeardAt: v.optional(v.number()),
+    // True while a scheduled check is waiting to see whether the run went quiet after a failed step.
+    quietCheckPending: v.optional(v.boolean()),
+    // True when the run counts as failed because it went quiet after a failed step, not because it sent an error end.
+    wentQuiet: v.optional(v.boolean()),
     // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.
     keepUntil: v.optional(v.number()),
   })

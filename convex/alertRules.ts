@@ -89,7 +89,8 @@ async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
 /** Newest runs first, capped so one noisy project cannot blow the read limit. */
 async function recentRuns(ctx: QueryCtx, projectId: Id<"projects">, sinceMs: number) {
   const runs = await ctx.db.query("agentRuns").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(MAX_RUNS_SCANNED);
-  return runs.filter((run) => Date.parse(run.startedAt) >= sinceMs);
+  // A long run can start before the window and fail inside it.
+  return runs.filter((run) => Date.parse(run.startedAt) >= sinceMs || (run.failedAt ?? 0) >= sinceMs);
 }
 
 export const overview = query({

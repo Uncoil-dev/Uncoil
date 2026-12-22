@@ -17,7 +17,7 @@ const per = (windowMinutes: number) => (windowMinutes >= 1440 ? "day" : "hour");
 
 export const METRICS: Record<Metric, MetricConfig> = {
   failed_runs: {
-    title: "Failures", hint: "failed runs", sentence: "failed runs", unit: "runs", defaultLimit: 5,
+    title: "Failures", hint: "runs that failed or died midway", sentence: "failed runs", unit: "runs", defaultLimit: 5,
     defaultName: (w) => `Failed runs per ${per(w)}`,
     format: (value) => String(value),
     condition: (t, w) => `> ${t} / ${per(w)}`,

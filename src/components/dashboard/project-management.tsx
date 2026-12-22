@@ -95,7 +95,7 @@ export function ProjectManagement({ projectId }: { projectId: string }) {
 
       <div className="grid gap-4 md:grid-cols-3">
         <StatTile label="Saved runs" value={summary.totals.totalRuns.toLocaleString()} detail={`${summary.totals.activeRuns} running`} />
-        <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns} failed runs`} />
+        <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns} ${summary.totals.failedRuns === 1 ? "run" : "runs"} failed or died midway`} />
         <StatTile label="Saved cost" value={formatCurrency(summary.totals.totalCostUsd)} detail={`${summary.totals.alertCount} alerts`} />
       </div>
 

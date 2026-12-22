@@ -1,7 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type AlertMetric = Doc<"alertRules">["metric"];
-type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "environment">;
+type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "failedAt" | "environment">;
 export type SpikeRun = { runId: string; costUsd: number; status: string };
 
 const MINUTE = 60_000;
@@ -24,12 +24,21 @@ function changePct(runs: Run[], metric: "failed_runs" | "cost_usd", windowMinute
   return Math.round(((current - previous) / previous) * 100);
 }
 
+/** Runs that failed inside the window, by when they failed. Runs stored before that time was kept go by their start. */
+function failedRunsIn(runs: Run[], from: number, at: number) {
+  return runs.filter((run) => {
+    const t = run.failedAt ?? Date.parse(run.startedAt);
+    return run.status === "failed" && t > from && t <= at;
+  });
+}
+
 /** Value of `metric` at time `at`, looking back `windowMinutes`. Runs must already be scoped to the project. */
 export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number, at: number, environment?: string): number {
   if (metric === "failed_runs_change_pct") return changePct(runs, "failed_runs", windowMinutes, at, environment);
   if (metric === "cost_change_pct") return changePct(runs, "cost_usd", windowMinutes, at, environment);
   const from = at - windowMinutes * MINUTE;
   const scoped = runs.filter((run) => !environment || run.environment === environment);
+  if (metric === "failed_runs") return failedRunsIn(scoped, from, at).length;
   const times = scoped.map((run) => ({ run, t: Date.parse(run.startedAt) })).filter((entry) => Number.isFinite(entry.t) && entry.t <= at);
   if (metric === "minutes_without_runs") {
     const latest = times.reduce((max, entry) => Math.max(max, entry.t), 0);
@@ -38,7 +47,6 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
   const inWindow = times.filter((entry) => entry.t > from).map((entry) => entry.run);
   if (metric === "max_steps_per_run") return inWindow.reduce((max, run) => (Number.isFinite(run.spanCount) ? Math.max(max, run.spanCount) : max), 0);
   if (metric === "failed_steps") return inWindow.reduce((sum, run) => sum + (Number.isFinite(run.errorCount) ? run.errorCount ?? 0 : 0), 0);
-  if (metric === "failed_runs") return inWindow.filter((run) => run.status === "failed").length;
   if (metric === "cost_usd") return Math.round(inWindow.reduce((sum, run) => sum + (Number.isFinite(run.totalCostUsd) ? run.totalCostUsd : 0), 0) * 100) / 100;
   const seconds = inWindow.flatMap((run) => {
     const ms = run.finishedAt ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : NaN;
@@ -73,7 +81,7 @@ export function topRunsAt(runs: Run[], metric: AlertMetric, windowMinutes: numbe
   const newest = (a: Run, b: Run) => Date.parse(b.startedAt) - Date.parse(a.startedAt);
   const picked =
     metric === "cost_usd" || metric === "cost_change_pct" ? inWindow.filter((run) => num(run.totalCostUsd) > 0).sort((a, b) => num(b.totalCostUsd) - num(a.totalCostUsd) || newest(a, b))
-    : metric === "failed_runs" || metric === "failed_runs_change_pct" ? inWindow.filter((run) => run.status === "failed").sort(newest)
+    : metric === "failed_runs" || metric === "failed_runs_change_pct" ? failedRunsIn(runs.filter((run) => !environment || run.environment === environment), from, at).sort(newest)
     : metric === "failed_steps" ? inWindow.filter((run) => num(run.errorCount) > 0).sort((a, b) => num(b.errorCount) - num(a.errorCount) || newest(a, b))
     : metric === "max_steps_per_run" ? [...inWindow].sort((a, b) => num(b.spanCount) - num(a.spanCount) || newest(a, b))
     : [];

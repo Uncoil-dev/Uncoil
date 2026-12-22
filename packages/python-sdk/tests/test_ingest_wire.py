@@ -154,8 +154,8 @@ def test_requests_fallback_waits_as_long_as_the_httpx_path(ingest_server, monkey
     uncoil.llm_call("hi", "hello", "test-model", 0.001, 50, client=client)
     assert client.flush(10)
 
-    assert len(received) == 1 and rejected == []
-    assert timeouts == [uncoil.INGEST_TIMEOUT_SECONDS] and uncoil.INGEST_TIMEOUT_SECONDS == 10
+    assert len(received) == 2 and rejected == []
+    assert timeouts == [uncoil.INGEST_TIMEOUT_SECONDS] * 2 and uncoil.INGEST_TIMEOUT_SECONDS == 10
 
 
 def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
@@ -180,7 +180,7 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
         probe.bind(("127.0.0.1", 0))
         dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
     offline = UncoilClient(api_key=KEY, host=dead_host, spool=str(tmp_path), on_error=lambda e: None)
-    uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=offline)
+    offline.ingest(spanType="tool_call", toolName="get_weather", runId="run-1")
     assert offline.flush(10)
     files = os.listdir(tmp_path)
     assert len(files) == 1

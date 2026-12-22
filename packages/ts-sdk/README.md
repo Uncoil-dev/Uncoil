@@ -85,7 +85,8 @@ const agent = traceAgent(async (query: string) => {
 ```
 
 `llmCall`, `toolCall` and `decision` made inside a `traceAgent` function are sent with that agent's settings,
-such as an `apiKey` passed to it. Outside one, they use `UNCOIL_API_KEY`.
+such as an `apiKey` passed to it. Outside one, they use `UNCOIL_API_KEY`
+and each call is a run of its own, so make them inside `traceAgent` to see them together.
 
 ## Steps
 

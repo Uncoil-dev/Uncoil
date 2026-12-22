@@ -1259,16 +1259,36 @@ export function traceAgent<T extends (...args: any[]) => Promise<any>>(
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */
 const currentClient = () => currentTraceContext()?.client ?? defaultClient();
 
-/** Record a finished model call. It is attached to the step it was made in. */
-export const llmCall = (data: Omit<SpanData, 'spanType'>) =>
-  currentClient().ingest({ ...data, spanType: 'llm_call' });
+/**
+ * Sends a finished step. Outside any run it becomes a run of its own that is closed right away, like a wrapped provider
+ * call. Otherwise all such steps would pile up in one run that never ends.
+ */
+async function recordFinished(data: SpanData): Promise<void> {
+  const client = currentClient();
+  if (data.runId || currentRunId() !== 'unknown') return client.ingest(data);
+  const own = { ...data, runId: createId() };
+  const rootId = data.parentSpanId || createId();
+  const name = data.traceName ?? data.toolName ?? data.modelId ?? data.spanType;
+  // Started together, so a flush() right after an unawaited call waits for both.
+  await Promise.all([
+    client.ingest({ ...own, parentSpanId: rootId, traceName: name }),
+    client.ingest({
+      ...own, spanId: rootId, parentSpanId: undefined, spanType: data.errorType || data.errorMessage ? 'error' : 'run_end', toolName: name, traceName: name,
+      costUsd: 0, inputTokens: 0, outputTokens: 0, promptVersionId: undefined, metadata: { implicitRoot: true },
+    }),
+  ]);
+}
 
-/** Record a finished tool call. It is attached to the step it was made in. */
+/** Record a finished model call. It is attached to the step it was made in, or is a run of its own outside a run. */
+export const llmCall = (data: Omit<SpanData, 'spanType'>) =>
+  recordFinished({ ...data, spanType: 'llm_call' });
+
+/** Record a finished tool call. It is attached to the step it was made in, or is a run of its own outside a run. */
 export const toolCall = (data: Omit<SpanData, 'spanType'>) =>
-  currentClient().ingest({ ...data, spanType: 'tool_call' });
+  recordFinished({ ...data, spanType: 'tool_call' });
 
 export const decision = (data: Omit<SpanData, 'spanType'>) =>
-  currentClient().ingest({ ...data, spanType: 'decision' });
+  recordFinished({ ...data, spanType: 'decision' });
 
 export { wrapOpenAI, wrapAnthropic, type IntegrationOptions } from "./integrations/providers";
 export { wrapGoogleGenAI } from "./integrations/google-genai";

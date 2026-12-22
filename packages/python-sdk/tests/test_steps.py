@@ -217,7 +217,7 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     errors = []
     client.on_error = errors.append
     uncoil.llm_call("p", "r", "claude", 0.01, 5, client=client, input_tokens=float("nan"), output_tokens="12")
-    llm = client.sent[-1]
+    llm = client.sent[0]
     assert "inputTokens" not in llm and llm["outputTokens"] == 12
     with uncoil.span("step", client=client) as step:
         step.set(output_tokens="n/a", input_tokens="7", cost_usd=float("inf"))
@@ -319,3 +319,19 @@ def test_runs_under_the_limit_or_without_one_are_untouched(client):
     few()
     many()
     assert "loop_aborted" not in by_name(client.sent)
+
+
+def test_a_finished_call_recorded_outside_a_run_is_its_own_closed_run(client):
+    uncoil.llm_call("q", "a", "claude", 0.01, 5, client=client, input_tokens=10)
+    uncoil.tool_call("search", "q", "hits", 3, client=client)
+    llm, llm_root, tool, tool_root = client.sent
+    assert llm["runId"] == llm_root["runId"] != tool["runId"] == tool_root["runId"]
+    assert llm["parentSpanId"] == llm_root["spanId"] and "parentSpanId" not in llm_root
+    assert (llm["spanType"], llm_root["spanType"], tool_root["spanType"]) == ("llm_call", "run_end", "run_end")
+    assert (llm["costUsd"], llm_root["costUsd"], llm_root["inputTokens"], llm_root["toolName"]) == (0.01, 0, 0, "claude")
+
+
+def test_a_call_with_a_run_id_from_the_environment_joins_that_run(client, monkeypatch):
+    monkeypatch.setenv("UNCOIL_CURRENT_RUN_ID", "run-1")
+    uncoil.tool_call("search", "q", "hits", 3, client=client)
+    assert [span["runId"] for span in client.sent] == ["run-1"]

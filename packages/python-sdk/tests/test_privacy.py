@@ -113,7 +113,7 @@ def test_option_overrides_env_and_env_is_read_at_creation(requests_sent, monkeyp
     monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "true")
     uncoil.llm_call(SECRET, "a", "m", 0, 1, client=later)
     assert later.flush(30)
-    kept_span, later_span = spans(requests_sent, kept)
+    kept_span, later_span = [s for s in spans(requests_sent, kept) if s["spanType"] == "llm_call"]
     assert SECRET in kept_span["input"] and later_span["input"] == ""
 
 

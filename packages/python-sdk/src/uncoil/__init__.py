@@ -1523,8 +1523,20 @@ def _overrides(session_id: Optional[str], end_user_id: Optional[str], environmen
     return {key: value for key, value in fields.items() if value is not None}
 
 
+def _record_finished(client: Any, **span: Any) -> None:
+    """Send a finished step. Outside any run it becomes a run of its own that is closed right away, like a wrapped provider
+    call. Otherwise all such steps would pile up in one run that never ends."""
+    if current_run_id() != "unknown":
+        return client.ingest(**span)
+    root_id = str(uuid.uuid4())
+    name = span.get("traceName") or span.get("toolName") or span["modelId"]
+    span.update(runId=str(uuid.uuid4()), traceName=name)
+    client.ingest(**{**span, "parentSpanId": root_id})
+    client.ingest(**{**span, "spanId": root_id, "spanType": "run_end", "toolName": name, "costUsd": 0, "inputTokens": 0, "outputTokens": 0, "metadata": {"implicitRoot": True}})
+
+
 def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
-    """Record a finished model call. It is attached to the step it was made in."""
+    """Record a finished model call. It is attached to the step it was made in, or is a run of its own outside a run."""
     extra: Dict[str, Any] = {}
     resolved = _client(client)
     for key, value in (("inputTokens", input_tokens), ("outputTokens", output_tokens)):
@@ -1533,7 +1545,8 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
             if number is not None: extra[key] = number
     cost = _finite_number(cost_usd, False, resolved)
     if name: extra["toolName"] = name
-    resolved.ingest(
+    _record_finished(
+        resolved,
         spanType="llm_call",
         input=input_data,
         output=output_data,
@@ -1547,8 +1560,9 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
 
 
 def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
-    """Record a finished tool call. It is attached to the step it was made in."""
-    _client(client).ingest(
+    """Record a finished tool call. It is attached to the step it was made in, or is a run of its own outside a run."""
+    _record_finished(
+        _client(client),
         spanType="tool_call",
         toolName=tool_name,
         input=input_data,

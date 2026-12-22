@@ -8,7 +8,8 @@ import { requireServer } from "./serverAuth";
  * Returns { allowed: true } if the increment would stay within the ceiling,
  * or { allowed: false, currentCost: number } if it would exceed it.
  *
- * This is the atomic operation the SDK calls before each LLM call in enforce mode.
+ * This serves callers that send no `phase` to /api/orchestration/check-cost (SDK 0.8.1 and older).
+ * A refused increment is not stored, so it cannot be used to record money that is already spent.
  */
 export const checkAndIncrementCost = mutation({
   args: {
@@ -49,6 +50,36 @@ export const checkAndIncrementCost = mutation({
     }
 
     return { allowed: true, currentCost: newCost };
+  },
+});
+
+/**
+ * Add the cost of a finished call to every counter it belongs to. Never refuses, because the money is
+ * already spent, and writes all counters in one transaction so they cannot drift apart.
+ */
+export const recordCost = mutation({
+  args: {
+    serverSecret: v.string(),
+    projectId: v.id("projects"),
+    periods: v.array(v.string()),
+    costUsd: v.number(),
+  },
+  handler: async (ctx, { serverSecret, projectId, periods, costUsd }) => {
+    requireServer(serverSecret);
+    const updatedAt = Date.now();
+    for (const period of periods) {
+      const existing = await ctx.db
+        .query("costCounters")
+        .withIndex("by_projectId_and_period", (q) =>
+          q.eq("projectId", projectId).eq("period", period)
+        )
+        .unique();
+      if (existing) {
+        await ctx.db.patch(existing._id, { costUsd: existing.costUsd + costUsd, updatedAt });
+      } else {
+        await ctx.db.insert("costCounters", { projectId, period, costUsd, updatedAt });
+      }
+    }
   },
 });
 

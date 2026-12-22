@@ -214,6 +214,7 @@ describe("an agent that dies midway", () => {
       t.mutation(api.agentRuns.upsertRunFromSpan, {
         serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `step-${++count}`, latencyMs,
         createdAt: new Date(Date.now() - endedAgoMs - latencyMs).toISOString(), stepFailed: stepFailed || undefined,
+        stepWentWell: (spanType !== "error" && !stepFailed) || undefined,
       });
     /** Lets time pass a minute at a time, with the alert check every five minutes as in production. */
     const pass = async (minutes: number) => {
@@ -225,9 +226,10 @@ describe("an agent that dies midway", () => {
     };
     const run = () => t.run((ctx) => ctx.db.query("agentRuns").first());
     const ruleEmails = () => sent.filter((item) => item.body.includes("Uncoil alert: Failures")).length;
-    const runAlerts = () => t.run(async (ctx) => (await ctx.db.query("alerts").collect()).filter((alert) => alert.type === "run_failed").length);
+    const alertStates = () => t.run(async (ctx) => (await ctx.db.query("alerts").collect()).filter((alert) => alert.type === "run_failed").map((alert) => alert.state));
+    const runAlerts = async () => (await alertStates()).length;
     const billingFailed = async () => (await owner.query(api.projects.getProjectManagementSummary, { projectId }))?.totals.failedRuns;
-    return { t, send, pass, run, ruleEmails, runAlerts, billingFailed };
+    return { t, send, pass, run, ruleEmails, alertStates, runAlerts, billingFailed };
   };
   afterEach(() => {
     vi.useRealTimers();
@@ -261,6 +263,7 @@ describe("an agent that dies midway", () => {
 
   test("a slow or waiting run whose last step went well is never failed", async () => {
     const { send, pass, run, ruleEmails } = await setup();
+    await send("llm_call");
     await send("tool_call", true);
     await send("tool_call");
     await pass(180);
@@ -270,6 +273,7 @@ describe("an agent that dies midway", () => {
 
   test("a retry that keeps the run going within five minutes is not a failure", async () => {
     const { send, pass, run, ruleEmails } = await setup();
+    await send("llm_call");
     for (let i = 0; i < 4; i++) {
       await send("tool_call", true);
       await pass(3);
@@ -290,20 +294,70 @@ describe("an agent that dies midway", () => {
   });
 
   test("a run that comes back after going quiet is running again and can still complete", async () => {
-    const { send, pass, run, billingFailed } = await setup();
+    const { send, pass, run, billingFailed, alertStates } = await setup();
+    await send("llm_call");
     await send("tool_call", true);
     await pass(6);
     expect(await run()).toMatchObject({ status: "failed" });
+    expect(await alertStates()).toEqual(["active"]);
     await send("llm_call");
     expect(await run()).toMatchObject({ status: "running" });
+    expect(await alertStates()).toEqual(["resolved"]);
     expect((await run())?.finishedAt).toBeUndefined();
     await send("run_end", false, 7 * MINUTE);
     expect(await run()).toMatchObject({ status: "completed" });
     expect(await billingFailed()).toBe(0);
+    await pass(30);
+    expect(await alertStates()).toEqual(["resolved"]);
+  });
+
+  test("a run that ends normally after its alert went out closes the alert", async () => {
+    const { send, pass, run, alertStates } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await pass(20);
+    expect(await alertStates()).toEqual(["active"]);
+    await send("run_end", false, 21 * MINUTE);
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect(await alertStates()).toEqual(["resolved"]);
+  });
+
+  test("a run that comes back and goes quiet again opens its alert again", async () => {
+    const { send, pass, run, alertStates } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await pass(6);
+    await send("llm_call");
+    await send("tool_call", true);
+    expect(await alertStates()).toEqual(["resolved"]);
+    await pass(8);
+    expect(await run()).toMatchObject({ status: "failed" });
+    expect(await alertStates()).toEqual(["active"]);
+  });
+
+  // An SDK with a sample rate below 1 sends only the failed steps of a run it does not keep.
+  test("a run that only ever sent failed steps is left running without an alert", async () => {
+    const { send, pass, run, ruleEmails, runAlerts } = await setup();
+    await send("tool_call", true);
+    await pass(3);
+    await send("tool_call", true);
+    await pass(30);
+    expect(await run()).toMatchObject({ status: "running" });
+    expect(ruleEmails()).toBe(0);
+    expect(await runAlerts()).toBe(0);
+  });
+
+  test("a good step that is delivered after the failed one that followed it still lets the run fail", async () => {
+    const { send, pass, run } = await setup();
+    await send("tool_call", true);
+    await send("llm_call", false, 1000, 5000);
+    await pass(10);
+    expect(await run()).toMatchObject({ status: "failed" });
   });
 
   test("the run's own error arriving late does not alert a second time", async () => {
     const { send, pass, run, ruleEmails, runAlerts } = await setup();
+    await send("llm_call");
     await send("tool_call", true);
     await pass(90);
     await send("error", true, 90 * MINUTE);
@@ -315,6 +369,7 @@ describe("an agent that dies midway", () => {
 
   test("imported history that ended on a failed step is failed without an alert", async () => {
     const { send, pass, run, ruleEmails, runAlerts } = await setup();
+    await send("llm_call", false, 1000, 10 * 24 * 60 * MINUTE + 5000);
     await send("tool_call", true, 1000, 10 * 24 * 60 * MINUTE);
     await pass(QUIET_AFTER_FAILURE_MS / MINUTE + 10);
     expect(await run()).toMatchObject({ status: "failed" });

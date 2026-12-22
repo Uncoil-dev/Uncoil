@@ -119,6 +119,16 @@ test("persistSpan tells the run when a step failed or timed out without being an
   assert.deepEqual(failed, [true, true, undefined]);
 });
 
+test("persistSpan tells the run when a step went well, and not for one that carries any error", async () => {
+  await persistSpan(makeSpan({ spanType: "tool_call" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", errorType: "HTTPError" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", errorMessage: "no luck" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", timedOut: true }));
+  await persistSpan(makeSpan({ spanType: "error" }));
+  const well = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { stepWentWell?: boolean }).stepWentWell);
+  assert.deepEqual(well, [true, undefined, undefined, undefined, undefined]);
+});
+
 test("persistSpan passes the guard primitive of a guard_stop step to the run, and nothing for other spans", async () => {
   await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "loop_stop" } }));
   await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "bogus" } }));

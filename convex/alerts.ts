@@ -128,6 +128,19 @@ export async function recordAlert(
   return { alertId, created: true };
 }
 
+/** Closes the run's open failed-run alert, for a run that turned out to be alive. A later failure opens it again. */
+export async function resolveRunFailedAlert(ctx: MutationCtx, projectId: Id<"projects">, runId: string) {
+  const alerts = await ctx.db
+    .query("alerts")
+    .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
+    .take(50);
+  for (const alert of alerts) {
+    if (alert.type === "run_failed" && (alert.state ?? "active") === "active") {
+      await ctx.db.patch(alert._id, { state: "resolved", resolvedAt: Date.now() });
+    }
+  }
+}
+
 /** Creates an alert from the dashboard: the caller must belong to the project. */
 export const create = mutation({
   args: alertArgs,

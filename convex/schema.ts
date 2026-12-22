@@ -199,6 +199,8 @@ export default defineSchema({
     lastStepEndedAt: v.optional(v.string()),
     // Epoch ms the run was last heard from, set only while the step that ended last is a failed one.
     failedStepHeardAt: v.optional(v.number()),
+    // True once a step without any error arrived. Runs an SDK sampled out send only their failed steps.
+    hadGoodStep: v.optional(v.boolean()),
     // True while a scheduled check is waiting to see whether the run went quiet after a failed step.
     quietCheckPending: v.optional(v.boolean()),
     // True when the run counts as failed because it went quiet after a failed step, not because it sent an error end.

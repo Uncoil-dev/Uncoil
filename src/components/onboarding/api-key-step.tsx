@@ -23,6 +23,8 @@ const isPostHogConfigured = Boolean(
 export function ApiKeyStep() {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
+  // Copied or downloaded, now or on an earlier visit to this page.
+  const [saved, setSaved] = useState(false);
   const [copyBlocked, setCopyBlocked] = useState(false);
   const keyRef = useRef<HTMLElement>(null);
   const [confirmSkip, setConfirmSkip] = useState(false);
@@ -34,6 +36,7 @@ export function ApiKeyStep() {
   useEffect(() => {
     const id = window.setTimeout(() => {
       setApiKey(getOneTimeApiKey());
+      setSaved(window.sessionStorage.getItem(API_KEY_COPIED_STORAGE_KEY) === "true");
       setInitialized(true);
     }, 0);
     return () => window.clearTimeout(id);
@@ -42,6 +45,21 @@ export function ApiKeyStep() {
     () => (apiKey ? `UNCOIL_API_KEY=${apiKey}\nUNCOIL_REGION=${region.id}\n` : ""),
     [apiKey, region.id],
   );
+
+  /** The next page then starts on the steps that use this key. */
+  function markSaved() {
+    window.sessionStorage.setItem(API_KEY_COPIED_STORAGE_KEY, "true");
+    setSaved(true);
+    publishOnboardingDraft({ keyCopied: true });
+  }
+
+  /** A copy by hand, such as Ctrl+C after the browser blocked the button. Part of the key does not count. */
+  function onManualCopy() {
+    if (!window.getSelection()?.toString().includes(apiKey)) return;
+    setCopyBlocked(false);
+    setCopied(true);
+    markSaved();
+  }
 
   async function copyKey() {
     if (!apiKey) return;
@@ -59,9 +77,8 @@ export function ApiKeyStep() {
     if (isPostHogConfigured) {
       captureAnalytics("api_key_copied", { issuance_flow: "onboarding" });
     }
-    window.sessionStorage.setItem(API_KEY_COPIED_STORAGE_KEY, "true");
     setCopied(true);
-    publishOnboardingDraft({ keyCopied: true });
+    markSaved();
   }
 
   function goToInstall(path = "/onboarding/install") {
@@ -78,6 +95,7 @@ export function ApiKeyStep() {
     anchor.download = ".env";
     anchor.click();
     URL.revokeObjectURL(url);
+    markSaved();
   }
 
   const guidance = (
@@ -94,7 +112,7 @@ export function ApiKeyStep() {
         </div>
       ) : apiKey ? (
         <>
-          <div className="relative border border-[#262C35] bg-[#0B0D10] p-5 pt-8 font-mono text-sm text-[#E6E9EE]">
+          <div onCopy={onManualCopy} className="relative border border-[#262C35] bg-[#0B0D10] p-5 pt-8 font-mono text-sm text-[#E6E9EE]">
             <span className="absolute right-3 top-3 font-mono text-[9px] uppercase tracking-[0.14em] text-[#f4d44d]">shown once</span>
             <code ref={keyRef} className="block break-all">{apiKey}</code>
           </div>
@@ -125,16 +143,16 @@ export function ApiKeyStep() {
             <button
               type="button"
               onClick={() => {
-                if (!copied && !confirmSkip) { setConfirmSkip(true); return; }
+                if (!saved && !confirmSkip) { setConfirmSkip(true); return; }
                 goToInstall();
               }}
               className={secondary}
             >
-              {!copied && confirmSkip ? "Continue without copying →" : "Continue →"}
+              {!saved && confirmSkip ? "Continue without copying →" : "Continue →"}
             </button>
           </div>
           {copyBlocked ? <p className="mt-3 font-sans text-sm text-[#f4d44d]" role="status">Your browser blocked copying. The key is selected: press Ctrl+C (or Cmd+C on a Mac).</p> : null}
-          {confirmSkip && !copied ? <p className="mt-3 font-sans text-sm text-[#f4d44d]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
+          {confirmSkip && !saved ? <p className="mt-3 font-sans text-sm text-[#f4d44d]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
         </>
       ) : (
         <KeyGonePanel projectId={getStoredOnboardingProjectId() || null} />

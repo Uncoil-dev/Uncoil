@@ -54,7 +54,7 @@ describe("a project's daily limit for its own prompts", () => {
     expect(started.filter((ai) => ai.ok)).toHaveLength(2);
     const refused = started.find((ai) => !ai.ok);
     expect(refused).toMatchObject({ ok: false, reason: "day", status: 429 });
-    expect(refused && !refused.ok && refused.error).toMatch(/free AI for today.*midnight UTC.*Add your own AI key/);
+    expect(refused && !refused.ok && refused.error).toMatch(/today's free AI.*midnight UTC.*Add your own AI key/);
     expect(await spent()).toBeLessThanOrEqual(DAY);
     expect((await own(other)).ok).toBe(true);
     for (const input of [{ check: true }, {}]) expect((await start({ projectId: heavy, ...input })).ok).toBe(true);
@@ -136,6 +136,37 @@ describe("a project's daily limit for its own prompts", () => {
     await t.run((ctx) => ctx.db.insert("aiCheckTopups", { projectId, checks: 1, remaining: 1, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 }));
     expect((await testSet(projectId, costly)).ok).toBe(true);
     expect((await testSet(projectId, costly)).ok).toBe(false);
+  });
+
+  test("deleting and remaking a project gives no fresh day, for costs or for checks", async () => {
+    vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "test-hash-secret");
+    const remade = async (attempt: (projectId: string) => Promise<{ ok: boolean }>) => {
+      let granted = 0;
+      for (let round = 0; round < 5; round += 1) {
+        const { projectId } = await owner.mutation(api.projects.createProject, { name: "Again" });
+        while ((await attempt(projectId)).ok) granted += 1;
+        await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Again", confirmationWord: "DELETE" });
+      }
+      return granted;
+    };
+    const costly: AiCall[] = [{ model: "gpt-6.2-sol", input: ["x".repeat(2_000)], maxOutputTokens: 2048 }];
+    expect(await remade((projectId) => own(projectId))).toBe(4);
+    expect(await remade((projectId) => testSet(projectId, costly))).toBe(4);
+    expect(await spent()).toBeLessThanOrEqual(2 * (FREE_DAILY_AI_USD.prompts + FREE_DAILY_AI_USD.tests) * 1_000_000);
+    // The four test-set rows took four of the 100 checks two projects have.
+    expect(await remade((projectId) => start({ projectId, check: true, calls: judge("x") }))).toBe(2 * FREE_AI_CHECKS_PER_DAY - 4);
+    // Someone else is not affected.
+    const other = await t.run((ctx) => ctx.db.insert("projects", { name: "Q", clerkUserId: "someone" }));
+    expect((await start({ convex: t.withIdentity({ subject: "someone" }) as never, projectId: other, check: true, daily: "tests", calls: judge("x") })).ok).toBe(true);
+  });
+
+  test("an owner who already has more than two Free projects keeps the full limits on each", async () => {
+    for (const projectId of [await project(), await project(), await project()]) {
+      await t.run((ctx) => ctx.db.insert("aiCheckUsage", { projectId, ownerId: "owner", day: utcDay(Date.now()), used: FREE_AI_CHECKS_PER_DAY - 1 }));
+      expect((await start({ projectId, check: true, calls: judge("x") })).ok).toBe(true);
+      expect(await start({ projectId, check: true, calls: judge("x") })).toMatchObject({ ok: false, reason: "checks" });
+      for (const expected of [true, true, false]) expect((await own(projectId)).ok).toBe(expected);
+    }
   });
 
   test("does not limit a paid plan or a project's own key", async () => {

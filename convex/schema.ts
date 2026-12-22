@@ -853,12 +853,15 @@ export default defineSchema({
   // AI checks a project has used per UTC day; only kept for plans with a daily limit.
   aiCheckUsage: defineTable({
     projectId: v.id("projects"),
+    ownerId: v.optional(v.string()), // the project's owner that day; the row outlives the project, so a remade project does not start over
     day: v.string(),
     used: v.number(),
     // What the project's own prompts cost that day in millionths of a dollar, including open reservations; see FREE_DAILY_AI_USD.
     promptsMicroUsd: v.optional(v.number()),
     testsMicroUsd: v.optional(v.number()),
-  }).index("by_projectId_and_day", ["projectId", "day"]),
+  })
+    .index("by_projectId_and_day", ["projectId", "day"])
+    .index("by_ownerId_and_day", ["ownerId", "day"]),
 
   // AI checks a paid project has used on Uncoil's model key per UTC month, against its included checks plus level.
   aiCheckMonthlyUsage: defineTable({

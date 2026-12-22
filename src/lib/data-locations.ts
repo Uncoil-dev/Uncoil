@@ -89,11 +89,25 @@ export const dataLocations: readonly DataLocation[] = [
     note: "Page visits and clicks. Off until you accept it in the cookie banner.",
   },
   {
-    what: "AI checks and AI answers",
+    what: "AI checks",
     where: "OpenAI, or the AI key you add",
     place: "United States (OpenAI)",
     eu: "no",
-    note: "Only the run text a check or question needs, when you run one or switch on automatic checks. Some Ask AI answers go through OpenCode.",
+    note: "Only the run text a check needs, when you run one or switch on automatic checks.",
+  },
+  {
+    what: "Ask AI, the dashboard assistant, error explanations and plain-words search",
+    where: "OpenCode, OpenAI or the AI key you add",
+    place: "Can be outside the EU",
+    eu: "no",
+    note: "Your question and the run text it needs, only when you use one of them.",
+  },
+  {
+    what: "Sign-in protection",
+    where: "Better Auth",
+    place: "Can be in the United States",
+    eu: "no",
+    note: "Browser details when you open a sign-in page. It can also receive sign-in activity with your email and IP address.",
   },
 ];
 

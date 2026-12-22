@@ -130,6 +130,15 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     // The limit falls inside the address, so none of it is kept.
     expect(errors.long).not.toContain("jane");
   });
+
+  it("reads topic errors for as many runs and as long ids as a project can have", async () => {
+    const project = "proj_topic_long_ids";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,errorType,errorMessage,createdAt)
+      SELECT 's', concat(leftPad(toString(number), 20, '0'), repeat('a', 180)), '${project}', 'llm', 'in', 'Error', 'no rooms', ${ts(5)} FROM numbers(2000)`);
+    const { traces } = await traceTopicInputs(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) })), { errors: true });
+    expect(traces.filter((t) => t.errorMessage === "no rooms")).toHaveLength(2000);
+  });
 });
 
 describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {

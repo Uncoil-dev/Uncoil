@@ -40,8 +40,8 @@ function clickhouseHeaders() {
 }
 
 /** Runs one read query and returns the raw response; the body is `{ data: [...] }`  */
-function analyticsSql(sql: string, init: { signal?: AbortSignal; format?: "JSON" | "JSONEachRow" } = {}) {
-  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, output_format_json_quote_64bit_integers: "1" });
+function analyticsSql(sql: string, init: { signal?: AbortSignal; format?: "JSON" | "JSONEachRow"; settings?: Record<string, string> } = {}) {
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, output_format_json_quote_64bit_integers: "1", ...init.settings });
   return fetch(`${requireClickhouseUrl()}/?${params}`, {
     method: "POST", headers: clickhouseHeaders(), body: `${sql.trimEnd()}\nFORMAT ${init.format ?? "JSON"}`, cache: "no-store", signal: init.signal,
   });
@@ -611,8 +611,8 @@ const TRACE_AGGREGATE = `
   ${INPUT_PREVIEW_EXPR} AS inputPreview,
   substring(if(countIf(parentSpanId = '' AND output != '') > 0, argMaxIf(output, ${STEP_ORDER}, parentSpanId = '' AND output != ''), argMaxIf(output, ${STEP_ORDER}, output != '' AND spanType NOT IN ('tool', 'retrieval'))), 1, 280) AS outputPreview`;
 
-export async function tinybirdRows<T>(sql: string): Promise<T[]> {
-  const res = await analyticsSql(sql);
+export async function tinybirdRows<T>(sql: string, settings?: Record<string, string>): Promise<T[]> {
+  const res = await analyticsSql(sql, { settings });
   if (!res.ok) throw new Error(`Analytics query failed: ${res.status} ${await res.text()}`);
   return (await res.json()).data as T[];
 }
@@ -930,11 +930,12 @@ export async function traceTopicInputs(projectId: string, filters: TraceListFilt
 async function traceErrorTexts(projectId: string, filters: TraceListFilters, runIds: string[]) {
   if (!runIds.length) return new Map<string, string>();
   const failed = `${rangeScope(projectId, filters)} AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(",")}) AND ${IS_ERROR}`;
+  // Two lists of up to 2,000 run ids of up to 200 characters pass ClickHouse's default 256 KiB query size.
   const rows = await tinybirdRows<{ runId: string; errorText: string }>(`
     SELECT runId, argMax(${errorEnds("if(errorMessage != '', errorMessage, errorType)")}, tuple(errorMessage != '', ${STEP_ORDER})) AS errorText
     FROM ${uniqueSpans(failed)}
     WHERE (runId, spanId) NOT IN (SELECT runId, parentSpanId FROM spans WHERE ${failed})
-    GROUP BY runId`);
+    GROUP BY runId`, { max_query_size: "8388608" });
   return new Map(rows.map((row) => [row.runId, dropCutWords(String(row.errorText ?? ""))]));
 }
 

@@ -244,6 +244,18 @@ def test_a_step_whose_cost_is_not_a_number_is_sent_with_its_cost_unknown(client,
     assert client.sent[-1]["costUsd"] == 0.2 and "costUnknown" not in client.sent[-1]["metadata"]
 
 
+def test_a_cost_function_that_raises_returns_the_answer_and_calls_the_model_once(client):
+    errors = []
+    client.on_error = errors.append
+    calls = []
+    policy = uncoil.RuntimePolicy(enforcement_mode="enforce", fallback_chain=["backup"])
+    result = client.orchestrate(policy=policy, call=lambda model, token: calls.append(model) or "ok", model="unpriced", calculate_cost=lambda result, model: {}[model])
+    assert result == "ok" and calls == ["unpriced"]
+    assert len(client.sent) == 1 and client.sent[0]["spanType"] == "llm_call"
+    assert client.sent[0]["metadata"]["costUnknown"] is True and "costUsd" not in client.sent[0]
+    assert [e.code for e in errors] == ["bad_number"] and "KeyError" in str(errors[0])
+
+
 def test_trace_agent_identity_applies_to_every_step_with_a_shared_client(client):
     @uncoil.trace_agent(client=client, name="answer", session_id="s9", end_user_id="u9", tags=["t"])
     def answer():

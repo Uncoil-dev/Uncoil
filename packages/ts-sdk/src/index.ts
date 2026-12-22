@@ -974,7 +974,14 @@ export class UncoilClient {
         try {
           const result = await call(currentModel, controller.signal);
           const latencyMs = Date.now() - startTime;
-          const costUsd = calculateCost ? calculateCost(result, currentModel) : 0;
+          let costUsd = 0;
+          if (calculateCost) {
+            // The model already answered, so a cost function that throws must not look like a failed call and run it again.
+            try { costUsd = calculateCost(result, currentModel); } catch (error) {
+              costUsd = Number.NaN;
+              this.report(new UncoilError("bad_number", `calculateCost threw (${error instanceof Error ? error.message : String(error)}) for ${currentModel}, so the step was sent with its cost marked unknown and does not count toward a cost cap.`, "Fix the cost function. A model with no price in your table is a common cause."));
+            }
+          }
 
           if (latencyTimer) clearTimeout(latencyTimer);
 

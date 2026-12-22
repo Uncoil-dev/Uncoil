@@ -1073,8 +1073,15 @@ class UncoilClient:
 
                     result = _run_with_timeout(attempt_call, timeout)
                     latency_ms = int((time.time() - start_time) * 1000)
-                    # None when the function gave no usable number (NaN, infinite, None): the cost is unknown, not $0.
-                    cost_usd = _finite_number(calculate_cost(result, current_model), False, self) if calculate_cost else 0
+                    # None when the function gave no usable number (NaN, infinite, None) or raised: the cost is unknown, not $0.
+                    cost_usd: Optional[Union[int, float]] = 0
+                    if calculate_cost:
+                        # The model already answered, so an error here must not look like a failed call and run it again.
+                        try:
+                            cost_usd = _finite_number(calculate_cost(result, current_model), False, self)
+                        except Exception as cost_error:
+                            cost_usd = None
+                            self._report(UncoilError("bad_number", f"calculate_cost raised {type(cost_error).__name__} ({cost_error}) for {current_model}, so the step was sent with its cost marked unknown and does not count toward a cost cap.", "Fix the cost function. A model with no price in your table is a common cause."))
 
                     # Report actual cost to server
                     if policy.enforcement_mode == "enforce" and cost_usd:

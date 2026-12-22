@@ -76,6 +76,19 @@ describe("Step.set", () => {
     expect(errors).toEqual(["bad_number"]);
   });
 
+  it("returns the answer and calls the model once when calculateCost throws", async () => {
+    const errors: string[] = [];
+    const c = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", onError: (e) => errors.push(e.message) });
+    const policy = { enforcementMode: "enforce" as const, fallbackChain: ["backup"], retryPolicy: { maxAttempts: 2, backoffMs: 0, backoffMultiplier: 1, retryableErrors: [] } };
+    const call = vi.fn(async () => "ok");
+    await expect(c.orchestrate({ policy, model: "unpriced", input: "hi", call, calculateCost: () => { throw new Error("no price"); } })).resolves.toBe("ok");
+    await flush();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ spanType: "llm_call", metadata: { costUnknown: true } });
+    expect(errors).toEqual([expect.stringContaining("calculateCost threw (no price) for unpriced")]);
+  });
+
   it("keeps earlier values when a later call passes undefined", async () => {
     await span("chat", (step) => {
       step.set({ model: "claude-test", inputTokens: 12, outputTokens: 4, costUsd: 0.25 });

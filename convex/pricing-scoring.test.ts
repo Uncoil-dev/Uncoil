@@ -146,7 +146,6 @@ test("resolveCost orders reported, known zero, project prices, list prices, and 
   assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "unpriced" });
   for (const bad of [NaN, Infinity, -1]) assert.deepEqual(resolveCost(bad, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "unpriced" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "none" });
-  assert.deepEqual(resolveCost(undefined, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "none" });
 });
 
 test("withCostSource marks unknown prices and drops a mark the sender set", () => {

@@ -12,7 +12,7 @@ describe("navigation context", () => {
     expect(safeRelativePath("/\\evil.example", "/sign-in")).toBe("/sign-in");
   });
 
-  it("rejects dot segments that resolve to another host", () => {
+  it("checks the resolved path as well as the one it was given", () => {
     for (const path of ["/..//evil.example", "/.//evil.example", "/%2e%2e//evil.example", "/a/..//evil.example"]) {
       expect(safeRelativePath(path, "/sign-in"), path).toBe("/sign-in");
     }

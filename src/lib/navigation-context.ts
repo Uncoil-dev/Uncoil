@@ -7,7 +7,7 @@ export function safeRelativePath(value: string | null | undefined, fallback = "/
   try {
     const url = new URL(candidate, "https://uncoil.invalid");
     if (url.origin !== "https://uncoil.invalid") return fallback;
-    // "/..//host" resolves to "//host", which a browser opens as another site.
+    // The resolved path has to stay on this site too.
     if (url.pathname.startsWith("//")) return fallback;
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {

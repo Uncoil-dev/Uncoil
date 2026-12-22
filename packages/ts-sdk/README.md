@@ -152,6 +152,10 @@ const support = traceAgent(
 );
 ```
 
+With `traceIncludeSensitiveData: false` that SDK leaves out inputs, and in most versions token usage, so the loop stop,
+`maxCostUsd` and `maxTokens` do not work there; step and time limits do. Its runs also end at 10 turns by default,
+usually before the loop stop acts: set `loop: { maxToolRepeats: 3 }` or raise `maxTurns`.
+
 If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats in a row (10 when model calls come in between), with no remote kill switch. Pass a policy object to set your own values.
 
 - **Cost cap:** `maxCostUsd`, `maxTokens`, `maxSteps` and `maxDurationMs`. Before each step the guard

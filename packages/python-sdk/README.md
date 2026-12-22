@@ -149,6 +149,10 @@ class StopWithGuard(RunHooks):
 result = await Runner.run(agent, question, hooks=StopWithGuard())
 ```
 
+With `trace_include_sensitive_data=False` that SDK leaves out inputs, so the loop stop cannot see repeated calls; the
+other limits still work. Its runs also end at 10 turns by default, usually before the loop stop acts: set
+`loop={"max_tool_repeats": 3}` or raise `max_turns`.
+
 If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats in a row (10 when model calls come in between), with no remote kill switch. Pass a policy object to set your own values.
 
 To try limits on production traffic first, set `dry_run=True` on the policy. The guard never raises: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `on_stop` and prints one line to stderr, and the run carries on.

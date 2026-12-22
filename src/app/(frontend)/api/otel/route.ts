@@ -209,6 +209,13 @@ function semconvMessages(value: string, isInput: boolean): string {
   return messages.length === 1 ? messages[0].content : JSON.stringify(messages);
 }
 
+// `gen_ai.operation.name` says what a GenAI step did. Other operations fall back to the span kind.
+const GENAI_OPERATION_TYPES = new Map([
+  ["chat", "llm_call"], ["text_completion", "llm_call"], ["generate_content", "llm_call"], ["embeddings", "llm_call"],
+  ["execute_tool", "tool_call"],
+  ["invoke_agent", "internal"], ["create_agent", "internal"], ["invoke_workflow", "internal"],
+]);
+
 // Indexed message attributes: OpenInference (`llm.input_messages.0.message.content`) and
 // OpenLLMetry (`gen_ai.prompt.0.content`, `gen_ai.completion.0.content`).
 const INDEXED_MESSAGE_KEY = /^(?:llm\.(input|output)_messages\.(\d+)\.message\.(role|content)|gen_ai\.(prompt|completion)\.(\d+)\.(role|content))$/;
@@ -380,6 +387,16 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         break;
       case "gen_ai.output.messages":
         output = semconvMessages(val, false);
+        break;
+      case "gen_ai.tool.call.arguments":
+        input ??= val;
+        break;
+      case "gen_ai.tool.call.result":
+        output ??= val;
+        break;
+      case "gen_ai.operation.name":
+        spanType ??= GENAI_OPERATION_TYPES.get(val);
+        metadata[attr.key] = val;
         break;
       case "ai.tool.name":
       case "gen_ai.tool.name":
@@ -633,7 +650,10 @@ async function handlePost(request: NextRequest) {
         // A root span (no parent) closes its trace, so it is kept even when empty and
         // sent as run_end, or error when it failed, so the run stops showing as running.
         const isRootSpan = !otelSpan.parentSpanId;
-        if (!input && !output && !isRootSpan) continue; // skip empty child spans
+        // A model, tool or agent step counts even without content: exporters and routers can strip prompts and
+        // results, and a missing step also breaks the nesting under it. Other empty child spans are skipped.
+        const isAgentStep = Boolean(attrs.spanType || attrs.toolName || attrs.modelId);
+        if (!input && !output && !isRootSpan && !isAgentStep) continue;
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
@@ -682,10 +702,8 @@ async function handlePost(request: NextRequest) {
           stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
-          // The root span is stamped with its end time, which becomes the run's finish time.
-          createdAt: isRootSpan
-            ? nanoToIso(otelSpan.endTimeUnixNano, otelSpan.startTimeUnixNano)
-            : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
+          // Every step is stamped with its start time; the run's finish time is worked out from start plus latency.
+          createdAt: nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };
 
         pending.push(payload);

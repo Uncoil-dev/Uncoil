@@ -7,7 +7,6 @@ import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
-import { SETUP_CHECK_PREFIXES } from "./onboarding-runs";
 import { topicRunIds } from "./trace-topics";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
 import type { RunLabelRow } from "./run-labels";
@@ -130,7 +129,7 @@ export function clampDays(days: number, fallback = 30, maxDays = 365) {
 
 // The spans table stores DateTime at second precision. Keep the fractional part
 // alongside the row so two steps in one second can still be read in start order.
-const START_MS = "uncoil.start_ms";
+export const START_MS = "uncoil.start_ms";
 const STEP_ORDER = `tuple(createdAt, JSONExtractUInt(metadata, '${START_MS}'), spanId)`;
 
 function encodeSpan(span: Parameters<typeof ingestSpan>[0]) {
@@ -526,7 +525,7 @@ const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(r
   '[[:space:]]+', ' ')), 120)`;
 /** Id of an error group: the same failure (step, error type, cleaned message) gets the same id. */
 export const ERROR_GROUP_ID = `lower(hex(cityHash64(${ERROR_TOOL}, errorType, ${ERROR_MESSAGE_KEY})))`;
-const STEP_TYPE = `transform(lower(spanType), [${Object.keys(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], [${Object.values(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], lower(spanType))`;
+export const STEP_TYPE = `transform(lower(spanType), [${Object.keys(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], [${Object.values(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], lower(spanType))`;
 const STEP_NAME = `multiIf(toolName != '', toolName, modelId != '', modelId, traceName != '', traceName, spanType != '', spanType, 'span')`;
 /** A step that does work itself: not the run's root and not an agent/chain step that only wraps other steps (its time includes theirs). */
 const WORK_STEP = `(parentSpanId != '' AND ${STEP_TYPE} != 'agent')`;
@@ -690,39 +689,6 @@ export async function getRunSummary(projectId: string, runId: string, options: L
   if (!rows.length) return null;
   const range = { fromMs: 0, toMs: Date.now() + 86_400_000 };
   return (await withExtraColumns(projectId, { ...range }, rows, options))[0] ?? null;
-}
-
-/** How a provider message carries the result of a tool the agent ran: OpenAI chat, OpenAI Responses, Anthropic and the Vercel AI SDK. */
-const TOOL_RESULT = '"role":\\\\s*"tool"|"type":\\\\s*"(function_call_output|tool_result)"';
-
-export type NewestAgentRun = {
-  runId: string; name: string; startedAt: string; steps: number; toolSteps: number;
-  /** The run is one bare model call the SDK gave its own run, because no agent run was open around it. */
-  bareCall: boolean;
-  /** Tool results appeared in the model input during the run, but no tool step was recorded. */
-  missingTools: boolean;
-};
-
-/** The newest run of the last 7 days that came from the project's own agent, or null. Setup checks and test traces are left out. */
-export async function newestAgentRun(projectId: string): Promise<NewestAgentRun | null> {
-  const ownRuns = SETUP_CHECK_PREFIXES.map((prefix) => `NOT startsWith(runId, '${sqlString(prefix)}')`).join(" AND ");
-  const isModelCall = `${STEP_TYPE} = 'llm'`;
-  // Earlier turns can already hold tool results, so only results added while the run went on count.
-  const results = `countMatches(input, '${TOOL_RESULT}')`;
-  const rows = await tinybirdRows<Record<string, string | number>>(`
-    SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS name, min(createdAt) AS startedAt, count() AS steps,
-      countIf(${STEP_TYPE} = 'tool') AS toolSteps,
-      max(JSONExtractBool(metadata, 'implicitRoot')) AS bareCall,
-      maxIf(${results}, ${isModelCall}) > minIf(${results}, ${isModelCall}) AS toolResults
-    FROM ${uniqueSpans(`projectId = '${sqlString(projectId)}' AND createdAt >= now() - INTERVAL 7 DAY AND environment != 'sample' AND ${ownRuns}`)}
-    GROUP BY runId ORDER BY min(${STEP_ORDER}) DESC LIMIT 1`);
-  const row = rows[0];
-  if (!row) return null;
-  const toolSteps = Number(row.toolSteps);
-  return {
-    runId: String(row.runId), name: String(row.name), startedAt: `${String(row.startedAt).replace(" ", "T")}Z`, steps: Number(row.steps), toolSteps,
-    bareCall: Number(row.bareCall) === 1, missingTools: toolSteps === 0 && Number(row.toolResults) === 1,
-  };
 }
 
 const TRACE_ROW_NUMBERS = ["durationMs", "spanCount", "errorCount", "totalCostUsd", "inputTokens", "outputTokens"] as const;

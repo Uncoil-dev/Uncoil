@@ -13,7 +13,7 @@ vi.mock("@/lib/cli-login", () => ({
   requestIp: () => "1.1.1.1",
 }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: async () => undefined }));
-vi.mock("@/lib/tinybird", () => ({
+vi.mock("@/lib/newest-agent-run", () => ({
   newestAgentRun: async (projectId: string) => {
     if (state.agentRun instanceof Error) throw state.agentRun;
     return state.agentRun && { ...(state.agentRun as object), projectId };

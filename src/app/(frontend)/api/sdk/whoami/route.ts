@@ -4,7 +4,7 @@ import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/
 import { lookupProjectByKeyHash } from "@/lib/api-key-auth";
 import { overLimit, requestIp } from "@/lib/cli-login";
 import { reportHandledError } from "@/lib/crash-report";
-import { newestAgentRun } from "@/lib/tinybird";
+import { newestAgentRun } from "@/lib/newest-agent-run";
 import { scopeAllows } from "../../../../../../convex/apiKeyAccess.ts";
 
 export const dynamic = "force-dynamic";

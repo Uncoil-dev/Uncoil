@@ -7,17 +7,18 @@ type StoredRow = { spanId: string; runId: string; parentSpanId: string; createdA
 
 // The route, the span pipeline, the plan limits and the Convex run summary run for real here; only the services behind them are replaced.
 const services = vi.hoisted(() => ({
-  convex: null as unknown, stored: [] as StoredRow[], storageDownFor: "", trackingDown: false, problems: [] as string[],
+  convex: null as unknown, stored: [] as StoredRow[], storageDownFor: "", trackingDown: false, lookupDown: false, storing: Promise.resolve(), problems: [] as string[],
   counters: new Map<string, number>(), claims: new Set<string>(),
 }));
 vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
 vi.mock("@/lib/tinybird", () => ({
   ingestSpan: async (row: StoredRow) => {
+    await services.storing;
     if (row.spanId === services.storageDownFor) throw new Error("storage down");
     services.stored.push(row);
   },
-  getStoredUsage: async () => services.stored.map((row) => ({ ...row, traceId: row.metadata["otel.trace_id"] })),
+  getStoredUsage: async () => services.lookupDown ? Promise.reject(new Error("lookup down")) : services.stored.map((row) => ({ ...row, traceId: row.metadata["otel.trace_id"] })),
 }));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: async () => undefined } }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: async (where: string) => { services.problems.push(where); } }));
@@ -62,7 +63,7 @@ let keys = 0;
 beforeEach(async () => {
   t = convexTest(schema, import.meta.glob("../../../../../convex/**/*.ts"));
   services.convex = t;
-  Object.assign(services, { stored: [], storageDownFor: "", trackingDown: false, problems: [], counters: new Map(), claims: new Set() });
+  Object.assign(services, { stored: [], storageDownFor: "", trackingDown: false, lookupDown: false, storing: Promise.resolve(), problems: [], counters: new Map(), claims: new Set() });
   // The route remembers keys between requests, so each test sends with its own.
   sender = `uncoil_sk_live_eu_duration_${++keys}`;
   await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: hashApiKey(sender), apiKeyStatus: "active" }));
@@ -144,6 +145,31 @@ test.each([
   expect(total("costUsd")).toBeCloseTo(calls * 0.0075, 6);
   const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(row.totalCostUsd).toBeCloseTo(calls * 0.0075, 6);
+});
+
+const storedCost = () => services.stored.reduce((sum, row) => sum + row.costUsd, 0);
+
+test("a retry that overlaps the first send does not count the model calls again on the agent", async () => {
+  const calls = Array.from({ length: 6 }, (_, i) => genAi(`call${i}`, "agent", "chat", 1));
+  const whole = [...calls, genAi("agent", undefined, "invoke_agent", 6)];
+  let finishStoring = () => {};
+  services.storing = new Promise<void>((resolve) => { finishStoring = resolve; });
+  const first = send(...whole);
+  await vi.waitFor(() => expect(services.claims.size).toBeGreaterThan(0));
+  const retry = send(...whole);
+  await vi.waitFor(() => expect(services.claims.size).toBe(whole.length));
+  finishStoring();
+  await Promise.all([first, retry]);
+  expect(services.stored).toHaveLength(whole.length);
+  expect(storedCost()).toBeCloseTo(0.045, 6);
+});
+
+test("a resent model call is still taken off its agent when the stored steps cannot be read", async () => {
+  await send(m1);
+  services.lookupDown = true;
+  await send(m1, loop, genAi("agent", undefined, "invoke_agent", 1));
+  expect(services.problems.splice(0)).toEqual(["POST /api/otel stored usage"]);
+  expect(storedCost()).toBeCloseTo(0.0075, 6);
 });
 
 // Two turns of one conversation: a trace each, joined into one run by `ai.run.id`.

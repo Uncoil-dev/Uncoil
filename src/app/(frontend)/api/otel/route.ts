@@ -744,12 +744,13 @@ async function handlePost(request: NextRequest) {
       await reportHandledError("POST /api/otel stored usage", error);
       return [];
     });
-    const inRequest = new Set(pending.map((span) => span.spanId));
+    // Resent steps count here too: another request may still be storing them, so the lookup can miss them.
+    const inRequest = new Set(mapped.map((span) => span.spanId));
     for (const [runId, agents] of agentsWithUsage) {
       const earlier = stored.filter((step) => step.runId === runId && !inRequest.has(step.spanId));
       for (const step of earlier) traceBySpan.set(step, step.traceId ? `otel_${step.traceId}` : step.runId);
       const parents = new Map([...earlier.map((step): [string, string] => [step.spanId, step.parentSpanId]), ...parentsInRequest]);
-      takeOffUsageInside(agents, [...earlier, ...pending.filter((span) => span.runId === runId)], parents, (step) => traceBySpan.get(step) ?? "");
+      takeOffUsageInside(agents, [...earlier, ...unique.map(([, span]) => span).filter((span) => span.runId === runId)], parents, (step) => traceBySpan.get(step) ?? "");
     }
   }
 

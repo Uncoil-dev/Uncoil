@@ -1183,13 +1183,14 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
       if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, output: step.output }, reserved);
-      // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped.
-      if (guard?.stopped && options.root) throw new GuardStopError(guard.stopped);
+      // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped. The
+      // exception is a framework that never saw the stop and finished the run: its answer is not thrown away.
+      if (guard?.stopped && options.root && !guard.ranPastStop(result)) throw new GuardStopError(guard.stopped);
       finish();
       return result;
     } catch (caught) {
       // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
-      const error = guard?.stopped && !(caught instanceof GuardStopError) ? new GuardStopError(guard.stopped) : caught;
+      const error = guard?.stopped && !guard.ranPastStop() && !(caught instanceof GuardStopError) ? new GuardStopError(guard.stopped) : caught;
       if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, error: caught ?? 'Unknown error' }, reserved);
       finish(error ?? new Error('Unknown error'));
       throw error;

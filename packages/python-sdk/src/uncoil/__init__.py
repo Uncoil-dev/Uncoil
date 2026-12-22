@@ -1312,8 +1312,9 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         yield current
         if guard_state and not root:
             guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "output": current.output}, reserved)
-        # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped.
-        if guard_state and root and guard_state.stopped: raise GuardStopError(guard_state.stopped)
+        # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped. The exception
+        # is a framework that never saw the stop and finished the run: its answer is not thrown away.
+        if guard_state and root and guard_state.stopped and not guard_state.ran_past_stop: raise GuardStopError(guard_state.stopped)
     except BaseException as exc:
         # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
         if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
@@ -1321,7 +1322,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         if guard_state and not root:
             guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "error": exc}, reserved)
         # A failure caused by the guard surfaces as GuardStopError, so callers always get the receipt.
-        if guard_state and root and guard_state.stopped and not isinstance(exc, (GuardStopError, GeneratorExit, KeyboardInterrupt)):
+        if guard_state and root and guard_state.stopped and not guard_state.ran_past_stop and not isinstance(exc, (GuardStopError, GeneratorExit, KeyboardInterrupt)):
             error = GuardStopError(guard_state.stopped)
             error.__cause__ = exc
             raise error

@@ -23,6 +23,12 @@ type TraceState = {
   sentErrors: Set<string>;
 };
 
+/** Without its real cause, every failure of every tool reads the same, so the text cannot show a repeat. */
+function hidesCause(failure: Value, shown: string): boolean {
+  const cause = failure.data?.error;
+  return typeof cause !== "string" || !cause || cause === "Error" || /\bredacted\b/i.test(cause) || !shown.includes(cause);
+}
+
 /**
  * Tracing processor for the OpenAI Agents SDK for JavaScript (`@openai/agents`). Register it once:
  *
@@ -43,7 +49,7 @@ export class UncoilTracingProcessor {
   constructor(private options: IntegrationOptions = {}) {}
 
   private begin(runId: string, id: string, parent: string | undefined, type: string, name: string, model: string, input?: unknown) {
-    const step = observation("openai-agents", model, input, this.options, { runId, spanId: id, parentSpanId: parent, root: parent === undefined, type, name });
+    const step = observation("openai-agents", model, input, this.options, { runId, spanId: id, parentSpanId: parent, root: parent === undefined, type, name, reportOnly: true, lateInput: true });
     Object.assign(step.data, this.traces.get(runId)?.identity);
     this.steps.set(id, step);
   }
@@ -188,7 +194,8 @@ export class UncoilTracingProcessor {
       const extra = Object.fromEntries(["handoffs", "tools", "output_type"].filter((key) => data[key]?.length).map((key) => [key, data[key]]));
       step.data.metadata = { ...step.data.metadata, ...extra };
     }
-    step.finish(data.output ?? response?.output, failure);
+    // The SDK leaves the input empty when sensitive data is off; a call without arguments has "{}".
+    step.finish(data.output ?? response?.output, failure, false, { input: input?.length ? input : undefined, vagueError: failure && hidesCause(span.error, failure.message) });
   }
 
   async shutdown() {

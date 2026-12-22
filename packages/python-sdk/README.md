@@ -132,6 +132,23 @@ except uncoil.StepLimitError:
 Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
 wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
 
+The OpenAI Agents SDK ignores errors from tracing processors, so raise the stop from its run hooks. Without them a
+limit is recorded and a warning printed, but the run goes on and returns its answer. A repeated tool call is noticed
+one model call later there, because the SDK reports the tool's input late:
+
+```python
+from agents import RunHooks, Runner
+
+class StopWithGuard(RunHooks):
+    async def on_llm_start(self, *args):
+        guard = uncoil.current_guard()
+        if guard and guard.stopped:
+            raise uncoil.GuardStopError(guard.stopped)
+
+# inside the guarded run
+result = await Runner.run(agent, question, hooks=StopWithGuard())
+```
+
 If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
 
 To try limits on production traffic first, set `dry_run=True` on the policy. The guard never raises: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `on_stop` and prints one line to stderr, and the run carries on.
@@ -144,7 +161,8 @@ To try limits on production traffic first, set `dry_run=True` on the policy. The
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited.
 - **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
   run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
-  long numbers are ignored when comparing, so near-identical calls count as repeats.
+  long numbers are ignored when comparing, so near-identical calls count as repeats. Model turns between identical
+  tool calls do not hide the loop.
 - **Kill switch:** `kill_run(run_id)`, `kill_agent(name)` or `kill_all()` stop runs at once; a killed agent
   refuses new runs until you call `resume_agent(name)` or `resume_all()`. A step already running cannot be
   interrupted, so watch `current_guard().stopped_event` in long calls; the run ends as stopped when the step returns.

@@ -5,7 +5,13 @@
 
 export type GuardPrimitive = "cost_cap" | "loop_stop" | "kill_switch";
 
-export interface GuardStep { name: string; type: string; input?: unknown }
+export interface GuardStep {
+  name: string;
+  type: string;
+  input?: unknown;
+  /** The framework only reports the input once the step has ended, so a repeat is noticed when the next step starts. */
+  lateInput?: boolean;
+}
 
 export interface GuardStepResult {
   costUsd?: number;
@@ -13,6 +19,8 @@ export interface GuardStepResult {
   outputTokens?: number;
   output?: unknown;
   error?: unknown;
+  /** The error text says nothing about the cause, so it only counts as the same error for the same step and input. */
+  vagueError?: boolean;
 }
 
 export interface GuardPolicy {
@@ -179,6 +187,8 @@ export function fingerprint(value: unknown): string {
   return hash(text);
 }
 
+const isTool = (type: string) => type === "tool" || type === "retrieval";
+
 function errorText(error: unknown) {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
@@ -255,6 +265,11 @@ export class SpendGuard {
   private steps = 0;
   private trail: GuardTrailEntry[] = [];
   private window: GuardTrailEntry[] = [];
+  /** Tool steps only: a model turn between two identical tool calls does not make them progress. */
+  private toolWindow: GuardTrailEntry[] = [];
+  private recorded = 0;
+  /** Set when a step reported by a framework finished after the stop, which means the framework never saw the stop. */
+  private outran?: "llm" | "tool";
   private lastCheckpoint?: unknown;
   private receipt?: GuardReceipt;
   /** Dry run: the first stop the guard would have made. The run is never stopped. */
@@ -339,6 +354,23 @@ export class SpendGuard {
   /** In dry-run mode, the first stop the guard would have made, if any. */
   get wouldHaveStopped(): GuardReceipt | undefined { return this.wouldStop; }
 
+  /** A framework that only reports its steps finished one after the stop: nothing refused it. */
+  noteOutran(type: string) {
+    if (!this.receipt) return;
+    // Only a model call shows the signal is missing: a tool may simply ignore it.
+    if (type === "llm" && this.outran !== "llm") console.warn("Uncoil Spend Guard: a limit was reached, but the agent framework kept going. Pass it the guard's signal, for example run(agent, input, { signal: currentGuard()?.signal }), so the run can be stopped.");
+    if (this.outran !== "llm") this.outran = type === "llm" ? "llm" : "tool";
+  }
+
+  /**
+   * True when a stop never reached the agent framework, so the run went on and `result` is its real answer.
+   * A model call that finished after the stop proves it. A tool can also finish while the run is being cancelled,
+   * so then there has to be a result as well. A kill switch always ends the run as stopped.
+   */
+  ranPastStop(result?: unknown): boolean {
+    return this.receipt !== undefined && this.receipt.primitive !== "kill_switch" && (this.outran === "llm" || (this.outran === "tool" && result !== undefined));
+  }
+
   /** Save the latest state worth keeping; it is attached to the receipt if the run is stopped. */
   checkpoint(state: unknown) { this.lastCheckpoint = state; }
 
@@ -405,40 +437,58 @@ export class SpendGuard {
     this.maxStepCost = Math.max(this.maxStepCost, cost);
     this.tokens += (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0);
     const error = result.error === undefined ? undefined : errorText(result.error);
+    // Calls whose input or result was not recorded may all be different, so they never count as repeats across model turns.
+    const unknownInput = step.input === undefined || step.input === null || step.input === "";
+    const unknown = unknownInput || (error === undefined && (result.output === undefined || result.output === null));
+    const unique = `unknown:${++this.recorded}`;
     const entry: GuardTrailEntry = {
       name: step.name, type: step.type,
-      signature: fingerprint([step.type, step.name, step.input]),
+      signature: step.lateInput && unknownInput ? unique : fingerprint([step.type, step.name, step.input]),
       outcome: error ? `error:${fingerprint(error)}` : fingerprint(result.output),
       ...(cost ? { costUsd: cost } : {}), ...(error ? { error: error.slice(0, 300) } : {}),
     };
+    if (error && result.vagueError) entry.outcome = `error:${entry.signature}`;
     this.trail = [...this.trail, entry].slice(-TRAIL_SIZE);
-    if (this.policy.loop !== false) this.window = [...this.window, entry].slice(-(this.policy.loop?.window ?? 20));
+    if (this.policy.loop === false) return;
+    const size = this.policy.loop?.window ?? 20;
+    this.window = [...this.window, entry].slice(-size);
+    if (isTool(step.type)) this.toolWindow = [...this.toolWindow, unknown ? { ...entry, signature: unique } : entry].slice(-size);
   }
 
   /**
    * Trips when the next step would continue a cycle (period 1 to 4) that already ran `maxRepeats` times with
-   * the same results, or when the last `maxRepeats` failures in the window all share one error.
+   * the same results, or when the last `maxRepeats` failures in the window all share one error. Tool steps are
+   * also compared on their own, because the model turns between them differ every time.
    */
   private checkLoop(step: GuardStep) {
     if (this.policy.loop === false) return;
     // Fewer than two repeats would stop ordinary retries, so smaller values are raised to 2.
     const repeats = Math.max(2, Math.floor(this.policy.loop?.maxRepeats ?? 3) || 3);
-    const next = fingerprint([step.type, step.name, step.input]);
-    const w = this.window;
+    if (step.lateInput) {
+      // This step's input is not known yet, so look at whether the last one already went past the limit.
+      for (const w of [this.window, this.toolWindow]) if (w.length) this.checkCycle(step, w.slice(0, -1), w[w.length - 1], repeats);
+    } else {
+      const next = { name: step.name, signature: fingerprint([step.type, step.name, step.input]) };
+      this.checkCycle(step, this.window, next, repeats);
+      if (isTool(step.type)) this.checkCycle(step, this.toolWindow, next, repeats);
+    }
+    const last = this.window.filter((e) => e.error).slice(-repeats);
+    if (last.length === repeats && last.every((e) => e.outcome === last[0].outcome)) {
+      this.limit(step, "repeated_error", repeats, repeats, `The run hit the same error ${repeats} times: ${last[0].error}`, "loop_stop");
+    }
+  }
+
+  private checkCycle(step: GuardStep, w: GuardTrailEntry[], next: { name: string; signature: string; outcome?: string }, repeats: number) {
     for (let period = 1; period <= MAX_PERIOD; period++) {
       const span = period * repeats;
       if (w.length < span) break;
       const tail = w.slice(-span);
       const cyclic = tail.every((e, i) => i < period || (e.signature === tail[i - period].signature && e.outcome === tail[i - period].outcome));
-      if (cyclic && tail[span - period].signature === next) {
+      const due = tail[span - period];
+      if (cyclic && due.signature === next.signature && (next.outcome === undefined || next.outcome === due.outcome)) {
         this.limit(step, period === 1 ? "repeated_action" : "action_cycle", repeats, repeats,
-          period === 1 ? `"${step.name}" already ran ${repeats} times in a row with the same result.` : `The run is cycling through the same ${period} steps with the same results.`, "loop_stop");
+          period === 1 ? `"${next.name}" already ran ${repeats} times in a row with the same result.` : `The run is cycling through the same ${period} steps with the same results.`, "loop_stop");
       }
-    }
-    const errors = w.filter((e) => e.error);
-    const last = errors.slice(-repeats);
-    if (last.length === repeats && last.every((e) => e.outcome === last[0].outcome)) {
-      this.limit(step, "repeated_error", repeats, repeats, `The run hit the same error ${repeats} times: ${last[0].error}`, "loop_stop");
     }
   }
 

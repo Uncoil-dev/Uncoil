@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 from urllib.parse import urlsplit
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
-from .guard import GuardStep, _current as _current_guard
+from .guard import GuardStep, GuardStopError, _current as _current_guard
 from .privacy import with_error_code
 
 
@@ -44,8 +44,14 @@ class Observation:
         counts_as_step = not scope or (not scope.get("root") and scope.get("type", "llm_call") in ("llm_call", "tool_call"))
         self.guard = _current_guard.get() if counts_as_step else None
         is_tool = scope.get("type") == "tool_call"
-        self.guard_step = GuardStep(scope.get("name") if is_tool and scope.get("name") else "%s.%s" % (provider, model or "call"), "tool" if is_tool else "llm", input_data)
-        self.reserved = self.guard.before_step(self.guard_step) if self.guard else 0
+        self.guard_step = GuardStep(scope.get("name") if is_tool and scope.get("name") else "%s.%s" % (provider, model or "call"), "tool" if is_tool else "llm", input_data, scope.get("late_input", False))
+        # Some frameworks drop errors raised in their tracing hooks, so there a guard stop is noted instead of raised.
+        self.report_only = scope.get("report_only", False)
+        self.reserved = 0
+        try:
+            if self.guard: self.reserved = self.guard.before_step(self.guard_step)
+        except GuardStopError:
+            if not self.report_only: raise
 
     def usage(self, raw, model=None):
         usage = _dict(raw)
@@ -118,12 +124,14 @@ class Observation:
             self.finish(error=RuntimeError(message or (event["message"] if isinstance(event.get("message"), str) else None) or "Provider stream failed"))
         return text
 
-    def finish(self, output=None, error=None, cancelled=False, ended_at=None):
+    def finish(self, output=None, error=None, cancelled=False, ended_at=None, vague_error=False):
+        """`vague_error` tells the run's guard that the error text hides its cause, so it cannot show a repeat."""
         if self.ended: return
         self.ended = True
         self.data["latencyMs"] = int(((ended_at or time.time()) - self.started) * 1000)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
-        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.calls if self.calls is not None else streamed
+        result = output if output is not None else self.calls if self.calls is not None else streamed
+        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else result
         self.data["metadata"]["cancelled"] = cancelled
         if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.
@@ -134,8 +142,9 @@ class Observation:
             if error is not None:
                 self.data["metadata"] = with_error_code(self.data["metadata"], error)
         if self.guard:
+            if self.report_only and error is None and not cancelled: self.guard.note_outran()
             self.guard.after_step(self.guard_step, dict(cost_usd=self.data.get("costUsd"), input_tokens=self.data.get("inputTokens"), output_tokens=self.data.get("outputTokens"),
-                                                         output=self.data["output"], error=error if error is not None else RuntimeError("cancelled") if cancelled else None), self.reserved)
+                                                         output=result, error=error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error=vague_error), self.reserved)
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
         try: self.client.ingest(**self.data)
         except Exception: pass

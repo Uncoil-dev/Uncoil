@@ -6,6 +6,7 @@ import {
   integrationPayload,
   type SpanData,
 } from "../index";
+import type { GuardStep } from "../guard";
 import { withErrorCode } from "../privacy";
 /** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
 function randomUUID(): string {
@@ -44,6 +45,10 @@ export function observation(
     root?: boolean;
     type?: string;
     name?: string;
+    /** The framework drops errors thrown by its tracing hooks, so a guard stop is noted here instead of thrown. */
+    reportOnly?: boolean;
+    /** The framework fills in the input after the step has started; `finish` takes it. */
+    lateInput?: boolean;
   },
 ) {
   const context = currentTraceContext(),
@@ -58,8 +63,17 @@ export function observation(
   // enclosing agent, trace and chain spans are not steps.
   const countsAsStep = !scope || (!scope.root && (scope.type === "llm_call" || scope.type === "tool_call"));
   const guard = countsAsStep ? context?.guard : undefined;
-  const guardStep = { name: provider === "tool" ? model : `${provider}.${model || "call"}`, type: provider === "tool" ? "tool" : "llm", input };
-  const reserved = guard ? guard.beforeStep(guardStep) : 0;
+  const scopedTool = scope?.type === "tool_call";
+  const guardStep: GuardStep = {
+    name: provider === "tool" ? model : (scopedTool && scope.name) || `${provider}.${model || "call"}`,
+    type: provider === "tool" || scopedTool ? "tool" : "llm", input, lateInput: scope?.lateInput,
+  };
+  let reserved = 0;
+  try {
+    if (guard) reserved = guard.beforeStep(guardStep);
+  } catch (stop) {
+    if (!scope?.reportOnly) throw stop;
+  }
   const start = Date.now();
   let ended = false;
   const data: SpanData = {
@@ -114,7 +128,8 @@ export function observation(
     token() {
       data.ttftMs ??= Date.now() - start;
     },
-    finish(output?: unknown, error?: unknown, cancelled = false) {
+    /** `guardFacts` is for the run's guard only and is not recorded: the late input, and whether the error hides its cause. */
+    finish(output?: unknown, error?: unknown, cancelled = false, guardFacts: { input?: unknown; vagueError?: boolean } = {}) {
       if (ended) return;
       ended = true;
       data.latencyMs = Date.now() - start;
@@ -131,9 +146,11 @@ export function observation(
         );
       }
       data.metadata = { ...withErrorCode(data.metadata, error), cancelled };
+      if (guardFacts.input !== undefined) guardStep.input = guardFacts.input;
+      if (scope?.reportOnly && error === undefined && !cancelled) guard?.noteOutran(guardStep.type);
       guard?.afterStep(guardStep, {
         costUsd: data.costUsd, inputTokens: data.inputTokens, outputTokens: data.outputTokens, output,
-        error: error ?? (cancelled ? new Error("cancelled") : undefined),
+        error: error ?? (cancelled ? new Error("cancelled") : undefined), vagueError: guardFacts.vagueError,
       }, reserved);
       if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";
       safeSend(data);

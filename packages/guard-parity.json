@@ -40,6 +40,22 @@
       { "name": "poll", "type": "tool", "input": "q", "output": "a" }, { "name": "poll", "type": "tool", "input": "q", "output": "b" },
       { "name": "poll", "type": "tool", "input": "q", "output": "c" }, { "name": "poll", "type": "tool", "input": "q" } ],
       "stopAt": null },
+    { "name": "model turns between identical tool calls do not hide the loop", "policy": { "loop": { "maxRepeats": 2 } }, "steps": [
+      { "name": "chat", "type": "llm", "input": 1, "output": "r1" }, { "name": "search", "type": "tool", "input": "q", "output": "none" },
+      { "name": "chat", "type": "llm", "input": 2, "output": "r2" }, { "name": "search", "type": "tool", "input": "q", "output": "none" },
+      { "name": "chat", "type": "llm", "input": 3, "output": "r3" }, { "name": "search", "type": "tool", "input": "q" } ],
+      "stopAt": 5, "primitive": "loop_stop", "reason": "repeated_action", "threshold": 2 },
+    { "name": "another tool or a new input between model turns is progress", "policy": { "loop": { "maxRepeats": 2 } }, "steps": [
+      { "name": "search", "type": "tool", "input": "q", "output": "none" }, { "name": "chat", "type": "llm", "input": 1, "output": "r1" },
+      { "name": "save", "type": "tool", "input": "q", "output": "ok" }, { "name": "search", "type": "tool", "input": "q", "output": "none" },
+      { "name": "chat", "type": "llm", "input": 2, "output": "r2" }, { "name": "search", "type": "tool", "input": "p", "output": "none" },
+      { "name": "search", "type": "tool", "input": "q" } ],
+      "stopAt": null },
+    { "name": "tool calls without a recorded input are not repeats across model turns", "policy": { "loop": { "maxRepeats": 2 } }, "steps": [
+      { "name": "save", "type": "tool", "output": "ok" }, { "name": "chat", "type": "llm", "input": 1, "output": "r1" },
+      { "name": "save", "type": "tool", "output": "ok" }, { "name": "chat", "type": "llm", "input": 2, "output": "r2" },
+      { "name": "save", "type": "tool" } ],
+      "stopAt": null },
     { "name": "a two step cycle stops", "policy": { "loop": { "maxRepeats": 2 } }, "steps": [
       { "name": "a", "type": "tool", "input": 1, "output": "x" }, { "name": "b", "type": "tool", "input": 1, "output": "y" },
       { "name": "a", "type": "tool", "input": 1, "output": "x" }, { "name": "b", "type": "tool", "input": 1, "output": "y" },

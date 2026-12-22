@@ -4,6 +4,7 @@ import contextvars
 import json
 import math
 import re
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -20,6 +21,8 @@ class GuardStep:
     name: str
     type: str
     input: Any = None
+    # The framework only reports the input once the step has ended, so a repeat is noticed when the next step starts.
+    late_input: bool = False
 
 
 @dataclass
@@ -154,6 +157,10 @@ def fingerprint(value: Any) -> str:
     return _hash(re.sub(r"\s+", " ", text).strip())
 
 
+def _is_tool(kind: str) -> bool:
+    return kind in ("tool", "retrieval")
+
+
 def _error_text(error: Any) -> str:
     return f"{type(error).__name__}: {error}" if isinstance(error, BaseException) else str(error)
 
@@ -277,6 +284,10 @@ class SpendGuard:
         self._steps = 0
         self._trail: List[Dict[str, Any]] = []
         self._window: List[Dict[str, Any]] = []
+        # Tool steps only: a model turn between two identical tool calls does not make them progress.
+        self._tool_window: List[Dict[str, Any]] = []
+        self._recorded = 0
+        self._outran = False  # a step reported by a framework finished after the stop, so the framework never saw it
         self._checkpoint: Any = None
         self._receipt: Optional[Dict[str, Any]] = None
         self._would_stop: Optional[Dict[str, Any]] = None  # dry run: the first stop the guard would have made
@@ -294,6 +305,19 @@ class SpendGuard:
     @property
     def stopped(self) -> Optional[Dict[str, Any]]:
         return self._receipt
+
+    def note_outran(self) -> None:
+        """A framework that only reports its steps finished one after the stop: nothing refused it."""
+        with self._lock:
+            if not self._receipt or self._outran: return
+            self._outran = True
+        print("Uncoil Spend Guard: a limit was reached, but the agent framework was not stopped by it. The run will go on unless one of its hooks raises GuardStopError when current_guard().stopped is set.", file=sys.stderr)
+
+    @property
+    def ran_past_stop(self) -> bool:
+        """True when a stop never reached the agent framework, so the run went on and its answer is real. A kill
+        switch always ends the run as stopped."""
+        return self._outran and self._receipt is not None and self._receipt["primitive"] != "kill_switch"
 
     def close(self) -> None:
         """The run has ended: it no longer receives kill switch calls."""
@@ -434,12 +458,22 @@ class SpendGuard:
         raw_cost = result.get("cost_usd")
         cost = float(raw_cost) if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) and math.isfinite(raw_cost) and raw_cost > 0 else 0.0
         error = None if result.get("error") is None else _error_text(result["error"])
+        # Calls whose input or result was not recorded may all be different, so they never count as repeats across model turns.
+        unknown_input = step.input is None or step.input == ""
+        unknown = unknown_input or (error is None and result.get("output") is None)
+        with self._lock:
+            self._recorded += 1
+            unique = f"unknown:{self._recorded}"
         entry: Dict[str, Any] = {
-            "name": step.name, "type": step.type, "signature": fingerprint([step.type, step.name, step.input]),
+            "name": step.name, "type": step.type,
+            "signature": unique if step.late_input and unknown_input else fingerprint([step.type, step.name, step.input]),
             "outcome": f"error:{fingerprint(error)}" if error else fingerprint(result.get("output")),
         }
         if cost: entry["costUsd"] = cost
-        if error: entry["error"] = error[:300]
+        if error:
+            entry["error"] = error[:300]
+            # This error text says nothing about the cause, so it only counts as the same error for the same step and input.
+            if result.get("vague_error"): entry["outcome"] = f"error:{entry['signature']}"
         with self._lock:
             self._reserved = max(0.0, self._reserved - reserved)
             self._cost += cost
@@ -457,29 +491,40 @@ class SpendGuard:
             if self.policy.loop is not False:
                 size = (self.policy.loop or {}).get("window", 20) if isinstance(self.policy.loop, dict) else 20
                 self._window = (self._window + [entry])[-size:]
+                if _is_tool(step.type): self._tool_window = (self._tool_window + [{**entry, "signature": unique} if unknown else entry])[-size:]
 
     def _check_loop(self, step: GuardStep) -> None:
         """Trips when the next step would continue a cycle (period 1 to 4) that already ran `max_repeats` times
-        with the same results, or when the last `max_repeats` failures in the window all share one error."""
+        with the same results, or when the last `max_repeats` failures in the window all share one error. Tool steps
+        are also compared on their own, because the model turns between them differ every time."""
         if self.policy.loop is False:
             return
         # Fewer than two repeats would stop ordinary retries, so smaller values are raised to 2.
         configured = self.policy.loop.get("max_repeats") if isinstance(self.policy.loop, dict) else None
         repeats = max(2, int(configured)) if configured else 3
-        nxt = fingerprint([step.type, step.name, step.input])
-        w = self._window
+        if step.late_input:
+            # This step's input is not known yet, so look at whether the last one already went past the limit.
+            for w in (self._window, self._tool_window):
+                if w: self._check_cycle(step, w[:-1], w[-1], repeats)
+        else:
+            nxt = {"name": step.name, "signature": fingerprint([step.type, step.name, step.input])}
+            self._check_cycle(step, self._window, nxt, repeats)
+            if _is_tool(step.type): self._check_cycle(step, self._tool_window, nxt, repeats)
+        last = [e for e in self._window if e.get("error")][-repeats:]
+        if len(last) == repeats and all(e["outcome"] == last[0]["outcome"] for e in last):
+            self._limit(step, "repeated_error", repeats, repeats, f"The run hit the same error {repeats} times: {last[0]['error']}", "loop_stop")
+
+    def _check_cycle(self, step: GuardStep, w: List[Dict[str, Any]], nxt: Dict[str, Any], repeats: int) -> None:
         for period in range(1, MAX_PERIOD + 1):
             span = period * repeats
             if len(w) < span:
                 break
             tail = w[-span:]
             cyclic = all(i < period or (e["signature"] == tail[i - period]["signature"] and e["outcome"] == tail[i - period]["outcome"]) for i, e in enumerate(tail))
-            if cyclic and tail[span - period]["signature"] == nxt:
-                message = f'"{step.name}" already ran {repeats} times in a row with the same result.' if period == 1 else f"The run is cycling through the same {period} steps with the same results."
+            due = tail[span - period]
+            if cyclic and due["signature"] == nxt["signature"] and nxt.get("outcome", due["outcome"]) == due["outcome"]:
+                message = f'"{nxt["name"]}" already ran {repeats} times in a row with the same result.' if period == 1 else f"The run is cycling through the same {period} steps with the same results."
                 self._limit(step, "repeated_action" if period == 1 else "action_cycle", repeats, repeats, message, "loop_stop")
-        last = [e for e in w if e.get("error")][-repeats:]
-        if len(last) == repeats and all(e["outcome"] == last[0]["outcome"] for e in last):
-            self._limit(step, "repeated_error", repeats, repeats, f"The run hit the same error {repeats} times: {last[0]['error']}", "loop_stop")
 
     def _limit(self, step: GuardStep, reason: str, threshold: float, observed: float, message: str, primitive: str = "cost_cap"):
         stop = self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step)

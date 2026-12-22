@@ -140,6 +140,18 @@ try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) t
 Pass `guard` to `traceAgent` and every step, wrapped model call and wrapped tool call in the run is checked
 in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
 
+The OpenAI Agents SDK ignores errors from tracing processors, so give it the guard's signal. Without it a limit is
+recorded and a warning printed, but the run goes on and returns its answer:
+
+```ts
+import { currentGuard, traceAgent } from "@uncoil.dev/sdk";
+
+const support = traceAgent(
+  async (question: string) => (await run(agent, question, { signal: currentGuard()?.signal })).finalOutput,
+  { guard: "safe" },
+);
+```
+
 If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
 
 - **Cost cap:** `maxCostUsd`, `maxTokens`, `maxSteps` and `maxDurationMs`. Before each step the guard
@@ -151,7 +163,9 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   `resetGuardSpend()` to forget the tracked spend, for example between tests.
 - **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
   run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
-  long numbers are ignored when comparing, so near-identical calls count as repeats.
+  long numbers are ignored when comparing, so near-identical calls count as repeats. Model turns between identical
+  tool calls do not hide the loop. The OpenAI Agents SDK reports a tool's input late, so there the repeat after the
+  limit still runs and the next model call is stopped.
 - **Kill switch:** `killRun(runId)`, `killAgent(name)` or `killAll()` stop runs at once and cancel wrapped
   model calls in flight. A killed agent refuses new runs until you call `resumeAgent(name)` or `resumeAll()`.
 

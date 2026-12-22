@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import { editorRunUrl } from "@/components/dashboard/tracing/format";
 import { redactPayload } from "./redaction";
@@ -637,11 +638,11 @@ describe("steps before the failure", () => {
 
   // Payloads go through the storage redaction first, because that is the text the app really keeps.
   const names = ["password", "passwords", "token", "tokens", "credentials", "secrets", "apiKeys", "api_keys", "cookies", "secret_value", "secretAccessKey", "accessToken"];
-  const shapes = names.flatMap((name) => [{ [name]: { v: "Zq7canary" } }, { [name]: ["Zq7canary", "Zq7canary"] }, { [name]: [1, "Zq7canary"] }, { a: { [name]: { b: { c: "Zq7canary" } } } }]);
+  const shapes = names.flatMap((name) => [{ [name]: { v: "Zq7canary" } }, { [name]: { user: "svc", value: "Zq7canary" } }, { [name]: ["Zq7canary", "Zq7canary"] }, { [name]: [1, "Zq7canary"] }, { a: { [name]: { b: { c: "Zq7canary" } } } }]);
 
   it("hides nested secrets in every field, stored or not", () => {
     for (const shape of shapes) {
-      for (const text of [JSON.stringify(shape), JSON.stringify(shape, null, 2), JSON.stringify({ note: JSON.stringify(shape) }), `bad config ${JSON.stringify(shape)}`, `${JSON.stringify(shape).slice(0, -1)},"rows":[1,2…`]) {
+      for (const text of [JSON.stringify(shape), JSON.stringify(shape, null, 2), JSON.stringify({ note: JSON.stringify(shape) }), `bad config ${JSON.stringify(shape)}`, inspect(shape), inspect(shape, { breakLength: 20, depth: 9 }), `${inspect({ ...shape, user: "svc" })}`, `${JSON.stringify(shape).slice(0, -1)},"rows":[1,2…`]) {
         for (const stored of [text, redactPayload(text)]) {
           const everywhere = refund.map((step) => ({ ...step, input: stored, output: stored, errorMessage: step.errorType ? stored : "", stackTrace: stored }));
           const earlier = refund.map((step) => (step.spanId === "t1" ? { ...step, errorType: "ConfigError", errorMessage: stored } : step));
@@ -659,6 +660,10 @@ describe("steps before the failure", () => {
       expect(section(prompt), text).toMatch(/rows["']: ?\[\]/);
       expect(section(prompt), text).toContain("CLUE");
     }
+    const names = buildFixPrompt(refund.map((step) => (step.spanId === "t1" ? { ...step, output: '{"authorization_status":"denied","password_reset":"failed"}' } : step)))!;
+    expect(section(names)).toContain('"authorization_status":"denied","password_reset":"failed"');
+    const words = buildFixPrompt(refund.map((step) => (step.spanId === "t2" ? { ...step, errorMessage: "token=[REDACTED_SECRET] failed for region eu" } : step)))!;
+    expect(words.split("## Error")[1]).toContain("failed for region eu");
     const counts = buildFixPrompt(refund.map((step) => (step.spanId === "t1" ? { ...step, output: '{"max_tokens":256,"note":"CLUE"}' } : step)))!;
     expect(section(counts)).toContain('"max_tokens":256');
   });

@@ -2,17 +2,17 @@
  * Hides values kept under a secret's name before recorded text goes into a prompt, including values nested in an
  * object or a list, which the plain text rules in redaction.ts can miss. One name list serves parsed JSON and text.
  */
-const NAMES = "passwords?|passwd|passphrase|pwd|private[_-]?key|credential|secret|api[_-]?key|access[_-]?key|authorization|cookie|signature";
+const NAMES = "passwords?|passwd|passphrase|pwd|private[_-]?keys?|credentials?|secrets?|api[_-]?keys?|access[_-]?keys?|authorization|cookies?|signatures?";
 const MASK = "[REDACTED_SECRET]";
-// "token" also names counters and page markers, so a flat value is only hidden when the name ends with it.
-const FLAT_NAME = new RegExp(`(?:${NAMES}|tokens?$)`, "i");
+// A flat value is only hidden when its name ends this way: "authorization_status" and "token_count" are often the clue.
+const FLAT_NAME = new RegExp(`(?:${NAMES}|tokens?)(?:[_-]?(?:value|text|string|hash))?$`, "i");
 const NESTED_NAME = new RegExp(`(?:${NAMES}|token)`, "i");
 const TOKEN_ONLY = new RegExp(`^(?!.*(?:${NAMES})).*token`, "i");
 const MAX_DEPTH = 24;
 
 // A mask that replaced one flat value ends the way a value does. A mask that replaced only an opening bracket is
 // followed by what was inside it, so it does not count.
-const WHOLE_MASK = String.raw`\[redacted\w{0,40}\](?:\\{0,8}["'](?=\s{0,8}(?:[,}\])]|$))|(?=\s{0,8}(?:[}\])]|$|,\s{0,8}\\{0,8}["'][^"'\\]{0,80}\\{0,8}["']\s{0,8}:)|\s[A-Za-z]))`;
+const WHOLE_MASK = String.raw`\[redacted\w{0,40}\](?:\\{0,8}["'](?=\s{0,8}(?:[,}\])]|$))|(?=\s{0,8}(?:[}\])]|$|,\s{0,8}\\{0,8}["'][^"'\\]{0,80}\\{0,8}["']\s{0,8}:)|\s(?=[A-Za-z])(?![\w$-]{1,80}\s{0,8}:)(?![^\n[{"]{0,200}[\]}])))`;
 // In text that is not whole JSON there is no telling where a secret's object ends, so the rest of the text goes with it.
 const OPEN_SECRET = new RegExp(String.raw`((?:${NAMES}|token)[\w-]{0,40}[\\"']{0,8}\s{0,8}[:=]\s{0,8}[\\"']{0,8})(?!${WHOLE_MASK})[[{](?!\s{0,8}[\]}])[\s\S]*`, "i");
 

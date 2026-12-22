@@ -25,9 +25,10 @@ export function formatCost(usd: number | null | undefined) {
  * A summed cost, honest about steps whose cost is unknown: the known part, and that some is missing. Nothing known
  * reads "cost unknown"; a real zero with nothing missing stays $0.
  */
-export function costText(usd: number | null | undefined, unknownSteps: number | string | null | undefined) {
-  if (!(Number(unknownSteps) > 0)) return formatCost(usd);
-  return Number(usd) > 0 ? `${formatCost(usd)} + unknown` : "cost unknown";
+export function costText(usd: number | null | undefined, unknownSteps: number | string | null | undefined, format: (usd: number) => string = formatCost) {
+  const known = Number(usd) || 0;
+  if (!(Number(unknownSteps) > 0)) return format(known);
+  return known > 0 ? `${format(known)} + unknown` : "cost unknown";
 }
 
 /** The export column that says how much of a cost is missing. */

@@ -6,9 +6,9 @@ import { SharedTraceView, type SharedSpan } from "./shared-trace-view";
 
 const span = (over: Partial<SharedSpan>): SharedSpan => ({
   spanId: "s1", parentSpanId: "", spanType: "llm", label: "gpt-4o", input: "{}", output: "{}",
-  latencyMs: 120, costUsd: 0.01, inputTokens: 1, outputTokens: 2, errorMessage: "", createdAt: "2026-01-01T00:00:00Z", ...over,
+  latencyMs: 120, cost: "$0.0100", inputTokens: 1, outputTokens: 2, errorMessage: "", createdAt: "2026-01-01T00:00:00Z", ...over,
 });
-const run = { runId: "run_abc", status: "failed", spanCount: 2, totalCostUsd: 0.02, startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:02Z", primaryModel: "gpt-4o" };
+const run = { runId: "run_abc", status: "failed", spanCount: 2, totalCost: "$0.0200", startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:02Z", primaryModel: "gpt-4o" };
 
 describe("shared trace view", () => {
   it("leads with the failure and offers one sign-up path", () => {

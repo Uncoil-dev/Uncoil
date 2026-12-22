@@ -306,6 +306,7 @@ export async function getCostByModel(projectId: string, days = 30) {
     SELECT
       modelId,
       sum(costUsd)   AS totalCostUsd,
+      ${UNKNOWN_COST_STEPS},
       count()        AS spanCount,
       avg(latencyMs) AS avgLatencyMs,
       quantile(0.50)(latencyMs) AS p50LatencyMs,
@@ -323,7 +324,7 @@ export async function getCostByModel(projectId: string, days = 30) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return numericRows<{ modelId: string; totalCostUsd: number; spanCount: number; avgLatencyMs: number; p50LatencyMs: number; p75LatencyMs: number; p90LatencyMs: number; p95LatencyMs: number; p99LatencyMs: number }>(data.data, "modelId");
+  return numericRows<{ modelId: string; totalCostUsd: number; unknownCostSteps: number; spanCount: number; avgLatencyMs: number; p50LatencyMs: number; p75LatencyMs: number; p90LatencyMs: number; p95LatencyMs: number; p99LatencyMs: number }>(data.data, "modelId");
 }
 
 /**
@@ -335,6 +336,7 @@ export async function getCostByTool(projectId: string, days = 30) {
     SELECT
       toolName,
       sum(costUsd)   AS totalCostUsd,
+      ${UNKNOWN_COST_STEPS},
       count()        AS spanCount,
       avg(latencyMs) AS avgLatencyMs
     FROM ${uniqueSpans(`projectId = '${sqlString(projectId)}' AND toolName != '' AND createdAt >= now() - INTERVAL ${safeDays} DAY`)}
@@ -348,7 +350,7 @@ export async function getCostByTool(projectId: string, days = 30) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return numericRows<{ toolName: string; totalCostUsd: number; spanCount: number; avgLatencyMs: number }>(data.data, "toolName");
+  return numericRows<{ toolName: string; totalCostUsd: number; unknownCostSteps: number; spanCount: number; avgLatencyMs: number }>(data.data, "toolName");
 }
 
 /** Get cost, token, and latency breakdown per end-user identifier. */
@@ -1132,7 +1134,7 @@ export const PATH_LIMIT = 20;
 export const PATH_MAX_STEPS = 30;
 export type AgentPath = {
   id: string; agent: string; steps: string[]; truncated: boolean;
-  runs: number; share: number; successRate: number; p50DurationMs: number; p95DurationMs: number; avgCostUsd: number; totalCostUsd: number; sampleRunId: string;
+  runs: number; share: number; successRate: number; p50DurationMs: number; p95DurationMs: number; avgCostUsd: number; totalCostUsd: number; unknownCostSteps?: number; sampleRunId: string;
 };
 
 /**
@@ -1140,9 +1142,9 @@ export type AgentPath = {
  * gets the same path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
  */
 function pathRunsSql(where: string, having = "") {
-  return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, totalCostUsd FROM (
+  return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, totalCostUsd, unknownCostSteps FROM (
       SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
-        ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
+        ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, ${UNKNOWN_COST_STEPS}, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
         arraySort(groupArrayIf(tuple(createdAt, ${NODE_KEY}, parentSpanId = ''), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
         arrayCompact(arrayMap(x -> x.2, if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw))) AS full,
         arraySlice(full, 1, ${PATH_MAX_STEPS}) AS path, length(full) > ${PATH_MAX_STEPS} AS truncated
@@ -1159,10 +1161,10 @@ export async function pathIdOfRun(projectId: string, runId: string) {
 /** The most common step paths among the runs matching the filters, with how often each ends well, its speed and its cost. */
 export async function traceAgentPaths(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);
-  const rows = await tinybirdRows<Omit<AgentPath, "share" | "successRate" | "totalCostUsd"> & { pathCostUsd: number; succeeded: number; totalPaths: number; totalRuns: number }>(`
+  const rows = await tinybirdRows<Omit<AgentPath, "share" | "successRate" | "totalCostUsd" | "unknownCostSteps"> & { pathCostUsd: number; pathUnknownSteps: number; succeeded: number; totalPaths: number; totalRuns: number }>(`
     SELECT pathId AS id, agent, path AS steps, max(truncated) AS truncated, count() AS runs, countIf(NOT ${FAILED_RUN}) AS succeeded,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs,
-      avg(totalCostUsd) AS avgCostUsd, sum(totalCostUsd) AS pathCostUsd, argMax(runId, startedAt) AS sampleRunId,
+      avg(totalCostUsd) AS avgCostUsd, sum(totalCostUsd) AS pathCostUsd, sum(unknownCostSteps) AS pathUnknownSteps, argMax(runId, startedAt) AS sampleRunId,
       count() OVER () AS totalPaths, sum(count()) OVER () AS totalRuns
     FROM (${pathRunsSql(where, having)})
     WHERE notEmpty(path)
@@ -1177,7 +1179,7 @@ export async function traceAgentPaths(projectId: string, filters: TraceListFilte
       id: row.id, agent: row.agent, steps: row.steps, truncated: Boolean(Number(row.truncated)), runs: Number(row.runs),
       share: Number(row.runs) / Math.max(1, totalRuns), successRate: Number(row.succeeded) / Math.max(1, Number(row.runs)),
       p50DurationMs: Number(row.p50DurationMs), p95DurationMs: Number(row.p95DurationMs),
-      avgCostUsd: Number(row.avgCostUsd), totalCostUsd: Number(row.pathCostUsd), sampleRunId: row.sampleRunId,
+      avgCostUsd: Number(row.avgCostUsd), totalCostUsd: Number(row.pathCostUsd), unknownCostSteps: Number(row.pathUnknownSteps), sampleRunId: row.sampleRunId,
     })),
   };
 }
@@ -1504,7 +1506,7 @@ export interface SpanRow {
 }
 
 export type ComparisonGroup = {
-  key: string; runs: number; failedRuns: number; avgCostUsd: number; p50DurationMs: number; p95DurationMs: number; avgSteps: number;
+  key: string; runs: number; failedRuns: number; avgCostUsd: number; unknownCostSteps?: number; p50DurationMs: number; p95DurationMs: number; avgSteps: number;
 };
 export const COMPARISON_DIMENSIONS = { model: `argMaxIf(modelId, costUsd, modelId != '')`, release: `anyIf(release, release != '')` } as const;
 export type ComparisonDimension = keyof typeof COMPARISON_DIMENSIONS;
@@ -1512,15 +1514,15 @@ export type ComparisonDimension = keyof typeof COMPARISON_DIMENSIONS;
 /** Runs grouped by their main model or release: how many, how often they fail, what they cost and how long they take. */
 export async function traceGroupComparison(projectId: string, filters: TraceListFilters, by: ComparisonDimension) {
   const { where, having } = traceListClauses(projectId, filters);
-  const rows = await tinybirdRows<Record<keyof ComparisonGroup | "totalGroups", number | string>>(`
-    SELECT key, count() AS runs, countIf(${FAILED_RUN}) AS failedRuns, avg(totalCostUsd) AS avgCostUsd,
+  const rows = await tinybirdRows<Record<keyof ComparisonGroup | "unknownSteps" | "totalGroups", number | string>>(`
+    SELECT key, count() AS runs, countIf(${FAILED_RUN}) AS failedRuns, avg(totalCostUsd) AS avgCostUsd, sum(unknownCostSteps) AS unknownSteps,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs, avg(spanCount) AS avgSteps, count() OVER () AS totalGroups
-    FROM (SELECT runId, ${COMPARISON_DIMENSIONS[by]} AS key, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, count() AS spanCount
+    FROM (SELECT runId, ${COMPARISON_DIMENSIONS[by]} AS key, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, ${UNKNOWN_COST_STEPS}, count() AS spanCount
       FROM ${uniqueSpans(where)} GROUP BY runId ${having})
     WHERE key != ''
     GROUP BY key ORDER BY runs DESC, key LIMIT 12`);
   return rows.map((row): ComparisonGroup => ({
-    key: String(row.key), runs: Number(row.runs), failedRuns: Number(row.failedRuns), avgCostUsd: Number(row.avgCostUsd),
+    key: String(row.key), runs: Number(row.runs), failedRuns: Number(row.failedRuns), avgCostUsd: Number(row.avgCostUsd), unknownCostSteps: Number(row.unknownSteps),
     p50DurationMs: Number(row.p50DurationMs), p95DurationMs: Number(row.p95DurationMs), avgSteps: Number(row.avgSteps),
   }));
 }

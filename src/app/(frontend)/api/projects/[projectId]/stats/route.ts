@@ -17,6 +17,7 @@ type StatsCachePayload = {
   modelCosts: Array<{
     modelId: string;
     totalCostUsd: number;
+    unknownCostSteps?: number;
     spanCount: number;
     avgLatencyMs?: number;
     p50LatencyMs?: number;
@@ -28,6 +29,7 @@ type StatsCachePayload = {
   toolCosts: Array<{
     toolName: string;
     totalCostUsd: number;
+    unknownCostSteps?: number;
     spanCount: number;
     avgLatencyMs?: number;
   }>;

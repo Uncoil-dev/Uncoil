@@ -74,8 +74,8 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** One bar per project, biggest first: spend in the last 24 hours, or this month's share of the shared span pool. */
-export function ShareBars({ title, rows, href, loading }: { title: string; rows: { id: string; name: string; value: number; label: string }[]; href: (id: string) => string; loading: boolean }) {
-  const shown = rows.filter((r) => r.value > 0).sort((a, b) => b.value - a.value).slice(0, 5);
+export function ShareBars({ title, rows, href, loading }: { title: string; rows: { id: string; name: string; value: number; label: string; /** List the row even when its value is 0. */ show?: boolean }[]; href: (id: string) => string; loading: boolean }) {
+  const shown = rows.filter((r) => r.value > 0 || r.show).sort((a, b) => b.value - a.value).slice(0, 5);
   const top = shown[0]?.value ?? 0;
   return (
     <Panel title={title}>
@@ -85,7 +85,7 @@ export function ShareBars({ title, rows, href, loading }: { title: string; rows:
             <li key={r.id}>
               <Link href={href(r.id)} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 py-0.5 font-mono text-[12px] hover:text-white focus-visible:underline focus-visible:outline-none">
                 <span className="truncate">{r.name}</span>
-                <span className="h-[5px] bg-[#161A20]" aria-hidden><span className="block h-full bg-[#9BA3AF]" style={{ width: `${(100 * r.value) / top}%` }} /></span>
+                <span className="h-[5px] bg-[#161A20]" aria-hidden><span className="block h-full bg-[#9BA3AF]" style={{ width: `${top ? (100 * r.value) / top : 0}%` }} /></span>
                 <span className="text-right">{r.label}</span>
               </Link>
             </li>

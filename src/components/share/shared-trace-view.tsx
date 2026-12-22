@@ -4,7 +4,7 @@ import { failedStepIds } from "@/lib/failed-steps";
 import Link from "next/link";
 import { useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Lock } from "lucide-react";
-import { formatCurrency, formatDuration } from "@/lib/utils";
+import { formatDuration } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 
 export type SharedSpan = {
@@ -15,7 +15,7 @@ export type SharedSpan = {
   input: string;
   output: string;
   latencyMs: number;
-  costUsd: number;
+  cost: string;
   inputTokens: number;
   outputTokens: number;
   failed?: boolean;
@@ -27,7 +27,7 @@ type SharedRun = {
   runId: string;
   status: string;
   spanCount: number;
-  totalCostUsd: number;
+  totalCost: string;
   startedAt: string;
   finishedAt: string | null;
   primaryModel: string | null;
@@ -93,7 +93,7 @@ export function SharedTraceView({ run, spans, unavailable }: { run: SharedRun; s
           <p className="mt-3 break-all font-mono text-[12px] text-[#eceae3]/60">{run.runId}</p>
           <dl className={`mt-8 grid grid-cols-2 gap-px bg-[#eceae3]/30 md:grid-cols-4 ${BOX}`}>
             <Stat label="Status" value={<span className="capitalize">{run.status}</span>} />
-            <Stat label="Total cost" value={formatCurrency(run.totalCostUsd)} />
+            <Stat label="Total cost" value={run.totalCost} />
             <Stat label="Steps" value={String(run.spanCount)} />
             <Stat label="Duration" value={duration === null ? "Running" : formatDuration(duration)} />
           </dl>
@@ -124,7 +124,7 @@ export function SharedTraceView({ run, spans, unavailable }: { run: SharedRun; s
                     <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{span.label}</span>
                     <span className="hidden h-1.5 w-24 bg-[#eceae3]/15 sm:block"><span className="block h-full bg-[#f4d44d] group-hover:bg-[#090909]" style={{ width: `${Math.max(4, (span.latencyMs / maxLatency) * 100)}%` }} /></span>
                     <span className="shrink-0 font-mono text-[11px] opacity-70">{formatDuration(span.latencyMs)}</span>
-                    <span className="hidden shrink-0 font-mono text-[11px] opacity-70 sm:inline">{formatCurrency(span.costUsd)}</span>
+                    <span className="hidden shrink-0 font-mono text-[11px] opacity-70 sm:inline">{span.cost}</span>
                   </button>
                   {isOpen ? (
                     <div className="space-y-4 border-t border-[#eceae3]/20 bg-[#eceae3]/[0.04] px-5 py-4">

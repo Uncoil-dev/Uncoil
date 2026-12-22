@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
-import { formatCost } from "@/components/dashboard/tracing/format";
+import { costNote, costText } from "@/components/dashboard/tracing/format";
 import { HUB_SORTS, sortHubProjects, type HubProjectSummary, type HubSort } from "@/lib/hub-summary";
 import { YourProjects } from "./your-projects";
 import { AccountPlanBar } from "./account-plan-bar";
@@ -39,7 +39,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
     return notes;
   }, [alertList]);
   const shown = useMemo(() => sortHubProjects(projects, query, sort, summaries ?? new Map()), [projects, query, sort, summaries]);
-  const total = (key: "runs24h" | "prevRuns24h" | "failed24h" | "cost24h" | "monthCost" | "monthSpans") => raw?.reduce((sum, s) => sum + s[key], 0);
+  const total = (key: "runs24h" | "prevRuns24h" | "failed24h" | "cost24h" | "unknownCost24h" | "monthCost" | "monthUnknownCost" | "monthSpans") => raw?.reduce((sum, s) => sum + (s[key] ?? 0), 0);
   const quiet = raw?.filter((s) => s.runs24h === 0).length;
   const failing = raw?.filter((s) => s.failed24h > 0).length;
   const failed = total("failed24h");
@@ -83,7 +83,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
         <dl className="grid grid-cols-2 border border-[#1F242C] bg-[#0E1115] sm:grid-cols-3 lg:grid-cols-5 [&>div]:border-[#1F242C] [&>div]:px-3 [&>div]:py-2.5 lg:[&>div:not(:last-child)]:border-r" aria-label="Workspace totals">
           <Cell label="Runs, 24h" value={fmt(total("runs24h"), (n) => n.toLocaleString())} sub={raw ? `${total("prevRuns24h")?.toLocaleString()} the day before` : undefined} />
           <Cell label="Failed, 24h" value={fmt(failed, (n) => n.toLocaleString())} bad={Boolean(failed)} sub={failing ? `in ${failing} project${failing === 1 ? "" : "s"}` : undefined} />
-          <Cell label="Spent, 24h" value={fmt(total("cost24h"), formatCost)} sub={raw ? `${formatCost(total("monthCost") ?? 0)} this month` : undefined} />
+          <Cell label="Spent, 24h" value={fmt(total("cost24h"), (n) => costText(n, total("unknownCost24h")))} title={costNote(total("unknownCost24h"))} sub={raw ? `${costText(total("monthCost"), total("monthUnknownCost"))} this month` : undefined} />
           <Cell label="Open alerts" value={alertList ? `${alertList.length}${alertList.length >= 8 ? "+" : ""}` : "…"} bad={Boolean(alertList?.length)} sub={alerts?.size ? `in ${alerts.size}${alertList && alertList.length >= 8 ? "+" : ""} project${alerts.size === 1 ? "" : "s"}` : undefined} />
           <Cell label="Quiet projects" value={fmt(quiet, String)} sub="no runs in 24h" />
         </dl>
@@ -107,7 +107,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
 
         <div className="grid gap-3 lg:grid-cols-2">
           <ShareBars loading={!summaries} title="Spend by project, 24h" href={(id) => `/dashboard/${id}/costs`}
-            rows={projects.map((p) => { const v = summaries?.get(p._id)?.cost24h ?? 0; return { id: p._id, name: p.name, value: v, label: formatCost(v) }; })} />
+            rows={projects.map((p) => { const s = summaries?.get(p._id); return { id: p._id, name: p.name, value: s?.cost24h ?? 0, label: costText(s?.cost24h, s?.unknownCost24h), show: Boolean(s?.unknownCost24h) }; })} />
           <ShareBars loading={!summaries} title="Spans this month by project" href={(id) => `/dashboard/${id}/billing`}
             rows={projects.map((p) => { const v = summaries?.get(p._id)?.monthSpans ?? 0; return { id: p._id, name: p.name, value: v, label: `${monthSpans ? Math.max(1, Math.round((100 * v) / monthSpans)) : 0}% of spans` }; })} />
         </div>
@@ -120,11 +120,11 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
 
 const fmt = (value: number | undefined, format: (n: number) => string) => (value === undefined ? "…" : format(value));
 
-function Cell({ label, value, sub, bad }: { label: string; value: string; sub?: string; bad?: boolean }) {
+function Cell({ label, value, sub, bad, title }: { label: string; value: string; sub?: string; bad?: boolean; title?: string }) {
   return (
     <div>
       <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#9BA3AF]">{label}</dt>
-      <dd className={`mt-1.5 font-mono text-xl ${bad ? "text-[#FF6B5E]" : ""}`}>{value}</dd>
+      <dd title={title} className={`mt-1.5 font-mono text-xl ${bad ? "text-[#FF6B5E]" : ""}`}>{value}</dd>
       <dd className="mt-0.5 font-mono text-[11px] text-[#9BA3AF]">{sub ?? " "}</dd>
     </div>
   );

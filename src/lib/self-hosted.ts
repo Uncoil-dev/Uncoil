@@ -31,6 +31,12 @@ export function isSelfHosted(): boolean {
   return addresses.length > 0 && addresses.every((address) => isUncoilAddress(address) === false);
 }
 
+/** True only when this copy knows its public address and every address it knows is Uncoil's. A missing or invalid address is never Uncoil's cloud. */
+export function isUncoilCloud(): boolean {
+  const addresses = [process.env.SITE_URL, process.env.NEXT_PUBLIC_SITE_URL].filter((address) => address?.trim());
+  return addresses.length > 0 && addresses.every((address) => isUncoilAddress(address) === true);
+}
+
 /**
  * Uncoil's own inbox or analytics id as a fallback setting, or undefined on a copy with another public address, so that copy never
  * reports to Uncoil. A copy that does not know its address keeps the fallback: Uncoil's cloud must not lose its alerts over a missing setting.

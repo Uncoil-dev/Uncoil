@@ -1,6 +1,6 @@
 "use client";
 
-import { costCell } from "../tracing/format";
+import { UNKNOWN_STEPS_HEADER, costCell } from "../tracing/format";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { GROUP_SORTS, type GroupKind } from "@/lib/group-filters";
@@ -64,8 +64,8 @@ export function groupNameFilters(query: Query) {
 
 export function groupCsv(kind: GroupKind, rows: ListResponse["rows"]) {
   return toCsv(
-    [KIND_TEXT[kind].one, KIND_TEXT[kind].other, "Runs", "Failed runs", "Cost (USD)", "Tokens", "First seen (UTC)", "Last seen (UTC)", "Environment", "Top model"],
-    rows.map((row) => [row.id, kind === "session" ? row.other : String(row.others), row.runs, row.failedRuns, costCell(row.totalCostUsd, row.unknownCostSteps), row.inputTokens + row.outputTokens, row.firstSeenAt, row.lastSeenAt, row.environment, row.topModel]),
+    [KIND_TEXT[kind].one, KIND_TEXT[kind].other, "Runs", "Failed runs", "Cost (USD)", "Tokens", "First seen (UTC)", "Last seen (UTC)", "Environment", "Top model", UNKNOWN_STEPS_HEADER],
+    rows.map((row) => [row.id, kind === "session" ? row.other : String(row.others), row.runs, row.failedRuns, costCell(row.totalCostUsd, row.unknownCostSteps), row.inputTokens + row.outputTokens, row.firstSeenAt, row.lastSeenAt, row.environment, row.topModel, row.unknownCostSteps ?? 0]),
   );
 }
 

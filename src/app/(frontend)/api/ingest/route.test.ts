@@ -207,6 +207,18 @@ describe("POST /api/ingest rejections", () => {
     expect(zero.metadata ?? {}).not.toHaveProperty("costSource");
   });
 
+  it("leaves token totals on a step with no model of its own unmarked, so a priced run is not called partly unknown", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const totals = { ...span, spanType: "span", modelId: undefined, inputTokens: 1000, outputTokens: 500, costUsd: 0 };
+    await call(JSON.stringify({ ...totals, spanId: "wrapper" }));
+    await call(JSON.stringify({ ...totals, spanId: "broken", costUsd: Number.NaN }));
+    await call(JSON.stringify({ ...totals, spanId: "call", spanType: "llm_call" }));
+    const [wrapper, broken, modelCall] = vi.mocked(persistSpan).mock.calls.map(([event]) => event);
+    expect(wrapper.metadata ?? {}).not.toHaveProperty("costSource");
+    expect(broken.metadata).toMatchObject({ costSource: "none" });
+    expect(modelCall.metadata).toMatchObject({ costSource: "none" });
+  });
+
   it("prices the cache reads and writes in the SDK's usage object at the cache rates", async () => {
     vi.mocked(persistSpan).mockClear();
     const usage = { input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 100, output_tokens: 500 };

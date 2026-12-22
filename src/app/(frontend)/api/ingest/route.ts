@@ -160,7 +160,11 @@ async function handlePost(request: NextRequest) {
   const reportedCost = costUnknown && !payload.costUsd ? Number.NaN : payload.costUsd ?? undefined;
   const cost = resolveCost(reportedCost, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata));
   payload.costUsd = cost.costUsd;
-  if (payload.metadata || cost.source === "list" || cost.source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
+  // Token totals on a step that is not a model call and names no model usually repeat its child calls, so only a
+  // broken cost makes such a step unknown.
+  const totalsOnly = !payload.modelId && payload.spanType !== "llm_call" && (reportedCost === undefined || (Number.isFinite(reportedCost) && reportedCost >= 0));
+  const source = totalsOnly && cost.source === "unpriced" ? "none" : cost.source;
+  if (payload.metadata || source === "list" || source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, source);
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 

@@ -526,4 +526,13 @@ describe.skipIf(!url)("unknown cost against ClickHouse", () => {
     expect(costs.groups.model.find((g) => g.key === "mystery")?.unknownCostSteps).toBe(2);
     expect(costs.metadata?.rows[0]?.unknownCostSteps).toBe(2);
   });
+
+  it("counts unknown steps on the Steps page, listed and grouped", async () => {
+    const filters = parseTraceFilters(new URLSearchParams(range), NOW);
+    const listed = await traceSteps(U, filters);
+    expect(listed.stats.unknownCostSteps).toBe(2);
+    expect(listed.rows.map((r) => r.unknownCostSteps).sort()).toEqual([0, 0, 1, 1]);
+    const grouped = await traceSteps(U, filters, true);
+    expect(grouped.rows.reduce((sum, r) => sum + (r.unknownCostSteps ?? 0), 0)).toBe(2);
+  });
 });

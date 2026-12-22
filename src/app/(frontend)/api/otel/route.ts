@@ -255,6 +255,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   output?: string;
   costUsd?: number;
   modelId?: string;
+  namesModel?: boolean;
   toolName?: string;
   spanType?: string;
   sessionId?: string;
@@ -474,8 +475,9 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   if (!output && indexed.toolCalls.length > 0) output = indexed.toolCalls.join("\n");
 
   // The response model (the model version that answered) wins, then the request model, then the provider name.
+  const namesModel = Boolean(responseModelId || modelId);
   modelId = responseModelId || modelId || systemId;
-  return { input, output, costUsd, modelId, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
+  return { input, output, costUsd, modelId, namesModel, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 
 // ─── Route handler ────────────────────────────────────────────────
@@ -644,7 +646,10 @@ async function handlePost(request: NextRequest) {
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
         const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
-        const metadata = withCostSource(attrs.metadata, cost.source);
+        // Token totals on a span that names no model (an agent or wrapper span) usually repeat its child calls, so
+        // only a broken cost makes such a span unknown.
+        const totalsOnly = !attrs.namesModel && (attrs.costUsd === undefined || (Number.isFinite(attrs.costUsd) && attrs.costUsd >= 0));
+        const metadata = withCostSource(attrs.metadata, totalsOnly && cost.source === "unpriced" ? "none" : cost.source);
 
         const payload: SpanEvent = {
           spanId: otelSpan.spanId,

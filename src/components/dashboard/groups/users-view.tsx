@@ -106,7 +106,7 @@ export function UsersView({ view }: { view: GroupView }) {
 
       <UnpricedNote projectId={view.projectId} unknownSteps={stats?.unknownCostSteps} />
 
-      {top.length ? (
+      {top.length && !stats?.unknownCostSteps ? (
         <section aria-label="Where the spend goes" className="border-b border-[#1F242C] px-5 py-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Where the spend goes</h2>

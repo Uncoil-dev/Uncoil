@@ -5,7 +5,7 @@ import { FirstTraceEmpty } from "../first-trace-empty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
-import { compactNumber, downloadFile, formatDuration, toCsv, costNote } from "../tracing/format";
+import { compactNumber, downloadFile, formatDuration, toCsv, costNote, UNKNOWN_STEPS_HEADER, costCell } from "../tracing/format";
 import { useActivityPoll } from "@/hooks/use-activity-poll";
 import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { StartedAt } from "./started-at";
@@ -186,8 +186,8 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     if (!data) return;
     const total = data.totals.costUsd;
     downloadFile(`costs-by-${tab.id}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(
-      [tab.label, "Cost USD", "Steps with unknown cost", "Share %", "Calls", "Traces", "Input tokens", "Output tokens", "Avg latency ms"],
-      rows.map((row) => [row.key, row.costUsd, row.unknownCostSteps ?? 0, total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs)]),
+      [tab.label, "Cost USD", "Share %", "Calls", "Traces", "Input tokens", "Output tokens", "Avg latency ms", UNKNOWN_STEPS_HEADER],
+      rows.map((row) => [row.key, costCell(row.costUsd, row.unknownCostSteps), total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs), row.unknownCostSteps ?? 0]),
     ), "text/csv;charset=utf-8");
   }
 
@@ -261,7 +261,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                   ["Input tokens", compactNumber(totals.inputTokens)],
                   ["Output tokens", compactNumber(totals.outputTokens)],
                 ].map(([label, value]) => (
-                  <div key={label} className="bg-[#0E1115] px-3 py-2.5"><dt className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</dt><dd className="mt-1 break-words text-[#E6E9EE] sm:truncate">{value}</dd></div>
+                  <div key={label} className="bg-[#0E1115] px-3 py-2.5"><dt className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</dt><dd className="mt-1 break-words text-[#E6E9EE]">{value}</dd></div>
                 ))}
               </dl>
             </div>

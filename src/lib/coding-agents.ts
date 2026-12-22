@@ -1,5 +1,5 @@
 import { sqlString, tinybirdRows } from "./tinybird";
-import { uniqueSpans } from "./trace-list-sql";
+import { UNKNOWN_COST_STEPS, uniqueSpans } from "./trace-list-sql";
 import { models } from "./tools/models";
 import { formatCostUsd as usd } from "./cost-breakdown";
 
@@ -13,9 +13,9 @@ export const SHORT_ANSWER_TOKENS = 1_000;
 
 export type CodingAgentTotals = {
   costUsd: number; sessions: number; turns: number; people: number; modelCalls: number; inputTokens: number; outputTokens: number;
-  cacheReadTokens: number; cacheWriteTokens: number; toolCalls: number; toolErrors: number; bigContextCalls: number;
+  cacheReadTokens: number; cacheWriteTokens: number; toolCalls: number; toolErrors: number; bigContextCalls: number; unknownCostSteps?: number;
 };
-export type CodingAgentRow = { key: string; costUsd: number; count: number; detail: string };
+export type CodingAgentRow = { key: string; costUsd: number; unknownCostSteps?: number; count: number; detail: string };
 export type ModelRow = { key: string; costUsd: number; shortCostUsd: number; calls: number };
 export type SavingsTip = { id: string; title: string; detail: string; savingUsd: number | null };
 export type CodingAgentSummary = {
@@ -57,7 +57,8 @@ export function savingsTips(totals: CodingAgentTotals, rows: { models: ModelRow[
       detail: `Only ${cached}% of input tokens were cheap cache reads. The cache expires after a few idle minutes, so long pauses mid-session send the whole conversation at full price again.` });
   }
   const top = rows.sessions[0];
-  if (top && totals.sessions >= 5 && pct(top.costUsd, totals.costUsd) >= 30) {
+  // A share of the period means nothing while part of the period's cost is missing.
+  if (top && !totals.unknownCostSteps && totals.sessions >= 5 && pct(top.costUsd, totals.costUsd) >= 30) {
     tips.push({ id: "session", title: "One session spent the most", savingUsd: null,
       detail: `One session cost ${usd(top.costUsd)}, ${pct(top.costUsd, totals.costUsd)}% of the period. Open it to see which turns ran long.` });
   }
@@ -81,20 +82,20 @@ export async function codingAgentSummary(projectId: string, days: number): Promi
   const input = `if(${cached} > inputTokens, inputTokens + ${cached}, inputTokens)`;
   type Raw = Record<string, unknown>;
   const [totalsRows, agentRows, sessionRows, repoRows, modelRows, toolRows] = await Promise.all([
-    tinybirdRows<Raw>(`SELECT sum(costUsd) AS t_costUsd, uniqExactIf(sessionId, sessionId != '') AS t_sessions, uniqExact(runId) AS t_turns, uniqExactIf(endUserId, endUserId != '') AS t_people,
+    tinybirdRows<Raw>(`SELECT sum(costUsd) AS t_costUsd, ${UNKNOWN_COST_STEPS.replace("unknownCostSteps", "t_unknownCostSteps")}, uniqExactIf(sessionId, sessionId != '') AS t_sessions, uniqExact(runId) AS t_turns, uniqExactIf(endUserId, endUserId != '') AS t_people,
       countIf(modelId != '') AS t_modelCalls, sum(${input}) AS t_inputTokens, sum(outputTokens) AS t_outputTokens, ${cache("cacheReadTokens")} AS t_cacheReadTokens, ${cache("cacheWriteTokens")} AS t_cacheWriteTokens,
       countIf(spanType = 'tool_call') AS t_toolCalls, countIf(spanType = 'tool_call' AND errorType != '') AS t_toolErrors, countIf(modelId != '' AND ${input} > ${BIG_CONTEXT_TOKENS}) AS t_bigContextCalls
       FROM ${uniqueSpans(scope)}`),
-    tinybirdRows<Raw>(`SELECT arrayFirst(t -> has([${tags}], t), tags) AS key, sum(costUsd) AS costUsd, uniqExactIf(sessionId, sessionId != '') AS n, '' AS detail FROM ${uniqueSpans(scope)} GROUP BY key ORDER BY costUsd DESC`),
-    tinybirdRows<Raw>(`SELECT sessionId AS key, sum(costUsd) AS costUsd, uniqExact(runId) AS n, anyIf(${repo}, ${repo} != '') AS detail FROM ${uniqueSpans(`${scope} AND sessionId != ''`)} GROUP BY key ORDER BY costUsd DESC LIMIT 8`),
-    tinybirdRows<Raw>(`SELECT ${repo} AS key, sum(costUsd) AS costUsd, uniqExactIf(sessionId, sessionId != '') AS n, '' AS detail FROM ${uniqueSpans(scope)} WHERE key != '' GROUP BY key ORDER BY costUsd DESC LIMIT 8`),
+    tinybirdRows<Raw>(`SELECT arrayFirst(t -> has([${tags}], t), tags) AS key, sum(costUsd) AS costUsd, ${UNKNOWN_COST_STEPS}, uniqExactIf(sessionId, sessionId != '') AS n, '' AS detail FROM ${uniqueSpans(scope)} GROUP BY key ORDER BY costUsd DESC`),
+    tinybirdRows<Raw>(`SELECT sessionId AS key, sum(costUsd) AS costUsd, ${UNKNOWN_COST_STEPS}, uniqExact(runId) AS n, anyIf(${repo}, ${repo} != '') AS detail FROM ${uniqueSpans(`${scope} AND sessionId != ''`)} GROUP BY key ORDER BY costUsd DESC LIMIT 8`),
+    tinybirdRows<Raw>(`SELECT ${repo} AS key, sum(costUsd) AS costUsd, ${UNKNOWN_COST_STEPS}, uniqExactIf(sessionId, sessionId != '') AS n, '' AS detail FROM ${uniqueSpans(scope)} WHERE key != '' GROUP BY key ORDER BY costUsd DESC LIMIT 8`),
     tinybirdRows<Raw>(`SELECT modelId AS key, sumIf(costUsd, outputTokens < ${SHORT_ANSWER_TOKENS}) AS shortCost, sum(costUsd) AS cost, count() AS calls FROM ${uniqueSpans(`${scope} AND modelId != ''`)} GROUP BY key ORDER BY cost DESC LIMIT 10`),
     tinybirdRows<Raw>(`SELECT toolName AS key, 0 AS costUsd, countIf(errorType != '') AS n, toString(count()) AS detail FROM ${uniqueSpans(`${scope} AND spanType = 'tool_call'`)} GROUP BY key HAVING n > 0 ORDER BY n DESC LIMIT 5`),
   ]);
   const raw = totalsRows[0] ?? {};
-  const totals = Object.fromEntries(["costUsd", "sessions", "turns", "people", "modelCalls", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "toolCalls", "toolErrors", "bigContextCalls"]
+  const totals = Object.fromEntries(["costUsd", "sessions", "turns", "people", "modelCalls", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "toolCalls", "toolErrors", "bigContextCalls", "unknownCostSteps"]
     .map((key) => [key, num(raw[`t_${key}`])])) as CodingAgentTotals;
-  const row = (item: Raw): CodingAgentRow => ({ key: String(item.key ?? ""), costUsd: num(item.costUsd), count: num(item.n), detail: String(item.detail ?? "") });
+  const row = (item: Raw): CodingAgentRow => ({ key: String(item.key ?? ""), costUsd: num(item.costUsd), unknownCostSteps: num(item.unknownCostSteps), count: num(item.n), detail: String(item.detail ?? "") });
   const sessions = sessionRows.map(row);
   const failingTools = toolRows.map(row);
   const modelList = modelRows.map((item) => ({ key: String(item.key), costUsd: num(item.cost), shortCostUsd: num(item.shortCost), calls: num(item.calls) }));

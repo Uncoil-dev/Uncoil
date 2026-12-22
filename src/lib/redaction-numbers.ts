@@ -127,7 +127,7 @@ function looksLikePhone(token: string, text: string, start: number, field: Numbe
     if (hint === "personal") return true;
     if (hint === "other" || hint === "joined") return false;
     // National numbers and the 00 prefix; zero-padded ids start with more zeros or are longer.
-    if (/^00?[1-9]\d{7,13}$/.test(digits)) return true;
+    if (/^00?[1-9]\d{6,13}$/.test(digits)) return true;
     if (hint === "maybe") return !CLOCK_NUMBER.test(digits);
     return hint === "card" && digits.length < 13;
   }

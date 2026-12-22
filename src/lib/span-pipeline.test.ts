@@ -119,6 +119,22 @@ test("persistSpan tells the run when a step failed or timed out without being an
   assert.deepEqual(failed, [true, true, undefined]);
 });
 
+test("persistSpan says when a failed step closes its run, so the failure inside it is not counted twice", async () => {
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "" }));
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root" }));
+  await persistSpan(makeSpan({ spanType: "run_end", parentSpanId: "" }));
+  const closes = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { closesRun?: boolean }).closesRun);
+  assert.deepEqual(closes, [true, undefined, undefined]);
+});
+
+test("persistSpan gives the run an OpenTelemetry root span's start, because that span is stamped with its end", async () => {
+  await persistSpan(makeSpan({ spanType: "run_end", parentSpanId: "", metadata: { otelSpanType: "agent" }, createdAt: "2026-01-01T00:00:10.000Z", latencyMs: 4000 }));
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root", metadata: { otelSpanType: "tool_call" }, createdAt: "2026-01-01T00:00:10.000Z", latencyMs: 4000 }));
+  await persistSpan(makeSpan({ spanType: "run_end", parentSpanId: "", createdAt: "2026-01-01T00:00:10.000Z", latencyMs: 4000 }));
+  const starts = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { createdAt: string }).createdAt);
+  assert.deepEqual(starts, ["2026-01-01T00:00:06.000Z", "2026-01-01T00:00:10.000Z", "2026-01-01T00:00:10.000Z"]);
+});
+
 test("persistSpan tells the run when a step went well, and not for one that carries any error", async () => {
   await persistSpan(makeSpan({ spanType: "tool_call" }));
   await persistSpan(makeSpan({ spanType: "tool_call", errorType: "HTTPError" }));

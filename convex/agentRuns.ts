@@ -13,6 +13,7 @@ import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { countForAlerts, failedStepTotal } from "./alertStats";
 import { touchProjectActivity } from "./projectActivity";
 import { sampleBucket } from "../src/lib/sample-bucket";
 import { isInternalProject } from "../src/lib/internal-test";
@@ -129,7 +130,7 @@ export const failIfQuiet = internalMutation({
     const finishedAt = run.lastStepEndedAt ?? run.lastSpanAt ?? run.startedAt;
     const failedAt = Math.min(Date.parse(finishedAt) + QUIET_AFTER_FAILURE_MS, now);
     const announce = now - failedAt < QUIET_ANNOUNCE_MAX_AGE_MS;
-    await ctx.db.patch(runDocId, {
+    await patchRun(ctx, run, {
       status: "failed", finishedAt, failedAt, wentQuiet: true, quietCheckPending: undefined,
       ...(announce ? { failureCheck: await scheduleFailureCheck(ctx, runDocId, run.failureCheck) } : {}),
     });
@@ -142,6 +143,12 @@ export const failIfQuiet = internalMutation({
     return true;
   },
 });
+
+/** Changes a run and keeps the counters behind alert rules in step with it. */
+async function patchRun(ctx: MutationCtx, run: Doc<"agentRuns">, patch: Partial<Doc<"agentRuns">>, step?: { at: number; costUsd: number; failedSteps: number }) {
+  await ctx.db.patch(run._id, patch);
+  await countForAlerts(ctx, run, { ...run, ...patch }, step);
+}
 
 async function upsertRunSummary(
   ctx: MutationCtx,
@@ -160,6 +167,7 @@ async function upsertRunSummary(
     guardStop?: string;
     latencyMs?: number;
     stepFailed?: boolean;
+    closesRun?: boolean;
     stepWentWell?: boolean;
   },
 ) {
@@ -174,6 +182,8 @@ async function upsertRunSummary(
   const finishedAt = isFailed || isCompleted ? endsAt : undefined;
   const now = Date.now();
   const failedAt = isFailed ? Math.min(Date.parse(endsAt), now) : undefined;
+  const failedRoot = isFailed && args.closesRun ? 1 : 0;
+  const failedStep = !failedRoot && (isFailed || args.stepFailed) ? 1 : 0;
 
   const existing = await ctx.db
     .query("agentRuns")
@@ -210,6 +220,8 @@ async function upsertRunSummary(
       testTrace: args.testTrace || undefined,
       guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
+      failedSteps: failedStep || undefined,
+      failedRoots: failedRoot || undefined,
       failedAt,
       lastStepEndedAt: endsAt,
       failedStepHeardAt: status === "running" && args.stepFailed ? now : undefined,
@@ -217,6 +229,8 @@ async function upsertRunSummary(
       quietCheckPending: (status === "running" && args.stepFailed) || undefined,
     });
     await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
+    const run = (await ctx.db.get(id))!;
+    await countForAlerts(ctx, null, run, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal(run) });
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
     else if (status === "running" && args.stepFailed) await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: id });
     return { id, created: true };
@@ -252,7 +266,13 @@ async function upsertRunSummary(
     await ctx.scheduler.runAfter(QUIET_AFTER_FAILURE_MS, internal.agentRuns.failIfQuiet, { runDocId: existing._id });
   }
   if (existing.wentQuiet && nextStatus !== "failed") await resolveRunFailedAlert(ctx, args.projectId, args.runId);
-  await ctx.db.patch(existing._id, {
+  // Runs stored before failed steps were kept count the errors known so far.
+  const failures = {
+    failedSteps: (existing.failedSteps ?? (existing.failedRoots === undefined ? priorErrors : 0)) + failedStep || undefined,
+    failedRoots: (existing.failedRoots ?? 0) + failedRoot || undefined,
+  };
+  await patchRun(ctx, existing, {
+    ...failures,
     status: nextStatus,
     spanCount: existing.spanCount + 1,
     totalCostUsd: existing.totalCostUsd + args.costUsd,
@@ -274,7 +294,7 @@ async function upsertRunSummary(
     updatedAt: isLater ? args.createdAt : existing.updatedAt,
     recentSpanIds,
     guardStop: existing.guardStop ?? args.guardStop,
-  });
+  }, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal({ ...existing, ...failures }) - failedStepTotal({ ...existing, errorCount: priorErrors }) });
 
   await countSpan(ctx, args.projectId, { createdAt: existing.createdAt ?? existing.startedAt, creationTime: existing._creationTime }, existing.testTrace);
   return { id: existing._id, created: false };
@@ -298,6 +318,8 @@ export const upsertRunFromSpan = mutation({
     latencyMs: v.optional(v.number()),
     // The step itself failed, whatever its type. Only an `error` step ends the run.
     stepFailed: v.optional(v.boolean()),
+    // An `error` step with no parent. It closes the run and repeats a failure recorded inside it.
+    closesRun: v.optional(v.boolean()),
     // The step carries no error of any kind.
     stepWentWell: v.optional(v.boolean()),
   },
@@ -561,7 +583,7 @@ export const cancelRun = mutation({
     }
 
     const now = new Date().toISOString();
-    await ctx.db.patch(run._id, {
+    await patchRun(ctx, run, {
       status: "cancelled",
       finishedAt: now,
       lastSpanAt: run.lastSpanAt ?? now,

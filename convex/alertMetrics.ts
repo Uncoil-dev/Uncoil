@@ -1,98 +1,141 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type AlertMetric = Doc<"alertRules">["metric"];
-type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "failedAt" | "environment">;
 export type SpikeRun = { runId: string; costUsd: number; status: string };
+export type TopRuns = Doc<"alertStats">["top"];
+/** What happened in one minute of one environment. `at` is the start of the minute. */
+export type MinuteStats = {
+  at: number; environment: string; runs: number; failedRuns: number; failedSteps: number; costUsd: number; maxSteps: number;
+  /** How many runs finished per duration in milliseconds, see addDuration. */
+  durations?: Record<string, number>;
+  tops: TopRuns[];
+};
 
-const MINUTE = 60_000;
+export const MINUTE = 60_000;
+/** A failed run waits this long before it counts, as failed-run messages do, because a retry often saves it within seconds. */
+const FAILURE_SETTLE_MS = 90_000;
+/** Above this many different durations in one minute they are stored a little coarser, so a row stays small. */
+const MAX_DURATIONS_PER_MINUTE = 120;
 
-function percentile95(values: number[]) {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
+/** Rounds up to three digits (20,040 ms becomes 20,100), or to two and a half. A duration over a round limit always stays over it. */
+export function roundDuration(ms: number, coarse = false) {
+  const whole = Math.ceil(ms);
+  const unit = 10 ** Math.max(0, String(whole).length - 3) * (coarse && whole >= 100 ? 5 : 1);
+  return Math.ceil(whole / unit) * unit;
+}
+
+/** Adds runs of one duration to a minute, or takes them back when `count` is negative. */
+export function addDuration(counts: Record<string, number>, ms: number, count: number) {
+  const next = { ...counts };
+  const fine = String(roundDuration(ms));
+  const key = count < 0 && !next[fine] ? String(roundDuration(ms, true)) : fine;
+  next[key] = (next[key] ?? 0) + count;
+  if (next[key] <= 0) delete next[key];
+  if (Object.keys(next).length <= MAX_DURATIONS_PER_MINUTE) return next;
+  const coarse: Record<string, number> = {};
+  for (const [duration, n] of Object.entries(next)) {
+    const to = roundDuration(Number(duration), true);
+    coarse[to] = (coarse[to] ?? 0) + n;
+  }
+  return coarse;
+}
+
+/** The three highest entries, one per run. */
+export function mergeTop(entries: TopRuns[keyof TopRuns]) {
+  const best = new Map<string, number>();
+  for (const { runId, n } of entries) best.set(runId, Math.max(n, best.get(runId) ?? -Infinity));
+  return [...best].map(([runId, n]) => ({ runId, n })).sort((a, b) => b.n - a.n).slice(0, 3);
+}
+
+function percentile95(minutes: MinuteStats[]) {
+  const counts = new Map<number, number>();
+  let total = 0;
+  for (const { durations } of minutes) {
+    for (const ms in durations) {
+      counts.set(Number(ms), (counts.get(Number(ms)) ?? 0) + durations[ms]);
+      total += durations[ms];
+    }
+  }
+  let left = Math.ceil(total * 0.95);
+  for (const [ms, count] of [...counts].sort((a, b) => a[0] - b[0])) if ((left -= count) <= 0) return ms;
+  return 0;
 }
 
 export function isChangeMetric(metric: AlertMetric) {
   return metric === "failed_runs_change_pct" || metric === "cost_change_pct";
 }
 
+/** How far back a rule needs counters. */
+export function lookbackMs(metric: AlertMetric, windowMinutes: number) {
+  return ((isChangeMetric(metric) ? 2 : 1) * (windowMinutes + 1) + FAILURE_SETTLE_MS / MINUTE + 1) * MINUTE;
+}
+
+/** The minutes a window covers. It is rounded out to whole minutes, so nothing falls between two checks. */
+function inWindow(minutes: MinuteStats[], windowMinutes: number, at: number, environment?: string) {
+  const last = Math.floor(at / MINUTE) * MINUTE;
+  const first = last - windowMinutes * MINUTE;
+  return minutes.filter((minute) => minute.at >= first && minute.at <= last && (!environment || minute.environment === environment));
+}
+
+/** The latest moment whose failures have all waited long enough to count. */
+const settled = (at: number) => at - FAILURE_SETTLE_MS - MINUTE;
+
 /** How many percent the window grew over the window right before it. 0 when the earlier window had nothing to compare to. */
-function changePct(runs: Run[], metric: "failed_runs" | "cost_usd", windowMinutes: number, at: number, environment?: string): number {
-  const current = metricAt(runs, metric, windowMinutes, at, environment);
-  const previous = metricAt(runs, metric, windowMinutes, at - windowMinutes * MINUTE, environment);
+function changePct(minutes: MinuteStats[], metric: "failed_runs" | "cost_usd", windowMinutes: number, at: number, environment?: string): number {
+  const current = metricAt(minutes, metric, windowMinutes, at, environment);
+  const previous = metricAt(minutes, metric, windowMinutes, at - (windowMinutes + 1) * MINUTE, environment);
   if (previous <= 0) return 0;
   return Math.round(((current - previous) / previous) * 100);
 }
 
-/** Runs that failed inside the window, by when they failed. Runs stored before that time was kept go by their start. */
-function failedRunsIn(runs: Run[], from: number, at: number) {
-  return runs.filter((run) => {
-    const t = run.failedAt ?? Date.parse(run.startedAt);
-    return run.status === "failed" && t > from && t <= at;
-  });
-}
-
-/** Value of `metric` at time `at`, looking back `windowMinutes`. Runs must already be scoped to the project. */
-export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number, at: number, environment?: string): number {
-  if (metric === "failed_runs_change_pct") return changePct(runs, "failed_runs", windowMinutes, at, environment);
-  if (metric === "cost_change_pct") return changePct(runs, "cost_usd", windowMinutes, at, environment);
-  const from = at - windowMinutes * MINUTE;
-  const scoped = runs.filter((run) => !environment || run.environment === environment);
-  if (metric === "failed_runs") return failedRunsIn(scoped, from, at).length;
-  const times = scoped.map((run) => ({ run, t: Date.parse(run.startedAt) })).filter((entry) => Number.isFinite(entry.t) && entry.t <= at);
-  if (metric === "minutes_without_runs") {
-    const latest = times.reduce((max, entry) => Math.max(max, entry.t), 0);
-    return latest ? Math.max(0, Math.round((at - latest) / MINUTE)) : windowMinutes;
+/** Value of `metric` at time `at`, looking back `windowMinutes`. The scheduled check, the page and the preview all use this. */
+export function metricAt(minutes: MinuteStats[], metric: AlertMetric, windowMinutes: number, at: number, environment?: string): number {
+  if (metric === "failed_runs_change_pct") return changePct(minutes, "failed_runs", windowMinutes, at, environment);
+  if (metric === "cost_change_pct") return changePct(minutes, "cost_usd", windowMinutes, at, environment);
+  const seen = inWindow(minutes, windowMinutes, metric === "failed_runs" ? settled(at) : at, environment);
+  const sum = (field: "failedRuns" | "failedSteps" | "costUsd") => Math.max(0, seen.reduce((total, minute) => total + minute[field], 0));
+  switch (metric) {
+    case "failed_runs": return sum("failedRuns");
+    case "failed_steps": return sum("failedSteps");
+    // Not rounded to cents, so small spend still counts. This only removes floating point noise.
+    case "cost_usd": return Math.round(sum("costUsd") * 1e6) / 1e6;
+    case "max_steps_per_run": return seen.reduce((max, minute) => Math.max(max, minute.maxSteps), 0);
+    case "slow_p95_seconds": return percentile95(seen) / 1000;
+    default: {
+      const latest = seen.reduce((max, minute) => (minute.runs > 0 ? Math.max(max, minute.at + MINUTE) : max), 0);
+      return latest ? Math.max(0, Math.round((at - latest) / MINUTE)) : windowMinutes;
+    }
   }
-  const inWindow = times.filter((entry) => entry.t > from).map((entry) => entry.run);
-  if (metric === "max_steps_per_run") return inWindow.reduce((max, run) => (Number.isFinite(run.spanCount) ? Math.max(max, run.spanCount) : max), 0);
-  if (metric === "failed_steps") return inWindow.reduce((sum, run) => sum + (Number.isFinite(run.errorCount) ? run.errorCount ?? 0 : 0), 0);
-  if (metric === "cost_usd") return Math.round(inWindow.reduce((sum, run) => sum + (Number.isFinite(run.totalCostUsd) ? run.totalCostUsd : 0), 0) * 100) / 100;
-  const seconds = inWindow.flatMap((run) => {
-    const ms = run.finishedAt ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : NaN;
-    return Number.isFinite(ms) && ms >= 0 ? [ms / 1000] : [];
-  });
-  return Math.round(percentile95(seconds) * 10) / 10;
 }
 
 /** How many runs started inside the window. Used by the "at least N runs" floor so quiet periods don't trip rate-style alerts. */
-export function runCountAt(runs: Run[], windowMinutes: number, at: number, environment?: string) {
-  const from = at - windowMinutes * MINUTE;
-  return runs.filter((run) => {
-    const t = Date.parse(run.startedAt);
-    return (!environment || run.environment === environment) && Number.isFinite(t) && t > from && t <= at;
-  }).length;
+export function runCountAt(minutes: MinuteStats[], windowMinutes: number, at: number, environment?: string) {
+  return inWindow(minutes, windowMinutes, at, environment).reduce((total, minute) => total + minute.runs, 0);
 }
 
 /** True when the rule has no floor or the window saw at least `minRuns` runs. */
-export function meetsRunFloor(runs: Run[], minRuns: number | undefined, windowMinutes: number, at: number, environment?: string) {
-  return !minRuns || runCountAt(runs, windowMinutes, at, environment) >= minRuns;
+export function meetsRunFloor(minutes: MinuteStats[], minRuns: number | undefined, windowMinutes: number, at: number, environment?: string) {
+  return !minRuns || runCountAt(minutes, windowMinutes, at, environment) >= minRuns;
 }
 
-const num = (value: number | undefined) => (Number.isFinite(value) ? (value as number) : 0);
+const TOP_FOR: Partial<Record<AlertMetric, keyof TopRuns>> = {
+  cost_usd: "cost", cost_change_pct: "cost", failed_runs: "failedRuns", failed_runs_change_pct: "failedRuns", failed_steps: "failedSteps", max_steps_per_run: "steps",
+};
 
-/** Up to three runs in the window that explain a cost, failure or step-count alert, worst first. Other metrics have no single run to blame. */
-export function topRunsAt(runs: Run[], metric: AlertMetric, windowMinutes: number, at: number, environment?: string, limit = 3): SpikeRun[] {
-  const from = at - windowMinutes * MINUTE;
-  const inWindow = runs.filter((run) => {
-    const t = Date.parse(run.startedAt);
-    return (!environment || run.environment === environment) && Number.isFinite(t) && t > from && t <= at;
-  });
-  const newest = (a: Run, b: Run) => Date.parse(b.startedAt) - Date.parse(a.startedAt);
-  const picked =
-    metric === "cost_usd" || metric === "cost_change_pct" ? inWindow.filter((run) => num(run.totalCostUsd) > 0).sort((a, b) => num(b.totalCostUsd) - num(a.totalCostUsd) || newest(a, b))
-    : metric === "failed_runs" || metric === "failed_runs_change_pct" ? failedRunsIn(runs.filter((run) => !environment || run.environment === environment), from, at).sort(newest)
-    : metric === "failed_steps" ? inWindow.filter((run) => num(run.errorCount) > 0).sort((a, b) => num(b.errorCount) - num(a.errorCount) || newest(a, b))
-    : metric === "max_steps_per_run" ? [...inWindow].sort((a, b) => num(b.spanCount) - num(a.spanCount) || newest(a, b))
-    : [];
-  return picked.slice(0, limit).map((run) => ({ runId: run.runId, costUsd: Math.round(num(run.totalCostUsd) * 100) / 100, status: run.status }));
+/** Runs in the window that explain a cost, failure or step-count alert, worst first. Other metrics have no single run to blame. */
+export function topRunIdsAt(minutes: MinuteStats[], metric: AlertMetric, windowMinutes: number, at: number, environment?: string): string[] {
+  const name = TOP_FOR[metric];
+  if (!name) return [];
+  const best = new Map<string, number>();
+  for (const { tops } of inWindow(minutes, windowMinutes, at, environment)) for (const { runId, n } of tops.flatMap((top) => top[name])) best.set(runId, Math.max(n, best.get(runId) ?? -Infinity));
+  return [...best].sort((a, b) => b[1] - a[1]).map(([runId]) => runId);
 }
 
 /** `points` evenly spaced values across the last `spanMinutes`, oldest first. */
-export function metricSeries(runs: Run[], metric: AlertMetric, windowMinutes: number, now: number, environment?: string, points = 30, spanMinutes = 24 * 60) {
+export function metricSeries(minutes: MinuteStats[], metric: AlertMetric, windowMinutes: number, now: number, environment?: string, points = 30, spanMinutes = 24 * 60) {
   return Array.from({ length: points }, (_, index) => {
     const at = points > 1 ? now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1) : now;
-    return metricAt(runs, metric, windowMinutes, at, environment);
+    return metricAt(minutes, metric, windowMinutes, at, environment);
   });
 }
 
@@ -106,32 +149,23 @@ export type ReplayRule = { metric: AlertMetric; threshold: number; windowMinutes
 /**
  * Runs the scheduled check over `from` to `to` as if the rule had existed: same values, floor, firing state and cooldown.
  * `series` holds the highest value checked in each of `buckets` equal slices, so a short spike is never skipped.
- * `from` must leave the rule's full lookback of runs before it.
+ * `from` must leave the rule's full lookback of counters before it.
  */
-export function replayRule(allRuns: Run[], rule: ReplayRule, from: number, to: number, buckets = 84) {
+export function replayRule(all: MinuteStats[], rule: ReplayRule, from: number, to: number, buckets = 84) {
   const { metric, threshold, windowMinutes, minRuns, environment } = rule;
-  // `until` is the latest moment a run can still matter: a long run can fail well after it started.
-  const runs = allRuns
-    .filter((run) => !environment || run.environment === environment)
-    .map((run) => {
-      const t = Date.parse(run.startedAt);
-      return { run, t, until: Math.max(t, (run as { failedAt?: number }).failedAt ?? t) };
-    })
-    .filter((entry) => Number.isFinite(entry.t))
-    .sort((a, b) => a.t - b.t);
-  // The scheduled check reads this far back, plus a minute.
-  const lookbackMs = ((isChangeMetric(metric) ? 2 : 1) * windowMinutes + 1) * MINUTE;
+  const minutes = all.filter((minute) => !environment || minute.environment === environment).sort((a, b) => a.at - b.at);
+  const lookback = lookbackMs(metric, windowMinutes);
   const series: number[] = from < to ? new Array(buckets).fill(0) : [];
-  let recent: typeof runs = [];
+  let low = 0;
   let high = 0;
   let fires = 0;
   let peak = 0;
   let firing = false;
   let lastFiredAt = -Infinity;
   for (let at = to - Math.floor((to - from) / CHECK_EVERY_MS) * CHECK_EVERY_MS; series.length && at <= to; at += CHECK_EVERY_MS) {
-    while (high < runs.length && runs[high].t <= at) recent.push(runs[high++]);
-    recent = recent.filter((entry) => entry.until >= at - lookbackMs);
-    const seen = recent.map((entry) => entry.run);
+    while (high < minutes.length && minutes[high].at <= at) high += 1;
+    while (low < high && minutes[low].at < at - lookback) low += 1;
+    const seen = minutes.slice(low, high);
     const value = metricAt(seen, metric, windowMinutes, at);
     const over = value > threshold && meetsRunFloor(seen, minRuns, windowMinutes, at);
     const bucket = Math.min(buckets - 1, Math.floor(((at - from) / (to - from)) * buckets));
@@ -144,15 +178,18 @@ export function replayRule(allRuns: Run[], rule: ReplayRule, from: number, to: n
       fires += 1;
     }
   }
-  return { series, fires, peak, runs: runs.filter((entry) => entry.t > from && entry.t <= to).length };
+  return { series, fires, peak, runs: minutes.reduce((total, minute) => (minute.at + MINUTE > from && minute.at <= to ? total + minute.runs : total), 0) };
 }
+
+/** Dollars for a message. Spend under a cent keeps enough digits to be seen. */
+const usd = (value: number) => `$${value > 0 && value < 0.01 ? String(Number(value.toPrecision(2))) : value.toFixed(2)}`;
 
 export function describeBreach(rule: Pick<Doc<"alertRules">, "name" | "metric" | "threshold" | "windowMinutes">, value: number) {
   const per = rule.windowMinutes >= 1440 ? "day" : rule.windowMinutes === 60 ? "hour" : `${rule.windowMinutes} min`;
   switch (rule.metric) {
     case "failed_runs": return `${rule.name}: ${value} failed ${value === 1 ? "run" : "runs"} in the last ${per} (limit ${rule.threshold}).`;
     case "failed_steps": return `${rule.name}: ${value} failed ${value === 1 ? "step" : "steps"} in the last ${per} (limit ${rule.threshold}).`;
-    case "cost_usd": return `${rule.name}: $${value.toFixed(2)} spent in the last ${per} (limit $${rule.threshold}).`;
+    case "cost_usd": return `${rule.name}: ${usd(value)} spent in the last ${per} (limit $${rule.threshold}).`;
     case "slow_p95_seconds": return `${rule.name}: slowest 5% of runs took ${value}s (limit ${rule.threshold}s).`;
     case "max_steps_per_run": return `${rule.name}: a run took ${value} ${value === 1 ? "step" : "steps"} in the last ${per} (limit ${rule.threshold}).`;
     case "failed_runs_change_pct": return `${rule.name}: failed runs are up ${value}% on the ${per} before (limit ${rule.threshold}%).`;

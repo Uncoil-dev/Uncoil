@@ -6,6 +6,7 @@
 
 import { findValueMismatch, partialChunk, startTime, toolCallOnly } from "./answer-grounding.ts";
 import { isMaskedText } from "./masked-text.ts";
+import { redactCredentials, redactString } from "./redaction.ts";
 
 export type AskSpan = {
   spanId: string; parentSpanId?: string; spanType?: string; createdAt?: string; latencyMs?: number; costUsd?: number;
@@ -30,7 +31,22 @@ export const MAX_QUESTION_LENGTH = 1000;
 const MAX_DIGEST_STEPS = 60;
 const PAYLOAD_LIMIT = 500;
 
+// A secret inside JSON that was itself put in a string: \"password\":\"...\". The value ends at a quote escaped as often as the first one.
+const ESCAPED_SECRET = /(\b[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|access[_-]?key|credentials?|secrets?|token|api[_-]?key|authorization|cookie))(\\{1,16}["'])(\s*:\s*)(?:\2(?:(?!(?<!\\)\2)[\s\S])*(?:\2|$)|[^\s,}\]\\{["']+)/gi;
+
+// Encoded files are one long run of letters: useless to a model, and slow to search for emails.
+const SOLID_RUN = /([\w.+-]{300})[\w.+-]+/g;
+
+// An address with a password and no user name, the usual Redis form: redis://:password@host.
+const PASSWORD_ONLY_URL = /(:\/\/):[^\s/@]{1,200}@/g;
+
+/** Text from a run as an AI model may see it: credentials first, as whole values, then personal data. */
 export function redactSecrets(value: string) {
+  const safe = redactCredentials(value.replace(ESCAPED_SECRET, "$1$2$3$2[redacted]$2").replace(PASSWORD_ONLY_URL, "$1[redacted]@"));
+  return redactString(redactKnownShapes(safe.replace(SOLID_RUN, "$1…")));
+}
+
+function redactKnownShapes(value: string) {
   return value
     .replace(/uncoil_sk_[a-z0-9_]+/gi, "[redacted-key]")
     .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted-key]")
@@ -52,6 +68,20 @@ function failed(span: AskSpan) {
   return span.spanType === "error" || Boolean(span.errorType);
 }
 
+/** The label of the first step that broke. A step that failed only because a step inside it failed is skipped. */
+export function firstFailure(spans: AskSpan[]) {
+  const failures = labelSteps(spans).filter((item) => failed(item.span));
+  const parentOf = new Map(spans.map((span) => [span.spanId, span.parentSpanId]));
+  const around = new Set<string>();
+  for (const { span } of failures) {
+    for (let id = span.parentSpanId; id && !around.has(id); id = parentOf.get(id)) around.add(id);
+  }
+  return (failures.find((item) => !around.has(item.span.spanId)) ?? failures[0])?.label;
+}
+
+/** How many steps before the first failure are always sent. */
+export const STEPS_BEFORE_FAILURE = 5;
+
 function ms(value: number) {
   if (value < 1000) return `${Math.round(value)} ms`;
   return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
@@ -60,6 +90,13 @@ function ms(value: number) {
 function usd(value: number) {
   if (!value) return "$0";
   return value < 0.01 ? `$${value.toFixed(5)}` : `$${value.toFixed(value < 1 ? 4 : 2)}`;
+}
+
+/** The step's name for the model. A model id keeps its digits, because its version date looks like a phone number. */
+function maskedName(span: AskSpan) {
+  const name = stepName(span);
+  const masked = !span.toolName && span.modelId ? redactString(redactCredentials(name), ["email", "api_key"]) : redactSecrets(name);
+  return neutralizeTags(masked).replace(/\s+/g, " ").slice(0, 80);
 }
 
 /** Trace text is untrusted: stop it from closing or opening our own tags and faking the conversation. */
@@ -91,6 +128,10 @@ export function buildDigest(spans: AskSpan[]) {
   if (total > MAX_DIGEST_STEPS) {
     const priority = new Set<string>();
     const add = (list: typeof labeled) => list.forEach((item) => priority.size < MAX_DIGEST_STEPS && priority.add(item.label));
+    // The steps just before the first failure often hold its cause, so they come first.
+    const firstLabel = firstFailure(spans);
+    const failure = labeled.findIndex((item) => item.label === firstLabel);
+    if (failure >= 0) add(labeled.slice(Math.max(0, failure - STEPS_BEFORE_FAILURE), failure + 1));
     add(labeled.filter((item) => failed(item.span)));
     add([...labeled].sort((a, b) => Number(b.span.latencyMs ?? 0) - Number(a.span.latencyMs ?? 0)).slice(0, 15));
     add([...labeled].sort((a, b) => Number(b.span.costUsd ?? 0) - Number(a.span.costUsd ?? 0)).slice(0, 15));
@@ -100,14 +141,14 @@ export function buildDigest(spans: AskSpan[]) {
   const parentLabel = new Map(labeled.map((item) => [item.span.spanId, item.label]));
   const lines = kept.map(({ label, span }) => {
     const parts = [
-      `${label} ${span.spanType || "step"} "${neutralizeTags(stepName(span)).replace(/\s+/g, " ").slice(0, 80)}"`,
+      `${label} ${clip(span.spanType) || "step"} "${maskedName(span)}"`,
       span.parentSpanId && parentLabel.has(span.parentSpanId) ? `parent=${parentLabel.get(span.parentSpanId)}` : "",
       startTime(span) === null ? "start=unknown" : "",
       `time=${ms(Number(span.latencyMs ?? 0))}`,
       Number(span.costUsd) ? `cost=${usd(Number(span.costUsd))}` : "",
       Number(span.inputTokens) || Number(span.outputTokens) ? `tokens=${Number(span.inputTokens ?? 0)}in/${Number(span.outputTokens ?? 0)}out` : "",
       Number(span.retryCount) ? `retries=${span.retryCount}` : "",
-      failed(span) ? `FAILED ${span.errorType ?? ""}${span.timedOut ? " (timed out)" : ""}: ${clip(span.errorMessage)}` : "",
+      failed(span) ? `FAILED ${clip(span.errorType)}${span.timedOut ? " (timed out)" : ""}: ${clip(span.errorMessage)}` : "",
     ].filter(Boolean);
     const input = clip(span.input);
     const output = clip(span.output);

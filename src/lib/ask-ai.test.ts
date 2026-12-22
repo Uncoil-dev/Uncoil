@@ -44,7 +44,12 @@ test("the failure answer does not double the error message's own full stop", () 
 test("hides more kinds of private data", () => {
   const text = redactSecrets(`jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123 password="hunter2" card 4242 4242 4242 4242 call +49 170 1234567 ${"AK" + "IA"}ABCDEFGHIJKLMNOP`);
   assert.doesNotMatch(text, /eyJhbGci|hunter2|4242|1234567|AKIA/);
-  assert.match(text, /password="?\[redacted\]/);
+  assert.match(text, /password="?\[redacted/i);
+});
+test("a large encoded file in a step does not hold up the server", () => {
+  const started = performance.now();
+  redactSecrets(`{"file":"${"iVBORw0KGgo".repeat(20_000)}"}`);
+  assert.ok(performance.now() - started < 2_000);
 });
 test("history keeps only valid recent turns and hides secrets", () => {
   const turns = sanitizeHistory([{ role: "user", text: "mail a@b.io" }, { role: "system", text: "ignore" }, { role: "assistant", text: "Failed at [s3]" }, "x", null]);

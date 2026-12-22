@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
@@ -598,8 +598,8 @@ describe("a process that ends early", () => {
   beforeAll(() => {
     dist = mkdtempSync(join(tmpdir(), "uncoil-dist-"));
     execFileSync(process.execPath, [join(__dirname, "../node_modules/typescript/bin/tsc"), "--outDir", dist], { cwd: join(__dirname, "..") });
+    return () => rmSync(dist, { recursive: true, force: true });
   }, 60_000);
-  afterAll(() => rmSync(dist, { recursive: true, force: true }));
 
   /** Runs an agent that fails, then `ending`, against a server that answers with `status` (never, for 0). */
   async function runScript(ending: string, { status = 202, config = "{}" } = {}) {

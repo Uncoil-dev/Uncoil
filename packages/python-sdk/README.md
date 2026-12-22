@@ -145,8 +145,12 @@ def answer(question):
 It works the same with `pool.submit(uncoil.in_current_run(search_docs), query)`, `threading.Thread` and
 `loop.run_in_executor`. Call it inside the agent, where you hand over the work. The steps hang from the step that is open
 there, and `max_steps` and the Spend Guard count them. Runs can share one pool without mixing. Wait for the results before
-the agent returns, because the run ends at that point. `asyncio.gather` and `asyncio.to_thread` need nothing. A
+the agent returns, because the run ends at that point. If a limit stops work that is still going after that, the
+finished run changes to failed. `asyncio.gather` and `asyncio.to_thread` need nothing. A
 `ProcessPoolExecutor` is not covered.
+
+A generator function, or a lambda that returns a coroutine, is not covered either: its code runs after the call has
+returned. Wrap a function that reads the generator to the end instead.
 
 ### Stop runaway loops
 

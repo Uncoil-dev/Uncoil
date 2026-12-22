@@ -60,23 +60,34 @@ def two_block_run():
     return first, tool, second
 
 
-def test_the_steps_of_a_run_add_up_to_its_reported_cost():
+def test_the_run_total_is_marked_as_including_its_model_calls():
     recorder = Recorder()
-    # calculate_cost would price each turn on top of the total; an unmarked turn would be priced from its tokens at ingest.
-    run(drain(UncoilClaudeAgent(client=recorder, calculate_cost=lambda usage: 0.01), stream(*two_block_run(), done())))
+    run(drain(UncoilClaudeAgent(client=recorder), stream(*two_block_run(), done())))
     calls = kinds(recorder, "llm_call")
     assert [(c["spanId"], c["output"], c["inputTokens"], c["outputTokens"]) for c in calls] == [("msg_1", "reading", 15, 5), ("msg_2", "done", 15, 5)]
-    assert all(s["costUsd"] == 0 and s["metadata"]["costKnown"] for s in calls)
-    assert sum(s.get("costUsd") or 0 for s in recorder.sent) == 0.0123
-    assert recorder.sent[-1]["spanType"] == "run_end"
+    # Ingest prices these from their tokens and takes that off the total.
+    assert all("costUsd" not in c and c["metadata"]["costInRunTotal"] for c in calls)
+    root = recorder.sent[-1]
+    assert (root["spanType"], root["costUsd"], root["metadata"]["costIncludesSteps"], root["metadata"]["reportedCostUsd"]) == ("run_end", 0.0123, True, 0.0123)
 
 
-@pytest.mark.parametrize("last", [[], [done(total_cost_usd=None)]])
-def test_turns_of_a_run_without_a_total_are_left_to_be_priced(last):
+def test_a_model_call_is_sent_while_the_run_is_still_going():
     recorder = Recorder()
-    run(drain(UncoilClaudeAgent(client=recorder), stream(*two_block_run(), *last)))
-    calls = kinds(recorder, "llm_call")
-    assert len(calls) == 2 and all("costUsd" not in s and s["metadata"]["costKnown"] is False for s in calls)
+
+    async def scenario():
+        sent = []
+        async for _ in UncoilClaudeAgent(client=recorder).watch(stream(*two_block_run(), turn("last", message_id="msg_3"))): sent.append(len(kinds(recorder, "llm_call")))
+        return sent
+
+    # A call can span several messages, so it goes out when it calls a tool or the next call starts.
+    assert run(scenario()) == [0, 1, 1, 2]
+    assert len(kinds(recorder, "llm_call")) == 3
+
+
+def test_a_run_without_a_total_claims_none():
+    recorder = Recorder()
+    run(drain(UncoilClaudeAgent(client=recorder), stream(*two_block_run(), done(total_cost_usd=None))))
+    assert "costUsd" not in recorder.sent[-1] and "costIncludesSteps" not in recorder.sent[-1]["metadata"]
 
 
 def test_hooks_cover_tool_lifecycle_events():

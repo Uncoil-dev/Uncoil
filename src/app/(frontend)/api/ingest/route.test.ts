@@ -34,6 +34,7 @@ vi.mock("@/lib/redis-cache", () => ({
   claimOnce: vi.fn(async (key: string) => (state.seen.has(key) ? false : (state.seen.add(key), true))),
   releaseClaim: vi.fn(async (key: string) => { state.seen.delete(key); }),
   extendClaim: vi.fn(async () => {}),
+  shareRunCost: vi.fn(),
 }));
 vi.mock("@/lib/ingest-cache", () => ({
   apiKeyProjectCache: new Map(),
@@ -43,6 +44,7 @@ vi.mock("@/lib/ingest-cache", () => ({
 vi.mock("@/lib/span-pipeline", () => ({ persistSpan: vi.fn() }));
 
 import { persistSpan } from "@/lib/span-pipeline";
+import { shareRunCost } from "@/lib/redis-cache";
 import { POST } from "./route";
 
 const KEY = "uncoil_sk_live_test";
@@ -193,6 +195,22 @@ describe("POST /api/ingest rejections", () => {
     await call(JSON.stringify({ ...span, modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, metadata: { usage } }));
     const [[event]] = vi.mocked(persistSpan).mock.calls;
     expect(event.costUsd).toBeCloseTo((100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6, 10);
+  });
+
+  it("stores the shared cost for a run total and the steps it includes, and the sent cost when Redis is down", async () => {
+    const step = { ...span, parentSpanId: "root", modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, metadata: { costInRunTotal: true } };
+    const total = { ...span, spanId: "root", spanType: "run_end", costUsd: 0.05, metadata: { costKnown: true, costIncludesSteps: true } };
+    vi.mocked(shareRunCost).mockResolvedValueOnce(0.0105).mockResolvedValueOnce(0.0395).mockRejectedValueOnce(new Error("no Redis"));
+    await call(JSON.stringify(step));
+    await call(JSON.stringify(total));
+    await call(JSON.stringify({ ...total, runId: "r2", spanId: "root2" }));
+    await call(JSON.stringify({ ...span, spanId: "plain" }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([0.0105, 0.0395, 0.05, 0]);
+    const [first, second] = vi.mocked(shareRunCost).mock.calls;
+    expect(first[0]).toBe(second[0]);
+    expect(first[1]).toEqual({ id: "s1", costUsd: expect.closeTo(0.0105, 10), isTotal: false });
+    expect(second[1]).toEqual({ id: "root", costUsd: 0.05, isTotal: true });
+    expect(shareRunCost).toHaveBeenCalledTimes(3);
   });
 
   it("rejects with 401 when the last-used write reports the key is revoked", async () => {

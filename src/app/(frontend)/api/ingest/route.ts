@@ -12,7 +12,7 @@ import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/
 import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
-import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, shareRunCost } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
@@ -221,6 +221,18 @@ async function handlePost(request: NextRequest) {
     }
   } catch {
     // Redis is unavailable: store the span rather than risk dropping it.
+  }
+  // An agent can send its model calls as they happen and report a total that includes them when it ends. The calls keep
+  // their price, so a run that never ends still has a cost, and the total only adds what they did not count.
+  const isTotal = payload.metadata?.costIncludesSteps === true;
+  if (isTotal || payload.metadata?.costInRunTotal === true) {
+    const costKey = `ingest-run-cost:${projectDocId}:${payload.runId}:${isTotal ? payload.spanId : payload.parentSpanId ?? ""}`;
+    try {
+      payload.costUsd = await shareRunCost(costKey, { id: payload.spanId, costUsd: payload.costUsd ?? 0, isTotal }, SEEN_SPAN_TTL_SECONDS);
+      spanEvent.costUsd = payload.costUsd;
+    } catch {
+      // Redis is unavailable: keep both costs, so the run reads too high rather than losing its cost.
+    }
   }
   try {
     await persistSpan(spanEvent);

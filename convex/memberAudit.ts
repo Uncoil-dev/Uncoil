@@ -60,7 +60,7 @@ export const record = internalMutation({
     const who = person ?? "Someone";
     const inviter = change === "added" && person ? await inviterOf(ctx, organizationId, person) : null;
     const summary = change === "added" ? `${who} joined the workspace as ${roleName(role)}${inviter ? `, invited by ${inviter.email}` : ""}`
-      : change === "removed" ? `${who} (${roleName(role)}) was removed from the workspace`
+      : change === "removed" ? `${who} (${roleName(role)}) is no longer in the workspace`
       : `${who} changed from ${roleName(previousRole ?? "")} to ${roleName(role)}`;
     // People join by their own action: they accept an invitation or sign in with the company's domain.
     const actor = change === "added" ? { actorId: userId, actorEmail: person } : { actorId: UNKNOWN_ACTOR };
@@ -72,16 +72,20 @@ export const record = internalMutation({
   },
 });
 
-/** Fills in who removed someone or changed their role. The transaction that writes the entry cannot see whose request it was. */
+/**
+ * Fills in who removed someone or changed their role. The transaction that writes the entry cannot see whose request it
+ * was. Only entries written since that request started are named: an older one without a name belongs to another change.
+ */
 export const nameActor = internalMutation({
-  args: { memberId: v.string(), organizationId: v.string(), role: v.string(), actorId: v.string(), actorEmail: v.string() },
-  handler: async (ctx, { memberId, organizationId, role, actorId, actorEmail }): Promise<null> => {
+  args: { memberId: v.string(), organizationId: v.string(), role: v.string(), startedAt: v.number(), actorId: v.string(), actorEmail: v.string() },
+  handler: async (ctx, { memberId, organizationId, role, startedAt, actorId, actorEmail }): Promise<null> => {
     for (const project of await projectsOf(ctx, organizationId)) {
-      const entries = await ctx.db.query("auditLogs").withIndex("by_projectId_and_createdAt", (q) => q.eq("projectId", project._id)).order("desc").take(NEWEST_ENTRIES);
+      const entries = await ctx.db.query("auditLogs").withIndex("by_projectId_and_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", startedAt)).order("desc").take(NEWEST_ENTRIES);
       const entry = entries.find((row) => row.actorId === UNKNOWN_ACTOR && row.metadata?.memberId === memberId && row.metadata.role === role);
       if (!entry) continue;
-      const left = entry.action === "member.removed" && entry.metadata?.userId === actorId;
-      await ctx.db.patch(entry._id, { actorId, actorEmail, ...(left ? { summary: `${actorEmail} (${roleName(role)}) left the workspace` } : {}) });
+      const ending = entry.metadata?.userId === actorId ? "left the workspace" : "was removed from the workspace";
+      const summary = entry.action === "member.removed" ? entry.summary.replace("is no longer in the workspace", ending) : entry.summary;
+      await ctx.db.patch(entry._id, { actorId, actorEmail, summary });
     }
     return null;
   },

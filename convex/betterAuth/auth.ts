@@ -84,6 +84,8 @@ function nativePasswordHashing(ctx: GenericActionCtx<DataModel>) {
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
   const database = authComponent.adapter(ctx);
   const siteUrl = process.env.SITE_URL ?? "https://eu.cloud.uncoil.dev";
+  // These options are built anew for each request, so this is when the current one started.
+  let requestStartedAt: number | undefined;
   return {
   appName: "uncoil",
   // Auth requests are proxied through the regional Next.js deployment. Resolve
@@ -209,17 +211,18 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       : {}),
   },
   hooks: {
+    before: createAuthMiddleware(async () => { requestStartedAt = Date.now(); }),
     // Puts the name of the person who made a member change on its audit entries. The change is already saved, so a
     // problem here is logged and leaves the entry without a name.
     after: createAuthMiddleware(async (request) => {
       const changed = CHANGED_MEMBER[request.path];
       const { returned } = request.context;
-      if (!changed || !returned || isAPIError(returned) || !("runMutation" in ctx)) return;
+      if (!changed || !returned || isAPIError(returned) || !("runMutation" in ctx) || requestStartedAt === undefined) return;
       try {
         const session = await getSessionFromCtx(request);
         if (!session) return;
         const { id, organizationId, role } = changed(returned);
-        await ctx.runMutation(internal.memberAudit.nameActor, { memberId: id, organizationId, role, actorId: session.user.id, actorEmail: session.user.email });
+        await ctx.runMutation(internal.memberAudit.nameActor, { memberId: id, organizationId, role, startedAt: requestStartedAt, actorId: session.user.id, actorEmail: session.user.email });
       } catch (error) {
         console.error("[audit] could not name who changed a member", error);
       }

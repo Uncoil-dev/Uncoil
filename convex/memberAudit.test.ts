@@ -110,6 +110,19 @@ test("a role change records the old and new role, and saving the same role recor
   expect(await s.log()).toEqual(s.inBoth({ actorId: await s.idOf("admin@acme.com"), actorEmail: "admin@acme.com", action: "member.role_changed", summary: "dev@acme.com changed from Developer to Viewer" }));
 });
 
+test("an entry without a name does not get the name of someone who saves the same role later", async () => {
+  const s = await setup();
+  const devId = await s.user("dev@acme.com");
+  const memberId = await s.member(devId, "viewer");
+  const cookie = await s.admin();
+  await s.t.mutation(internal.memberAudit.record, { change: "role_changed", memberId, organizationId: s.orgId, userId: devId, role: "viewer", previousRole: "member" });
+  const before = await s.log();
+  expect(before.map((row) => row.actorId)).toEqual(["unknown", "unknown"]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(await s.post("update-member-role", cookie, { memberId, role: "viewer", organizationId: s.orgId })).toBe(200);
+  expect(await s.log()).toEqual(before);
+});
+
 test("a refused removal or role change records nothing and names nobody", async () => {
   const s = await setup();
   const memberId = await s.member(await s.user("dev@acme.com"), "member");
@@ -125,5 +138,5 @@ test("a refused removal or role change records nothing and names nobody", async 
   // A change made outside the app keeps an entry without a name, and a refused request does not get its name on it.
   await s.t.mutation(components.betterAuth.adapter.deleteOne, { input: { model: "member", where: [{ field: "_id", value: other }] }, onDeleteHandle: await s.t.run(async () => (await import("convex/server")).createFunctionHandle(internal.memberAudit.onDelete)) } as never);
   expect(await s.post("remove-member", viewer, { memberIdOrEmail: other, organizationId: s.orgId })).toBe(400);
-  expect((await s.log()).slice(before.length)).toEqual(s.inBoth({ actorId: "unknown", actorEmail: undefined, action: "member.removed", summary: "other@acme.com (Viewer) was removed from the workspace" }));
+  expect((await s.log()).slice(before.length)).toEqual(s.inBoth({ actorId: "unknown", actorEmail: undefined, action: "member.removed", summary: "other@acme.com (Viewer) is no longer in the workspace" }));
 });

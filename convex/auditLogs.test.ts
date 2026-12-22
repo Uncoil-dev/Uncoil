@@ -129,6 +129,8 @@ test("quiet hours: turning them on and off is recorded", async () => {
   const save = (enabled: boolean) => member.mutation(api.alertRules.setQuietHours, { projectId, enabled, startMinute: 1350, endMinute: 420, timezone: "Europe/Oslo" });
   await save(false);
   await save(true);
+  await save(true);
+  await save(false);
   await save(false);
   expect(await by("member", "member@example.com")).toEqual(["quiet_hours.on: Alert quiet hours set to 22:30-07:00 Europe/Oslo", "quiet_hours.off: Alert quiet hours turned off"]);
 });

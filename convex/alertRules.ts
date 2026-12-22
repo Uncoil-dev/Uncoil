@@ -316,8 +316,9 @@ export const setQuietHours = mutation({
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert("alertQuietHours", row);
     const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
-    if (args.enabled) await recordAudit(ctx, args.projectId, identity, "quiet_hours.on", "alert_rule", `Alert quiet hours set to ${clock(args.startMinute)}-${clock(args.endMinute)} ${args.timezone}`);
-    else if (existing?.enabled) await recordAudit(ctx, args.projectId, identity, "quiet_hours.off", "alert_rule", "Alert quiet hours turned off");
+    const same = existing?.enabled && existing.startMinute === row.startMinute && existing.endMinute === row.endMinute && existing.timezone === row.timezone;
+    if (args.enabled && !same) await recordAudit(ctx, args.projectId, identity, "quiet_hours.on", "alert_rule", `Alert quiet hours set to ${clock(args.startMinute)}-${clock(args.endMinute)} ${args.timezone}`);
+    else if (!args.enabled && existing?.enabled) await recordAudit(ctx, args.projectId, identity, "quiet_hours.off", "alert_rule", "Alert quiet hours turned off");
   },
 });
 

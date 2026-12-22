@@ -1,3 +1,6 @@
+import asyncio
+import gc
+
 import pytest
 
 import uncoil
@@ -5,7 +8,7 @@ from test_steps import Recorder
 
 from llama_index.core.instrumentation import get_dispatcher
 from llama_index.core.llms import CustomLLM, CompletionResponse, CompletionResponseGen, LLMMetadata, ChatMessage
-from llama_index.core.llms.callbacks import llm_completion_callback
+from llama_index.core.llms.callbacks import llm_chat_callback, llm_completion_callback
 from llama_index.core.base.llms.types import ChatResponse
 
 
@@ -65,3 +68,70 @@ def test_instrumenting_twice_records_each_step_once(recorder):
     uncoil.llamaindex_instrument(client=recorder)
     UsageLLM().complete("q")
     assert len(recorder.sent) == 1
+
+
+class OpenAI(UsageLLM):
+    """A provider whose class name does not say it is an LLM, and whose streams report tokens in the last piece."""
+    fail_midway: bool = False
+
+    @llm_chat_callback()
+    async def astream_chat(self, messages, **kwargs):
+        async def pieces():
+            yield ChatResponse(message=ChatMessage(role="assistant", content="hel"), delta="hel")
+            if self.fail_midway: raise ConnectionError("model went away")
+            yield ChatResponse(message=ChatMessage(role="assistant", content="hello"), delta="lo", raw={"model": "demo-model-2026", "usage": {"prompt_tokens": 5, "completion_tokens": 2}})
+        return pieces()
+
+    @llm_chat_callback()
+    def chat(self, messages, **kwargs):
+        reply = self.complete("nested")
+        return ChatResponse(message=ChatMessage(role="assistant", content=reply.text), raw=reply.raw)
+
+
+def read(llm, pieces=None):
+    async def main():
+        stream = await llm.astream_chat([ChatMessage(role="user", content="hi")])
+        async for _ in stream:
+            if pieces == 1:
+                await stream.aclose()
+                break
+    asyncio.run(main())
+
+
+def test_a_streamed_answer_is_a_model_call_with_its_tokens(recorder):
+    @uncoil.trace_agent(client=recorder)
+    def agent(): read(OpenAI())
+
+    agent()
+    llm, root = recorder.sent
+    assert (llm["spanType"], llm["modelId"], llm["inputTokens"], llm["outputTokens"]) == ("llm_call", "demo-model-2026", 5, 2)
+    assert "hello" in llm["output"] and llm["runId"] == root["runId"] and root["spanType"] == "run_end"
+
+
+def test_a_stream_that_breaks_is_a_failed_step(recorder):
+    with pytest.raises(ConnectionError): read(OpenAI(fail_midway=True))
+    llm, = recorder.sent
+    assert (llm["spanType"], llm["errorType"], llm["errorMessage"]) == ("error", "ConnectionError", "model went away")
+
+
+def test_a_stream_nobody_finishes_reading_still_ends_its_step(recorder):
+    read(OpenAI(), pieces=1)
+    async def never_read(): await OpenAI().astream_chat([])
+    asyncio.run(never_read())
+    gc.collect()
+    assert [span["spanType"] for span in recorder.sent] == ["run_end", "run_end"]
+
+
+def test_a_call_built_on_another_call_counts_its_tokens_once(recorder):
+    OpenAI().chat([ChatMessage(role="user", content="hi")])
+    assert [(span["spanType"], span.get("inputTokens", 0)) for span in recorder.sent] == [("llm_call", 5), ("run_end", 0)]
+
+
+def test_a_method_that_hands_on_a_stream_ends_with_it(recorder):
+    class Wrapper(OpenAI):
+        async def astream_chat(self, messages, **kwargs): return await super().astream_chat(messages, **kwargs)
+
+    read(Wrapper())
+    llm, root = recorder.sent
+    assert (llm["spanType"], llm["inputTokens"], root["spanType"], root.get("inputTokens", 0)) == ("llm_call", 5, "run_end", 0)
+    assert "hello" in root["output"]

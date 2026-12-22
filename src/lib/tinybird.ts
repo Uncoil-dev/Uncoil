@@ -253,7 +253,7 @@ export async function getSpansForRun(runId: string, projectId: string, columns =
 }
 
 /** What a list of steps needs. Of the metadata, only the key that restorePrecision reads. */
-const STEP_LIST_COLUMNS = `runId, projectId, spanId, parentSpanId, spanType, toolName, modelId, errorType, errorMessage, latencyMs, costUsd, createdAt, streamSequence, if(JSONHas(spans.metadata, '${START_MS}'), concat('{"${START_MS}":', toString(JSONExtractUInt(spans.metadata, '${START_MS}')), '}'), '') AS metadata`;
+const STEP_LIST_COLUMNS = `runId, projectId, spanId, parentSpanId, spanType, toolName, modelId, errorType, errorMessage, timedOut, latencyMs, costUsd, createdAt, streamSequence, if(JSONHas(spans.metadata, '${START_MS}'), concat('{"${START_MS}":', toString(JSONExtractUInt(spans.metadata, '${START_MS}')), '}'), '') AS metadata`;
 const MAX_RETRY_INPUTS = 1000;
 
 /**

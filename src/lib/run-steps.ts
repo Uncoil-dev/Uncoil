@@ -3,7 +3,7 @@ import { recoveredFailures } from "./step-fix.ts";
 import { isFailed, stepName } from "./trace-diff.ts";
 import type { SpanRow } from "./tinybird";
 
-export type ListedStep = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage" | "latencyMs" | "costUsd" | "createdAt" | "input">;
+export type ListedStep = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage" | "latencyMs" | "costUsd" | "createdAt" | "input" | "timedOut">;
 /** Redacts recorded text and puts it on one line. The project's own rules live with the caller. */
 type Cleaners = { text: (value: unknown) => string; error: (value: unknown) => string };
 
@@ -36,6 +36,7 @@ export function oneRowPerStep<T extends ListedStep>(spans: T[]): T[] {
       continue;
     }
     seen.costUsd += Number(span.costUsd) || 0;
+    seen.timedOut ||= span.timedOut;
     seen.latencyMs = Math.max(seen.latencyMs, Number(span.latencyMs) || 0);
     if (!isFailed(seen) && isFailed(span)) Object.assign(seen, { spanType: span.spanType, errorType: span.errorType, errorMessage: span.errorMessage });
   }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => Object.assign(process.env, { CLICKHOUSE_URL: "http://clickhouse.test", CLICKHOUSE_USER: "u", CLICKHOUSE_PASSWORD: "p" }));
+import { listSteps } from "./run-steps";
 import { getStepsForRun } from "./tinybird";
 
 const queries: string[] = [];
@@ -23,6 +24,22 @@ describe("getStepsForRun", () => {
     expect(steps.map((step) => [step.spanId, step.createdAt, step.input])).toEqual([["a", "2026-01-01 00:00:00.010", ""], ["b", "2026-01-01 00:00:00.020", ""]]);
     expect(queries).toHaveLength(1);
     expect(queries[0]).not.toMatch(/SELECT \*|\binput\b|\boutput\b|stackTrace|attachments/);
+  });
+
+  it("never calls a timed out call recovered when only its flag says so", async () => {
+    const aborted = { errorType: "Aborted", errorMessage: "stopped", timedOut: true };
+    const listed = async () => listSteps(await getStepsForRun("run_1", "p"), { text: String, error: String });
+    const later = row("b", { createdAt: "2026-01-01 00:00:01" });
+    const inputs = [{ sharedInput: '{"q":1}', spanIds: ["a", "b"] }];
+    answer([row("a", aborted), later], inputs);
+    expect(await listed()).toMatch(/\| FAILED \|.*Aborted: stopped/);
+    expect(queries[0]).toContain("timedOut");
+    queries.length = 0;
+    answer([row("a", { streamSequence: 0 }), row("a", { ...aborted, streamSequence: 1 }), later], inputs);
+    expect(await listed()).not.toContain("worked later");
+    queries.length = 0;
+    answer([row("a", { ...aborted, timedOut: false }), later], inputs);
+    expect(await listed()).toContain("FAILED, the same call worked later");
   });
 
   it("adds the input of failed tool calls that were made again", async () => {

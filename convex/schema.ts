@@ -842,6 +842,7 @@ export default defineSchema({
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    runAt: v.optional(v.number()), // last step of the graded run; monitors leave out grades given to runs from before their window
     createdAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
@@ -967,6 +968,8 @@ export default defineSchema({
     breached: v.boolean(),
     measured: v.number(),
     sampleCount: v.number(),
+    told: v.optional(v.boolean()), // a message went out for the crossing that is open now
+    alertedAt: v.optional(v.number()), // last crossing message, for the cooldown
     updatedAt: v.number(),
   })
     .index("by_monitorId", ["monitorId"])

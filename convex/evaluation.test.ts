@@ -319,21 +319,109 @@ test("a chat channel that refuses the message is not tried again", async () => {
   vi.restoreAllMocks();
 });
 
-test("scores going back and forth over the line post one crossing and one recovery per window", async () => {
+const at = (time: string) => vi.setSystemTime(new Date(`2026-01-01T${time}:00.000Z`));
+
+test("a monitor posts once when scores cross the line and stays quiet until they recover", async () => {
   const posts = stubChat();
-  // Over at half bad, back to normal at a quarter bad. In between it is still over.
   const { t, grade, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });
-  const outputs = ["bad", "id", "id", "id", "bad", "bad", "bad", "id", "id", "id", "id", "id", "id", "id", "id"];
-  for (const [i, output] of outputs.entries()) await grade(`t${i}`, output);
+  // Three hours of nothing but bad scores.
+  for (let i = 0; i < 36; i++) {
+    at(`${12 + Math.floor(i / 12)}:${String((i % 12) * 5 + 1).padStart(2, "0")}`);
+    await grade(`bad-${i}`, "bad");
+  }
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(posts.map((post) => post.host).sort()).toEqual(CHAT_HOSTS);
+
+  // One bad in three is between the lines, so it is still over. One in four is the recovery line.
+  at("15:30");
+  await grade("b", "bad");
+  await grade("g1", "id");
+  await grade("g2", "id");
+  expect(await alerts()).toHaveLength(1);
+  await grade("g3", "id");
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect((await alerts()).map((alert) => alert.type)).toEqual(["evaluation_monitor", "evaluation_monitor_recovery"]);
+  // Neither stays open in the project once scores are back to normal.
+  expect((await alerts()).map((alert) => alert.state)).toEqual(["resolved", "resolved"]);
   expect(posts).toHaveLength(6);
+  const [slackCrossed, slackRecovered] = posts.filter((post) => post.host === "hooks.slack.com").map((post) => post.body);
+  expect(slackCrossed).toContain(":rotating_light:");
+  expect(slackRecovered).not.toContain(":rotating_light:");
+  expect(slackRecovered).toContain("View traces");
+});
 
-  // The next window starts fresh, so a new crossing is a new message.
-  vi.setSystemTime(new Date("2026-01-01T12:31:00.000Z"));
-  await grade("later", "bad");
-  await t.finishAllScheduledFunctions(vi.runAllTimers);
-  expect(posts).toHaveLength(9);
+test("a new crossing within the cooldown waits, and is sent after it when scores are still bad", async () => {
+  stubChat();
+  const { grade, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });
+  const types = async () => (await alerts()).map((alert) => alert.type);
+  at("12:01");
+  await grade("a", "bad");
+  at("12:17");
+  await grade("b", "id");
+  expect(await types()).toEqual(["evaluation_monitor", "evaluation_monitor_recovery"]);
+  at("12:18");
+  await grade("c", "bad");
+  // A recovery from a crossing nobody was told about is not news either.
+  at("12:19");
+  for (const id of ["d", "e", "f"]) await grade(id, "id");
+  at("12:29");
+  for (const id of ["g", "h", "i", "j"]) await grade(id, "bad");
+  expect(await types()).toHaveLength(2);
+  at("12:32");
+  await grade("k", "bad");
+  expect(await types()).toEqual(["evaluation_monitor", "evaluation_monitor_recovery", "evaluation_monitor"]);
+});
+
+test("a crossing left open for a day without scores does not silence the next one", async () => {
+  stubChat();
+  const { grade, alerts } = await monitored({ threshold: 1 });
+  await grade("a", "bad");
+  vi.setSystemTime(new Date("2026-01-03T12:00:00.000Z"));
+  await grade("b", "bad");
+  expect((await alerts()).map((alert) => alert.state)).toEqual(["resolved", "active"]);
+});
+
+test("an average of a yes/no check is the share that passed, and a broken judge never counts as a recovery", async () => {
+  stubChat();
+  const { t, projectId, grade, alerts } = await monitored({ aggregation: "average", threshold: 0.7, recoveryThreshold: 0.9 });
+  for (const id of ["a", "b", "c"]) await grade(id, "id");
+  expect(await alerts()).toEqual([]);
+
+  at("12:20");
+  await grade("d", "bad");
+  expect((await alerts()).map((alert) => alert.message)).toEqual(["ids missing crossed 0.7 with 1 samples (0.000)."]);
+  const { evaluatorId, jobId } = (await t.run((ctx) => ctx.db.query("evaluationResults").first()))!;
+  at("12:40");
+  for (const [dedupeKey, status] of [["e1", "error"], ["e2", "error"], ["s1", "skipped"]] as const) await t.mutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: dedupeKey, value: false, dataType: "boolean", status, dedupeKey });
+  expect(await alerts()).toHaveLength(1);
+  await grade("f", "id");
+  expect((await alerts())[1].message).toBe("ids missing recovered at 1.000 with 1 samples.");
+});
+
+test("checks skipped for a missing model key do not count as a recovery", async () => {
+  stubChat();
+  const { t, projectId, grade, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });
+  await grade("a", "bad");
+  const { evaluatorId, jobId } = (await t.run((ctx) => ctx.db.query("evaluationResults").first()))!;
+  for (const dedupeKey of ["s1", "s2", "s3", "s4"]) await t.mutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: dedupeKey, value: false, dataType: "boolean", status: "skipped", dedupeKey });
+  expect((await alerts()).map((alert) => alert.type)).toEqual(["evaluation_monitor"]);
+});
+
+test("grades given to runs from before the window do not move a monitor", async () => {
+  stubChat();
+  const { t, projectId, grade, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });
+  const addRun = (runId: string, lastSpanAt: string) => t.run((ctx) => ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: "2026-01-01T08:00:00.000Z", lastSpanAt, projectId }));
+  for (let i = 0; i < 5; i++) {
+    await addRun(`old-${i}`, "2026-01-01T09:00:00.000Z");
+    await grade(`old-${i}`, "bad");
+  }
+  expect(await alerts()).toEqual([]);
+  // Live scores are measured without them: 0 of 1, then 1 of 2. A long run counts while it is still working.
+  await grade("live", "id");
+  expect(await alerts()).toEqual([]);
+  await addRun("long", "2026-01-01T12:00:30.000Z");
+  await grade("long", "bad");
+  expect((await alerts()).map((alert) => alert.message)).toEqual(["ids missing crossed 0.5 with 2 samples (0.500)."]);
 });
 
 test("a score exactly on the line, or an average with a low recovery line, still alerts", async () => {

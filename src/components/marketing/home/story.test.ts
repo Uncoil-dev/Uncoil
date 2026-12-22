@@ -41,7 +41,7 @@ test("every inventory item has a square 12-cell sprite drawn only in cream and y
 
 test("the setup prompt keeps its own step numbers and gains no second numbering", () => {
   const lines = promptLines(promptFor("Cursor"));
-  assert.deepEqual(lines.filter((l) => l.num).map((l) => l.num), ["1", "2", "3", "4"]);
+  assert.deepEqual(lines.filter((l) => l.num).map((l) => l.num), ["1", "2", "3", "4", "5", "6"]);
   for (const l of lines) assert.doesNotMatch(l.text, /^\d+\.\s/, `"${l.text}" still carries a number`);
   assert.equal(lines[0].num, "");
 });
@@ -53,14 +53,24 @@ test("the setup prompt keeps bare init() as the default and offers await init().
   assert.ok(promptFor("Cursor").includes(initStep), "the prompt carries the step");
 });
 
+test("the setup prompt ends on the agent's own run, not on the setup check", () => {
+  const at = (text: string) => SETUP_STEPS.findIndex((step) => step.includes(text));
+  for (const name of ["traceAgent(", "@uncoil.trace_agent(", 'type: "tool"', "uncoilMiddleware()", "traceTools("]) assert.equal(at(name), 3, name);
+  assert.ok(at("Run my agent once for real") > 3, "the agent runs after it is wrapped");
+  const last = SETUP_STEPS.at(-1) ?? "";
+  assert.ok(last.indexOf("runs --since") > last.indexOf("doctor"), "looks for the run after the check");
+  assert.match(last, /done only when the run from step 5 is there as one run/);
+  assert.match(last, /setup is not finished/);
+});
+
 test("the setup prompt only names CLI commands that both SDKs have", () => {
   const prompt = promptFor("Cursor");
   const tsHelp = readFileSync("packages/ts-sdk/src/cli.ts", "utf8");
   const pyMain = readFileSync("packages/python-sdk/src/uncoil/__main__.py", "utf8");
   const ts = [...prompt.matchAll(/npx @uncoil\.dev\/sdk ([a-z-]+)/g)].map((m) => m[1]);
   const py = [...prompt.matchAll(/(?<!sdk )`uncoil ([a-z-]+)/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(ts)], ["login", "doctor"], "JavaScript route: sign in, then check");
-  assert.deepEqual([...new Set(py)], ["login", "doctor"], "Python route: sign in, then check");
+  assert.deepEqual([...new Set(ts)], ["login", "doctor", "runs"], "JavaScript route: sign in, check, then look for the agent's run");
+  assert.deepEqual([...new Set(py)], ["login", "doctor", "runs"], "Python route: sign in, check, then look for the agent's run");
   for (const cmd of ts) assert.match(tsHelp, new RegExp(`uncoil ${cmd} \\[`), `TypeScript CLI has no "${cmd}"`);
   for (const cmd of py) assert.ok(pyMain.includes(`("${cmd}", "`), `Python CLI has no "${cmd}"`);
 });

@@ -65,20 +65,10 @@ async function retryOnConflict<T>(write: () => Promise<T>, attempts = 4): Promis
   }
 }
 
-/**
- * When a step started. The OpenTelemetry route stamps a root span with its end time and names its original type in
- * otelSpanType, so its duration is taken off again. Adding it on top would make the run look up to twice as long.
- */
-function startOf(span: SpanEvent) {
-  const start = Date.parse(span.createdAt) - span.latencyMs;
-  const stampedAtEnd = !span.parentSpanId && (span.metadata as { otelSpanType?: unknown } | null | undefined)?.otelSpanType !== undefined;
-  return stampedAtEnd && span.latencyMs > 0 && Number.isFinite(start) ? new Date(start).toISOString() : span.createdAt;
-}
-
 export async function recordRunSummary(span: SpanEvent) {
   return retryOnConflict(() => getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, {
     serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
-    runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: startOf(span),
+    runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
     spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),

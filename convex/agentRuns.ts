@@ -241,8 +241,9 @@ async function upsertRunSummary(
   // Runs stored before errorCount existed count their earlier failure as one error.
   const priorErrors = existing.errorCount ?? (existing.status === "failed" && !existing.wentQuiet ? 1 : 0);
   const errorCount = isFailed ? priorErrors + 1 : existing.errorCount;
+  // A run_end wins a tie: a run can close in the same millisecond as the last error inside it.
   const isLaterTerminal =
-    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt || (isCompleted && existing.wentQuiet === true));
+    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt || (isCompleted && (existing.wentQuiet === true || finishedAt === existing.finishedAt)));
   const endsLast = endsAt >= (existing.lastStepEndedAt ?? "");
   // A run counted as failed for going quiet was still alive after all if a later step went well.
   const isBack = existing.wentQuiet === true && status === "running" && endsLast && !args.stepFailed;

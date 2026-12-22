@@ -104,7 +104,8 @@ def answer(question):
 ```
 
 `type` is one of `agent`, `llm`, `tool`, `retrieval` or `span`. Errors are recorded with their type and
-message. Concurrent runs (threads or asyncio tasks) stay in separate traces. Inputs and outputs have obvious
+message. Concurrent runs (threads or asyncio tasks) stay in separate traces; for threads inside one run, see
+[Tools that run in parallel](#tools-that-run-in-parallel). Inputs and outputs have obvious
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
@@ -126,6 +127,26 @@ fire for it. A timeout inside the agent's own code raises `TimeoutError` and fai
 
 A normal generator that nobody reads any more can show as running until Python cleans it up; that wait is not counted in its
 duration. Decorate the function that has the `yield` in it: a function that only returns another generator ends its run at once.
+
+### Tools that run in parallel
+
+Python does not tell the threads of a `ThreadPoolExecutor` which run is current, so their steps end up in runs of their
+own, without the session or user. Wrap the function you hand to the pool with `in_current_run`:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+@uncoil.trace_agent()
+def answer(question):
+    with ThreadPoolExecutor() as pool:
+        return list(pool.map(uncoil.in_current_run(search_docs), plan_queries(question)))
+```
+
+It works the same with `pool.submit(uncoil.in_current_run(search_docs), query)`, `threading.Thread` and
+`loop.run_in_executor`. Call it inside the agent, where you hand over the work. The steps hang from the step that is open
+there, and `max_steps` and the Spend Guard count them. Runs can share one pool without mixing. Wait for the results before
+the agent returns, because the run ends at that point. `asyncio.gather` and `asyncio.to_thread` need nothing. A
+`ProcessPoolExecutor` is not covered.
 
 ### Stop runaway loops
 

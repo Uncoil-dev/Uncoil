@@ -1,5 +1,6 @@
 """Step budget for one traced run: stops a runaway loop instead of letting it run up a bill."""
 import contextvars
+import threading
 from typing import Optional
 
 
@@ -19,6 +20,7 @@ class StepLimit:
     def __init__(self, max_steps: int):
         self.max = max_steps
         self.started = 0
+        self.lock = threading.Lock()  # steps of one run can start in several threads at once
 
 
 _limit: "contextvars.ContextVar[Optional[StepLimit]]" = contextvars.ContextVar("uncoil_step_limit", default=None)
@@ -35,7 +37,9 @@ def count_step() -> Optional[StepLimit]:
     limit = _limit.get()
     if limit is None:
         return None
-    limit.started += 1
-    if limit.started > limit.max:
+    with limit.lock:
+        limit.started += 1
+        over = limit.started > limit.max
+    if over:
         raise StepLimitError(limit.max)
     return limit

@@ -1438,6 +1438,44 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
 _STREAM_VARIABLES = (_current_run, _last_run, _current_span, _current_client, _current_trace, _trace_fields, _current_guard, _current_limit)
 
 
+def in_current_run(func: _F) -> _F:
+    """
+    Keep work done in another thread inside the run that starts it. Python does not tell a thread pool's threads which
+    run is current, so without this their steps end up in runs of their own.
+
+        with ThreadPoolExecutor() as pool:
+            results = list(pool.map(uncoil.in_current_run(search_docs), queries))
+
+    Call it inside the agent, where the work is handed over: the run and step open at that moment are the ones used. Each
+    thread gets its own values back when the call ends, so runs can share a pool. Outside a run it returns `func` as it is.
+    """
+    if _current_span.get() is None:
+        return func
+    captured = [(var, var.get()) for var in _STREAM_VARIABLES]
+
+    @contextlib.contextmanager
+    def joined() -> Iterator[None]:
+        tokens = [(var, cast(Any, var).set(value)) for var, value in captured]
+        try:
+            yield
+        finally:
+            for var, token in tokens:
+                cast(Any, var).reset(token)
+
+    if asyncio.iscoroutinefunction(func):
+        @functools.wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            with joined():
+                return await func(*args, **kwargs)
+        return cast(_F, async_wrapper)
+
+    @functools.wraps(func)
+    def sync_wrapper(*args, **kwargs):
+        with joined():
+            return func(*args, **kwargs)
+    return cast(_F, sync_wrapper)
+
+
 def _describer(func: Callable[..., Any], capture_input: bool = True) -> Callable[[tuple, Dict[str, Any]], Any]:
     """Return a function that turns a call's arguments into the input recorded on its step."""
     # A method's self or cls is the object the call is made on, not an argument, and its repr is noise.

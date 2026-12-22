@@ -1,6 +1,7 @@
 import asyncio
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import pytest
 import uncoil
 from uncoil import UncoilClient
@@ -319,3 +320,107 @@ def test_runs_under_the_limit_or_without_one_are_untouched(client):
     few()
     many()
     assert "loop_aborted" not in by_name(client.sent)
+
+
+def _pool_agent(client, pool, name, queries, **options):
+    """An agent that opens a step and hands its tool to the pool, once per query."""
+    @uncoil.observe(type="tool", client=client)
+    def search(query):
+        uncoil.llm_call(query, "reply", "claude", 0.01, 5, client=client, name="chat")
+        return query.upper()
+
+    @uncoil.trace_agent(client=client, name=name, session_id=f"session-{name}", end_user_id=f"user-{name}", **options)
+    def agent():
+        with uncoil.span("plan", client=client):
+            return list(pool.map(uncoil.in_current_run(search), queries))
+    return agent
+
+
+def test_pool_threads_stay_in_the_run_that_started_them(client):
+    with ThreadPoolExecutor(3) as pool:
+        assert _pool_agent(client, pool, "agent", ["a", "b", "c"])() == ["A", "B", "C"]
+    root = client.sent[-1]
+    plan = by_name(client.sent)["plan"]
+    tools = [s for s in client.sent if s["toolName"] == "search"]
+    chats = [s for s in client.sent if s["toolName"] == "chat"]
+    assert len(client.sent) == 8 and {s["runId"] for s in client.sent} == {root["runId"]}
+    assert {(s["sessionId"], s["endUserId"], s["traceName"]) for s in client.sent} == {("session-agent", "user-agent", "agent")}
+    assert {s["parentSpanId"] for s in tools} == {plan["spanId"]}
+    assert {s["parentSpanId"] for s in chats} == {s["spanId"] for s in tools}
+
+
+def test_runs_that_share_a_pool_never_mix(client):
+    names = [f"agent-{i}" for i in range(8)]
+    with ThreadPoolExecutor(3) as pool:
+        # The threads are started by the first run, and still hold nothing of it afterwards.
+        _pool_agent(client, pool, "first", ["first"] * 3)()
+        runs = [threading.Thread(target=_pool_agent(client, pool, name, [name] * 20)) for name in names]
+        for run in runs: run.start()
+        for run in runs: run.join()
+        assert {pool.submit(lambda: (uncoil.current_run_id(), uncoil.current_span_id(), uncoil.last_run_id())).result() for _ in range(9)} == {("unknown", None, None)}
+    run_of = {s["toolName"]: s["runId"] for s in client.sent if s["spanType"] == "run_end"}
+    chats = [s for s in client.sent if s["toolName"] == "chat"]
+    assert len(set(run_of.values())) == 9 and len(chats) == 163
+    assert all((s["runId"], s["sessionId"], s["endUserId"]) == (run_of[s["input"]], f"session-{s['input']}", f"user-{s['input']}") for s in chats)
+
+
+def test_failing_tool_in_a_pool_fails_the_run_and_frees_the_thread(client):
+    @uncoil.observe(type="tool", client=client)
+    def broken():
+        raise ValueError("no stock")
+
+    @uncoil.trace_agent(client=client, name="agent")
+    def agent(pool):
+        return pool.submit(uncoil.in_current_run(broken)).result()
+
+    with ThreadPoolExecutor(1) as pool:
+        with pytest.raises(ValueError, match="no stock"):
+            agent(pool)
+        assert pool.submit(uncoil.current_run_id).result() == "unknown"
+    tool, root = client.sent
+    assert tool["runId"] == root["runId"] and tool["parentSpanId"] == root["spanId"]
+    assert root["spanType"] == "error" and root["errorMessage"] == "no stock"
+
+
+def test_max_steps_counts_steps_in_pool_threads(client):
+    with ThreadPoolExecutor(4) as pool:
+        with pytest.raises(uncoil.StepLimitError):
+            _pool_agent(client, pool, "agent", ["q"] * 10, max_steps=4)()
+    # One step is "plan", so three searches fit.
+    assert len([s for s in client.sent if s["toolName"] == "search"]) == 3
+
+
+def test_coroutine_on_another_loop_stays_in_its_run(client):
+    @uncoil.observe(type="tool", client=client)
+    async def fetch(value):
+        await asyncio.sleep(0)
+        return value
+
+    @uncoil.trace_agent(client=client, name="agent")
+    def agent(loop):
+        return asyncio.run_coroutine_threadsafe(uncoil.in_current_run(fetch)(7), loop).result(5)
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever)
+    thread.start()
+    try:
+        assert agent(loop) == 7
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join()
+        loop.close()
+    tool, root = client.sent
+    assert tool["runId"] == root["runId"] and tool["parentSpanId"] == root["spanId"]
+
+
+def test_in_current_run_leaves_a_function_alone_outside_a_run(client):
+    def plain(): return uncoil.current_run_id()
+    assert uncoil.in_current_run(plain) is plain
+
+    # Wrapped at import time, it still belongs to whichever run calls it.
+    @uncoil.in_current_run
+    @uncoil.observe(type="tool", client=client)
+    def search(): pass
+
+    uncoil.trace_agent(client=client, name="agent")(search)()
+    assert len({s["runId"] for s in client.sent}) == 1

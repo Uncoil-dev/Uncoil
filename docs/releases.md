@@ -141,6 +141,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Agents that stream their answer with `yield` are now one run in both SDKs, with every model call and tool inside it, the right duration and an end when the stream finishes, fails or is left early. Before, they were split into several runs. Upgrade the SDK to get this: version 0.8.1 and older keep the old behavior.
 - Both SDKs warn once when a dollar cap cannot work because the model calls report no cost.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
+- Python SDK: tools that run in a `ThreadPoolExecutor` can stay in the run that started them. Hand the pool `uncoil.in_current_run(search_docs)`, and every step keeps its run, session and user, also when several runs share one pool.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs 0.8.0: `test-trace` sends a sample run and prints its link, so you can check setup in one step.
 - TypeScript and Python SDKs 0.8.0: Spend Guard gets a `safe` preset, a dry run mode that reports what it would have stopped without stopping it, and stop errors that name the limit, the value and the spend.

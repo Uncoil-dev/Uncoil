@@ -180,7 +180,7 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
         probe.bind(("127.0.0.1", 0))
         dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
     offline = UncoilClient(api_key=KEY, host=dead_host, spool=str(tmp_path), on_error=lambda e: None)
-    offline.ingest(spanType="tool_call", toolName="get_weather", runId="run-1")
+    offline.ingest(spanType="tool_call", toolName="get_weather", runId="run-1", input={"city": "Oslo"}, output={"tempC": 4}, latencyMs=30, costUsd=0)
     assert offline.flush(10)
     files = os.listdir(tmp_path)
     assert len(files) == 1

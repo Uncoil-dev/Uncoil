@@ -167,10 +167,13 @@ function looksLikePhone(token: string, text: string, start: number, field: Numbe
   return !id || digits.length < 9 || US_PHONE.test(token) || /^0[1-9]/.test(token);
 }
 
+/** "to%202026-12-31": the first two digits belong to the escape in front of the date. */
+const isEncodedDate = (token: string, text: string, start: number) => text[start - 1] === "%" && isDateOrVersion(token.slice(2));
+
 /** `label` gives cards and SSNs inside a hidden stretch their own mask. */
 export function redactPhones(text: string, label: (match: string) => string, field?: NumberHint): string {
   const hide = (token: string, start: number) => {
-    if (isDateOrVersion(token)) return token;
+    if (isDateOrVersion(token) || isEncodedDate(token, text, start)) return token;
     const labelled = label(token);
     if (labelled !== token && !/\d/.test(labelled)) return labelled;
     // A stretch holding a card and other digits is hidden whole, so no part of it stays visible.
@@ -215,8 +218,8 @@ export const isMessageKey = (key: string) => MESSAGE_KEY.test(key);
  * except calendar dates and short versions. Losing an order number there is cheaper than showing a phone.
  */
 export function redactAllNumbers(text: string, label: (match: string) => string): string {
-  return text.replace(PHONE, (match: string) => {
-    if (match.split(/\s+/).every(isDateOrVersion)) return match;
+  return text.replace(PHONE, (match: string, start: number) => {
+    if (match.split(/\s+/).every(isDateOrVersion) || isEncodedDate(match, text, start)) return match;
     const labelled = label(match);
     return /\d/.test(labelled) ? PHONE_MASK : labelled;
   });

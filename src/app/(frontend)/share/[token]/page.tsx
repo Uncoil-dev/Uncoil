@@ -4,6 +4,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { ogImageUrl } from "@/lib/seo";
 import { formatCurrency } from "@/lib/utils";
+import { mapInTurns } from "@/lib/map-in-turns";
 import { redactForShare } from "@/lib/redaction";
 import { isFailed } from "@/lib/trace-diff";
 import { getSpansForRun } from "@/lib/tinybird";
@@ -52,7 +53,7 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
   try {
     const rows = await getSpansForRun(shared.runId, shared.projectId);
     // Only what is needed to read the trace. User ids, sessions, metadata and stack traces stay private.
-    spans = rows.slice(0, MAX_SPANS).map((span) => ({
+    spans = await mapInTurns(rows.slice(0, MAX_SPANS), (span) => ({
       spanId: span.spanId,
       parentSpanId: span.parentSpanId || "",
       spanType: span.spanType,

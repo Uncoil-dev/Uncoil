@@ -669,6 +669,33 @@ test("stored inputs, outputs, logs and metadata are cleaned when their text is U
   }
 });
 
+test("a public share page cleans URL-encoded text and keeps harmless URLs", () => {
+  for (const plain of [`password=${HIDDEN}`, `{'password': '${HIDDEN}'}`, `{"password": "${HIDDEN}"}`, `Cookie: a=b; sid=${HIDDEN}`, "ann.lee@example.org", "4242 4242 4242 4242", "4155550143", "10.20.30.40"]) {
+    for (const encoded of [encodeURIComponent(plain), new URLSearchParams({ x: plain }).toString().slice(2), encodeURIComponent(encodeURIComponent(plain))]) {
+      const url = `GET https://a.example/cb?x=${encoded}&page=2 done`;
+      for (const out of [redactForShare(url), redactForShare(JSON.stringify({ rows: [{ url }] })), redactForShare(`{"rows":[{"url":"${url}"`)]) {
+        assert.ok(![HIDDEN, "ann.lee", "4242", "0143", "30.40"].some((secret) => out.includes(secret)), `${url} gave ${out}`);
+        assert.equal(redactForShare(out), out);
+      }
+    }
+  }
+  for (const text of ["https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "width:100%;height:50%"]) assert.equal(redactForShare(text), text);
+  for (const part of ["a%40b ", "password%3Da ", "4242+4242+4242+4242 ", "%C3%28", "1%20", "'%41"]) {
+    const start = performance.now();
+    redactForShare(part.repeat(1_000_000 / part.length));
+    assert.ok(performance.now() - start < 5000, `${part} took ${Math.round(performance.now() - start)}ms`);
+  }
+});
+
+test("a date range in a URL is not a phone number, and a phone after an escape still is", () => {
+  const range = "https://a.example/?range=2026-01-01%20to%202026-12-31";
+  for (const clean of [redactString, redactErrorText, (text: string) => redactForShare(text)]) {
+    assert.equal(clean(range), range);
+    assert.doesNotMatch(clean("tel=%204155550143"), /0143/);
+    assert.doesNotMatch(clean("tel=%20415-555-0143"), /0143/);
+  }
+});
+
 test("harmless URLs and percent signs in stored text stay as they were sent", () => {
   for (const text of [
     "https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "https://a.example/wiki/K%C3%B8benhavn", "https://a.example/?at=2026-12-22T14%3A05%3A00%2B01%3A00",

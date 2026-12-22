@@ -248,6 +248,10 @@ export function redactCredentials(value: string): string {
 }
 
 function redactShareString(value: string): string {
+  return redactSharePlain(/[%+]/.test(value) ? redactEncoded(value, true, false, redactSharePlain) : value);
+}
+
+function redactSharePlain(value: string): string {
   const specific = redactCredentialShapes(SHARE_PATTERNS.reduce((current, { pattern, replacement }) => current.replace(pattern, replacement), value));
   const named = redactSecretFields(specific).replace(SHARE_LABEL, `$1${SECRET_MASK}`);
   return DEFAULT_REDACTION_RULES.reduce((current, rule) => {

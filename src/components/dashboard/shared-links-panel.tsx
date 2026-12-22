@@ -6,6 +6,9 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { Button, Notice, cleanError } from "./settings-kit";
 
+/** The server lists at most this many links; "Unshare all" turns off the rest too. */
+const LIST_LIMIT = 100;
+
 /** Every live public share link in the project, with a two-step "Unshare all". */
 export function SharedLinksPanel({ projectId }: { projectId: string }) {
   const id = projectId as Id<"projects">;
@@ -30,9 +33,10 @@ export function SharedLinksPanel({ projectId }: { projectId: string }) {
 
   if (links === undefined || canManage === undefined) return null;
   if (!canManage) return <p className="text-[12px] text-[#8B93A1]">Your role can&apos;t see or create public share links.</p>;
+  const capped = links.length >= LIST_LIMIT;
   return (
     <div className="space-y-3">
-      <p className="font-mono text-[11px] uppercase text-[#E6E9EE]">Public share links ({links.length})</p>
+      <p className="font-mono text-[11px] uppercase text-[#E6E9EE]">Public share links ({links.length}{capped ? "+" : ""})</p>
       {links.length === 0 ? <p className="text-[12px] text-[#8B93A1]">No run is shared right now.</p> : (
         <ul className="divide-y divide-[#262C35] border border-[#262C35]">
           {links.map((link) => (
@@ -49,7 +53,7 @@ export function SharedLinksPanel({ projectId }: { projectId: string }) {
       {links.length > 0 ? (
         confirming ? (
           <div className="flex flex-wrap gap-2">
-            <Button tone="danger" onClick={() => void unshareAll()}>Yes, turn off {links.length}</Button>
+            <Button tone="danger" onClick={() => void unshareAll()}>Yes, turn off {capped ? "all" : links.length}</Button>
             <Button onClick={() => setConfirming(false)}>Cancel</Button>
           </div>
         ) : <Button tone="danger" onClick={() => setConfirming(true)}>Unshare all</Button>

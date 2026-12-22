@@ -3,7 +3,8 @@ import type { PaginationOptions, PaginationResult } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./functions";
 import { internal } from "./_generated/api";
-import { canAccessProject, canAdminProject } from "./projects";
+import { canAccessProject, canAdminProject, hmacSha256 } from "./projects";
+import { erasureProofText } from "../src/lib/erasure-proof";
 
 /** Every table that stores rows for one project, with the index that starts with projectId. */
 const PROJECT_TABLES = {
@@ -234,18 +235,21 @@ export const eraseRuns = mutation({
 /**
  * Writes one audit log entry for a finished deletion request and drops the project's cached stats, which can list
  * the end user by id. The entry holds a keyed hash of the id, never the id, so the request can be shown done.
+ * The web server signs the record once the data is gone. A record without that signature still gets an entry, since
+ * a web server from before signing sends real ones too, but the entry says the deletion is not confirmed.
  */
 export const recordErasure = mutation({
-  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number() },
-  handler: async (ctx, { projectId, kind, subjectHash, runs, steps }) => {
+  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number(), proof: v.optional(v.string()) },
+  handler: async (ctx, { projectId, kind, subjectHash, runs, steps, proof }) => {
     const identity = await requireAdmin(ctx, projectId);
     const cached = await ctx.db.query("analyticsStatsCache").withIndex("by_projectId_and_rangeDays", (q) => q.eq("projectId", projectId)).take(100);
     for (const row of cached) await ctx.db.delete(row._id);
+    const confirmed = proof !== undefined && proof === await hmacSha256(erasureProofText({ projectId, kind, subjectHash, runs, steps }));
     const what = kind === "endUser" ? "end user" : "session";
     await ctx.db.insert("auditLogs", {
       projectId, actorId: identity.subject, actorEmail: identity.email, action: "data.erase", resource: what,
-      summary: `Deleted ${runs} runs and ${steps} steps for one ${what} on request`,
-      metadata: { kind, subjectHash, runs: String(runs), steps: String(steps) },
+      summary: `${confirmed ? "Deleted" : "Not confirmed by the server: deleted"} ${runs} runs and ${steps} steps for one ${what} on request`,
+      metadata: { kind, subjectHash, runs: String(runs), steps: String(steps), confirmed: String(confirmed) },
       createdAt: Date.now(),
     });
   },

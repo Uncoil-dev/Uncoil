@@ -1,7 +1,9 @@
+import { createHmac } from "node:crypto";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
+import { erasureProofText } from "../src/lib/erasure-proof";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
@@ -156,6 +158,22 @@ test("erasing runs removes them and everything tied to them, kept runs included,
   expect(left.audit).toHaveLength(1);
   expect(left.audit[0]).toMatchObject({ action: "data.erase", actorId: "owner", metadata: { kind: "endUser", subjectHash: "abc123", runs: "2", steps: "4" } });
   expect(JSON.stringify(left.audit)).not.toContain("u1");
+});
+
+test("a deletion entry an admin sends by hand is marked as not confirmed, and only the signed record reads as deleted", async () => {
+  process.env.UNCOIL_API_KEY_HASH_SECRET = "api-key-secret-for-tests";
+  const { t, owner, projectId } = await setup();
+  const record = { projectId, kind: "endUser" as const, subjectHash: "abc", runs: 2, steps: 4 };
+  const proof = createHmac("sha256", "api-key-secret-for-tests").update(erasureProofText(record)).digest("hex");
+  await owner.mutation(api.projectData.recordErasure, { ...record, proof });
+  await owner.mutation(api.projectData.recordErasure, record);
+  await owner.mutation(api.projectData.recordErasure, { ...record, runs: 5000, proof });
+  const entries = await t.run((ctx) => ctx.db.query("auditLogs").collect());
+  expect(entries.map((entry) => [entry.summary, entry.metadata?.confirmed])).toEqual([
+    ["Deleted 2 runs and 4 steps for one end user on request", "true"],
+    ["Not confirmed by the server: deleted 2 runs and 4 steps for one end user on request", "false"],
+    ["Not confirmed by the server: deleted 5000 runs and 4 steps for one end user on request", "false"],
+  ]);
 });
 
 test("erasing a run with more rows than one call may read stops early and finishes on the next call", async () => {

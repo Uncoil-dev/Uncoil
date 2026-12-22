@@ -4,15 +4,19 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { isAuthenticated } from "@/lib/auth-server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { erasureProofText } from "@/lib/erasure-proof";
 import { deleteRunAnalytics, findSubjectRuns, type ErasureSubject } from "@/lib/tinybird";
 
 const BATCH = 10;
 
+function sign(text: string) {
+  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;
+  return secret ? createHmac("sha256", secret).update(text).digest("hex") : null;
+}
+
 /** A keyed hash of the id, so the audit log can show the request was handled without the id being guessable from it. */
 function subjectHash(projectId: string, subject: ErasureSubject) {
-  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;
-  if (!secret) return null;
-  return createHmac("sha256", secret).update(`erase:${projectId}:${subject.kind}:${subject.value}`).digest("hex").slice(0, 16);
+  return sign(`erase:${projectId}:${subject.kind}:${subject.value}`)?.slice(0, 16) ?? null;
 }
 
 function subjectFrom(kind: unknown, value: unknown): ErasureSubject | null {
@@ -72,7 +76,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       while ((await auth.convex.mutation(api.projectData.eraseRuns, batch)).hasMore);
     }
     await deleteRunAnalytics(projectId, found.runIds);
-    await auth.convex.mutation(api.projectData.recordErasure, { projectId: id, kind: subject.kind, subjectHash: hash, runs: found.runIds.length, steps: found.steps });
+    const record = { projectId: id, kind: subject.kind, subjectHash: hash, runs: found.runIds.length, steps: found.steps };
+    await auth.convex.mutation(api.projectData.recordErasure, { ...record, proof: sign(erasureProofText(record)) ?? undefined });
   } catch (error) {
     console.error("Erasure did not finish:", error);
     return NextResponse.json({ error: "The deletion did not finish. Run it again with the same id to delete the rest." }, { status: 503 });

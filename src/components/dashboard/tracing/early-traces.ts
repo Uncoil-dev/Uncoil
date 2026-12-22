@@ -39,6 +39,8 @@ export function earlyTracesScript(projectId: string): string | null {
     "var range=\"90d\",bad=false,seen={};",
     "new URLSearchParams(l.search).forEach(function(v,k){if(!v)return;if(seen[k]||(k!==\"range\"&&k!==\"trace\"))bad=true;seen[k]=1;if(k===\"range\")range=v;});",
     "if(bad)return;",
+    // A range picked on another page is added by the explorer, so the request cannot be guessed here.
+    "if(!seen.range&&!seen.trace&&w.sessionStorage&&w.sessionStorage.getItem(\"uncoil.timeRange.\"+p))return;",
     "var s=w.localStorage,e=(s.getItem(\"uncoil.environment.\"+p)||\"\").trim().slice(0,200);",
     "if(/^(all|all environments)$/i.test(e))e=\"\";",
     `var raw=s.getItem(${JSON.stringify(LAST_LIST_PREFIX)}+p),rest="",span=${FRESH_WINDOW_MS};`,

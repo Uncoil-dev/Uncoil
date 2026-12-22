@@ -4,6 +4,7 @@ import { PageTitle } from "@/components/dashboard/page-title";
 import { FirstTraceEmpty } from "../first-trace-empty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
+import { withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { useActivityPoll } from "@/hooks/use-activity-poll";
@@ -54,7 +55,7 @@ function bucketLabel(start: number, bucketMs: number) {
 }
 
 export function CostsExplorer({ projectId, initialQuery }: { projectId: string; initialQuery: Query }) {
-  const [query, setQuery] = useState<Query>(initialQuery);
+  const [query, setQuery] = useState<Query>(() => withRememberedTimeRange(projectId, initialQuery));
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped by Try again so a fixed window, whose request key does not move with the clock, still refetches.
@@ -199,9 +200,9 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
         <p className="hidden text-xs text-[#6B7380] md:block">What your agents spent, from recorded model calls.</p>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <TimeRangePicker range={query.range ?? DEFAULT_RANGE} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
-            onPreset={(id) => { setNow(Date.now()); update({ range: id, from: "", to: "" }); }}
-            onCustom={(from, to) => { const current = Date.now(); setNow(current); update({ from: String(from), to: String(Math.min(to, current)) }); }}
-            onReset={() => update({ from: "", to: "" })} />
+            onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); update({ range: id, from: "", to: "" }); }}
+            onCustom={(from, to) => { const current = Date.now(); const picked = { from: String(from), to: String(Math.min(to, current)) }; setNow(current); writeTimeRange(projectId, picked); update(picked); }}
+            onReset={() => { writeTimeRange(projectId, { range: query.range }); update({ from: "", to: "" }); }} />
           <button type="button" aria-pressed={isLive} onClick={toggleLive} disabled={fixedWindow}
             title={fixedWindow ? "Live updates are off for a fixed window" : isLive ? "Spend updates automatically. Click to pause." : "Paused. Click to resume live updates."}
             className="flex h-8 max-sm:h-10 items-center gap-2 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50">

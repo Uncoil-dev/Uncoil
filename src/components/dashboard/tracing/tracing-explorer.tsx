@@ -22,6 +22,7 @@ import { FeedbackCell, failedCheckLabel, failedChecksFor, useFeedback, type Feed
 import { RANGES, TimeRangePicker } from "./time-range-picker";
 import { EnvironmentSwitch } from "../environment-switch";
 import { withRememberedEnvironment } from "@/lib/dashboard-environment";
+import { withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { traceShortcut } from "./shortcuts";
 import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { ColumnsMenu, DEFAULT_COLUMNS, columnLabel, extraCell, extraIdsFor, isKnownColumn, metaKeysFor, orderColumns, type TraceRowExtras } from "./trace-columns";
@@ -94,7 +95,7 @@ const ERROR_GROUP_SIZES = [20, 50, 100];
 /** Convex returns at most this many saved explanations per request. */
 const MAX_EXPLANATION_SIGNATURES = 50;
 /** URL keys that change the view, not the data, so they are not sent to the API. */
-const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
+const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask", "panel"];
 const EDGE_SEPARATOR = "\u2192";
 const HOVER_PREFETCH_MS = 120;
 const KEPT_VIEW_MAX_AGE_MS = 10 * 60_000;
@@ -248,7 +249,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // Next.js syncs our history.replaceState calls into its router and can remount this page with the search
   // params it was first rendered with. The live URL is authoritative in the browser: merging stale server
   // params back in would resurrect removed filters or map mode after Show traces.
-  const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, withPathTrace(startingQuery(window.location.pathname, currentUrlQuery(), initialQuery), initialQuery))) }));
+  const [query, setQuery] = useState<TraceQuery>(() => {
+    if (typeof window === "undefined") return { range: "90d", ...initialQuery };
+    const opened = withPathTrace(startingQuery(window.location.pathname, currentUrlQuery(), initialQuery), initialQuery);
+    return { range: "90d", ...withRememberedEnvironment(projectId, withRememberedTimeRange(projectId, opened)) };
+  });
   const [helpOpen, setHelpOpen] = useState(false);
   const [loaded, setData] = useState<ListResponse | null>(null);
   const [loadedFacets, setFacets] = useState<{ identity: string; counts: FacetCounts } | null>(null);
@@ -273,7 +278,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   const [starredOnly, setStarredOnly] = useState(false);
   const starredIds = useStarred();
-  const [errorsOpen, setErrorsOpen] = useState(() => readsChoicesOnFirstRender(projectId) && readErrorsOpen());
+  const [errorsOpen, setErrorsOpen] = useState(() => readsChoicesOnFirstRender(projectId) && (query.panel === "errors" || readErrorsOpen()));
   // Label of the last clicked error group, for its chip when the group is not in the current list.
   const [pickedGroup, setPickedGroup] = useState<{ id: string; label: string } | null>(null);
   const [pathsOpen, setPathsOpen] = usePathsOpen();
@@ -309,7 +314,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   useEffect(() => { if (window.matchMedia("(max-width: 767px)").matches) setFiltersOpen(false); }, []);
   // The error-groups panel's open/closed choice is remembered per browser.
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { if (readErrorsOpen()) setErrorsOpen(true); }, []);
+  useEffect(() => { if (currentUrlQuery().panel === "errors" || readErrorsOpen()) setErrorsOpen(true); }, []);
   // Relative start times ("2m ago") stay correct between data refreshes.
   useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 10_000); return () => clearInterval(timer); }, []);
 
@@ -668,9 +673,19 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     }
   }
 
+  /** A custom range or a chart zoom: a fixed window, never past now. */
+  function pickWindow(from: number, to: number) {
+    const current = Date.now();
+    const picked = { from: String(from), to: String(Math.min(to, current)) };
+    setNow(current);
+    writeTimeRange(projectId, picked);
+    update(picked);
+  }
+
   function toggleErrors() {
     const next = !errorsOpen;
     setErrorsOpen(next);
+    if (query.panel) update({ panel: "" }, false, "replace");
     try { window.localStorage.setItem(ERRORS_STORAGE, next ? "open" : "closed"); } catch {}
   }
 
@@ -802,9 +817,9 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         <div data-testid="trace-header-controls" className="contents max-sm:flex max-sm:w-full max-sm:flex-nowrap max-sm:items-center max-sm:gap-1.5">
         <EnvironmentSwitch className="max-sm:min-w-0 max-sm:flex-[1.5]" projectId={projectId} value={decodeValues(query.environment).join(", ")} onChange={(environment) => update({ environment: environment ? encodeValues([environment]) : "" })} />
         <TimeRangePicker className={query.from ? "max-sm:min-w-0 max-sm:flex-[2]" : "max-sm:min-w-0 max-sm:flex-[1.2]"} range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
-          onPreset={(id) => { setNow(Date.now()); update({ range: id, from: "", to: "" }); }}
-          onCustom={(from, to) => { const current = Date.now(); setNow(current); update({ from: String(from), to: String(Math.min(to, current)) }); }}
-          onReset={() => update({ from: "", to: "" })} />
+          onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); update({ range: id, from: "", to: "" }); }}
+          onCustom={pickWindow}
+          onReset={() => { writeTimeRange(projectId, { range: query.range }); update({ from: "", to: "" }); }} />
         <LiveToggle className="max-sm:min-w-0 max-sm:flex-1" live={live} fixedWindow={Boolean(query.from || query.to)} onToggle={() => { if (!live) setNow(Date.now()); setLive(!live); }} />
         <button type="button" onClick={() => setNow(Date.now())} className="h-8 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] max-sm:h-10 max-sm:min-w-10 max-sm:flex-1 max-sm:truncate max-sm:px-1.5">Refresh</button>
         </div>
@@ -884,7 +899,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <StatsStrip stats={stats} loading={!data} onErrors={() => update({ status: "error" })} />
 
           {/* Phones keep the chart behind the Chart toggle so the first screen shows traces. */}
-          {chartMode ? null : <div className="max-sm:hidden"><TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} /></div>}
+          {chartMode ? null : <div className="max-sm:hidden"><TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={pickWindow} /></div>}
 
           {meaning && !chartMode ? (
             <MeaningResults key={`${meaning.text}\n${meaning.params}`} projectId={projectId} query={meaning.text} params={meaning.params}
@@ -914,7 +929,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             {error ? (
               <LoadError message={error} onRetry={() => setNow(Date.now())} />
             ) : chartMode ? (
-              <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />
+              <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={pickWindow} />
             ) : !loading && rows.length === 0 && emptyState.kind === "setup" && projectId !== DEMO_PROJECT_ID ? (
               <FirstTraceEmpty projectId={projectId} onSampleLoaded={() => setRefreshKey((key) => key + 1)} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
             ) : !loading && rows.length === 0 && emptyState.kind === "range" ? (

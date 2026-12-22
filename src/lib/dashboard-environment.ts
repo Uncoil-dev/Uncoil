@@ -83,7 +83,13 @@ export function environmentChoices(listed: readonly { value: string }[], current
 
 /** Adds the remembered environment to a page's opening query when its link names none. */
 export function withRememberedEnvironment<Q extends Record<string, string>>(projectId: string, query: Q, store: Storage | null = storage()): Q {
-  if (query.environment !== undefined) return query;
+  if (query.environment !== undefined) {
+    if (normalizeEnvironment(query.environment)) return query;
+    // "all" in a link means no environment filter, whatever was picked before.
+    const rest = { ...query };
+    delete rest.environment;
+    return rest;
+  }
   const environment = readEnvironment(projectId, store);
   return environment ? { ...query, environment } : query;
 }

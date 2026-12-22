@@ -137,8 +137,9 @@ If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of s
 To try limits on production traffic first, set `dry_run=True` on the policy. The guard never raises: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `on_stop` and prints one line to stderr, and the run carries on.
 
 - **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
-  reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
-  cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
+  reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`) and counts calls still in flight.
+  A call that costs more than any before it can still take the run past the cap, and so can the first calls of a
+  run when they start together, because there is nothing to reserve from yet. Set `estimate_cost_usd` to close that gap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
 - **Per-user and per-session caps:** `max_cost_per_user_usd` (rolling `user_window_ms`, 24 hours by default) and
   `max_cost_per_session_usd` stop new steps once the client's `end_user_id` or `session_id` has spent that much across
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited.
@@ -191,6 +192,10 @@ Caps count what `calculate_cost` returns, so pass it: a call without it counts a
 fails or times out. Once spend reaches a cap, the next call is refused. A call already running can go past it, and
 calls started at the same moment can all pass the check, so set the cap below the most you can afford to lose. If
 Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy.
+
+Only calls made through `orchestrate` use these caps. Calls through `wrap_openai`, `wrap_anthropic` and `init()` do not;
+the Spend Guard checks those. A cap set only on the project is checked only when the policy in your code also lists a
+cap that applies to the call, so put the caps in the policy.
 
 ## Features
 

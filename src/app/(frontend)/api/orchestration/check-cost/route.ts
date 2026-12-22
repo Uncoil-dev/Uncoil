@@ -12,6 +12,28 @@ const MAX_END_USER_ID_LENGTH = 200;
 // Counters are sums of floats: ten $0.10 calls add up to 0.9999999999999999, which has to count as $1.
 const ROUNDING_USD = 1e-9;
 
+// Waits before each retry of a record that lost a write race. The SDK gives up after 5 seconds, so retries stop before that.
+const CONFLICT_WAITS_MS = [100, 200, 400, 800];
+const CONFLICT_BUDGET_MS = 4_000;
+
+/**
+ * Runs a counter write again when Convex refused it because another call changed the same row. Nothing was stored in
+ * that case, so a retry cannot count twice. Any other error may hide a stored write, so it is thrown at once.
+ */
+async function retryOnConflict(write: () => Promise<unknown>) {
+  const deadline = Date.now() + CONFLICT_BUDGET_MS;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await write();
+    } catch (error) {
+      const conflict = String(error).includes("OptimisticConcurrencyControlFailure");
+      const wait = Math.random() * (CONFLICT_WAITS_MS[attempt] ?? 0);
+      if (!conflict || attempt >= CONFLICT_WAITS_MS.length || Date.now() + wait >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 const CAP_NAMES = ["maxCostPerUserPerDay", "maxCostPerRun", "maxCostPerDay"] as const;
 
 export async function POST(request: NextRequest) {
@@ -82,12 +104,12 @@ export async function POST(request: NextRequest) {
   // counted for the run, the day and the user even when no cap covers them, because another caller may have one.
   // Without a phase, the older check-and-add below applies.
   if (phase === "record") {
-    await convex.mutation(api.costCounters.recordCost, {
+    await retryOnConflict(() => convex.mutation(api.costCounters.recordCost, {
       serverSecret,
       projectId: projectDocId,
       periods: Object.values(periods).filter((period) => period !== undefined),
       costUsd: incrementUsd,
-    });
+    }));
     return Response.json({ allowed: true });
   }
 

@@ -113,6 +113,43 @@ describe("check and record phases", () => {
     expect(await send("check", 0)).toEqual({ allowed: false, reason: cap, currentCost: 5.9, ceiling: 1 });
   });
 
+  describe("when a record fails", () => {
+    const conflict = new Error('{"code":"OptimisticConcurrencyControlFailure","message":"Documents read from or written to the \\"costCounters\\" table changed"}');
+    beforeEach(() => { vi.spyOn(Math, "random").mockReturnValue(0); });
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it("retries a lost write race and counts the cost once", async () => {
+      const counters = useCounters({ enforcementMode: "enforce", maxCostPerRun: 1 });
+      mutation.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict);
+      expect(await send("record", 0.4)).toEqual({ allowed: true });
+      expect(mutation).toHaveBeenCalledTimes(3);
+      expect(counters.get("run:r1")).toBe(0.4);
+    });
+
+    it("gives up after four retries", async () => {
+      useCounters({ enforcementMode: "enforce", maxCostPerRun: 1 });
+      mutation.mockReset().mockRejectedValue(conflict);
+      await expect(send("record", 0.4)).rejects.toThrow("OptimisticConcurrencyControlFailure");
+      expect(mutation).toHaveBeenCalledTimes(5);
+    });
+
+    it("stops retrying before the SDK stops waiting", async () => {
+      useCounters({ enforcementMode: "enforce", maxCostPerRun: 1 });
+      const start = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+      mutation.mockReset().mockImplementation(async () => { clock.mockReturnValue(start + 4_000); throw conflict; });
+      await expect(send("record", 0.4)).rejects.toThrow("OptimisticConcurrencyControlFailure");
+      expect(mutation).toHaveBeenCalledTimes(1);
+    });
+
+    it("never retries another error, which may have been stored", async () => {
+      useCounters({ enforcementMode: "enforce", maxCostPerRun: 1 });
+      mutation.mockReset().mockRejectedValue(new Error("fetch failed"));
+      await expect(send("record", 0.4)).rejects.toThrow("fetch failed");
+      expect(mutation).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("adds nothing on a check", async () => {
     const counters = useCounters({ enforcementMode: "enforce", maxCostPerRun: 1 });
     for (let i = 0; i < 200; i++) expect(await send("check", 0)).toEqual({ allowed: true });

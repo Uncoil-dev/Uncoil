@@ -143,8 +143,9 @@ in your code *before* it runs. The model never decides whether to stop. Model an
 If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
 
 - **Cost cap:** `maxCostUsd`, `maxTokens`, `maxSteps` and `maxDurationMs`. Before each step the guard
-  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`), so one more turn cannot
-  carry the run past the cap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
+  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`) and counts calls still in flight.
+  A call that costs more than any before it can still take the run past the cap, and so can the first calls of a
+  run when they start together, because there is nothing to reserve from yet. Set `estimateCostUsd` to close that gap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
 - **Per-user and per-session caps:** `maxCostPerUserUsd` (rolling `userWindowMs`, 24 hours by default) and
   `maxCostPerSessionUsd` stop new steps once the client's `endUserId` or `sessionId` has spent that much across
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited. Call
@@ -206,6 +207,10 @@ Caps count what `calculateCost` returns, so pass it: a call without it counts as
 fails or times out. Once spend reaches a cap, the next call is refused. A call already running can go past it, and
 calls started at the same moment can all pass the check, so set the cap below the most you can afford to lose. If
 Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy.
+
+Only calls made through `orchestrate` use these caps. Calls through `wrapOpenAI`, `wrapAnthropic` and `init()` do not;
+the Spend Guard checks those. A cap set only on the project is checked only when the policy in your code also lists a
+cap that applies to the call, so put the caps in the policy.
 
 ## Features
 

@@ -131,8 +131,30 @@ export const answer = traceAgent(async function* (question: string) {
 
 If the reader stops early (`break`, or `return()` on the stream), the run ends as completed with what was sent so far and
 `cancelled: true` in its metadata. A stream that is dropped without either never ends its run. Wrap the function that has the
-`yield` in it: a function that only returns a stream made elsewhere ends its run at once. `observe()` does not cover async
-generators. Compile to ES2018 or newer, so the function is still an async generator when it runs.
+`yield` in it: a function that only returns a generator or a bare `ReadableStream` made elsewhere ends its run at once.
+`observe()` does not cover streams. Compile to ES2018 or newer, so the function is still an async generator when it runs.
+
+An agent that returns a streamed web `Response`, such as a chat route in Next.js, stays one run until the body ends:
+
+```ts
+import { after } from "next/server";
+import { flush, traceAgent } from "@uncoil.dev/sdk";
+
+const chat = traceAgent(async function chat(request: Request) {
+  return new Response(streamAnswer(await request.json()), { headers: { "Content-Type": "text/event-stream" } });
+});
+
+export async function POST(request: Request) {
+  after(() => flush()); // on serverless: send the last steps once the answer has been streamed
+  return chat(request);
+}
+```
+
+The status, headers and bytes stay the same, and each chunk is passed on as it arrives. The run's output is the text of the
+body; for audio, images and other data it is the type and size. An error in the stream fails the run. When the reader leaves,
+the agent's stream is cancelled and the run ends as completed with `cancelled: true`. A body that nobody reads or cancels
+never ends its run. A response with the type `application/json` or without a body ends its run at once. On serverless, do not
+call `await flush()` before you return a streamed response: the run has not ended yet at that point.
 
 ### Stop runaway loops
 

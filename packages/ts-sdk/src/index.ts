@@ -1340,10 +1340,92 @@ function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: 
   });
 }
 
+/** JSON is sent in one piece, so only other bodies count as a stream. */
+function isStreamedResponse(value: unknown): value is Response {
+  return typeof Response === 'function' && value instanceof Response && value.body !== null && !value.bodyUsed && !value.body.locked
+    && !/^application\/json\s*(;|$)/i.test(value.headers.get('content-type') ?? '');
+}
+
+/** The same response around another body. A framework's own class (NextResponse) is kept if its constructor takes a body. */
+function withBody(response: Response, body: ReadableStream): Response {
+  const init = { status: response.status, statusText: response.statusText, headers: response.headers };
+  const Same = response.constructor as typeof Response;
+  if (Same !== Response) {
+    try {
+      const copy = new Same(body, init);
+      if (copy.body === body && copy.status === init.status) return copy;
+    } catch { /* a constructor of another shape */ }
+  }
+  return new Response(body, init);
+}
+
+/**
+ * Keep the run open while the body of a returned `Response` is read. The agent's stream is read inside the run, one
+ * chunk for each chunk the reader asks for, and passed on untouched. `finished` settles once the run is recorded.
+ */
+function traceResponse(response: Response, step: Step, args: unknown[], finished: () => Promise<unknown>) {
+  const context = stepContext.getStore()!;
+  const type = response.headers.get('content-type') ?? '';
+  const isText = !type || /^text\/|json|xml/i.test(type);
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+  let left = false;
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  let settle!: (error?: { cause: unknown }) => void;
+  const ended = new Promise<void>((resolve, reject) => { settle = (error) => error ? reject(error.cause) : resolve(); });
+
+  // Waits until the run is recorded, not until it is sent. How the run ended never changes what the reader gets.
+  const end = (error?: { cause: unknown }) => {
+    step.setOutput(isText ? text : `[${type}, ${bytes} bytes]`);
+    if (left) step.metadata.cancelled = true;
+    settle(left ? undefined : error);
+    return finished().then(() => {}, () => {});
+  };
+  const keep = (chunk: unknown) => {
+    if (!(chunk instanceof Uint8Array)) return;
+    bytes += chunk.byteLength;
+    // Twice the recorded size, so a secret at the cut is still seen whole and a long answer is not kept in memory.
+    if (isText && text.length < 2 * MAX_PAYLOAD_CHARS) text += decoder.decode(chunk, { stream: true });
+  };
+
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let result: ReadableStreamReadResult<Uint8Array>;
+      try {
+        result = await stepContext.run(context, () => reader.read());
+      } catch (error) {
+        // A closed tab aborts the request, which can break the agent's stream before the body itself is cancelled.
+        left ||= args.some((arg) => typeof Request === 'function' && arg instanceof Request && arg.signal.aborted);
+        await end({ cause: error });
+        throw error;
+      }
+      if (left) return;
+      if (result.done) {
+        await end();
+        if (!left) controller.close();
+        return;
+      }
+      keep(result.value);
+      controller.enqueue(result.value);
+    },
+    async cancel(reason) {
+      left = true;
+      const stopped = stepContext.run(context, () => reader.cancel(reason));
+      void end();
+      await stopped;
+    },
+  }, { highWaterMark: 0 });
+
+  const traced = withBody(response, body);
+  reader = response.body!.getReader();
+  return { response: traced, ended };
+}
+
 /**
  * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
  * inside it hangs from. The root is sent as run_end (or error) when the call settles, or when the stream ends for an
- * agent written as an `async function*`.
+ * agent written as an `async function*` or one that returns a streamed `Response`.
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGenerator<any, any, any>>(
   func: T,
@@ -1356,7 +1438,16 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
   if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {
     return ((...args: any[]) => traceStream(func(...args) as AsyncGenerator, (body) => record(args, body))) as T;
   }
-  return ((...args: any[]) => record(args, () => func(...args))) as T;
+  return ((...args: any[]) => new Promise((resolve, reject) => {
+    const run: Promise<unknown> = record<unknown>(args, async (step) => {
+      const result = await func(...args);
+      if (!isStreamedResponse(result)) return result;
+      const traced = traceResponse(result, step, args, () => run);
+      resolve(traced.response); // the caller gets the response now; the run goes on until its body ends
+      return traced.ended;
+    });
+    run.then(resolve, reject);
+  })) as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */

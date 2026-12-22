@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { currentRunId, span, traceAgent, llmCall, GuardStopError } from "../src/index";
+import { currentGuard, currentRunId, span, traceAgent, llmCall, GuardStopError } from "../src/index";
 
 const apiKey = "uncoil_sk_live_eu_test";
 
@@ -323,5 +323,27 @@ describe("a traced agent called inside another one", () => {
     expect(step).toMatchObject({ spanType: "agent", parentSpanId: root!.spanId, output: "[1,2]" });
     expect([...named(sent, "one"), ...named(sent, "two")].map((s) => s.parentSpanId)).toEqual([step!.spanId, step!.spanId]);
     expect(named(sent, "read").map((s) => s.parentSpanId)).toEqual([root!.spanId, root!.spanId]);
+  });
+
+  it("does not take a worker that calls the same agent for a loop", async () => {
+    let calls = 0;
+    const job = traceAgent(async () => { calls += 1; await span("chat", () => `answer ${calls}`, { type: "llm", input: calls }); }, { apiKey, name: "job" });
+    const worker = traceAgent(async () => { for (let i = 0; i < 8; i++) await job(); return currentGuard(); }, { apiKey, name: "worker", guard: { maxCostUsd: 5 } });
+    const guard = await worker();
+    expect(calls).toBe(8);
+    expect(guard!.kill("look").receipt.spent.steps).toBe(16);
+  });
+
+  it("does not take spread out failures of different jobs for a loop", async () => {
+    const letters = [..."abcdefghijklmnopqrst"];
+    const done: string[] = [];
+    const job = traceAgent(async (id: string) => {
+      await span("chat", () => `answer ${id}`, { type: "llm", input: id });
+      done.push(id);
+      if ("ciq".includes(id)) throw new Error("429 rate limited");
+      return id;
+    }, { apiKey, name: "job" });
+    await traceAgent(async () => { for (const id of letters) await job(id).catch(() => {}); }, { apiKey, name: "batch", guard: { maxCostUsd: 5 } })();
+    expect(done).toEqual(letters);
   });
 });

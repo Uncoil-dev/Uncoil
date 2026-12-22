@@ -510,3 +510,41 @@ def test_a_nested_agent_streams_inside_the_outer_run(sent):
     assert (step["spanType"], step["parentSpanId"], step["output"]) == ("agent", root["spanId"], '["one", "two"]')
     assert [s["parentSpanId"] for s in named(sent, "one") + named(sent, "two")] == [step["spanId"]] * 2
     assert [s["parentSpanId"] for s in named(sent, "read")] == [root["spanId"]] * 2
+
+
+def test_a_worker_that_calls_the_same_agent_is_not_taken_for_a_loop(sent):
+    calls = []
+
+    @uncoil.trace_agent(client=new_client(), name="job")
+    def job():
+        calls.append(1)
+        with uncoil.span("chat", type="llm", input=len(calls)) as step: step.set_output(f"answer {len(calls)}")
+
+    @uncoil.trace_agent(client=new_client(), name="worker", guard=uncoil.GuardPolicy(max_cost_usd=5))
+    def worker():
+        for _ in range(8): job()
+        return uncoil.current_guard()
+
+    guard = worker()
+    assert len(calls) == 8
+    assert guard.kill("look").receipt["spent"]["steps"] == 16
+
+
+def test_spread_out_failures_of_different_jobs_are_not_taken_for_a_loop(sent):
+    letters, done = list("abcdefghijklmnopqrst"), []
+
+    @uncoil.trace_agent(client=new_client(), name="job")
+    def job(letter):
+        with uncoil.span("chat", type="llm", input=letter) as step: step.set_output(f"answer {letter}")
+        done.append(letter)
+        if letter in "ciq": raise RuntimeError("429 rate limited")
+        return letter
+
+    @uncoil.trace_agent(client=new_client(), name="batch", guard=uncoil.GuardPolicy(max_cost_usd=5))
+    def batch():
+        for letter in letters:
+            try: job(letter)
+            except RuntimeError: pass
+
+    batch()
+    assert done == letters

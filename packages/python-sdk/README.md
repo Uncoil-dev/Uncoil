@@ -143,7 +143,8 @@ def plan(question):
 
 If the inner agent fails and the outer one carries on, the inner step shows the error and the run completes, so
 failed-run alerts stay quiet. An inner agent's `max_steps` and `guard` cover its own steps. While the outer agent runs, its
-limits also count the steps and spend of the agents it calls; loops are looked for within each agent.
+limits also count the steps and spend of the agents it calls; loops are looked for within each
+agent, so a worker may call the same agent many times.
 
 These calls stay runs of their own: an inner agent that names a session or user that is not the run's, one that uses
 another API key, one that starts after the outer agent has ended, and one started in a plain thread, because Python

@@ -5,7 +5,7 @@
 
 export type GuardPrimitive = "cost_cap" | "loop_stop" | "kill_switch";
 
-export interface GuardStep { name: string; type: string; input?: unknown; /** The agent that takes the step, when that is not the one running now. */ agent?: object }
+export interface GuardStep { name: string; type: string; input?: unknown; /** The agent that takes the step, when that is not the one running now. */ agent?: object; /** A traced agent called as a step. It can rightly be called with the same input many times, so it is no part of the loop check. */ nestedAgent?: boolean }
 
 export interface GuardStepResult {
   costUsd?: number;
@@ -446,7 +446,7 @@ export class SpendGuard {
       ...(cost ? { costUsd: cost } : {}), ...(error ? { error: error.slice(0, 300) } : {}),
     };
     this.trail = [...this.trail, entry].slice(-TRAIL_SIZE);
-    if (this.policy.loop !== false) this.windows.set(this.agentOf(step), [...this.windowOf(step), entry].slice(-(this.policy.loop?.window ?? 20)));
+    if (this.policy.loop !== false && !step.nestedAgent) this.windows.set(this.agentOf(step), [...this.windowOf(step), entry].slice(-(this.policy.loop?.window ?? 20)));
   }
 
   private agentOf(step: GuardStep): object { return this.stepAgents.get(step) ?? step.agent ?? currentAgent() ?? this; }
@@ -457,7 +457,7 @@ export class SpendGuard {
    * the same results, or when the last `maxRepeats` failures in the window all share one error.
    */
   private checkLoop(step: GuardStep) {
-    if (this.policy.loop === false) return;
+    if (this.policy.loop === false || step.nestedAgent) return;
     // Fewer than two repeats would stop ordinary retries, so smaller values are raised to 2.
     const repeats = Math.max(2, Math.floor(this.policy.loop?.maxRepeats ?? 3) || 3);
     const next = fingerprint([step.type, step.name, step.input]);

@@ -1212,7 +1212,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const ownGuard = guardPolicy ? startGuard(guardPolicy, name, context, client, guard) : undefined;
   context.stepLimit = isAgent ? createStepLimit(options.maxSteps, !options.root, outer?.stepLimit) : outer?.stepLimit;
   context.guard = ownGuard ?? guard;
-  const guardStep = { name, type: step.type, input: options.input, agent: outer?.agent };
+  const guardStep = { name, type: step.type, input: options.input, agent: outer?.agent, nestedAgent: options.nested };
   let reserved = 0;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;

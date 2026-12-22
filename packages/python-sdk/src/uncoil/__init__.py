@@ -1376,7 +1376,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     run_token = _current_run.set(run_id) if run_id else None
     # `guard_state` checks this step: a root has nothing around it. `own_guard` is the one this agent brings for the steps inside it.
     guard_state = None if root else _current_guard.get()
-    guard_step = GuardStep(name, current.span_type, input)
+    guard_step = GuardStep(name, current.span_type, input, nested_agent=nested)
     reserved = 0.0
     if guard_state:
         # The guard checks before the step runs; a stop raises here, so the step's own code never starts.

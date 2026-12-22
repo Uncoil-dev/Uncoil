@@ -22,6 +22,8 @@ class GuardStep:
     name: str
     type: str
     input: Any = None
+    # A traced agent called as a step. It can rightly be called with the same input many times, so it is no part of the loop check.
+    nested_agent: bool = False
 
 
 @dataclass
@@ -509,14 +511,14 @@ class SpendGuard:
                 value = result.get(key)
                 self._tokens += int(value) if isinstance(value, (int, float)) and math.isfinite(value) else 0
             self._trail = (self._trail + [entry])[-TRAIL_SIZE:]
-            if self.policy.loop is not False:
+            if self.policy.loop is not False and not step.nested_agent:
                 size = (self.policy.loop or {}).get("window", 20) if isinstance(self.policy.loop, dict) else 20
                 self._windows[agent] = (self._windows.get(agent, []) + [entry])[-size:]
 
     def _check_loop(self, step: GuardStep) -> None:
         """Trips when the next step would continue a cycle (period 1 to 4) that already ran `max_repeats` times
         with the same results, or when the last `max_repeats` failures in the window all share one error."""
-        if self.policy.loop is False:
+        if self.policy.loop is False or step.nested_agent:
             return
         # Fewer than two repeats would stop ordinary retries, so smaller values are raised to 2.
         configured = self.policy.loop.get("max_repeats") if isinstance(self.policy.loop, dict) else None

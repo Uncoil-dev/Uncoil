@@ -32,10 +32,14 @@ export function isReason(text: string) {
 export const looksLikeCredential = (text: string) => /^(?=[^\s]*\d)(?=[^\s]*[A-Za-z])[^\s"']{12,}$/.test(text);
 
 // Words with a letter and a digit that are not secrets: dates, amounts with a unit, algorithms and numbered things.
-const HARMLESS_WORD = /^(?:\d{4}-\d\d-\d\d.*|\d[\d.,:]*[a-z]{1,5}|sha-?\d+|md5|[hrep]s\d{3}|base\d\d|utf-?\d+|oauth-?\d|argon2\w*|x509|ed25519|aes-?\d+.*|v\d[\w.]*|(?:field|step|line|slot|node|attempt|page|type|column|value)\d+)$/i;
+const HARMLESS_WORD = /^(?:\d{4}-\d\d-\d\d.*|\d[\d.,:]*[a-z]{1,5}|sha-?\d+|md5|[hrep]s\d{3}|base\d\d|utf-?\d+|oauth-?\d|argon2\w*|x509|ed25519|aes-?\d+.*|v\d[\w.]*|(?:field|step|line|slot|node|attempt|page|type|column|value|hash)\d+)$/i;
 /** Names of things such as prod-db-2 or orders_v2: words and short numbers. */
 const isThingName = (word: string) => /[-_./:]/.test(word) && word.split(/[-_./:]+/).every((part) => /^(?:[A-Za-z]*|[A-Za-z]+\d{1,2}|\d{1,4}[a-z]?)$/.test(part));
-const mixesDigits = (word: string) => /\d/.test(word) && /[A-Za-z]/.test(word) && !HARMLESS_WORD.test(word);
+/** True for a value with letters and digits, or letters whose capitals fall at random ("tGhYbNmKoPlQ", unlike "getUserProfile"). */
+function looksRandom(word: string) {
+  if (/\d/.test(word)) return /[A-Za-z]/.test(word) && !HARMLESS_WORD.test(word);
+  return /^[A-Za-z]{12,}$/.test(word) && word.length / word.split(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).length < 2.7;
+}
 
 /** Finds where the bracket at `start` closes. Brackets inside quoted text do not count when `quotes` is true. */
 function groupEnd(value: string, start: number, quotes: boolean) {
@@ -96,6 +100,8 @@ const PASSWORD_NAME = /(?:pass(?:word|wd|phrase|code)?s?|pwds?)$/i;
 const ERROR_NAME = /^[A-Za-z.]{0,60}(?:Error|Exception)[.:]?$/;
 // A step called get_secret or checkPassword is a tool, and what follows its name is what went wrong in it.
 const TOOL_NAME = /^(?:get|check|rotate|validate|create|delete|fetch|verify|update|list|parse|load|generate|revoke|renew|decode|lookup|find)(?=[_-]|[A-Z])/;
+/** An ordinary word or a constant such as SECRET_KEY. A longer run, or a capital after a small letter, can be a key. */
+const isWord = (text: string) => /^(?:SameSite|HttpOnly)$/.test(text) || text.split(/[_-]/).every((part) => /^(?:[A-Z]?[a-z']{1,14}|[A-Z]{1,14})$/.test(part));
 const BRACKET_CODE = /\[(?:(?:Errno|WinError) -?\d+|[A-Z][A-Z_]{2,40}(?:: [A-Z_]{3,60})?)\]\s/y;
 const PROSE = /(?:[A-Za-z][A-Za-z_]{0,30}|\d{1,4})[,.;:]?[ \t]+["'(]?(?:[A-Za-z]|\d)[^\s:=]*(?=([:=])?)/y;
 const PROSE_START = new RegExp(`^(?:${REASON}|unable|expecting|timeout|timed|error|connection|permission|access|http|request|the|this|string|length|\\d+)[,.;:]?$`, "i");
@@ -106,8 +112,10 @@ function isProse(text: string, from: number, name: string) {
   if (ERROR_NAME.test(word) || (/^[a-z]+(?:_[a-z]+)+$/.test(word) && word.split("_").some((part) => REASON_WORD.test(part)))) return true;
   PROSE.lastIndex = from;
   const match = PROSE.exec(text);
-  if (!match || match[1] === "=") return false;
-  if (!PASSWORD_NAME.test(name) || PROSE_START.test(word)) return true;
+  if (!match || match[1] === "=" || !(/^\d/.test(word) || isWord(word.replace(/[.:!?)]+$/, "")))) return false;
+  if (!PASSWORD_NAME.test(name)) return true;
+  if (/^\d{4}/.test(word)) return false;
+  if (PROSE_START.test(word)) return true;
   // People pick plain words as passwords: "password: sunshine for ann", "password: sunshine user: ann".
   return !match[1] && !/^\S+\s+(?:for|is|was|rejected|refused|on|in|at|from|with|and)\b/.test(match[0]);
 }
@@ -120,7 +128,7 @@ function isToolError(text: string, from: number) {
   const end = groupEnd(slice, 0, true);
   if (end === undefined) return false;
   const group = slice.slice(0, end);
-  return /["']?\b(?:error|detail|message|msg|status|code|reason)\\{0,3}["']?\s*[:=]/i.test(group) && !group.split(/[\s"',:[\]{}()\\]+/).some((word) => looksLikeCredential(word) && mixesDigits(word));
+  return /["']?\b(?:error|detail|message|msg|status|code|reason)\\{0,3}["']?\s*[:=]/i.test(group) && !group.split(/[\s"',:[\]{}()\\]+/).some((word) => looksLikeCredential(word) && looksRandom(word));
 }
 
 // "password: must not be <value>": the reason comes first and the value after it.
@@ -132,7 +140,7 @@ function valueAfterReason(text: string, from: number) {
   for (const match of line.matchAll(NEAR_WORD)) {
     if (match.index > 80) return undefined;
     const word = match[0].replace(/[.:!?]+$/, "");
-    if (!mixesDigits(word) || isThingName(word) || /[/=@]|^[a-z]{2,6}_/.test(word) || NAMES_AN_ID.test(line.slice(0, match.index))) continue;
+    if (!looksRandom(word) || isThingName(word) || /[/=@]|^[a-z]{2,6}_/.test(word) || NAMES_AN_ID.test(line.slice(0, match.index))) continue;
     return { start: from + match.index, end: from + match.index + word.length };
   }
   return undefined;
@@ -179,7 +187,7 @@ function redactNamedValues(text: string, reasons: boolean) {
     .replace(NAMED_VALUE, (whole: string, before: string, name: string, value: string, index: number) => {
       const word = value.replace(/[.:!?]+$/, "");
       const isPassword = PASSWORD_NAME.test(name);
-      if (word.length < 5 || !mixesDigits(word) || /^unexpected $/i.test(text.slice(Math.max(0, index - 11), index))) return whole;
+      if (word.length < 5 || !looksRandom(word) || /^unexpected $/i.test(text.slice(Math.max(0, index - 11), index))) return whole;
       if (!isPassword && (/^[A-Z]{1,5}\d{1,5}$/.test(word) || (/(?:secret|credentials?|creds)$/i.test(name) && isThingName(word)))) return whole;
       return before + SECRET_MASK + value.slice(word.length);
     })
@@ -224,7 +232,7 @@ export function redactSecretFields(text: string, reasons = false): string {
     if (quoted) {
       const value = text.slice(quoted.start, quoted.end);
       // A quote right after the name can also close the text around it: 'wrong password:', "id".
-      const closesOuter = !(/^\s+\S{8,}$/.test(value) && mixesDigits(value.trim())) && /^(?:\s|[,;:)\]}]+(?:[\s"'\\]|$))/.test(value);
+      const closesOuter = !(/^\s+\S{8,}$/.test(value) && looksRandom(value.trim())) && /^(?:\s|[,;:)\]}]+(?:[\s"'\\]|$))/.test(value);
       if (value && !closesOuter && !(reasons && isReason(value)) && !(/tokens$/i.test(name) && /^\d+$/.test(value))) hide(quoted.start, quoted.end);
       continue;
     }
@@ -233,7 +241,7 @@ export function redactSecretFields(text: string, reasons = false): string {
     const value = cookie ?? at(SCHEME, text, from) ?? at(WORD, text, from);
     if (value === undefined || CODE_LOOKUP.test(value)) continue;
     if (/tokens$/i.test(name) && /^\d+(?!\w)/.test(value)) continue;
-    const isSentence = reasons && /:\s*$/.test(whole) && (isProse(text, from, name) || (isTool && !mixesDigits(value)));
+    const isSentence = reasons && /:\s*$/.test(whole) && (isProse(text, from, name) || (isTool && (/^(?:[\d.:%/]+|https?:\/\/.*)$/.test(value) || isWord(value.replace(/[.:!?)]+$/, "")))));
     if (isSentence || REASON_WORD.test(value) || at(FIELD_REASON, text, from) !== undefined) {
       const hidden = isTokenList ? undefined : valueAfterReason(text, from);
       if (hidden) hide(hidden.start, hidden.end);

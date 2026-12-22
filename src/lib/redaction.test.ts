@@ -644,6 +644,10 @@ test("secrets named in an ordinary sentence are hidden", () => {
     assert.ok(!clean(text).includes(HIDDEN), clean(text));
     assert.equal(clean(clean(text)), clean(text));
   }
+  const letters = "tGhYbNmKo" + "PlQwErT";
+  for (const text of [`api_key: ${letters} is invalid`, `token: ${letters} expired`, `secret: ${letters} for user ann`, `password: ${letters} expired`, `get_token: ${letters}`, `token: ${letters.toLowerCase()} expired`, `Incorrect API key provided: ${letters}`]) {
+    assert.ok(!new RegExp(letters, "i").test(redactErrorText(text)), redactErrorText(text));
+  }
   assert.equal(redactErrorText(`Incorrect API key provided: ${HIDDEN}. See the docs`), "Incorrect API key provided: [REDACTED_SECRET]. See the docs");
 });
 

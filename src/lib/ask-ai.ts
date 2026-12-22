@@ -75,6 +75,12 @@ export function clip(value: string | undefined) {
   return text.length > PAYLOAD_LIMIT ? `${text.slice(0, PAYLOAD_LIMIT)}… [cut]` : text;
 }
 
+/** A step's output as the model sees it. An empty list or object is kept, because a search that found nothing is often where a failure starts. */
+export function clipOutput(value: string | undefined) {
+  const empty = /^\s*(\[\s*\]|\{\s*\})\s*$/.exec(value ?? "")?.[1]?.replace(/\s/g, "");
+  return empty ? `${empty} (empty result)` : clip(value);
+}
+
 /** Steps in start order with short labels s1, s2... so the model can cite them cheaply. */
 export function labelSteps(spans: AskSpan[]) {
   // Steps without a usable start time go last, in the order they were recorded (the sort is stable).
@@ -85,12 +91,13 @@ export function labelSteps(spans: AskSpan[]) {
   return ordered.map((span, index) => ({ label: `s${index + 1}`, span }));
 }
 
-export function buildDigest(spans: AskSpan[]) {
+/** `only` names the step labels to show, for a caller that knows which steps matter. Without it a long trace is thinned out here. */
+export function buildDigest(spans: AskSpan[], only?: Set<string>) {
   const labeled = labelSteps(spans);
   const total = labeled.length;
   // Long traces: always keep failed, slowest and costliest steps, then fill with the earliest ones.
-  let kept = labeled;
-  if (total > MAX_DIGEST_STEPS) {
+  let kept = only ? labeled.filter((item) => only.has(item.label)) : labeled;
+  if (!only && total > MAX_DIGEST_STEPS) {
     const priority = new Set<string>();
     const add = (list: typeof labeled) => list.forEach((item) => priority.size < MAX_DIGEST_STEPS && priority.add(item.label));
     add(labeled.filter((item) => failed(item.span)));
@@ -112,7 +119,7 @@ export function buildDigest(spans: AskSpan[]) {
       failed(span) ? `FAILED ${span.errorType ?? ""}${span.timedOut ? " (timed out)" : ""}: ${clip(span.errorMessage)}` : "",
     ].filter(Boolean);
     const input = clip(span.input);
-    const output = clip(span.output);
+    const output = clipOutput(span.output);
     return [parts.join(" | "), input ? `   input: ${input}` : "", output ? `   output: ${output}` : ""].filter(Boolean).join("\n");
   });
   const header = `Trace with ${total} steps${kept.length < total ? ` (showing the ${kept.length} most relevant)` : ""}.`;

@@ -33,6 +33,7 @@ const steps = (message = "refund of $4200.00 is more than the $42.00 paid") => [
 
 beforeEach(() => {
   process.env.UNCOIL_RUN_CAUSE_AUTO = "1";
+  process.env.UNCOIL_RUN_CAUSE_PROJECTS = "p0, p1";
   Object.assign(state, { run: true, checksLeft: 50, modelCalls: 0, redis: true, own: false, spans: steps(), reply: 'step: s1\nquote: "total":4200\ncause: The total is in cents.' });
   state.seen.clear();
   state.cache.clear();
@@ -88,6 +89,19 @@ it("refuses a run the viewer cannot read, and a step that did not fail", async (
   state.run = false;
   expect((await post()).status).toBe(404);
   expect(state.modelCalls).toBe(0);
+});
+
+it.each([undefined, "", "p10"])("stays off for a project that is not switched on (%s)", async (value) => {
+  if (value === undefined) delete process.env.UNCOIL_RUN_CAUSE_PROJECTS;
+  else process.env.UNCOIL_RUN_CAUSE_PROJECTS = value;
+  expect((await post("r1", { stepId: "refund", ask: true })).body).toEqual({ off: true });
+  expect(state.modelCalls).toBe(0);
+});
+
+it("makes no model call for an error that already says the service refused or was down", async () => {
+  state.spans = steps("401 invalid api key");
+  expect((await post("r1", { stepId: "refund", ask: true })).body).toEqual({ off: true });
+  expect([state.modelCalls, state.checksLeft]).toEqual([0, 50]);
 });
 
 it("does not save a broken model reply", async () => {

@@ -52,7 +52,7 @@ export function FixBox({ step, recovered, laterSuccess = false, actions, askFeed
           {fix.check ? <><p className={`${label} mt-2`}>How to verify</p><p className="mt-0.5 text-[#E8E6DF]">{fix.check}</p></> : null}
         </>
       ) : (
-        <p className="text-[#C9CED6]">{likelyCause ? "" : "No known cause for this error yet. "}Send it to your coding agent below, or ask the Assistant.</p>
+        <p className="text-[#C9CED6]">{likelyCause ? "No known fix for this error yet. " : "No known cause for this error yet. "}Send it to your coding agent below, or ask the Assistant.</p>
       )}
       {actions && (main || actions.text) ? (
         <div className="mt-3 flex flex-wrap gap-2">

@@ -4,10 +4,11 @@ import type { Id } from "convex/_generated/dataModel";
 import { NextResponse, type NextRequest } from "next/server";
 import type { AskSpan } from "@/lib/ask-ai";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { failsByItself } from "@/lib/error-group-fix";
 import { explainOnce, ownModel } from "@/lib/explain-model";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { consumeRateLimit, getJsonCache, setJsonCache } from "@/lib/redis-cache";
-import { earlierEvidence, NO_CAUSE, readRunCause, RUN_CAUSE_SYSTEM, runCausePrompt, type RunCause } from "@/lib/run-cause";
+import { earlierEvidence, givesNoReason, NO_CAUSE, readRunCause, RUN_CAUSE_SYSTEM, runCausePrompt, type RunCause } from "@/lib/run-cause";
 import { failedOrTimedOut } from "@/lib/step-fix";
 import { getSpansForRun } from "@/lib/tinybird";
 import { errorSignature } from "@/lib/trace-diff";
@@ -17,6 +18,8 @@ export const maxDuration = 30;
 const KEEP_SECONDS = 30 * 86_400;
 // Raise when RUN_CAUSE_SYSTEM changes, so answers from an older prompt are not shown.
 const VERSION = 1;
+/** Off unless the project is listed, or the value is "all". */
+const switchedOn = (projectId: string) => (process.env.UNCOIL_RUN_CAUSE_PROJECTS ?? "").split(",").map((id) => id.trim()).some((id) => id === "all" || id === projectId);
 type Saved = { found: RunCause; meta?: { updatedAt?: number } };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
 
@@ -29,6 +32,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { projectId, runId } = await params;
   const denied = await denyProjectAccess(request, projectId);
   if (denied) return denied;
+  if (!switchedOn(projectId)) return NextResponse.json({ off: true });
   const body = await request.json().catch(() => null) as { stepId?: unknown; ask?: unknown } | null;
   const stepId = typeof body?.stepId === "string" ? body.stepId : "";
 
@@ -43,8 +47,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const spans = await getSpansForRun(runId, projectId).catch(() => []);
   const failed = spans.find((span) => span.spanId === stepId);
   if (!failed || !failedOrTimedOut(failed)) return NextResponse.json({ error: "Pick a failed step of this run." }, { status: 422 });
-  // Nothing readable came before the failure, so no model could name an earlier cause.
-  if (!earlierEvidence(spans as AskSpan[], stepId).length) return NextResponse.json(NO_CAUSE);
+  // The error already says the service refused or was down, so the advice for that error is the answer.
+  if (failsByItself(failed)) return NextResponse.json({ off: true });
+  // An error without a reason, or nothing readable before the failure: no model could name an earlier cause.
+  if (givesNoReason(failed) || !earlierEvidence(spans as AskSpan[], stepId).length) return NextResponse.json(NO_CAUSE);
 
   const own = await ownModel(convex, projectId);
   if (body?.ask !== true) {

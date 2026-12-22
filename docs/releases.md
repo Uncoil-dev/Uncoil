@@ -15,7 +15,6 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - Choose "Explain with AI" on an error group to get a cause and suggested fix from an example run. The project shares the saved answer.
-- A failed run now has "Find the likely cause" on the failing step. It names the earlier step the error most likely comes from, with a quote from it and a link. When the recorded steps don't show a cause, it says there is not enough evidence. Each look uses one AI check, and the answer is kept with the run.
 - Dates in a run are no longer hidden from AI explanations as if they were phone numbers, and a missing file is no longer explained as a network failure.
 - The onboarding setup guide now offers "Change one line" first, with copy-paste OpenAI and Anthropic snippets (TypeScript and Python) that point your client at the AI gateway. Every call then shows up as a trace with its model, tokens and cost.
 - The failure email now shows why the run failed and what to change, when the error matches a common cause such as a rate limit, a timeout or a missing key.

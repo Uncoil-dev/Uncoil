@@ -97,4 +97,6 @@ test("the fix box shows the likely cause with the step it comes from, worded as 
 test("the fix box says when the evidence is not enough, and offers a button when it has not looked yet", () => {
   expect(causeHtml({ stepId: null })).toContain("Not enough evidence in the earlier steps to name a cause.");
   expect(causeHtml({ ask: true })).toContain("Find the likely cause");
+  expect(causeHtml({ off: true })).not.toContain("likely cause");
+  expect(causeHtml({ error: "No checks left." })).toContain("Try again");
 });

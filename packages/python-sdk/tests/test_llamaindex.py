@@ -1,6 +1,7 @@
 import asyncio
 import gc
 import json
+import threading
 
 import httpx
 import openai
@@ -189,3 +190,30 @@ def test_only_openai_itself_is_asked_for_the_tokens_of_a_stream(recorder, sync_a
     assert "".join(piece.delta for piece in llm.stream_chat([ChatMessage(role="user", content="hi")])) == "hello"
     step, = recorder.sent
     assert ("stream_options" in bodies[0], step.get("inputTokens")) == ((True, 5) if asked else (False, None))
+
+
+def test_a_dropped_stream_cannot_hang_the_sdk(recorder):
+    sent = []
+
+    class Client(uncoil.UncoilClient):
+        def _post_span(self, span):
+            sent.append(span["spanType"])
+            return True
+
+    client = Client(api_key="uncoil_sk_live_eu_test", spool=False)
+    uncoil.llamaindex_instrument(client=client)
+
+    def collect_while_sending():
+        cycle = [UsageLLM().stream_complete("q")]
+        cycle.append(cycle)
+        del cycle
+        with client._sender_lock: gc.collect()
+
+    gc.disable()
+    try:
+        thread = threading.Thread(target=collect_while_sending, daemon=True)
+        thread.start()
+        thread.join(10)
+        assert not thread.is_alive()
+    finally: gc.enable()
+    assert client.flush(5) and sent == ["run_end"]

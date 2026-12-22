@@ -84,11 +84,12 @@ class UncoilSpanHandler(BaseSpanHandler):
     def class_name(cls): return "UncoilSpanHandler"
 
     def step(self, span_id):
-        with self._guard: return self._steps.get(span_id)
+        return self._steps.get(span_id)
 
     def end(self, span_id, *args, **kwargs):
-        """End a step kept open for its stream, with the run settings it was started under."""
-        with self._guard: step = self._steps.pop(span_id, None)
+        """End a step kept open for its stream, with the run settings it was started under. The garbage collector may call
+        this while its thread holds another lock of the SDK, so it takes none here."""
+        step = self._steps.pop(span_id, None)
         if not step: return
         step.context.run(step.finish, *args, **kwargs)
         # A method that only hands on this stream gets no events of its own, so it ends together with it.

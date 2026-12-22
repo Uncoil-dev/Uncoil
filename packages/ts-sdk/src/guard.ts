@@ -1,5 +1,5 @@
 /**
- * Spend Guard: hard limits enforced in code around every step of an agent run. Checks run before a step
+ * Spend Guard: limits enforced in code around every step of an agent run. Checks run before a step
  * starts and throw a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped.
  */
 
@@ -16,13 +16,13 @@ export interface GuardStepResult {
 }
 
 export interface GuardPolicy {
-  /** Hard ceiling on dollars spent by one run. */
+  /** Dollars one run may spend before it is stopped. A call that costs more than expected can take the run past it: see `estimateCostUsd`. */
   maxCostUsd?: number;
-  /** Hard ceiling on input plus output tokens for one run. */
+  /** Input plus output tokens one run may use before it is stopped. The last call can go past it. */
   maxTokens?: number;
-  /** Hard ceiling on guarded steps (model calls, tool calls and nested steps) for one run. */
+  /** Limit on guarded steps (model calls, tool calls and nested steps) for one run. */
   maxSteps?: number;
-  /** Hard ceiling on wall-clock time for one run, in milliseconds. */
+  /** Limit on wall-clock time for one run, in milliseconds. */
   maxDurationMs?: number;
   /** Dollars one end user (the client's `endUserId`) may spend across runs in this process within `userWindowMs`. Runs without a user id are not limited. */
   maxCostPerUserUsd?: number;

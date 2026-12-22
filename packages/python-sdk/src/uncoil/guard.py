@@ -1,4 +1,4 @@
-"""Spend Guard: hard limits enforced in code around every step of an agent run. Checks run before a step
+"""Spend Guard: limits enforced in code around every step of an agent run. Checks run before a step
 starts and raise a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped."""
 import contextvars
 import json
@@ -34,10 +34,10 @@ class RemoteKillSwitch:
 
 @dataclass
 class GuardPolicy:
-    max_cost_usd: Optional[float] = None  # hard ceiling on dollars spent by one run
-    max_tokens: Optional[int] = None  # hard ceiling on input plus output tokens
-    max_steps: Optional[int] = None  # hard ceiling on guarded steps (model calls, tool calls, nested steps)
-    max_duration_ms: Optional[float] = None  # hard ceiling on wall-clock time
+    max_cost_usd: Optional[float] = None  # dollars one run may spend before it is stopped; a call that costs more than expected can take the run past it (see estimate_cost_usd)
+    max_tokens: Optional[int] = None  # input plus output tokens one run may use before it is stopped; the last call can go past it
+    max_steps: Optional[int] = None  # limit on guarded steps (model calls, tool calls, nested steps)
+    max_duration_ms: Optional[float] = None  # limit on wall-clock time
     max_cost_per_user_usd: Optional[float] = None  # dollars one end user may spend across runs in this process within user_window_ms
     user_window_ms: float = 86_400_000  # rolling window for max_cost_per_user_usd (24 hours)
     max_cost_per_session_usd: Optional[float] = None  # dollars one session may spend across runs in this process

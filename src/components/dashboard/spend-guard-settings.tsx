@@ -62,7 +62,7 @@ export function SpendGuardSettings({ projectId }: { projectId: string }) {
 
       <div className={box}>
         <p className={eyebrow}>Cost cap per run</p>
-        <p className="mt-2 text-[13px] text-[#8B93A1]">A guarded run stops before it spends more than this. Its own limit still applies; the lower one wins.</p>
+        <p className="mt-2 text-[13px] text-[#8B93A1]">A guarded run is stopped when it reaches this. A call already running can go past it. Its own limit still applies; the lower one wins.</p>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <span className="font-mono text-sm text-[#8B93A1]">$</span>
           <input aria-label="Cost cap per run in dollars" inputMode="decimal" placeholder="No cap" value={capText} onChange={(event) => setCapText(event.target.value)} className="h-9 w-32 border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-[12px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]" />

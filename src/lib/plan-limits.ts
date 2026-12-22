@@ -178,17 +178,29 @@ export const FREE_AI_CHECKS_PER_DAY = 50;
 export const FREE_AI_BUDGET_USD_PER_MONTH = 10;
 
 /**
- * The most one Free project may spend per UTC day on prompts it writes itself (the playground and experiments) on Uncoil's model key,
- * in US dollars. It keeps one person from using up the shared monthly budget: with the two projects a Free account may own, every day
- * of a month at this limit is $6.20. On the default playground model it is roughly 170 ordinary answers.
+ * The most one Free project may spend per UTC day on Uncoil's model key, in US dollars, where a person picks the model and writes the
+ * prompt: `prompts` is the playground and experiments, `tests` is test-set runs, which also take free AI checks. The two are apart so
+ * that playground use never takes away the free checks. They keep one person from using up the shared monthly budget: with the two
+ * projects a Free account may own, both limits reached every day of a month come to $9.30. On the default model, `prompts` is about
+ * 168 ordinary answers and `tests` is about three times what 50 ordinary checks cost.
  */
-export const FREE_PROMPT_USD_PER_PROJECT_PER_DAY = 0.1;
+export const FREE_DAILY_AI_USD = { prompts: 0.1, tests: 0.05 } as const;
+export type FreeDailyUse = keyof typeof FREE_DAILY_AI_USD;
 
-/** Shown when a playground or experiment call does not fit in what is left of the project's free day. */
-export const FREE_PROMPT_DAY_MESSAGE = `This run needs more than what is left of this project's free AI for today. The playground and experiments share a small daily limit on Uncoil's model, and it starts over at midnight UTC. Add your own AI key in Project settings to carry on now with no limit from Uncoil, try a shorter prompt or a cheaper model, or upgrade: ${UPGRADE_URL}`;
+const FREE_DAILY_USE = {
+  prompts: { limit: "The playground and experiments share a small daily limit on Uncoil's model", item: "This prompt" },
+  tests: { limit: "Test-set runs have a small daily cost limit on Uncoil's model, next to the free AI checks", item: "This test-set row" },
+} as const;
 
-/** Shown when one playground or experiment call could cost more than a whole free day, so waiting would not help. */
-export const FREE_PROMPT_SIZE_MESSAGE = `This prompt is too large to run on this model for free: it could cost more than a project's whole daily limit. Try a shorter prompt or a cheaper model, add your own AI key in Project settings to run it with no limit from Uncoil, or upgrade: ${UPGRADE_URL}`;
+/** Shown when a call does not fit in what is left of the project's free day. */
+export function freeDayMessage(use: FreeDailyUse) {
+  return `This run needs more than what is left of this project's free AI for today. ${FREE_DAILY_USE[use].limit}, and it starts over at midnight UTC. Add your own AI key in Project settings to carry on now with no limit from Uncoil, try a shorter prompt or a cheaper model, or upgrade: ${UPGRADE_URL}`;
+}
+
+/** Shown when one call could cost more than a whole free day, so waiting would not help. */
+export function freeSizeMessage(use: FreeDailyUse) {
+  return `${FREE_DAILY_USE[use].item} is too large to run on this model for free: it could cost more than a project's whole daily limit. Try a shorter prompt or a cheaper model, add your own AI key in Project settings to run it with no limit from Uncoil, or upgrade: ${UPGRADE_URL}`;
+}
 
 /** Shown when the month's shared budget for free AI has no room left for a call. */
 export const FREE_AI_BUDGET_MESSAGE = `Free AI on Uncoil's model is paused until the 1st: the monthly budget shared by all Free projects is used up. Add your own AI key in Project settings to carry on now, or upgrade: ${UPGRADE_URL}`;

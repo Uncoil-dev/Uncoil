@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { convexTest } from "convex-test";
 import schema from "../../../../../convex/schema";
-import { FREE_PROMPT_DAY_MESSAGE, FREE_PROMPT_USD_PER_PROJECT_PER_DAY, utcDay } from "@/lib/plan-limits";
+import { FREE_DAILY_AI_USD, freeDayMessage, utcDay } from "@/lib/plan-limits";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: vi.fn(async () => ({ query: async () => ({ _id: "p1" }) })) }));
@@ -83,10 +83,10 @@ describe("playground on Uncoil's key", () => {
 
     expect(await run()).toMatchObject({ output: "hello" });
     const row = await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect())[0]);
-    expect(row).toMatchObject({ projectId, day: utcDay(Date.now()), used: 0, promptMicroUsd: 2 });
+    expect(row).toMatchObject({ projectId, day: utcDay(Date.now()), used: 0, promptsMicroUsd: 2 });
 
-    await t.run((ctx) => ctx.db.patch(row!._id, { promptMicroUsd: FREE_PROMPT_USD_PER_PROJECT_PER_DAY * 1_000_000 }));
-    expect(await run()).toMatchObject({ output: "", error: FREE_PROMPT_DAY_MESSAGE });
+    await t.run((ctx) => ctx.db.patch(row!._id, { promptsMicroUsd: FREE_DAILY_AI_USD.prompts * 1_000_000 }));
+    expect(await run()).toMatchObject({ output: "", error: freeDayMessage("prompts") });
     expect(model).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();

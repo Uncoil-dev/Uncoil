@@ -4,9 +4,9 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { internal } from "./_generated/api";
-import { holdFreeBudget, type AiGrant } from "./freeAiBudget";
+import { holdFreeBudget, projectDay, type AiGrant } from "./freeAiBudget";
 import { requireServer } from "./serverAuth";
-import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay } from "../src/lib/plan-limits";
+import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 import { labelVerdict } from "../src/lib/judge-agreement";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
@@ -263,12 +263,13 @@ export const alreadyGraded = internalQuery({
 });
 
 /** One free check for today on Uncoil's key: inside the project's daily limit and the monthly budget shared by all free use. */
-async function takeFreeCheck(ctx: MutationCtx, projectId: Id<"projects">, limit: number, maxMicroUsd: number | null, now: number): Promise<AiGrant> {
+async function takeFreeCheck(ctx: MutationCtx, projectId: Id<"projects">, limit: number, maxMicroUsd: number | null, now: number, use?: FreeDailyUse): Promise<AiGrant> {
   const day = utcDay(now);
-  const usage = await ctx.db.query("aiCheckUsage").withIndex("by_projectId_and_day", (q) => q.eq("projectId", projectId).eq("day", day)).unique();
-  if ((usage?.used ?? 0) >= limit) return { ok: false, reason: "checks" };
-  const grant = await holdFreeBudget(ctx, maxMicroUsd, now);
+  if (((await projectDay(ctx, { projectId, day }))?.used ?? 0) >= limit) return { ok: false, reason: "checks" };
+  const grant = await holdFreeBudget(ctx, maxMicroUsd, now, use && { projectId, use });
   if (!grant.ok) return grant;
+  // Read again: reserving the cost may have created the day's row.
+  const usage = await projectDay(ctx, { projectId, day });
   if (usage) await ctx.db.patch(usage._id, { used: usage.used + 1 });
   else await ctx.db.insert("aiCheckUsage", { projectId, day, used: 1 });
   return grant;
@@ -320,8 +321,8 @@ async function takeTopupChecks(ctx: MutationCtx, projectId: Id<"projects">, coun
 }
 
 /** Takes one AI check on Uncoil's key that costs at most `maxMicroUsd`: the plan's own checks first, then prepaid top-ups. Enterprise and unknown plans are not limited, except internal test projects, which get none. */
-async function takeCheck(ctx: MutationCtx, projectId: Id<"projects">, kind: "judge" | "tests", maxMicroUsd: number | null) {
-  const grant = await grantCheck(ctx, projectId, maxMicroUsd);
+async function takeCheck(ctx: MutationCtx, projectId: Id<"projects">, kind: "judge" | "tests", maxMicroUsd: number | null, use?: FreeDailyUse) {
+  const grant = await grantCheck(ctx, projectId, maxMicroUsd, use);
   if (grant.ok) await countDaily(ctx, projectId, kind, 1);
   return grant;
 }
@@ -336,7 +337,7 @@ async function countDaily(ctx: MutationCtx, projectId: Id<"projects">, kind: "ju
 
 const PAID: AiGrant = { ok: true, holdId: null };
 
-async function grantCheck(ctx: MutationCtx, projectId: Id<"projects">, maxMicroUsd: number | null): Promise<AiGrant> {
+async function grantCheck(ctx: MutationCtx, projectId: Id<"projects">, maxMicroUsd: number | null, use?: FreeDailyUse): Promise<AiGrant> {
   const now = Date.now();
   const project = await ctx.db.get(projectId);
   let refused: AiGrant = { ok: false, reason: "checks" };
@@ -345,7 +346,7 @@ async function grantCheck(ctx: MutationCtx, projectId: Id<"projects">, maxMicroU
   const daily = aiCheckDailyLimit(tier);
   const monthly = aiCheckMonthlyLimit(tier, project?.aiCheckLevel);
   if (daily !== null) {
-    const free = await takeFreeCheck(ctx, projectId, daily, maxMicroUsd, now);
+    const free = await takeFreeCheck(ctx, projectId, daily, maxMicroUsd, now, use);
     if (free.ok) return free;
     refused = free;
   } else if (monthly === null || await takeMonthlyChecks(ctx, projectId, 1, monthly, now)) return PAID;
@@ -366,25 +367,25 @@ export const takeAiCheck = internalMutation({
  * Used by the web server before every AI call on Uncoil's model key. With `check` the call takes one of the project's
  * AI checks. Without it only the shared budget applies, and only when no paid plan covers the call: the open
  * project's plan or, with no project open, any paid project of the caller. Everything else counts as free use.
- * With `ownPrompt` free use also has to fit in the project's daily limit; the web server checks access to the project first.
+ * With `daily` free use also has to fit in the project's daily cost limit for that use; the web server checks access to the project first.
  */
 export const startAi = mutation({
-  args: { serverSecret: v.string(), projectId: v.optional(v.string()), check: v.boolean(), ownPrompt: v.optional(v.boolean()), maxMicroUsd },
+  args: { serverSecret: v.string(), projectId: v.optional(v.string()), check: v.boolean(), daily: v.optional(v.union(v.literal("prompts"), v.literal("tests"))), maxMicroUsd },
   handler: async (ctx, args): Promise<AiGrant> => {
     requireServer(args.serverSecret);
     const projectId = args.projectId ? ctx.db.normalizeId("projects", args.projectId) : null;
     if (args.check) {
       if (!projectId) throw new Error("Project not found or access denied");
       await requireProject(ctx, projectId);
-      return takeCheck(ctx, projectId, "tests", args.maxMicroUsd);
+      return takeCheck(ctx, projectId, "tests", args.maxMicroUsd, args.daily);
     }
     const now = Date.now();
     const identity = await ctx.auth.getUserIdentity();
     const projects = !identity ? [] : args.projectId ? [projectId && await ctx.db.get(projectId)] : await callerProjects(ctx, identity);
     if (identity && projects.some((project) => project && canAccess(project, identity) && !project.isInternalTest && aiCheckDailyLimit(projectPlanTier(project, now)) === null)) return PAID;
-    if (!args.ownPrompt) return holdFreeBudget(ctx, args.maxMicroUsd, now);
+    if (!args.daily) return holdFreeBudget(ctx, args.maxMicroUsd, now);
     if (!projectId) throw new Error("Project not found or access denied");
-    return holdFreeBudget(ctx, args.maxMicroUsd, now, projectId);
+    return holdFreeBudget(ctx, args.maxMicroUsd, now, { projectId, use: args.daily });
   },
 });
 

@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
   const stopped = await traceOperation("Experiment", async () => { for (const item of setup.items) {
     const startedAt = Date.now();
     const content = compilePrompt(promptVersion.content, item.input);
-    const ai = await startAi({ convex, projectId: body.projectId, own, ownPrompt: true, calls: [{ model, input: [content], maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS }] });
+    const ai = await startAi({ convex, projectId: body.projectId, own, daily: "prompts", calls: [{ model, input: [content], maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) return ai;
     try {
       const { response, data } = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, ...temperatureField(model, 0.2), ...ai.limit(model, ANSWER_MAX_OUTPUT_TOKENS), messages: [{ role: "user", content }] }) })));

@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { convexTest } from "convex-test";
 import type { api } from "../../../../../../convex/_generated/api";
 import schema from "../../../../../../convex/schema";
-import { FREE_PROMPT_DAY_MESSAGE } from "@/lib/plan-limits";
+import { freeDayMessage } from "@/lib/plan-limits";
 
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
@@ -71,7 +71,7 @@ describe("POST /api/experiments/run", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     expect(response.status).toBe(429);
-    expect((await response.json()).error).toBe(`Stopped after 1 of 3 rows. ${FREE_PROMPT_DAY_MESSAGE}`);
+    expect((await response.json()).error).toBe(`Stopped after 1 of 3 rows. ${freeDayMessage("prompts")}`);
     expect(model).toHaveBeenCalledTimes(1);
     expect((await t.run((ctx) => ctx.db.get(experimentId)))?.status).toBe("failed");
   });

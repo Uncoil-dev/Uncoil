@@ -2,10 +2,10 @@ import { v } from "convex/values";
 import { internalMutation, mutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { requireServer } from "./serverAuth";
-import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_PROMPT_USD_PER_PROJECT_PER_DAY, monthKey, utcDay } from "../src/lib/plan-limits";
+import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_DAILY_AI_USD, monthKey, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 
 const BUDGET_MICRO_USD = FREE_AI_BUDGET_USD_PER_MONTH * 1_000_000;
-const PROMPT_DAY_MICRO_USD = FREE_PROMPT_USD_PER_PROJECT_PER_DAY * 1_000_000;
+const dayMicroUsd = (use: FreeDailyUse) => Math.round(FREE_DAILY_AI_USD[use] * 1_000_000);
 
 /** Whether an AI call on Uncoil's key may run. A hold is what it set aside in the free budget; null means a paid plan or prepaid check covers it. */
 export type AiGrant = { ok: true; holdId: Id<"aiBudgetHolds"> | null } | { ok: false; reason: "checks" | "budget" | "price" | "day" | "size" };
@@ -14,30 +14,30 @@ export type AiGrant = { ok: true; holdId: Id<"aiBudgetHolds"> | null } | { ok: f
  * Sets the most a call can cost aside in the month's shared budget for free AI, or refuses when it does not fit.
  * The reservation counts as spent at once, so calls at the same time cannot pass the budget together, and a call
  * that never reports back stays counted. `null` means the model has no known price.
- * With `promptProjectId` the call must also fit in what is left of that project's day for its own prompts.
+ * With `daily` the call must also fit in what is left of that project's day for that use.
  */
-export async function holdFreeBudget(ctx: MutationCtx, maxMicroUsd: number | null, now: number, promptProjectId?: Id<"projects">): Promise<AiGrant> {
+export async function holdFreeBudget(ctx: MutationCtx, maxMicroUsd: number | null, now: number, daily?: { projectId: Id<"projects">; use: FreeDailyUse }): Promise<AiGrant> {
   if (maxMicroUsd === null) return { ok: false, reason: "price" };
   if (!Number.isFinite(maxMicroUsd) || maxMicroUsd < 0) throw new Error("A cost estimate must be zero or more");
-  if (promptProjectId && maxMicroUsd > PROMPT_DAY_MICRO_USD) return { ok: false, reason: "size" };
+  if (daily && maxMicroUsd > dayMicroUsd(daily.use)) return { ok: false, reason: "size" };
   const month = monthKey(new Date(now));
   const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
   const microUsd = (budget?.microUsd ?? 0) + maxMicroUsd;
   if (microUsd > BUDGET_MICRO_USD) return { ok: false, reason: "budget" };
-  const prompt = promptProjectId ? { projectId: promptProjectId, day: utcDay(now) } : undefined;
-  if (prompt) {
-    const usage = await promptDay(ctx, prompt);
-    const promptMicroUsd = (usage?.promptMicroUsd ?? 0) + maxMicroUsd;
-    if (promptMicroUsd > PROMPT_DAY_MICRO_USD) return { ok: false, reason: "day" };
-    if (usage) await ctx.db.patch(usage._id, { promptMicroUsd });
-    else await ctx.db.insert("aiCheckUsage", { ...prompt, used: 0, promptMicroUsd });
+  const share = daily && { ...daily, day: utcDay(now) };
+  if (share) {
+    const usage = await projectDay(ctx, share);
+    const used = (usage?.[`${share.use}MicroUsd`] ?? 0) + maxMicroUsd;
+    if (used > dayMicroUsd(share.use)) return { ok: false, reason: "day" };
+    if (usage) await ctx.db.patch(usage._id, { [`${share.use}MicroUsd`]: used });
+    else await ctx.db.insert("aiCheckUsage", { projectId: share.projectId, day: share.day, used: 0, [`${share.use}MicroUsd`]: used });
   }
   if (budget) await ctx.db.patch(budget._id, { microUsd });
   else await ctx.db.insert("aiCheckBudget", { month, microUsd });
-  return { ok: true, holdId: await ctx.db.insert("aiBudgetHolds", { month, microUsd: maxMicroUsd, prompt }) };
+  return { ok: true, holdId: await ctx.db.insert("aiBudgetHolds", { month, microUsd: maxMicroUsd, daily: share }) };
 }
 
-function promptDay(ctx: QueryCtx, { projectId, day }: { projectId: Id<"projects">; day: string }) {
+export function projectDay(ctx: QueryCtx, { projectId, day }: { projectId: Id<"projects">; day: string }) {
   return ctx.db.query("aiCheckUsage").withIndex("by_projectId_and_day", (q) => q.eq("projectId", projectId).eq("day", day)).unique();
 }
 
@@ -56,8 +56,8 @@ async function settleHold(ctx: MutationCtx, holdId: Id<"aiBudgetHolds">, microUs
   if (!hold) return;
   const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", hold.month)).unique();
   if (budget) await ctx.db.patch(budget._id, { microUsd: Math.max(0, (budget.microUsd ?? 0) - hold.microUsd + microUsd) });
-  const usage = hold.prompt && await promptDay(ctx, hold.prompt);
-  if (usage) await ctx.db.patch(usage._id, { promptMicroUsd: Math.max(0, (usage.promptMicroUsd ?? 0) - hold.microUsd + microUsd) });
+  const usage = hold.daily && await projectDay(ctx, hold.daily);
+  if (hold.daily && usage) await ctx.db.patch(usage._id, { [`${hold.daily.use}MicroUsd`]: Math.max(0, (usage[`${hold.daily.use}MicroUsd`] ?? 0) - hold.microUsd + microUsd) });
   await ctx.db.delete(holdId);
 }
 

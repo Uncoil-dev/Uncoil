@@ -111,7 +111,7 @@ export async function POST(request: NextRequest) {
     const startedAt = Date.now();
     const signal = AbortSignal.timeout(TIMEOUT_MS);
     try {
-      const ai = await startAi({ convex, projectId, own, ownPrompt: true, calls: [{ model, input: [compiled.text], maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS }] });
+      const ai = await startAi({ convex, projectId, own, daily: "prompts", calls: [{ model, input: [compiled.text], maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS }] });
       if (!ai.ok) return { model, output: "", latencyMs: 0, error: ai.error };
       const result = own
         ? await tracedProviderCall({ provider: own.provider, model, operation: "Playground", keySource: "project" }, () => runOwn(own, model, compiled.text, temperature, signal))

@@ -77,8 +77,9 @@ const runAgent = traceAgent(async (question: string) => {
   // your code, as it is today
 }, { name: "my-agent" });
 
-// Vercel AI SDK, LangGraph and others:
-// https://www.uncoil.dev/docs/provider-integrations`,
+// Vercel AI SDK: https://www.uncoil.dev/integrations/vercel-ai-sdk
+// LangGraph: use its handler alone. Leave out init(), or each call counts twice.
+// LangGraph and others: https://www.uncoil.dev/docs/provider-integrations`,
   },
 };
 

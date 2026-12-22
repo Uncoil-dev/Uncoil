@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { frameworkSetup } from "@/lib/framework-setups";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { scoreSnippet } from "@/lib/score-snippets";
+import { codingAgentPrompt } from "@/components/onboarding/api-key-step";
 import { SNIPPETS } from "./quickstart-guide";
 import { SNIPPETS as SETUP_PAGE_SNIPPETS } from "./configure-tracing";
 
@@ -31,6 +33,14 @@ describe("quickstart instrument snippets", () => {
 
   it("links to the framework setups, where the snippet differs", () => {
     for (const { code } of Object.values(SNIPPETS)) expect(code).toContain("https://www.uncoil.dev/docs/provider-integrations");
+  });
+
+  it("sends Vercel AI SDK users to its own guide and tells TypeScript LangGraph users to drop init(), in the code and the API key prompt", () => {
+    for (const text of [SNIPPETS.typescript.code, codingAgentPrompt("k", "eu")]) {
+      expect(text).toMatch(/Vercel AI SDK: (?:follow )?https:\/\/www\.uncoil\.dev\/integrations\/vercel-ai-sdk/);
+      expect(text).toMatch(/LangGraph[^:\n]*: use its handler alone\. Leave out init\(\)/);
+    }
+    expect(frameworkSetup("vercel-ai-sdk")).toBeDefined();
   });
 
   it("points to the setup check command for each language while waiting for the first trace", () => {

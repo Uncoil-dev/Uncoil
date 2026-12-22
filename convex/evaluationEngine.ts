@@ -362,7 +362,7 @@ export const EARLY_FEEDBACK_WAITS_MS = [5_000, 30_000, 5 * 60_000, 60 * 60_000, 
 /** Two writes to the same row at once make one of them start over, so a burst from many agents needs many rows. */
 export const WAITING_SHARDS = 50;
 const WAITING_PER_SHARD = 20;
-/** Waiting feedback holds scheduled jobs, which all projects share, so one project can only have this much of it. */
+/** How much feedback of one project can wait for its runs at the same time. */
 export const MAX_WAITING_FEEDBACK = WAITING_SHARDS * WAITING_PER_SHARD;
 
 const waitingRow = (ctx: QueryCtx, projectId: Id<"projects">, shard: number) =>

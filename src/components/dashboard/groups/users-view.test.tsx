@@ -56,3 +56,17 @@ describe("Users page look", () => {
     expect(html).not.toMatch(/bg-\[#ECEAE3\]|#55534a|#d3d0c1/i);
   });
 });
+
+describe("Users spend shares", () => {
+  it("measures the bar and the row against the same total", () => {
+    const users = [{ ...row(1, 0), totalCostUsd: 2, others: 1, inputTokens: 0, outputTokens: 0, lastSeenAt: "2026-12-12 10:00:00", topModel: "" }] as GroupRow[];
+    const view = {
+      kind: "user", basePath: "/dashboard/p1", query: {}, data: { rows: users }, rows: users, stats: { groups: 60, runs: 60, failedRuns: 0, groupsWithErrors: 0, totalCostUsd: 20, tokens: 0 },
+      total: 60, page: 0, pageSize: 50, pageCount: 2, sort: "totalCostUsd", direction: "desc", filters: [], selected: null, fresh: new Set(), clock: 0, draft: "", searchRef: { current: null },
+    } as unknown as GroupView;
+    const html = renderToStaticMarkup(<UsersView view={view} />);
+    expect(html).toContain('aria-label="Cost share: user-1 10%"');
+    expect(html).toContain("10% of spend");
+    expect(html).toContain("Everyone else 90%");
+  });
+});

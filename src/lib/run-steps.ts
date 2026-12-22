@@ -15,8 +15,10 @@ const ERROR_CHARS = 160;
 const FAILURES_KEPT = 12;
 const STEPS_BEFORE = 15;
 const STEPS_AFTER = 3;
-// An id with a space, a bracket or a control character would not survive the trip back to get_span.
-const USABLE_ID = /^[\w.:/+=@#%~-]+$/;
+// An id with a space, a bracket or a control character, or one over get_span's limit, would not survive the trip back.
+const USABLE_ID = /^[\w.:/+=@#%~-]{1,200}$/;
+// The ids our SDKs and OpenTelemetry make. Random digits in one can look like a phone or card number to the redaction.
+const RANDOM_ID = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?=\d*[a-f])(?:[0-9a-f]{16}|[0-9a-f]{32}))$/i;
 
 const startedTogether = (a: ListedStep, b: ListedStep) => a.createdAt === b.createdAt && a.parentSpanId === b.parentSpanId;
 
@@ -89,14 +91,16 @@ export function listSteps(spans: ListedStep[], clean: Cleaners, fromStep?: numbe
     let state = "ok";
     if (origin) state = recovered.has(step.spanId) ? "FAILED, the same call worked later" : "FAILED";
     else if (isFailed(step)) state = "failed with a step inside it";
-    const error = origin ? [step.errorType, step.errorMessage].filter(Boolean).map(clean.error).join(": ").slice(0, ERROR_CHARS) : "";
+    // Without an error type, the run and its error count treat the step as fine. The message can still matter.
+    else if (step.errorMessage) state = "ok, with an error message";
+    const error = origin || state !== "ok" && !isFailed(step) ? [step.errorType, step.errorMessage].filter(Boolean).map(clean.error).join(": ").slice(0, ERROR_CHARS) : "";
     return [
       `${index + 1}. ${clean.text(stepName(step)).slice(0, NAME_CHARS)}${type ? ` (${type})` : ""}`,
       parent === undefined ? "" : `inside ${parent + 1}`,
       state,
       `${Math.round(step.latencyMs)}ms`,
       step.costUsd > 0 ? `$${step.costUsd.toFixed(4)}` : "",
-      USABLE_ID.test(step.spanId) ? `id ${step.spanId}` : "no usable id",
+      USABLE_ID.test(step.spanId) && (RANDOM_ID.test(step.spanId) || clean.text(step.spanId) === step.spanId) ? `id ${step.spanId}` : "no usable id",
       error,
     ].filter(Boolean).join(" | ");
   };

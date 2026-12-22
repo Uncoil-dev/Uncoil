@@ -9,7 +9,8 @@ import { redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { fixCheckFor } from "@/lib/fix-check";
 import { listSteps, oneRowPerStep } from "@/lib/run-steps";
-import { getRunSummary, getSpansForRun, listTraces } from "@/lib/tinybird";
+import { isFailed } from "@/lib/trace-diff";
+import { getRunSummary, getSpansForRun, getStepsForRun, listTraces } from "@/lib/tinybird";
 
 export const runtime = "nodejs";
 
@@ -155,9 +156,9 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     const row = await getRunSummary(projectId, runId, { extras: ["firstErrorMessage"] });
     if (!row) return null;
     const lines = [runLine(toRunSummary(row, rules)), `steps: ${Number(row.spanCount)}, errors: ${Number(row.errorCount)}`];
-    const spans = oneRowPerStep(await getSpansForRun(runId, projectId));
+    const spans = oneRowPerStep(await getStepsForRun(runId, projectId));
     if (Number(row.errorCount) > 0) {
-      for (const span of spans.filter((span) => span.errorMessage || span.errorType).slice(0, 5)) lines.push(`failed step: ${clip(span.toolName || span.modelId || span.spanType, rules)} | ${clip(span.errorType, rules)} | ${clip(span.errorMessage, rules)}`);
+      for (const span of spans.filter(isFailed).slice(0, 5)) lines.push(`failed step: ${clip(span.toolName || span.modelId || span.spanType, rules)} | ${clip(span.errorType, rules)} | ${clip(span.errorMessage, rules)}`);
       const failure = summarizeFailure(spans, rules);
       if (failure) {
         lines.push(`first failure: step ${failure.stepIndex + 1} ${clip(failure.stepName, rules)}${failure.parentChain.length ? ` (inside ${clip(failure.parentChain.join(" > "), rules)})` : ""}`);

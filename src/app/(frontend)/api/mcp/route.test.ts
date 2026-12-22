@@ -14,6 +14,7 @@ vi.mock("@/lib/tinybird", () => ({
   listTraces: (...args: unknown[]) => listTraces(...args),
   getRunSummary: (...args: unknown[]) => getRunSummary(...args),
   getSpansForRun: (...args: unknown[]) => getSpansForRun(...args),
+  getStepsForRun: (...args: unknown[]) => getSpansForRun(...args),
 }));
 vi.mock("@/lib/fix-check", () => ({ fixCheckFor: (...args: unknown[]) => fixCheckFor(...args) }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit }));
@@ -199,6 +200,24 @@ describe("POST /api/mcp", () => {
     expect(sorted).not.toContain("same millisecond");
     getSpansForRun.mockResolvedValue([step(0), step(1, { latencyMs: 0 }), step(2, { createdAt, latencyMs: 0 })]);
     expect(await listed({ runId: "run_1" })).toContain("steps that started in the same millisecond can be swapped");
+  });
+
+  it("get_run hides an id that holds personal data or a key, and keeps random ids", async () => {
+    // Digits in the last two look like a phone and a card number to the redaction.
+    const random = ["5419f9e4-c373-4a26-b520-29bda8afc30f", "400509365d7ceed3", "2019ce4e1dd734823e4498959290562d"];
+    const custom = ["jane.doe@example.com", "sk-abcdefghijklmnopqrstuvwxyz123456"];
+    getSpansForRun.mockResolvedValue([step(0), ...[...random, ...custom].map((spanId, n) => step(n + 1, { spanId }))]);
+    const output = await listed({ runId: "run_1" });
+    for (const id of random) expect(output).toContain(`id ${id}`);
+    for (const id of custom) expect(output).not.toContain(id);
+    expect(output.match(/no usable id/g)).toHaveLength(2);
+  });
+
+  it("get_run shows the message of a step that did not fail, without calling it failed", async () => {
+    getSpansForRun.mockResolvedValue([step(0), step(1, { errorMessage: "cache miss" })]);
+    const output = await listed({ runId: "run_1" });
+    expect(output).toMatch(/^2\. tool_1 .*ok, with an error message.*cache miss$/m);
+    expect(output).not.toContain("failed step:");
   });
 
   it("get_run shows a streamed step once and a retried call as recovered", async () => {

@@ -11,6 +11,7 @@ import { topicRunIds } from "./trace-topics";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
 import type { RunLabelRow } from "./run-labels";
 import { TRACE_ID_KEY } from "./otel-agent-usage";
+import { isFailed } from "./trace-diff";
 /**
  * ClickHouse query client (the file name is historical).
  * All span analytics queries go through here — never Convex.
@@ -238,9 +239,9 @@ export async function getEvaluationScoreTimeseries(projectId: string, scoreName:
  * The spans table is a plain MergeTree, so a span the SDK re-sent after a timeout is stored twice;
  * LIMIT 1 BY keeps one row per span (and per stream chunk) so the trace shows it once.
  */
-export async function getSpansForRun(runId: string, projectId: string) {
+export async function getSpansForRun(runId: string, projectId: string, columns = "*") {
   const sql =
-    `SELECT * FROM spans WHERE runId = '${sqlString(runId)}' AND projectId = '${sqlString(projectId)}' ORDER BY createdAt ASC LIMIT 1 BY spanId, streamSequence`
+    `SELECT ${columns} FROM spans WHERE runId = '${sqlString(runId)}' AND projectId = '${sqlString(projectId)}' ORDER BY createdAt ASC LIMIT 1 BY spanId, streamSequence`
   const res = await analyticsSql(sql);
   if (!res.ok) {
     const body = await res.text();
@@ -249,6 +250,25 @@ export async function getSpansForRun(runId: string, projectId: string) {
   const data = await res.json();
   return (data.data as SpanRow[]).map(restorePrecision)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
+}
+
+/** What a list of steps needs. Of the metadata, only the key that restorePrecision reads. */
+const STEP_LIST_COLUMNS = `runId, projectId, spanId, parentSpanId, spanType, toolName, modelId, errorType, errorMessage, latencyMs, costUsd, createdAt, streamSequence, if(JSONHas(spans.metadata, '${START_MS}'), concat('{"${START_MS}":', toString(JSONExtractUInt(spans.metadata, '${START_MS}')), '}'), '') AS metadata`;
+const MAX_RETRY_INPUTS = 1000;
+
+/**
+ * The steps of a run in start order without their recorded text, so a long run stays cheap to list. `input` is empty,
+ * except on tool calls that failed and were made again with the same input: recoveredFailures compares those.
+ */
+export async function getStepsForRun(runId: string, projectId: string) {
+  const steps: Array<Omit<SpanRow, "output" | "stackTrace">> = (await getSpansForRun(runId, projectId, STEP_LIST_COLUMNS)).map((step) => ({ ...step, input: "" }));
+  if (!steps.some((step) => step.toolName && isFailed(step))) return steps;
+  const scope = `runId = '${sqlString(runId)}' AND projectId = '${sqlString(projectId)}' AND toolName != '' AND length(input) BETWEEN 1 AND 65536`;
+  const repeated = await tinybirdRows<{ sharedInput: string; spanIds: string[] }>(
+    `SELECT input AS sharedInput, groupUniqArray(spanId) AS spanIds FROM spans WHERE ${scope} AND cityHash64(toolName, input) IN (SELECT cityHash64(toolName, input) FROM spans WHERE ${scope} AND (errorType != '' OR spanType = 'error')) GROUP BY toolName, input HAVING length(spanIds) > 1 ORDER BY min(createdAt), sharedInput LIMIT ${MAX_RETRY_INPUTS}`,
+  );
+  const inputs = new Map(repeated.flatMap((row) => row.spanIds.map((id) => [id, row.sharedInput] as const)));
+  return steps.map((step) => ({ ...step, input: inputs.get(step.spanId) ?? "" }));
 }
 
 /** Tokens and cost the stored steps of these runs already count, one row per step. */

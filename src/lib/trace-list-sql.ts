@@ -25,7 +25,7 @@ const END_MS = `(toUnixTimestamp(createdAt) * 1000 + latencyMs)`;
  */
 const CLOSES_RUN = `(spanType = 'run_end' OR (spanType = 'error' AND NOT (parentSpanId != '' AND match(spanId, '^[0-9a-fA-F]{16}$'))))`;
 /** Nothing ended in the last five minutes. An end far in the future is a wrong clock and does not keep a run open. */
-const QUIET = `(countIf(${END_MS} BETWEEN (toUnixTimestamp(now()) - 300) * 1000 AND (toUnixTimestamp(now()) + 300) * 1000) = 0)`;
+const quiet = (now: string) => `(countIf(${END_MS} BETWEEN (${now} - 300) * 1000 AND (${now} + 300) * 1000) = 0)`;
 /** Longest run whose end is still found when it started before the page's time range. */
 const EARLIER_START_SECONDS = 86_400;
 /**
@@ -49,17 +49,20 @@ export function closedEarlierSql(project: string, fromMs: number) {
  * `recovered`: the run hit errors but got past them. Its closing step that ends last is run_end, or it went quiet
  * without a closing step after a later step went well. Starts are stored in whole seconds, so ends less than a second
  * apart cannot be ordered and the run then counts as failed. This follows the stored run summary that alerts use.
+ *
+ * `nowMs` is for callers that work from their own clock; without it the database's clock decides what is quiet.
  */
-export function runState(closedEarlier?: string) {
+export function runState(closedEarlier?: string, nowMs?: number) {
+  const isQuiet = quiet(nowMs === undefined ? "toUnixTimestamp(now())" : String(Math.floor(nowMs / 1000)));
   const open = closedEarlier
     ? `(countIf(${CLOSES_RUN}) = 0 AND (runId, 'run_end') NOT IN ${closedEarlier} AND (runId, 'error') NOT IN ${closedEarlier})`
     : `(countIf(${CLOSES_RUN}) = 0)`;
   const endedWell = closedEarlier
     ? `(${ENDED_WITH_RUN_END} OR (countIf(${CLOSES_RUN}) = 0 AND (runId, 'run_end') IN ${closedEarlier}))`
     : ENDED_WITH_RUN_END;
-  const wentOn = `(${open} AND ${QUIET} AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000)`;
+  const wentOn = `(${open} AND ${isQuiet} AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000)`;
   return {
-    running: `(${open} AND NOT ${QUIET} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`,
+    running: `(${open} AND NOT ${isQuiet} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`,
     recovered: `(${ERROR_COUNT_EXPR} > 0 AND (${endedWell} OR ${wentOn}))`,
   };
 }

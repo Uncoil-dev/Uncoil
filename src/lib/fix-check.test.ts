@@ -144,9 +144,9 @@ async function sql(query: string) {
   if (!res.ok) throw new Error(await res.text());
 }
 
-type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string };
+type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string; latencyMs?: number };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',1,0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
+  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',${s.latencyMs ?? 1},0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
   await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
 }
 
@@ -524,6 +524,58 @@ describe.skipIf(!url)("came back after a retry", () => {
     // A run whose own root step closed on the error counts at once.
     await insert([{ run: "closed", at: NOW - 30_000, error: "alert timeout", parent: "root" }, { run: "closed", at: NOW - 20_000, spanType: "error" }], project);
     expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toMatchObject([{ id: group, runId: "closed" }]);
+  });
+});
+
+describe.skipIf(!url)("runs that got past the error without a closing step", () => {
+  it("raises no came-back alert when the run went on, and still alerts when its last step failed", async () => {
+    const project = P + "_went_on";
+    const step = (run: string, hoursAgo: number, seconds: number, error?: string) => ({ run, at: NOW - hoursAgo * HOUR + seconds * 1000, error, parent: "root" });
+    await insert([{ run: "old", hoursAgo: 8, error: "quiet timeout" }, step("went-on", 3, 0, "quiet timeout"), step("went-on", 3, 5)], project);
+    const group = (await errorGroupOfRun(project, "old"))!;
+    expect(await cameBackGroups(project, { [group]: NOW - 6 * HOUR }, NOW)).toEqual([]);
+    await insert([step("died", 2, 0), step("died", 2, 5, "quiet timeout")], project);
+    expect(await cameBackGroups(project, { [group]: NOW - 6 * HOUR }, NOW)).toMatchObject([{ id: group, runId: "died" }]);
+  });
+
+  it("reads the closing step of a run that began before the resolve", async () => {
+    const project = P + "_earlier_root";
+    const resolved = NOW - 6 * HOUR;
+    // Both roots started a minute before the resolve and ended two minutes later; the error came in between.
+    const run = (name: string, spanType: string) => [{ run: name, at: resolved - 60_000, spanType, latencyMs: 180_000 }, { run: name, at: resolved + 30_000, error: "root timeout", parent: "root" }];
+    await insert([{ run: "old", hoursAgo: 8, error: "root timeout" }, ...run("ended-well", "run_end")], project);
+    const group = (await errorGroupOfRun(project, "old"))!;
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toEqual([]);
+    await insert(run("ended-failed", "error"), project);
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toMatchObject([{ id: group, runId: "ended-failed" }]);
+  });
+
+  it("counts them as recovered in the fix check, and leaves out a run that hit the error and is still running", async () => {
+    const project = P + "_open_runs";
+    const steps: Step[] = [];
+    for (let i = 0; i < 24; i++) {
+      steps.push({ run: `b${i}`, at: NOW - (23.5 - i * 0.45) * HOUR, error: i % 4 === 0 ? "open timeout" : undefined });
+      const at = NOW - (11.5 - i * 0.45) * HOUR;
+      steps.push({ run: `a${i}`, at, error: i % 4 === 0 ? "open timeout" : undefined }, { run: `a${i}`, at: at + 5000 });
+    }
+    await insert(steps, project);
+    const group = (await errorGroupOfRun(project, "b0"))!;
+    const settled = { runsBefore: 24, failedBefore: 6, recoveredBefore: 0, runsAfter: 24, failedAfter: 6, recoveredAfter: 6, status: "recovered", latestRunFailed: false };
+    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW)).toMatchObject(settled);
+    await insert([{ run: "going", at: NOW - 60_000, error: "open timeout", parent: "root" }], project);
+    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW)).toMatchObject(settled);
+    // Ten minutes later it is quiet and never got past the error.
+    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW + 10 * 60_000)).toMatchObject({ runsAfter: 25, failedAfter: 7, recoveredAfter: 6, status: "still_failing", latestRunFailed: true, lastFailedRunId: "going" });
+  });
+
+  it("does not let a run still going pick the setup to compare and hide a real failure in another one", async () => {
+    const project = P + "_open_setup";
+    await insert([
+      { run: "going", at: NOW - 120_000, parent: "root", environment: "staging" }, { run: "going", at: NOW - 60_000, error: "setup timeout", parent: "root", environment: "staging" },
+      { run: "real", at: NOW - 30_000, error: "setup timeout", parent: "root" }, { run: "real", at: NOW - 20_000, spanType: "error" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "real"))!;
+    expect(await checkFix(project, group, NOW - 90_000, NOW)).toMatchObject({ failedAfter: 1, status: "still_failing", lastFailedRunId: "real", latestRunFailed: true });
   });
 });
 

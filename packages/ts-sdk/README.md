@@ -86,7 +86,8 @@ const agent = traceAgent(async (query: string) => {
 
 `llmCall`, `toolCall` and `decision` made inside a `traceAgent` function are sent with that agent's settings,
 such as an `apiKey` passed to it. Outside one, they use `UNCOIL_API_KEY`
-and each call is a run of its own, so make them inside `traceAgent` to see them together.
+and each call is a run of its own, so make them inside `traceAgent` to see them together. A call on its own
+counts as two steps toward your monthly limit: the call and the end of its run.
 
 ## Steps
 

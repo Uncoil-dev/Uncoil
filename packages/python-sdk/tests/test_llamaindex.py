@@ -1,6 +1,9 @@
 import asyncio
 import gc
+import json
 
+import httpx
+import openai
 import pytest
 
 import uncoil
@@ -10,6 +13,7 @@ from llama_index.core.instrumentation import get_dispatcher
 from llama_index.core.llms import CustomLLM, CompletionResponse, CompletionResponseGen, LLMMetadata, ChatMessage
 from llama_index.core.llms.callbacks import llm_chat_callback, llm_completion_callback
 from llama_index.core.base.llms.types import ChatResponse
+from llama_index.llms.openai import OpenAI as RealOpenAI
 
 
 class UsageLLM(CustomLLM):
@@ -135,3 +139,53 @@ def test_a_method_that_hands_on_a_stream_ends_with_it(recorder):
     llm, root = recorder.sent
     assert (llm["spanType"], llm["inputTokens"], root["spanType"], root.get("inputTokens", 0)) == ("llm_call", 5, "run_end", 0)
     assert "hello" in root["output"]
+
+
+def test_cancelling_the_task_that_reads_a_stream_is_not_a_failure(recorder):
+    class Slow(OpenAI):
+        @llm_chat_callback()
+        async def astream_chat(self, messages, **kwargs):
+            async def pieces():
+                yield ChatResponse(message=ChatMessage(role="assistant", content="hel"), delta="hel")
+                await asyncio.sleep(60)
+            return pieces()
+
+    async def main():
+        started = asyncio.Event()
+        async def reader():
+            async for _ in await Slow().astream_chat([]): started.set()
+        task = asyncio.create_task(reader())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError): await task
+
+    asyncio.run(main())
+    assert [span["spanType"] for span in recorder.sent] == ["run_end"]
+
+
+@pytest.mark.parametrize("sync_address, async_address, options, asked", [
+    (None, None, {}, True),
+    ("https://eu.api.openai.com/v1", None, {}, True),
+    (None, None, {"stream_usage": False}, False),
+    ("http://my-proxy.test/v1", None, {}, False),
+    # The option would stay on the LLM for its async calls, which go to another server.
+    (None, "http://my-proxy.test/v1", {}, False),
+])
+def test_only_openai_itself_is_asked_for_the_tokens_of_a_stream(recorder, sync_address, async_address, options, asked):
+    uncoil.llamaindex_instrument(client=recorder, **options)
+    bodies = []
+
+    def answer(request):
+        bodies.append(json.loads(request.content))
+        piece = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": "gpt-4o-mini"}
+        pieces = [{**piece, "choices": [{"index": 0, "finish_reason": "stop", "delta": {"role": "assistant", "content": "hello"}}]}]
+        if "stream_options" in bodies[-1]: pieces.append({**piece, "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}})
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text="".join("data: %s\n\n" % json.dumps(p) for p in pieces) + "data: [DONE]\n\n")
+
+    web = httpx.Client(transport=httpx.MockTransport(answer))
+    llm = RealOpenAI(model="gpt-4o-mini", api_key="k", http_client=web,
+                     openai_client=openai.OpenAI(api_key="k", base_url=sync_address, http_client=web) if sync_address else None,
+                     async_openai_client=openai.AsyncOpenAI(api_key="k", base_url=async_address) if async_address else None)
+    assert "".join(piece.delta for piece in llm.stream_chat([ChatMessage(role="user", content="hi")])) == "hello"
+    step, = recorder.sent
+    assert ("stream_options" in bodies[0], step.get("inputTokens")) == ((True, 5) if asked else (False, None))

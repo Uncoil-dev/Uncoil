@@ -138,8 +138,8 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### SDK changes
 - The Vercel AI SDK middleware and the Mastra exporter now pass TypeScript's check, so apps that use them build without a cast (AI SDK 5, 6 and 7).
-- LlamaIndex agents and streamed answers now show their model calls with tokens and cost.
-- A finished call recorded with `llmCall`, `toolCall`, `llm_call` or `tool_call` outside a run is now a run of its own. Before, all of them landed in one run called "unknown" that never ended.
+- LlamaIndex agents and streamed answers now show their model calls with tokens and cost. Streams from OpenAI get one more piece at the end, with an empty `raw.choices`. `llamaindex_instrument(stream_usage=False)` turns that off.
+- A finished call recorded with `llmCall`, `toolCall`, `llm_call` or `tool_call` outside a run is now a run of its own. Before, all of them landed in one run called "unknown" that never ended. Such a call now counts as two steps toward the monthly limit: the call and the end of its run.
 - The Playwright reporter now loads by its package name, and a test run that fails shows as failed instead of recovered.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.

@@ -4,6 +4,7 @@ import inspect
 import threading
 import uuid
 import weakref
+from asyncio import CancelledError
 from urllib.parse import urlparse
 try:
     from llama_index.core.base.llms.base import BaseLLM
@@ -50,11 +51,18 @@ def _usage_of(response):
     return counts or None, _get(raw, "model")
 
 
+def _is_openai(address):
+    host = urlparse(str(address or "")).hostname or ""
+    return host == "api.openai.com" or host.endswith(".api.openai.com")
+
+
 def _ask_for_stream_usage(llm):
     """OpenAI only counts the tokens of a streamed answer when asked, and LlamaIndex does not ask. Other servers behind
     the same class may refuse the option, so this is for OpenAI's own address, and it never replaces the user's choice."""
-    host = urlparse(getattr(llm, "api_base", None) or "").hostname or ""
-    if type(llm).__module__ != "llama_index.llms.openai.base" or not (host == "api.openai.com" or host.endswith(".api.openai.com")): return
+    if type(llm).__module__ != "llama_index.llms.openai.base": return
+    # A client the user passed in has its own address and leaves `api_base` as it was. The option stays on the LLM for
+    # its sync and async calls, so both clients have to point at OpenAI.
+    if not all(_is_openai(address) for address in [llm.api_base] + [client.base_url for client in (llm._client, llm._aclient) if client]): return
     if "stream_options" in llm.additional_kwargs: return
     asking = {**llm.additional_kwargs, "stream_options": {"include_usage": True}}
     # Older versions of the package also send the option with calls that do not stream, which OpenAI refuses.
@@ -90,7 +98,7 @@ class UncoilSpanHandler(BaseSpanHandler):
     def new_span(self, id_, bound_args, instance=None, parent_span_id=None, tags=None, **kwargs):
         name = id_[:-37] if len(id_) > 37 else id_
         kind = _kind(name, instance)
-        if kind == "llm_call" and "stream" in name:
+        if kind == "llm_call" and "stream" in name and self.options.get("stream_usage") is not False:
             try: _ask_for_stream_usage(instance)
             except Exception: pass  # Without it the step has no token counts.
         with self._guard:
@@ -137,8 +145,9 @@ class UncoilEventHandler(BaseEventHandler):
         if not step: return
         kind = type(event).__name__
         if kind == "ExceptionEvent" and step.streaming:
-            # Closing the stream early is the reader's choice, not a failure.
-            return self.spans.end(event.span_id, "", None if isinstance(event.exception, GeneratorExit) else event.exception)
+            # Closing the stream early, or cancelling the task that reads it, is the reader's choice and not a failure.
+            left = isinstance(event.exception, (GeneratorExit, CancelledError))
+            return self.spans.end(event.span_id, "", None if left else event.exception)
         if kind.startswith("LLM") and kind.endswith("StartEvent"):
             details = _dict(getattr(event, "model_dict", None))
             step.model_call = True

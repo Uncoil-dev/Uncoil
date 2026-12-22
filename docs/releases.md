@@ -161,6 +161,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - None.
 
 ### Security and operations
+- The homepage, security page and privacy policy now describe encryption, masking and admin checks the same way.
 - Emails no longer stop when the main email provider hits its daily limit or is down: sign-up, password reset, invite and alert emails go out through a second provider (Brevo) instead.
 - Near the daily email limit, weekly summaries, setup reminders and other routine emails step aside so sign-up, password reset, invite and alert emails still go out.
 

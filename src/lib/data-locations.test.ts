@@ -113,4 +113,18 @@ describe("security page promises", () => {
     expect(page).not.toMatch(/TLS 1\.3|AES-256/);
     expect(page).toContain("on by default");
   });
+
+  it("claims encryption at rest only for the account data and backups whose providers document it", () => {
+    const files = [
+      "../app/(frontend)/security/page.tsx",
+      "../app/(frontend)/privacy/page.tsx",
+      "../components/marketing/home/rounds/security.tsx",
+      "../components/marketing/company/span-path.tsx",
+    ];
+    const sentences = files.flatMap((file) => readFileSync(new URL(file, import.meta.url), "utf8").split(/[.\n"]\s/));
+    const atRest = sentences.filter((sentence) => /at rest/i.test(sentence));
+    expect(atRest.length).toBeGreaterThan(0);
+    for (const sentence of atRest) expect(sentence).toMatch(/^Account data .*backups .*encrypted at rest/);
+    expect(sentences.join(" ")).not.toMatch(/TLS 1\.3|AES-256/);
+  });
 });

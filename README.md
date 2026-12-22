@@ -213,7 +213,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), including the rules for AI-assisted pull
 
 ## Security
 
-API keys are hashed on the server and shown once. Secrets are removed before traces are processed. Do not put secrets or personal data in trace metadata. See the [security page](https://www.uncoil.dev/security). To report a problem, email [security@uncoil.dev](mailto:security@uncoil.dev).
+API keys are hashed on the server and shown once. Common secret patterns in inputs and outputs are removed before traces are stored. Do not put secrets or personal data in trace metadata. See the [security page](https://www.uncoil.dev/security). To report a problem, email [security@uncoil.dev](mailto:security@uncoil.dev).
 
 ## License
 

@@ -115,7 +115,7 @@ export function SecurityHero() {
           Your traces stay yours<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
         </motion.h1>
         <motion.p {...fade(0.18)} className="mt-6 max-w-[36rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
-          What Uncoil stores, where it sits, what you can switch off, and what we don&apos;t have yet. Secrets are removed before anything is saved.
+          What Uncoil stores, where it sits, what you can switch off, and what we don&apos;t have yet. Secrets in inputs and outputs are removed before they are saved.
         </motion.p>
         <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
           <a href={SECURITY_MAIL} className={`w-full sm:w-auto ${primary("cream")}`}>

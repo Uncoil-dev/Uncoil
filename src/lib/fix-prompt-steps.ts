@@ -2,7 +2,8 @@ import { chatMessages, parsePayload, stepKind, type ChatMessage } from "@/compon
 import { isEmptyToolResult, pruneEmpty } from "@/components/dashboard/collapsible-payload.helpers";
 import { isModelSpanType } from "./delivery-uncertainty.ts";
 import { sanitizePromptLabel, sanitizePromptText } from "./prompt-sanitize";
-import { redactRecord } from "./redaction.ts";
+import { hideSecrets } from "./hide-secrets.ts";
+import { isMaskedText } from "./masked-text.ts";
 import { stepName } from "./trace-diff";
 import type { SpanRow } from "./tinybird";
 
@@ -18,26 +19,8 @@ const CUT_SHORT = /"(?:finish_?reason|stop_?reason)"\s*:\s*"(?:length|max_tokens
 
 const isModel = (step: PromptStep) => isModelSpanType(step.spanType) || stepKind(step.spanType) === "llm";
 
-// In JSON that was cut there is no telling where a secret's object ends, so everything after its name is dropped.
-const OPEN_SECRET = /((?:password|passwd|passphrase|pwd|private[_-]?key|credentials?|secrets?|tokens?|api[_-]?key|authorization|cookie|signature)[\\"']{0,8}\s{0,8}:\s{0,8}[\\"']{0,8})[[{][\s\S]*/i;
-
-/** A recorded payload with every value under a secret's name hidden, at any depth and inside JSON kept as text. Depth is limited, so odd nesting is safe to walk. */
-function readPayload(payload: string): unknown {
-  const inner = (value: unknown, depth: number): unknown => {
-    if (typeof value === "string") {
-      if (depth > 12 || !/^\s*[[{"]/.test(value)) return value.replace(OPEN_SECRET, "$1[REDACTED_SECRET]");
-      try {
-        return JSON.stringify(inner(redactRecord({ value: JSON.parse(value) }).value, depth + 1));
-      } catch {
-        return value.replace(OPEN_SECRET, "$1[REDACTED_SECRET]");
-      }
-    }
-    if (Array.isArray(value)) return value.map((item) => inner(item, depth + 1));
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, inner(item, depth + 1)]));
-    return value;
-  };
-  return parsePayload(inner(payload, 0) as string);
-}
+/** A recorded payload with secrets hidden, parsed when it is JSON. */
+const readPayload = (payload: string) => parsePayload(hideSecrets(payload));
 
 const asRecord = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 
@@ -116,7 +99,7 @@ function valuesIn(payload: string): string[] {
   const walk = (value: unknown) => {
     if (found.size >= 20) return;
     if (value && typeof value === "object") Object.values(value).forEach(walk);
-    else if ((typeof value === "string" || typeof value === "number") && String(value).length >= 3) found.add(String(value));
+    else if ((typeof value === "string" || typeof value === "number") && String(value).length >= 3 && !isMaskedText(String(value))) found.add(String(value));
   };
   walk(readPayload(payload));
   return [...found];
@@ -151,7 +134,7 @@ function sidesOf(step: PromptStep, request: string): { instructions: string; sid
   const input = readPayload(step.input);
   const messages = isModel(step) ? conversation(input) : null;
   if (!messages && (!isModel(step) || step.input.trim() !== request.trim())) add("input", input);
-  if (step.errorType || step.errorMessage) add("error", [step.errorType, step.errorMessage].filter(Boolean).join(": "));
+  if (step.errorType || step.errorMessage) add("error", [step.errorType, hideSecrets(step.errorMessage ?? "")].filter(Boolean).join(": "));
   else {
     const output = readPayload(step.output);
     const reply = isModel(step) ? chatMessages(output, { reply: true })?.map((message) => message.content).filter(Boolean).join("\n") : "";

@@ -4,6 +4,7 @@ import { classifyRefusal, classifyRepeatedCalls, isWriteTool, type EvidenceKind 
 import { explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
 import { requestOf, stepsBefore, toolNames } from "./fix-prompt-steps";
+import { hideSecrets } from "./hide-secrets.ts";
 import { sanitizePromptLabel, sanitizePromptText, UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
 import { redactCredentials } from "./redaction.ts";
 import { stepName } from "./trace-diff";
@@ -30,11 +31,12 @@ const cut = (text: string, max: number) => {
 const clip = (text: string, max = FIELD_MAX_CHARS) => (text.length > max ? `${cut(text, max)}… [cut, ${text.length - max} more characters]` : text);
 // Every trace-derived value enters the prompt through one of these two helpers.
 // Free text keeps its newlines; names, ids and labels are flattened to one line so they cannot forge a heading.
-const clean = (text: unknown, max = FIELD_MAX_CHARS) => sanitizePromptText(text, max);
+const hidden = (text: unknown) => (typeof text === "string" ? hideSecrets(text) : text);
+const clean = (text: unknown, max = FIELD_MAX_CHARS) => sanitizePromptText(hidden(text), max);
 // A line that starts with heading marks gets a backslash before them and cannot pass for a section heading.
 // Only real headings (marks followed by a space or the line end) change; "#0 frame" and JSON stay as they are.
 const escapeHeadings = (text: string) => text.replace(/^([ \t]*)(#{1,6})(?=[ \t]|$)/gm, "$1\\$2");
-const label = (text: unknown, max = FIELD_MAX_CHARS) => escapeHeadings(sanitizePromptLabel(text, max));
+const label = (text: unknown, max = FIELD_MAX_CHARS) => escapeHeadings(sanitizePromptLabel(hidden(text), max));
 const data = (text: unknown, max = FIELD_MAX_CHARS) => escapeHeadings(clean(text, max));
 
 type Section = { text: string; data?: boolean };
@@ -84,7 +86,7 @@ function howToCheck(failing: FixPromptSpan, loopSentence: boolean, ruleCheck?: s
   if (loopSentence) lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
   if (ruleCheck) lines.push(clean(ruleCheck));
   else if (!loopSentence) lines.push(`Repeat the same request with every call that changes data mocked, and confirm ${name} no longer fails.`);
-  lines.push(`After ${RUNS_BEFORE_VERDICT} more runs, open the error group and press Check fix, or run \`uncoil verify\` with the run id below.`);
+  lines.push(`After ${RUNS_BEFORE_VERDICT} more runs, run \`uncoil verify\` with the run id below to see whether the failure stopped.`);
   return lines.map((line) => `- ${line}`).join("\n");
 }
 /** The rule-based cause and fix for this error, when a rule matches. Nothing is guessed when none does. */
@@ -143,7 +145,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
       const failing = selectedStepId ? (failures.has(selectedStepId) ? byId.get(selectedStepId) : undefined) : firstFailure;
       if (!failing) return null;
       const isFirst = firstFailure === failing;
-      const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, failing.errorMessage].filter(Boolean).join(": ") || "The step was marked as an error without a message.";
+      const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, hideSecrets(failing.errorMessage ?? "")].filter(Boolean).join(": ") || "The step was marked as an error without a message.";
       const whatBroke = explanation?.stepId === failing.spanId ? explanation.sentence1 : undefined;
       const fix = ruleFixFor(failing);
       const least = stepsBefore(ordered, failing, request, STEPS_MIN_CHARS);
@@ -163,7 +165,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
         { text: failing.stackTrace?.trim() ? `## Stack trace\n${data(failing.stackTrace, 800)}` : "", data: true },
         { text: `## Models used\n${label(models.join(", ")) || "none recorded"}`, data: true },
         { text: `## Tools used\n${label(tools.join(", ")) || "none recorded"}`, data: true },
-        { text: `## What to do\n${hasSteps ? "Find where the failure started before changing anything. Check whether an earlier step gave this one a wrong, empty or missing value; if they all look right, start with the code that runs this step. Explain the root cause in one or two sentences, then make the smallest fix there and add" : "Locate the code that runs this step, explain the root cause in one or two sentences, then make the smallest fix and add"} a test that would have caught it.${shapeAdvice(whatBroke)} Values shown as [REDACTED_…] were hidden on purpose; do not try to recover them.` },
+        { text: `## What to do\n${hasSteps ? "Find where the failure started before changing anything. Check whether an earlier step gave this one a wrong, empty or missing value; if they all look right, start with the code that runs this step. Explain the root cause in one or two sentences, then make the smallest fix there and add" : "Locate the code that runs this step, explain the root cause in one or two sentences, then make the smallest fix and add"} a test that would have caught it.${shapeAdvice(whatBroke)} Values shown as [REDACTED_…] or [redacted] were hidden on purpose; do not try to recover them.` },
         { text: `## How to check the fix\n${howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)), fix?.check)}` },
       ].filter((section) => section.text);
 

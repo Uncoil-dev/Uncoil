@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { editorRunUrl } from "@/components/dashboard/tracing/format";
+import { redactPayload } from "./redaction";
 import { UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
 import { buildFixPrompt, fixAgentLinks, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
 
@@ -108,7 +109,7 @@ describe("buildFixPrompt", () => {
     const prompt = buildFixPrompt(run)!;
     expect(prompt).not.toContain(FAKE_KEY);
     expect(prompt).not.toContain("jane@example.com");
-    expect(prompt).toContain("[REDACTED_API_KEY]");
+    expect(prompt).toContain('"apiKey":"[REDACTED_SECRET]"');
     expect(prompt).toContain("Summarise the refund policy for [REDACTED_EMAIL]");
   });
 
@@ -132,8 +133,8 @@ describe("buildFixPrompt", () => {
     expect(prompt).toContain("## What to do\nLocate the code that runs this step");
     expect(prompt).toContain("do not try to recover them.");
     expect(prompt).toContain("## How to check the fix\n");
-    expect(prompt).toContain("press Check fix, or run `uncoil verify` with the run id below.");
-    expect(prompt.endsWith("with the run id below.")).toBe(true);
+    expect(prompt).toContain("run `uncoil verify` with the run id below to see whether the failure stopped.");
+    expect(prompt.endsWith("to see whether the failure stopped.")).toBe(true);
     expect(prompt).toContain("[cut, ");
   });
 
@@ -482,10 +483,11 @@ it("keeps uncertain writes actionable and hides alphabetic and short bearer cred
 describe("How to check the fix", () => {
   const checkOf = (prompt: string) => prompt.split("## How to check the fix\n")[1]?.split("\n\n")[0] ?? "";
 
-  it("replays a plain tool error with the step named, then points at Check fix", () => {
+  it("replays a plain tool error with the step named, then points at uncoil verify", () => {
     const check = checkOf(buildFixPrompt(run)!);
     expect(check).toContain("confirm search_docs no longer fails");
-    expect(check).toContain("Check fix");
+    expect(check).toContain("uncoil verify");
+    expect(check).not.toContain("Check fix");
     expect(check).not.toContain("did not go through");
   });
 
@@ -631,6 +633,34 @@ describe("steps before the failure", () => {
     const args = buildFixPrompt(refund.map((step) => (step.spanId === "m2" ? { ...step, output: decide("login", { credentials: { value: "SECRETobj99" } }) } : step)))!;
     expect(args).toContain("tool_call login(");
     expect(args).not.toContain("SECRETobj99");
+  });
+
+  // Payloads go through the storage redaction first, because that is the text the app really keeps.
+  const names = ["password", "passwords", "token", "tokens", "credentials", "secrets", "apiKeys", "api_keys", "cookies", "secret_value", "secretAccessKey", "accessToken"];
+  const shapes = names.flatMap((name) => [{ [name]: { v: "Zq7canary" } }, { [name]: ["Zq7canary", "Zq7canary"] }, { [name]: [1, "Zq7canary"] }, { a: { [name]: { b: { c: "Zq7canary" } } } }]);
+
+  it("hides nested secrets in every field, stored or not", () => {
+    for (const shape of shapes) {
+      for (const text of [JSON.stringify(shape), JSON.stringify(shape, null, 2), JSON.stringify({ note: JSON.stringify(shape) }), `bad config ${JSON.stringify(shape)}`, `${JSON.stringify(shape).slice(0, -1)},"rows":[1,2…`]) {
+        for (const stored of [text, redactPayload(text)]) {
+          const everywhere = refund.map((step) => ({ ...step, input: stored, output: stored, errorMessage: step.errorType ? stored : "", stackTrace: stored }));
+          const earlier = refund.map((step) => (step.spanId === "t1" ? { ...step, errorType: "ConfigError", errorMessage: stored } : step));
+          const asked = [span({ spanId: "r", parentSpanId: "", spanType: "agent", input: stored }), refund[4]];
+          for (const prompt of [buildFixPrompt(everywhere, "t2"), buildFixPrompt(earlier, "t2"), buildFixPrompt(earlier, "t1"), buildFixPrompt(asked)]) expect(prompt, stored).not.toContain("canary");
+        }
+      }
+    }
+  });
+
+  it("keeps the clue when a flat value was already masked", () => {
+    const card = ["4111", "1111", "1111", "1111"].join("");
+    for (const text of [redactPayload(`{"next_page_token":"abc12345","ts":${card},"rows":[],"note":"CLUE"}`), "{'token': '[redacted]', 'rows': [], 'note': 'CLUE'}", '{"password":"[redacted]","rows":[],"note":"CLUE","more":[1,2…', redactPayload('{"token":12345,"rows":[],"note":"CLUE","x":[1…')]) {
+      const prompt = buildFixPrompt(refund.map((step) => (step.spanId === "t1" ? { ...step, output: text } : step)))!;
+      expect(section(prompt), text).toMatch(/rows["']: ?\[\]/);
+      expect(section(prompt), text).toContain("CLUE");
+    }
+    const counts = buildFixPrompt(refund.map((step) => (step.spanId === "t1" ? { ...step, output: '{"max_tokens":256,"note":"CLUE"}' } : step)))!;
+    expect(section(counts)).toContain('"max_tokens":256');
   });
 
   it("reads the request from other recorded shapes", () => {

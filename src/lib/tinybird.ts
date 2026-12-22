@@ -904,13 +904,6 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
 /** Most traces whose first input is read for topic grouping; older matches are left out. */
 export const TOPIC_TRACE_LIMIT = 2000;
 
-/** The limit of `errorEnds` falls inside words: a half secret or address is too short to be masked, so both are dropped. */
-function dropCutWords(text: string) {
-  const chars = text.length > 8000 ? Array.from(text) : [];
-  if (chars.length <= 8000) return text;
-  return `${chars.slice(0, 4000).join("").replace(/[^\s"'`{}\[\],:=]*$/, "")}\n${chars.slice(4001).join("").replace(/^[^\s"'`{}\[\],:=]*/, "")}`;
-}
-
 /**
  * The first input and error or timeout flag of the newest traces matching the filters, plus how many traces matched.
  * With `errors`, failed traces also carry their error text, which is raw: mask it before showing it.

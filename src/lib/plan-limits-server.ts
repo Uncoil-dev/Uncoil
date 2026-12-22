@@ -37,6 +37,7 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
     const monthly = await reserveQuota(`ingest-month:${counter}:${monthKey(month)}`, spans, spanLimit, 40 * 24 * 3600);
     if (monthly.allowed) { reserved.month = true; return null; }
     await refundPlanUsage(project, spans, month, reserved);
+    if ((project.planTier ?? "free") === "free") void reportPausedAccount(project, counter);
     const retryAfterSeconds = secondsUntilNextMonth(month);
     return Response.json(
       { error: planLimitMessage(spanLimit, project.planTier), code: "plan_limit_reached", limit: spanLimit, retryAfterSeconds, upgradeUrl: UPGRADE_URL },
@@ -63,6 +64,17 @@ export async function refundPlanUsage(project: { _id: unknown; planTier?: string
     if (reserved.month) { reserved.month = false; await returnRateLimit(`ingest-month:${counter}:${monthKey(countedAt)}`, spans); }
   } catch (error) {
     console.warn("Could not give back uncounted spans:", error);
+  }
+}
+
+/** Asks Convex to email the owner that new data is paused. Asked at most once an hour per account; Convex sends one email a month. Never throws. */
+async function reportPausedAccount(project: { _id: unknown }, counter: string) {
+  try {
+    const first = await consumeRateLimit(`paused-notice:${counter}`, 1, 1, 3600);
+    if (!first.allowed) return;
+    await getConvexClient().mutation(api.usageNotices.reportPaused, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: project._id as Id<"projects"> });
+  } catch (error) {
+    console.warn("Paused account email could not be requested:", error);
   }
 }
 

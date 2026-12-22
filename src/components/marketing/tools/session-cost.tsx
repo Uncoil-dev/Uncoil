@@ -1,7 +1,7 @@
 "use client";
 
 import { useDeferredValue, useMemo, useState } from "react";
-import { analyzeSession, type Agent } from "@/lib/tools/session-cost";
+import { addFiles, analyzeSession, type Agent } from "@/lib/tools/session-cost";
 import { formatTokens, money } from "@/lib/tools/models";
 import { formatMs } from "@/lib/tools/log-checker";
 import { DCaption, DStat, DStatGrid, DTableFrame, DTag, DTextArea, ToolPanel, dButton, dGhost, dTd, dTh } from "./dark-widgets";
@@ -30,8 +30,10 @@ export function SessionCost() {
     }
     try {
       const parts = await Promise.all(files.map((f) => f.text()));
-      setText(parts.join("\n"));
-      setFileNote(files.length === 1 ? `Loaded ${files[0].name}` : `Loaded ${files.length} files`);
+      const joined = addFiles(text, parts);
+      const name = files.length === 1 ? files[0].name : `${files.length} files`;
+      setText(joined);
+      setFileNote(joined.length > parts.join("\n").length ? `Added ${name} to the open session` : `Loaded ${name}`);
     } catch {
       setFileNote("Could not read that file.");
     }
@@ -56,7 +58,7 @@ export function SessionCost() {
           <div className="flex flex-wrap items-center gap-3">
             <label className={`${dButton} inline-flex cursor-pointer items-center`}>
               Open session files
-              <input type="file" multiple accept=".jsonl,.json,.ndjson,text/*,application/json" className="sr-only" onChange={(e) => { void onFiles(e.target.files); e.target.value = ""; }} />
+              <input type="file" multiple accept=".jsonl,.json,.ndjson,.record,text/*,application/json" className="sr-only" onChange={(e) => { void onFiles(e.target.files); e.target.value = ""; }} />
             </label>
             <button type="button" className={dButton} onClick={() => { setText(sampleSession); setFileNote("Loaded an example session"); }}>Try an example</button>
             <button type="button" className={dGhost} onClick={() => { setText(""); setFileNote(""); }} disabled={!hasInput}>Clear</button>

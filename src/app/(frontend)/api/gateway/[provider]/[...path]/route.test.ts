@@ -126,6 +126,18 @@ describe("AI gateway", () => {
     expect(await send()).toBeCloseTo((20_000 * 0.1 + 100_000 * 0.01 + 1_000 * 0.5) / 1_000_000, 10);
   });
 
+  it("charges twice for a Claude call in fast mode, whole or streamed", async () => {
+    const usage = { input_tokens: 1_000, cache_read_input_tokens: 100_000, output_tokens: 1_000, speed: "fast" };
+    const message = { model: "claude-opus-5-5", usage };
+    const streamed = () => new Response(`data: ${JSON.stringify({ type: "message_start", message: { ...message, usage: { ...usage, output_tokens: 1 } } })}\n\ndata: ${JSON.stringify({ type: "message_delta", usage: { output_tokens: 1_000 } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+    for (const reply of [() => Response.json(message), streamed]) {
+      state.spans = [];
+      upstream.mockResolvedValue(reply());
+      await finish(await call("anthropic", ["v1", "messages"], { model: "claude-opus-5-5", speed: "fast" }));
+      expect(state.spans[0].costUsd).toBeCloseTo((1_000 * 8 + 100_000 * 0.4 + 1_000 * 40) / 1_000_000, 10);
+    }
+  });
+
   it("records a refused call as a failed run and passes the provider's answer back", async () => {
     upstream.mockResolvedValue(Response.json({ error: { message: "invalid x-api-key" } }, { status: 401 }));
     const response = await call("anthropic", ["v1", "messages"], { model: "claude-opus-5-5" });

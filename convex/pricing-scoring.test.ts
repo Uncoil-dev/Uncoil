@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, isFastMode, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
 import { LIST_PRICES } from "../src/lib/list-prices.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
@@ -198,6 +198,22 @@ test("long prompt rates are set only for models whose provider publishes one", (
   for (const id of ["gpt-6.2-sol", "gpt-6-luna", "gpt-5.6", "gpt-5.6-terra", "gpt-5.5-2026-04-23", "gpt-5.5-pro", "gpt-5.4-pro"]) assert.equal(over(id), 272_000, id);
   for (const id of ["gemini-3.1-pro-preview", "gemini-2.5-pro"]) assert.equal(over(id), 200_000, id);
   for (const id of ["gpt-5.4-mini", "gpt-5.2", "gpt-4.1", "claude-opus-5-6", "claude-haiku-4-5", "gemini-4-carbon"]) assert.equal(over(id), undefined, id);
+});
+
+test("fast mode doubles every rate where Anthropic publishes a price for it, and only there", () => {
+  const cache = { read: 10, write: 300, writeLong: 200 };
+  const cost = (model: string, prices?: ModelPrice[]) => resolveCost(undefined, model, 1318, 108, prices, LIST_PRICES, false, cache, true, isFastMode({ usage: { speed: "fast" } }));
+  // The amount Claude Code itself reports for this call: 1008 new input tokens, 100 and 200 written, 10 read, 108 out.
+  const { costUsd, source } = cost("claude-opus-5-5");
+  assert.ok(Math.abs(costUsd - 0.016588) < 1e-9);
+  assert.equal(source, "list");
+  assert.deepEqual(cost("claude-sonnet-5-6"), { costUsd: 0, source: "unpriced" });
+  const fast = LIST_PRICES.filter((price) => price.fastMode).map((price) => price.pattern).sort();
+  assert.deepEqual(fast.filter((id) => id !== "claude-mythos-5-2"), ["claude-fable-5-2", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6"]);
+  const own = cost("claude-opus-5-5", [{ pattern: "claude-opus-5-5", inputPerM: 4, outputPerM: 20 }]);
+  assert.ok(Math.abs(own.costUsd - (1318 * 4 + 108 * 20) / 1e6) < 1e-9, "a price the project saved is one rate for every call");
+  assert.equal(isFastMode({ usage: { speed: "standard" } }), false);
+  assert.equal(isFastMode(undefined), false);
 });
 
 test("cacheTokensFrom reads the usage shapes providers and integrations send", () => {

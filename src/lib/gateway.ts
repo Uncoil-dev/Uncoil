@@ -1,4 +1,4 @@
-import { cacheTokensFrom, costFromTokens, findPrice, type ModelPrice } from "convex/modelPricing";
+import { cacheTokensFrom, costFromTokens, findPrice, isFastMode, type ModelPrice } from "convex/modelPricing";
 
 /** Providers the gateway forwards to. Only these fixed hosts are reachable, so the route cannot be used to fetch arbitrary URLs. */
 export const GATEWAY_UPSTREAMS = {
@@ -57,7 +57,7 @@ export function withStreamUsage(provider: GatewayProvider, path: string[], body:
 }
 
 /** inputTokens leaves out the cached tokens, which are counted in cacheReadTokens and cacheWriteTokens. cacheWriteLongTokens is part of cacheWriteTokens. */
-export type GatewayUsage = { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cacheWriteLongTokens?: number; text: string };
+export type GatewayUsage = { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cacheWriteLongTokens?: number; fast?: boolean; text: string };
 
 export function emptyUsage(model = ""): GatewayUsage {
   return { model, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, text: "" };
@@ -97,6 +97,7 @@ export function readEvent(acc: GatewayUsage, value: unknown): GatewayUsage {
     if (cache.read > 0) acc.cacheReadTokens = cache.read;
     if (cache.write > 0) acc.cacheWriteTokens = cache.write;
     if (cache.writeLong) acc.cacheWriteLongTokens = cache.writeLong;
+    if (isFastMode({ usage })) acc.fast = true;
   }
   const delta = event.choices?.[0]?.delta?.content
     ?? (event.type === "response.output_text.delta" ? event.delta : undefined)
@@ -129,7 +130,7 @@ export function gatewayCostUsd(usage: GatewayUsage, projectPrices: ModelPrice[] 
   if (!price) return 0;
   const cached = usage.model.toLowerCase().includes("claude") ? { cacheReadPerM: price.inputPerM * 0.1, cacheWritePerM: price.inputPerM * 1.25 } : {};
   const { cacheReadTokens: read, cacheWriteTokens: write, cacheWriteLongTokens: writeLong } = usage;
-  return costFromTokens({ ...cached, ...price }, usage.inputTokens + read + write, usage.outputTokens, { read, write, writeLong }, true);
+  return costFromTokens({ ...cached, ...price }, usage.inputTokens + read + write, usage.outputTokens, { read, write, writeLong }, true, usage.fast);
 }
 
 export function clip(text: string) {

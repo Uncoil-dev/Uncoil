@@ -208,8 +208,11 @@ const pick = (source: unknown, ...path: string[]): unknown =>
 export function cacheTokensFrom(metadata: unknown): CacheTokens {
   const usage = pick(metadata, "usage");
   const first = (...values: unknown[]) => count(values.find((value) => count(value) > 0));
+  // LangChain sets cache_creation to 0 when Claude splits its writes by lifetime, and reports only the split.
+  const splitLong = count(pick(usage, "input_token_details", "ephemeral_1h_input_tokens"));
+  const splitWrites = count(pick(usage, "input_token_details", "ephemeral_5m_input_tokens")) + splitLong;
   const writeLong = first(
-    pick(usage, "cache_creation", "ephemeral_1h_input_tokens"), pick(usage, "input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"),
+    splitLong, pick(usage, "cache_creation", "ephemeral_1h_input_tokens"), pick(usage, "input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"),
   );
   return {
     read: first(
@@ -220,7 +223,7 @@ export function cacheTokensFrom(metadata: unknown): CacheTokens {
     write: first(
       pick(metadata, "cacheWriteTokens"), pick(usage, "cache_creation_input_tokens"), pick(usage, "input_token_details", "cache_creation"),
       pick(usage, "input_token_details", "cache_write"), pick(usage, "prompt_tokens_details", "cache_write_tokens"),
-      pick(usage, "input_tokens_details", "cache_write_tokens"),
+      pick(usage, "input_tokens_details", "cache_write_tokens"), splitWrites,
     ),
     ...(writeLong ? { writeLong } : {}),
   };

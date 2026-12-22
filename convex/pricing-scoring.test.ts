@@ -181,6 +181,11 @@ test("cacheTokensFrom reads the usage shapes providers and integrations send", (
     cacheTokensFrom({ usage: { cache_creation_input_tokens: 90, cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 80 } } }),
     { read: 0, write: 90, writeLong: 80 },
   );
+  const langchain = (cache_creation: number) => cacheTokensFrom({ usage: { input_token_details: { cache_read: 4000, cache_creation, ephemeral_5m_input_tokens: 2000, ephemeral_1h_input_tokens: 1000 } } });
+  assert.deepEqual(langchain(0), { read: 4000, write: 3000, writeLong: 1000 });
+  assert.deepEqual(langchain(3000), { read: 4000, write: 3000, writeLong: 1000 });
+  const { costUsd } = resolveCost(undefined, "claude-opus-5-6", 15_000, 1000, undefined, LIST_PRICES, false, langchain(0));
+  assert.ok(Math.abs(costUsd - 0.0708) < 1e-9);
   assert.deepEqual(cacheTokensFrom({ usage: { cachedContentTokenCount: 9 } }), { read: 9, write: 0 });
   assert.deepEqual(cacheTokensFrom({ cacheReadTokens: 3, cacheWriteTokens: 4 }), { read: 3, write: 4 });
   assert.deepEqual(cacheTokensFrom(undefined), { read: 0, write: 0 });

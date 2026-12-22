@@ -57,7 +57,9 @@ export const getMyPlan = query({
     const account = await myBillingAccount(ctx);
     if (!account) return null;
     const { stripeCustomerId, stripeSubscriptionId, ...shown } = account;
-    return { ...shown, hasCustomer: Boolean(stripeCustomerId), hasSubscription: Boolean(stripeSubscriptionId) };
+    // An ended subscription cannot be changed in the portal, so those people go through checkout again, as the checkout route allows.
+    const hasSubscription = Boolean(stripeSubscriptionId) && shown.stripeSubscriptionStatus !== "canceled";
+    return { ...shown, hasCustomer: Boolean(stripeCustomerId), hasSubscription };
   },
 });
 

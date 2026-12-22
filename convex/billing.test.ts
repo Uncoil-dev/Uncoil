@@ -506,7 +506,7 @@ test("Stripe ids reach only the queries the web server uses, not the ones pages 
   }
 });
 
-test("getMyPlan says whether there is a customer and a subscription for free, paid, cancelled and older project plans", async () => {
+test("getMyPlan says whether there is a customer and a running subscription for free, paid, cancelled and older project plans", async () => {
   const t = convexTest(schema, modules);
   await t.run(async (ctx) => {
     await ctx.db.insert("billingAccounts", { ownerId: "paid", planTier: "team", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", updatedAt: 1 });
@@ -517,7 +517,7 @@ test("getMyPlan says whether there is a customer and a subscription for free, pa
   const plan = (subject: string) => t.withIdentity({ subject }).query(api.billing.getMyPlan, {});
   expect(await plan("new")).toMatchObject({ planTier: "free", hasCustomer: false, hasSubscription: false, trialAvailable: true });
   expect(await plan("paid")).toMatchObject({ planTier: "team", hasCustomer: true, hasSubscription: true, trialAvailable: false });
-  expect(await plan("ended")).toMatchObject({ planTier: "free", hasCustomer: true, hasSubscription: true, stripeSubscriptionStatus: "canceled", trialAvailable: false });
+  expect(await plan("ended")).toMatchObject({ planTier: "free", hasCustomer: true, hasSubscription: false, stripeSubscriptionStatus: "canceled", trialAvailable: false });
   expect(await plan("started")).toMatchObject({ planTier: "free", hasCustomer: true, hasSubscription: false, trialAvailable: true });
   expect(await plan("older")).toMatchObject({ planTier: "pro", hasCustomer: true, hasSubscription: true });
   expect(await t.query(api.billing.getMyPlan, {})).toBeNull();

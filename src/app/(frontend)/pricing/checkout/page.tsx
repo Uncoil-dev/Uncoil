@@ -60,7 +60,7 @@ function PricingCheckout() {
     void openStripe().then((message) => { setError(message); if (message) setPending(false); });
   }
 
-  const alreadyPaid = Boolean(account?.hasSubscription && account.stripeSubscriptionStatus !== "canceled");
+  const alreadyPaid = account?.hasSubscription ?? false;
   const start = useEffectEvent(() => {
     if (started.current || cancelled || auth.status === "loading") return;
     if (auth.status === "unauthenticated") {

@@ -234,3 +234,18 @@ def test_a_crashed_run_is_failed_without_private_text_when_that_is_off(sdk, stre
         run(read(agent, run_config=config) if streamed else Runner.run(agent, "hi", run_config=config))
     root = root_of(ingest, client)
     assert root["spanType"] == "error" and "SECRET" not in json.dumps(ingest.single_run())
+
+
+@pytest.mark.parametrize("streamed", [True, False])
+def test_a_guardrail_that_breaks_fails_the_run(sdk, streamed):
+    provider, ingest, client = sdk
+    provider.queue(text("hello", 5, 1))
+
+    async def moderation(context, agent, given):
+        raise ValueError("database down")
+
+    agent = Agent(name="chat", instructions="x", model="mock-1", input_guardrails=[agents.InputGuardrail(guardrail_function=moderation)])
+    with pytest.raises(ValueError):
+        run(read(agent) if streamed else Runner.run(agent, "hi"))
+    root = root_of(ingest, client)
+    assert root["spanType"] == "error" and root["errorType"] == "ValueError"

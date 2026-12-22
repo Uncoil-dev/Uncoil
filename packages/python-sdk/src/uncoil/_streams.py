@@ -13,7 +13,10 @@ import sys
 import time
 import weakref
 from contextvars import ContextVar, Token
-from typing import Any, Callable, ContextManager, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, ContextManager, Dict, Iterator, List, Optional, Sequence, Tuple
+
+# How long the end of a stream may wait for the run's last spans, when its route called flush() before returning it.
+END_WAIT_SECONDS = 2.0
 
 
 # When a stream was abandoned: the time its last item went out, and the time it was closed.
@@ -60,6 +63,10 @@ class StreamStep:
     def closed_by_reader(self) -> None:
         assert self._saved is not None
         self._saved[-1] = (self._last_item_at, time.time())  # _abandoned is the last variable
+
+    def unsent(self) -> Iterator[float]:
+        """Pauses to make before the reader is told that the stream ended, until its spans are sent."""
+        return iter(())
 
     def add(self, item: Any) -> None:
         self._last_item_at = time.time()
@@ -140,6 +147,10 @@ class OpenStep:
         if body is None:
             if self._capture_output: self._opened.set_output(value)
             return value
+        try:
+            value.body_iterator = body
+        except Exception:  # a response class of the app that does not let its body be replaced is left as it is
+            return value
         stream = _HandedOverBody(self._step, self._variables, {}, self._max_items, self._capture_output)
         stream.media_type = value.headers.get("content-type") or ""
         value.body_iterator = self._hand_over(body if inspect.isasyncgen(body) else _as_generator(body), stream)
@@ -157,9 +168,12 @@ class OpenStep:
 class _HandedOver(StreamStep):
     """The step of a stream whose function has already returned."""
     _started = False
+    _flushed = False
+    _left = False
 
     def adopt(self, opened: Any) -> None:
         self._opened = opened
+        self._flushes = opened.sender.flushes if opened.sender else 0
         self._saved = [var.get() for var in self._variables]
         self._last_item_at = time.time()
         if self._capture_output:
@@ -167,7 +181,26 @@ class _HandedOver(StreamStep):
 
     def __enter__(self) -> "StreamStep":
         self._started = True
+        self._flushed = bool(self._opened.sender) and self._opened.sender.flushes != self._flushes
         return self
+
+    def closed_by_reader(self) -> None:
+        self._left = True
+        super().closed_by_reader()
+
+    def __exit__(self, *error: Any) -> Optional[bool]:
+        self._left = self._left or isinstance(error[1], (GeneratorExit, asyncio.CancelledError))
+        return super().__exit__(*error)
+
+    def unsent(self) -> Iterator[float]:
+        # A route that called flush() before it returned the stream may be frozen once the answer ends, so the last spans go
+        # first. A reader that left is not kept: its work is being cancelled.
+        if not self._flushed or self._left: return
+        deadline = time.monotonic() + END_WAIT_SECONDS
+        # Only what is waiting now: on a busy server new spans keep coming.
+        sent = self._opened.sender.sent_marker()
+        while not sent() and time.monotonic() < deadline:
+            yield 0.005
 
     def dropped(self) -> None:
         # Python calls this before it closes a generator, so one that has started is left to end its own step.
@@ -228,16 +261,41 @@ async def _as_generator(source: Any) -> Any:
         raise
 
 
-def _first_item(generator: Any) -> Any:
+def _first_item(generator: Any) -> Tuple[Any, bool]:
     """Ask for the first item without the event loop noticing this generator, so that closing an abandoned stream is left
     to its wrapper. A loop closes every async generator it has seen, all at once: with both on its list, the agent's
-    cleanup would be started twice and fail."""
+    cleanup would be started twice and fail. Also tells whether the loop knew the generator already, because the agent
+    read an item before it returned the stream."""
+    unseen: List[Any] = []
     hooks = sys.get_asyncgen_hooks()
-    sys.set_asyncgen_hooks(None, None)
+    # The empty finalizer keeps the garbage collector from closing the generator itself, which cuts off its async cleanup.
+    sys.set_asyncgen_hooks(unseen.append, lambda _: None)
     try:
-        return generator.asend(None)
+        return generator.asend(None), not unseen
     finally:
         sys.set_asyncgen_hooks(*hooks)
+
+
+async def _closed_by_loop(generator: Any) -> None:
+    """If the event loop is closing this generator as well, let it finish. Two closes at once fail."""
+    if not _in_event_loop(): return
+    await asyncio.sleep(0)
+    while generator.ag_running:
+        await asyncio.sleep(0.001)
+
+
+def _in_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def is_stream_function(func: Callable[..., Any]) -> bool:
+    """Whether calling this gives a stream. An old-style coroutine is a generator function too, but it is awaited and not read."""
+    flags = getattr(getattr(func, "__code__", None), "co_flags", 0)
+    return inspect.isasyncgenfunction(func) or inspect.isgeneratorfunction(func) and not flags & inspect.CO_ITERABLE_COROUTINE
 
 
 def wrap_generator(func: Callable[..., Any], open_stream: Callable[[tuple, Dict[str, Any]], ContextManager[StreamStep]],
@@ -247,48 +305,60 @@ def wrap_generator(func: Callable[..., Any], open_stream: Callable[[tuple, Dict[
     if inspect.isasyncgenfunction(func) if is_async is None else is_async:
         @functools.wraps(func)
         async def asyncgen_wrapper(*args, **kwargs):
+            stream = None
+            try:
+                with open_stream(args, kwargs) as stream:
+                    generator = func(*args, **kwargs)
+                    first, known_to_loop = _first_item(generator)
+                    resume, value = lambda _: first, None
+                    while True:
+                        with stream.active():
+                            try:
+                                item = await resume(value)
+                            except StopAsyncIteration:
+                                return
+                            finally:
+                                value = None
+                        stream.add(item)
+                        try:
+                            value = yield item
+                            resume = generator.asend
+                        except BaseException as error:
+                            # GeneratorExit too: the agent's own cleanup runs, and answers as it would without the wrapper.
+                            if isinstance(error, GeneratorExit):
+                                stream.closed_by_reader()
+                                if known_to_loop: await _closed_by_loop(generator)
+                                if generator.ag_frame is None: raise
+                            resume, value = generator.athrow, error
+            finally:
+                if stream is not None and _in_event_loop():
+                    for pause in stream.unsent(): await asyncio.sleep(pause)
+        return asyncgen_wrapper
+
+    @functools.wraps(func)
+    def generator_wrapper(*args, **kwargs):
+        stream = None
+        try:
             with open_stream(args, kwargs) as stream:
                 generator = func(*args, **kwargs)
-                first = _first_item(generator)
-                resume, value = lambda _: first, None
+                resume, value = generator.send, None
                 while True:
                     with stream.active():
                         try:
-                            item = await resume(value)
-                        except StopAsyncIteration:
-                            return
+                            item = resume(value)
+                        except StopIteration as stop:
+                            return stop.value
                         finally:
                             value = None
                     stream.add(item)
                     try:
                         value = yield item
-                        resume = generator.asend
+                        resume = generator.send
                     except BaseException as error:
-                        # GeneratorExit too: the agent's own cleanup runs, and answers as it would without the wrapper.
                         if isinstance(error, GeneratorExit):
                             stream.closed_by_reader()
-                        resume, value = generator.athrow, error
-        return asyncgen_wrapper
-
-    @functools.wraps(func)
-    def generator_wrapper(*args, **kwargs):
-        with open_stream(args, kwargs) as stream:
-            generator = func(*args, **kwargs)
-            resume, value = generator.send, None
-            while True:
-                with stream.active():
-                    try:
-                        item = resume(value)
-                    except StopIteration as stop:
-                        return stop.value
-                    finally:
-                        value = None
-                stream.add(item)
-                try:
-                    value = yield item
-                    resume = generator.send
-                except BaseException as error:
-                    if isinstance(error, GeneratorExit):
-                        stream.closed_by_reader()
-                    resume, value = generator.throw, error
+                        resume, value = generator.throw, error
+        finally:
+            if stream is not None and not _in_event_loop():
+                for pause in stream.unsent(): time.sleep(pause)
     return generator_wrapper

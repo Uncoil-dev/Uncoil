@@ -155,6 +155,15 @@ class UncoilTracingProcessor(TracingProcessor):
         started after it, or one that it happened inside, succeeds. A run that was already going next to it does not count, and
         neither do handoffs and agents called inside that run. Before 0.14 a handoff is not tied to its run and counts as new."""
         around = list(self._around(span))
+        # The reader of a streamed run gets the error of a broken guardrail, while its agent goes on or is cancelled. So a later
+        # success of that agent does not excuse it, and only an agent around the whole run can.
+        if own.kind == "guardrail":
+            if not error: return
+            while around and around[0][1].kind not in ("agent", "task", "function"): around.pop(0)
+            if around and around[0][1].kind == "agent": around.pop(0)
+            task = around.pop(0)[0] if around and around[0][1].kind == "task" else None
+            run.failures.append((_failure(type(raised).__name__, str(error)) if raised else error, self._tick(), {span_id for span_id, _ in around}, task))
+            return
         # A task is the whole run its agent belongs to, so it neither excuses that agent nor knows more about what went wrong.
         if own.kind == "task" and any(span.span_id == each[3] for each in run.failures): return
         started = min([own.started] + [outer.started for _, outer in around if outer.kind in ("agent", "task")])
@@ -191,7 +200,7 @@ class UncoilTracingProcessor(TracingProcessor):
         left = error is None and (isinstance(raised, GeneratorExit) or isinstance(raised, asyncio.CancelledError) and (run.streamed or _streamed_result() is not None))
         if error is None and not left and isinstance(raised, asyncio.CancelledError):
             error = _failure("CancelledError", "The run was cancelled before it finished")
-        elif error is None and isinstance(raised, Exception):
+        elif error is None and (isinstance(raised, Exception) or isinstance(raised, SystemExit) and raised.code not in (None, 0)):
             kind, text = type(raised).__name__, _text(raised)
             error = _failure(kind, text if text and run.has_content and not run.withheld else f"Error in trace: {kind}")
         root.finish(error=error, reader_left=left)
@@ -222,7 +231,7 @@ class UncoilTracingProcessor(TracingProcessor):
             raised = own.raised()
             self._note_content(span, own, run, bool(span.error or raised))
             error = self._error(span, own, run, raised)
-            if run and own.kind in ("agent", "task"): self._note_outcome(span, own, run, error, raised)
+            if run and own.kind in ("agent", "task", "guardrail"): self._note_outcome(span, own, run, error, raised)
             self.open.pop(span.span_id, None)
         if not step: return
         data = span.span_data

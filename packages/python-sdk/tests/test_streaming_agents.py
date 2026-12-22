@@ -553,9 +553,9 @@ def test_an_old_style_coroutine_is_still_awaitable(client):
         return old()
 
     async def main():
-        return await agent()
+        return await agent(), await uncoil.trace_agent(client=client)(old)()
 
-    assert asyncio.run(main()) == "done"
+    assert asyncio.run(main()) == ("done", "done")
 
 
 def serve(response, leave_after=None):
@@ -682,3 +682,119 @@ def test_a_response_body_that_is_no_generator_is_read_and_closed(client):
 def test_a_response_sent_in_one_piece_ends_its_run_at_once(client):
     returning_agent(client, "async", lambda: JSONResponse({"a": 1}))()
     assert one_run(client, "plan")["spanType"] == "run_end"
+
+
+def test_a_response_that_does_not_let_its_body_be_replaced_is_left_alone(client):
+    class ReadOnly(JSONResponse):
+        body_iterator = property(lambda self: async_chunks())
+
+    response = ReadOnly({})
+    assert returning_agent(client, "async", lambda: response)() is response
+    assert one_run(client, "plan")["spanType"] == "run_end"
+
+
+@pytest.mark.parametrize("read_before, read_after", [(0, 1), (1, 1), (1, 0)])
+@pytest.mark.parametrize("how", ["garbage collector", "loop shutdown"])
+def test_the_agents_async_cleanup_finishes_when_a_stream_in_a_reference_cycle_is_dropped(client, how, read_before, read_after):
+    log = []
+
+    async def body():
+        try:
+            yield "a"
+            yield "b"
+            yield "c"
+        finally:
+            for _ in range(3):
+                await asyncio.sleep(0.001)
+            log.append("cleaned up")
+
+    @uncoil.trace_agent(client=client)
+    async def agent():
+        stream = body()
+        for _ in range(read_before):
+            await stream.__anext__()
+        return stream
+
+    class Holder:
+        pass
+
+    async def main():
+        asyncio.get_running_loop().set_exception_handler(lambda _, context: log.append(context))
+        holder = Holder()
+        holder.me, holder.stream = holder, await agent()
+        for _ in range(read_after):
+            await holder.stream.__anext__()
+        if how == "loop shutdown": return holder
+        del holder
+        gc.collect()
+        await asyncio.sleep(0.05)
+
+    kept = asyncio.run(main())
+    del kept
+    gc.collect()
+    assert log == ["cleaned up"]
+    root = one_run(client)
+    assert root["spanType"] == "run_end" and root["metadata"]["cancelled"] is True
+
+
+class SlowSender(UncoilClient):
+    """A client whose spans take a moment to arrive, or never do."""
+
+    def __init__(self, seconds):
+        super().__init__(api_key="uncoil_sk_live_eu_test", spool=False)
+        self.seconds, self.arrived = seconds, []
+
+    def _post_span(self, span):
+        time.sleep(self.seconds)
+        self.arrived.append(span["toolName"])
+        return True
+
+
+@pytest.mark.parametrize("make", [chunks, async_chunks])
+@pytest.mark.parametrize("flushes", [True, False])
+def test_the_end_of_a_stream_waits_for_the_last_spans_only_when_the_route_flushed(make, flushes):
+    client = SlowSender(0.05)
+    ticks = []
+
+    @uncoil.trace_agent(client=client)
+    async def agent():
+        return StreamingResponse(make())
+
+    async def tick():
+        while True:
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.005)
+
+    async def main():
+        response = await agent()
+        if flushes: uncoil.flush()
+        ticker = asyncio.ensure_future(tick())
+        body = [chunk async for chunk in response.body_iterator]
+        arrived = list(client.arrived)
+        ticker.cancel()
+        return body, arrived
+
+    body, arrived = asyncio.run(main())
+    assert body == ["a", "b"] and (arrived == ["search", "agent"]) is flushes
+    if flushes: assert len(ticks) > 5  # the event loop kept running
+    client.flush()
+
+
+def test_a_normal_generator_read_after_a_flush_ends_when_its_spans_are_sent():
+    client = SlowSender(0.02)
+    stream = uncoil.trace_agent(client=client)(lambda: chunks())()
+    client.flush()
+    assert list(stream) == ["a", "b"] and client.arrived == ["search", "<lambda>"]
+
+
+def test_the_end_of_a_stream_does_not_wait_long_for_a_slow_network_and_not_at_all_for_a_reader_that_left(monkeypatch):
+    monkeypatch.setattr("uncoil._streams.END_WAIT_SECONDS", 0.1)
+    client = SlowSender(0.6)
+    agent = uncoil.trace_agent(client=client)(lambda: chunks())
+    for leave, longest in ((False, 0.4), (True, 0.08)):
+        stream = agent()
+        client.flush(0)
+        started = time.monotonic()
+        next(stream)
+        stream.close() if leave else list(stream)
+        assert time.monotonic() - started < longest

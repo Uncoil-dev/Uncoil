@@ -139,8 +139,10 @@ async def chat(question: str):
 You get the same response object back, with the same status, headers and chunks, and each chunk is passed on as it comes. The
 run's output is the text of the answer; for audio, images and other data it is the type and size. A tool that breaks while the
 answer is sent fails the run, and a closed browser tab cancels the agent's work and ends the run as completed with
-`cancelled: true`. A stream that nobody reads ends its run when Python drops it. Do not call `uncoil.flush()` before you return
-a stream: the run has not ended yet at that point.
+`cancelled: true`. A stream that nobody reads ends its run when Python drops it. On a host that may freeze your app after
+the answer, call `uncoil.flush()` before you return the stream, as in any other handler: the end of the answer then waits
+until the run's last spans are sent, for up to 2 seconds. The chunks are not delayed. If the reader leaves early nothing waits,
+so there those spans are only sent if the app runs again.
 
 ### Stop runaway loops
 

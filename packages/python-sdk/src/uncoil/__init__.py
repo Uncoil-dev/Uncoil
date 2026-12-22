@@ -26,7 +26,7 @@ from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, Guard
 from .version import __version__
 from .spool import Spool
 from . import _signals
-from ._streams import OpenStep, StreamStep, elapsed_ms, restore, wrap_generator
+from ._streams import OpenStep, StreamStep, elapsed_ms, is_stream_function, restore, wrap_generator
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -560,6 +560,8 @@ class UncoilClient:
         self._sender: Optional[threading.Thread] = None
         self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
         self._sender_lock = threading.Lock()
+        self._queued = 0  # spans handed to the sender so far
+        self.flushes = 0  # flush() calls so far
         self._signal_lock = threading.Lock()
         self._signals: "set[Future[None]]" = set()
         _LIVE_CLIENTS.add(self)
@@ -715,6 +717,7 @@ class UncoilClient:
             if not startup_failed:
                 try:
                     self._queue.put_nowait((span, key, ticket))
+                    self._queued += 1
                     return
                 except queue.Full:
                     pass
@@ -749,8 +752,14 @@ class UncoilClient:
                 finally:
                     self._queue.task_done()
 
+    def sent_marker(self) -> Callable[[], bool]:
+        """Return a check that tells whether every span waiting right now has been sent, or given up on."""
+        waiting = self._queued
+        return lambda: self._queued - self._queue.unfinished_tasks >= waiting
+
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""
+        self.flushes += 1
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         with self._queue.all_tasks_done:
             while self._queue.unfinished_tasks:
@@ -1257,6 +1266,8 @@ class Span:
         self.output: Any = None
         self.metadata: Dict[str, Any] = dict(metadata or {})
         self.fields: Dict[str, Any] = {}
+        # The client that sends this step, if no other step is open around it.
+        self.sender: Optional[UncoilClient] = None
 
     def set_output(self, output: Any) -> "Span":
         self.output = output
@@ -1364,6 +1375,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         deadline.daemon = True
         deadline.start()
     step_client = _client(client)
+    if _current_span.get() is None: current.sender = step_client
     client_token = _current_client.set(step_client)
     trace_name = name if root else _current_trace.get()
     trace_token = _current_trace.set(trace_name)
@@ -1468,7 +1480,7 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
         describe = _describer(func, capture_input)
 
         # A generator function returns at once, so the step must stay open until the stream is consumed.
-        if inspect.isgeneratorfunction(func) or inspect.isasyncgenfunction(func):
+        if is_stream_function(func):
             def open_stream(args, kwargs):
                 return StreamStep(span(step_name, type=type, input=describe(args, kwargs), client=client), _STREAM_VARIABLES, {}, MAX_PAYLOAD_CHARS, capture_output)
             return cast(_F, wrap_generator(func, open_stream))
@@ -1520,7 +1532,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             return client
 
         # A generator function returns at once, so the trace must stay open until the stream is consumed.
-        if inspect.isgeneratorfunction(func) or inspect.isasyncgenfunction(func):
+        if is_stream_function(func):
             @contextlib.contextmanager
             def open_run(args, kwargs):
                 run_id = str(uuid.uuid4())

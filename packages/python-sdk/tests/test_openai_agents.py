@@ -228,3 +228,41 @@ def test_a_run_stopped_by_a_timeout_is_a_failed_run(run):
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(asyncio.wait_for(main(), 0.05))
     assert (ended(recorder)["spanType"], ended(recorder)["errorType"]) == ("error", "CancelledError")
+
+
+def test_a_broken_guardrail_fails_a_streamed_run_that_only_sees_a_cancelled_agent(run):
+    recorder, _ = run
+
+    async def guardrail():
+        with agents_tracing.guardrail_span("moderation"):
+            await asyncio.sleep(0)
+            raise ValueError("database down")
+
+    async def streamed(agent_ends):
+        # The SDK runs the guardrail next to the model call and gives its error to the reader, not to the agent.
+        with agents_tracing.agent_span("bot"):
+            await swallow(guardrail())
+            if not agent_ends: raise asyncio.CancelledError()
+
+    async def answered():
+        await swallow(streamed(True))
+        await fake_run("second try")
+
+    for agent_ends in (True, False):
+        try:
+            traced(lambda: streamed(agent_ends))
+        except asyncio.CancelledError:
+            pass
+    traced(answered)
+    traced(lambda: fake_run("main", inside=lambda: streamed(True)))
+    roots = [(s["spanType"], s.get("errorType")) for s in recorder.sent if not s.get("parentSpanId")]
+    assert roots == [("error", "ValueError")] * 2 + [("run_end", None)] * 2
+
+
+@pytest.mark.parametrize("code, ends_as", [(1, "error"), (0, "run_end")])
+def test_a_program_that_exits_with_an_error_inside_a_trace_fails_the_run(run, code, ends_as):
+    recorder, _ = run
+    with pytest.raises(SystemExit):
+        with agents_tracing.trace("flow"):
+            raise SystemExit(code)
+    assert ended(recorder)["spanType"] == ends_as

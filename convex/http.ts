@@ -6,7 +6,7 @@ import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCos
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
-import { FEEDBACK_WAITING, feedbackRefusal } from "../src/lib/feedback-answers";
+import { FEEDBACK_WAITING, feedbackRefusal, withConflictRetry } from "../src/lib/feedback-answers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
@@ -262,7 +262,7 @@ http.route({
     if (!scopeAllows(project.apiKeyScope, "send")) return Response.json({ error: "This API key is read-only and cannot send data. Use a full-access key.", code: "key_scope" }, { status: 403 });
     let feedbackId: Id<"evaluationFeedback"> | null;
     try {
-      feedbackId = await ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey });
+      feedbackId = await withConflictRetry(() => ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey }));
     } catch (error) {
       const refusal = feedbackRefusal(error);
       if (!refusal) throw error;

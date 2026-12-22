@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { keyAccessError, lookupProjectByKeyHash } from "@/lib/api-key-auth";
-import { FEEDBACK_WAITING, feedbackRefusal } from "@/lib/feedback-answers";
+import { FEEDBACK_WAITING, feedbackRefusal, withConflictRetry } from "@/lib/feedback-answers";
 import { getConvexClient } from "@/lib/convex";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 
@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
       if (!project || project._id !== body.projectId) return Response.json({ error: "Invalid API key" }, { status: 401 });
       const denied = keyAccessError(project, "send");
       if (denied) return denied;
-      const id = await convex.mutation(api.evaluationEngine.recordApiFeedback, {
+      const id = await withConflictRetry(() => convex.mutation(api.evaluationEngine.recordApiFeedback, {
         projectId: project._id,
         internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "",
         traceId: body.traceId,
@@ -75,7 +75,7 @@ export async function POST(request: NextRequest) {
         comment: body.comment?.trim(),
         endUserId: body.endUserId,
         dedupeKey: body.dedupeKey,
-      });
+      }));
       // No id means the run is not stored yet: the feedback is kept and attached when the run arrives.
       if (!id) return Response.json(FEEDBACK_WAITING, { status: 202 });
       return Response.json({ ok: true, feedbackId: id }, { status: 201 });

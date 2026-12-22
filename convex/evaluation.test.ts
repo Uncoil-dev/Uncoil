@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { latestChecks } from "./evaluation";
-import { EARLY_FEEDBACK_WAITS_MS, MAX_WAITING_FEEDBACK } from "./evaluationEngine";
+import { EARLY_FEEDBACK_WAITS_MS, MAX_WAITING_FEEDBACK, WAITING_SHARDS } from "./evaluationEngine";
 import schema from "./schema";
 import { FEEDBACK_DROPPED_SHOWN_MS } from "./setupHealth";
 
@@ -185,7 +185,7 @@ describe("API feedback sent before its run is stored", () => {
     const { t, projectId } = await setup();
     vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "hash");
     await t.run(async (ctx) => {
-      for (let shard = 0; shard < 10; shard++) await ctx.db.insert("waitingFeedback", { projectId, shard, count: MAX_WAITING_FEEDBACK / 10 - (shard === 7 ? 1 : 0) });
+      for (let shard = 0; shard < WAITING_SHARDS; shard++) await ctx.db.insert("waitingFeedback", { projectId, shard, count: MAX_WAITING_FEEDBACK / WAITING_SHARDS - (shard === 7 ? 1 : 0) });
     });
     const send = (traceId: string) => t.mutation(api.evaluationEngine.recordApiFeedback, score(projectId, traceId, true));
     expect(await send("last-place")).toBeNull();

@@ -13,3 +13,15 @@ export function feedbackRefusal(error: unknown): { status: number; message: stri
   const { status, message } = (error.data ?? {}) as { status?: unknown; message?: unknown };
   return typeof status === "number" && typeof message === "string" ? { status, message } : null;
 }
+
+/** Runs `save` again when Convex gave up because other calls kept changing the same rows, which a burst of feedback can cause. */
+export async function withConflictRetry<T>(save: () => Promise<T>, retries = 3): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await save();
+    } catch (error) {
+      if (attempt >= retries || !(error instanceof Error) || !error.message.includes("OptimisticConcurrencyControlFailure")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 50 * (1 + Math.random())));
+    }
+  }
+}

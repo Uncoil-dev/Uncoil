@@ -104,6 +104,12 @@ test("a refusal that the server explains is passed on", async () => {
   expect(await response.json()).toEqual({ error: "Too many scores wait for their runs." });
 });
 
+test("a save that lost to parallel saves is tried again", async () => {
+  mutation.mockRejectedValueOnce(new Error('{"code":"OptimisticConcurrencyControlFailure"}'));
+  expect((await sendWithKey(valid)).status).toBe(201);
+  expect(mutation).toHaveBeenCalledTimes(2);
+});
+
 test("a failed save with a valid key is not reported as an access problem", async () => {
   mutation.mockRejectedValueOnce(new Error("database unavailable"));
   const response = await sendWithKey(valid);

@@ -359,8 +359,9 @@ async function saveApiFeedback(ctx: MutationCtx, args: Infer<typeof apiFeedbackA
  */
 export const EARLY_FEEDBACK_WAITS_MS = [5_000, 30_000, 5 * 60_000, 60 * 60_000, 23 * 60 * 60_000];
 
-const WAITING_SHARDS = 10;
-const WAITING_PER_SHARD = 100;
+/** Two writes to the same row at once make one of them start over, so a burst from many agents needs many rows. */
+export const WAITING_SHARDS = 50;
+const WAITING_PER_SHARD = 20;
 /** Waiting feedback holds scheduled jobs, which all projects share, so one project can only have this much of it. */
 export const MAX_WAITING_FEEDBACK = WAITING_SHARDS * WAITING_PER_SHARD;
 

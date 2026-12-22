@@ -988,7 +988,7 @@ export default defineSchema({
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_dedupeKey", ["dedupeKey"]),
 
-  // How much feedback of a project waits for its run. Split over a few rows so parallel agents rarely write the same one.
+  // How much feedback of a project waits for its run. Split over many rows so parallel agents rarely write the same one.
   waitingFeedback: defineTable({
     projectId: v.id("projects"),
     shard: v.number(),

@@ -117,6 +117,7 @@ function PlanCell({ plan, on, interval }: { plan: Plan; on: boolean; interval: B
         </p>
         <DayStrip plan={plan} ink={ink} on={on} />
       </div>
+      {plan.id === "team" && <p className={`mt-4 ${LABEL}`}>Everything in Pro, plus</p>}
       <Bullets items={plan.features.slice(0, 3)} ink={ink} />
       <div className="mt-auto pt-6">
         <Link

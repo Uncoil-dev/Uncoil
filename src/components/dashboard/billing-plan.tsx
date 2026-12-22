@@ -56,6 +56,7 @@ export function buildPlanCards(interval: BillingInterval): PlanCardData[] {
       keptRunsLine(plan.id),
       projectsLabel(plan),
       `${plan.members} team ${plan.members === "1" ? "member" : "members"}`,
+      ...(plan.id === "team" ? ["Everything in Pro, plus"] : []),
       ...plan.features,
     ],
   }));

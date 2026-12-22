@@ -46,6 +46,10 @@ describe("buildPlanCards", () => {
     expect(cards.find((c) => c.id === "pro")?.features).toContain("Remote kill switch");
   });
 
+  it("says Team includes Pro, so it does not read as a plan without alerts", () => {
+    expect(buildPlanCards("monthly").find((c) => c.id === "team")?.features).toContain("Everything in Pro, plus");
+  });
+
   it("keeps the span limit casing and Enterprise card", () => {
     const cards = buildPlanCards("monthly");
     expect(cards.find((c) => c.id === "team")?.features[0]).toBe("1M spans / month");

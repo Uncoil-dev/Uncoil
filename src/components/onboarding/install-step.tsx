@@ -10,6 +10,7 @@ import { authClient } from "@/lib/auth-client";
 import { QuickstartGuide } from "@/components/dashboard/quickstart-guide";
 import { ConnectionCheck, type ProbeState } from "@/components/onboarding/connection-check";
 import { EmailSetupCard } from "@/components/onboarding/email-setup-card";
+import { useFirstFailure } from "@/components/onboarding/first-failure";
 import { FirstRunPanel } from "@/components/onboarding/first-run-panel";
 import { WaitingChecklist, WaitingLinks } from "@/components/onboarding/waiting-links";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
@@ -55,6 +56,8 @@ export function InstallStep() {
   );
   // The built-in test span and the SDK setup check are real runs, so they must never count as "your agent connected".
   const realFirstRun = useMemo(() => latestAgentRun(recentRuns ?? []), [recentRuns]);
+
+  const failure = useFirstFailure(projectId, realFirstRun);
 
   // The page can be left open for a while. Count only until the run lands.
   useEffect(() => {
@@ -109,8 +112,8 @@ export function InstallStep() {
   // People watching their terminal notice the tab change when the first run lands.
   useEffect(() => {
     if (!arrived) return;
-    return setTemporaryTitle(document, "First run in · Uncoil");
-  }, [arrived]);
+    return setTemporaryTitle(document, realFirstRun?.status === "failed" ? "Your agent failed · Uncoil" : "First run in · Uncoil");
+  }, [arrived, realFirstRun?.status]);
 
   const projectReady = !projectId || onboardingState === null ? "fail" : onboardingState === undefined ? "checking" : "pass";
 
@@ -129,7 +132,7 @@ export function InstallStep() {
   );
 
   if (arrived) {
-    return <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} />;
+    return <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} failure={failure} probeState={probeState} />;
   }
   return projectId ? (
     <>

@@ -1,5 +1,6 @@
-import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { type Infer, v } from "convex/values";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
@@ -304,9 +305,8 @@ export const setMonitorActive = mutation({
   },
 });
 
-async function assertRunInProject(ctx: QueryCtx, projectId: Id<"projects">, traceId: string) {
-  const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", traceId)).first();
-  if (!run) throw new Error("Run not found in this project");
+async function projectHasRun(ctx: QueryCtx, projectId: Id<"projects">, traceId: string) {
+  return (await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", traceId)).first()) !== null;
 }
 
 function assertScoreValue(dataType: "numeric" | "boolean" | "categorical" | "text", value: number | boolean | string) {
@@ -321,7 +321,7 @@ export const recordFeedback = mutation({
     const { project, identity } = await getProject(ctx, args.projectId);
     if (!roleCanAnnotate(project, identity)) throw new Error("Annotator access required");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
-    await assertRunInProject(ctx, args.projectId, args.traceId.trim());
+    if (!(await projectHasRun(ctx, args.projectId, args.traceId.trim()))) throw new Error("Run not found in this project");
     assertScoreValue(args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text", args.value);
     const dedupeKey = args.dedupeKey?.trim();
     if (dedupeKey) {
@@ -334,25 +334,57 @@ export const recordFeedback = mutation({
   },
 });
 
+const apiFeedbackFields = { projectId: v.id("projects"), traceId: v.string(), spanId: v.optional(v.string()), kind: v.union(v.literal("thumb"), v.literal("star"), v.literal("text")), value: v.union(v.number(), v.boolean(), v.string()), dataType: v.optional(v.union(v.literal("numeric"), v.literal("boolean"), v.literal("categorical"), v.literal("text"))), scoreName: v.optional(v.string()), reason: v.optional(v.string()), comment: v.optional(v.string()), endUserId: v.optional(v.string()), dedupeKey: v.optional(v.string()) };
+const apiFeedbackArgs = v.object(apiFeedbackFields);
+
+const apiFeedbackType = (args: Infer<typeof apiFeedbackArgs>) => args.dataType ?? (args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text");
+
+/** Saves feedback for a run that is stored. `sentAt` is when it was sent, so results that waited for their run keep their order. */
+async function saveApiFeedback(ctx: MutationCtx, args: Infer<typeof apiFeedbackArgs>, sentAt: number): Promise<Id<"evaluationFeedback">> {
+  const traceId = args.traceId.trim();
+  const dedupeKey = args.dedupeKey?.trim();
+  if (dedupeKey) {
+    const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
+    if (existing) return existing._id;
+  }
+  const feedbackId = await ctx.db.insert("evaluationFeedback", { projectId: args.projectId, traceId, spanId: args.spanId?.trim() || undefined, kind: args.kind, value: args.value, reason: args.reason?.trim() || undefined, comment: args.comment?.trim() || undefined, endUserId: args.endUserId?.trim() || undefined, dedupeKey: dedupeKey || undefined, createdAt: sentAt });
+  await ctx.db.insert("scores", { projectId: args.projectId, traceId, spanId: args.spanId?.trim() || undefined, name: args.scoreName?.trim() || (args.kind === "thumb" ? "user_thumbs" : args.kind === "star" ? "user_rating" : "user_feedback"), value: args.value, dataType: apiFeedbackType(args), source: "user", comment: args.comment?.trim() || args.reason?.trim() || undefined, createdBy: args.endUserId?.trim() || "api", createdAt: sentAt });
+  return feedbackId;
+}
+
+/**
+ * An agent can score its own run before the run is stored, because its steps are sent in the background.
+ * Such feedback is tried again after each of these waits (about a day in total) and dropped if the run never arrives.
+ */
+export const EARLY_FEEDBACK_WAITS_MS = [5_000, 30_000, 5 * 60_000, 60 * 60_000, 23 * 60 * 60_000];
+
+/** Returns the feedback id, or null when the run is not stored yet and the feedback waits for it. */
 export const recordApiFeedback = mutation({
-  args: { projectId: v.id("projects"), internalSecret: v.string(), traceId: v.string(), spanId: v.optional(v.string()), kind: v.union(v.literal("thumb"), v.literal("star"), v.literal("text")), value: v.union(v.number(), v.boolean(), v.string()), dataType: v.optional(v.union(v.literal("numeric"), v.literal("boolean"), v.literal("categorical"), v.literal("text"))), scoreName: v.optional(v.string()), reason: v.optional(v.string()), comment: v.optional(v.string()), endUserId: v.optional(v.string()), dedupeKey: v.optional(v.string()) },
-  handler: async (ctx, args) => {
-    if (!process.env.EVALUATION_INTERNAL_SECRET || args.internalSecret !== process.env.EVALUATION_INTERNAL_SECRET) throw new Error("Unauthorized");
+  args: { ...apiFeedbackFields, internalSecret: v.string() },
+  handler: async (ctx, { internalSecret, ...args }): Promise<Id<"evaluationFeedback"> | null> => {
+    if (!process.env.EVALUATION_INTERNAL_SECRET || internalSecret !== process.env.EVALUATION_INTERNAL_SECRET) throw new Error("Unauthorized");
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
-    await assertRunInProject(ctx, args.projectId, args.traceId.trim());
-    const dataType = args.dataType ?? (args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text");
-    assertScoreValue(dataType, args.value);
-    const dedupeKey = args.dedupeKey?.trim();
-    if (dedupeKey) {
-      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
-      if (existing) return existing._id;
+    assertScoreValue(apiFeedbackType(args), args.value);
+    const sentAt = Date.now();
+    if (await projectHasRun(ctx, args.projectId, args.traceId.trim())) return saveApiFeedback(ctx, args, sentAt);
+    await ctx.scheduler.runAfter(EARLY_FEEDBACK_WAITS_MS[0]!, internal.evaluationEngine.saveEarlyFeedback, { feedback: args, sentAt, attempt: 0 });
+    return null;
+  },
+});
+
+export const saveEarlyFeedback = internalMutation({
+  args: { feedback: apiFeedbackArgs, sentAt: v.number(), attempt: v.number() },
+  handler: async (ctx, { feedback, sentAt, attempt }): Promise<null> => {
+    if (!(await ctx.db.get(feedback.projectId))) return null;
+    if (await projectHasRun(ctx, feedback.projectId, feedback.traceId.trim())) {
+      await saveApiFeedback(ctx, feedback, sentAt);
+      return null;
     }
-    const now = Date.now();
-    const feedbackId = await ctx.db.insert("evaluationFeedback", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, kind: args.kind, value: args.value, reason: args.reason?.trim() || undefined, comment: args.comment?.trim() || undefined, endUserId: args.endUserId?.trim() || undefined, dedupeKey: args.dedupeKey?.trim() || undefined, createdAt: now });
-    await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, name: args.scoreName?.trim() || (args.kind === "thumb" ? "user_thumbs" : args.kind === "star" ? "user_rating" : "user_feedback"), value: args.value, dataType, source: "user", comment: args.comment?.trim() || args.reason?.trim() || undefined, createdBy: args.endUserId?.trim() || "api", createdAt: now });
-    return feedbackId;
+    const wait = EARLY_FEEDBACK_WAITS_MS[attempt + 1];
+    if (wait !== undefined) await ctx.scheduler.runAfter(wait, internal.evaluationEngine.saveEarlyFeedback, { feedback, sentAt, attempt: attempt + 1 });
+    return null;
   },
 });
 

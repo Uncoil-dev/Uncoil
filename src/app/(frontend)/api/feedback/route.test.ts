@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { beforeEach, expect, test, vi } from "vitest";
 
-const mutation = vi.fn(async () => "score1");
+const mutation = vi.fn(async (): Promise<string | null> => "score1");
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ mutation }) }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation }) }));
 
@@ -58,6 +58,10 @@ test("an unknown kind or a value that does not fit dataType is a 422 naming the 
     [{ dataType: "rating" }, "dataType must be numeric, boolean, categorical or text"],
     [{ dataType: "boolean", value: 1 }, "value must be true or false when dataType is boolean"],
     [{ dataType: "text", value: 1 }, "value must be text when dataType is text"],
+    [{ kind: "thumb", value: 1 }, "value must be true or false when kind is thumb"],
+    [{ kind: "star", name: "stars", value: "five" }, "value must be a number when kind is star"],
+    [{ value: "  " }, "a text value must have 1 to 1,000 characters"],
+    [{ traceId: 7 }, "traceId must be text"],
   ];
   for (const [extra, error] of cases) {
     const response = await send({ ...valid, ...extra });
@@ -68,7 +72,7 @@ test("an unknown kind or a value that does not fit dataType is a 422 naming the 
 });
 
 test("legacy Python null options behave like omitted options", async () => {
-  const response = await send({ ...valid, value: 0, kind: "text", dataType: null, spanId: null, comment: null, reason: null, endUserId: null, dedupeKey: null });
+  const response = await send({ ...valid, name: "quality", value: 0, kind: "text", dataType: null, spanId: null, comment: null, reason: null, endUserId: null, dedupeKey: null });
   expect(response.status).toBe(201);
   expect(mutation).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ value: 0, spanId: undefined }));
 });
@@ -80,4 +84,21 @@ test.each([[false, "boolean"], [0, "numeric"], ["ok", "text"]] as const)("infers
   }));
   expect(response.status).toBe(201);
   expect(mutation).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ value, dataType, scoreName: "quality", spanId: undefined }));
+});
+
+const sendWithKey = (body: unknown) =>
+  POST(new NextRequest("https://uncoil.test/api/feedback", { method: "POST", headers: { authorization: "Bearer test" }, body: JSON.stringify(body) }));
+
+test("a score for a run that is not stored yet is accepted and says it is waiting", async () => {
+  mutation.mockResolvedValueOnce(null);
+  const response = await sendWithKey({ ...valid, name: "quality" });
+  expect(response.status).toBe(202);
+  expect(await response.json()).toMatchObject({ ok: true, status: "waiting_for_run" });
+});
+
+test("a failed save with a valid key is not reported as an access problem", async () => {
+  mutation.mockRejectedValueOnce(new Error("database unavailable"));
+  const response = await sendWithKey(valid);
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ error: "Feedback could not be saved. Try again." });
 });

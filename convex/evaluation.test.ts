@@ -1,9 +1,10 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { latestChecks } from "./evaluation";
+import { EARLY_FEEDBACK_WAITS_MS } from "./evaluationEngine";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -111,12 +112,61 @@ test("feedback only attaches to a run that exists in the same project", async ()
   await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, traceId: "foreign-run" })).rejects.toThrow("Run not found");
   vi.stubEnv("EVALUATION_INTERNAL_SECRET", "s3cret");
   const apiArgs = { ...feedback, internalSecret: "s3cret" };
-  await expect(t.mutation(api.evaluationEngine.recordApiFeedback, { ...apiArgs, traceId: "foreign-run" })).rejects.toThrow("Run not found");
   await seedRun(t, projectId, "real-run");
   await owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, traceId: "real-run" });
   await t.mutation(api.evaluationEngine.recordApiFeedback, { ...apiArgs, traceId: "real-run" });
   expect(await owner.query(api.evaluation.listScores, { projectId })).toHaveLength(2);
   vi.unstubAllEnvs();
+});
+
+describe("API feedback sent before its run is stored", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubEnv("EVALUATION_INTERNAL_SECRET", "s3cret");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
+  const score = (projectId: Id<"projects">, traceId: string, value: boolean) => ({ projectId, internalSecret: "s3cret", traceId, kind: "text" as const, dataType: "boolean" as const, scoreName: "policy", value, dedupeKey: `${traceId}-${value}` });
+  const wait = async (t: Awaited<ReturnType<typeof setup>>["t"], ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms + 10);
+    await t.finishInProgressScheduledFunctions();
+  };
+
+  test("is attached once the run arrives and keeps the time it was sent", async () => {
+    const { t, owner, projectId } = await setup();
+    const sentAt = Date.now();
+    expect(await t.mutation(api.evaluationEngine.recordApiFeedback, score(projectId, "run", false))).toBeNull();
+    expect(await owner.query(api.evaluation.listScores, { projectId })).toEqual([]);
+    await wait(t, EARLY_FEEDBACK_WAITS_MS[0]!);
+    await seedRun(t, projectId, "run");
+    // A newer result is saved straight away and stays the newest when the waiting one lands after it.
+    await t.mutation(api.evaluationEngine.recordApiFeedback, score(projectId, "run", true));
+    await wait(t, EARLY_FEEDBACK_WAITS_MS[1]!);
+    const scores = await owner.query(api.evaluation.listScores, { projectId });
+    expect(scores.map((row) => row.value)).toEqual([false, true]);
+    expect(scores[0]!.createdAt).toBe(sentAt);
+    expect((await owner.query(api.evaluation.traceFeedback, { projectId, traceIds: ["run"] })).passedChecks).toEqual({ run: ["policy"] });
+  });
+
+  test("never attaches to another project's run and is dropped after a day", async () => {
+    const { t, owner, projectId } = await setup();
+    const other = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner" }));
+    await seedRun(t, other, "foreign-run");
+    expect(await t.mutation(api.evaluationEngine.recordApiFeedback, score(projectId, "foreign-run", true))).toBeNull();
+    for (const ms of EARLY_FEEDBACK_WAITS_MS) await wait(t, ms);
+    expect(await t.run((ctx) => ctx.db.query("scores").collect())).toEqual([]);
+    const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(jobs).toHaveLength(EARLY_FEEDBACK_WAITS_MS.length);
+    expect(jobs.every((job) => job.state.kind === "success")).toBe(true);
+    expect(await owner.query(api.evaluation.listScores, { projectId })).toEqual([]);
+  });
+
+  test("is refused at once when the value does not fit its type", async () => {
+    const { t, projectId } = await setup();
+    await expect(t.mutation(api.evaluationEngine.recordApiFeedback, { ...score(projectId, "run", true), dataType: "numeric" })).rejects.toThrow("does not match");
+  });
 });
 
 test("dashboard feedback rejects values that do not fit the feedback kind", async () => {

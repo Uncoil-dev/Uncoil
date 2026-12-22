@@ -30,6 +30,10 @@ export async function POST(request: NextRequest) {
   for (const field of ["projectId", "traceId"] as const) {
     if (!body[field]) return Response.json({ error: `${field} is required` }, { status: 422 });
   }
+  for (const field of ["projectId", "traceId", "spanId", "name", "comment", "reason", "endUserId", "dedupeKey"] as const) {
+    if (body[field] !== undefined && typeof body[field] !== "string") return Response.json({ error: `${field} must be text` }, { status: 422 });
+  }
+  if (!body.traceId.trim()) return Response.json({ error: "traceId is required" }, { status: 422 });
   if (body.value === undefined) return Response.json({ error: "value is required" }, { status: 422 });
   if (!["number", "boolean", "string"].includes(typeof body.value)) return Response.json({ error: "value must be a number, true/false, or text" }, { status: 422 });
   if (body.kind !== undefined && !["thumb", "star", "text"].includes(body.kind)) return Response.json({ error: "kind must be thumb, star or text" }, { status: 422 });
@@ -37,6 +41,12 @@ export async function POST(request: NextRequest) {
     const expected = { numeric: "number", boolean: "boolean", categorical: "string", text: "string" }[body.dataType as string];
     if (!expected) return Response.json({ error: "dataType must be numeric, boolean, categorical or text" }, { status: 422 });
     if (typeof body.value !== expected) return Response.json({ error: `value must be ${expected === "number" ? "a number" : expected === "boolean" ? "true or false" : "text"} when dataType is ${body.dataType}` }, { status: 422 });
+  }
+  if (typeof body.value === "string" && (!body.value.trim() || body.value.length > 1000)) return Response.json({ error: "a text value must have 1 to 1,000 characters" }, { status: 422 });
+  // A named score sent as kind "text" takes its type from the value instead.
+  if (body.kind !== undefined && body.dataType === undefined && !(body.name && body.kind === "text")) {
+    const expected = { thumb: "boolean", star: "number", text: "string" }[body.kind];
+    if (typeof body.value !== expected) return Response.json({ error: `value must be ${expected === "number" ? "a number" : expected === "boolean" ? "true or false" : "text"} when kind is ${body.kind}` }, { status: 422 });
   }
   const bearer = request.headers.get("authorization");
   if (bearer?.startsWith("Bearer ") && isUncoilApiKey(bearer.slice(7).trim())) {
@@ -65,10 +75,13 @@ export async function POST(request: NextRequest) {
         endUserId: body.endUserId,
         dedupeKey: body.dedupeKey,
       });
+      // No id means the run is not stored yet: the feedback is kept and attached when the run arrives.
+      if (!id) return Response.json({ ok: true, status: "waiting_for_run", message: "This run is not stored yet. The feedback is attached when it arrives, and dropped if it does not arrive within a day." }, { status: 202 });
       return Response.json({ ok: true, feedbackId: id }, { status: 201 });
     } catch (error) {
+      // The key was accepted above, so a failure here is not about access.
       console.error("API-key feedback submission failed:", error);
-      return Response.json({ error: "Feedback could not be recorded" }, { status: 403 });
+      return Response.json({ error: "Feedback could not be saved. Try again." }, { status: 503 });
     }
   }
 

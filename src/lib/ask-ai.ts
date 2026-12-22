@@ -107,7 +107,7 @@ export function buildDigest(spans: AskSpan[]) {
       Number(span.costUsd) ? `cost=${usd(Number(span.costUsd))}` : "",
       Number(span.inputTokens) || Number(span.outputTokens) ? `tokens=${Number(span.inputTokens ?? 0)}in/${Number(span.outputTokens ?? 0)}out` : "",
       Number(span.retryCount) ? `retries=${span.retryCount}` : "",
-      failed(span) ? `FAILED ${span.errorType ?? ""}${span.timedOut ? " (timed out)" : ""}: ${clip(span.errorMessage)}` : "",
+      failed(span) ? `FAILED ${clip(span.errorType)}${span.timedOut ? " (timed out)" : ""}: ${clip(span.errorMessage)}` : "",
     ].filter(Boolean);
     const input = clip(span.input);
     const output = clip(span.output);

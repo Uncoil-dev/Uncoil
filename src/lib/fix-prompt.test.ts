@@ -117,7 +117,7 @@ describe("buildFixPrompt", () => {
     const prompt = buildFixPrompt([span({ parentSpanId: "", input: huge, errorType: "Boom", errorMessage: huge, stackTrace: huge })])!;
     expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS + 60);
     expect(prompt).toContain("## Error\nBoom: x");
-    expect(prompt).toMatch(/\[cut, 48\d{3} more characters\]/);
+    expect(prompt).toMatch(/\[cut, 4\d{4} more characters\]/);
   });
 
   it("keeps the framing sections whole and shortens only data when fields are huge", () => {
@@ -132,8 +132,8 @@ describe("buildFixPrompt", () => {
     expect(prompt).toContain("## What to do\nLocate the code that runs this step");
     expect(prompt).toContain("do not try to recover them.");
     expect(prompt).toContain("## How to check the fix\n");
-    expect(prompt).toContain("`npx @uncoil.dev/sdk verify <run id>` compares the runs before and after it.");
-    expect(prompt.endsWith("Both work in Python projects too.")).toBe(true);
+    expect(prompt).toContain("call `check_fix` with the same run id to compare the runs before and after it.");
+    expect(prompt.endsWith("https://www.uncoil.dev/docs/coding-agent-trace-tool")).toBe(true);
     expect(prompt).toContain("[cut, ");
   });
 
@@ -483,7 +483,7 @@ describe("How to check the fix", () => {
   it("replays a plain tool error with the step named, then points at a fix note and a check that work in any project", () => {
     const check = checkOf(buildFixPrompt(run)!);
     expect(check).toContain("confirm search_docs no longer fails");
-    expect(check).toMatch(/npx @uncoil\.dev\/sdk fix <run id>.*npx @uncoil\.dev\/sdk verify <run id>/);
+    expect(check).toMatch(/npx @uncoil\.dev\/sdk fix <run id>.*call `check_fix`/);
     expect(check).not.toContain("did not go through");
   });
 

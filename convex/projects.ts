@@ -12,7 +12,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
-import { cleanKeyName, lastKeyUse, MAX_EXTRA_KEYS, projectForKeyHash, recordKeyUse } from "./projectApiKeys";
+import { cleanKeyName, keyLabel, lastKeyUse, MAX_EXTRA_KEYS, projectForKeyHash, recordKeyUse } from "./projectApiKeys";
 
 type DeploymentRegion = "eu" | "us";
 
@@ -389,6 +389,7 @@ function publicProject(project: Doc<"projects">) {
     apiKeyLast4: project.apiKeyLast4,
     apiKeyStatus: project.apiKeyStatus,
     apiKeyPausedAt: project.apiKeyStatus === "paused" ? project.apiKeyPausedAt ?? null : null,
+    apiKeyPausedKey: project.apiKeyStatus === "paused" ? project.apiKeyPausedKey ?? null : null,
     apiKeyCreatedAt: project.apiKeyCreatedAt,
     // Any key of the project, so pages can tell whether it has data. The main key's own time is separate.
     apiKeyLastUsedAt: lastKeyUse(project),
@@ -539,6 +540,7 @@ export async function rotateProjectKey(
     apiKeyLastUsedAt: undefined,
     apiKeyPausedAt: undefined,
     apiKeyPauseReason: undefined,
+    apiKeyPausedKey: undefined,
     // A new key starts with only what was asked for; terminal sign-in passes nothing and gets a full key that never expires.
     apiKeyScope: options.scope && options.scope !== "full" ? options.scope : undefined,
     apiKeyExpiresAt: options.expiresInDays ? now + options.expiresInDays * 86_400_000 : undefined,
@@ -740,17 +742,18 @@ export const pauseApiKeyForAbuse = mutation({
     const project = await projectForKeyHash(ctx, args.apiKeyHash);
     if (!project || project._id !== args.projectId || project.apiKeyStatus !== "active" || projectPlanTier(project, Date.now()) !== "free") return null;
     const now = Date.now();
-    await ctx.db.patch(project._id, { apiKeyStatus: "paused", apiKeyPausedAt: now, apiKeyPauseReason: args.reason, updatedAt: now });
+    const pausedKey = await keyLabel(ctx, project);
+    await ctx.db.patch(project._id, { apiKeyStatus: "paused", apiKeyPausedAt: now, apiKeyPauseReason: args.reason, apiKeyPausedKey: pausedKey, updatedAt: now });
     await ctx.db.insert("auditLogs", {
       projectId: project._id,
       actorId: "system",
       action: "api_key.paused",
       resource: "apiKey",
-      summary: `API keys paused automatically, set off by the key ending ${project.apiKeyLast4 ?? "unknown"}: ${args.reason}`,
+      summary: `API keys paused automatically, set off by ${pausedKey}: ${args.reason}`,
       createdAt: now,
     });
     const ownerId = projectOwner(project);
-    if (ownerId && !isInternalProject(project)) await ctx.scheduler.runAfter(0, internal.keyPausedEmail.send, { projectId: project._id, projectName: project.name, ownerId, pausedAt: now });
+    if (ownerId && !isInternalProject(project)) await ctx.scheduler.runAfter(0, internal.keyPausedEmail.send, { projectId: project._id, projectName: project.name, ownerId, pausedKey, pausedAt: now });
     return null;
   },
 });
@@ -766,7 +769,7 @@ export const resumeApiKey = mutation({
     if (!canAdminProject(project, identity)) throw new Error("Admin access required");
     if (project.apiKeyStatus !== "paused") return null;
     const now = Date.now();
-    await ctx.db.patch(projectId, { apiKeyStatus: "active", apiKeyPausedAt: undefined, apiKeyPauseReason: undefined, updatedAt: now });
+    await ctx.db.patch(projectId, { apiKeyStatus: "active", apiKeyPausedAt: undefined, apiKeyPauseReason: undefined, apiKeyPausedKey: undefined, updatedAt: now });
     await ctx.db.insert("auditLogs", {
       projectId,
       actorId: identity.subject,

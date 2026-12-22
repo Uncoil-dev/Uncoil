@@ -41,6 +41,12 @@ export async function projectForKeyHash(ctx: QueryCtx, apiKeyHash: string): Prom
   };
 }
 
+/** How the key that `projectForKeyHash` found is named to people. */
+export async function keyLabel(ctx: QueryCtx, project: Doc<"projects">) {
+  const extra = await ctx.db.query("projectApiKeys").withIndex("by_hash", (q) => q.eq("hash", project.apiKeyHash!)).unique();
+  return `${extra ? `the extra key "${extra.name}"` : "the project key"} (ending ${project.apiKeyLast4 ?? "unknown"})`;
+}
+
 /** When any key of the project last sent or read something. */
 export function lastKeyUse(project: Pick<Doc<"projects">, "apiKeyLastUsedAt" | "extraKeyLastUsedAt">): number | null {
   return Math.max(project.apiKeyLastUsedAt ?? 0, project.extraKeyLastUsedAt ?? 0) || null;

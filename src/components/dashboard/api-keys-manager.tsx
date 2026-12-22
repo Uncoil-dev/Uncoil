@@ -110,6 +110,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
       expiresAt={project.apiKeyExpiresAt}
       paused={project.apiKeyStatus === "paused"}
       pausedAt={project.apiKeyPausedAt}
+      pausedKey={project.apiKeyPausedKey}
       resuming={resuming}
       onResume={() => void handleResume()}
       choosing={choosing}
@@ -133,6 +134,7 @@ interface ApiKeysViewProps {
   expiresAt?: number | null;
   paused?: boolean;
   pausedAt?: number | null;
+  pausedKey?: string | null;
   resuming?: boolean;
   onResume?: () => void;
   choosing?: boolean;
@@ -154,7 +156,7 @@ const SAFETY_STEPS = [
 ] as const;
 
 /** The API keys page body: the key and its status beside a labelled scene, how to use it, and safe handling. */
-export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", expiresAt, paused = false, pausedAt, resuming = false, onResume, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy, extraKeys }: ApiKeysViewProps) {
+export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", expiresAt, paused = false, pausedAt, pausedKey, resuming = false, onResume, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy, extraKeys }: ApiKeysViewProps) {
   const status = [
     ["Created", createdAt ? formatRelativeTime(createdAt) : "Unknown"],
     ["Last used", lastUsedAt ? formatRelativeTime(lastUsedAt) : "Never"],
@@ -172,7 +174,7 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
           </button>
         }
       >
-        {paused && !newKey ? <PausedKeyNotice pausedAt={pausedAt} resuming={resuming} onResume={onResume} /> : null}
+        {paused && !newKey ? <PausedKeyNotice pausedAt={pausedAt} pausedKey={pausedKey} resuming={resuming} onResume={onResume} /> : null}
         {choosing && !newKey ? <NewKeyForm rotating={rotating} onCancel={() => onChoose?.(false)} onCreate={onRotate} /> : null}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-center">
           <div className="min-w-0">
@@ -222,14 +224,14 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
 }
 
 /** Says the key is paused, why, and how to get it back. */
-function PausedKeyNotice({ pausedAt, resuming, onResume }: { pausedAt?: number | null; resuming: boolean; onResume?: () => void }) {
+function PausedKeyNotice({ pausedAt, pausedKey, resuming, onResume }: { pausedAt?: number | null; pausedKey?: string | null; resuming: boolean; onResume?: () => void }) {
   return (
     <div role="status" className="mb-6 space-y-3 border border-[#FF6B6B]/50 bg-[#0B0D10] p-4">
       <p className="flex items-center gap-2 font-mono text-[11px] uppercase text-[#E6E9EE]">
         <AlertTriangle className="size-3.5 text-[#FF8A8A]" aria-hidden /> {pausedAt ? `This key was paused ${formatRelativeTime(pausedAt)}` : "This key is paused"}
       </p>
       <p className="max-w-2xl text-[13px] leading-6 text-[#8B93A1]">
-        It kept sending far more than the Free plan&apos;s {ingestLimitPerMinute("free", Infinity)} calls a minute. New runs are not saved, and model calls through the Uncoil gateway are refused, until you turn it back on. Look for a loop first, or lower the sample rate. This pauses every key of the project. If the traffic was not yours, replace or revoke the key that sent it first. Turning it on can take half a minute.
+        {pausedKey ? `The calls came from ${pausedKey}. ` : ""}It kept sending far more than the Free plan&apos;s {ingestLimitPerMinute("free", Infinity)} calls a minute. New runs are not saved, and model calls through the Uncoil gateway are refused, until you turn it back on. Look for a loop first, or lower the sample rate. This pauses every key of the project. If the traffic was not yours, replace or revoke the key that sent it first. Turning it on can take half a minute.
       </p>
       <button type="button" onClick={onResume} disabled={resuming} className={adminButtonPrimary}>{resuming ? "Turning on..." : "Turn it back on"}</button>
     </div>

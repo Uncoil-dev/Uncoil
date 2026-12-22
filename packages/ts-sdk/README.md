@@ -134,6 +134,26 @@ If the reader stops early (`break`, or `return()` on the stream), the run ends a
 `yield` in it: a function that only returns a stream made elsewhere ends its run at once. `observe()` does not cover async
 generators. Compile to ES2018 or newer, so the function is still an async generator when it runs.
 
+### Agents that call other agents
+
+A traced agent called inside another one is a step of that agent's run, with its own steps below it. The run has the
+name, session, user and environment of the outer agent, and its cost is the total of both, counted once:
+
+```ts
+const research = traceAgent(async (topic: string) => { /* ... */ }, { name: "researcher" });
+const plan = traceAgent(async (question: string) => {
+  return Promise.all(topics(question).map((topic) => research(topic))); // one run, called "planner"
+}, { name: "planner", sessionId: "session-42" });
+```
+
+If the inner agent fails and the outer one carries on, the inner step shows the error and the run completes. An inner
+agent's `maxSteps` and `guard` cover its own steps. The outer agent's limits also count the steps and spend of the
+agents it calls.
+
+Pass `separateRun: true` to the inner `traceAgent` to give each call a run of its own, for example when a traced batch
+script starts many unrelated jobs, or when the job keeps going after the outer agent has returned. An agent that uses
+another API key, or that starts after the outer one has ended, is always a run of its own.
+
 ### Stop runaway loops
 
 Pass `maxSteps` to `traceAgent` to cap how many steps one run may start (nested steps count). When the

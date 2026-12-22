@@ -127,6 +127,29 @@ fire for it. A timeout inside the agent's own code raises `TimeoutError` and fai
 A normal generator that nobody reads any more can show as running until Python cleans it up; that wait is not counted in its
 duration. Decorate the function that has the `yield` in it: a function that only returns another generator ends its run at once.
 
+### Agents that call other agents
+
+A traced agent called inside another one is a step of that agent's run, with its own steps below it. The run has the
+name, session, user and environment of the outer agent, and its cost is the total of both, counted once:
+
+```python
+@uncoil.trace_agent(name="researcher")
+def research(topic): ...
+
+@uncoil.trace_agent(name="planner", session_id="session-42")
+def plan(question):
+    return [research(topic) for topic in topics(question)]  # one run, called "planner"
+```
+
+If the inner agent fails and the outer one carries on, the inner step shows the error and the run completes. An inner
+agent's `max_steps` and `guard` cover its own steps. The outer agent's limits also count the steps and spend of the
+agents it calls.
+
+Pass `separate_run=True` to the inner `trace_agent` to give each call a run of its own, for example when a traced batch
+script starts many unrelated jobs. An agent that uses another API key, or that starts after the outer one has ended, is
+always a run of its own. So is one started in a plain thread, because Python does not tell a new thread which run is
+current.
+
 ### Stop runaway loops
 
 Pass `max_steps` to `trace_agent` to cap how many steps one run may start (nested steps count). When the next

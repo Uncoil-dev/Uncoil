@@ -155,3 +155,70 @@ test("a normal refresh just below the hard limit is still allowed", async () => 
   });
   expect(await reads(h)).toBe(979);
 });
+
+/** Identities as the sign-in token carries them: the workspace arrives as `org_id` and `org_role`. */
+const ROLES = ["owner", "admin", "member", "annotator", "viewer"] as const;
+const SPAN = {
+  spanId: "s1", runId: "r1", projectId: "p", spanType: "llm", input: "", output: "", latencyMs: 1, costUsd: 1,
+  modelId: "", toolName: "", parentSpanId: "", metadata: {}, createdAt: "2030-01-15T12:00:00.000Z",
+};
+const COSTS = { dailyCosts: [{ day: DAY, totalCostUsd: 2, spanCount: 1 }], modelCosts: [] };
+
+function cacheCalls(h: Harness, identity: Record<string, string> | null) {
+  const as = identity ? h.t.withIdentity(identity) : h.t;
+  const projectId = h.projectId as Id<"projects">;
+  const stats = { projectId, rangeDays: RANGE_DAYS };
+  const run = { projectId, runId: "r1" };
+  return {
+    readStats: () => as.query(api.analyticsCache.getStatsCache, stats),
+    readSpans: () => as.query(api.analyticsCache.getRunSpanCache, run),
+    reserveStats: () => as.mutation(api.analyticsCache.reserveStatsRefresh, { ...stats, refresh: "normal" }),
+    reserveSpans: () => as.mutation(api.analyticsCache.reserveRunSpanRefresh, { ...run, runStatus: "completed", refresh: "normal" }),
+    saveStats: () => as.mutation(api.analyticsCache.upsertStatsCache, { ...stats, ...COSTS, refresh: "normal" }),
+    saveSpans: () => as.mutation(api.analyticsCache.upsertRunSpanCache, { ...run, runStatus: "completed", spans: [SPAN], refresh: "normal" }),
+  };
+}
+
+test.each(ROLES)("a teammate with the %s role gets costs and steps of a project someone else created", async (role) => {
+  const h = await setup();
+  const calls = cacheCalls(h, { subject: "teammate", org_id: "org", org_role: role });
+  expect((await calls.reserveStats()).allowed).toBe(true);
+  expect((await calls.reserveSpans()).allowed).toBe(true);
+  expect((await calls.saveStats()).dailyCosts).toEqual(COSTS.dailyCosts);
+  expect((await calls.saveSpans()).spans).toEqual([SPAN]);
+
+  // Read-only roles get the answer, but what they send never becomes what the team sees.
+  const stored = role !== "viewer" && role !== "annotator";
+  expect((await calls.readStats()) !== null).toBe(stored);
+  expect((await calls.readSpans()) !== null).toBe(stored);
+});
+
+test("a viewer reads what is cached and cannot replace it", async () => {
+  const h = await setup();
+  const creator = cacheCalls(h, { subject: "owner", org_id: "org", org_role: "owner" });
+  await creator.saveStats();
+  await creator.saveSpans();
+  const viewer = { subject: "viewer", org_id: "org", org_role: "viewer" };
+  const as = h.t.withIdentity(viewer);
+  const projectId = h.projectId as Id<"projects">;
+  await as.mutation(api.analyticsCache.upsertStatsCache, { projectId, rangeDays: RANGE_DAYS, dailyCosts: [], modelCosts: [], refresh: "manual" });
+  await as.mutation(api.analyticsCache.upsertRunSpanCache, { projectId, runId: "r1", runStatus: "completed", spans: [], refresh: "manual" });
+  const calls = cacheCalls(h, viewer);
+  expect((await calls.readStats())?.dailyCosts).toEqual(COSTS.dailyCosts);
+  expect((await calls.readSpans())?.spans).toEqual([SPAN]);
+});
+
+test.each([
+  ["someone from another workspace", { subject: "other", org_id: "org_2", org_role: "owner" }],
+  // A removed teammate's token no longer carries the workspace.
+  ["a removed teammate", { subject: "teammate" }],
+  ["a signed-out caller", null],
+])("%s is refused by every cache call, also when data is cached", async (_name, identity) => {
+  const h = await setup();
+  const creator = cacheCalls(h, { subject: "owner", org_id: "org", org_role: "owner" });
+  await creator.saveStats();
+  await creator.saveSpans();
+  for (const call of Object.values(cacheCalls(h, identity))) {
+    await expect(call()).rejects.toThrow(identity ? "Project not found or access denied" : "Not authenticated");
+  }
+});

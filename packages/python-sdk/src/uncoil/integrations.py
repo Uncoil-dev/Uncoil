@@ -6,7 +6,7 @@ import json
 import time
 import uuid
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Set
 from urllib.parse import urlsplit
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
 from ._streams import elapsed_ms
@@ -336,7 +336,7 @@ _inside_wrapped = contextvars.ContextVar("uncoil_inside_wrapped", default=False)
 
 
 # (address, model) pairs that refused `stream_options`. Kept by address because many apps make a client per request.
-_refuses_usage = set()
+_refuses_usage: Set[Any] = set()
 
 
 def _usage_key(resource, model):

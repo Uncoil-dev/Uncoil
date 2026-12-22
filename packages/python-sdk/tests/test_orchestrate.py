@@ -3,6 +3,7 @@ import json
 import pytest
 import uncoil
 from unittest.mock import patch, MagicMock, PropertyMock
+from uncoil.source import agent_source
 from uncoil import (
     UncoilClient,
     RuntimePolicy,
@@ -228,8 +229,9 @@ class TestUncoilClient:
         client.flush()
 
         sent = [(c.kwargs.get("json") or c[1].get("json"))["metadata"] for c in mock_http.call_args_list]
-        assert {"service": "checkout", "customer_tier": "free", "step": 1} in sent
-        assert {"service": "checkout", "customer_tier": "pro"} in sent
+        source = {"uncoil.source": agent_source()}
+        assert {"service": "checkout", "customer_tier": "free", "step": 1, **source} in sent
+        assert {"service": "checkout", "customer_tier": "pro", **source} in sent
 
     @patch(MOCK_TARGET)
     def test_client_context_is_added_to_ingested_payload(self, mock_http):

@@ -1,8 +1,12 @@
+import hashlib
+import os
+import socket
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from uncoil import doctor
+from uncoil.source import agent_source
 
 KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
 
@@ -76,7 +80,7 @@ def test_reports_the_project_traces_land_in(calls):
     result = doctor.run_doctor(api_key=KEY)
     project = next(c for c in result["checks"] if c["id"] == "project")
     assert project["status"] == "ok" and project["message"] == "Traces will land in: My agent"
-    whoami = next(c for c in calls if c[1].endswith("/api/sdk/whoami?agentRun=1"))
+    whoami = next(c for c in calls if c[1].endswith(f"/api/sdk/whoami?agentRun=1&source={agent_source()}"))
     assert whoami[2]["Authorization"] == f"Bearer {KEY}"
 
 
@@ -105,6 +109,31 @@ def test_does_not_pass_without_a_whole_run_from_the_agent(calls, extra, message,
     text = doctor.format_report(result)
     assert ("Setup is not finished" if extra else "could not look for your agent's run") in text and "All good" not in text
     assert doctor.main(["--key", KEY] + ([] if send else ["--no-send"])) == 1
+
+
+def test_names_another_agents_run_instead_of_passing_on_it(calls, capsys):
+    calls.fake(whoami={"projectId": "proj_1", "agentRun": None, "otherRun": {"name": "billing", "startedAt": agent_run()["startedAt"]}})
+    agent = doctor.run_doctor(api_key=KEY)["checks"][-1]
+    assert agent["status"] == "fail" and "belongs to this folder" in agent["message"] and '"billing", 2 minutes ago' in agent["message"]
+    assert "--agent" in agent["hint"]
+    assert doctor.main(["--key", KEY, "--agent", "my support"]) == 1
+    assert 'No run named "my support"' in capsys.readouterr().out
+    assert any(c[1].endswith("?agentRun=1&agent=my+support") for c in calls)
+
+
+def test_the_source_is_one_value_per_agent_folder(tmp_path, monkeypatch):
+    root = os.path.realpath(tmp_path)
+    for app in ("support", "billing"):
+        os.makedirs(os.path.join(root, app, "src"))
+        open(os.path.join(root, app, "pyproject.toml"), "w").close()
+
+    def source(*parts):
+        monkeypatch.chdir(os.path.join(root, *parts))
+        return agent_source()
+    assert source("support", "src") == source("support") != source("billing")
+    # The TypeScript SDK's test holds the same formula, so either SDK's setup check recognises the other's runs.
+    folder = os.path.join(root, "support")
+    assert source("support") == hashlib.sha256(f"{socket.gethostname()}\n{folder}".encode()).hexdigest()[:16].translate(str.maketrans("0123456789", "ghijklmnop"))
 
 
 def test_passes_on_the_agents_own_recent_run_and_names_it(calls):

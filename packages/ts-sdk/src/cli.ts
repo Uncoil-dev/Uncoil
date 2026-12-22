@@ -87,6 +87,7 @@ doctor options:
   --region <eu|us>  Data region (default: UNCOIL_REGION, else from the key)
   --host <url>      Custom host (default: UNCOIL_HOST)
   --no-send         Skip the test trace
+  --agent <name>    Look for a run with this name. Use it when your agent runs in a container, on a server or in another folder.
   --json            Print the result as JSON
 
 runs options: --failed (only failed runs), --since <30m|24h|7d> (default 24h), --limit <1-20> (default 20), plus --key, --region, --host and --json.
@@ -227,6 +228,7 @@ export async function main(argv: string[]) {
     }
     else if (arg === "--host") options.host = value();
     else if (arg === "--no-send" && command === "doctor") options.send = false;
+    else if (arg === "--agent" && command === "doctor") options.agent = value();
     else if (arg === "--new" && command === "login") newProject = value();
     else if (arg === "--no-browser" && command === "login") options.browser = false;
     else if (arg === "--env-file" && command === "login") options.envFile = value();

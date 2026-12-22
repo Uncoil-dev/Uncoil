@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentSource } from "./source";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
@@ -19,6 +20,8 @@ export interface DoctorOptions {
   host?: string;
   /** Skip the test trace; only check the key shape, region and network. */
   send?: boolean;
+  /** Name of your agent's run. Needed only when the agent runs in another folder or on another machine, such as a container. */
+  agent?: string;
   /** Project the key is expected to belong to. Defaults to UNCOIL_PROJECT_ID. */
   projectId?: string;
   /** Seconds before a request is given up on. Defaults to 10. */
@@ -81,8 +84,10 @@ function errorText(error: unknown) {
   return err?.cause?.code || err?.cause?.message || err?.message || String(error);
 }
 
-/** The newest run from the project's own agent, as `/api/sdk/whoami?agentRun=1` returns it. Setup checks and test traces never count. */
+/** The newest run from this agent, as `/api/sdk/whoami?agentRun=1` returns it. Setup checks, test traces and other agents never count. */
 interface AgentRun { runId: string; name: string; startedAt: string; steps: number; modelSteps: number; bareCall: boolean; missingTools: boolean }
+
+interface WhoAmI { projectId?: string; projectName?: string; agentRun?: AgentRun | null; otherRun?: { name: string; startedAt: string } | null }
 
 const GUIDE_URL = "https://uncoil.dev/docs/provider-integrations";
 const CANNOT_CHECK = "This server could not say whether a run from your own agent has arrived.";
@@ -100,9 +105,15 @@ function ago(ms: number) {
  * Passes only on a run from the user's own agent, recorded as one run with its tools. The checks before it only prove the
  * key and the connection. `run` is null when none arrived and undefined when the server could not say.
  */
-function agentCheck(run: AgentRun | null | undefined, libraries: string[], now = Date.now()): DoctorCheck {
+function agentCheck({ agentRun: run, otherRun }: WhoAmI, libraries: string[], agent?: string, now = Date.now()): DoctorCheck {
   const fail = (message: string, hint: string): DoctorCheck => ({ id: "agent", title: "Your agent", status: "fail", message, hint });
   if (run === undefined) return fail(CANNOT_CHECK, "Run your agent once, then `npx @uncoil.dev/sdk runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it.");
+  if (run === null && otherRun) {
+    const other = `${otherRun.name ? `"${otherRun.name}"` : "a run"}, ${ago(now - Date.parse(otherRun.startedAt))}`;
+    return agent
+      ? fail(`No run named "${agent}" has arrived in the last 7 days. The newest run in this project is ${other}.`, "Run your agent once, then run this check again with the name its run has on the Tracing page.")
+      : fail(`No run that belongs to this folder has arrived in the last 7 days. The newest run in this project is ${other}, and it may be from another agent.`, 'Run your agent once from this folder, then run this check again. If your agent runs in a container, on a server, in another folder or on Node.js before 20.16, name its run: `npx @uncoil.dev/sdk doctor --agent "my-agent"`.');
+  }
   if (run === null) {
     const vercel = libraries.includes("ai") ? "You have the Vercel AI SDK installed, and init() does not see its calls: wrap the model with uncoilMiddleware(), the tools with traceTools() and the agent function with traceAgent(). " : "";
     return fail("No run from your own agent has arrived in the last 7 days. The test trace does not count.", `Run your agent once, then run this check again. ${vercel}If it still finds nothing: the agent never calls the SDK or exits before it flushes, it runs with a different UNCOIL_API_KEY, tracing is switched off, or the library you call needs its own setup (${GUIDE_URL}).`);
@@ -159,7 +170,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   let runId: string | undefined;
   let traceUrl: string | undefined;
   let projectId: string | undefined;
-  let agentRun: AgentRun | null | undefined;
+  let who: WhoAmI = {};
 
   const nodeMajor = Number(process.versions?.node?.split(".")[0]);
   if (typeof fetch !== "function" || nodeMajor < 18) {
@@ -217,9 +228,11 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   // Which project does this key send to? Older servers have no such route, so anything unexpected is skipped quietly.
   const expectedProject = (options.projectId || (process.env.UNCOIL_PROJECT_ID ?? process.env.TRACIFY_PROJECT_ID) || "").trim();
   try {
-    const response = await fetch(`${host}/api/sdk/whoami?agentRun=1`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) });
-    const data = response.ok ? await response.json() as { projectId?: string; projectName?: string; agentRun?: AgentRun | null } : null;
-    agentRun = data?.agentRun;
+    const source = agentSource();
+    const query = new URLSearchParams({ agentRun: "1", ...(options.agent ? { agent: options.agent } : source ? { source } : {}) });
+    const response = await fetch(`${host}/api/sdk/whoami?${query}`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) });
+    const data = response.ok ? await response.json() as WhoAmI : null;
+    who = data ?? {};
     if (data?.projectId) {
       if (expectedProject && expectedProject !== data.projectId) {
         add({ id: "project", title: "Project", status: "fail", message: `UNCOIL_PROJECT_ID points at a different project than this key ("${data.projectName ?? data.projectId}").`, hint: "Run `npx @uncoil.dev/sdk login` in this folder again so the key and project are saved together." });
@@ -232,7 +245,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
 
   if (options.send === false) {
     add({ id: "trace", title: "Test trace", status: "skip", message: "Skipped (--no-send)." });
-    add(agentCheck(agentRun, libraries));
+    add(agentCheck(who, libraries, options.agent));
     return report();
   }
 
@@ -277,7 +290,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   } catch (error) {
     add({ id: "trace", title: "Test trace", status: "fail", message: `The test trace could not be sent (${errorText(error)}).`, hint: `Check your connection and try again.${proxyNote}` });
   }
-  if (runId) add(agentCheck(agentRun, libraries));
+  if (runId) add(agentCheck(who, libraries, options.agent));
   return report();
 }
 

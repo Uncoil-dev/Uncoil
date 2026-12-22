@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatReport, maskKey, runDoctor } from "../src/index";
+import { agentSource } from "../src/source";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 /** A healthy newest run, as the server reports it. */
@@ -72,6 +73,20 @@ describe("setup checker", () => {
       expect(text).toContain(closing);
       expect(text).not.toContain("All good");
     }
+  });
+  it("names the other agent's run instead of passing on it, and looks by name when given one", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (whoamiUrl(url)) { urls.push(url); return Response.json({ projectId: "p1", agentRun: null, otherRun: { name: "billing", startedAt: new Date().toISOString() } }); }
+      return new Response("{}", { status: url.endsWith("/api/ingest") ? 202 : 200 });
+    }));
+    const here = await runDoctor({ apiKey: KEY });
+    const named = await runDoctor({ apiKey: KEY, agent: "support" });
+    expect(here.ok || named.ok).toBe(false);
+    expect(here.checks.at(-1)).toMatchObject({ message: expect.stringMatching(/belongs to this folder.*"billing", just now/), hint: expect.stringContaining("--agent") });
+    expect(named.checks.at(-1)?.message).toContain('No run named "support"');
+    expect(new URL(urls[0]).searchParams.get("source")).toBe(agentSource());
+    expect(new URL(urls[1]).searchParams.get("agent")).toBe("support");
   });
   it("passes on the agent's own recent run and names it", async () => {
     const { report, agent, text } = await against(agentRun());
@@ -216,7 +231,7 @@ describe("setup checker against a local server", () => {
   }
   const project = (res: ServerResponse) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ projectId: "p_real", projectName: "Support agent", agentRun: agentRun() })); };
   const route = (req: IncomingMessage, res: ServerResponse) => {
-    if (req.url === "/api/sdk/whoami?agentRun=1") return project(res);
+    if (req.url?.startsWith("/api/sdk/whoami?agentRun=1&source=")) return project(res);
     res.statusCode = req.url === "/api/ingest" ? 202 : 200;
     res.end("{}");
   };

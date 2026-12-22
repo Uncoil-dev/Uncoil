@@ -140,8 +140,9 @@ describe("UncoilClient", () => {
     await client.ingest({ spanType: "llm_call", input: "hello" });
     const first = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
     const second = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body));
-    expect(first.metadata).toEqual({ service: "checkout", customer_tier: "free", step: 1 });
-    expect(second.metadata).toEqual({ service: "checkout", customer_tier: "pro" });
+    const source = { "uncoil.source": expect.stringMatching(/^[a-p]{16}$/) };
+    expect(first.metadata).toEqual({ service: "checkout", customer_tier: "free", step: 1, ...source });
+    expect(second.metadata).toEqual({ service: "checkout", customer_tier: "pro", ...source });
     fetchSpy.mockRestore();
   });
 

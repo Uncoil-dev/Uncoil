@@ -7,7 +7,7 @@ export const MAX_SPOOL_FILE_BYTES = 10 * 1024 * 1024;
 /** Spool files older than this are deleted unread on the next start. */
 const MAX_SPOOL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-function nodeModules(): Node | null {
+export function nodeModules(): Node | null {
   if (typeof process === "undefined" || !process.versions?.node || typeof process.getBuiltinModule !== "function") return null;
   const mods = { fs: process.getBuiltinModule("node:fs"), path: process.getBuiltinModule("node:path"), os: process.getBuiltinModule("node:os"), crypto: process.getBuiltinModule("node:crypto") };
   return mods.fs && mods.path && mods.os && mods.crypto ? mods : null;

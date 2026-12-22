@@ -9,10 +9,11 @@ import re
 import sys
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._cli import Parser
+from .source import agent_source
 from .version import __version__
 
 REGION_HOSTS = {
@@ -99,11 +100,21 @@ def _ago(seconds: float) -> str:
     return f"{count} {unit}{'' if count == 1 else 's'} ago"
 
 
-def _agent_check(who: Optional[Dict[str, Any]]) -> Tuple[str, str, Optional[str]]:
+def _agent_check(who: Optional[Dict[str, Any]], agent: Optional[str] = None) -> Tuple[str, str, Optional[str]]:
     """Status, message and hint of the last check. It passes only on a run from the user's own agent, recorded as one run with its tools."""
     if not who or "agentRun" not in who:
         return "fail", CANNOT_CHECK, "Run your agent once, then `uncoil runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. If you host Uncoil yourself, your server may be too old for this check; update it."
     run = who["agentRun"]
+    other = who.get("otherRun")
+    if not run and other:
+        since = (datetime.now(timezone.utc) - datetime.fromisoformat(other["startedAt"].replace("Z", "+00:00"))).total_seconds()
+        newest = f"{json.dumps(other['name'], ensure_ascii=False) if other.get('name') else 'a run'}, {_ago(since)}"
+        if agent:
+            return "fail", f'No run named "{agent}" has arrived in the last 7 days. The newest run in this project is {newest}.', "Run your agent once, then run this check again with the name its run has on the Tracing page."
+        return "fail", f"No run that belongs to this folder has arrived in the last 7 days. The newest run in this project is {newest}, and it may be from another agent.", (
+            "Run your agent once from this folder, then run this check again. If your agent runs in a container, on a server or in another folder, "
+            'name its run: `uncoil doctor --agent "my-agent"`.'
+        )
     if not run:
         litellm = "You have LiteLLM installed, and uncoil.init() does not see its calls: put them in uncoil.span(name, type=\"llm\") inside a function with @uncoil.trace_agent. " if importlib.util.find_spec("litellm") else ""
         return "fail", "No run from your own agent has arrived in the last 7 days. The test trace does not count.", (
@@ -124,7 +135,7 @@ def _agent_check(who: Optional[Dict[str, Any]]) -> Tuple[str, str, Optional[str]
     return "ok", f"Newest run: {seen}. Check that this is the run you just made.", None
 
 
-def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, send: bool = True, timeout: float = 10.0) -> Dict[str, Any]:
+def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, send: bool = True, timeout: float = 10.0, agent: Optional[str] = None) -> Dict[str, Any]:
     """Runs every setup check in order and never raises. Returns {"ok", "host", "checks", "runId"}; ok is True only when a run from your own agent arrived too."""
     checks: List[Dict[str, Any]] = []
     state: Dict[str, Any] = {"runId": None}
@@ -178,13 +189,15 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         return report()
 
     # Which project does this key send to? Older servers have no such route, so anything unexpected is skipped.
-    who = _get_json(f"{target}/api/sdk/whoami?agentRun=1", timeout, {"Authorization": f"Bearer {key}"})
+    source = agent_source()
+    query = urlencode({"agentRun": 1, **({"agent": agent} if agent else {"source": source} if source else {})})
+    who = _get_json(f"{target}/api/sdk/whoami?{query}", timeout, {"Authorization": f"Bearer {key}"})
     if who and who.get("projectId"):
         add("project", "Project", "ok", f"Traces will land in: {who.get('projectName') or who['projectId']}")
 
     if not send:
         add("trace", "Test trace", "skip", "Skipped (--no-send).")
-        add("agent", "Your agent", *_agent_check(who))
+        add("agent", "Your agent", *_agent_check(who, agent))
         return report()
 
     run_id = f"doctor_{uuid.uuid4().hex[:16]}"
@@ -213,7 +226,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
             add("trace", "Test trace", "ok", f"Accepted. Open it: {link}")
         else:
             add("trace", "Test trace", "ok", f'Accepted. Look for "Uncoil setup check" (run {run_id}) in your dashboard.')
-        add("agent", "Your agent", *_agent_check(who))
+        add("agent", "Your agent", *_agent_check(who, agent))
     elif code == 401:
         add("trace", "Test trace", "fail", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Create a fresh one on the API keys page.")
     elif code == 403:
@@ -254,9 +267,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
     parser.add_argument("--no-send", action="store_true", help="Skip the test trace")
+    parser.add_argument("--agent", help="Look for a run with this name, for an agent that runs in a container, on a server or in another folder")
     parser.add_argument("--json", action="store_true", help="Print the result as JSON")
     args = parser.parse_args(argv)
-    result = run_doctor(api_key=args.key, region=args.region, host=args.host, send=not args.no_send)
+    result = run_doctor(api_key=args.key, region=args.region, host=args.host, send=not args.no_send, agent=args.agent)
     if args.json and not result["ok"]:
         result["error"] = {"code": "doctor_failed", "message": next((c["message"] for c in result["checks"] if c["status"] == "fail"), "Check failed.")}
     print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result))

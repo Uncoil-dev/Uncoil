@@ -1,3 +1,4 @@
+import { retiredModelNote } from "@/lib/retired-models";
 import { callCost, getModel, type Model } from "@/lib/tools/models";
 
 export interface WhatIfSpan {
@@ -21,8 +22,8 @@ export interface WhatIfResult {
   skippedCalls: number;
 }
 
-/** Cheaper models from different providers, in the order they are offered. */
-const CANDIDATE_IDS = ["gpt-6-luna", "gpt-5-nano", "gpt-4o-mini", "claude-haiku-5-5", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gpt-5-mini"];
+/** Cheaper models from different providers, in the order they are offered. Retired ones are skipped. */
+const CANDIDATE_IDS = ["gpt-6-luna", "gpt-4o-mini", "claude-haiku-5-5", "gemini-2.5-flash-lite", "gemini-2.5-flash"];
 
 /**
  * Re-prices the token counts of a run's model calls on a few cheaper models.
@@ -50,7 +51,7 @@ export function modelWhatIf(spans: readonly WhatIfSpan[], limit = 3): WhatIfResu
   if (inputTokens + outputTokens > 0) {
     for (const id of CANDIDATE_IDS) {
       const model = getModel(id);
-      if (!model) continue;
+      if (!model || retiredModelNote(id)) continue;
       const costUsd = callCost(model, inputTokens, outputTokens);
       if (costUsd < currentUsd) rows.push({ model, costUsd, savingsUsd: currentUsd - costUsd });
     }

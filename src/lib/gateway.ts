@@ -1,4 +1,4 @@
-import { findPrice, type ModelPrice } from "convex/modelPricing";
+import { cacheTokensFrom, costFromTokens, findPrice, type ModelPrice } from "convex/modelPricing";
 
 /** Providers the gateway forwards to. Only these fixed hosts are reachable, so the route cannot be used to fetch arbitrary URLs. */
 export const GATEWAY_UPSTREAMS = {
@@ -56,7 +56,8 @@ export function withStreamUsage(provider: GatewayProvider, path: string[], body:
   return { ...body, stream_options: { ...options, include_usage: true } };
 }
 
-export type GatewayUsage = { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; text: string };
+/** inputTokens leaves out the cached tokens, which are counted in cacheReadTokens and cacheWriteTokens. cacheWriteLongTokens is part of cacheWriteTokens. */
+export type GatewayUsage = { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cacheWriteLongTokens?: number; text: string };
 
 export function emptyUsage(model = ""): GatewayUsage {
   return { model, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, text: "" };
@@ -66,7 +67,7 @@ function num(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-type Usage = Partial<Record<"prompt_tokens" | "completion_tokens" | "input_tokens" | "output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens", unknown>>;
+type Usage = Partial<Record<"prompt_tokens" | "completion_tokens" | "input_tokens" | "output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens" | "prompt_tokens_details" | "input_tokens_details", unknown>>;
 type ProviderEvent = {
   type?: unknown;
   model?: unknown;
@@ -85,12 +86,17 @@ export function readEvent(acc: GatewayUsage, value: unknown): GatewayUsage {
   if (typeof model === "string" && model) acc.model = model;
   const usage = event.usage ?? event.response?.usage ?? event.message?.usage;
   if (usage && typeof usage === "object") {
-    const input = num(usage.prompt_tokens) ?? num(usage.input_tokens);
+    const cache = cacheTokensFrom({ usage });
+    const total = num(usage.prompt_tokens) ?? num(usage.input_tokens);
+    // OpenAI counts cached tokens inside the input count; Anthropic reports them apart from it.
+    const inside = usage.prompt_tokens_details || usage.input_tokens_details ? cache.read + cache.write : 0;
+    const input = total === undefined ? undefined : Math.max(0, total - inside);
     if (input !== undefined && (input > 0 || acc.inputTokens === 0)) acc.inputTokens = input;
     const output = num(usage.completion_tokens) ?? num(usage.output_tokens);
     if (output !== undefined) acc.outputTokens = output;
-    acc.cacheReadTokens = num(usage.cache_read_input_tokens) ?? acc.cacheReadTokens;
-    acc.cacheWriteTokens = num(usage.cache_creation_input_tokens) ?? acc.cacheWriteTokens;
+    if (cache.read > 0) acc.cacheReadTokens = cache.read;
+    if (cache.write > 0) acc.cacheWriteTokens = cache.write;
+    if (cache.writeLong) acc.cacheWriteLongTokens = cache.writeLong;
   }
   const delta = event.choices?.[0]?.delta?.content
     ?? (event.type === "response.output_text.delta" ? event.delta : undefined)
@@ -116,13 +122,14 @@ export function readSse(acc: GatewayUsage, raw: string): GatewayUsage {
 
 /**
  * Prices a call from the project's own model prices, or the common list when it has none.
- * Anthropic reports cache reads and writes apart from input; they are billed at 0.1x and 1.25x the input price.
+ * A Claude price saved without cache rates still gets Anthropic's usual 0.1x for reads and 1.25x for writes.
  */
 export function gatewayCostUsd(usage: GatewayUsage, projectPrices: ModelPrice[] | undefined, commonPrices: ModelPrice[]) {
   const price = findPrice(usage.model, projectPrices?.length ? projectPrices : commonPrices);
   if (!price) return 0;
-  const input = usage.inputTokens + usage.cacheReadTokens * 0.1 + usage.cacheWriteTokens * 1.25;
-  return (input * price.inputPerM + usage.outputTokens * price.outputPerM) / 1_000_000;
+  const cached = usage.model.toLowerCase().includes("claude") ? { cacheReadPerM: price.inputPerM * 0.1, cacheWritePerM: price.inputPerM * 1.25 } : {};
+  const { cacheReadTokens: read, cacheWriteTokens: write, cacheWriteLongTokens: writeLong } = usage;
+  return costFromTokens({ ...cached, ...price }, usage.inputTokens + read + write, usage.outputTokens, { read, write, writeLong });
 }
 
 export function clip(text: string) {

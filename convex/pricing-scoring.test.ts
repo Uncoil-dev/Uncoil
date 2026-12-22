@@ -19,6 +19,8 @@ test("checkPrices rejects bad lists", () => {
   assert.match(checkPrices([price("a", -1)]) ?? "", /between 0/);
   assert.match(checkPrices([price("a", 1, 10_001)]) ?? "", /between 0/);
   assert.match(checkPrices([price("a", Number.NaN)]) ?? "", /between 0/);
+  assert.match(checkPrices([{ ...price("a"), cacheReadPerM: Number.NaN }]) ?? "", /between 0/);
+  assert.match(checkPrices([{ ...price("a"), cacheWritePerM: -1 }]) ?? "", /between 0/);
   assert.match(checkPrices([{ ...price("a"), note: "n".repeat(201) }]) ?? "", /200/);
   const many = Array.from({ length: 101 }, (_, i) => price(`m${i}`));
   assert.match(checkPrices(many) ?? "", /at most 100/);
@@ -84,7 +86,9 @@ test("list prices cover current and dotted model names at their own rate", () =>
 });
 
 test("suggested prices do not give a newer or pro model an older model's rate", () => {
-  for (const { pattern, inputPerM, outputPerM } of SUGGESTED_PRICES) {
+  // Not in the public list: both are shut down or deprecated, and only need a row so a shorter name does not price them.
+  const unlisted = ["gpt-5.1-codex-mini", "gpt-5-pro"];
+  for (const { pattern, inputPerM, outputPerM } of SUGGESTED_PRICES.filter((item) => !unlisted.includes(item.pattern))) {
     const list = findListPrice(pattern, LIST_PRICES);
     assert.deepEqual([list?.inputPerM, list?.outputPerM], [inputPerM, outputPerM], pattern);
   }
@@ -92,6 +96,21 @@ test("suggested prices do not give a newer or pro model an older model's rate", 
   assert.ok(SUGGESTED_PRICES.length <= 60);
   assert.equal(findPrice("claude-opus-5.6", SUGGESTED_PRICES)?.pattern, "claude-opus-5-6");
   assert.equal(findPrice("gpt-5.2-pro", SUGGESTED_PRICES)?.pattern, "gpt-5.2-pro");
+});
+
+test("a cached call costs the same from saved common prices as from list prices", () => {
+  const cost = (id: string, saved?: ModelPrice[]) => resolveCost(undefined, id, 15_000, 0, saved, LIST_PRICES, false, { read: 4000, write: 3000, writeLong: 1000 }).costUsd;
+  for (const { pattern } of LIST_PRICES) {
+    if (findPrice(pattern, SUGGESTED_PRICES)) assert.equal(cost(pattern, SUGGESTED_PRICES), cost(pattern), pattern);
+  }
+  // 15,000 input tokens on GPT-6.3 Astra at $8, 4,000 of them read from the cache at $0.40.
+  const { costUsd } = resolveCost(undefined, "gpt-6.3-astra", 15_000, 0, SUGGESTED_PRICES, LIST_PRICES, false, { read: 4000, write: 0 });
+  assert.ok(Math.abs(costUsd - 0.0896) < 1e-9);
+});
+
+test("shut-down models that share a name with a listed one get their own common price", () => {
+  assert.equal(findPrice("gpt-5.1-codex-mini", SUGGESTED_PRICES)?.inputPerM, 0.25);
+  assert.equal(findPrice("gpt-5-pro-2025-10-06", SUGGESTED_PRICES)?.inputPerM, 15);
 });
 
 test("a price saved for the name as written beats one that only matches after the dot is rewritten", () => {
@@ -141,6 +160,9 @@ test("costFromTokens prices cache reads and writes at their own rates, inside th
   assert.equal(costFromTokens(p, 1000, 500, { read: 800, write: 100 }), (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
   // Cache counts larger than the input were counted apart from it, so they are added on top.
   assert.equal(costFromTokens(p, 100, 0, { read: 800, write: 100 }), (100 * 3 + 800 * 0.3 + 100 * 3.75) / 1e6);
+  // Writes kept for the longer lifetime cost more; without a price for them they cost the normal write price.
+  assert.equal(costFromTokens({ ...p, cacheWriteLongPerM: 6 }, 1000, 0, { read: 0, write: 100, writeLong: 40 }), (900 * 3 + 60 * 3.75 + 40 * 6) / 1e6);
+  assert.equal(costFromTokens(p, 1000, 0, { read: 0, write: 100, writeLong: 40 }), (900 * 3 + 100 * 3.75) / 1e6);
   // A price without cache rates charges cached tokens as input.
   assert.equal(costFromTokens(price("m", 2, 10), 1000, 0, { read: 800, write: 100 }), costFromTokens(price("m", 2, 10), 1000, 0));
 });
@@ -150,16 +172,34 @@ test("cacheTokensFrom reads the usage shapes providers and integrations send", (
   assert.deepEqual(cacheTokensFrom({ usage: { prompt_tokens_details: { cached_tokens: 64 } } }), { read: 64, write: 0 });
   assert.deepEqual(cacheTokensFrom({ usage: { input_tokens_details: { cached_tokens: 32 } } }), { read: 32, write: 0 });
   assert.deepEqual(cacheTokensFrom({ usage: { input_token_details: { cache_read: 5, cache_write: 7 } } }), { read: 5, write: 7 });
+  assert.deepEqual(cacheTokensFrom({ usage: { prompt_tokens_details: { cached_tokens: 64, cache_write_tokens: 20 } } }), { read: 64, write: 20 });
+  assert.deepEqual(
+    cacheTokensFrom({ usage: { input_tokens_details: { cached_tokens: 0, cache_write_tokens: 50, cache_write_tokens_details: { ttl_30m_tokens: 20, ttl_12h_tokens: 30 } } } }),
+    { read: 0, write: 50, writeLong: 30 },
+  );
+  assert.deepEqual(
+    cacheTokensFrom({ usage: { cache_creation_input_tokens: 90, cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 80 } } }),
+    { read: 0, write: 90, writeLong: 80 },
+  );
   assert.deepEqual(cacheTokensFrom({ usage: { cachedContentTokenCount: 9 } }), { read: 9, write: 0 });
   assert.deepEqual(cacheTokensFrom({ cacheReadTokens: 3, cacheWriteTokens: 4 }), { read: 3, write: 4 });
   assert.deepEqual(cacheTokensFrom(undefined), { read: 0, write: 0 });
 });
 
-test("list prices carry cache rates: listed cache reads, and Anthropic cache writes at 1.25 times input", () => {
+test("list prices carry the cache rates each provider publishes", () => {
   const sonnet = findListPrice("claude-sonnet-4-6", LIST_PRICES);
   assert.equal(sonnet?.cacheWritePerM, sonnet!.inputPerM * 1.25);
   assert.ok(sonnet?.cacheReadPerM !== undefined && sonnet.cacheReadPerM < sonnet.inputPerM);
-  assert.equal(findListPrice("gpt-4o", LIST_PRICES)?.cacheWritePerM, undefined);
+  const writes = (id: string) => {
+    const found = findListPrice(id, LIST_PRICES);
+    return [found?.cacheWritePerM, found?.cacheWriteLongPerM];
+  };
+  assert.deepEqual(writes("gpt-6.3-astra"), [10, 20]);
+  assert.deepEqual(writes("gpt-5.6-sol"), [6.25, 12.5]);
+  assert.deepEqual(writes("claude-opus-5-6"), [5, 8]);
+  // OpenAI charges for cache writes from GPT-5.6 on.
+  assert.deepEqual(writes("gpt-5.5"), [undefined, undefined]);
+  assert.deepEqual(writes("gpt-4o"), [undefined, undefined]);
 });
 
 test("findListPrice takes date and version tags but never prices a newer model as an older one", () => {

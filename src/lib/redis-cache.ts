@@ -288,13 +288,14 @@ export async function claimOnce(key: string, ttlSeconds: number): Promise<boolea
   return (await client.set(key, "1", { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
 }
 
-/** Gives a key set by `claimOnce` a new expiry; a failure is only logged. */
-export async function extendClaim(key: string, ttlSeconds: number) {
+/** Gives a key set by `claimOnce` a new expiry. False when the key kept its old one; a failure is only logged. */
+export async function extendClaim(key: string, ttlSeconds: number): Promise<boolean> {
   try {
     const client = await connectRedis();
-    if (client) await client.expire(key, Math.max(1, Math.floor(ttlSeconds)));
+    return client ? Boolean(await client.expire(key, Math.max(1, Math.floor(ttlSeconds)))) : false;
   } catch (error) {
     console.error("Failed to extend Redis claim:", error);
+    return false;
   }
 }
 

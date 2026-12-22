@@ -7,7 +7,7 @@ type StoredRow = { spanId: string; runId: string; parentSpanId: string; createdA
 
 // The route, the span pipeline, the plan limits and the Convex run summary run for real here; only the services behind them are replaced.
 const services = vi.hoisted(() => ({
-  convex: null as unknown, stored: [] as StoredRow[], storageDownFor: "", problems: [] as string[],
+  convex: null as unknown, stored: [] as StoredRow[], storageDownFor: "", trackingDown: false, problems: [] as string[],
   counters: new Map<string, number>(), claims: new Set<string>(),
 }));
 vi.mock("next/server", () => ({ after: () => undefined }));
@@ -31,8 +31,12 @@ vi.mock("@/lib/redis-cache", () => ({
     return { allowed: true, used: used + amount, remaining: limit - used - amount };
   },
   returnRateLimit: async (key: string, amount: number) => { services.counters.set(key, Math.max(0, (services.counters.get(key) ?? 0) - amount)); },
-  claimOnce: async (key: string) => !services.claims.has(key) && Boolean(services.claims.add(key)),
-  extendClaim: async () => undefined, releaseClaim: async (key: string) => { services.claims.delete(key); },
+  getStrings: async (keys: string[]) => keys.map((key) => (services.claims.has(key) ? "1" : null)),
+  claimOnce: async (key: string) => {
+    if (services.trackingDown) throw new Error("tracking down");
+    return !services.claims.has(key) && Boolean(services.claims.add(key));
+  },
+  extendClaim: async () => !services.trackingDown, releaseClaim: async (key: string) => { services.claims.delete(key); },
 }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
@@ -58,7 +62,7 @@ let keys = 0;
 beforeEach(async () => {
   t = convexTest(schema, import.meta.glob("../../../../../convex/**/*.ts"));
   services.convex = t;
-  Object.assign(services, { stored: [], storageDownFor: "", problems: [], counters: new Map(), claims: new Set() });
+  Object.assign(services, { stored: [], storageDownFor: "", trackingDown: false, problems: [], counters: new Map(), claims: new Set() });
   // The route remembers keys between requests, so each test sends with its own.
   sender = `uncoil_sk_live_eu_duration_${++keys}`;
   await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: hashApiKey(sender), apiKeyStatus: "active" }));
@@ -203,4 +207,26 @@ test("an export over the monthly limit stores and counts nothing, and one that f
   expect(counted()).toEqual([3, 50_000]);
   expect(await post(root())).toBe(429);
   expect(counted()).toEqual([3, 50_000]);
+});
+
+test("new steps are taken near the monthly limit when the rest of the export is resent or skipped", async () => {
+  const sent = [plan, m1, m2];
+  await send(...sent);
+  const [month] = [...services.counters.keys()].filter((key) => key.startsWith("ingest-month:"));
+  services.counters.set(month, 49_998);
+  await send(...sent, plan, httpCall, { ...httpCall, spanId: "http2" }, { ...httpCall, spanId: "http3" }, lookup, root());
+  expect(services.stored.map((row) => row.spanId).sort()).toEqual(["lookup", "m1", "m2", "plan", "root"]);
+  expect(counted()).toEqual([5, 50_000]);
+  // Nothing new in it, so a full month does not refuse the resend.
+  await send(...sent, lookup, root());
+  expect(counted()).toEqual([5, 50_000]);
+});
+
+test("a resend is recognized when a step was stored but could not be remembered", async () => {
+  services.trackingDown = true;
+  await send(plan, root());
+  services.trackingDown = false;
+  await send(plan, root(), lookup);
+  expect(services.stored.map((row) => row.spanId)).toEqual(["plan", "root", "lookup"]);
+  expect(counted()).toEqual([3, 3]);
 });

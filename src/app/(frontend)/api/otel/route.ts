@@ -19,7 +19,7 @@ import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/reda
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
-import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, getStrings, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
 import { TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
 import { getStoredUsage } from "@/lib/tinybird";
@@ -33,6 +33,12 @@ const STORE_SPANS_PER_RUN_CONCURRENCY = 4;
 /** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
+/**
+ * Spans this server stored while Redis could not remember them, oldest first. An exporter that sends them again
+ * soon after is still recognized; the list is bounded and is lost on a restart.
+ */
+const storedUnremembered = new Set<string>();
+const MAX_UNREMEMBERED_SPANS = 20_000;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
 // ─── OTLP protobuf-JSON types ────────────────────────────────────
@@ -602,11 +608,6 @@ async function handlePost(request: NextRequest) {
     );
   }
 
-  const countedAt = new Date();
-  const reserved = { day: false, month: false };
-  const overPlanLimit = await planLimitResponse(project, requestedSpanCount, countedAt, reserved);
-  if (overPlanLimit) return overPlanLimit;
-
   const projectDocId = project._id as Id<"projects">;
   const now = Date.now();
   const redactionEnabled = project.redactionEnabled !== false;
@@ -620,12 +621,11 @@ async function handlePost(request: NextRequest) {
     () => apiKeyProjectCache.delete(apiKeyHash),
   );
   if (keyUse === "revoked") {
-    await refundPlanUsage(project, requestedSpanCount, countedAt, reserved);
     return Response.json({ error: "Invalid API key" }, { status: 401 });
   }
 
   // Map OTel spans → internal span payloads
-  const pending: SpanEvent[] = [];
+  const mapped: SpanEvent[] = [];
   /** Agent steps that report usage of their own, per run. */
   const agentsWithUsage = new Map<string, SpanEvent[]>();
   const parentsInRequest: [string, string][] = [];
@@ -718,13 +718,25 @@ async function handlePost(request: NextRequest) {
         // Added after redaction, which could take the digits of an id for a card or phone number.
         if (ownRunId !== undefined) payload.metadata = { ...(payload.metadata as Record<string, unknown>), [TRACE_ID_KEY]: otelSpan.traceId };
         traceBySpan.set(payload, `otel_${otelSpan.traceId}`);
-        pending.push(payload);
+        mapped.push(payload);
         // `ai.span.type` is set by hand, so usage on such a step is taken as its own.
         const isAgent = attrs.spanType === "internal" && getAttr(otelSpan.attributes, "ai.span.type") === undefined;
         if (isAgent && inputTokens + outputTokens + cost.costUsd > 0) agentsWithUsage.set(runId, [...(agentsWithUsage.get(runId) ?? []), payload]);
       }
     }
   }
+
+  // Only new spans take up plan room, so resent or skipped ones cannot get an export refused near the limit.
+  const seenKeyOf = (span: SpanEvent) => `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
+  const unique = [...new Map(mapped.map((span) => [seenKeyOf(span), span])).entries()];
+  const seen = await getStrings(unique.map(([key]) => key));
+  const pending = unique.filter(([key], index) => !seen[index] && !storedUnremembered.has(key)).map(([, span]) => span);
+  let duplicates = mapped.length - pending.length;
+
+  const countedAt = new Date();
+  const reserved = { day: false, month: false };
+  const overPlanLimit = await planLimitResponse(project, pending.length, countedAt, reserved);
+  if (overPlanLimit) return overPlanLimit;
 
   // Model calls end before the agent around them, so earlier exports may hold steps of the same run.
   if (agentsWithUsage.size > 0) {
@@ -737,9 +749,7 @@ async function handlePost(request: NextRequest) {
       const earlier = stored.filter((step) => step.runId === runId && !inRequest.has(step.spanId));
       for (const step of earlier) traceBySpan.set(step, step.traceId ? `otel_${step.traceId}` : step.runId);
       const parents = new Map([...earlier.map((step): [string, string] => [step.spanId, step.parentSpanId]), ...parentsInRequest]);
-      // A step sent twice in one export is stored once, so it is taken off once.
-      const sent = new Map(pending.filter((span) => span.runId === runId).map((span) => [`${span.spanId}:${span.streamSequence}`, span]));
-      takeOffUsageInside(agents, [...earlier, ...sent.values()], parents, (step) => traceBySpan.get(step) ?? "");
+      takeOffUsageInside(agents, [...earlier, ...pending.filter((span) => span.runId === runId)], parents, (step) => traceBySpan.get(step) ?? "");
     }
   }
 
@@ -750,10 +760,9 @@ async function handlePost(request: NextRequest) {
   for (const span of pending) byRun.set(span.runId, [...(byRun.get(span.runId) ?? []), span]);
   const runs = [...byRun.values()];
   const stored: SpanEvent[] = [];
-  let duplicates = 0;
   let storageError: unknown;
   const storeOnce = async (span: SpanEvent) => {
-    const seenKey = `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
+    const seenKey = seenKeyOf(span);
     let claimed = false;
     try {
       claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
@@ -767,7 +776,10 @@ async function handlePost(request: NextRequest) {
     try {
       await persistSpan(span);
       stored.push(span);
-      if (claimed) await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS);
+      if (!claimed || !(await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS))) {
+        storedUnremembered.add(seenKey);
+        if (storedUnremembered.size > MAX_UNREMEMBERED_SPANS) storedUnremembered.delete(storedUnremembered.values().next().value!);
+      }
     } catch (error) {
       if (claimed) await releaseClaim(seenKey);
       storageError ??= error;
@@ -799,8 +811,8 @@ async function handlePost(request: NextRequest) {
       if (failed > 0) await reportHandledError(`POST /api/otel follow-up queue (${failed} of ${followUps.length} spans)`, lastError);
     });
   };
-  // Only stored spans count against the plan: duplicates, dropped spans and spans the retry will resend are given back.
-  await refundPlanUsage(project, requestedSpanCount - stored.length, countedAt, reserved);
+  // Only stored spans count against the plan: spans another request stored meanwhile and spans the retry will resend are given back.
+  await refundPlanUsage(project, pending.length - stored.length, countedAt, reserved);
   if (storageError !== undefined) {
     queueFollowUps();
     await reportHandledError("POST /api/otel span storage", storageError);

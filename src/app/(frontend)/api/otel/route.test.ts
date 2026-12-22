@@ -43,7 +43,8 @@ const stubs: Record<string, string> = {
       globalThis.__claims.add(key);
       return true;
     };
-    export const extendClaim = async () => undefined;
+    export const extendClaim = async () => true;
+    export const getStrings = async (keys) => keys.map((key) => globalThis.__claims.has(key) ? "1" : null);
     export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;
@@ -158,8 +159,8 @@ test("when storage fails the export gets a 503 so the exporter retries, and the 
   const retry = await exportSpans([span({ spanId: "kept" }), span({ spanId: "fixed" })]);
   assert.deepEqual(await retry.json(), { ok: true, accepted: 2, failed: 0 });
   assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["kept", "fixed"]);
-  // Each stored span counts once against the plan: the failed span is given back on the 503, the resent one on the retry.
-  assert.deepEqual(g.__refunded, [1, 1]);
+  // Each stored span counts once against the plan: the failed span is given back on the 503, the resent one is never counted.
+  assert.deepEqual(g.__refunded, [1, 0]);
 });
 
 test("projects without online evaluators only queue error spans for follow-up", async () => {

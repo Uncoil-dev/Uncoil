@@ -61,9 +61,10 @@ export async function projectForApiKeyRequest(request: Request, action: ApiKeyAc
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return { error: wrongRegion };
 
-  const project = await cachedKeyProject(hashApiKey(apiKey));
+  const apiKeyHash = hashApiKey(apiKey);
+  const project = await cachedKeyProject(apiKeyHash);
   if (!project) {
-    const paused = await pausedKeyResponse(hashApiKey(apiKey));
+    const paused = await pausedKeyResponse(apiKeyHash);
     return paused ? { error: paused } : unauthorized;
   }
   const denied = keyAccessError(project, action);

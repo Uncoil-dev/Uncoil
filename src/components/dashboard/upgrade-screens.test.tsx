@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 const usage = vi.hoisted(() => ({ spans: 50_000, planTier: "free", trialAvailable: true }));
-vi.mock("convex/react", () => ({ useQuery: () => ({ planTier: "pro", stripeSubscriptionStatus: "trialing", subscriptionCurrentPeriodEnd: 0 }) }));
+const project = vi.hoisted((): { planTier: string; stripeSubscriptionStatus?: string } => ({ planTier: "pro", stripeSubscriptionStatus: "trialing" }));
+vi.mock("convex/react", () => ({ useQuery: () => project }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard/p1", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ isAuthenticated: true }) }));
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => usage }));
@@ -42,7 +43,15 @@ describe("upgrade screens inside the dashboard", () => {
     expect(banner({ spans: 10_000_000, planTier: "team" })).toContain("Talk to us");
   });
 
-  it("shows the founding code itself", () => {
-    expect(renderToStaticMarkup(createElement(FoundingCard))).toContain("FOUNDING40");
+  it("shows the founding code only to people who can still use it at checkout", () => {
+    const card = (planTier: string, stripeSubscriptionStatus?: string) => {
+      Object.assign(project, { planTier, stripeSubscriptionStatus });
+      return renderToStaticMarkup(createElement(FoundingCard, { projectId: "p1" }));
+    };
+    expect(card("free")).toContain("FOUNDING40");
+    expect(card("free", "canceled")).toContain("FOUNDING40");
+    expect(card("free", "past_due")).toBe("");
+    expect(card("pro", "trialing")).toBe("");
+    expect(card("team")).toBe("");
   });
 });

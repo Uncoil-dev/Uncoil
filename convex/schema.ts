@@ -855,6 +855,7 @@ export default defineSchema({
     projectId: v.id("projects"),
     day: v.string(),
     used: v.number(),
+    promptMicroUsd: v.optional(v.number()), // cost of the project's own prompts (playground, experiments) that day in millionths of a dollar, including open reservations
   }).index("by_projectId_and_day", ["projectId", "day"]),
 
   // AI checks a paid project has used on Uncoil's model key per UTC month, against its included checks plus level.
@@ -900,6 +901,7 @@ export default defineSchema({
   aiBudgetHolds: defineTable({
     month: v.string(),
     microUsd: v.number(),
+    prompt: v.optional(v.object({ projectId: v.id("projects"), day: v.string() })), // set when the call also counts toward that project's day
   }),
 
   evaluationMonitors: defineTable({

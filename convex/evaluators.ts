@@ -366,9 +366,10 @@ export const takeAiCheck = internalMutation({
  * Used by the web server before every AI call on Uncoil's model key. With `check` the call takes one of the project's
  * AI checks. Without it only the shared budget applies, and only when no paid plan covers the call: the open
  * project's plan or, with no project open, any paid project of the caller. Everything else counts as free use.
+ * With `ownPrompt` free use also has to fit in the project's daily limit; the web server checks access to the project first.
  */
 export const startAi = mutation({
-  args: { serverSecret: v.string(), projectId: v.optional(v.string()), check: v.boolean(), maxMicroUsd },
+  args: { serverSecret: v.string(), projectId: v.optional(v.string()), check: v.boolean(), ownPrompt: v.optional(v.boolean()), maxMicroUsd },
   handler: async (ctx, args): Promise<AiGrant> => {
     requireServer(args.serverSecret);
     const projectId = args.projectId ? ctx.db.normalizeId("projects", args.projectId) : null;
@@ -381,7 +382,9 @@ export const startAi = mutation({
     const identity = await ctx.auth.getUserIdentity();
     const projects = !identity ? [] : args.projectId ? [projectId && await ctx.db.get(projectId)] : await callerProjects(ctx, identity);
     if (identity && projects.some((project) => project && canAccess(project, identity) && !project.isInternalTest && aiCheckDailyLimit(projectPlanTier(project, now)) === null)) return PAID;
-    return holdFreeBudget(ctx, args.maxMicroUsd, now);
+    if (!args.ownPrompt) return holdFreeBudget(ctx, args.maxMicroUsd, now);
+    if (!projectId) throw new Error("Project not found or access denied");
+    return holdFreeBudget(ctx, args.maxMicroUsd, now, projectId);
   },
 });
 

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../convex/_generated/api";
 import schema from "../../convex/schema";
 import type { AiCall } from "./ai-cost";
-import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, monthKey, utcDay } from "./plan-limits";
+import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_PROMPT_USD_PER_PROJECT_PER_DAY, monthKey, utcDay } from "./plan-limits";
 
 // The web server's side and the Convex side run together as written. Only the network is replaced.
 const backend = vi.hoisted(() => ({ client: null as unknown }));
@@ -39,6 +39,79 @@ async function ask(input: Partial<Parameters<typeof startAi>[0]> = {}) {
   const ai = await start(input);
   return ai.ok ? { ok: true as const, ...(await ai.run(() => completeWithFallback("Test", keys, models, prompt))) } : ai;
 }
+
+describe("a project's daily limit for its own prompts", () => {
+  const DAY = FREE_PROMPT_USD_PER_PROJECT_PER_DAY * 1_000_000;
+  // Two of these reservations fit in a day, a third does not.
+  const large: AiCall[] = [{ model: "gpt-4o-mini", input: ["x".repeat(99_000)], maxOutputTokens: 50_000 }];
+  const usage = (projectId: unknown) => t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).find((row) => row.projectId === projectId) ?? null);
+  const own = (projectId: string, input: Partial<Parameters<typeof startAi>[0]> = {}) => start({ projectId, ownPrompt: true, calls: large, ...input });
+  afterEach(() => { vi.useRealTimers(); });
+
+  test("stops one project at its share, also for calls at the same time, and leaves other projects and other features alone", async () => {
+    const [heavy, other] = [await project(), await project()];
+    const started = await Promise.all(Array.from({ length: 12 }, () => own(heavy)));
+    expect(started.filter((ai) => ai.ok)).toHaveLength(2);
+    const refused = started.find((ai) => !ai.ok);
+    expect(refused).toMatchObject({ ok: false, reason: "day", status: 429 });
+    expect(refused && !refused.ok && refused.error).toMatch(/free AI for today.*midnight UTC.*Add your own AI key/);
+    expect(await spent()).toBeLessThanOrEqual(DAY);
+    expect((await own(other)).ok).toBe(true);
+    for (const input of [{ check: true }, {}]) expect((await start({ projectId: heavy, ...input })).ok).toBe(true);
+    expect((await usage(heavy))?.used).toBe(1);
+  });
+
+  test("two projects at their limit every day of a month leave room in the shared budget", () => {
+    expect(2 * 31 * FREE_PROMPT_USD_PER_PROJECT_PER_DAY).toBeLessThan(FREE_AI_BUDGET_USD_PER_MONTH);
+  });
+
+  test("counts the real cost once a call is done, so cheap runs keep going", async () => {
+    const projectId = await project();
+    vi.stubGlobal("fetch", async () => answer(10, 4));
+    for (let run = 0; run < 5; run += 1) expect((await ask({ projectId, ownPrompt: true, calls: large })).ok).toBe(true);
+    expect((await usage(projectId))?.promptMicroUsd).toBe(await spent());
+    expect(await spent()).toBeLessThan(100);
+  });
+
+  test("starts over at midnight UTC, and a call that ends after midnight is booked on the day it began", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 0, 10, 23, 59), toFake: ["Date"] });
+    const projectId = await project();
+    const late = await own(projectId);
+    await own(projectId);
+    expect(await own(projectId)).toMatchObject({ ok: false, reason: "day" });
+    vi.setSystemTime(Date.UTC(2026, 0, 11, 0, 1));
+    expect((await own(projectId)).ok).toBe(true);
+    if (late.ok) await late.run(async () => null);
+    const rows = await t.run((ctx) => ctx.db.query("aiCheckUsage").collect());
+    const each = rows.find((row) => row.day === "2026-01-11")!.promptMicroUsd!;
+    expect(rows.find((row) => row.day === "2026-01-10")!.promptMicroUsd).toBe(each);
+  });
+
+  test("says when one prompt is larger than a whole day, and books nothing", async () => {
+    const projectId = await project();
+    const refused = await own(projectId, { calls: [{ model: "gpt-4o-mini", input: ["x".repeat(400_000)], maxOutputTokens: 1000 }] });
+    expect(refused).toMatchObject({ ok: false, reason: "size", status: 422 });
+    expect(!refused.ok && refused.error).toMatch(/too large.*shorter prompt.*add your own AI key/);
+    expect(await usage(projectId)).toBeNull();
+    expect(await spent()).toBe(0);
+  });
+
+  test("does not touch the day when the shared budget is what is used up", async () => {
+    const projectId = await project();
+    await spend(BUDGET);
+    expect(await own(projectId)).toMatchObject({ ok: false, reason: "budget" });
+    expect(await usage(projectId)).toBeNull();
+  });
+
+  test("does not limit a paid plan or a project's own key", async () => {
+    const [free, pro] = [await project(), await project({ planTier: "pro" })];
+    for (let run = 0; run < 4; run += 1) {
+      expect((await own(pro)).ok).toBe(true);
+      expect((await own(free, { own: { apiKey: "own" } })).ok).toBe(true);
+    }
+    expect(await spent()).toBe(0);
+  });
+});
 
 describe("the monthly budget for free AI", () => {
   test("books what a call really cost, not the estimate", async () => {

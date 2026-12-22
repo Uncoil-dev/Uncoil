@@ -146,6 +146,21 @@ test("URL-encoded text in a span's input and attributes is cleaned before it is 
   assert.ok(stored.includes(kept));
 });
 
+test("a full request of hostile text is cleaned in a bounded time", async () => {
+  const count = 400;
+  for (const part of ["{1token%2B ", "a2026-12-22%2B{, ", "%7B123412342026-12-22-", "password%3Da "]) {
+    const value = { stringValue: part.repeat(Math.ceil(1_200_000 / count / 3 / part.length)) };
+    const spans = Array.from({ length: count }, (_, i) => span({
+      spanId: `s${i}`, parentSpanId: "root", attributes: [{ key: "ai.input", value }, { key: "url.full", value }], status: { code: 2, message: value.stringValue },
+    }));
+    const start = performance.now();
+    const response = await exportSpans(spans);
+    const took = performance.now() - start;
+    assert.equal(response.status, 202);
+    assert.ok(took < 8000, `${part} took ${Math.round(took)}ms`);
+  }
+});
+
 test("status.message wins over the exception message", async () => {
   await exportSpans([
     span({

@@ -92,14 +92,15 @@ export function redactPlusCards(text: string): string {
   return text.replace(/(?<!\d)(?:\d{4}\+\d{4}\+\d{4}\+\d{4}|\d{4}\+\d{6}\+\d{4,5})(?!\d)/g, (run) => isCard(run.replaceAll("+", "")) ? CARD_MASK : run);
 }
 
+const digitBuffers = (size: number) => ({ plain: new Uint32Array(size), shifted: new Uint32Array(size), digits: new Uint8Array(size), starts: new Uint32Array(size), firsts: new Uint32Array(size) });
+// Most runs are short, and one text can hold very many of them, so those share their buffers. Each run is done with before the next is read.
+const SHORT_RUN = 256;
+const shortRun = digitBuffers(SHORT_RUN);
+
 /** Reads a run of digits once, so that asking about any stretch of it takes one step however long the run is. */
 function readDigits(run: string) {
   // The checksum doubles every second digit from the end, so there is one running total for each way to start.
-  const plain = new Uint32Array(run.length + 1);
-  const shifted = new Uint32Array(run.length + 1);
-  const digits = new Uint8Array(run.length);
-  const starts = new Uint32Array(run.length + 1);
-  const firsts = new Uint32Array(run.length + 1);
+  const { plain, shifted, digits, starts, firsts } = run.length < SHORT_RUN ? shortRun : digitBuffers(run.length + 1);
   let count = 0;
   let groups = 0;
   let inGroup = false;

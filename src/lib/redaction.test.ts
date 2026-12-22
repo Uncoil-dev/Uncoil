@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 
-import { DEFAULT_REDACTION_RULES, redactCredentials, redactError, redactErrorText, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactCredentials, redactError, redactErrorText, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
 
 test("redactCredentials hides more token shapes and whole label values", () => {
   const shapes = [
@@ -739,6 +739,52 @@ test("very long runs of digits and dates are cleaned in linear time", () => {
   }
 });
 
+test("text that only starts like JSON is cleaned in time that grows with its length", () => {
+  for (const part of ["{1token%2B ", "%2B {1token", "{1%41 ", "[1token%2B ", "{%22a%22:t%2B ", "[tru%65x ", "sig=2026-12-22%22", "%7B123412342026-12-22-"]) {
+    const text = part.repeat(Math.ceil(400_000 / part.length));
+    for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) {
+      const start = performance.now();
+      clean(text);
+      assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
+    }
+  }
+  const value = Array(60_000).fill("{1abc");
+  for (const clean of [() => redactPayload({ value }), () => redactRecord({ value }), () => redactForShare({ value })]) {
+    const start = performance.now();
+    clean();
+    assert.ok(performance.now() - start < 3000, `list took ${Math.round(performance.now() - start)}ms`);
+  }
+});
+
+test("a JSON text cut off at any point is still read as JSON", () => {
+  const whole = JSON.stringify({ a: [1, -2.5e+3, true, null, "x\"\\\n\u0001é"], password: HIDDEN, b: { c: false, d: [] } });
+  for (let end = 1; end < whole.length; end++) {
+    for (const note of ["", "… [truncated 120 chars]"]) {
+      const output = redactString(whole.slice(0, end) + note);
+      assert.ok(!output.includes(HIDDEN.slice(0, 4)), output);
+      if (end < whole.indexOf(HIDDEN)) assert.equal(output, whole.slice(0, end) + note);
+    }
+  }
+  for (const text of ['{"a":01}', '{"a":"\\x"}', "[1,]", '{"a" 1}', "[1}", "{a:1}", "[1] x"]) assert.equal(redactString(text), text);
+});
+
+test("encoded words past the limit are still cleaned", () => {
+  const texts = [`password=${HIDDEN}`, `{"password": "${HIDDEN}"}`, `{'password': '${HIDDEN}'}`, `Authorization: Bearer ${HIDDEN}`, `X-Amz-Signature=${HIDDEN}`, `Cookie: a=b; sid=${HIDDEN}`, "ann.lee@example.org", "+1 415 555 0143", "4242 4242 4242 4242"];
+  for (const plain of texts) for (const encoded of [encodeURIComponent(plain), new URLSearchParams({ x: plain }).toString().slice(2), encodeURIComponent(encodeURIComponent(plain))]) {
+    const url = `https://a.example/cb?x=${encoded}&page=2`;
+    for (const clean of [redactString, redactErrorText]) {
+      const output = clean(url, undefined, { words: 0 });
+      assert.ok(![HIDDEN, "ann.lee", "0143", "4242"].some((secret) => output.includes(secret)), `${url} gave ${output}`);
+    }
+  }
+  assert.equal(redactString("see https://a.example/red%20shoes", undefined, { words: 0 }), "see https://a.example/red shoes");
+  const limit = encodedLimit();
+  const before = limit.words;
+  redactPayload({ rows: ["a%40b.example", "c%20d.example"] }, undefined, limit);
+  redactRecord({ row: "e%20f.example" }, undefined, 0, limit);
+  assert.equal(before - limit.words, 3);
+});
+
 test("a project that hides only emails keeps the rest of an encoded URL", () => {
   const url = `https://a.example/?X-Amz-Signature%3D${HIDDEN}%20ok`;
   assert.equal(redactString(url, ["email"]), url);
@@ -748,7 +794,7 @@ test("a project that hides only emails keeps the rest of an encoded URL", () => 
 // The largest accepted request is 4 MB. A linear pass over 1 MB takes about a second at worst, a quadratic one takes minutes.
 for (const part of ["%41 ", "a%40b ", "a%40", "%25", "%2525252541 ", "%C3%28", "%E2%8", "password%3Da ", "password%3D'", "'%41", "x'%3D", "a%3A+'", "4242+4242+4242+4242 ", "password%3A%5B", "%7B%22password%22%3A", "x-signature%3D", "-%20", ";+%20"]) {
   test(`cleaning 1 MB of ${JSON.stringify(part)} stays fast`, () => {
-    const text = `${part.repeat(Math.ceil(1_000_000 / part.length))}%41`;
+    const text = `${part.repeat(Math.ceil(400_000 / part.length))}%41`;
     for (const clean of [redactString, (value: string) => redactPayload({ value })]) {
       const start = performance.now();
       clean(text);

@@ -9,7 +9,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactError, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactError, redactPayload, redactRecord } from "@/lib/redaction";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
@@ -158,6 +158,7 @@ async function handlePost(request: NextRequest) {
   payload.costUsd = cost.costUsd;
   if (payload.metadata || cost.source === "list" || cost.source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
   const redactionEnabled = project.redactionEnabled !== false;
+  const encoded = encodedLimit();
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 
   // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
@@ -183,14 +184,14 @@ async function handlePost(request: NextRequest) {
         projectId: projectDocId,
         projectDocId,
         spanType: payload.spanType,
-        input: redactionEnabled ? redactPayload(payload.input, redactionRules) : jsonString(payload.input),
-        output: redactionEnabled ? redactPayload(payload.output, redactionRules) : jsonString(payload.output),
-        attachments: redactionEnabled ? redactPayload(payload.attachments ?? [], redactionRules) : jsonString(payload.attachments ?? []),
+        input: redactionEnabled ? redactPayload(payload.input, redactionRules, encoded) : jsonString(payload.input),
+        output: redactionEnabled ? redactPayload(payload.output, redactionRules, encoded) : jsonString(payload.output),
+        attachments: redactionEnabled ? redactPayload(payload.attachments ?? [], redactionRules, encoded) : jsonString(payload.attachments ?? []),
         latencyMs: payload.latencyMs,
         costUsd: payload.costUsd ?? 0,
         modelId: payload.modelId ?? "",
         toolName: payload.toolName ?? "",
-        metadata: redactionEnabled ? redactRecord(payload.metadata ?? {}, redactionRules) : payload.metadata ?? {},
+        metadata: redactionEnabled ? redactRecord(payload.metadata ?? {}, redactionRules, 0, encoded) : payload.metadata ?? {},
         parentSpanId: payload.parentSpanId ?? "",
         sessionId: payload.sessionId ?? "",
         endUserId: payload.endUserId ?? "",
@@ -202,7 +203,7 @@ async function handlePost(request: NextRequest) {
         outputTokens: payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0),
         ttftMs: payload.ttftMs ?? Number(payload.metadata?.ttftMs ?? payload.metadata?.timeToFirstTokenMs ?? 0),
         retryCount: payload.retryCount ?? Number(payload.metadata?.retryCount ?? payload.metadata?.attempt ?? 0),
-        ...(redactionEnabled ? redactError(reported, redactionRules) : reported),
+        ...(redactionEnabled ? redactError(reported, redactionRules, encoded) : reported),
         isStreamChunk: payload.isStreamChunk ?? Boolean(payload.metadata?.isStreamChunk),
         streamSequence: payload.streamSequence ?? Number(payload.metadata?.streamSequence ?? 0),
         streamFinal: payload.streamFinal ?? Boolean(payload.metadata?.streamFinal ?? true),

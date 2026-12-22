@@ -15,7 +15,7 @@ import { LIST_PRICES } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactError, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactError, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
@@ -611,6 +611,8 @@ async function handlePost(request: NextRequest) {
   const projectDocId = project._id as Id<"projects">;
   const now = Date.now();
   const redactionEnabled = project.redactionEnabled !== false;
+  // One limit for the whole request, however many spans it holds.
+  const encoded = encodedLimit();
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 
   // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
@@ -686,8 +688,8 @@ async function handlePost(request: NextRequest) {
           projectId: projectDocId,
           projectDocId,
           spanType: isRootSpan ? (otelSpan.status?.code === 2 ? "error" : "run_end") : spanType,
-          input: redactionEnabled ? redactPayload(input, redactionRules) : jsonString(input),
-          output: redactionEnabled ? redactPayload(output, redactionRules) : jsonString(output),
+          input: redactionEnabled ? redactPayload(input, redactionRules, encoded) : jsonString(input),
+          output: redactionEnabled ? redactPayload(output, redactionRules, encoded) : jsonString(output),
           // A missing timestamp, or an end before the start (clock skew), gives 0 instead of a negative duration.
           latencyMs: nanoToMs(otelSpan.endTimeUnixNano) && nanoToMs(otelSpan.startTimeUnixNano)
             ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano))
@@ -695,7 +697,7 @@ async function handlePost(request: NextRequest) {
           costUsd: cost.costUsd,
           modelId,
           toolName: attrs.toolName ?? "",
-          metadata: redactionEnabled ? redactRecord(metadata, redactionRules) : metadata,
+          metadata: redactionEnabled ? redactRecord(metadata, redactionRules, 0, encoded) : metadata,
           parentSpanId: otelSpan.parentSpanId ?? "",
           insideRun: !isRootSpan || undefined,
           endedAtNano: otelSpan.endTimeUnixNano ? String(otelSpan.endTimeUnixNano) : undefined,
@@ -709,7 +711,7 @@ async function handlePost(request: NextRequest) {
           outputTokens,
           ttftMs: attrs.ttftMs ?? Number(attrs.metadata.ttftMs ?? 0),
           retryCount: attrs.retryCount ?? Number(attrs.metadata.retryCount ?? 0),
-          ...(redactionEnabled ? redactError(reported, redactionRules) : reported),
+          ...(redactionEnabled ? redactError(reported, redactionRules, encoded) : reported),
           isStreamChunk: attrs.isStreamChunk ?? false,
           streamSequence: attrs.streamSequence ?? 0,
           streamFinal: attrs.streamFinal ?? true,

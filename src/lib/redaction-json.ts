@@ -29,46 +29,90 @@ function nextChar(text: string, from: number) {
 // Size limits cut long payloads and leave a note like "… [truncated 120 chars]".
 const CUT_NOTE = /\s*…\s*\[(?:truncated|trimmed)[^\]\n]*\]\s*$/;
 
-function isJson(text: string) {
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
+const STRING_PART = /[^"\\\x00-\x1f]*/y;
+const ESCAPE = /\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})/y;
+const CUT_ESCAPE = /\\(?:u[0-9a-fA-F]{0,3})?$/y;
+const SCALAR = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+const CUT_NUMBER = /-(?:(?:0|[1-9]\d*)(?:\.|(?:\.\d+)?[eE][+-]?))?$|(?:0|[1-9]\d*)(?:\.|(?:\.\d+)?[eE][+-]?)$/y;
+const SPACE = /[ \t\r\n]*/y;
+
+function endOf(pattern: RegExp, text: string, from: number) {
+  pattern.lastIndex = from;
+  return pattern.test(text) ? pattern.lastIndex : -1;
+}
+
+/**
+ * Finds the characters that close a JSON object or list cut off at any point: "" when nothing is missing, undefined when the
+ * text is not JSON up to the cut. It reads the text once and never throws, because one request can hold many thousands of
+ * short texts that only start like JSON.
+ */
+function closeCutJson(text: string): string | undefined {
+  const open: string[] = [];
+  const close = (ending: string) => ending + open.reverse().join("");
+  // What may come next: a value, a key, the colon after a key, or a comma or closing bracket after a value.
+  let next: "value" | "key" | "colon" | "comma" = "value";
+  // Right after an opening bracket, the closing one may follow at once.
+  let isEmpty = false;
+  let at = 0;
+  while (true) {
+    at = endOf(SPACE, text, at);
+    if (at === text.length) {
+      if (next === "colon") return close(":null");
+      if (next === "comma" || isEmpty) return close("");
+      return close(next === "key" ? '"":null' : "null");
+    }
+    const char = text[at];
+    if ((char === "}" || char === "]") && (next === "comma" || isEmpty)) {
+      if (open.pop() !== char) return undefined;
+      at++;
+      if (!open.length) return endOf(SPACE, text, at) === text.length ? "" : undefined;
+      next = "comma";
+      isEmpty = false;
+    } else if (next === "comma" || next === "colon") {
+      if (char !== (next === "comma" ? "," : ":")) return undefined;
+      next = next === "comma" && open[open.length - 1] === "}" ? "key" : "value";
+      at++;
+    } else if (char === '"') {
+      const isKey: boolean = next === "key";
+      at = endOf(STRING_PART, text, at + 1);
+      while (text[at] === "\\") {
+        const after = endOf(ESCAPE, text, at);
+        if (after < 0) {
+          if (endOf(CUT_ESCAPE, text, at) < 0) return undefined;
+          const missing = text.length - at === 1 ? "\\" : "0".repeat(6 - (text.length - at));
+          return close(`${missing}"${isKey ? ":null" : ""}`);
+        }
+        at = endOf(STRING_PART, text, after);
+      }
+      if (at === text.length) return close(isKey ? '":null' : '"');
+      if (text[at] !== '"') return undefined;
+      at++;
+      next = isKey ? "colon" : "comma";
+      isEmpty = false;
+    } else if (next === "key") return undefined;
+    else if (char === "{" || char === "[") {
+      open.push(char === "{" ? "}" : "]");
+      next = char === "{" ? "key" : "value";
+      isEmpty = true;
+      at++;
+    } else {
+      if (!open.length) return undefined;
+      if (endOf(CUT_NUMBER, text, at) === text.length) return close("0");
+      const after = endOf(SCALAR, text, at);
+      if (after < 0) {
+        const rest = text.length - at < 5 ? text.slice(at) : "-";
+        const word = ["true", "false", "null"].find((item) => item.startsWith(rest));
+        return word && close(word.slice(rest.length));
+      }
+      at = after;
+      next = "comma";
+      isEmpty = false;
+    }
   }
 }
 
-/** Finds the characters that close a JSON text cut off at any point, or undefined when it is not JSON up to the cut. */
-function closeCutJson(text: string): string | undefined {
-  const open: string[] = [];
-  let cutString = false;
-  for (let at = 0; at < text.length; at++) {
-    const char = text[at];
-    if (char === "{" || char === "[") open.push(char === "{" ? "}" : "]");
-    else if (char === "}" || char === "]") {
-      if (open.pop() !== char) return undefined;
-    } else if (char === '"') {
-      at++;
-      while (at < text.length && text[at] !== '"') at += text[at] === "\\" ? 2 : 1;
-      cutString = at >= text.length;
-    }
-  }
-  if (!open.length) return undefined;
-  const closers = open.reverse().join("");
-  // What can be missing right at the cut: the rest of an escape, a value, a colon, or a word such as true.
-  const tails = cutString
-    ? ["", "\\", "0", "00", "000", "0000"].flatMap((escape) => [`${escape}"`, `${escape}":null`])
-    : ["", "null", ":null", '"":null', "0", ...["true", "false", "null"].flatMap((word) => [1, 2, 3, 4].map((from) => word.slice(from)).filter(Boolean))];
-  for (const tail of tails) {
-    try {
-      JSON.parse(text + tail + closers);
-      return tail + closers;
-    } catch {
-      // Try the next ending.
-    }
-  }
-  return undefined;
-}
+/** True for a complete JSON object or list. Unlike a failed `JSON.parse`, a "no" is quick. */
+export const isWholeJson = (text: string) => /^[{[]/.test(text) && closeCutJson(text) === "";
 
 /**
  * Cleans the values of a JSON text one by one, so a mask can never swallow a quote, an escape or a bracket.
@@ -79,17 +123,15 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
   if (!/^\s*[{[]\s*(?:["{[\]}\d-]|true|false|null|$)/.test(source)) return undefined;
   let text = source;
   let note = "";
-  let closing = "";
-  try {
-    JSON.parse(text);
-  } catch {
-    note = CUT_NOTE.exec(source.slice(-200))?.[0] ?? "";
+  const cut = CUT_NOTE.exec(source.slice(-200))?.[0];
+  // The note is not part of the JSON, unless the text is complete with it.
+  if (cut && closeCutJson(source) !== "") {
+    note = cut;
     text = source.slice(0, source.length - note.length);
-    const missing = note && isJson(text) ? "" : closeCutJson(text);
-    if (missing === undefined) return undefined;
-    closing = missing;
-    text += missing;
   }
+  const closing = closeCutJson(text);
+  if (closing === undefined) return undefined;
+  text += closing;
   const root: Frame = { array: true, key: "", labels: [], hint: outer, from: 0, leaves: 0, hidden: false, tokens: false, values: 0, onlyReasons: true };
   const leaves: Leaf[] = [];
   let frame = root;

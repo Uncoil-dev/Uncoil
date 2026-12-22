@@ -32,15 +32,16 @@ function Chart({ data, config }: { data: TracesData; config: WidgetConfig }) {
   const metric = METRICS[config.metric];
   const total = metric.total(stats);
   if (!stats.traces) return <p className="py-6 text-center text-xs text-[#6B7380]">No matching runs in this period.</p>;
-  const points = periods.map((period) => ({ label: period.label, title: period.title, value: period.unknown ? null : metric.bucket(period) }));
+  const points = periods.map((period) => ({ label: period.label, title: period.title, unknown: period.unknown, value: period.unknown ? null : metric.bucket(period) }));
   const headline = <div className="mb-2 flex items-baseline gap-2"><span className={`font-mono ${config.view === "number" ? "text-4xl" : "text-2xl"}`}>{total === null ? "–" : metric.format(total)}</span><span className="text-[11px] text-[#8B93A1]">{metric.unit}</span></div>;
-  if (config.view === "line") return <>{headline}<Lines label={config.title} format={metric.format} aLabel={metric.label} points={points.map((point) => ({ label: point.label, title: point.title, a: point.value, b: null }))} /></>;
+  if (config.view === "line") return <>{headline}<Lines label={config.title} format={metric.format} aLabel={metric.label} points={points.map((point) => ({ label: point.label, title: point.title, unknown: point.unknown, a: point.value, b: null }))} /></>;
   if (config.view === "bars") return <>{headline}<Columns label={config.title} format={metric.format} points={points} /></>;
-  const values = points.map((point) => point.value);
-  const max = Math.max(...values.map((value) => value ?? 0), 1e-9);
+  const max = Math.max(...points.map((point) => point.value ?? 0), 1e-9);
   return (
     <>{headline}
-      <div aria-hidden className="mt-3 flex h-8 items-end gap-px">{values.map((value, index) => <span key={index} className="min-w-px flex-1 bg-[#F4D44D]/70" style={{ height: value === null ? 0 : `${Math.max(4, (value / max) * 100)}%` }} />)}</div>
+      <div aria-hidden className="mt-3 flex h-8 items-end gap-px">{points.map(({ value, unknown }, index) => unknown
+        ? <span key={index} data-not-kept className="h-full min-w-px flex-1 bg-[#1A1F26]" />
+        : <span key={index} className="min-w-px flex-1 bg-[#F4D44D]/70" style={{ height: value === null ? 0 : `${Math.max(4, (value / max) * 100)}%` }} />)}</div>
     </>
   );
 }

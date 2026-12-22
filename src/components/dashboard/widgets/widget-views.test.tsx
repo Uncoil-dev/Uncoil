@@ -56,6 +56,10 @@ describe("charts over periods with no runs", () => {
     // The older days stay on the axis but are blank: the line covers only the last three days.
     const line = custom("runs", "line", 2, older);
     expect(line).toContain("Nov 29");
+    expect(line).toContain(">not kept</text>");
+    expect(custom("runs", "bars", 2, older)).toContain(">not kept</text>");
+    expect(custom("runs", "number", 2, older)).toContain("data-not-kept");
+    expect(custom("runs", "bars", null, older)).not.toContain("not kept");
     expect(line.match(/<polyline points="([^"]+)"/)?.[1]?.split(" ")).toHaveLength(3);
   });
 
@@ -65,5 +69,13 @@ describe("charts over periods with no runs", () => {
     const html = renderToStaticMarkup(<WidgetBody id="cost_daily" traces={traces} stats={data} scores={undefined} days={4} />);
     for (const label of ["Dec 1", "Dec 2", "Dec 3", "Dec 4"]) expect(html).toContain(label);
     expect(html).not.toContain("Dec 5");
+  });
+
+  it("uses fewer axis labels when they are long, so they do not run into each other", () => {
+    // 84 two-hour periods on the default 520px width: six "Dec 15, 4 AM" labels would overlap.
+    const week: Remote<TracesData> = { ...gappy, data: { ...gappy.data, range: { from: Date.UTC(2026, 11, 1), to: Date.UTC(2026, 11, 8) }, histogram: { bucketSeconds: 7200, buckets: [] } } };
+    const labels = [...custom("runs", "bars", null, week).matchAll(/<text x="([\d.]+)" y="164"[^>]*>([^<]+)<\/text>/g)].map((m) => ({ x: Number(m[1]), text: m[2]! }));
+    expect(labels.length).toBeGreaterThan(1);
+    for (let i = 1; i < labels.length; i++) expect(labels[i]!.x - labels[i - 1]!.x).toBeGreaterThan(labels[i]!.text.length * 5.4);
   });
 });

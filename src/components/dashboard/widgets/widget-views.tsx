@@ -23,17 +23,17 @@ function State({ remote, children }: { remote: Remote<unknown>; children: () => 
 function VolumeChart({ data }: { data: TracesData }) {
   const periods = usePeriods(data);
   return <><Headline value={compactNumber(data.stats.traces)} note={`runs, ${compactNumber(data.stats.errors)} failed`} />
-    <Columns label="Runs per period" format={compactNumber} extraLabel="failed" points={periods.map((p) => ({ label: p.label, title: p.title, value: p.unknown ? null : p.traces, extra: p.errors }))} /></>;
+    <Columns label="Runs per period" format={compactNumber} extraLabel="failed" points={periods.map((p) => ({ label: p.label, title: p.title, unknown: p.unknown, value: p.unknown ? null : p.traces, extra: p.errors }))} /></>;
 }
 function FailureChart({ data, share }: { data: TracesData; share: number }) {
   const periods = usePeriods(data);
   return <><Headline value={percent(share)} note={`${compactNumber(data.stats.errors)} of ${compactNumber(data.stats.traces)} runs`} />
-    <Columns label="Failure rate per period" format={percent} points={periods.map((p) => ({ label: p.label, title: p.title, value: errorShare(p.traces, p.errors) }))} /></>;
+    <Columns label="Failure rate per period" format={percent} points={periods.map((p) => ({ label: p.label, title: p.title, unknown: p.unknown, value: errorShare(p.traces, p.errors) }))} /></>;
 }
 function LatencyChart({ data }: { data: TracesData }) {
   const periods = usePeriods(data);
   return <><Headline value={duration(data.stats.p50DurationMs)} note={`typical, ${duration(data.stats.p95DurationMs)} for the slowest 5%`} />
-    <Lines label="Response time per period" format={duration} aLabel="Median" bLabel="Slowest 5%" points={periods.map((p) => ({ label: p.label, title: p.title, a: p.p50DurationMs, b: p.p95DurationMs }))} /></>;
+    <Lines label="Response time per period" format={duration} aLabel="Median" bLabel="Slowest 5%" points={periods.map((p) => ({ label: p.label, title: p.title, unknown: p.unknown, a: p.p50DurationMs, b: p.p95DurationMs }))} /></>;
 }
 function DailyCost({ data, days }: { data: StatsData; days: number }) {
   const keptDays = useContext(HistoryDays);
@@ -46,7 +46,8 @@ function DailyCost({ data, days }: { data: StatsData; days: number }) {
   const points = rows.map(({ day, totalCostUsd, spanCount }) => {
     const start = Date.parse(`${day}T00:00:00Z`);
     const label = new Date(start).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-    return { label, title: start + 86_400_000 > to ? `${label} (so far)` : label, value: !spanCount && beforeHistory(start, to, keptDays) ? null : totalCostUsd };
+    const unknown = !spanCount && beforeHistory(start, to, keptDays);
+    return { label, title: start + 86_400_000 > to ? `${label} (so far)` : label, unknown, value: unknown ? null : totalCostUsd };
   });
   return <><Headline value={compactCost(total)} note="in this period" /><Columns label="Cost per day" format={compactCost} points={points} /></>;
 }

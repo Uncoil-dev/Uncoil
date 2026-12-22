@@ -72,7 +72,7 @@ export default async function ComparisonPage({ params }: { params: Promise<{ slu
           <section id="full-comparison" aria-labelledby="full-title" className="scroll-mt-24 px-5 py-12 md:px-10 md:py-16">
             <div className={`${WRAP} grid gap-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-14`}>
               <h2 id="full-title" className={`${H3} lg:sticky lg:top-24 lg:self-start`}>{article.title}</h2>
-              <div className="max-w-3xl border-2 border-[#090909] bg-[#eceae3] p-6 md:p-10"><MarkdocRichText content={article.content} /></div>
+              <div className="min-w-0 max-w-3xl border-2 border-[#090909] bg-[#eceae3] p-6 md:p-10"><MarkdocRichText content={article.content} /></div>
             </div>
           </section>
         </PaperGround>

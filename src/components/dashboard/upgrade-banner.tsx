@@ -27,7 +27,8 @@ export function UpgradeBanner({ projectId }: { projectId: string }) {
   const ratio = usage.spans / plan.spanLimit;
 
   const next = usage.planTier === "free" && usage.trialAvailable ? "pro" : usage.planTier === "pro" ? "team" : null;
-  const refused = next !== null && known && !canPay;
+  // Checkout only takes the person who pays, so the upgrade link waits until we know it is them.
+  const hideUpgrade = next !== null && !canPay;
   const over = level !== "warn";
   const percent = Math.min(999, Math.round(ratio * 100));
   const message = `You've used ${percent}% of this month's ${plan.spans} spans on the ${plan.name} plan.`;
@@ -44,11 +45,11 @@ export function UpgradeBanner({ projectId }: { projectId: string }) {
         {level === "blocked"
           ? "New data is paused until next month or an upgrade."
           : over
-            ? `New data will pause soon.${refused ? "" : " Upgrade to keep everything coming in."}`
-            : refused ? null : "Upgrade before you run out."}
-        {usage.planTier === "free" && !refused ? ` ${trialLine()}.` : ""}
+            ? `New data will pause soon.${hideUpgrade ? "" : " Upgrade to keep everything coming in."}`
+            : hideUpgrade ? null : "Upgrade before you run out."}
+        {usage.planTier === "free" && !hideUpgrade ? ` ${trialLine()}.` : ""}
       </span>
-      {refused ? <RoleNote need="pay" className="!text-[#090909]" /> : <Link
+      {hideUpgrade ? (known ? <RoleNote need="pay" className="!text-[#090909]" /> : null) : <Link
         href={next ? pricingCheckoutHref(next, "monthly", projectId) : "/contact"}
         className="inline-flex items-center gap-2 bg-black px-3 py-2 uppercase tracking-[0.12em] text-white hover:bg-black/85"
       >

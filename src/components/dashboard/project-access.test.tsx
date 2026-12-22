@@ -102,7 +102,9 @@ describe("pages leave out what the person may not do", () => {
     state.usage = { spans: 50_000, planTier: "free", projects: 1, trialAvailable: true };
     const refused = show(page, admin);
     const allowed = show(page, creator);
+    const waiting = show(page, undefined);
     state.usage = undefined;
+    expect(waiting).not.toMatch(/plan=pro|role="note"|Upgrade before|Upgrade to keep/);
     expect(refused).not.toContain("plan=pro");
     expect(refused).toContain(PAY);
     expect(allowed).toContain("plan=pro");

@@ -35,8 +35,8 @@ export function UsageMeter({ projectId }: { projectId: string }) {
   const usage = useMonthlyUsage(projectId, isAuthenticated);
   const { canPay, known } = useProjectAccess(projectId);
 
-  if (!usage) return <div className="h-44 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
-  return <UsageMeterView refused={known && !canPay} usage={usage} projectId={projectId} />;
+  if (!usage || !known) return <div className="h-44 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
+  return <UsageMeterView refused={!canPay} usage={usage} projectId={projectId} />;
 }
 
 export function UsageMeterView({ usage, projectId, refused = false }: { refused?: boolean; usage: { spans: number; planTier: string; truncated?: boolean }; projectId?: string }) {

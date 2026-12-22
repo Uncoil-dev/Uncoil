@@ -106,7 +106,7 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-6 text-[#E8EAED]">
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 text-[#E8EAED]">
       {known && !canChange ? <RoleNote need="change" /> : null}
       {canChange ? <section id="new-automation" className="scroll-mt-24 border border-[#262C35] bg-[#0E1115] p-5">
         <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#7C8591]">New rule</p>
@@ -124,7 +124,7 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
       ) : rows.length === 0 ? (
         <EmptyState eyebrow="Automations" title="Let Uncoil act when something happens" why="Pick an event, say where it should go, and it runs on its own: post to Slack, call a webhook, queue a review." sample={<SampleFlow />} action={!canChange ? undefined : { label: "Write your first rule", onClick: () => { const form = document.getElementById("new-automation"); form?.scrollIntoView({ behavior: "smooth", block: "center" }); form?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true }); } }} />
       ) : (
-        <ul className="grid gap-3">
+        <ul className="grid grid-cols-1 gap-3">
           {rows.map((row) => {
             const t = triggerOf(row.eventSource);
             const a = actionOf(row.actionType);
@@ -184,7 +184,7 @@ export function NewAutomationForm({ projectId }: { projectId: string }) {
   const { canChange, known } = useProjectAccess(projectId);
   if (!canChange) return known ? <RoleNote need="change" className="mx-auto max-w-5xl" /> : null;
   return (
-    <div className="mx-auto grid max-w-5xl gap-6 text-[#E8EAED]">
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 text-[#E8EAED]">
       <section className="border border-[#262C35] bg-[#0E1115] p-5">
         <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#7C8591]">New rule</p>
         <Sentence

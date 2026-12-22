@@ -1,7 +1,7 @@
 """Optional Claude Agent SDK integration: tool hooks plus the message stream."""
 import uuid
 try:
-    from claude_agent_sdk import AssistantMessage, HookMatcher, ResultMessage, TextBlock
+    from claude_agent_sdk import AssistantMessage, HookMatcher, ResultMessage, TextBlock, ToolUseBlock
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[claude-agent] to use Claude Agent SDK tracing") from error
 from .integrations import Observation
@@ -14,7 +14,8 @@ class UncoilClaudeAgent:
         self.run_id, self.root_id = str(uuid.uuid4()), str(uuid.uuid4())
         self.root = None
         self.tools = {}
-        self.turn = None  # the latest model call, sent once the next message shows it is complete
+        self.turn = None  # the latest model call
+        self.turn_sent = False
         self.watching = False
 
     def _root(self, prompt=None):
@@ -75,22 +76,27 @@ class UncoilClaudeAgent:
         """Record one model call. Its price counts right away, and ingest takes it off the total the run reports at the end."""
         text = "".join(block.text for block in message.content if isinstance(block, TextBlock))
         step = self.turn
+        calls_tool = any(isinstance(block, ToolUseBlock) for block in message.content)
         if step and step.data["spanId"] == message.message_id:
             # The Agent SDK sends one message per content block, all with the id and usage of the same model call.
+            if self.turn_sent: return
             if self.options.get("capture_output") is not False: step.data["output"] += text
             if message.stop_reason: step.data["metadata"]["finishReason"] = message.stop_reason
+            if calls_tool: self._send_turn()
             return
         self._send_turn()
         step = Observation("claude-agent-sdk", message.model, "", self.options, dict(run_id=self.run_id, span_id=message.message_id or str(uuid.uuid4()), parent_span_id=self.root_id, type="llm_call", name=message.model, hold=True))
         step.data["metadata"]["costInRunTotal"] = True
-        self.turn = step
+        self.turn, self.turn_sent = step, False
         if message.usage: step.usage(message.usage, message.model)
         if message.stop_reason: step.data["metadata"]["finishReason"] = message.stop_reason
         step.finish(text, error=RuntimeError(str(message.error)) if message.error else None)
+        if calls_tool: self._send_turn()
 
     def _send_turn(self):
-        step, self.turn = self.turn, None
-        if step: step.send()
+        """Send the latest model call once it is complete: when it calls a tool (its text comes first), the next call starts or the run ends."""
+        if self.turn and not self.turn_sent: self.turn.send()
+        self.turn_sent = True
 
     def _result(self, message):
         root = self._root()

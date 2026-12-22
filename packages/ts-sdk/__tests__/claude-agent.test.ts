@@ -34,6 +34,7 @@ describe("UncoilClaudeAgent", () => {
     const items: any[] = [assistant("msg_1", "reading"), assistant("msg_1", ""), assistant("msg_2", "done")];
     items[0].message.content.pop();
     items[1].message.content.shift();
+    items[2].message.content.pop();
     for (const item of items) item.message.usage = usage;
     return items;
   };
@@ -52,10 +53,12 @@ describe("UncoilClaudeAgent", () => {
 
   it("sends a model call while the run is still going, and claims no total when there is none", async () => {
     const sent: number[] = [];
-    for await (const _ of new UncoilClaudeAgent({ client: telemetry }).watch(stream(twoBlockRun()))) sent.push(records.filter((r) => r.spanType === "llm_call").length);
-    // A call can span several messages, so it goes out when the next call starts.
-    expect(sent).toEqual([0, 0, 1]);
-    expect(records.filter((r) => r.spanType === "llm_call")).toHaveLength(2);
+    const last = assistant("msg_3", "last");
+    last.message.content.pop();
+    for await (const _ of new UncoilClaudeAgent({ client: telemetry }).watch(stream([...twoBlockRun(), last]))) sent.push(records.filter((r) => r.spanType === "llm_call").length);
+    // A call can span several messages, so it goes out when it calls a tool or the next call starts.
+    expect(sent).toEqual([0, 1, 1, 2]);
+    expect(records.filter((r) => r.spanType === "llm_call")).toHaveLength(3);
     expect(records.at(-1).metadata).not.toHaveProperty("costIncludesSteps");
   });
 

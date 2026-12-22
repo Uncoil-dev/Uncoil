@@ -18,8 +18,8 @@ export class UncoilClaudeAgent {
   private rootId = globalThis.crypto.randomUUID();
   private root?: Observation;
   private tools = new Map<string, Observation>();
-  /** The latest model call, sent once the next message shows it is complete. */
   private latest?: Observation;
+  private latestSent = false;
   private watching = false;
   constructor(private options: IntegrationOptions = {}) {}
 
@@ -90,11 +90,14 @@ export class UncoilClaudeAgent {
     const message: Value = m.message ?? {};
     const model = message.model ?? "";
     const text = (message.content ?? []).filter((block: Value) => block?.type === "text").map((block: Value) => block.text).join("");
+    const callsTool = (message.content ?? []).some((block: Value) => block?.type === "tool_use");
     const earlier = this.latest;
     if (earlier && earlier.id === message.id) {
       // The Agent SDK sends one message per content block, all with the id and usage of the same model call.
+      if (this.latestSent) return;
       if (this.options.captureOutput !== false) earlier.data.output = `${earlier.data.output}${text}`;
       if (message.stop_reason) earlier.data.metadata = { ...earlier.data.metadata, finishReason: message.stop_reason };
+      if (callsTool) this.sendTurn();
       return;
     }
     this.sendTurn();
@@ -103,14 +106,17 @@ export class UncoilClaudeAgent {
     });
     step.data.metadata = { ...step.data.metadata, costInRunTotal: true };
     this.latest = step;
+    this.latestSent = false;
     if (message.usage) step.usage(message.usage, model);
     if (message.stop_reason) step.data.metadata = { ...step.data.metadata, finishReason: message.stop_reason };
     step.finish(text, m.error ? new Error(String(m.error)) : undefined);
+    if (callsTool) this.sendTurn();
   }
 
+  /** Sends the latest model call once it is complete: when it calls a tool (its text comes first), the next call starts or the run ends. */
   private sendTurn() {
-    this.latest?.send();
-    this.latest = undefined;
+    if (!this.latestSent) this.latest?.send();
+    this.latestSent = true;
   }
 
   private result(m: Value) {

@@ -76,12 +76,12 @@ def test_a_model_call_is_sent_while_the_run_is_still_going():
 
     async def scenario():
         sent = []
-        async for _ in UncoilClaudeAgent(client=recorder).watch(stream(*two_block_run())): sent.append(len(kinds(recorder, "llm_call")))
+        async for _ in UncoilClaudeAgent(client=recorder).watch(stream(*two_block_run(), turn("last", message_id="msg_3"))): sent.append(len(kinds(recorder, "llm_call")))
         return sent
 
-    # A call can span several messages, so it goes out when the next call starts.
-    assert run(scenario()) == [0, 0, 1]
-    assert len(kinds(recorder, "llm_call")) == 2
+    # A call can span several messages, so it goes out when it calls a tool or the next call starts.
+    assert run(scenario()) == [0, 1, 1, 2]
+    assert len(kinds(recorder, "llm_call")) == 3
 
 
 def test_a_run_without_a_total_claims_none():

@@ -1,7 +1,7 @@
 /** What a run did before its final answer, cut to a size an AI judge can read. Text rules only, no model call. */
 import { MODEL_TYPES, partialChunk, startTime, TOOL_TYPES, type GroundingSpan } from "./answer-grounding.ts";
 import { redactJudgeText } from "./judge-redaction.ts";
-import { redactCredentials } from "./redaction.ts";
+import { redactCredentials, redactString } from "./redaction.ts";
 
 export type JudgeSpan = GroundingSpan & { errorMessage?: string };
 export type JudgeStep = { tool: string; input: string; output: string; error?: string };
@@ -23,9 +23,12 @@ function clip(text: string, max: number) {
   return `${text.slice(0, start)} [... ${text.length - max} characters left out ...] ${text.slice(text.length - (max - start))}`;
 }
 
+/** The usual rules, without the ones for numbers: those hide order numbers and dates a judge needs, and redactJudgeText has its own. */
+const TEXT_RULES = ["email", "api_key"];
+
 /** Text as the judge may see it: credentials and personal data hidden, then cut. In that order, because a cut can take away the words that give a secret away. */
 export function clean(text: string, max: number) {
-  return clip(redactJudgeText(redactCredentials(text)), max);
+  return clip(redactJudgeText(redactCredentials(redactString(text, TEXT_RULES))), max);
 }
 
 /** The tool steps of a run in order, and what its model was given. `endSpanId` is the step that holds the final answer. */

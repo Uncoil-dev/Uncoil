@@ -5,7 +5,7 @@ const store = vi.hoisted(() => ({ spans: [] as object[], labels: [] as Array<Rec
 vi.mock("@/lib/inngest", () => ({ inngest: { createFunction: () => ({}), send: async () => {} } }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: async (_name: unknown, args: { runIds: string[] }) => { store.flagged.push(...args.runIds); } }) }));
 vi.mock("@/lib/tinybird", () => ({ getSpansForRun: async () => store.spans, storedStepCount: async () => 7, insertRunLabels: async (rows: Array<Record<string, unknown>>) => { store.labels.push(...rows); } }));
-const { reportWrongAnswer } = await import("./judge-run");
+const { MAX_RUN_TO_GRADE_BYTES, reportWrongAnswer, runToGrade } = await import("./judge-run");
 
 const at = (second: number) => new Date(Date.UTC(2026, 11, 20, 12, 0, second)).toISOString();
 const span = (spanId: string, spanType: string, second: number, more = {}) => ({ spanId, spanType, createdAt: at(second), toolName: "", input: "", output: "", ...more });
@@ -40,6 +40,22 @@ describe("judgeRun", () => {
     expect(given.steps.at(-1)!.tool).toBe("tool59");
     expect(given.earlierStepsLeftOut).toBe(60 - MAX_JUDGE_STEPS);
     expect(JSON.stringify(given).length).toBeLessThan(40_000);
+  });
+});
+
+describe("runToGrade", () => {
+  it("leaves out the oldest steps when a run is too big, and says how many", async () => {
+    store.spans = [...Array.from({ length: 30 }, (_, i) => span(`t${i}`, "tool", i, { toolName: `tool${i}`, input: "予約".repeat(900), output: "確認".repeat(900) })), span("end", "run_end", 40, { output: "Done." })];
+    const text = (await runToGrade("p1", "r1"))!;
+    const given = JSON.parse(text);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_RUN_TO_GRADE_BYTES);
+    expect(given.steps.at(-1).tool).toBe("tool29");
+    expect(given.steps.length + given.earlierStepsLeftOut).toBe(30);
+  });
+
+  it("says why a failed run has no answer", async () => {
+    store.spans = [span("end", "run_end", 1, { input: "Refund me", errorMessage: "model overloaded" })];
+    expect(JSON.parse((await runToGrade("p1", "r1"))!)).toMatchObject({ output: "", error: "model overloaded" });
   });
 });
 

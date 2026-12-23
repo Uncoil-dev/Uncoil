@@ -8,7 +8,7 @@ import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactErrorText, redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { fixCheckFor } from "@/lib/fix-check";
-import { runToGrade, tryReportWrongAnswer } from "@/lib/judge-run";
+import { MAX_RUN_TO_GRADE_BYTES, runToGrade, tryReportWrongAnswer } from "@/lib/judge-run";
 import { listSteps, oneRowPerStep } from "@/lib/run-steps";
 import { isFailed } from "@/lib/trace-diff";
 import { getRunSummary, getSpansForRun, getStepsForRun, listTraces } from "@/lib/tinybird";
@@ -22,8 +22,6 @@ const MAX_TEXT = 300;
 const MAX_PAYLOAD_BYTES = 8192;
 const MAX_BODY_BYTES = 16_384;
 const MAX_OUTPUT_BYTES = 20_480;
-/** A whole run in one answer, so grading 20 runs stays far below the request limit. */
-const MAX_RUN_TO_GRADE_BYTES = 61_440;
 
 type Rpc = { id?: unknown; method?: string; params?: Record<string, unknown> };
 type Rules = string[] | undefined;
@@ -65,12 +63,12 @@ const TOOLS = [
   },
   {
     name: "list_ai_checks",
-    description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read each run with read_run_to_grade), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
+    description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read each run with read_run_to_grade, or with get_run and get_span for a check that is about single steps), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
     inputSchema: { type: "object", properties: { projectId: PROJECT_ID }, required: ["projectId"] },
   },
   {
     name: "read_run_to_grade",
-    description: "Read one finished run in a single call, in the shape the rubrics of the AI checks describe: input (what the person asked, sometimes empty), output (the final answer), conversation (what the model was given, with the question) and steps (each tool with what went in and came back, long texts shortened). Personal data is masked. Use it for grading; get_run and get_span show timings, errors and full step texts.",
+    description: "Read one finished run in a single call, for a check that grades the whole run: input (what the person asked, sometimes empty), output (the final answer), conversation (what the model was given, with the question) and steps (each tool with what went in and came back, long texts shortened). error is there when the run failed, and earlierStepsLeftOut says how many older steps are missing. Emails, phone numbers, keys and birth dates written in numbers are masked. get_run and get_span show timings and fuller step texts.",
     inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"] },
   },
   {

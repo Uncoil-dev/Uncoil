@@ -191,7 +191,8 @@ def test_package_version_matches_pyproject_and_ts_sdk(monkeypatch):
     pyproject = (root / "python-sdk" / "pyproject.toml").read_text()
     declared = re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1)
     ts_version = json.loads((root / "ts-sdk" / "package.json").read_text())["version"]
-    assert declared == ts_version
+    # A fix that only one SDK needs is released on its own, so the last number may differ.
+    assert declared.split(".")[:2] == ts_version.split(".")[:2]
 
     monkeypatch.setattr("importlib.metadata.version", lambda name: declared if name == "uncoil-sdk" else "x")
     reloaded = importlib.reload(uncoil.version)

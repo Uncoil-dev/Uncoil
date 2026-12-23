@@ -10,13 +10,15 @@ export type GradingProject = { id: string; name: string; origin: string };
 /** A name is typed by people, so it stays quoted on one line. */
 const quoted = (name: string) => JSON.stringify(name.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 100));
 
-/** Each project gets a tool connection of its own, so connecting one never changes another. */
-export const gradingServerName = (projectId: string) => `uncoil-${projectId.slice(0, 8)}`;
+/** Each project gets a tool connection of its own (ids share their first characters), so connecting one never changes another. */
+export const gradingServerName = (projectId: string) => `uncoil-${projectId.slice(0, 12)}`;
 
 /** The prompt that gives a coding agent the grading tools of one existing project. It never turns on tracing. */
 export function connectPrompt({ id, name, origin }: GradingProject) {
   const server = gradingServerName(id);
-  const file = `"$HOME/.uncoil/${id}.env"`;
+  // A folder per project and the default file name: Node itself reads an --env-file flag and stops when the file is not there yet.
+  const folder = `"$HOME/.uncoil/${id}"`;
+  const file = `"$HOME/.uncoil/${id}/.env.local"`;
   const url = `${origin}/api/mcp`;
   const region = Object.values(UNCOIL_REGIONS).find((item) => item.origin === origin);
   const target = !region ? ` --host ${origin}` : region.id === DEFAULT_UNCOIL_REGION ? "" : ` --region ${region.id}`;
@@ -24,11 +26,13 @@ export function connectPrompt({ id, name, origin }: GradingProject) {
   return `Connect yourself to my Uncoil project ${quoted(name)} (project id ${id}), so you can grade its AI checks. This only adds the grading tools: do not turn on tracing, do not create a project and do not change files in this folder. Follow the steps in order and stop to tell me if one fails. Never print the API key or ask me to paste it.
 
 1. If ${file} exists, go to step 3.
-2. Sign me in. Run this in the background, because it waits for me: npx -y @uncoil.dev/sdk login${target} --env-file ${file}
-   (Without Node: uvx --from "uncoil-sdk[login]" uncoil login${target} --env-file ${file})
+2. Sign me in. Run this in the background, because it waits for me: mkdir -p ${folder} && (cd ${folder} && npx -y @uncoil.dev/sdk login${target})
+   Without Node, run uvx --from "uncoil-sdk[login]" uncoil login${target} in that folder instead.
    Show me the web address and the code it prints. Tell me to choose the project ${quoted(name)} in the browser, not a new one. Ignore the "Next" hint it ends with.
 3. Check that you are on the right project. Run: grep -x "UNCOIL_PROJECT_ID=${id}" ${file}
    If it prints nothing, I chose another project. Delete that file, tell me, and stop.
+   Then check the key. Run: ${key}; curl -s -o /dev/null -w "%{http_code}" ${url} -H "Authorization: Bearer $KEY" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   If it prints 401, the key was revoked: delete that file and go back to step 2.
 4. Add the Uncoil tools for all folders, under the name ${server}. Read the key from the file inside the same command, as shown. If ${server} is already there, remove it first.
    - Claude Code: ${key}; claude mcp add --scope user --transport http ${server} ${url} --header "Authorization: Bearer $KEY"
    - Codex: codex mcp remove ${server}; ${key}; mkdir -p ~/.codex; printf '\\n[mcp_servers.${server}]\\nurl = "${url}"\\nhttp_headers = { Authorization = "Bearer %s" }\\n' "$KEY" >> ~/.codex/config.toml; chmod 600 ~/.codex/config.toml

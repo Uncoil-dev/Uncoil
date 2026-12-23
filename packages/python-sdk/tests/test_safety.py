@@ -688,6 +688,37 @@ print(client.flush(), sum(span["toolName"] == "left" for span in client.sent))
 """) == ["True", "400"]
 
 
+def test_reading_a_variable_in_the_garbage_collector_does_not_bring_back_a_freed_value():
+    # Up to Python 3.11 a read in the middle of a reset kept the old value in the variable's cache after it was freed.
+    assert run_script("""
+import contextvars, weakref
+from uncoil._collecting import Var
+
+var, others = Var("var", default=None), [Var(f"other-{number}", default=None) for number in range(6)]
+
+class Garbage:
+    pass
+
+def use():
+    for other in others:
+        other.set(1)
+    left_over = 0
+    for threshold in (31, 53, 97, 211):
+        gc.set_threshold(threshold)
+        for _ in range(10_000):
+            garbage = Garbage()
+            garbage.me = garbage
+            weakref.finalize(garbage, var.get)
+            undo = var.set(Garbage())
+            var.reset(undo)
+            del undo
+            left_over += var.get() is not None
+    print(left_over)
+
+contextvars.Context().run(use)
+""") == ["0"]
+
+
 def test_a_step_ended_by_the_garbage_collector_never_waits_for_a_lock_its_thread_holds():
     assert run_script("""
 def work():

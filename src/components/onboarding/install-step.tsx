@@ -7,7 +7,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { captureAnalytics } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
 
-import { QuickstartGuide } from "@/components/dashboard/quickstart-guide";
+import { QuickstartGuide, type Method } from "@/components/dashboard/quickstart-guide";
 import { ConnectionCheck, type ProbeState } from "@/components/onboarding/connection-check";
 import { EmailSetupCard } from "@/components/onboarding/email-setup-card";
 import { useFirstFailure } from "@/components/onboarding/first-failure";
@@ -32,6 +32,8 @@ export function InstallStep() {
   const [fallbackName, setFallbackName] = useState(FALLBACK_PROJECT_NAME);
   const [apiKey, setApiKey] = useState("");
   const [startOn, setStartOn] = useState<ReturnType<typeof startingSetupMethod>>("agent");
+  // Follows the choice in the guide.
+  const [method, setMethod] = useState<Method | null>(null);
   const capturedFirstTrace = useRef(false);
   const { data: session } = authClient.useSession();
   const region = getUncoilRegion(getDeploymentRegion());
@@ -123,8 +125,9 @@ export function InstallStep() {
 
   const projectReady = !projectId || onboardingState === null ? "fail" : onboardingState === undefined ? "checking" : "pass";
 
-  // The connection test and the usual causes are about code and .env files. A phone agent has neither, and its first call takes minutes to arrive.
-  const listening = (voice: boolean) => (
+  const voice = projectId !== "" && (method ?? startOn) === "voice";
+  // The setup email, the connection test and the usual causes are about code and .env files. A phone agent has neither, and its first call takes minutes to arrive.
+  const listening = (
     <>
       <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} voice={voice} />
       {voice ? null : <ConnectionCheck apiKey={liveKey} projectReady={projectReady} elapsed={elapsed} probeState={probeState} onProbeState={setProbeState} />}
@@ -143,10 +146,10 @@ export function InstallStep() {
   }
   return projectId ? (
     <>
-      <EmailSetupCard projectId={projectId} lang={onboardingState?.onboardingSdk === "typescript" ? "typescript" : "python"} />
-      <QuickstartGuide projectId={projectId} apiKey={liveKey} startOn={startOn} aside={(method) => listening(method === "voice")} />
+      {voice ? null : <EmailSetupCard projectId={projectId} lang={onboardingState?.onboardingSdk === "typescript" ? "typescript" : "python"} />}
+      <QuickstartGuide projectId={projectId} apiKey={liveKey} startOn={startOn} onMethod={setMethod} aside={listening} />
     </>
   ) : (
-    <div className="max-w-xl space-y-4">{listening(false)}</div>
+    <div className="max-w-xl space-y-4">{listening}</div>
   );
 }

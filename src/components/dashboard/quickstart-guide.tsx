@@ -107,7 +107,7 @@ export function lastStepHref(projectId: string, runId?: string) {
 }
 
 /** The setup guide as a full page body: a step rail, the current step, and a side column for status and help. */
-export function QuickstartGuide({ projectId, apiKey, startOn = "agent", aside }: { projectId: string; apiKey?: string; startOn?: Method; aside?: React.ReactNode | ((method: Method) => React.ReactNode) }) {
+export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod, aside }: { projectId: string; apiKey?: string; startOn?: Method; /** Called when another way to connect is picked, so the page around the guide can follow. */ onMethod?: (method: Method) => void; aside?: React.ReactNode }) {
   const reduce = useReducedMotion();
   const region = getUncoilRegion(getDeploymentRegion());
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
@@ -182,7 +182,7 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", aside }:
               <div className="space-y-5">
                 <div className="grid gap-3 sm:grid-cols-2">
                   {METHODS.map(({ id: value, label, does, shows }) => (
-                    <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`flex flex-col border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
+                    <button key={value} type="button" onClick={() => { setMode(value); onMethod?.(value); }} aria-pressed={mode === value} className={`flex flex-col border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
                       <span className="block font-mono text-[12px] uppercase tracking-[0.14em] text-[#E6E9EE]">{label}</span>
                       <span className="mt-1 block font-sans text-[13px] leading-5 text-[#8B93A1]">{does}</span>
                       <span className="mt-3 block font-sans text-[13px] leading-5 text-[#E6E9EE]"><span className="block text-[#8B93A1]">You will see</span>{shows}</span>
@@ -262,7 +262,7 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", aside }:
         </motion.section>
 
         <div className="min-w-0 space-y-4 lg:col-span-2 xl:col-span-1">
-          {typeof aside === "function" ? aside(mode) : aside}
+          {aside}
           <section className="border border-[#1F242C] bg-[#0E1115] p-4">
             <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">Stuck?</h2>
             <p className="mt-2 font-sans text-[13px] leading-5 text-[#8B93A1]">The full guide covers frameworks, environments and troubleshooting.</p>

@@ -51,7 +51,7 @@ export const summary = query({
       dailyLimit: aiCheckDailyLimit(planTier),
       usedToday: freeToday?.used ?? 0,
       aiOn: hostedAiOn(project),
-      aiPaused: await budgetUsedUp(ctx, now),
+      aiPaused: await budgetUsedUp(ctx, project, now),
       // Set while calls that time out or come back empty use a check, because no more can be given back.
       returnsPaused: !(await canGiveBack(ctx, project, now)),
       topupChecksLeft: topups.filter((topup) => topup.expiresAt > now).reduce((sum, topup) => sum + topup.remaining, 0),

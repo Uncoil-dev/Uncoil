@@ -24,9 +24,9 @@ describe("aiCheckStatus", () => {
   });
 
   it("reads Paused on every plan, says why and keeps the balance, when the month's AI budget is used up", () => {
-    const paused: AiCheckSummary = { ...pro(0, 0), planTier: "free", level: 0, monthlyLimit: null, dailyLimit: 50, usedToday: 3, aiPaused: true };
+    const paused: AiCheckSummary = { ...pro(0, 0), planTier: "free", level: 0, monthlyLimit: null, dailyLimit: 50, usedToday: 3, aiPaused: "everyone" };
     expect(aiCheckStatus(paused)).toMatchObject({ used: 3, ownLeft: 47, status: "Paused" });
-    expect(aiCheckStatus({ ...pro(10, 500), aiPaused: true })).toMatchObject({ ownLeft: 6_990, status: "Paused" });
+    expect(aiCheckStatus({ ...pro(10, 500), aiPaused: "everyone" })).toMatchObject({ ownLeft: 6_990, status: "Paused" });
     expect(renderToStaticMarkup(createElement(AiChecksBillingView, { summary: paused, projectId: "p1", forSale: true }))).toMatch(/paused until the 1st[\s\S]*Add your own AI key/);
   });
 });

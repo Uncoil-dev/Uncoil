@@ -904,14 +904,25 @@ export default defineSchema({
   aiCheckBudget: defineTable({
     month: v.string(),
     microUsd: v.optional(v.number()),
+    failures: v.optional(v.number()), // server errors of the AI service in a row, across all projects
+    downUntil: v.optional(v.number()), // no calls until then, after several of those
+    returnedMicroUsd: v.optional(v.number()), // no longer written; rows from an earlier version can still have it
     used: v.optional(v.number()), // a count of checks, on months from before the budget was kept in money
   }).index("by_month", ["month"]),
+
+  // How much of that month each account has used: the project owner's id, or "site" for the chat on the public website.
+  aiAccountBudget: defineTable({
+    month: v.string(),
+    account: v.string(),
+    microUsd: v.number(),
+  }).index("by_month_and_account", ["month", "account"]),
 
   // AI calls that are still running: the money set aside for them, and the AI check to give back when no answer comes.
   // The row goes when the call ends, so a call is settled and a check given back only once.
   aiBudgetHolds: defineTable({
     month: v.string(),
     microUsd: v.number(),
+    account: v.optional(v.string()), // whose share it counts toward; unset on calls that began before shares
     daily: v.optional(v.object({ projectId: v.id("projects"), day: v.string(), use: v.union(v.literal("prompts"), v.literal("tests")) })), // set when the call also counts toward that project's day
     check: v.optional(v.object({
       projectId: v.id("projects"),

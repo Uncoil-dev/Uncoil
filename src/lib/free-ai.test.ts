@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../convex/_generated/api";
 import schema from "../../convex/schema";
 import type { AiCall } from "./ai-cost";
-import { AI_BUDGET_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_AI_USD, monthKey, utcDay } from "./plan-limits";
+import { AI_ACCOUNT_USD_PER_MONTH, AI_BUDGET_USD_PER_MONTH, AI_SITE_CHAT_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_AI_USD, monthKey, utcDay } from "./plan-limits";
 
 // The web server's side and the Convex side run together as written. Only the network is replaced.
 const backend = vi.hoisted(() => ({ client: null as unknown }));
@@ -364,7 +364,56 @@ describe("the monthly budget for all AI on our key", () => {
     expect(refused).toMatchObject({ ok: false, reason: "budget", status: 429 });
     expect(!refused.ok && refused.error).toMatch(/paused until the 1st.*Add your own AI key/);
     expect(await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).toHaveLength(0);
-    expect((await owner.query(api.aiChecks.summary, { projectId })).aiPaused).toBe(true);
+    expect((await owner.query(api.aiChecks.summary, { projectId })).aiPaused).toBe("everyone");
+  });
+
+  test("one account gets a share of it on every plan, counted over all its projects, and others carry on", async () => {
+    const calls: AiCall[] = [{ model: "gpt-4o-mini", input: ["x"], maxOutputTokens: 1000 }];
+    const SHARE = AI_ACCOUNT_USD_PER_MONTH * 1_000_000;
+    const projects = [await project(), await project({ planTier: "pro" }), await project({ planTier: "enterprise" })];
+    await t.run((ctx) => ctx.db.insert("aiAccountBudget", { month: month(), account: "owner", microUsd: SHARE - 700 }));
+    const inputs = [...projects.flatMap((projectId) => [{ projectId }, { projectId, check: true }]), {}];
+    const first = await start({ projectId: projects[1], calls });
+    expect(first.ok).toBe(true);
+    for (const input of inputs) {
+      const refused = await start({ ...input, calls });
+      expect(refused).toMatchObject({ ok: false, reason: "account", status: 429 });
+      expect(!refused.ok && refused.error).toMatch(/This account has used its share.*no AI check was used.*Add your own AI key/);
+    }
+    expect((await owner.query(api.aiChecks.summary, { projectId: projects[1]! })).aiPaused).toBe("account");
+    const other = await t.run((ctx) => ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Q", clerkUserId: "someone" }));
+    expect((await start({ convex: t.withIdentity({ subject: "someone" }) as never, projectId: other, check: true, calls })).ok).toBe(true);
+    // The real cost replaces what was set aside in the share too.
+    if (first.ok) await first.run(async () => null, () => true);
+    expect((await start({ projectId: projects[0], calls })).ok).toBe(true);
+  });
+
+  test("naming someone else's project does not spend their share", async () => {
+    const projectId = await project();
+    expect((await start({ convex: t.withIdentity({ subject: "stranger", orgId: "org-two" }) as never, projectId })).ok).toBe(false);
+    expect(await t.run((ctx) => ctx.db.query("aiAccountBudget").collect())).toEqual([]);
+  });
+
+  test("the chat on the public website has a small share of its own", async () => {
+    await t.run((ctx) => ctx.db.insert("aiAccountBudget", { month: month(), account: "site", microUsd: AI_SITE_CHAT_USD_PER_MONTH * 1_000_000 }));
+    expect(await start({ convex: t as never })).toMatchObject({ ok: false, reason: "account" });
+    expect((await start({ projectId: await project() })).ok).toBe(true);
+  });
+
+  test("waits a minute after five server errors in a row, and an answer in between starts the count over", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const down = async () => Response.json({ error: { message: "down" } }, { status: 500 });
+      const once = async (reply: () => Promise<Response>) => { vi.stubGlobal("fetch", vi.fn(reply)); return ask(); };
+      for (let i = 0; i < 4; i += 1) await once(down);
+      expect(await once(async () => answer(10, 4))).toMatchObject({ ok: true, text: "ok" });
+      for (let i = 0; i < 5; i += 1) await once(down);
+      const booked = await spent();
+      expect(await once(async () => answer(10, 4))).toMatchObject({ ok: false, reason: "down", status: 503 });
+      expect([await spent(), vi.mocked(globalThis.fetch).mock.calls.length]).toEqual([booked, 0]);
+      vi.setSystemTime(Date.now() + 61_000);
+      expect(await once(async () => answer(10, 4))).toMatchObject({ ok: true, text: "ok" });
+    } finally { vi.useRealTimers(); }
   });
 
   test("stops every plan and prepaid checks when it is full, takes nobody's checks, and leaves a project's own key alone", async () => {

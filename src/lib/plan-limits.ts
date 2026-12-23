@@ -181,6 +181,15 @@ export const FREE_AI_CHECKS_PER_DAY = 50;
 export const AI_BUDGET_USD_PER_MONTH = 5;
 
 /**
+ * The most one account may use of that month, in US dollars, on any plan. All projects of the same owner count together, so one
+ * account can't use up the AI of everyone else, and more projects don't give more.
+ */
+export const AI_ACCOUNT_USD_PER_MONTH = 1;
+
+/** The most the chat on the public website may use of that month, in US dollars. Its visitors have no account. */
+export const AI_SITE_CHAT_USD_PER_MONTH = 0.5;
+
+/**
  * The most one Free project may spend per UTC day on Uncoil's model key, in US dollars, where a person picks the model and writes the
  * prompt: `prompts` is the playground and experiments, `tests` is test-set runs, which also take free AI checks. The two are apart so
  * that playground use never takes away the free checks. They keep one person from using up the shared monthly budget: with the two
@@ -207,6 +216,9 @@ export function freeSizeMessage(use: FreeDailyUse) {
 
 /** Shown when the month's AI budget has no room left for a call. */
 export const AI_BUDGET_MESSAGE = "Uncoil's AI is paused until the 1st: we have reached the most we spend on it in a month. That's our limit, not yours, and no AI check was used. Add your own AI key in Project settings to carry on now.";
+
+/** Shown when the account has used its own share of the month's AI budget. */
+export const AI_ACCOUNT_BUDGET_MESSAGE = "This account has used its share of Uncoil's AI for this month, so it is paused until the 1st. The share counts all projects of the same owner, and no AI check was used. Add your own AI key in Project settings to carry on now.";
 
 /** Shown for a model whose price is unknown, so its cost cannot be limited. */
 export const UNPRICED_MODEL_MESSAGE = "This model has no known price, so it can't run on Uncoil's AI. Pick another model, or add your own AI key in Project settings.";

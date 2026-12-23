@@ -124,7 +124,7 @@ export function AiChecksBillingView({ summary, projectId, forSale, onAlertsChang
 
       {summary.aiPaused ? (
         <p className="mt-4 text-sm text-[#E6E9EE]">
-          Uncoil&apos;s AI is paused until the 1st: we have reached the most we spend on it in a month. That&apos;s our limit, not yours. No checks are used meanwhile, and top-ups stay on your account. <Link href={`/dashboard/${projectId}/settings/llm-connections`} className="underline">Add your own AI key</Link> to carry on now.
+          {summary.aiPaused === "account" ? "Uncoil's AI is paused until the 1st: this account has used its share for the month, counted over all projects of the same owner." : "Uncoil's AI is paused until the 1st: we have reached the most we spend on it in a month. That's our limit, not yours."} No checks are used meanwhile, and top-ups stay on your account. <Link href={`/dashboard/${projectId}/settings/llm-connections`} className="underline">Add your own AI key</Link> to carry on now.
         </p>
       ) : null}
 

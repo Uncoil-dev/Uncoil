@@ -3,35 +3,56 @@ import { internalMutation, mutation, type MutationCtx, type QueryCtx } from "./_
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownedProjects, projectOwner } from "./billingAccounts";
 import { requireServer } from "./serverAuth";
-import { AI_BUDGET_USD_PER_MONTH, FREE_DAILY_AI_USD, FREE_MAX_PROJECTS, monthKey, UNANSWERED_CHECKS_PER_DAY, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
+import { AI_ACCOUNT_USD_PER_MONTH, AI_BUDGET_USD_PER_MONTH, AI_SITE_CHAT_USD_PER_MONTH, FREE_DAILY_AI_USD, FREE_MAX_PROJECTS, monthKey, UNANSWERED_CHECKS_PER_DAY, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 
 const BUDGET_MICRO_USD = AI_BUDGET_USD_PER_MONTH * 1_000_000;
 const dayMicroUsd = (use: FreeDailyUse) => Math.round(FREE_DAILY_AI_USD[use] * 1_000_000);
 
 /** Whether an AI call on Uncoil's key may run. The hold must be settled when the call ends. An old web server gets no hold to settle for a check. */
-export type AiGrant = { ok: true; holdId: Id<"aiBudgetHolds"> } | { ok: false; reason: "off" | "checks" | "budget" | "price" | "day" | "size" };
+export type AiGrant = { ok: true; holdId: Id<"aiBudgetHolds"> } | { ok: false; reason: "off" | "checks" | "budget" | "account" | "down" | "price" | "day" | "size" };
 
 function monthBudget(ctx: QueryCtx, month: string) {
   return ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
 }
 
-/** Why a call that costs at most `maxMicroUsd` can't run this month, or null when the budget has room. `null` as a cost means the model has no known price. */
-export async function budgetRefusal(ctx: QueryCtx, maxMicroUsd: number | null, now: number): Promise<"price" | "budget" | null> {
+/** The chat on the public website, whose visitors have no account. */
+export const SITE_CHAT = "site";
+const accountMicroUsd = (account: string) => (account === SITE_CHAT ? AI_SITE_CHAT_USD_PER_MONTH : AI_ACCOUNT_USD_PER_MONTH) * 1_000_000;
+
+/** The account a project's AI use counts toward. */
+export const budgetAccount = (project: Doc<"projects">) => projectOwner(project) ?? project._id;
+
+function accountBudget(ctx: QueryCtx, month: string, account: string) {
+  return ctx.db.query("aiAccountBudget").withIndex("by_month_and_account", (q) => q.eq("month", month).eq("account", account)).unique();
+}
+
+/** After this many server errors of the AI service in a row, calls wait a moment. Each failed call books what it may have cost, so a long outage would otherwise use up the month. */
+const FAILURES_BEFORE_PAUSE = 5;
+const PAUSE_MS = 60_000;
+
+/**
+ * Why a call that costs at most `maxMicroUsd` can't run for this account now, or null when it can. `null` as a cost means the model has no known price.
+ * `down` is the short wait after several server errors in a row, `account` the account's own share and `budget` the limit for everyone.
+ */
+export async function budgetRefusal(ctx: QueryCtx, account: string, maxMicroUsd: number | null, now: number): Promise<"price" | "down" | "budget" | "account" | null> {
   if (maxMicroUsd === null) return "price";
   if (!Number.isFinite(maxMicroUsd) || maxMicroUsd < 0) throw new Error("A cost estimate must be zero or more");
-  const budget = await monthBudget(ctx, monthKey(new Date(now)));
-  return (budget?.microUsd ?? 0) + maxMicroUsd > BUDGET_MICRO_USD ? "budget" : null;
+  const month = monthKey(new Date(now));
+  const budget = await monthBudget(ctx, month);
+  if ((budget?.downUntil ?? 0) > now) return "down";
+  if ((budget?.microUsd ?? 0) + maxMicroUsd > BUDGET_MICRO_USD) return "budget";
+  return ((await accountBudget(ctx, month, account))?.microUsd ?? 0) + maxMicroUsd > accountMicroUsd(account) ? "account" : null;
 }
 
 /**
- * Sets the most a call can cost aside in the month's budget for all AI on Uncoil's key, or refuses when it does not fit.
+ * Sets the most a call can cost aside in the month's budget for all AI on Uncoil's key and in the account's share of it, or refuses when it does not fit.
  * The reservation counts as spent at once, so calls at the same time cannot pass the budget together, and a call
  * that never reports back stays counted.
  * With `daily` the call must also fit in what is left of that project's and its owner's day for that use.
  */
-export async function holdBudget(ctx: MutationCtx, maxMicroUsd: number | null, now: number, daily?: { project: Doc<"projects">; use: FreeDailyUse }): Promise<AiGrant> {
+export async function holdBudget(ctx: MutationCtx, account: string, maxMicroUsd: number | null, now: number, daily?: { project: Doc<"projects">; use: FreeDailyUse }): Promise<AiGrant> {
   if (daily && maxMicroUsd !== null && maxMicroUsd > dayMicroUsd(daily.use)) return { ok: false, reason: "size" };
-  const reason = await budgetRefusal(ctx, maxMicroUsd, now);
+  const reason = await budgetRefusal(ctx, account, maxMicroUsd, now);
   if (reason || maxMicroUsd === null) return { ok: false, reason: reason ?? "price" };
   if (daily) {
     const counter = `${daily.use}MicroUsd` as const;
@@ -42,7 +63,10 @@ export async function holdBudget(ctx: MutationCtx, maxMicroUsd: number | null, n
   const budget = await monthBudget(ctx, month);
   if (budget) await ctx.db.patch(budget._id, { microUsd: (budget.microUsd ?? 0) + maxMicroUsd });
   else await ctx.db.insert("aiCheckBudget", { month, microUsd: maxMicroUsd });
-  return { ok: true, holdId: await ctx.db.insert("aiBudgetHolds", { month, microUsd: maxMicroUsd, daily: daily && { projectId: daily.project._id, day: utcDay(now), use: daily.use } }) };
+  const share = await accountBudget(ctx, month, account);
+  if (share) await ctx.db.patch(share._id, { microUsd: share.microUsd + maxMicroUsd });
+  else await ctx.db.insert("aiAccountBudget", { month, account, microUsd: maxMicroUsd });
+  return { ok: true, holdId: await ctx.db.insert("aiBudgetHolds", { month, microUsd: maxMicroUsd, account, daily: daily && { projectId: daily.project._id, day: utcDay(now), use: daily.use } }) };
 }
 
 function projectDay(ctx: QueryCtx, projectId: Id<"projects">, day: string) {
@@ -78,9 +102,12 @@ export async function addToFreeDay(ctx: MutationCtx, project: Doc<"projects">, c
 /** Less than this left counts as used up on the Billing page: about one long AI check. */
 const NEARLY_EMPTY_MICRO_USD = 20_000;
 
-export async function budgetUsedUp(ctx: QueryCtx, now: number) {
-  const budget = await monthBudget(ctx, monthKey(new Date(now)));
-  return BUDGET_MICRO_USD - (budget?.microUsd ?? 0) < NEARLY_EMPTY_MICRO_USD;
+/** Which limit has paused a project's AI until the 1st, if any. */
+export async function budgetUsedUp(ctx: QueryCtx, project: Doc<"projects">, now: number): Promise<false | "everyone" | "account"> {
+  const month = monthKey(new Date(now));
+  const account = budgetAccount(project);
+  if (BUDGET_MICRO_USD - ((await monthBudget(ctx, month))?.microUsd ?? 0) < NEARLY_EMPTY_MICRO_USD) return "everyone";
+  return accountMicroUsd(account) - ((await accountBudget(ctx, month, account))?.microUsd ?? 0) < NEARLY_EMPTY_MICRO_USD && "account";
 }
 
 /** Adds to the project's per-day counter for the Billing usage chart. */
@@ -129,7 +156,15 @@ async function settleHold(ctx: MutationCtx, holdId: Id<"aiBudgetHolds">, microUs
   const hold = await ctx.db.get(holdId);
   if (!hold) return;
   const budget = await monthBudget(ctx, hold.month);
-  if (budget) await ctx.db.patch(budget._id, { microUsd: Math.max(0, (budget.microUsd ?? 0) - hold.microUsd + microUsd) });
+  // A call that was turned away and may still cost something ended in a server error; one turned away for free says nothing about the service.
+  const failures = noAnswer === undefined ? 0 : (budget?.failures ?? 0) + (noAnswer === "refused" && microUsd > 0 ? 1 : 0);
+  if (budget) await ctx.db.patch(budget._id, {
+    microUsd: Math.max(0, (budget.microUsd ?? 0) - hold.microUsd + microUsd),
+    failures,
+    ...(failures >= FAILURES_BEFORE_PAUSE && failures > (budget.failures ?? 0) ? { downUntil: Date.now() + PAUSE_MS } : {}),
+  });
+  const share = hold.account && await accountBudget(ctx, hold.month, hold.account);
+  if (share) await ctx.db.patch(share._id, { microUsd: Math.max(0, share.microUsd - hold.microUsd + microUsd) });
   const usage = hold.daily && await projectDay(ctx, hold.daily.projectId, hold.daily.day);
   if (hold.daily && usage) await ctx.db.patch(usage._id, { [`${hold.daily.use}MicroUsd`]: Math.max(0, (usage[`${hold.daily.use}MicroUsd`] ?? 0) - hold.microUsd + microUsd) });
   if (hold.check && noAnswer) await giveBackCheck(ctx, hold.check, hold.month, noAnswer, Date.now());

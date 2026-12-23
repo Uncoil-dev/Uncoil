@@ -1,4 +1,5 @@
-import { currentTraceContext, wasAborted } from "../index";
+import { currentTraceContext } from "../index";
+import { wasAborted } from "../aborted";
 import { errorField, observation, type IntegrationOptions } from "./observation";
 
 type Value = Record<string, any>; // The AI SDK changes its result shapes between versions, so these are read defensively.

@@ -1,3 +1,4 @@
+import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages } from "./images";
 import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
@@ -1538,11 +1539,6 @@ function isStreamedResponse(value: unknown): value is Response {
   } catch {
     return true;
   }
-}
-
-/** Whether a signal was aborted by someone leaving. A timeout, or an abort with the app's own error, is a failure. */
-export function wasAborted(value: unknown) {
-  return typeof AbortSignal === 'function' && value instanceof AbortSignal && value.aborted && /abort/i.test(String(value.reason?.name));
 }
 
 /** The same response around another body. A framework's own class (NextResponse) is kept if its constructor takes a body. */

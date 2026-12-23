@@ -17,5 +17,8 @@ describe("a Retell call", () => {
     expect(words("everything_except_pii")).toEqual(["I'm [name]"]);
     expect(words("basic_attributes_only")).toEqual([]);
     expect(retellCall({ ...base, ...text, data_storage_setting: "basic_attributes_only" })?.summary).toBeUndefined();
+    // The summary has no cleaned version.
+    expect(retellCall({ ...base, ...text, data_storage_setting: "everything_except_pii" })?.summary).toBeUndefined();
+    expect(retellCall({ ...base, ...text })?.summary).toBe("Ann called");
   });
 });

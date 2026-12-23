@@ -39,6 +39,7 @@ test("a booking that worked is a finished call, with Vapi's cost in dollars", ()
 test.each([
   ["call.in-progress.error-vapifault-openai-llm-failed", true], ["assistant-not-found", true], ["twilio-failed-to-connect-call", true],
   ["customer-ended-call", false], ["silence-timed-out", false], ["voicemail", false], ["call.in-progress.twilio-completed-call", false],
+  ["call.ringing.sip-inbound-caller-hungup-before-call-connect", false], ["call.ringing.hook-executed-transfer", false],
 ])("an ending of %s counts as broken: %s", (endedReason, broken) => {
   expect(Boolean(vapiCall(report("ok", { endedReason }))?.platformError)).toBe(broken);
 });

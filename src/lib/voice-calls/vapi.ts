@@ -1,7 +1,7 @@
-import type { VoiceCall, VoiceStep, VoiceTool } from "./call.ts";
+import { asText, type VoiceCall, type VoiceStep, type VoiceTool } from "./call.ts";
 
 type VapiMessage = {
-  role?: string; message?: string; time?: number; endTime?: number;
+  role?: string; message?: unknown; time?: number; endTime?: number;
   toolCalls?: { id?: string; type?: string; name?: string; function?: { name?: string; arguments?: unknown } }[];
   toolCallId?: string; name?: string; result?: unknown;
 };
@@ -13,9 +13,7 @@ type VapiReport = {
 };
 
 /** Endings where Vapi, a provider or the phone line broke the call. A busy line, silence or voicemail is a normal ending. */
-const BROKEN = /error|fault|failed|assistant-not-|assistant-request-returned-(?:un|in|no-)|worker-shutdown|closed-websocket|call\.(?:start|ringing)\./;
-
-const asText = (value: unknown) => (typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value));
+const BROKEN = /error|fault|failed|assistant-not-|assistant-request-returned-(?:un|in|no-)|worker-shutdown|closed-websocket|call\.start\./;
 
 function vapiSteps(messages: VapiMessage[], startMs: number): VoiceStep[] {
   const steps: VoiceStep[] = [];
@@ -25,16 +23,16 @@ function vapiSteps(messages: VapiMessage[], startMs: number): VoiceStep[] {
     const from = message.time ?? nowMs;
     if (message.role === "tool_calls") {
       for (const call of message.toolCalls ?? []) {
-        const tool: VoiceTool = { kind: "tool", name: call.function?.name || call.name || call.type || "tool", input: asText(call.function?.arguments), startMs: from, endMs: from };
+        const tool: VoiceTool = { kind: "tool", name: asText(call.function?.name || call.name || call.type) || "tool", input: asText(call.function?.arguments), startMs: from, endMs: from };
         steps.push(tool);
         if (call.id) open.set(call.id, tool);
       }
     } else if (message.role === "tool_call_result") {
       const tool = open.get(message.toolCallId ?? "");
       if (tool) Object.assign(tool, { output: asText(message.result), endMs: Math.max(tool.startMs, from) });
-    } else if ((message.role === "bot" || message.role === "assistant" || message.role === "user") && message.message?.trim()) {
+    } else if ((message.role === "bot" || message.role === "assistant" || message.role === "user") && asText(message.message).trim()) {
       const endMs = Math.max(from, message.endTime ?? from);
-      steps.push({ kind: "turn", speaker: message.role === "user" ? "caller" : "agent", text: message.message.trim(), startMs: from, endMs });
+      steps.push({ kind: "turn", speaker: message.role === "user" ? "caller" : "agent", text: asText(message.message).trim(), startMs: from, endMs });
     }
     nowMs = Math.max(nowMs, from);
   }
@@ -52,9 +50,9 @@ export function vapiCall(report: VapiReport): VoiceCall | null {
   const startMs = ms(report.startedAt) ?? ms(call.startedAt) ?? endMs;
   const reason = report.endedReason ?? "";
   return {
-    platform: "vapi", id: call.id, agentName: report.assistant?.name || call.assistant?.name || call.assistantId || "Vapi assistant", startMs, endMs, endedReason: reason,
+    platform: "vapi", id: asText(call.id), agentName: asText(report.assistant?.name || call.assistant?.name || call.assistantId) || "Vapi assistant", startMs, endMs, endedReason: reason,
     platformError: BROKEN.test(reason) ? `Vapi ended the call: ${reason}` : undefined,
-    costUsd: report.cost, summary: report.analysis?.summary,
+    costUsd: report.cost, summary: asText(report.analysis?.summary),
     steps: vapiSteps(report.artifact?.messages ?? [], startMs),
     details: {
       type: call.type, agent_id: call.assistantId, agent_version: report.assistantVersion ?? undefined, response_ms_average: report.artifact?.performanceMetrics?.turnLatencyAverage,

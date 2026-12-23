@@ -1,8 +1,8 @@
-import type { VoiceCall, VoiceStep, VoiceTool } from "./call.ts";
+import { asText, type VoiceCall, type VoiceStep, type VoiceTool } from "./call.ts";
 
 type RetellItem = {
-  role: string; content?: string; words?: { start?: number; end?: number }[];
-  tool_call_id?: string; name?: string; type?: string; arguments?: string; successful?: boolean;
+  role: string; content?: unknown; words?: { start?: number; end?: number }[];
+  tool_call_id?: string; name?: string; type?: string; arguments?: unknown; successful?: boolean;
 };
 type RetellCall = {
   call_id?: string; call_type?: string; call_status?: string; agent_id?: string; agent_name?: string; agent_version?: number; direction?: string;
@@ -24,18 +24,18 @@ function retellSteps(items: RetellItem[], startMs: number): VoiceStep[] {
   let nowMs = startMs;
   for (const item of items) {
     if (item.role === "tool_call_invocation") {
-      const tool: VoiceTool = { kind: "tool", name: item.name || item.type || "tool", input: item.arguments ?? "", startMs: nowMs, endMs: nowMs, readOnly: READ_ONLY.has(item.type ?? "") || undefined };
+      const tool: VoiceTool = { kind: "tool", name: asText(item.name || item.type) || "tool", input: asText(item.arguments), startMs: nowMs, endMs: nowMs, readOnly: READ_ONLY.has(item.type ?? "") || undefined };
       steps.push(tool);
       if (item.tool_call_id) open.set(item.tool_call_id, tool);
     } else if (item.role === "tool_call_result") {
       const tool = open.get(item.tool_call_id ?? "");
-      if (tool) Object.assign(tool, { output: item.content ?? "", succeeded: item.successful });
-    } else if ((item.role === "agent" || item.role === "user") && item.content?.trim()) {
+      if (tool) Object.assign(tool, { output: asText(item.content), succeeded: item.successful });
+    } else if ((item.role === "agent" || item.role === "user") && asText(item.content).trim()) {
       const begin = item.words?.find((word) => word.start !== undefined)?.start;
       const end = item.words?.findLast((word) => word.end !== undefined)?.end;
       const from = begin === undefined ? nowMs : startMs + begin * 1000;
       nowMs = Math.max(from, end === undefined ? from : startMs + end * 1000);
-      steps.push({ kind: "turn", speaker: item.role === "agent" ? "agent" : "caller", text: item.content.trim(), startMs: from, endMs: nowMs });
+      steps.push({ kind: "turn", speaker: item.role === "agent" ? "agent" : "caller", text: asText(item.content).trim(), startMs: from, endMs: nowMs });
     }
   }
   return steps;
@@ -49,13 +49,15 @@ export function retellCall(call: RetellCall): VoiceCall | null {
   const reason = call.disconnection_reason ?? "";
   // Webhooks carry the full text whatever the agent is set to store, so that setting is applied here.
   const storesNoText = call.data_storage_setting === "basic_attributes_only";
-  const transcript = storesNoText ? [] : call.data_storage_setting === "everything_except_pii" ? call.scrubbed_transcript_with_tool_calls : call.transcript_with_tool_calls;
+  // Only the transcript has a cleaned version. The summary can hold names and health details, so it stays out unless all text is stored.
+  const storesEverything = !call.data_storage_setting || call.data_storage_setting === "everything";
+  const transcript = storesNoText ? [] : storesEverything ? call.transcript_with_tool_calls : call.scrubbed_transcript_with_tool_calls;
   const cents = call.call_cost?.combined_cost;
   return {
-    platform: "retell", id: call.call_id, agentName: call.agent_name || call.agent_id || "Retell agent", startMs, endMs, endedReason: reason,
+    platform: "retell", id: asText(call.call_id), agentName: asText(call.agent_name || call.agent_id) || "Retell agent", startMs, endMs, untimed: call.start_timestamp === undefined && call.end_timestamp === undefined, endedReason: reason,
     platformError: BROKEN.test(reason) || call.call_status === "error" ? `Retell ended the call: ${reason || "error"}` : undefined,
     costUsd: cents === undefined ? undefined : cents / 100,
-    summary: storesNoText ? undefined : call.call_analysis?.call_summary,
+    summary: storesEverything ? asText(call.call_analysis?.call_summary) : undefined,
     steps: retellSteps(transcript ?? [], startMs),
     details: {
       type: call.call_type, direction: call.direction, agent_id: call.agent_id, agent_version: call.agent_version,

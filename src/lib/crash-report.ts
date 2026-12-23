@@ -45,7 +45,8 @@ export async function reportCrash(input: CrashReport) {
     source: input.source,
     message: scrub(clip(input.message, 500)),
     stack: scrub(clip(input.stack, 4000)),
-    route: clip(input.route, 200),
+    // A web address can carry a key or a name after the question mark.
+    route: scrub(clip(input.route?.split("?")[0], 200)),
     digest: clip(input.digest, 64),
   };
   const fingerprint = crashFingerprint(report);

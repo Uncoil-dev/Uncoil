@@ -98,8 +98,35 @@ test("opening the address says which project it belongs to", async () => {
   expect((await open("?key=uncoil_sk_live_eu_wrong")).status).toBe(401);
 });
 
+test("a client's name never loses a call, and opening the address shows the name as it is stored", async () => {
+  const query = `?key=${key}&client=${encodeURIComponent("Smith, Jones A/S (Oslo)")}`;
+  expect(await (await GET(new Request(`https://uncoil.test/api/webhooks/retell${query}`) as never)).json()).toMatchObject({ client: "Smith Jones A/S (Oslo)" });
+  expect((await send(analyzed({ content: "ok", successful: true }), query)).status).toBe(202);
+  expect(run().tags).toEqual(["retell", "client:Smith Jones A/S (Oslo)"]);
+});
+
+test("a call that never connected has no time, and is stored once when it is sent again", async () => {
+  const failed = { event: "call_analyzed", call: { call_id: "nodial", agent_name: "Nord", disconnection_reason: "dial_failed" } };
+  await send(failed);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await send(failed);
+  expect(services.stored).toMatchObject([{ errorType: "CallFailed", runId: "retell_nodial" }]);
+});
+
+test("a tool result sent as an object is read like text", async () => {
+  expect((await send(analyzed({ content: { success: false, message: "Slot already taken" } as never, successful: true }))).status).toBe(202);
+  expect(run().errorType).toBe("SaidDoneButFailed");
+});
+
+test("a wrong key shows on the first event, and an oversized body is refused before it is read", async () => {
+  expect((await send({ event: "call_started" }, "", { authorization: "Bearer uncoil_sk_live_eu_wrong" })).status).toBe(401);
+  expect((await send({ event: "call_started" }, undefined, { "content-length": "60000000" })).status).toBe(413);
+});
+
 test("a body that is no call is refused", async () => {
   expect((await send("hello")).status).toBe(422);
+  const body = analyzed({ content: "ok", successful: true });
+  expect((await send({ ...body, call: { ...body.call, start_timestamp: 1e18 } })).status).toBe(422);
 });
 
 test("a Vapi report is stored through the header, and its other messages are answered and left out", async () => {

@@ -30,7 +30,7 @@ export async function requestAiChecks(projectId: string, body: { pack: string } 
 export function aiCheckStatus(summary: AiCheckSummary) {
   const limit = summary.monthlyLimit ?? summary.dailyLimit;
   const used = summary.monthlyLimit !== null ? summary.usedThisMonth : summary.usedToday;
-  const ownLeft = limit === null ? null : Math.max(0, limit - used);
+  const ownLeft = limit === null ? null : summary.freePaused ? 0 : Math.max(0, limit - used);
   const fill = limit ? Math.min(100, (used / limit) * 100) : 0;
   const status = ownLeft === null ? "No limit" : ownLeft + summary.topupChecksLeft === 0 ? "Paused" : ownLeft === 0 ? "Using top-ups" : fill >= 80 ? "Getting close" : "On track";
   return { limit, used, ownLeft, fill, status };
@@ -85,11 +85,17 @@ export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { su
         </div>
       ) : null}
 
+      {summary.freePaused ? (
+        <p className="mt-4 text-sm text-[#E6E9EE]">
+          Free AI on Uncoil&apos;s model is paused until the 1st: the monthly budget shared by all Free projects is used up. <Link href={`/dashboard/${projectId}/settings/llm-connections`} className="underline">Add your own AI key</Link> to carry on now.
+        </p>
+      ) : null}
+
       <dl className="mt-6 grid gap-px border border-[#262C35] bg-[#262C35] sm:grid-cols-3">
         {[
           ["Left on your plan", ownLeft === null ? "No limit" : n(ownLeft)],
           ["Top-up checks left", n(summary.topupChecksLeft)],
-          [summary.monthlyLimit !== null ? "Resets" : "Free checks reset", summary.monthlyLimit !== null ? "1st of next month, UTC" : "Midnight UTC"],
+          [summary.monthlyLimit !== null ? "Resets" : "Free checks reset", summary.monthlyLimit !== null || summary.freePaused ? "1st of next month, UTC" : "Midnight UTC"],
         ].map(([term, value]) => (
           <div key={term} className="bg-[#0E1115] p-4">
             <dt className={label}>{term}</dt>

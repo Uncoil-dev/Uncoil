@@ -55,6 +55,40 @@ describe("Step.set", () => {
     expect(errors).toEqual(["bad_number"]);
   });
 
+  it.each([NaN, Infinity, null])("sends a step whose cost is %s without a cost and marks it unknown", async (costUsd) => {
+    const errors: string[] = [];
+    const c = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", onError: (e) => errors.push(e.code) });
+    c.ingest({ spanType: "llm_call", toolName: "raw", input: "hi", output: "ok", latencyMs: 1, costUsd: costUsd as number });
+    await span("stepped", (step) => { step.set({ costUsd: costUsd as number }); }, { type: "llm", client: c });
+    await span("corrected", (step) => { step.set({ costUsd: costUsd as number }); step.set({ costUsd: 0.2 }); }, { type: "llm", client: c });
+    const policy = { enforcementMode: "enforce" as const, fallbackChain: [], retryPolicy: { maxAttempts: 0, backoffMs: 0, backoffMultiplier: 1, retryableErrors: [] } };
+    await c.orchestrate({ policy, model: "orchestrated", input: "hi", call: async () => "ok", calculateCost: () => costUsd as number });
+    await flush();
+    expect(sentStep("raw")).not.toHaveProperty("costUsd");
+    expect(sentStep("raw").metadata).toMatchObject({ costUnknown: true });
+    expect(sentStep("stepped")).toMatchObject({ costUsd: 0, metadata: { costUnknown: true } });
+    expect(sentStep("corrected").costUsd).toBe(0.2);
+    expect(sentStep("corrected").metadata).not.toHaveProperty("costUnknown");
+    const orchestrated = sent.find((s) => s.modelId === "orchestrated")!;
+    expect(orchestrated).not.toHaveProperty("costUsd");
+    expect(orchestrated.metadata).toMatchObject({ costUnknown: true });
+    expect(sent.some((s) => "incrementUsd" in s)).toBe(false); // never counted toward a spend cap
+    expect(errors).toEqual(["bad_number"]);
+  });
+
+  it("returns the answer and calls the model once when calculateCost throws", async () => {
+    const errors: string[] = [];
+    const c = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", onError: (e) => errors.push(e.message) });
+    const policy = { enforcementMode: "enforce" as const, fallbackChain: ["backup"], retryPolicy: { maxAttempts: 2, backoffMs: 0, backoffMultiplier: 1, retryableErrors: [] } };
+    const call = vi.fn(async () => "ok");
+    await expect(c.orchestrate({ policy, model: "unpriced", input: "hi", call, calculateCost: () => { throw new Error("no price"); } })).resolves.toBe("ok");
+    await flush();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ spanType: "llm_call", metadata: { costUnknown: true } });
+    expect(errors).toEqual([expect.stringContaining("calculateCost threw (no price) for unpriced")]);
+  });
+
   it("keeps earlier values when a later call passes undefined", async () => {
     await span("chat", (step) => {
       step.set({ model: "claude-test", inputTokens: 12, outputTokens: 4, costUsd: 0.25 });

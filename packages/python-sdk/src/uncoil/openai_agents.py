@@ -1,4 +1,5 @@
 """Optional OpenAI Agents SDK tracing processor."""
+import re
 import threading
 try:
     from agents.tracing import TracingProcessor
@@ -20,6 +21,12 @@ def _failure_text(failure):
     return f"{message}: {cause}" if cause and str(cause) not in message else message
 
 
+def _hides_cause(failure):
+    """Without its real cause, every failure of every tool reads the same, so the text cannot show a repeat."""
+    cause = (failure.get("data") or {}).get("error") if isinstance(failure.get("data"), dict) else None
+    return not cause or re.search(r"\bredacted\b", str(cause), re.I) is not None
+
+
 class UncoilTracingProcessor(TracingProcessor):
     """Records each Agents SDK trace as one run, with agents, tool calls, handoffs and model calls as steps."""
 
@@ -34,7 +41,7 @@ class UncoilTracingProcessor(TracingProcessor):
         self.lock = threading.RLock()
 
     def _observe(self, trace_id, span_id, parent_id, kind, name, model="", input_data=None):
-        scope = dict(run_id=trace_id, span_id=span_id, parent_span_id=parent_id, root=parent_id is None, type=kind, name=name)
+        scope = dict(run_id=trace_id, span_id=span_id, parent_span_id=parent_id, root=parent_id is None, type=kind, name=name, report_only=True, late_input=True)
         step = Observation("openai-agents", model, input_data, self.options, scope)
         with self.lock:
             step.data.update(self.identity.get(trace_id, {}))
@@ -85,7 +92,9 @@ class UncoilTracingProcessor(TracingProcessor):
         if span.span_data.type == "agent":
             step.data["metadata"].update({key: getattr(data, key) for key in ("handoffs", "tools", "output_type") if getattr(data, key, None)})
         failure = span.error
-        step.finish(output, RuntimeError(_failure_text(failure)) if failure else None)
+        # The SDK leaves the input empty when sensitive data is off; a call without arguments has "{}".
+        step.guard_step.input = _plain(getattr(data, "input", None)) or None
+        step.finish(output, RuntimeError(_failure_text(failure)) if failure else None, vague_error=bool(failure) and _hides_cause(failure))
 
     def shutdown(self):
         self.steps.clear(); self.skipped.clear(); self.identity.clear()

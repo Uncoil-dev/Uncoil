@@ -7,13 +7,13 @@ vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => nu
 vi.mock("@/lib/convex-server", () => ({
   getAuthedConvexClient: async () => ({
     query: async (name: string) => (name === "explanation" ? state.saved : { runId: "run-1" }),
-    mutation: async (name: string, args: { cause?: string; fix?: string }) => (name === "saveExplanation" ? { cause: args.cause, fix: args.fix } : true),
+    mutation: async (name: string, args: { cause?: string; fix?: string }) => (name === "saveExplanation" ? { cause: args.cause, fix: args.fix } : { ok: true, holdId: null }),
   }),
 }));
-vi.mock("convex/_generated/api", () => ({ api: { errorGroups: { explanation: "explanation", saveExplanation: "saveExplanation" }, agentRuns: { getByRunIdForViewer: "run" }, evaluators: { useAiCheck: "check" } } }));
+vi.mock("convex/_generated/api", () => ({ api: { errorGroups: { explanation: "explanation", saveExplanation: "saveExplanation" }, agentRuns: { getByRunIdForViewer: "run" }, evaluators: { startAi: "start" } } }));
 vi.mock("@/lib/tinybird", () => ({ getSpansForRun: async () => [{ spanId: "a", spanType: "tool", toolName: "issue_refund", createdAt: "2026-12-18T10:00:00Z", latencyMs: 10, errorType: "ECONNRESET" }] }));
 vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => null, chatUrl: () => "" }));
-vi.mock("@/lib/llm-chain", () => ({ completeWithFallback: async () => ({ text: state.reply }) }));
+vi.mock("@/lib/llm-chain", async (load) => ({ ...(await load<typeof import("@/lib/llm-chain")>()), completeWithFallback: async () => ({ text: state.reply }) }));
 
 process.env.UNCOIL_ASK_AI_API_KEY = "sk-test-key-for-routing";
 const { POST } = await import("./route");

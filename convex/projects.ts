@@ -5,12 +5,15 @@ import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
-import { action, mutation, query } from "./_generated/server";
+import { isInternalProject } from "../src/lib/internal-test";
+import { action, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
+import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
+import { projectContact } from "./ownerEmail";
 
 type DeploymentRegion = "eu" | "us";
 
@@ -127,6 +130,7 @@ export function canLockRetention(
 
 export function validateSlackWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
 
   let parsed: URL;
   try {
@@ -148,6 +152,7 @@ export function validateSlackWebhookUrl(value: string | undefined) {
 
 export function validateTeamsWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
 
   let parsed: URL;
   try {
@@ -168,6 +173,7 @@ export function validateTeamsWebhookUrl(value: string | undefined) {
 /** Accepts only Discord's own webhook host over https, so alert text is never posted to another server. */
 export function validateDiscordWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
+  refuseMasked(value);
   const error = "Discord webhook must be a valid Discord webhook URL";
 
   let parsed: URL;
@@ -386,6 +392,7 @@ function publicProject(project: Doc<"projects">) {
     apiKeyPrefix: project.apiKeyPrefix,
     apiKeyLast4: project.apiKeyLast4,
     apiKeyStatus: project.apiKeyStatus,
+    apiKeyPausedAt: project.apiKeyStatus === "paused" ? project.apiKeyPausedAt ?? null : null,
     apiKeyCreatedAt: project.apiKeyCreatedAt,
     apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
     apiKeyScope: project.apiKeyScope ?? "full",
@@ -396,8 +403,9 @@ function publicProject(project: Doc<"projects">) {
     costThresholdUsd: project.costThresholdUsd,
     maxDurationSeconds: project.maxDurationSeconds,
     maxStallMinutes: project.maxStallMinutes,
-    slackWebhookUrl: project.slackWebhookUrl ?? null,
-    teamsWebhookUrl: project.teamsWebhookUrl ?? null,
+    // Anyone who has one of these addresses can post to the channel, so only the masked form leaves the server.
+    slackWebhookUrl: project.slackWebhookUrl ? maskAddress(project.slackWebhookUrl) : null,
+    teamsWebhookUrl: project.teamsWebhookUrl ? maskAddress(project.teamsWebhookUrl) : null,
     hasDiscordWebhook: Boolean(project.discordWebhookUrl),
     runtimePolicy: project.runtimePolicy ?? null,
     redactionEnabled: project.redactionEnabled ?? true,
@@ -502,6 +510,8 @@ export async function rotateProjectKey(
     apiKeyStatus: "active",
     apiKeyCreatedAt: now,
     apiKeyLastUsedAt: undefined,
+    apiKeyPausedAt: undefined,
+    apiKeyPauseReason: undefined,
     // A new key starts with only what was asked for; terminal sign-in passes nothing and gets a full key that never expires.
     apiKeyScope: options.scope && options.scope !== "full" ? options.scope : undefined,
     apiKeyExpiresAt: options.expiresInDays ? now + options.expiresInDays * 86_400_000 : undefined,
@@ -696,7 +706,10 @@ export const isApiKeyPaused = query({
   },
 });
 
-/** Called by ingest when a Free key keeps hitting its rate limit. The hash is the credential, as in markApiKeyUsed. */
+/**
+ * Called by ingest when a Free key keeps hitting its rate limit. The hash is the credential, as in markApiKeyUsed.
+ * Only the call that changes the key from active to paused emails the owner, so each pause sends one email.
+ */
 export const pauseApiKeyForAbuse = mutation({
   args: { projectId: v.id("projects"), apiKeyHash: v.string(), reason: v.string() },
   handler: async (ctx, args) => {
@@ -710,6 +723,33 @@ export const pauseApiKeyForAbuse = mutation({
       action: "api_key.paused",
       resource: "apiKey",
       summary: `API key paused automatically: ${args.reason}`,
+      createdAt: now,
+    });
+    const ownerId = await projectContact(ctx, project);
+    if (ownerId && !isInternalProject(project)) await ctx.scheduler.runAfter(0, internal.keyPausedEmail.send, { projectId: project._id, projectName: project.name, ownerId, pausedAt: now });
+    return null;
+  },
+});
+
+/** Turns a key that was paused for sending too much back on, unchanged, so agents using it need no update. */
+export const resumeApiKey = mutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+    if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+    if (project.apiKeyStatus !== "paused") return null;
+    const now = Date.now();
+    await ctx.db.patch(projectId, { apiKeyStatus: "active", apiKeyPausedAt: undefined, apiKeyPauseReason: undefined, updatedAt: now });
+    await ctx.db.insert("auditLogs", {
+      projectId,
+      actorId: identity.subject,
+      actorEmail: identity.email,
+      action: "api_key.resumed",
+      resource: "apiKey",
+      summary: "API key turned back on",
       createdAt: now,
     });
     return null;
@@ -1080,6 +1120,10 @@ export const updateProject = mutation({
     }
 
     const { projectId, ...rawUpdates } = args;
+    // A form that sends back the masked address it was shown is not changing it.
+    for (const field of ["slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl"] as const) {
+      if (project[field] && isMasked(rawUpdates[field])) delete rawUpdates[field];
+    }
     // Patch only the fields this form sent; a patched undefined would delete the stored value.
     const updates = Object.fromEntries(
       Object.entries(validateProjectSettings(rawUpdates)).filter(([key]) => key in rawUpdates),
@@ -1226,98 +1270,30 @@ export const sendTestAlert = action({
       throw new Error("Project not found or access denied");
     }
 
-    if (channel === "discord") {
-      const target = await ctx.runQuery(internal.discordAlerts.webhookForProject, { projectId });
-      if (!target) {
-        throw new Error("Add a Discord webhook URL before sending a test alert");
-      }
+    const address = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    const label = { slack: "Slack", teams: "Teams", discord: "Discord" }[channel];
+    if (!address) throw new Error(`Add a ${label} webhook URL before sending a test alert`);
+    const connected = `Project ${project.name} is connected to this ${label} channel.`;
+    const body = {
+      slack: {
+        text: "uncoil test alert",
+        blocks: ["*uncoil test alert*", connected].map((text) => ({ type: "section", text: { type: "mrkdwn", text } })),
+      },
+      teams: { "@type": "MessageCard", "@context": "http://schema.org/extensions", summary: "uncoil test alert", themeColor: "000000", title: "uncoil test alert", text: connected },
+      discord: { content: `uncoil test alert: project ${project.name} is connected to this Discord channel.`, allowed_mentions: { parse: [] } },
+    }[channel];
 
-      const response = await fetch(target.url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content: `uncoil test alert: project ${project.name} is connected to this Discord channel.`,
-          allowed_mentions: { parse: [] },
-        }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
-
-      if (!response.ok) {
-        console.error("Discord test alert failed", { status: response.status });
-        throw new Error("Discord test alert failed");
-      }
-
-      return { ok: true };
-    }
-
-    if (channel === "teams") {
-      if (!project.teamsWebhookUrl) {
-        throw new Error("Add a Teams webhook URL before sending a test alert");
-      }
-
-      const response = await fetch(project.teamsWebhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          "@type": "MessageCard",
-          "@context": "http://schema.org/extensions",
-          summary: "uncoil test alert",
-          themeColor: "000000",
-          title: "uncoil test alert",
-          text: `Project ${project.name} is connected to this Teams channel.`,
-        }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
-
-      if (!response.ok) {
-        console.error("Teams test alert failed", {
-          status: response.status,
-          statusText: response.statusText,
-        });
-        throw new Error("Teams test alert failed");
-      }
-
-      return { ok: true };
-    }
-
-    if (!project.slackWebhookUrl) {
-      throw new Error("Add a Slack webhook URL before sending a test alert");
-    }
-
-    const response = await fetch(project.slackWebhookUrl, {
+    // A failed fetch names the full address in its error, so that error is never passed on.
+    const status = await fetch(address, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: "uncoil test alert",
-        blocks: [
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: "*uncoil test alert*",
-            },
-          },
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: `Project ${project.name} is connected to this Slack channel.`,
-            },
-          },
-        ],
-      }),
+      body: JSON.stringify(body),
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!response.ok) {
-      console.error("Slack test alert failed", {
-        status: response.status,
-        statusText: response.statusText,
-      });
-      throw new Error("Slack test alert failed");
+    }).then((response) => (response.ok ? "ok" : response.status), () => "unreachable");
+    if (status !== "ok") {
+      console.error(`${label} test alert failed`, { status });
+      throw new Error(`${label} test alert failed`);
     }
 
     return { ok: true };

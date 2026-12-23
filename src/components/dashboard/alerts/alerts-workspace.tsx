@@ -208,7 +208,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                           <div className="mt-2 space-y-0.5 text-[11px]">
                             {rule.hasSlack ? <div><DeliveryLine label="Slack" delivery={rule.slackDelivery} now={data.now} /></div> : null}
                             {rule.webhookHost ? <div><DeliveryLine label={`Webhook (${rule.webhookHost})`} delivery={rule.webhookDelivery} now={data.now} /></div> : null}
-                            <SendTest ruleId={rule._id} name={rule.name} />
+                            {data.canChange !== false ? <SendTest ruleId={rule._id} name={rule.name} /> : null}
                           </div>
                         ) : null}
                         <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B7380]">

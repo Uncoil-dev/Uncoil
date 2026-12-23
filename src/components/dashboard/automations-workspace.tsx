@@ -20,32 +20,37 @@ const ACTIONS = [
 const triggerOf = (id: string) => TRIGGERS.find((t) => t.id === id);
 const actionOf = (id: string) => ACTIONS.find((a) => a.id === id);
 
-function shorten(destination: string) {
-  try {
-    const url = new URL(destination);
-    return `${url.host}${url.pathname.length > 1 ? "/…" : ""}`;
-  } catch {
-    return destination;
-  }
-}
-
 const select = "h-9 border border-[#262C35] bg-[#0B0D10] px-2 font-mono text-xs text-[#F4D44D] outline-none focus:border-[#F4D44D]";
 const input = "h-9 min-w-0 flex-1 border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-xs text-[#E8EAED] outline-none placeholder:text-[#59616B] focus:border-[#F4D44D]";
 
+/** `destination` is a repository, or a web address with its secret part hidden. */
 type Row = { _id: string; name: string; eventSource: string; actionType: string; destination: string; active: boolean; lastFiredAt?: number; lastStatus?: "ok" | "failed"; lastError?: string; fireCount?: number };
 
-/** "When ... then ..." as one sentence, used for both creating and editing. */
-function Sentence({ initial, submitLabel, onSubmit, onCancel }: { initial: Omit<Row, "_id" | "active">; submitLabel: string; onSubmit: (value: Omit<Row, "_id" | "active">) => Promise<void>; onCancel?: () => void }) {
-  const [value, setValue] = useState(initial);
+type Draft = Pick<Row, "name" | "eventSource" | "actionType" | "destination">;
+
+/** Only the form's own fields: a saved rule carries more, and the server refuses fields it doesn't know. An empty address stands for the saved one. */
+export function draftToSave({ name, eventSource, actionType, destination }: Draft, saved: string): Draft {
+  return { name, eventSource, actionType, destination: destination.trim() || saved };
+}
+
+/** The masked address an edited rule keeps when its field is left empty. Another kind of action needs its own address. */
+export function keptAddress(initial: Draft, actionType: string) {
+  return initial.actionType === actionType && actionType !== "github_dispatch" ? initial.destination : "";
+}
+
+/** "When ... then ..." as one sentence, used for both creating and editing. A saved web address is never filled in: leaving the field empty keeps it. */
+function Sentence({ initial, submitLabel, onSubmit, onCancel }: { initial: Draft; submitLabel: string; onSubmit: (value: Draft) => Promise<void>; onCancel?: () => void }) {
+  const [value, setValue] = useState(keptAddress(initial, initial.actionType) ? { ...initial, destination: "" } : initial);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const action = actionOf(value.actionType) ?? ACTIONS[0];
+  const keeps = keptAddress(initial, value.actionType);
   async function go(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await onSubmit(value);
+      await onSubmit(draftToSave(value, keeps));
       if (!onCancel) setValue({ ...initial });
     } catch (e) {
       setError((e instanceof Error ? e.message : "Could not save").replace(/^.*Uncaught Error:\s*/, "").split("\n")[0]);
@@ -65,7 +70,7 @@ function Sentence({ initial, submitLabel, onSubmit, onCancel }: { initial: Omit<
           {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select>
         <span>at</span>
-        <input aria-label={action.where} required value={value.destination} onChange={(e) => setValue({ ...value, destination: e.target.value })} placeholder={action.placeholder} className={input} />
+        <input aria-label={action.where} required={!keeps} value={value.destination} onChange={(e) => setValue({ ...value, destination: e.target.value })} placeholder={keeps ? `${keeps} (paste a new one to replace it)` : action.placeholder} className={input} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input aria-label="Name" required maxLength={100} value={value.name} onChange={(e) => setValue({ ...value, name: e.target.value })} placeholder="Name it, e.g. Page on-call" className={`${input} max-w-xs`} />
@@ -151,7 +156,7 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
                     <div className="flex items-center gap-0">
                       <Node tone="in" title={t?.label ?? row.eventSource} sub={t?.hint ?? "Custom trigger"} />
                       <div aria-hidden className="relative h-px w-10 shrink-0 bg-[#F4D44D]/60 sm:w-20"><span className="absolute -right-px -top-[3px] size-[7px] rotate-45 border-r border-t border-[#F4D44D]/80" /></div>
-                      <Node tone="out" title={a?.label ?? row.actionType} sub={shorten(row.destination)} />
+                      <Node tone="out" title={a?.label ?? row.actionType} sub={row.destination} />
                     </div>
                     <p className="mt-2 flex flex-wrap items-center gap-x-3 font-mono text-[11px]" aria-label="Last delivery">
                       {row.lastFiredAt ? (

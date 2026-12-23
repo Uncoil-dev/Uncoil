@@ -1,9 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
@@ -43,9 +45,8 @@ describe("clear errors", () => {
     new UncoilClient({ apiKey: `  ${KEY}\n`, onError: (e) => seen.push(e) });
     expect(seen).toEqual([]);
   });
-  it("rejects a bad sample rate and bad host", () => {
+  it("rejects a bad sample rate", () => {
     expect(() => new UncoilClient({ apiKey: KEY, sampleRate: 2 })).toThrow(/0 to 1/);
-    expect(() => new UncoilClient({ apiKey: KEY, host: "not a url" })).toThrow(/valid web address/);
   });
   it("tells the app once when the key is rejected", async () => {
     mockFetch(401);
@@ -124,14 +125,14 @@ describe("clear errors", () => {
     await flush();
     expect(calls).toHaveBeenCalledTimes(2);
   });
-  it("explains a paused key and how to replace it", async () => {
+  it("explains a paused key and how to turn it back on", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "This API key was paused.", code: "key_paused" }, { status: 403 })));
     const seen: UncoilError[] = [];
     const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
     await client.ingest({ spanType: "llm_call", runId: "r1" });
     await flush();
     expect(seen[0].code).toBe("key_paused");
-    expect(seen[0].hint).toContain("API keys page");
+    expect(seen[0].hint).toContain("Turn it back on");
   });
   it("includes the server's reason when a span is rejected", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "latencyMs must be a non-negative number" }, { status: 422 })));
@@ -589,6 +590,90 @@ describe("flush on exit", () => {
     new Fresh({ apiKey: KEY, flushOnExit: false });
     expect(process.listeners("beforeExit")).toEqual(before);
   });
+});
+
+describe("a process that ends early", () => {
+  let dist: string;
+  beforeAll(() => {
+    dist = mkdtempSync(join(tmpdir(), "uncoil-dist-"));
+    execFileSync(process.execPath, [join(__dirname, "../node_modules/typescript/bin/tsc"), "--outDir", dist], { cwd: join(__dirname, "..") });
+    return () => rmSync(dist, { recursive: true, force: true });
+  }, 60_000);
+
+  /** Runs an agent that fails, then `ending`, against a server that answers with `status` (never, for 0). */
+  async function runScript(ending: string, { status = 202, config = "{}", steps = 1, env = {} as Record<string, string> } = {}) {
+    const spool = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
+    const received = new Map<string, { spanType: string; authorization?: string }>();
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const { spanId, spanType } = JSON.parse(body);
+        received.set(spanId, { spanType, authorization: request.headers.authorization });
+        if (status) response.writeHead(status).end("{}");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const script = `
+      const { traceAgent, span } = require(${JSON.stringify(join(dist, "index.js"))});
+      const agent = traceAgent(async () => { await Promise.all(Array.from({ length: ${steps} }, () => span("lookup", async () => "x".repeat(9_000)))); throw new Error("agent failed"); }, ${config});
+      agent().catch((error) => { ${ending} });`;
+    const startedAt = Date.now();
+    const child = spawn(process.execPath, ["-e", script], {
+      stdio: "ignore",
+      env: { PATH: process.env.PATH, UNCOIL_API_KEY: KEY, UNCOIL_HOST: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, UNCOIL_SPOOL_DIR: spool, ...env },
+    });
+    const code = await new Promise((resolve) => child.on("exit", resolve));
+    const tookMs = Date.now() - startedAt;
+    server.closeAllConnections();
+    server.close();
+    // A file holds one line per step, and is deleted once every step in it is answered.
+    const onDisk = readdirSync(spool).flatMap((name) => readFileSync(join(spool, name), "utf8").trim().split("\n")).length;
+    rmSync(spool, { recursive: true, force: true });
+    return { code, tookMs, onDisk, received: [...received.values()] };
+  }
+
+  it.each([["process.exit()", "process.exit(3)", 3], ["an uncaught error", "throw error", 1]])("delivers the whole failed run after %s", async (_name, ending, exitCode) => {
+    const result = await runScript(ending);
+    expect(result.received.map((step) => step.spanType).sort()).toEqual(["error", "span"]);
+    expect(result.received[0].authorization).toBe(`Bearer ${KEY}`);
+    // Answered spans leave the disk, so the next start does not send them again.
+    expect(result).toMatchObject({ code: exitCode, onDisk: 0 });
+  }, 15_000);
+
+  it("holds the exit for a few seconds at most when Uncoil does not answer, and keeps the steps on disk", async () => {
+    const result = await runScript("process.exit(3)", { status: 0 });
+    expect(result).toMatchObject({ code: 3, onDisk: 2 });
+    expect(result.tookMs).toBeLessThan(6_000);
+  }, 15_000);
+
+  it("keeps steps on disk when Uncoil asks to try again later", async () => {
+    expect(await runScript("process.exit(3)", { status: 503 })).toMatchObject({ code: 3, onDisk: 2 });
+  }, 15_000);
+
+  it("does not hold the exit longer when many steps are waiting", async () => {
+    const result = await runScript("process.exit(3)", { steps: 900 });
+    expect(result).toMatchObject({ code: 3, onDisk: 0 });
+    expect(result.received).toHaveLength(901);
+    expect(result.tookMs).toBeLessThan(6_000);
+  }, 40_000);
+
+  it("runs code preloaded through NODE_OPTIONS once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-preload-"));
+    try {
+      // Output of a worker thread is never shown at exit, so the preload leaves its mark in a file.
+      writeFileSync(join(dir, "setup.js"), `require("fs").appendFileSync(${JSON.stringify(join(dir, "ran"))}, "x");`);
+      const result = await runScript("process.exit(3)", { env: { NODE_OPTIONS: `--require ${join(dir, "setup.js")}` } });
+      expect(result.received).toHaveLength(2);
+      expect(readFileSync(join(dir, "ran"), "utf8")).toBe("x");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("sends nothing at exit when flushOnExit is false", async () => {
+    expect(await runScript("process.exit(3)", { config: "{ flushOnExit: false }" })).toMatchObject({ code: 3, onDisk: 2 });
+  }, 15_000);
 });
 
 describe("UNCOIL_DISABLED", () => {

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { estimateWeekly, pickPreviewRuns, PREVIEW_DAYS, type PreviewRun } from "@/lib/evaluator-preview";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
-import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
+import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
+import { startAi } from "@/lib/free-ai";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { listTraces, traceStats } from "@/lib/tinybird";
 import { checkTrigger, judgeModel, DEFAULT_JUDGE_MODEL, type RuleTrigger } from "@/../convex/autoScoring";
@@ -43,10 +43,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!judge) { results.push({ ...base, passed: null, reason: "" }); continue; }
     const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
     if (!key) { note = "Add a model connection in Project settings to try AI judges."; break; }
-    if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: projectId as never })) !== true) { note = AI_CHECK_LIMIT_MESSAGE; break; }
     const configured = judgeModel(body.model)?.id ?? DEFAULT_JUDGE_MODEL;
     const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
-    const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Evaluator test", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${criteria}\nReturn only JSON: {"passed": boolean, "explanation": string}.` }, { role: "user", content: JSON.stringify({ input: run.inputPreview, output: run.outputPreview }) }] }) }));
+    const messages = [{ role: "system", content: `${criteria}\nReturn only JSON: {"passed": boolean, "explanation": string}.` }, { role: "user", content: JSON.stringify({ input: run.inputPreview, output: run.outputPreview }) }];
+    const ai = await startAi({ convex, projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
+    if (!ai.ok) { note = ai.error; break; }
+    const { response, data } = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Evaluator test", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...ai.limit(model, JUDGE_MAX_OUTPUT_TOKENS), messages }) })));
     if (!response.ok) { results.push({ ...base, passed: null, reason: own ? ownKeyErrorMessage(response.status) : data.error?.message || "The judge request failed." }); continue; }
     try { const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}") as { passed?: boolean; explanation?: string }; results.push({ ...base, passed: Boolean(parsed.passed), reason: String(parsed.explanation ?? "") }); } catch { results.push({ ...base, passed: null, reason: "The judge returned an answer that could not be read." }); }
   }

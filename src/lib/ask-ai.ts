@@ -6,6 +6,7 @@
 
 import { findValueMismatch, partialChunk, startTime, toolCallOnly } from "./answer-grounding.ts";
 import { isMaskedText } from "./masked-text.ts";
+import { redactCredentials, redactString } from "./redaction.ts";
 
 export type AskSpan = {
   spanId: string; parentSpanId?: string; spanType?: string; createdAt?: string; latencyMs?: number; costUsd?: number;
@@ -30,7 +31,22 @@ export const MAX_QUESTION_LENGTH = 1000;
 const MAX_DIGEST_STEPS = 60;
 const PAYLOAD_LIMIT = 500;
 
+// A secret inside JSON that was itself put in a string: \"password\":\"...\". The value ends at a quote escaped as often as the first one.
+const ESCAPED_SECRET = /(\b[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|access[_-]?key|credentials?|secrets?|token|api[_-]?key|authorization|cookie))(\\{1,16}["'])(\s*:\s*)(?:\2(?:(?!(?<!\\)\2)[\s\S])*(?:\2|$)|[^\s,}\]\\{["']+)/gi;
+
+// Encoded files are one long run of letters: useless to a model, and slow to search for emails.
+const SOLID_RUN = /([\w.+-]{300})[\w.+-]+/g;
+
+// An address with a password and no user name, the usual Redis form: redis://:password@host.
+const PASSWORD_ONLY_URL = /(:\/\/):[^\s/@]{1,200}@/g;
+
+/** Text from a run as an AI model may see it: credentials first, as whole values, then personal data. */
 export function redactSecrets(value: string) {
+  const safe = redactCredentials(value.replace(ESCAPED_SECRET, "$1$2$3$2[redacted]$2").replace(PASSWORD_ONLY_URL, "$1[redacted]@"));
+  return redactString(redactKnownShapes(safe.replace(SOLID_RUN, "$1…")));
+}
+
+function redactKnownShapes(value: string) {
   return value
     .replace(/uncoil_sk_[a-z0-9_]+/gi, "[redacted-key]")
     .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted-key]")
@@ -40,7 +56,8 @@ export function redactSecrets(value: string) {
     .replace(/\b(?:gh[pousr]_|xox[abprs]-|sk_live_|rk_live_|pk_live_)[A-Za-z0-9_-]{10,}/g, "[redacted-key]")
     .replace(/(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth(?:orization)?|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi, "$1[redacted]")
     .replace(/\b(?:\d[ -]?){13,19}\b/g, "[redacted-number]")
-    .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, "[redacted-number]")
+    // Phone-like numbers, but not plain dates: a wrong date is often the reason a step failed.
+    .replace(/(?<![\w.])(?!\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\d-]))\+?\d[\d ()-]{8,}\d(?![\w.])/g, "[redacted-number]")
     .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
 }
 
@@ -52,6 +69,20 @@ function failed(span: AskSpan) {
   return span.spanType === "error" || Boolean(span.errorType);
 }
 
+/** The label of the first step that broke. A step that failed only because a step inside it failed is skipped. */
+export function firstFailure(spans: AskSpan[]) {
+  const failures = labelSteps(spans).filter((item) => failed(item.span));
+  const parentOf = new Map(spans.map((span) => [span.spanId, span.parentSpanId]));
+  const around = new Set<string>();
+  for (const { span } of failures) {
+    for (let id = span.parentSpanId; id && !around.has(id); id = parentOf.get(id)) around.add(id);
+  }
+  return (failures.find((item) => !around.has(item.span.spanId)) ?? failures[0])?.label;
+}
+
+/** How many steps before the first failure are always sent. */
+export const STEPS_BEFORE_FAILURE = 5;
+
 function ms(value: number) {
   if (value < 1000) return `${Math.round(value)} ms`;
   return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
@@ -62,15 +93,29 @@ function usd(value: number) {
   return value < 0.01 ? `$${value.toFixed(5)}` : `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/** The step's name for the model. A model id keeps its digits, because its version date looks like a phone number. */
+function maskedName(span: AskSpan) {
+  const name = stepName(span);
+  const masked = !span.toolName && span.modelId ? redactString(redactCredentials(name), ["email", "api_key"]) : redactSecrets(name);
+  return neutralizeTags(masked).replace(/\s+/g, " ").slice(0, 80);
+}
+
 /** Trace text is untrusted: stop it from closing or opening our own tags and faking the conversation. */
 export function neutralizeTags(value: string) {
   return value.replace(/<(\/?)(trace|conversation)\b/gi, "<\u200b$1$2");
 }
 
-function clip(value: string | undefined) {
+/** One payload as the model sees it: secrets hidden, whitespace folded and cut short. */
+export function clip(value: string | undefined) {
   if (!value || value === "{}" || value === "[]") return "";
   const text = neutralizeTags(redactSecrets(value)).replace(/\s+/g, " ").trim();
   return text.length > PAYLOAD_LIMIT ? `${text.slice(0, PAYLOAD_LIMIT)}… [cut]` : text;
+}
+
+/** A step's output as the model sees it. An empty list or object is kept, because a search that found nothing is often where a failure starts. */
+export function clipOutput(value: string | undefined) {
+  const empty = /^\s*(\[\s*\]|\{\s*\})\s*$/.exec(value ?? "")?.[1]?.replace(/\s/g, "");
+  return empty ? `${empty} (empty result)` : clip(value);
 }
 
 /** Steps in start order with short labels s1, s2... so the model can cite them cheaply. */
@@ -83,14 +128,19 @@ export function labelSteps(spans: AskSpan[]) {
   return ordered.map((span, index) => ({ label: `s${index + 1}`, span }));
 }
 
-export function buildDigest(spans: AskSpan[]) {
+/** `only` names the step labels to show, for a caller that knows which steps matter. Without it a long trace is thinned out here. */
+export function buildDigest(spans: AskSpan[], only?: Set<string>) {
   const labeled = labelSteps(spans);
   const total = labeled.length;
   // Long traces: always keep failed, slowest and costliest steps, then fill with the earliest ones.
-  let kept = labeled;
-  if (total > MAX_DIGEST_STEPS) {
+  let kept = only ? labeled.filter((item) => only.has(item.label)) : labeled;
+  if (!only && total > MAX_DIGEST_STEPS) {
     const priority = new Set<string>();
     const add = (list: typeof labeled) => list.forEach((item) => priority.size < MAX_DIGEST_STEPS && priority.add(item.label));
+    // The steps just before the first failure often hold its cause, so they come first.
+    const firstLabel = firstFailure(spans);
+    const failure = labeled.findIndex((item) => item.label === firstLabel);
+    if (failure >= 0) add(labeled.slice(Math.max(0, failure - STEPS_BEFORE_FAILURE), failure + 1));
     add(labeled.filter((item) => failed(item.span)));
     add([...labeled].sort((a, b) => Number(b.span.latencyMs ?? 0) - Number(a.span.latencyMs ?? 0)).slice(0, 15));
     add([...labeled].sort((a, b) => Number(b.span.costUsd ?? 0) - Number(a.span.costUsd ?? 0)).slice(0, 15));
@@ -100,17 +150,17 @@ export function buildDigest(spans: AskSpan[]) {
   const parentLabel = new Map(labeled.map((item) => [item.span.spanId, item.label]));
   const lines = kept.map(({ label, span }) => {
     const parts = [
-      `${label} ${span.spanType || "step"} "${neutralizeTags(stepName(span)).replace(/\s+/g, " ").slice(0, 80)}"`,
+      `${label} ${clip(span.spanType) || "step"} "${maskedName(span)}"`,
       span.parentSpanId && parentLabel.has(span.parentSpanId) ? `parent=${parentLabel.get(span.parentSpanId)}` : "",
       startTime(span) === null ? "start=unknown" : "",
       `time=${ms(Number(span.latencyMs ?? 0))}`,
       Number(span.costUsd) ? `cost=${usd(Number(span.costUsd))}` : "",
       Number(span.inputTokens) || Number(span.outputTokens) ? `tokens=${Number(span.inputTokens ?? 0)}in/${Number(span.outputTokens ?? 0)}out` : "",
       Number(span.retryCount) ? `retries=${span.retryCount}` : "",
-      failed(span) ? `FAILED ${span.errorType ?? ""}${span.timedOut ? " (timed out)" : ""}: ${clip(span.errorMessage)}` : "",
+      failed(span) ? `FAILED ${clip(span.errorType)}${span.timedOut ? " (timed out)" : ""}: ${clip(span.errorMessage)}` : "",
     ].filter(Boolean);
     const input = clip(span.input);
-    const output = clip(span.output);
+    const output = clipOutput(span.output);
     return [parts.join(" | "), input ? `   input: ${input}` : "", output ? `   output: ${output}` : ""].filter(Boolean).join("\n");
   });
   const header = `Trace with ${total} steps${kept.length < total ? ` (showing the ${kept.length} most relevant)` : ""}.`;

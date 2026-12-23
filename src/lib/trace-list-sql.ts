@@ -4,6 +4,14 @@
  * runs on the visible page only. No imports from the app, so Node can test it on its own.
  */
 
+/**
+ * A step ingest marked as having no usable cost: no price is known for its model, or the sent cost was not a number.
+ * Its stored 0 is unknown, not free. A real $0 (a local model, a saved price of 0) carries no mark.
+ */
+export const UNKNOWN_COST = `JSONExtractString(metadata, 'costSource') = 'none'`;
+/** Added next to every summed cost, so the page can say when the sum is only the known part. */
+export const UNKNOWN_COST_STEPS = `countIf(${UNKNOWN_COST}) AS unknownCostSteps`;
+
 /** A step that failed; the same rule as a trace's errorCount. */
 export const IS_ERROR = `(spanType = 'error' OR errorType != '')`;
 export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs, parentSpanId = ''), greatest(dateDiff('millisecond', min(createdAt), max(createdAt)), max(latencyMs)))`;

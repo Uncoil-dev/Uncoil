@@ -74,7 +74,7 @@ export default defineSchema({
     // When true, only an organization admin can change either retention window.
     retentionLocked: v.optional(v.boolean()),
     // The project's own model prices (dollars per million tokens). Ingest uses them only when a step reports no cost.
-    modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), note: v.optional(v.string()) }))),
+    modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), cacheReadPerM: v.optional(v.number()), cacheWritePerM: v.optional(v.number()), cacheWriteLongPerM: v.optional(v.number()), note: v.optional(v.string()) }))),
     runtimePolicy: v.optional(v.object({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
@@ -135,6 +135,12 @@ export default defineSchema({
     .index("by_deviceCodeHash", ["deviceCodeHash"])
     .index("by_userCode", ["userCode"])
     .index("by_expiresAt", ["expiresAt"]),
+
+  // People whose membership of a workspace ended at some point. They need a new invitation to come back, and their
+  // sign-in token's workspace is checked against their current membership.
+  endedMemberships: defineTable({
+    organizationId: v.string(), userId: v.string(), endedAt: v.number(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
 
   savedViews: defineTable({
     projectId: v.id("projects"), ownerId: v.string(), name: v.string(),
@@ -519,11 +525,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
-  // Last failed-run email per project, so the owner gets at most one an hour.
+  // Last failed-run email per project, so the owner gets at most one an hour, and how many went out on `day` (UTC) for the owner's daily limit.
   failureEmails: defineTable({
     projectId: v.id("projects"),
     sentAt: v.number(),
-  }).index("by_projectId", ["projectId"]).index("by_sentAt", ["sentAt"]),
+    day: v.optional(v.string()),
+    sentToday: v.optional(v.number()),
+  }).index("by_projectId", ["projectId"]),
 
   // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
   emailOptOuts: defineTable({
@@ -853,9 +861,15 @@ export default defineSchema({
   // AI checks a project has used per UTC day; only kept for plans with a daily limit.
   aiCheckUsage: defineTable({
     projectId: v.id("projects"),
+    ownerId: v.optional(v.string()), // the project's owner that day; the row outlives the project, so a remade project does not start over
     day: v.string(),
     used: v.number(),
-  }).index("by_projectId_and_day", ["projectId", "day"]),
+    // What the project's own prompts cost that day in millionths of a dollar, including open reservations; see FREE_DAILY_AI_USD.
+    promptsMicroUsd: v.optional(v.number()),
+    testsMicroUsd: v.optional(v.number()),
+  })
+    .index("by_projectId_and_day", ["projectId", "day"])
+    .index("by_ownerId_and_day", ["ownerId", "day"]),
 
   // AI checks a paid project has used on Uncoil's model key per UTC month, against its included checks plus level.
   aiCheckMonthlyUsage: defineTable({
@@ -889,11 +903,19 @@ export default defineSchema({
     .index("by_stripeCheckoutSessionId", ["stripeCheckoutSessionId"])
     .index("by_stripePaymentIntentId", ["stripePaymentIntentId"]),
 
-  // AI checks all Free projects together have used on Uncoil's model key per UTC month.
+  // What free AI use on Uncoil's model key has cost per UTC month, in millionths of a dollar, including open reservations.
   aiCheckBudget: defineTable({
     month: v.string(),
-    used: v.number(),
+    microUsd: v.optional(v.number()),
+    used: v.optional(v.number()), // a count of checks, on months from before the budget was kept in money
   }).index("by_month", ["month"]),
+
+  // Money set aside for free AI calls that are still running. The row goes when the real cost is known.
+  aiBudgetHolds: defineTable({
+    month: v.string(),
+    microUsd: v.number(),
+    daily: v.optional(v.object({ projectId: v.id("projects"), day: v.string(), use: v.union(v.literal("prompts"), v.literal("tests")) })), // set when the call also counts toward that project's day
+  }),
 
   evaluationMonitors: defineTable({
     projectId: v.id("projects"),

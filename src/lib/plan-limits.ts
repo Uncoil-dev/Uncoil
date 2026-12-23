@@ -15,8 +15,8 @@ export function enforcedSpanLimit(tier: string | undefined): number | null {
 }
 
 /**
- * People a workspace may hold, counting open invitations, taken from the best plan among its projects.
- * A workspace with no paid project gets the Free limit; Enterprise is never limited.
+ * People a workspace may hold, counting open invitations, taken from the best plan it can draw on.
+ * A workspace with no paid plan gets the Free limit; Enterprise is never limited.
  */
 export function memberLimit(tiers: readonly (string | undefined)[]): number | null {
   if (tiers.includes("enterprise")) return null;
@@ -24,7 +24,7 @@ export function memberLimit(tiers: readonly (string | undefined)[]): number | nu
   return Number(planById(best).members);
 }
 
-/** Company sign-in (SAML) is a Team and Enterprise feature: true when any project of the workspace is on one of those. */
+/** Company sign-in (SAML) is a Team and Enterprise feature: true when the workspace can draw on one of those. */
 export function allowsCompanySignIn(tiers: readonly (string | undefined)[]): boolean {
   return tiers.includes("team") || tiers.includes("enterprise");
 }
@@ -165,19 +165,53 @@ export function secondsUntilNextDay(now: Date) {
   return Math.max(1, Math.ceil((next - now.getTime()) / 1000));
 }
 
-/** Rate-limit refusals (429s) one Free key may collect in ten minutes before it is paused automatically. */
-export const ABUSE_STRIKE_LIMIT = 30;
-/** Refusals a minute that never count as strikes: a client that waits out Retry-After gets a few, one per request it had in flight. */
-export const REFUSALS_BEFORE_STRIKES = 5;
-export const ABUSE_STRIKE_WINDOW_SECONDS = 600;
+/**
+ * A Free key is paused only for sending far too much for a long time. A minute counts against it when more than this many calls
+ * were refused in it, and it counts once however many more follow, so one burst of parallel steps is one bad minute at most.
+ */
+export const ABUSE_REFUSALS_PER_MINUTE = 300;
+/** Bad minutes within the window below that pause the key. */
+export const ABUSE_BAD_MINUTES = 10;
+export const ABUSE_WINDOW_SECONDS = 900;
 
 /** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */
 export const FREE_AI_CHECKS_PER_DAY = 50;
 
-/** AI checks all Free projects together may run on Uncoil's model key per UTC month: about $10 at roughly $0.00025 a check. */
-export const FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS = 40_000;
+/** The most Uncoil pays per UTC month for all free AI use together, in US dollars: every feature that runs on Uncoil's model key without a paid plan or prepaid check. */
+export const FREE_AI_BUDGET_USD_PER_MONTH = 10;
 
-/** Shown when a Free project has no AI checks left on Uncoil's key, for the day or because the month's shared budget is used. */
+/**
+ * The most one Free project may spend per UTC day on Uncoil's model key, in US dollars, where a person picks the model and writes the
+ * prompt: `prompts` is the playground and experiments, `tests` is test-set runs, which also take free AI checks. The two are apart so
+ * that playground use never takes away the free checks. They keep one person from using up the shared monthly budget: with the two
+ * projects a Free account may own, both limits reached every day of a month come to $9.30. Projects deleted that day still count. On the default model, `prompts` is about
+ * 168 ordinary answers and `tests` is about three times what 50 ordinary checks cost.
+ */
+export const FREE_DAILY_AI_USD = { prompts: 0.1, tests: 0.05 } as const;
+export type FreeDailyUse = keyof typeof FREE_DAILY_AI_USD;
+
+const FREE_DAILY_USE = {
+  prompts: { limit: "The playground and experiments share a small daily limit on Uncoil's model", item: "This prompt" },
+  tests: { limit: "Test-set runs have a small daily cost limit on Uncoil's model, next to the free AI checks", item: "This test-set row" },
+} as const;
+
+/** Shown when a call does not fit in what is left of the project's free day. */
+export function freeDayMessage(use: FreeDailyUse) {
+  return `This run needs more than what is left of today's free AI. ${FREE_DAILY_USE[use].limit}, and it starts over at midnight UTC. Add your own AI key in Project settings to carry on now with no limit from Uncoil, try a shorter prompt or a cheaper model, or upgrade: ${UPGRADE_URL}`;
+}
+
+/** Shown when one call could cost more than a whole free day, so waiting would not help. */
+export function freeSizeMessage(use: FreeDailyUse) {
+  return `${FREE_DAILY_USE[use].item} is too large to run on this model for free: it could cost more than a project's whole daily limit. Try a shorter prompt or a cheaper model, add your own AI key in Project settings to run it with no limit from Uncoil, or upgrade: ${UPGRADE_URL}`;
+}
+
+/** Shown when the month's shared budget for free AI has no room left for a call. */
+export const FREE_AI_BUDGET_MESSAGE = `Free AI on Uncoil's model is paused until the 1st: the monthly budget shared by all Free projects is used up. Add your own AI key in Project settings to carry on now, or upgrade: ${UPGRADE_URL}`;
+
+/** Shown when free use asks for a model whose price is unknown, so its cost cannot be limited. */
+export const UNPRICED_MODEL_MESSAGE = "This model has no known price, so it can't run on Uncoil's free AI. Pick another model, or add your own AI key in Project settings.";
+
+/** Shown when a Free project has no AI checks left on Uncoil's key for the day. */
 export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used up for now (${FREE_AI_CHECKS_PER_DAY} a day per project). Add your own AI key in Project settings to keep checking with no limit, or upgrade: ${UPGRADE_URL}`;
 
 /** AI checks on Uncoil's model key included each UTC month with a paid plan. */

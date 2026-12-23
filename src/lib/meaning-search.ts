@@ -6,6 +6,7 @@
  * pays for the query itself.
  */
 import { createHash } from "node:crypto";
+import type { AiCall } from "./ai-cost.ts";
 
 export const EMBEDDING_MODEL = "text-embedding-3-small";
 export const EMBEDDING_DIMENSIONS = 256;
@@ -76,9 +77,15 @@ export function rankByMeaning<T extends { vector: number[] }>(query: number[], i
     .slice(0, top);
 }
 
-/** Calls the OpenAI embeddings endpoint in batches. Returns one vector per text, in order. */
-export async function embedTexts(apiKey: string, texts: string[], fetchImpl: typeof fetch = fetch): Promise<number[][]> {
+/** The embedding work for some texts as one planned call, for the free AI budget. */
+export function embeddingCall(texts: string[]): AiCall {
+  return { model: EMBEDDING_MODEL, input: texts, maxOutputTokens: 0, price: { inputPerM: EMBEDDING_USD_PER_M_TOKENS, outputPerM: 0 } };
+}
+
+/** Calls the OpenAI embeddings endpoint in batches. Returns one vector per text, in order, and the tokens billed when every batch reported them. */
+export async function embedTexts(apiKey: string, texts: string[], fetchImpl: typeof fetch = fetch): Promise<{ vectors: number[][]; usage: { inputTokens?: number; outputTokens: number } }> {
   const vectors: number[][] = [];
+  let inputTokens: number | undefined = 0;
   for (let start = 0; start < texts.length; start += BATCH) {
     const input = texts.slice(start, start + BATCH);
     const response = await fetchImpl("https://api.openai.com/v1/embeddings", {
@@ -88,12 +95,13 @@ export async function embedTexts(apiKey: string, texts: string[], fetchImpl: typ
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) throw new Error(`Embedding request failed: ${response.status}`);
-    const data = (await response.json()) as { data?: Array<{ index: number; embedding: number[] }> };
+    const data = (await response.json()) as { data?: Array<{ index: number; embedding: number[] }>; usage?: { prompt_tokens?: number } };
+    inputTokens = inputTokens === undefined || typeof data.usage?.prompt_tokens !== "number" ? undefined : inputTokens + data.usage.prompt_tokens;
     const rows = [...(data.data ?? [])].sort((a, b) => a.index - b.index);
     if (rows.length !== input.length || rows.some((row) => row.embedding?.length !== EMBEDDING_DIMENSIONS || !row.embedding.every(Number.isFinite))) {
       throw new Error("Embedding response was incomplete");
     }
     vectors.push(...rows.map((row) => row.embedding));
   }
-  return vectors;
+  return { vectors, usage: { inputTokens, outputTokens: 0 } };
 }

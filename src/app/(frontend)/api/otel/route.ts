@@ -1,6 +1,6 @@
 import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
-import { keyAccessError } from "@/lib/api-key-auth";
+import { keyAccessError, pausedKeyResponse } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
@@ -15,7 +15,7 @@ import { LIST_PRICES } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, redactError, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
@@ -255,6 +255,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   output?: string;
   costUsd?: number;
   modelId?: string;
+  namesModel?: boolean;
   toolName?: string;
   spanType?: string;
   sessionId?: string;
@@ -474,8 +475,9 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   if (!output && indexed.toolCalls.length > 0) output = indexed.toolCalls.join("\n");
 
   // The response model (the model version that answered) wins, then the request model, then the provider name.
+  const namesModel = Boolean(responseModelId || modelId);
   modelId = responseModelId || modelId || systemId;
-  return { input, output, costUsd, modelId, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
+  return { input, output, costUsd, modelId, namesModel, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 
 // ─── Route handler ────────────────────────────────────────────────
@@ -545,13 +547,8 @@ async function handlePost(request: NextRequest) {
   );
 
   if (!project) {
-    const paused = await convex.query(api.projects.isApiKeyPaused, { apiKeyHash: hashApiKey(apiKey) }).catch(() => false);
-    if (paused) {
-      return Response.json(
-        { error: "This API key was paused after repeated rate-limit errors. Create a new key on the API keys page.", code: "key_paused" },
-        { status: 403 },
-      );
-    }
+    const paused = await pausedKeyResponse(apiKeyHash);
+    if (paused) return paused;
     return Response.json({ error: "Invalid API key" }, { status: 401 });
   }
 
@@ -644,7 +641,16 @@ async function handlePost(request: NextRequest) {
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
         const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
-        const metadata = withCostSource(attrs.metadata, cost.source);
+        // Token totals on a span that names no model (an agent or wrapper span) usually repeat its child calls, so
+        // only a broken cost makes such a span unknown.
+        const totalsOnly = !attrs.namesModel && (attrs.costUsd === undefined || (Number.isFinite(attrs.costUsd) && attrs.costUsd >= 0));
+        const metadata = withCostSource(attrs.metadata, totalsOnly && cost.source === "unpriced" ? "none" : cost.source);
+
+        const reported = {
+          errorType: isErrorSpan ? exception?.type || "otel_error" : "",
+          errorMessage: isErrorSpan ? errorText : "",
+          stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
+        };
 
         const payload: SpanEvent = {
           spanId: otelSpan.spanId,
@@ -673,13 +679,11 @@ async function handlePost(request: NextRequest) {
           outputTokens,
           ttftMs: attrs.ttftMs ?? Number(attrs.metadata.ttftMs ?? 0),
           retryCount: attrs.retryCount ?? Number(attrs.metadata.retryCount ?? 0),
-          errorType: isErrorSpan ? exception?.type || "otel_error" : "",
-          errorMessage: isErrorSpan ? errorText : "",
+          ...(redactionEnabled ? redactError(reported, redactionRules) : reported),
           isStreamChunk: attrs.isStreamChunk ?? false,
           streamSequence: attrs.streamSequence ?? 0,
           streamFinal: attrs.streamFinal ?? true,
           payloadFormat: attrs.payloadFormat ?? "json",
-          stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
           // The root span is stamped with its end time, which becomes the run's finish time.

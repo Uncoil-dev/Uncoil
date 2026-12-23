@@ -1,5 +1,7 @@
 import asyncio
 import os
+import subprocess
+import sys
 import threading
 import tracemalloc
 import pytest
@@ -108,13 +110,9 @@ def test_odd_key_with_quotes_or_bearer_prefix_says_to_paste_only_the_key(value):
     assert "paste only the key itself" in seen[0].hint
 
 
-def test_bad_options_are_rejected_clearly():
+def test_a_sample_rate_outside_0_to_1_is_rejected_clearly():
     with pytest.raises(UncoilError, match="0 to 1"):
         UncoilClient(api_key=KEY, sample_rate=2)
-    with pytest.raises(UncoilError, match="valid web address"):
-        UncoilClient(api_key=KEY, host="nonsense")
-    with pytest.raises(UncoilError, match="region"):
-        UncoilClient(api_key=KEY, region="mars")
 
 
 def test_rejected_key_is_reported_once():
@@ -162,10 +160,62 @@ def test_host_from_the_environment_ignores_surrounding_whitespace(monkeypatch):
     assert UncoilClient(api_key=KEY, on_error=lambda e: None).host == UncoilClient.REGION_HOSTS["eu"]
 
 
-def test_key_from_another_region_than_the_configured_one_is_rejected():
-    with pytest.raises(UncoilError) as caught:
-        UncoilClient(api_key="uncoil_sk_live_us_abcdefghijklmnop", region="eu")
-    assert caught.value.code == "region_mismatch"
+BAD_SETUPS = [
+    ({"UNCOIL_HOST": "not a url"}, "bad_host"),
+    ({"UNCOIL_HOST": "localhost:3000"}, "bad_host"),
+    ({"UNCOIL_REGION": "us"}, "region_mismatch"),
+    ({"UNCOIL_HOST": "https://US.cloud.uncoil.dev"}, "region_mismatch"),
+    ({"UNCOIL_HOST": "https://us.cloud.uncoil.dev:443"}, "region_mismatch"),
+    ({"UNCOIL_HOST": "https://us.cloud.uncoil.dev./api"}, "region_mismatch"),
+    ({"UNCOIL_REGION": "mars"}, "bad_region"),
+]
+
+
+@pytest.fixture
+def bad_setup(monkeypatch, request):
+    for name in ("UNCOIL_REGION", "UNCOIL_HOST", "TRACIFY_HOST", "TRACIFY_REGION", "UNCOIL_DISABLED"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    env, code = request.param
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    return code
+
+
+@pytest.mark.parametrize("bad_setup", BAD_SETUPS, indirect=True)
+def test_a_wrong_address_or_region_never_stops_the_agent(bad_setup, monkeypatch, capsys):
+    requests = []
+    monkeypatch.setattr("httpx.Client.request", lambda self, *args, **kwargs: requests.append(args))
+
+    @uncoil.trace_agent(name="support")
+    def agent(question):
+        with uncoil.span("lookup", type="tool"):
+            return f"answer to {question}"
+
+    assert agent("a") == "answer to a"
+    assert agent("b") == "answer to b"
+    assert uncoil.flush(5)
+    out = capsys.readouterr().out
+    assert out.count("Uncoil Warning:") >= 1 and "nothing will be recorded" in out and KEY not in out
+    assert requests == []
+
+    seen = []
+    client = UncoilClient(on_error=seen.append)
+    assert [error.code for error in seen] == [bad_setup]
+    # A prompt fallback still works, and a run that asked for the kill switch stops instead of running unchecked.
+    assert client.get_prompt("greeting", fallback={"content": "hi"}) == {"content": "hi"}
+    for ask in (lambda: client.guard_halt("run-1"), lambda: client.get_prompt("greeting")):
+        with pytest.raises(UncoilError) as caught:
+            ask()
+        assert caught.value.code == bad_setup
+    assert requests == []
+
+
+@pytest.mark.parametrize("bad_setup", BAD_SETUPS, indirect=True)
+def test_a_disabled_client_says_nothing_about_a_wrong_setup(bad_setup):
+    seen = []
+    assert UncoilClient(enabled=False, on_error=seen.append).guard_halt("run-1") == {"halted": False}
+    assert seen == []
 
 
 def test_blank_host_env_falls_back_to_the_region_host(monkeypatch):
@@ -206,7 +256,7 @@ def test_payment_required_is_reported_once_as_a_plan_limit():
     assert "billing page" in seen[0].hint
 
 
-def test_paused_key_says_to_create_a_new_one_and_other_rejections_pass_the_reason():
+def test_paused_key_says_how_to_turn_it_back_on_and_other_rejections_pass_the_reason():
     class Body:
         def __init__(self, body):
             self.body = body
@@ -219,7 +269,7 @@ def test_paused_key_says_to_create_a_new_one_and_other_rejections_pass_the_reaso
     client._check_response(403, Body({"error": "This API key was paused.", "code": "key_paused"}))
     client._check_response(422, Body({"error": "spanType is required"}))
     assert seen[0].code == "key_paused"
-    assert "Create a new key" in seen[0].hint
+    assert "Turn it back on" in seen[0].hint
     assert "spanType is required" in str(seen[1])
 
 
@@ -488,9 +538,9 @@ def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
     client.ingest(name="b", latencyMs=float("inf"), costUsd=-1)
     client.ingest(name="c", latencyMs=120, costUsd=0.5)
     a, b, c = client.sent
-    assert a["latencyMs"] == 0 and "costUsd" not in a
+    assert a["latencyMs"] == 0 and "costUsd" not in a and a["metadata"]["costUnknown"] is True
     assert b["latencyMs"] == 0 and "costUsd" not in b
-    assert c["latencyMs"] == 120 and c["costUsd"] == 0.5
+    assert c["latencyMs"] == 120 and c["costUsd"] == 0.5 and "costUnknown" not in c["metadata"]
     assert [e.code for e in seen] == ["bad_number"]
 
 
@@ -630,5 +680,137 @@ def test_shared_client_with_a_bad_setup_keeps_the_app_running_and_warns_once(mon
     warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Uncoil Warning:")]
     assert len(warnings) == 1
     assert KEY not in warnings[0]
-    assert "Nothing will be recorded" in warnings[0]
+    assert "nothing will be recorded" in warnings[0]
     assert sent == []
+
+
+ABANDONED = """
+import gc, sys, threading
+import uncoil
+
+class Client(uncoil.UncoilClient):
+    sent = []
+
+    def _post_span(self, span):
+        self.sent.append(span)
+        return True
+
+client = Client(api_key="uncoil_sk_live_eu_abcdefghijklmnop", spool=False, failure_links=False)
+
+def step():
+    with uncoil.span("left", client=client):
+        yield
+
+@uncoil.trace_agent(client=client, name="left")
+def agent_stream():
+    yield
+
+steps = step
+
+def abandon():
+    # The error and this frame refer to each other, so only the garbage collector can end the step.
+    stream = steps()
+    next(stream)
+    try:
+        raise ValueError
+    except ValueError as error:
+        kept = error
+"""
+
+
+def run_script(code, first=""):
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    done = subprocess.run([sys.executable, "-c", first + ABANDONED + code], env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, f"exit code {done.returncode}: {done.stderr[-2000:]}"
+    return done.stdout.split()
+
+
+@pytest.mark.parametrize("left", ["step", "agent_stream"])
+@pytest.mark.parametrize("threshold", [50, 97])
+def test_a_step_ended_by_the_garbage_collector_does_not_crash_python(threshold, left):
+    # Up to Python 3.11 this ended the whole process: the collector ran in the middle of setting a context variable.
+    assert run_script(f"""
+@uncoil.trace_agent(client=client)
+def agent():
+    return "x"
+
+steps = {left}
+gc.set_threshold({threshold})
+for _ in range(400):
+    abandon()
+    agent()
+gc.collect()
+print(client.flush(), sum(span["toolName"] == "left" for span in client.sent))
+""") == ["True", "400"]
+
+
+def test_reading_a_variable_in_the_garbage_collector_does_not_bring_back_a_freed_value():
+    # Up to Python 3.11 a read in the middle of a reset kept the old value in the variable's cache after it was freed.
+    assert run_script("""
+import contextvars, weakref
+from uncoil._collecting import Var
+
+var, others = Var("var", default=None), [Var(f"other-{number}", default=None) for number in range(6)]
+
+class Garbage:
+    pass
+
+def use():
+    for other in others:
+        other.set(1)
+    left_over = 0
+    for threshold in (31, 53, 97, 211):
+        gc.set_threshold(threshold)
+        for _ in range(10_000):
+            garbage = Garbage()
+            garbage.me = garbage
+            weakref.finalize(garbage, var.get)
+            undo = var.set(Garbage())
+            var.reset(undo)
+            del undo
+            left_over += var.get() is not None
+    print(left_over)
+
+contextvars.Context().run(use)
+""") == ["0"]
+
+
+def test_a_step_ended_by_the_garbage_collector_never_waits_for_a_lock_its_thread_holds():
+    assert run_script("""
+def work():
+    abandon()
+    with client._sender_lock, client._queue.mutex:
+        gc.collect()
+
+gc.disable()
+thread = threading.Thread(target=work, daemon=True)
+thread.start()
+thread.join(10)
+print(thread.is_alive())
+sys.stdout.flush()
+if not thread.is_alive():
+    print(client.flush(), len(client.sent))
+""") == ["False", "True", "1"]
+
+
+def test_a_step_ended_by_the_garbage_collector_leaves_the_open_step_alone():
+    assert run_script("""
+gc.disable()
+abandon()
+with uncoil.span("open", client=client):
+    before = uncoil.current_run_id(), uncoil.current_span_id()
+    gc.collect()
+    print(before == (uncoil.current_run_id(), uncoil.current_span_id()))
+print(uncoil.current_run_id(), uncoil.current_span_id())
+""") == ["True", "unknown", "None"]
+
+
+def test_flush_works_when_gevent_has_replaced_the_queue():
+    assert run_script("""
+@uncoil.trace_agent(client=client)
+def agent():
+    return "x"
+
+agent()
+print(uncoil.flush(), len(client.sent))
+""", first="from gevent import monkey; monkey.patch_all()") == ["True", "1"]

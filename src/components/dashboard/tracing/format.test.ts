@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
+import { redactPayload } from "../../../lib/redaction.ts";
 
 import {
   imageDataUrl,
@@ -35,6 +36,9 @@ import {
   finishReason,
   listPaging,
   listQuery,
+  costCell,
+  costNote,
+  costText,
   formatCost,
   formatDuration,
   formatErrorRate,
@@ -84,6 +88,16 @@ test("formatDuration: values that round up to the next unit use that unit", () =
 
 test("formatDuration: very large values stay in days", () => {
   assert.equal(formatDuration(86_400_000 * 400), "400d 0h");
+});
+
+test("costText: unknown is not $0, a part-known sum keeps the known part, a real zero stays $0", () => {
+  assert.equal(costText(0, 0), "$0");
+  assert.equal(costText(0, undefined), "$0");
+  assert.equal(costText(0, 1), "cost unknown");
+  assert.equal(costText(0.25, 2), "$0.2500 + unknown");
+  assert.deepEqual([costCell(0, 0), costCell(0, 1), costCell(0.25, 2)], [0, "", 0.25]);
+  assert.equal(costNote(0), undefined);
+  assert.match(costNote(1) ?? "", /^1 step has no known cost/);
 });
 
 test("formatCost: zero, null and negative", () => {
@@ -473,6 +487,9 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.deepEqual(firstProblemSpan(spans), { spanId: "empty", reason: "empty-output" });
   assert.deepEqual(firstProblemSpan([span("bad", "2026-01-01 10:00:00", { output: '{"a":' })]), { spanId: "bad", reason: "invalid-json" });
   assert.deepEqual(firstProblemSpan([span("e", "2026-01-01 10:00:00", { spanType: "error" })]), { spanId: "e", reason: "error" });
+  // A healthy result is not flagged after its private values were hidden on the way in.
+  const stored = redactPayload({ order_id: 1766412345, phone: 4155550132, eta: "2026-12-22 14:05", note: "hi\njane@example.com", total: 12.5 });
+  assert.equal(firstProblemSpan([span("order", "2026-01-01 10:00:00", { output: stored })]), null);
   // Plain text is fine, LLM steps may be empty, and withheld content is not a problem.
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
@@ -566,6 +583,11 @@ test("traceJson: run summary plus spans ordered by start time with payloads pars
   assert.deepEqual(parsed.spans[0].output, { ok: true });
   assert.deepEqual(parsed.spans[1].input, { q: 1 });
   assert.equal(spans[0].spanId, "b");
+});
+
+test("traceJson leaves the list's shortened previews out of the summary", () => {
+  const { summary } = JSON.parse(traceJson("run_1", { runId: "run_1", errorCount: 1, inputPreview: "in", outputPreview: "password=x" }, []));
+  assert.deepEqual(summary, { runId: "run_1", errorCount: 1 });
 });
 
 test("runsPageTotalLabel shows a page total only when no filter beyond status narrows the list", () => {

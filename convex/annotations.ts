@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
@@ -76,12 +76,14 @@ export const assign = mutation({
   },
 });
 
+/** Hands out the oldest waiting item. Annotators may only take it for themselves; developers may pass any reviewers. */
 export const assignNext = mutation({
   args: { projectId: v.id("projects"), reviewerIds: v.array(v.string()), strategy: v.union(v.literal("round_robin"), v.literal("least_loaded")) },
   handler: async (ctx, args) => {
-    await requireManager(ctx, args.projectId);
+    const { identity, project } = await requireAnnotator(ctx, args.projectId);
     const reviewers = args.reviewerIds.map((reviewer) => reviewer.trim()).filter(Boolean);
     if (!reviewers.length) throw new Error("At least one reviewer is required");
+    if (!roleCanChange(project, identity) && reviewers.some((reviewer) => reviewer !== identity.subject)) throw new Error("Developer access required");
     const next = await ctx.db.query("annotations").withIndex("by_projectId_and_status", (q) => q.eq("projectId", args.projectId).eq("status", "queued")).order("asc").first();
     if (!next) return null;
     let assignee = reviewers[next.createdAt % reviewers.length];

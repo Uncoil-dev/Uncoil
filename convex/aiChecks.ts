@@ -1,10 +1,11 @@
 import { v } from "convex/values";
-import { internalAction, internalQuery, mutation, query } from "./_generated/server";
+import { internalAction, internalQuery, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
-import { ownerEmail } from "./ownerEmail";
+import { ownerEmail, projectContact } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
+import { freeBudgetUsedUp } from "./freeAiBudget";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay } from "../src/lib/plan-limits";
 import { isInternalProject } from "../src/lib/internal-test";
@@ -41,6 +42,7 @@ export const summary = query({
       usedThisMonth: monthly?.used ?? 0,
       dailyLimit: aiCheckDailyLimit(planTier),
       usedToday: freeToday?.used ?? 0,
+      freePaused: aiCheckDailyLimit(planTier) !== null && await freeBudgetUsedUp(ctx, now),
       topupChecksLeft: topups.filter((topup) => topup.expiresAt > now).reduce((sum, topup) => sum + topup.remaining, 0),
       topups: topups.map(({ checks, remaining, createdAt, expiresAt }) => ({ checks, remaining, createdAt, expiresAt, expired: expiresAt <= now })),
       days,
@@ -63,7 +65,7 @@ export const noticeTarget = internalQuery({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
     const project = await ctx.db.get(projectId);
-    const ownerId = project?.ownerId ?? project?.clerkUserId;
+    const ownerId = project ? await projectContact(ctx, project) : undefined;
     return project && ownerId && !project.aiCheckAlertsOff && !isInternalProject(project) ? { name: project.name, ownerId } : null;
   },
 });

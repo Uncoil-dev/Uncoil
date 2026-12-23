@@ -21,10 +21,11 @@ function makePolicy(overrides: Partial<RuntimePolicy> = {}): RuntimePolicy {
   };
 }
 
-function makeClient(): UncoilClient {
+function makeClient(config: ConstructorParameters<typeof UncoilClient>[0] = {}): UncoilClient {
   const client = new UncoilClient({
     apiKey: "test-key",
     host: "http://localhost:9999",
+    ...config,
   });
   vi.spyOn(client, "ingest").mockResolvedValue(undefined);
   return client;
@@ -37,13 +38,15 @@ describe("regional cloud configuration", () => {
   });
 
   it("rejects a regional key configured for the wrong cloud", () => {
-    expect(() => new UncoilClient({ apiKey: "uncoil_sk_live_eu_example", region: "us" }))
-      .toThrow("belongs to EU");
+    const seen: string[] = [];
+    new UncoilClient({ apiKey: "uncoil_sk_live_eu_example", region: "us", onError: (error) => seen.push(error.message) });
+    expect(seen).toEqual([expect.stringContaining("belongs to EU")]);
   });
 
   it("assigns pre-region keys to the EU cloud", () => {
-    expect(() => new UncoilClient({ apiKey: "uncoil_sk_live_legacy", region: "us" }))
-      .toThrow("belongs to EU");
+    const seen: string[] = [];
+    new UncoilClient({ apiKey: "uncoil_sk_live_legacy", region: "us", onError: (error) => seen.push(error.message) });
+    expect(seen).toEqual([expect.stringContaining("belongs to EU")]);
   });
 });
 
@@ -465,6 +468,84 @@ describe("orchestrate: cost ceiling enforcement", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("checks without adding an estimate, then records the real cost for the same user", async () => {
+    const client = makeClient();
+    const restore = mockFetchForCostCheck({ ok: true, body: { allowed: true } });
+    try {
+      await client.orchestrate({
+        model: "gpt-4o",
+        policy: makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1, maxCostPerDay: 1, maxCostPerUserPerDay: 1 }),
+        call: vi.fn().mockResolvedValue("ok"),
+        calculateCost: () => 0.002,
+        runId: "r1",
+        endUserId: "alice",
+      });
+      const bodies = vi.mocked(globalThis.fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies).toEqual([
+        { phase: "check", runId: "r1", incrementUsd: 0, endUserId: "alice", maxCostPerRun: 1, maxCostPerDay: 1, maxCostPerUserPerDay: 1 },
+        { phase: "record", runId: "r1", incrementUsd: 0.002, endUserId: "alice" },
+      ]);
+    } finally {
+      restore();
+    }
+  });
+
+  describe("when Uncoil cannot answer", () => {
+    const policy = makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1 });
+    const callUntilStopped = async (client: UncoilClient) => {
+      const call = vi.fn().mockResolvedValue("ok");
+      for (let i = 0; i < 10; i++) {
+        try { await client.orchestrate({ model: "m", policy, call, calculateCost: () => 0.4, runId: "r1" }); } catch (error) {
+          expect(error).toMatchObject({ code: "cost_ceiling_exceeded", ceiling: 1 });
+          break;
+        }
+      }
+      return call.mock.calls.length;
+    };
+
+    it.each([
+      ["is down", () => Promise.reject(new Error("offline"))],
+      ["answers 500", () => Promise.resolve(new Response("", { status: 500 }))],
+      ["is an older server that never refuses", () => Promise.resolve(Response.json({ allowed: true }))],
+    ])("still stops at the cap in code when the server %s", async (_name, answer) => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+      try { expect(await callUntilStopped(makeClient())).toBe(3); } finally { fetchSpy.mockRestore(); }
+    });
+
+    it("gives up on a check that hangs, tells the app once and makes the call", async () => {
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new Error("timed out")));
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(init.signal.reason);
+      }));
+      const onError = vi.fn();
+      try {
+        const client = makeClient({ onError });
+        for (let i = 0; i < 2; i++) await expect(client.orchestrate({ model: "m", policy, call: async () => "ok", calculateCost: () => 0.1, runId: "r1" })).resolves.toBe("ok");
+        expect(onError.mock.calls.filter(([error]) => error.code === "cost_check_failed")).toHaveLength(1);
+      } finally { fetchSpy.mockRestore(); timeout.mockRestore(); }
+    });
+  });
+
+  it("warns about a lost cost even when an earlier check already failed", async () => {
+    const onError = vi.fn();
+    const restore = mockFetchForCostCheck({ ok: false, status: 500 }, { ok: true, body: { allowed: true } }, { ok: true, body: { allowed: true } }, { ok: false, status: 500 });
+    try {
+      const client = makeClient({ onError });
+      const policy = makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1 });
+      for (let i = 0; i < 2; i++) await client.orchestrate({ model: "m", policy, call: async () => "ok", calculateCost: () => 0.1, runId: "r1" });
+      expect(onError.mock.calls.map(([error]) => error.code).filter((code) => code.startsWith("cost_"))).toEqual(["cost_check_failed", "cost_record_failed"]);
+    } finally { restore(); }
+  });
+
+  it("says so when a cap has no calculateCost to count with", async () => {
+    const onError = vi.fn();
+    const restore = mockFetchForCostCheck({ ok: true, body: { allowed: true } });
+    try {
+      await makeClient({ onError }).orchestrate({ model: "m", policy: makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1 }), call: async () => "ok" });
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: "no_cost_function" }));
+    } finally { restore(); }
   });
 
   it("records cost ceiling block in span metadata", async () => {

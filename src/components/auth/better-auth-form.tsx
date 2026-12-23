@@ -15,6 +15,7 @@ import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 const SSO_PROBLEMS: Record<string, string> = {
   not_set_up: "Company sign-in is not set up for that email domain. Sign in another way, or ask your workspace admin.",
   link_needed: "You already have an Uncoil account with this email. Sign in the usual way, open Organization settings and press Link company sign-in.",
+  removed: "You are no longer in your company's workspace. Ask one of its admins for a new invitation.",
   workspace_full: "Your company's workspace has no free seats. Ask one of its admins to make room.",
   no_email: "Your identity provider did not send an email address. Ask your admin to add an email attribute.",
   expired: "That sign-in link expired. Try company sign-in again.",

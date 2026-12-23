@@ -58,3 +58,26 @@ test("annotators label and review, viewers cannot, and only developers hand out 
   expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ label: "bad" });
   await owner.mutation(api.annotations.assign, { projectId, annotationId: id, assignee: "ann", method: "manual" });
 });
+
+test("an annotator takes the next item only for themselves", async () => {
+  const { t, owner, other, projectId } = await setup();
+  const annotator = t.withIdentity({ subject: "ann", orgId: "org", orgRole: "annotator" });
+  const viewer = t.withIdentity({ subject: "view", orgId: "org", orgRole: "viewer" });
+  const outsider = t.withIdentity({ subject: "out", orgId: "elsewhere", orgRole: "annotator" });
+  const first = await owner.mutation(api.annotations.create, { projectId, traceId: "t1" });
+  const second = await owner.mutation(api.annotations.create, { projectId, traceId: "t2" });
+  const next = (reviewerIds: string[]) => ({ projectId, reviewerIds, strategy: "least_loaded" as const });
+
+  for (const reviewerIds of [["other"], ["ann", "other"], ["other", " ann "]]) {
+    await expect(annotator.mutation(api.annotations.assignNext, next(reviewerIds))).rejects.toThrow("Developer access required");
+  }
+  await expect(annotator.mutation(api.annotations.assignNext, next([]))).rejects.toThrow("At least one reviewer");
+  await expect(viewer.mutation(api.annotations.assignNext, next(["view"]))).rejects.toThrow("Annotator access required");
+  await expect(outsider.mutation(api.annotations.assignNext, next(["out"]))).rejects.toThrow("access denied");
+  expect(await t.run((ctx) => ctx.db.get(first))).toMatchObject({ status: "queued" });
+
+  expect(await annotator.mutation(api.annotations.assignNext, next(["ann"]))).toEqual({ annotationId: first, assignee: "ann" });
+  expect(await t.run((ctx) => ctx.db.get(first))).toMatchObject({ status: "in_review", assignee: "ann" });
+  expect(await other.mutation(api.annotations.assignNext, next(["ann"]))).toEqual({ annotationId: second, assignee: "ann" });
+  expect(await annotator.mutation(api.annotations.assignNext, next(["ann"]))).toBeNull();
+});

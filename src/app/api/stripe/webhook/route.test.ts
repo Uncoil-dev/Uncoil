@@ -1,9 +1,15 @@
 import Stripe from "stripe";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+// The configured prices are read once, when the route's modules load.
+vi.hoisted(() => {
+  process.env.STRIPE_PRICE_PRO_MONTHLY = "price_pro_m";
+  process.env.STRIPE_PRICE_TEAM_MONTHLY = "price_team_m";
+});
 vi.mock("server-only", () => ({}));
 const mutation = vi.fn();
 const subscriptionsCancel = vi.fn();
+const pricesRetrieve = vi.fn();
 vi.mock("@/lib/stripe", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/stripe")>();
   return {
@@ -11,6 +17,7 @@ vi.mock("@/lib/stripe", async (importOriginal) => {
     getStripe: () => {
       const stripe = actual.getStripe();
       stripe.subscriptions.cancel = subscriptionsCancel as never;
+      stripe.prices.retrieve = pricesRetrieve as never;
       return stripe;
     },
   };
@@ -62,6 +69,15 @@ describe("stripe webhook", () => {
     const event = { ...subscriptionEvent, data: { object: { ...subscriptionEvent.data.object, status: "trialing", cancel_at: 1_797_658_616 } } };
     expect((await POST(signedRequest(event))).status).toBe(200);
     expect(mutation).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ cancelAtPeriodEnd: true }));
+  });
+
+  test("a switch in the portal to an older Team price syncs the Team plan", async () => {
+    pricesRetrieve.mockImplementation(async (id: string) => ({ id, product: id === "price_team_m" ? "prod_team" : "prod_pro" }));
+    mutation.mockResolvedValue({ synced: true, cancelAiCheckLevels: [] });
+    const { POST } = await import("./route");
+    const event = { ...subscriptionEvent, data: { object: { ...subscriptionEvent.data.object, metadata: { ownerId: "user_1", plan: "pro" }, items: { data: [{ price: { id: "price_team_older_yearly", product: "prod_team" } }] } } } };
+    expect((await POST(signedRequest(event))).status).toBe(200);
+    expect(mutation).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ planTier: "team", stripePriceId: "price_team_older_yearly" }));
   });
 
   test("lets transient failures surface so Stripe retries", async () => {

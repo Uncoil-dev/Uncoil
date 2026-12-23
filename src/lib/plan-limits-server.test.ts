@@ -6,7 +6,7 @@ import test, { beforeEach } from "node:test";
 // resolve, so a resolve hook swaps the I/O ones for stubs. The pure
 // plan-limits module is used for real.
 const stubs: Record<string, string> = {
-  "convex/_generated/api": `export const api = { projects: { pauseApiKeyForAbuse: "pause" } };`,
+  "convex/_generated/api": `export const api = { projects: { pauseApiKeyForAbuse: "pause" }, usageNotices: { reportPaused: "reportPaused" } };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
       mutation: async (...args) => { globalThis.__mutations.push(args); },
@@ -17,8 +17,9 @@ const stubs: Record<string, string> = {
     export const consumeRateLimit = async (key, amount, limit, window) => {
       globalThis.__calls.push({ key, amount, limit, window });
       if (globalThis.__redisDown) throw new Error("redis down");
-      const rule = globalThis.__deny.find((prefix) => key.startsWith(prefix));
-      return { allowed: !rule };
+      const used = (globalThis.__counters.get(key) ?? 0) + amount;
+      globalThis.__counters.set(key, used);
+      return { allowed: used <= limit, used };
     };
     // Same rules as the Redis script: reserve only when the whole amount fits, a refusal changes nothing, a return never goes below zero.
     export const reserveQuota = async (key, amount, limit, window) => {
@@ -60,7 +61,7 @@ const g = globalThis as unknown as {
   __counters: Map<string, number>;
 };
 const { planLimitResponse, recordRateLimitStrike, refundPlanUsage, usageCounterKey } = await import("./plan-limits-server.ts");
-const { FREE_DAILY_SPAN_LIMIT, ABUSE_STRIKE_LIMIT } = await import("./plan-limits.ts");
+const { FREE_DAILY_SPAN_LIMIT, ABUSE_BAD_MINUTES, ABUSE_REFUSALS_PER_MINUTE } = await import("./plan-limits.ts");
 
 const free = { _id: "p1", planTier: "free", name: "Demo" };
 
@@ -111,6 +112,20 @@ test("a request refused on the monthly limit gives its daily charge back", async
   assert.match(g.__returned[0].key, /^ingest-day:/);
   assert.equal(g.__returned[0].amount, 2);
   assert.deepEqual(reserved, { day: false, month: false });
+});
+
+test("a Free account refused at the monthly limit is reported for its paused email, a paid or daily refusal is not", async () => {
+  g.__deny = ["ingest-month:"];
+  await planLimitResponse({ ...free, ownerId: "o1" }, 1);
+  assert.deepEqual(g.__mutations.map(([name, args]) => [name, (args as { projectId: string }).projectId]), [["reportPaused", "p1"]]);
+  assert.deepEqual(g.__calls.filter((c) => c.key === "paused-notice:acct:o1").map((c) => [c.limit, c.window]), [[1, 3600]]);
+  g.__deny = ["ingest-month:", "paused-notice:"];
+  await planLimitResponse({ ...free, ownerId: "o1" }, 1);
+  g.__deny = ["ingest-month:"];
+  await planLimitResponse({ _id: "p2", planTier: "pro", ownerId: "o2" }, 1);
+  g.__deny = ["ingest-day:"];
+  await planLimitResponse({ ...free, ownerId: "o3" }, 1);
+  assert.equal(g.__mutations.length, 1);
 });
 
 test("a request refused on the daily limit charged nothing", async () => {
@@ -171,26 +186,33 @@ test("recordRateLimitStrike never counts strikes for paid plans", async () => {
   assert.equal(g.__calls.length, 0);
 });
 
-test("recordRateLimitStrike does not count the first few refusals in a minute, which a client that waits always gets", async () => {
-  await recordRateLimitStrike(free, "hash");
-  assert.deepEqual(g.__calls.map((c) => c.key.split(":")[0]), ["ingest-refusals"]);
+/** Refuses `count` calls within one minute, then lets that minute's counter lapse, as Redis does after 60 seconds. */
+async function overloadedMinute(count: number) {
+  await Promise.all(Array.from({ length: count }, () => recordRateLimitStrike(free, "hash")));
+  g.__counters.delete("ingest-refusals:p1");
+}
+
+test("one burst never pauses a Free key, however many parallel steps it sends", async () => {
+  await overloadedMinute(20_000);
+  assert.equal(g.__mutations.length, 0);
+  assert.equal(g.__emails.length, 0);
+});
+
+test("a busy agent that goes over the limit every minute keeps its key", async () => {
+  for (let minute = 0; minute < 30; minute++) await overloadedMinute(ABUSE_REFUSALS_PER_MINUTE);
   assert.equal(g.__mutations.length, 0);
 });
 
-test("recordRateLimitStrike leaves the key active while under the strike limit", async () => {
-  g.__deny = ["ingest-refusals:"];
-  await recordRateLimitStrike(free, "hash");
-  assert.equal(g.__calls[1].limit, ABUSE_STRIKE_LIMIT);
+test("a loop that floods Uncoil minute after minute is paused once, and starts from zero when turned back on", async () => {
+  for (let minute = 1; minute < ABUSE_BAD_MINUTES; minute++) await overloadedMinute(ABUSE_REFUSALS_PER_MINUTE + 50);
   assert.equal(g.__mutations.length, 0);
-});
-
-test("recordRateLimitStrike pauses the key and alerts once over the strike limit", async () => {
-  g.__deny = ["ingest-refusals:", "ingest-strikes:"];
-  await recordRateLimitStrike(free, "hash");
+  await overloadedMinute(ABUSE_REFUSALS_PER_MINUTE + 50);
   assert.equal(g.__mutations.length, 1);
   assert.equal((g.__mutations[0][1] as { apiKeyHash: string }).apiKeyHash, "hash");
   assert.equal(g.__emails.length, 1);
   assert.match(g.__emails[0].subject, /paused/);
+  await overloadedMinute(ABUSE_REFUSALS_PER_MINUTE + 50);
+  assert.equal(g.__mutations.length, 1);
 });
 
 test("recordRateLimitStrike swallows counter failures", async () => {

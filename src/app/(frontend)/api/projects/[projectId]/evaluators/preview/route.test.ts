@@ -9,6 +9,9 @@ vi.mock("@/lib/tinybird", () => ({
   traceStats: async () => ({ traces: 200, errors: 20 }),
 }));
 
+const settle = vi.fn<(name: unknown, args: { holdId: string; microUsd: number }) => Promise<null>>(async () => null);
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: settle }) }));
+
 const { POST } = await import("./route");
 const post = (body: unknown) => POST(new NextRequest("http://localhost/x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ projectId: "p1" }) });
 
@@ -25,11 +28,24 @@ describe("POST /api/projects/[projectId]/evaluators/preview", () => {
     vi.stubEnv("OPENAI_API_KEY", "k");
     const model = vi.fn();
     vi.stubGlobal("fetch", model);
-    mutation.mockResolvedValue(false);
+    mutation.mockResolvedValue({ ok: false, reason: "checks" });
     const data = await (await post({ type: "llm_judge", criteria: "Be polite", trigger: { when: "failed" } })).json();
     expect(model).not.toHaveBeenCalled();
     expect(data.results).toEqual([]);
     expect(data.note).toContain("Add your own AI key");
     expect(data.estimate.gradesPerWeek).toBe(20);
+  });
+
+  it("caps the answer at the length its reserved cost is based on, and books the real cost", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true }) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }));
+    vi.stubGlobal("fetch", model);
+    mutation.mockResolvedValue({ ok: true, holdId: "h1" });
+    await post({ type: "llm_judge", criteria: "Be polite", trigger: { when: "failed" } });
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    const sent = model.mock.calls.map(([, init]) => JSON.parse(init.body).max_tokens);
+    expect(sent).toEqual([1000]);
+    expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(1).fill(expect.objectContaining({ holdId: "h1", microUsd: 210 })));
   });
 });

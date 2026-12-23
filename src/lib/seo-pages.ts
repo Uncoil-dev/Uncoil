@@ -39,8 +39,8 @@ const [free, pro, team] = plans;
 
 export const uncoilPlans = [
   { name: free.name, price: "$0", includes: `${free.spans} spans a month, ${free.retention} of history, ${free.members} ${free.members === "1" ? "member" : "members"}, ${free.projects} projects` },
-  { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, evaluations, Slack alerts` },
-  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, release gates` },
+  { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, email and Slack alerts, remote kill switch` },
+  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, company sign-in, priority support` },
 ] as const;
 
 export const uncoilRows = {

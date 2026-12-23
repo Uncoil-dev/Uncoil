@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
+import { regionOfHost } from "./region";
 
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
 
@@ -159,22 +160,23 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   }
   add({ id: "key", title: "API key", status: "ok", message: `Found ${maskKey(apiKey)}` });
 
-  try { new URL(host); } catch {
+  let webAddress = false;
+  try { webAddress = ["http:", "https:"].includes(new URL(host).protocol); } catch { /* handled below */ }
+  if (!webAddress) {
     add({ id: "region", title: "Region and host", status: "fail", message: `The host "${host}" is not a valid web address.`, hint: 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.' });
     return report();
   }
-  const hostRegion = (Object.entries(UNCOIL_REGION_HOSTS).find(([, value]) => value === host)?.[0]) as UncoilRegion | undefined;
+  const hostRegion = regionOfHost(host, UNCOIL_REGION_HOSTS);
   if (found && hostRegion && found !== hostRegion) {
     add({ id: "region", title: "Region and host", status: "fail", message: `This key belongs to ${found.toUpperCase()}, but you are pointing at ${hostRegion.toUpperCase()}.`, hint: `Set UNCOIL_REGION=${found} (or run with --region ${found}), or create a key in the ${hostRegion.toUpperCase()} region.` });
     return report();
   }
   const regionMessage = hostRegion ? `${hostRegion.toUpperCase()} · ${host}` : `Custom host · ${host}`;
-  // A misspelt UNCOIL_REGION is otherwise ignored silently and the key's own region is used instead.
   if (!options.region && envRegion && !wanted) {
-    add({ id: "region", title: "Region and host", status: "warn", message: `UNCOIL_REGION is "${envRegion}", which is not a region, so it was ignored. Using ${regionMessage}.`, hint: "Set UNCOIL_REGION to eu or us, or remove it to use the region your key belongs to." });
-  } else {
-    add({ id: "region", title: "Region and host", status: "ok", message: regionMessage });
+    add({ id: "region", title: "Region and host", status: "fail", message: `UNCOIL_REGION is "${envRegion}", which is not a region, so the SDK records nothing.`, hint: "Set UNCOIL_REGION to eu or us, or remove it to use the region your key belongs to." });
+    return report();
   }
+  add({ id: "region", title: "Region and host", status: "ok", message: regionMessage });
 
   const otlp = otlpProblems(host);
   if (otlp.length) {
@@ -242,7 +244,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     } else if (status === 401) {
       add({ id: "trace", title: "Test trace", status: "fail", message: "Uncoil rejected the API key (401).", hint: "The key is wrong, was revoked, or belongs to another region. Create a fresh one on the API keys page." });
     } else if (status === 403) {
-      add({ id: "trace", title: "Test trace", status: "fail", message: "This key is not allowed to send data (403).", hint: "Check that the key belongs to the project you expect and has not been disabled." });
+      add({ id: "trace", title: "Test trace", status: "fail", message: "This key is not allowed to send data (403).", hint: "The key may be paused, read-only or from another project. The API keys page of your dashboard shows which." });
     } else if (status === 402 || status === 429) {
       add({ id: "trace", title: "Test trace", status: "fail", message: `Uncoil is not taking data right now (${status}).`, hint: "You may be over your plan's limit or sending too fast. Check usage on the billing page, then try again." });
     } else if (status >= 500) {

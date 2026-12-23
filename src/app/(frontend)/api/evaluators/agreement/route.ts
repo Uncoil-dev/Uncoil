@@ -4,7 +4,9 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
-import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
+import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
+import { startAi } from "@/lib/free-ai";
+import { temperatureField } from "@/lib/openai-chat";
 import { MAX_AGREEMENT_RUNS, summariseAgreement, type AgreementPair } from "@/lib/judge-agreement";
 
 type Item = { traceId?: unknown; input?: unknown; output?: unknown };
@@ -40,11 +42,13 @@ export async function POST(request: NextRequest) {
   const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
   const prompt = setup.config?.prompt || setup.evaluator.criteria;
   const pairs: AgreementPair[] = [];
-  let stoppedByLimit = false;
+  let stopped: { error: string; status: number } | null = null;
   for (const item of items) {
     const traceId = item.traceId as string;
-    if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) { stoppedByLimit = true; break; }
-    const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }] }) }));
+    const messages = [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }];
+    const ai = await startAi({ convex, projectId: body.projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
+    if (!ai.ok) { stopped = ai; break; }
+    const { response, data } = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, ...temperatureField(model, 0), response_format: { type: "json_object" }, ...ai.limit(model, JUDGE_MAX_OUTPUT_TOKENS), messages }) })));
     if (!response.ok) return Response.json({ error: own ? ownKeyErrorMessage(response.status) : data.error?.message || "Judge request failed" }, { status: response.status });
     try {
       const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}") as { score?: number; passed?: boolean };
@@ -52,6 +56,6 @@ export async function POST(request: NextRequest) {
       pairs.push({ traceId, human: verdicts.get(traceId) as boolean, judge: typeof parsed.passed === "boolean" ? parsed.passed : score >= 0.5 });
     } catch { return Response.json({ error: "Judge returned invalid JSON" }, { status: 502 }); }
   }
-  if (!pairs.length) return Response.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
-  return Response.json({ ...summariseAgreement(pairs), stoppedByLimit });
+  if (stopped && !pairs.length) return Response.json({ error: stopped.error }, { status: stopped.status });
+  return Response.json({ ...summariseAgreement(pairs), stoppedByLimit: stopped !== null });
 }

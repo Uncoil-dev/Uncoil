@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { PaginationOptions, PaginationResult } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./_generated/server";
+import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./functions";
 import { internal } from "./_generated/api";
 import { canAccessProject, canAdminProject } from "./projects";
 
@@ -75,16 +75,17 @@ const PURGE_NAMES = Object.keys(TABLE_INDEXES) as ProjectTable[];
 const NOT_EXPORTED: ExportableTable[] = ["analyticsStatsCache", "runSpanCache", "costCounters", "llmConnections"];
 const EXPORT_TABLES = TABLE_NAMES.filter((name) => !NOT_EXPORTED.includes(name));
 
-/** Webhook addresses often carry a token in the URL, so exports leave them out. */
+/** Webhook addresses often carry a token in the URL, so exports leave them out, along with the secret that signs the messages. */
 function withoutWebhooks(table: ExportableTable, row: unknown): Record<string, unknown> {
   const safe: Record<string, unknown> = { ...(row as Record<string, unknown>) };
   if (table === "alertRules") {
     delete safe.slackUrl;
     delete safe.webhookUrl;
+    delete safe.webhookSecret;
   }
-  // Delivery errors can quote the destination, so they go with it.
-  if (table === "automations" && safe.actionType !== "github_dispatch") {
-    delete safe.destination;
+  if (table === "automations") {
+    if (safe.actionType !== "github_dispatch") delete safe.destination;
+    // Delivery errors can quote a web address, including one the rule used before it was changed.
     delete safe.lastError;
   }
   return safe;

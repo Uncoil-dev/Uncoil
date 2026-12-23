@@ -1,12 +1,12 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import { components } from "./_generated/api";
 import { seatRefusal } from "./billing";
+import { membership, membershipEnded, type Member } from "./membership";
 import { emailDomain, isPublicEmailDomain } from "../src/lib/email-domains";
 
 type AuthUser = { email: string; emailVerified?: boolean };
-type Invitation = { _id: string; email: string; status: string; expiresAt?: number };
-type Member = { role?: string };
+type Invitation = { _id: string; email: string; status: string; role?: string | null; createdAt?: number; expiresAt?: number };
 
 /** The signed-in user, with the company domain of their email when it is confirmed and not a free mail provider. */
 export async function currentUser(ctx: QueryCtx) {
@@ -21,13 +21,6 @@ export async function currentUser(ctx: QueryCtx) {
   const domain = emailDomain(account.email);
   const companyDomain = account.emailVerified === true && domain && !isPublicEmailDomain(domain) ? domain : null;
   return { userId: identity.subject, email: account.email.toLowerCase(), domain, companyDomain };
-}
-
-export async function membership(ctx: QueryCtx, organizationId: string, userId: string) {
-  return (await ctx.runQuery(components.betterAuth.adapter.findOne, {
-    model: "member",
-    where: [{ field: "userId", value: userId }, { field: "organizationId", value: organizationId }],
-  })) as Member | null;
 }
 
 export const isOrgAdmin = (member: Member | null) =>
@@ -46,11 +39,41 @@ async function stillOpen(ctx: QueryCtx, row: { organizationId: string; enabledBy
 export async function ownInvitations(ctx: QueryCtx, organizationId: string, email: string) {
   const page = ((await ctx.runQuery(components.betterAuth.adapter.findMany, {
     model: "invitation",
-    where: [{ field: "organizationId", value: organizationId }, { field: "email", value: email }],
+    where: [{ field: "organizationId", value: organizationId }, { field: "email", value: email }, { field: "status", value: "pending" }],
     paginationOpts: { cursor: null, numItems: 50 },
   })) as { page: Invitation[] }).page;
   const now = Date.now();
-  return page.filter((invite) => invite.status === "pending" && (invite.expiresAt === undefined || invite.expiresAt > now));
+  return page.filter((invite) => (invite.expiresAt === undefined || invite.expiresAt > now));
+}
+
+/**
+ * Whether someone who is not in the workspace needs an invitation to join: they were in it before, or their address has
+ * a plus sign. An accepted invitation tells the first for memberships that ended before endings were recorded.
+ */
+async function needsInvitation(ctx: QueryCtx, organizationId: string, user: { userId: string; email: string }) {
+  if (user.email.slice(0, user.email.lastIndexOf("@")).includes("+")) return true;
+  if (await membershipEnded(ctx, organizationId, user.userId)) return true;
+  return (await ctx.runQuery(components.betterAuth.adapter.findOne, {
+    model: "invitation",
+    where: [{ field: "organizationId", value: organizationId }, { field: "email", value: user.email }, { field: "status", value: "accepted" }],
+  })) !== null;
+}
+
+/**
+ * Seats someone who is not in the workspace yet. An open invitation of theirs decides the role (the newest one, if there
+ * are several) and is used up. Without one they join as a member.
+ */
+export async function addMember(ctx: MutationCtx, organizationId: string, userId: string, invitations: Invitation[]) {
+  const newest = [...invitations].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+  const { adapter } = components.betterAuth;
+  await ctx.runMutation(adapter.create, {
+    input: { model: "member", data: { organizationId, userId, role: newest?.role || "member", createdAt: Date.now() } },
+  });
+  for (const invite of invitations) {
+    await ctx.runMutation(adapter.updateOne, {
+      input: { model: "invitation", where: [{ field: "_id", value: invite._id }], update: { status: "accepted" } },
+    });
+  }
 }
 
 /** The join-by-domain setting for a workspace, for its owners and admins only. */
@@ -107,7 +130,9 @@ async function joinableFor(ctx: QueryCtx | MutationCtx, user: NonNullable<Awaite
       where: [{ field: "_id", value: row.organizationId }],
     })) as { name: string } | null;
     if (!org) continue;
-    result.push({ organizationId: row.organizationId, name: org.name, full: (await seatRefusal(ctx, row.organizationId, (await ownInvitations(ctx, row.organizationId, user.email)).length)) !== null });
+    const invitations = await ownInvitations(ctx, row.organizationId, user.email);
+    if (!invitations.length && (await needsInvitation(ctx, row.organizationId, user))) continue;
+    result.push({ organizationId: row.organizationId, name: org.name, full: (await seatRefusal(ctx, row.organizationId, invitations.length)) !== null });
   }
   return result;
 }
@@ -121,7 +146,7 @@ export const listJoinable = query({
   },
 });
 
-/** Joins a workspace as a member. Every rule is checked again here: confirmed company email, matching domain, not a member yet, a free seat. */
+/** Joins a workspace, with the role from an open invitation or else as a member. Every rule is checked again here: confirmed company email, matching domain, not a member now, no invitation needed or one open, a free seat. */
 export const joinByDomain = mutation({
   args: { organizationId: v.string() },
   handler: async (ctx, { organizationId }) => {
@@ -132,17 +157,13 @@ export const joinByDomain = mutation({
     }
     if (await membership(ctx, organizationId, user.userId)) return { joined: false };
     const invitations = await ownInvitations(ctx, organizationId, user.email);
+    if (!invitations.length && (await needsInvitation(ctx, organizationId, user))) {
+      throw new ConvexError({ code: "invitation_needed", message: "You need an invitation to join this workspace. Ask one of its admins to send you a new one." });
+    }
     if (await seatRefusal(ctx, organizationId, invitations.length)) {
       throw new ConvexError({ code: "workspace_full", message: "This workspace has no free seats. Ask one of its admins to make room." });
     }
-    await ctx.runMutation(components.betterAuth.adapter.create, {
-      input: { model: "member", data: { organizationId, userId: user.userId, role: "member", createdAt: Date.now() } },
-    });
-    for (const invite of invitations) {
-      await ctx.runMutation(components.betterAuth.adapter.updateOne, {
-        input: { model: "invitation", where: [{ field: "_id", value: invite._id }], update: { status: "accepted" } },
-      });
-    }
+    await addMember(ctx, organizationId, user.userId, invitations);
     return { joined: true };
   },
 });

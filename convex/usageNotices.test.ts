@@ -1,10 +1,13 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
-import { internal } from "./_generated/api";
-import { paidUsageEmail, usageWarningEmail } from "./usageNotices";
+import { afterEach, expect, test, vi } from "vitest";
+import { api, components, internal } from "./_generated/api";
+import authSchema from "./betterAuth/schema";
+import { paidUsageEmail, usagePausedEmail, usageWarningEmail } from "./usageNotices";
 import { trialLine } from "../src/lib/checkout-trial";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
+
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 async function addProject(t: ReturnType<typeof convexTest>, name: string, planTier: "free" | "pro" | "team", spans: number) {
   return t.run(async (ctx) => {
@@ -109,4 +112,74 @@ test("paid emails say when saving pauses and point Pro to Team", () => {
   expect(warn.subject).toContain("85%");
   expect(warn.text).toContain("10% buffer");
   expect(paidUsageEmail({ name: "t", projectId: "t1", spans: 1_000_000, tier: "team" }, "reached").text).toContain("bigger plan");
+});
+
+/** An owner with a real account address, and one project per entry holding that many spans this month. */
+async function addOwner(t: ReturnType<typeof convexTest>, address: string, projects: { spans: number; planTier?: "free" | "pro" }[]) {
+  const now = Date.now();
+  const user = (await t.mutation(components.betterAuth.adapter.create, {
+    input: { model: "user", data: { name: "Owner", email: address, emailVerified: true, createdAt: now, updatedAt: now } },
+  } as never)) as { _id: string };
+  const ids = await t.run(async (ctx) => {
+    const created = [];
+    for (const [index, { spans, planTier = "free" }] of projects.entries()) {
+      const projectId = await ctx.db.insert("projects", { name: `${address}-${index}`, ownerId: user._id, planTier });
+      await ctx.db.insert("monthlySpans", { projectId, monthStart: `${new Date().toISOString().slice(0, 7)}-01T00:00:00.000Z`, spans, complete: true });
+      created.push(projectId);
+    }
+    return created;
+  });
+  return { ownerId: user._id, ids };
+}
+
+/** A backend whose emails are caught instead of sent. */
+function withMail() {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("EVALUATION_INTERNAL_SECRET", "secret");
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 200 }));
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const mails = () => fetchMock.mock.calls.filter(([url]) => String(url) === "https://api.resend.com/emails").map(([, init]) => JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string });
+  return { t, mails };
+}
+
+test("a Free account paused by two projects together gets one paused email", async () => {
+  const { t, mails } = withMail();
+  await addOwner(t, "two@example.com", [{ spans: 25_000 }, { spans: 25_000 }]);
+  await addOwner(t, "quiet@example.com", [{ spans: 10_000 }, { spans: 10_000 }]);
+  await t.action(internal.usageNotices.checkAll, {});
+  await t.action(internal.usageNotices.checkAll, {});
+  expect(mails().map((mail) => [mail.to, mail.subject])).toEqual([[["two@example.com"], "New data for your Uncoil projects is paused until next month"]]);
+  expect(mails()[0].text).toContain("Your 2 projects together have reached the limit of 50k free spans");
+});
+
+test("the account's plan limits all its projects; a paid project without an account row counts alone", async () => {
+  const { t } = withMail();
+  const paid = await addOwner(t, "paid@example.com", [{ spans: 90_000 }, { spans: 80_000 }]);
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: paid.ownerId, planTier: "pro", updatedAt: 1 }));
+  await addOwner(t, "older@example.com", [{ spans: 100_000, planTier: "pro" }, { spans: 30_000 }]);
+  const { due } = await t.query(internal.usageNotices.pageToCheck, { cursor: null });
+  expect(due.map(({ name, kind, tier, spans }) => ({ name, kind, tier, spans }))).toEqual([{ name: "paid@example.com-0", kind: "warn", tier: "pro", spans: 170_000 }]);
+});
+
+test("an account ingest refused is told once, even when its saved spans sit just under the limit", async () => {
+  vi.useFakeTimers();
+  const { t, mails } = withMail();
+  const { ids } = await addOwner(t, "tested@example.com", [{ spans: 30_000 }, { spans: 19_998 }]);
+  await t.action(internal.usageNotices.checkAll, {});
+  expect(mails().map((mail) => mail.subject)).toEqual(["Your Uncoil projects are at 99% of the free limit"]);
+
+  await expect(t.mutation(api.usageNotices.reportPaused, { serverSecret: "wrong", projectId: ids[1] })).rejects.toThrow("Unauthorized");
+  for (const projectId of [ids[1], ids[0], ids[1]]) await t.mutation(api.usageNotices.reportPaused, { serverSecret: "secret", projectId });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await t.action(internal.usageNotices.checkAll, {});
+  expect(mails()).toHaveLength(2);
+  expect(mails()[1].subject).toContain("paused until next month");
+});
+
+test("emails name the project when it is the only one, and the projects together when they share the limit", () => {
+  const one = { name: "bot", projectId: "p1", spans: 180_000 };
+  expect(usagePausedEmail(one).subject).toBe('New data for "bot" is paused until next month');
+  expect(paidUsageEmail({ ...one, tier: "pro", projects: 3 }, "warn").subject).toBe("Your Uncoil projects are at 90% of their Pro spans");
+  expect(paidUsageEmail({ ...one, tier: "pro", projects: 3 }, "reached").text).toContain("Your 3 projects together have used 100%");
 });

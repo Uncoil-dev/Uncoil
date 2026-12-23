@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { frameworkSetup } from "@/lib/framework-setups";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { scoreSnippet } from "@/lib/score-snippets";
+import { codingAgentPrompt } from "@/components/onboarding/api-key-step";
 import { SNIPPETS } from "./quickstart-guide";
 import { SNIPPETS as SETUP_PAGE_SNIPPETS } from "./configure-tracing";
+import { FIRST_TRACE_SNIPPETS } from "./first-trace-snippet";
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 
@@ -17,17 +20,28 @@ describe("quickstart instrument snippets", () => {
 
   it("turns on tracing in TypeScript with init() and no sample model data", () => {
     const code = SNIPPETS.typescript.code;
-    expect(code).toContain('import { init } from "@uncoil.dev/sdk";');
     expect(code).toMatch(/^const tracing = init\(\);/m);
     expect(code).toContain("await tracing.ready;");
-    expect(code).toMatch(/^main\(\);/m);
     expect(code).not.toContain("What is Uncoil?");
   });
 
-  it("links Python users to the Python guide and TypeScript users to the TypeScript quickstart for recording their own steps", () => {
-    expect(SNIPPETS.python.code).toContain("https://www.uncoil.dev/docs/python");
-    expect(SNIPPETS.python.code).not.toContain("/docs/quickstart");
-    expect(SNIPPETS.typescript.code).toContain("https://www.uncoil.dev/docs/quickstart");
+  it("marks the agent and its tools, because init() alone splits one agent run up and leaves its tools out", () => {
+    expect(SNIPPETS.python.code).toMatch(/^@uncoil\.observe\(type="tool"\).*\ndef /m);
+    expect(SNIPPETS.python.code).toMatch(/^@uncoil\.trace_agent\(name="my-agent"\).*\ndef /m);
+    expect(SNIPPETS.typescript.code).toMatch(/= observe\([\s\S]*\{ type: "tool" \}\)/);
+    expect(SNIPPETS.typescript.code).toMatch(/= traceAgent\([\s\S]*\{ name: "my-agent" \}\)/);
+  });
+
+  it("links to the framework setups, where the snippet differs", () => {
+    for (const { code } of Object.values(SNIPPETS)) expect(code).toContain("https://www.uncoil.dev/docs/provider-integrations");
+  });
+
+  it("sends Vercel AI SDK users to its own guide and tells TypeScript LangGraph users to drop init(), in the code and the API key prompt", () => {
+    for (const text of [SNIPPETS.typescript.code, codingAgentPrompt("k", "eu")]) {
+      expect(text).toMatch(/Vercel AI SDK: (?:follow )?https:\/\/www\.uncoil\.dev\/integrations\/vercel-ai-sdk/);
+      expect(text).toMatch(/LangGraph[^:\n]*: use its handler alone\. Leave out init\(\)/);
+    }
+    expect(frameworkSetup("vercel-ai-sdk")).toBeDefined();
   });
 
   it("points to the setup check command for each language while waiting for the first trace", () => {
@@ -35,8 +49,14 @@ describe("quickstart instrument snippets", () => {
     expect(SNIPPETS.typescript.doctor).toBe("npx @uncoil.dev/sdk doctor");
   });
 
-  it("waits for TypeScript instrumentation to finish on the setup page too, so the first model call is traced", () => {
-    expect(SETUP_PAGE_SNIPPETS.typescript.code).toContain("await init().ready;");
+  it("gives the same code in the guide, the empty Tracing page, the setup page and the in-app docs", () => {
+    const docs = read("src/components/dashboard/docs-viewer.tsx");
+    for (const lang of ["python", "typescript"] as const) {
+      const { code } = SNIPPETS[lang];
+      expect(FIRST_TRACE_SNIPPETS[lang]).toBe(code);
+      expect(SETUP_PAGE_SNIPPETS[lang].code).toBe(code);
+      expect(docs).toContain(`\${SETUP_SNIPPETS.${lang}.code}`);
+    }
   });
 });
 

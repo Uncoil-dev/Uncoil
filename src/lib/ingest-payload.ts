@@ -8,7 +8,8 @@ export type SpanPayload = {
   input?: unknown;
   output?: unknown;
   attachments?: unknown[];
-  costUsd?: number;
+  /** Null is what NaN and Infinity turn into in JSON: the sender had a cost, but not a usable one. */
+  costUsd?: number | null;
   modelId?: string;
   toolName?: string;
   metadata?: Record<string, unknown>;
@@ -74,7 +75,7 @@ export function validatePayload(body: Record<string, unknown>):
     return { ok: false, error: "input, output or attachments is required: none was sent. Add the step's prompt or arguments as input and its result as output." };
   }
 
-  if (body.costUsd !== undefined && (!Number.isFinite(body.costUsd) || (body.costUsd as number) < 0)) {
+  if (body.costUsd !== undefined && body.costUsd !== null && (!Number.isFinite(body.costUsd) || (body.costUsd as number) < 0)) {
     return { ok: false, error: "costUsd must be a non-negative number" };
   }
   if (body.modelId !== undefined && typeof body.modelId !== "string") {

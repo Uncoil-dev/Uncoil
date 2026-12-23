@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { GuardStopError, SpendGuard, resetGuardSpend, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
-import { UncoilClient, UncoilLangGraphHandler, UncoilTracingProcessor, span } from "../src/index";
+import { UncoilClient, UncoilLangGraphHandler, UncoilTracingProcessor, currentGuard, span } from "../src/index";
 import { wrapOpenAI } from "../src/integrations/providers";
 
 const llm: GuardStep = { name: "chat", type: "llm", input: "plan the trip" };
@@ -37,6 +37,22 @@ describe("cost cap", () => {
     guard.beforeStep(tool(1));
     guard.beforeStep(tool(2));
     expect(stopOf(() => guard.beforeStep(tool(3))).reason).toBe("max_cost_usd");
+  });
+
+  it("warns once when a dollar cap gets model calls without a cost", async () => {
+    vi.resetModules();
+    const { SpendGuard: Fresh } = await import("../src/guard");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      run(new Fresh({ maxCostUsd: 1 }), llm, { costUsd: 0.1 });
+      run(new Fresh({ maxSteps: 5 }), llm, { inputTokens: 10 });
+      expect(warn).not.toHaveBeenCalled();
+      const capped = new Fresh({ maxCostUsd: 1, loop: false });
+      run(capped, llm, { inputTokens: 10 });
+      run(capped, llm, { inputTokens: 10 });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("calculateCost");
+    } finally { warn.mockRestore(); }
   });
 
   it("stops on token, step and time ceilings", () => {
@@ -453,19 +469,104 @@ describe("framework integrations", () => {
     return { client, calculateCost, agent };
   }
 
-  it("OpenAI Agents processor spans count toward the cost cap and a stop reaches the caller", async () => {
+  // Plays a run the way the Agents SDK does: errors thrown by a processor are dropped, tool inputs arrive after the
+  // span has started, every model answer has a new id, and only an aborted signal ends the run early.
+  type Call = { input: string; output?: string; error?: object };
+  const redacted = { message: "Error running tool (non-fatal)", data: { error: "Tool execution failed. Error details are redacted." } };
+  function agentsRun(calls: Call[], guard: GuardPolicy, options: { signal?: boolean; stopOnTool?: boolean } = {}) {
     const { client, calculateCost, agent } = setup();
     const processor = new UncoilTracingProcessor({ client, calculateCost });
-    let started = 0;
-    await expect(agent({ maxCostUsd: 1 }, async () => {
-      for (let i = 0; i < 5; i++) {
-        const s = { spanId: `m${i}`, traceId: "t", parentId: null, spanData: { type: "response", _response: { model: "m", usage: { input_tokens: 1, output_tokens: 1 }, output: [] } }, error: null };
-        await processor.onSpanStart(s);
-        started++;
-        await processor.onSpanEnd(s);
+    const ran: string[] = [];
+    let id = 0;
+    const span = async (spanData: any, end: object, error: object | null = null) => {
+      const s = { spanId: `s${++id}`, traceId: "t", parentId: null, spanData, error: null as object | null };
+      await processor.onSpanStart(s).catch(() => {});
+      const aborted = options.signal && currentGuard()!.signal.aborted;
+      Object.assign(s.spanData, end);
+      s.error = aborted ? { message: "Request was aborted." } : error;
+      await processor.onSpanEnd(s).catch(() => {});
+      if (aborted) throw new Error("Request was aborted.");
+    };
+    const model = () => span({ type: "response" }, { _input: `turn ${id}`, _response: { id: `r${id}`, model: "m", usage: { input_tokens: 1, output_tokens: 1 }, output: [{ id: `r${id}` }] } });
+    const result = agent(guard, async () => {
+      for (const call of calls) {
+        await model();
+        await span({ type: "function", name: "lookup", input: "", output: "" }, { input: call.input, output: call.output ?? "" }, call.error);
+        ran.push(call.input);
       }
-    })).rejects.toBeInstanceOf(GuardStopError);
-    expect(started).toBe(2);
+      if (options.stopOnTool) return calls.at(-1)!.output;
+      await model();
+      return "the answer";
+    });
+    return { result, ran, ingest: client.ingest as ReturnType<typeof vi.fn> };
+  }
+  const same = (n: number): Call[] => Array.from({ length: n }, () => ({ input: "x", output: "none" }));
+  const quiet = () => vi.spyOn(console, "warn").mockImplementation(() => {});
+
+  it("OpenAI Agents: a loop of identical calls stops the run once it has the guard's signal", async () => {
+    const run = agentsRun(same(8), { loop: { maxToolRepeats: 3 } }, { signal: true });
+    await expect(run.result).rejects.toMatchObject({ receipt: { primitive: "loop_stop", reason: "repeated_action" } });
+    expect(run.ran).toHaveLength(4);
+  });
+
+  it("stops an endless repeat after ten calls by default, and keeps a higher maxRepeats", async () => {
+    const run = agentsRun(same(30), {}, { signal: true });
+    await expect(run.result).rejects.toMatchObject({ receipt: { reason: "repeated_action", threshold: 10 } });
+    expect(run.ran).toHaveLength(11);
+    await expect(agentsRun(same(15), { loop: { maxRepeats: 20 } }, { signal: true }).result).resolves.toBe("the answer");
+  });
+
+  it("OpenAI Agents: different calls and polling that finishes are not loops, whatever their errors look like", async () => {
+    const guard = { loop: { maxToolRepeats: 3 } };
+    const failing = agentsRun(["a", "b", "c", "d"].map((input) => ({ input, error: redacted })), guard, { signal: true });
+    await expect(failing.result).resolves.toBe("the answer");
+    const polling = agentsRun([...same(3), { input: "x", output: "finished" }], guard, { signal: true });
+    await expect(polling.result).resolves.toBe("the answer");
+    // Long numbers count as the same in the text comparison, but these are different records.
+    const records = agentsRun([1, 2, 3, 4, 5].map((n) => ({ input: `{"id":100000${n}}`, error: redacted })), guard, { signal: true });
+    await expect(records.result).resolves.toBe("the answer");
+    // With sensitive data off the SDK sends neither inputs nor outputs, so nothing can be called a repeat.
+    for (const error of [undefined, redacted]) {
+      const hidden = agentsRun(Array.from({ length: 5 }, () => ({ input: "", error })), guard, { signal: true });
+      await expect(hidden.result).resolves.toBe("the answer");
+    }
+    const stuck = agentsRun(Array.from({ length: 4 }, () => ({ input: "a", error: redacted })), guard, { signal: true });
+    await expect(stuck.result).rejects.toMatchObject({ receipt: { reason: "repeated_error" } });
+  });
+
+  it("OpenAI Agents: a run that finishes past a stop it never saw keeps its answer and every step", async () => {
+    const warn = quiet();
+    const run = agentsRun(same(5), { loop: { maxToolRepeats: 3 } });
+    await expect(run.result).resolves.toBe("the answer");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("currentGuard()?.signal");
+    const sent = run.ingest.mock.calls.map(([data]) => data);
+    expect(sent.filter((s) => s.spanType === "tool_call")).toHaveLength(5);
+    expect(sent.filter((s) => s.toolName === "guard_stop")).toHaveLength(1);
+    expect(sent.at(-1)).toMatchObject({ toolName: "agent", spanType: "run_end" });
+    // The tool that hit the cap is also the answer, so no model call follows the stop.
+    await expect(agentsRun(same(1), { maxCostUsd: 0.4 }, { stopOnTool: true }).result).resolves.toBe("none");
+    warn.mockRestore();
+  });
+
+  it("OpenAI Agents: model calls count toward the cost cap and the signal carries the stop to the caller", async () => {
+    const run = agentsRun(["a", "b", "c", "d"].map((input) => ({ input, output: input })), { maxCostUsd: 1 }, { signal: true });
+    await expect(run.result).rejects.toMatchObject({ receipt: { reason: "max_cost_usd" } });
+    expect(run.ran).toEqual(["a", "b"]);
+  });
+
+  it("OpenAI Agents: a killed run ends as stopped even if it finished", async () => {
+    const warn = quiet();
+    const { client, agent } = setup();
+    const processor = new UncoilTracingProcessor({ client });
+    await expect(agent({}, async () => {
+      const s = { spanId: "m", traceId: "t", parentId: null, spanData: { type: "response" }, error: null };
+      await processor.onSpanStart(s);
+      currentGuard()!.kill("Stopped by hand.");
+      await processor.onSpanEnd(s);
+      return "the answer";
+    })).rejects.toMatchObject({ receipt: { primitive: "kill_switch" } });
+    warn.mockRestore();
   });
 
   it("LangGraph handler model calls count toward the step limit and surface the stop", async () => {

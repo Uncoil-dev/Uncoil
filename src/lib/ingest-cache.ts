@@ -52,11 +52,14 @@ export async function cachedProjectForKey<P>(
 ): Promise<P | null> {
   const hit = cache.get(keyHash, now);
   if (hit !== undefined) return hit as P;
+  if (pausedKeyCache.get(keyHash, now)) return null;
   const project = await load();
   if (project) cache.set(keyHash, project, now);
   return project;
 }
 
+/** Keys known to be paused. A key that is turned back on works again within 30 seconds. */
+export const pausedKeyCache = new TtlCache<true>(API_KEY_CACHE_MS);
 export const apiKeyProjectCache = new TtlCache<unknown>(API_KEY_CACHE_MS);
 /** Projects known to have no online evaluators; a new evaluator starts within a minute. */
 export const noEvaluatorsCache = new TtlCache<true>(NO_EVALUATORS_CACHE_MS);

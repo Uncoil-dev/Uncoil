@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ASSISTANT_SYSTEM_PROMPT, fallbackAssistantAnswer, getAssistantContext, type AssistantCitation } from "@/lib/site-assistant";
-import { completeWithFallback } from "@/lib/llm-chain";
+import { startAi } from "@/lib/free-ai";
+import { chainCalls, completeWithFallback } from "@/lib/llm-chain";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getClientIp } from "@/lib/client-ip";
 
@@ -50,13 +51,14 @@ export async function POST(request: NextRequest) {
   // Low reasoning still spends tokens thinking, so the cap needs headroom or the answer comes back empty.
   const maxCompletionTokens = configuredLimit("UNCOIL_ASSISTANT_MAX_COMPLETION_TOKENS", 800, 200, 1500);
 
-  if (openaiKey) {
-    const result = await completeWithFallback(
-      "Site assistant",
-      { openai: openaiKey },
-      { openai: (process.env.UNCOIL_ASSISTANT_MODEL ?? process.env.TRACIFY_ASSISTANT_MODEL) },
-      { system: ASSISTANT_SYSTEM_PROMPT, user: `Public context:\n${context.map((entry) => `${entry.title}: ${entry.text}`).join("\n")}\n\nVisitor message: ${message}`, temperature: 0.4, maxOutputTokens: maxCompletionTokens, timeoutMs: 15_000 },
-    );
+  const keys = { openai: openaiKey };
+  const models = { openai: (process.env.UNCOIL_ASSISTANT_MODEL ?? process.env.TRACIFY_ASSISTANT_MODEL) };
+  const prompt = { system: ASSISTANT_SYSTEM_PROMPT, user: `Public context:\n${context.map((entry) => `${entry.title}: ${entry.text}`).join("\n")}\n\nVisitor message: ${message}`, temperature: 0.4, maxOutputTokens: maxCompletionTokens, timeoutMs: 15_000 };
+  // When the month's budget for free AI is used up, the visitor gets the built-in answer.
+  const ai = openaiKey ? await startAi({ calls: chainCalls(keys, models, prompt) }) : null;
+
+  if (ai?.ok) {
+    const result = await ai.run(() => completeWithFallback("Site assistant", keys, models, prompt));
     if (result.text) {
       answer = result.text;
       citations = fallback.offTopic ? [] : context.map((entry) => ({ title: entry.title, href: entry.href }));

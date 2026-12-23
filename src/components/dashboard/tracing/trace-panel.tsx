@@ -1,15 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import Image from "next/image";
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { markFailedRunSeen } from "@/components/dashboard/sidebar-extras";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { endingFailure } from "@/lib/ending-failure";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -20,6 +22,7 @@ import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { askAssistant } from "@/lib/assistant-ask";
+import { setOpenRun, type OpenRun } from "@/lib/open-run";
 import { centeredScrollTop, useStepWindow, WINDOW_FROM } from "./step-window";
 import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
@@ -27,6 +30,7 @@ import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { actionableFailures, failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures } from "@/lib/step-fix";
 import { FixBox, type StepFixActions } from "./fix-box";
+import { LikelyCause } from "./likely-cause";
 import { RunInvestigationPanel, StaticRunInvestigation } from "./run-investigation";
 import { useFeedback } from "./feedback";
 import { withAncestors } from "@/lib/trace-flow";
@@ -52,7 +56,7 @@ type Span = {
   environment?: string; release?: string; promptVersionId?: string; endUserId?: string; sessionId?: string; tags?: string[];
   stackTrace?: string; timedOut?: boolean; attachments?: string;
 };
-type Summary = { traceName: string; durationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number; recovered?: number | boolean; status?: string; ok?: boolean } | undefined;
+type Summary = { traceName: string; durationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number; recovered?: number | boolean; status?: string; ok?: boolean } | undefined;
 
 const STEP_FILTERS = [
   { id: "all", label: "All" }, { id: "llm", label: "LLM" }, { id: "tool", label: "Tools" }, { id: "error", label: "Errors" },
@@ -148,6 +152,13 @@ const PROBLEM_LABELS: Record<ProblemReason, string> = {
   error: "Failed", "empty-output": "Empty result", "invalid-json": "Malformed result",
 };
 
+/** The banner's label for a failed step. It says the step ended the run only when the run's own outcome shows it. */
+export function failedLabel(problem: { spanId: string; endedRun?: boolean } | null, earliest: string | null, failed: number) {
+  if (!problem || (failed <= 1 && (problem.spanId === earliest || !problem.endedRun))) return "Failed";
+  if (problem.endedRun) return "Failed · ended the run";
+  return problem.spanId === earliest ? `Failed · first of ${failed}` : `Failed · 1 of ${failed}`;
+}
+
 function spanName(span: Span) {
   return agentPrefixedName(span.toolName || span.modelId || span.traceName || span.spanType || "span", span.spanType, span.metadata);
 }
@@ -223,7 +234,7 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2 max-sm:flex-wrap pl-[19px] font-mono text-[11px] text-[#8B93A1]">
             <span>{formatDuration(span.latencyMs)}</span>
-            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unpriced(span.metadata) ? <span title={NO_PRICE_NOTE}>no price yet</span> : null}
+            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unpriced(span.metadata) ? <span title={NO_PRICE_NOTE}>cost unknown</span> : null}
             {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
             {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
           </span>
@@ -288,10 +299,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const isDemo = projectId === DEMO_PROJECT_ID;
   const [side, setSide] = useState<"step" | "ask">(askQuestion && isDemo ? "ask" : "step");
   const asked = useRef<string | null>(null);
+  const assistantRun = useRef<OpenRun>({ projectId, id: runId, name: summary?.traceName || "Run", failed: Boolean(summary?.errorCount) && !summary?.recovered });
   useEffect(() => {
     if (!askQuestion || isDemo || asked.current === askQuestion) return;
     asked.current = askQuestion;
-    askAssistant(askQuestion);
+    askAssistant(askQuestion, assistantRun.current);
   }, [askQuestion, isDemo]);
 
   useEffect(() => {
@@ -406,8 +418,18 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     const keep = withAncestors(all, isMatch);
     return all.filter((node) => keep.has(node.id));
   }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch, matchesOnly, failures]);
-  const firstErrorId = useMemo(() => earliestFailedId(shownSpans, failures), [shownSpans, failures]);
-  const selectedId = visibleStepId(requestedId, bySpanId, firstErrorId);
+  const earliestFailure = useMemo(() => earliestFailedId(shownSpans, failures), [shownSpans, failures]);
+  // The banner names the step that ended the run. It also covers runs with no error that returned an empty or malformed tool result.
+  const problem = useMemo(() => {
+    const normalized = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
+    const ending = endingFailure(normalized);
+    if (ending) return { spanId: ending.step.spanId, reason: "error" as const, endedRun: ending.endedRun };
+    const recoveredIds = recoveredFailures(normalized);
+    return firstProblemSpan(normalized.filter((span) => !recoveredIds.has(span.spanId) && !failures.has(span.spanId) && !isFailed(span)));
+  }, [shownSpans, failures]);
+  // A run opens on the step the banner names. When every failure was retried past, it opens on the first of them.
+  const openingFailure = problem?.reason === "error" ? problem.spanId : earliestFailure;
+  const selectedId = visibleStepId(requestedId, bySpanId, openingFailure);
   const selected = selectedId ? bySpanId.get(selectedId) : undefined;
   const previousLlmInput = useMemo(() => {
     if (!selected) return undefined;
@@ -428,14 +450,6 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const critical = useMemo(() => criticalSteps(spans ?? []), [spans]);
   const deadEnds = useMemo(() => shownSpans.filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [shownSpans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, shownSpans.filter((span) => matchesFilter(span, filter.id, failures)).length])) as Record<StepFilter, number>, [shownSpans, failures]);
-  // The banner also covers runs with no error that returned an empty or malformed tool result.
-  const problem = useMemo(() => {
-    const normalized = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
-    const actionable = actionableFailures(normalized);
-    const recoveredIds = recoveredFailures(normalized);
-    const first = [...normalized].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).find((span) => actionable.has(span.spanId));
-    return first ? { spanId: first.spanId, reason: "error" as const } : firstProblemSpan(normalized.filter((span) => !recoveredIds.has(span.spanId) && !failures.has(span.spanId) && !isFailed(span)));
-  }, [shownSpans, failures]);
   const problemId = problem?.spanId ?? null;
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
@@ -471,9 +485,9 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   useEffect(() => {
     if (scrolledToFailure.current || !spans?.length) return;
     scrolledToFailure.current = true;
-    if (!firstErrorId || selectedId !== firstErrorId) return;
-    setReveal({ id: firstErrorId });
-  }, [spans, firstErrorId, selectedId, view]);
+    if (!openingFailure || selectedId !== openingFailure) return;
+    setReveal({ id: openingFailure });
+  }, [spans, openingFailure, selectedId, view]);
 
   // Scrolls a step into the middle of the view after the render that shows it. A long step tree draws only
   // the rows near the view, so there the target is found by its position rather than by its element.
@@ -499,8 +513,16 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 
   const totalMs = Math.max(1, ...tree.roots.map((root) => root.subtreeWallClockDurationMs));
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
+  // Tells the Assistant which run is open, so a chat started here is about this run.
+  const failedStep = firstError && firstReason === "error" ? spanName(firstError) : undefined;
+  const runFailed = Boolean(failedStep) || /^(failed|error|timed_out)$/.test(summary?.status ?? "");
+  useEffect(() => {
+    assistantRun.current = { projectId, id: runId, name, failed: runFailed, failedStep };
+    return isDemo ? undefined : setOpenRun(assistantRun.current);
+  }, [projectId, runId, name, runFailed, failedStep, isDemo]);
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
+  const unknownCostSteps = summary?.unknownCostSteps ?? (spans ?? []).filter((span) => unpriced(span.metadata)).length;
   const runSplit = useMemo(() => runTokenSplit(spans ?? []), [spans]);
   const whatIf = useMemo(() => modelWhatIf(spans ?? []), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
@@ -556,7 +578,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <h2 title={name} className="min-w-0 flex-1 truncate text-sm font-semibold max-sm:order-4 max-sm:w-full max-sm:flex-none max-sm:whitespace-normal max-sm:break-words max-sm:line-clamp-3">{name}</h2>
         <div ref={actionsBox} className="sm:contents max-sm:order-5 max-sm:flex max-sm:w-full max-sm:flex-wrap max-sm:items-center max-sm:gap-1">
           {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={secondaryButton} onFilter={onFilter} />}
-          <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant())} className="h-7 max-sm:h-10 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
+          <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant(undefined, assistantRun.current))} className="h-7 max-sm:h-10 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
           {/* Scores and share links live in the database, which the public demo project is not part of. */}
           {projectId === DEMO_PROJECT_ID ? null : (
             <>
@@ -591,7 +613,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           {copied ? "copied" : `${runId.slice(0, 16)}… copy`}
         </button>
         <span>{formatDuration(summary?.durationMs ?? totalMs)}</span>
-        <span>{formatCost(cost)}</span>
+        {unknownCostSteps ? <Link href={`/dashboard/${encodeURIComponent(projectId)}/settings?tab=Model%20Definitions`} title={costNote(unknownCostSteps)} className="text-[#E8D88A] underline underline-offset-2 hover:text-white">{costText(cost, unknownCostSteps)}</Link> : <span>{formatCost(cost)}</span>}
         <span>{compactNumber(tokens)} tokens</span>
         {runSplit.cacheHitPct !== null && runSplit.cacheRead + runSplit.cacheWrite > 0 ? (
           <span title={`Fresh input ${runSplit.fresh.toLocaleString("en-US")} · cache read ${runSplit.cacheRead.toLocaleString("en-US")} · cache write ${runSplit.cacheWrite.toLocaleString("en-US")} · output ${runSplit.output.toLocaleString("en-US")}`}>{runSplit.cacheHitPct}% cached</span>
@@ -635,8 +657,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       </div>
 
       {firstError ? (
-        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#5A2A2A] bg-[#1E1314] px-3 py-2 text-xs">
-          <span className="rounded bg-[#3A1C1F] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#FF8A8A]">{firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
+        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#5A2A2A] bg-[#1E1314] px-3 py-2 text-xs [overflow-wrap:anywhere]">
+          <span className="rounded bg-[#3A1C1F] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#FF8A8A]">{firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : failedLabel(problem, earliestFailure, counts.error)}</span>
           <span className="font-medium text-[#FFB4B4]">{spanName(firstError)}</span>
           {firstError.errorType ? <span className="font-mono text-[#FF8A8A]">{firstError.errorType}</span> : null}
           {firstError.errorMessage ? <span className="min-w-0 flex-1 truncate text-[#E6C3C3] max-sm:basis-full max-sm:whitespace-normal max-sm:break-words" title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
@@ -732,7 +754,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); setReveal({ id }); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined} /> : null}</div>
+              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined}
+                likelyCause={!isDemo && isFailed(selected) && selected.spanId === problemId ? <LikelyCause key={selected.spanId} projectId={projectId} runId={runId} stepId={selected.spanId} onOpenStep={jumpToStep} /> : undefined} /> : null}</div>
             )}
           </div>
         </div>
@@ -746,7 +769,7 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixActions }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixActions?: StepFixActions }) {
+function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixActions, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixActions?: StepFixActions; likelyCause?: ReactNode }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = isFailed(span);
@@ -769,7 +792,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""],
     ["Fresh input", cached ? num(split.fresh) : ""], ["Cache read", split.cacheRead ? num(split.cacheRead) : ""], ["Cache write", split.cacheWrite ? num(split.cacheWrite) : ""],
     ["Cache hit", cached && split.cacheHitPct !== null ? `${split.cacheHitPct}% of input` : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
-    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unpriced(span.metadata) ? "no price yet" : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
+    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unpriced(span.metadata) ? "cost unknown" : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;
   return (
@@ -784,13 +807,13 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
       </div>
       {retiredNote ? <p className="-mt-2 text-xs text-[#8B93A1]">{retiredNote}</p> : null}
       {failed ? (
-        <div role="alert" className="rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm">
+        <div role="alert" className="min-w-0 rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm [overflow-wrap:anywhere]">
           <p className="font-medium text-[#FF8A8A]">{hidden ? hidden.label : span.errorType || "Error"}{span.timedOut ? " · timed out" : ""}</p>
           {span.errorMessage ? <p className="mt-1 text-[#E6C3C3]">{span.errorMessage}</p> : hidden?.note ? <p className="mt-1 text-[#C9A0A0]">{hidden.note}</p> : null}
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} /> : null}
+      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} likelyCause={likelyCause} /> : null}
       {drift ? (
         <p role="status" className="rounded-lg border border-[#3A3420] bg-[#16140C] p-3 text-sm text-[#E8D9A0]">
           Arguments differ from earlier {span.toolName} calls

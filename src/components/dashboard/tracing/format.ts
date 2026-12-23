@@ -21,8 +21,32 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/**
+ * A summed cost, honest about steps whose cost is unknown: the known part, and that some is missing. Nothing known
+ * reads "cost unknown"; a real zero with nothing missing stays $0.
+ */
+export function costText(usd: number | null | undefined, unknownSteps: number | string | null | undefined) {
+  if (!(Number(unknownSteps) > 0)) return formatCost(usd);
+  return Number(usd) > 0 ? `${formatCost(usd)} + unknown` : "cost unknown";
+}
+
+/** The export column that says how much of a cost is missing. */
+export const UNKNOWN_STEPS_HEADER = "Steps with unknown cost";
+
+/** A spreadsheet cell for a summed cost: the known part as a number, empty when nothing is known, so an unknown never exports as 0. */
+export function costCell(usd: number, unknownSteps: number | null | undefined): number | "" {
+  return usd > 0 || !(Number(unknownSteps) > 0) ? usd : "";
+}
+
+/** Why a cost reads unknown and what to do, or undefined when all of it is known. */
+export function costNote(unknownSteps: number | string | null | undefined) {
+  const count = Number(unknownSteps) || 0;
+  if (count <= 0) return undefined;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.`;
+}
+
 /** Errors, cost and median latency across the listed runs; null latency when there are none. */
-export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; durationMs?: number | string | null }[]) {
+export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; unknownCostSteps?: number | null; durationMs?: number | string | null }[]) {
   const durations = rows.map((row) => Number(row.durationMs) || 0).sort((a, b) => a - b);
   const mid = Math.floor(durations.length / 2);
   const p50 = !durations.length ? null : durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
@@ -30,6 +54,7 @@ export function traceTotals(rows: { errorCount?: number | string | null; totalCo
     count: rows.length,
     errors: rows.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0),
     costUsd: rows.reduce((sum, row) => sum + (Number(row.totalCostUsd) || 0), 0),
+    unknownCostSteps: rows.reduce((sum, row) => sum + (Number(row.unknownCostSteps) || 0), 0),
     p50Ms: p50,
   };
 }
@@ -126,7 +151,7 @@ export function listPaging(query: { page?: string; pageSize?: string }) {
 }
 
 /** URL keys that only change the open trace panel or the table layout, never which traces the list shows. */
-const PANEL_ONLY_KEYS = new Set(["trace", "view", "step", "ask", "savedView", "columns"]);
+const PANEL_ONLY_KEYS = new Set(["trace", "view", "step", "ask", "savedView", "columns", "panel"]);
 
 /** The part of the Tracing URL that decides the list request, so opening, closing or moving between traces does not reload the list. */
 export function listQuery<T extends Record<string, string>>(query: T): Record<string, string> {
@@ -284,13 +309,13 @@ export function listPriced(metadata: string | object | null | undefined): boolea
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "list";
 }
 
-/** True when the step used tokens but no price is known for its model, so its cost is unknown rather than zero. */
+/** True when the step's cost is unknown rather than zero: no price is known for its model, or its cost function gave no usable number. */
 export function unpriced(metadata: string | object | null | undefined): boolean {
   const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "none";
 }
 
-export const NO_PRICE_NOTE = "No price for this model yet. Save one under Settings, Model Definitions.";
+export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.";
 
 export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
 
@@ -648,11 +673,14 @@ export function editorRunUrl(href: string, runId: string, stepId?: string | null
 
 type JsonSpan = { createdAt: string; input?: string; output?: string; metadata?: string };
 
-/** Pretty JSON of a whole trace: the run summary and its spans in start order, with payloads parsed. */
-export function traceJson<T extends JsonSpan>(runId: string, summary: unknown, spans: T[]) {
+/**
+ * Pretty JSON of a whole trace: the run summary and its spans in start order, with payloads parsed. The list's
+ * shortened input and output are left out, because the spans hold the full text.
+ */
+export function traceJson<T extends JsonSpan>(runId: string, summary: object | null | undefined, spans: T[]) {
   const ordered = [...spans].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || 0);
   return JSON.stringify({
-    runId, summary: summary ?? null,
+    runId, summary: summary ? { ...summary, inputPreview: undefined, outputPreview: undefined } : null,
     spans: ordered.map((span) => ({ ...span, input: parsePayload(span.input), output: parsePayload(span.output), metadata: parsePayload(span.metadata) })),
   }, null, 2);
 }

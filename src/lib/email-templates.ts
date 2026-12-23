@@ -2,6 +2,7 @@
  * Lifecycle emails in the site palette: cream page, near-black panels, yellow as the only accent,
  * square corners. Email clients ignore web fonts and most CSS, so everything is inline tables.
  */
+import { FAILURE_EMAILS_PER_OWNER_PER_DAY } from "./failure-email-limits.ts";
 import { suggestGroupFix, type GroupFix } from "./error-group-fix.ts";
 
 const CREAM = "#eceae3";
@@ -79,9 +80,10 @@ function signoff() {
 export function renderWelcomeEmail(args: { name?: string; origin: string; assets?: string }): RenderedEmail {
   const hi = `Hi ${firstName(args.name)},`;
   const url = `${args.origin}/onboarding`;
-  const content = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">${step(1, "Install the SDK", "One line for Python or TypeScript.")}${step(2, "Call init() once", "One line at startup traces every OpenAI and Anthropic call. Your agent keeps working as before. It reads your API key from UNCOIL_API_KEY, which <code>npx @uncoil.dev/sdk login</code> saves to .env.local.")}${step(3, "Run it once", "The trace shows up in your dashboard within seconds.")}</table>${codePanel("Python", ["pip install uncoil-sdk", "", "import uncoil", "uncoil.init()"])}${codePanel("TypeScript", ["npm install @uncoil.dev/sdk", "", 'import { init } from "@uncoil.dev/sdk";', "init();"])}<div style="height:16px;"></div>${button("Send your first trace", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Building something real? Reply to this email and tell me what. I read every answer and I'm happy to help you get the first trace working.</p>${signoff()}`;
-  const html = shell({ tag: "Welcome", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `See what your agent ${mark("actually did.")}`, intro: "Your account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.", content, footer: `You're getting this because you created a Uncoil account. Questions? Just reply, or write to <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
-  const text = `${hi}\n\nYour Uncoil account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.\n\n1. Install the SDK\n   pip install uncoil-sdk   (Python)\n   npm install @uncoil.dev/sdk   (TypeScript)\n2. Call init() once at startup (it reads your API key from UNCOIL_API_KEY, which npx @uncoil.dev/sdk login saves to .env.local)\n   import uncoil; uncoil.init()   (Python)\n   import { init } from "@uncoil.dev/sdk"; init();   (TypeScript)\n3. Run it once. The trace shows up in your dashboard within seconds.\n\nSend your first trace: ${url}\n\nBuilding something real? Reply and tell me what. I'm happy to help you get the first trace working.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
+  const intro = "Your account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.";
+  const content = `${button("Send your first trace", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Building something real? Reply to this email and tell me what. I read every answer and I'm happy to help you get the first trace working.</p>${signoff()}`;
+  const html = shell({ tag: "Welcome", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `See what your agent ${mark("actually did.")}`, intro, content, footer: `You're getting this because you created a Uncoil account. Questions? Just reply, or write to <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${hi}\n\n${intro}\n\nSend your first trace: ${url}\n\nBuilding something real? Reply and tell me what. I'm happy to help you get the first trace working.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
   return { subject: "Welcome to Uncoil. Send your first trace", html, text };
 }
 
@@ -121,7 +123,7 @@ export function renderInviteEmail(args: { inviterName?: string; inviterEmail?: s
   return { subject: `${inviter} invited you to ${workspace} on Uncoil`, html, text };
 }
 
-/** Tells the project owner a run failed, or that an error they resolved came back. Sent at most once an hour per project. */
+/** Tells the project owner a run failed, or that an error they resolved came back. Sent at most once an hour per project, with a daily limit per owner. */
 export function renderFailureEmail(args: { projectName: string; projectId: string; runId: string; message: string; cameBack: boolean; unsubscribe: string; origin: string; assets?: string }): RenderedEmail {
   const project = args.projectName.trim().slice(0, 80) || "your project";
   const error = args.message.trim().slice(0, 300) || "No error message was sent.";
@@ -130,7 +132,19 @@ export function renderFailureEmail(args: { projectName: string; projectId: strin
   const lead = args.cameBack ? `An error you marked resolved came back in <strong>${escapeHtml(project)}</strong>.` : `A run in <strong>${escapeHtml(project)}</strong> failed.`;
   const fix = suggestGroupFix({ message: error });
   const content = `${codePanel("Error", [error], true)}${fix ? fixPanel(fix) : ""}<div style="height:16px;"></div>${button(fix ? "Open the run to fix it" : "Open the run", run)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">The run shows each step, so you can see where it broke. More failures within the hour are on the <a href="${escapeHtml(`${base}/tracing`)}" style="color:${INK};font-weight:700;">Tracing page</a>, not in more emails.</p>${signoff()}`;
-  const html = shell({ tag: args.cameBack ? "Came back" : "Failed run", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: args.cameBack ? `An error ${mark("came back.")}` : `A run ${mark("failed.")}`, intro: `${lead} Here is what it said.`, content, footer: `You get at most one of these an hour, per project you own. <a href="${escapeHtml(args.unsubscribe)}" style="color:${YELLOW};">Stop failure emails</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
-  const text = `${args.cameBack ? `An error you marked resolved came back in "${project}".` : `A run in "${project}" failed.`}\n\nError: ${error}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\nOpen the run: ${run}\n\nYou get at most one of these an hour, per project you own. Stop failure emails: ${args.unsubscribe}\n\nKristoffer\nFounder, Uncoil`;
+  const html = shell({ tag: args.cameBack ? "Came back" : "Failed run", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: args.cameBack ? `An error ${mark("came back.")}` : `A run ${mark("failed.")}`, intro: `${lead} Here is what it said.`, content, footer: `You get at most one of these an hour per project you own, and ${FAILURE_EMAILS_PER_OWNER_PER_DAY} a day in total. <a href="${escapeHtml(args.unsubscribe)}" style="color:${YELLOW};">Stop failure emails</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${args.cameBack ? `An error you marked resolved came back in "${project}".` : `A run in "${project}" failed.`}\n\nError: ${error}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\nOpen the run: ${run}\n\nYou get at most one of these an hour per project you own, and ${FAILURE_EMAILS_PER_OWNER_PER_DAY} a day in total. Stop failure emails: ${args.unsubscribe}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: args.cameBack ? `Uncoil: an error came back in ${project}` : `Uncoil: a run failed in ${project}`, html, text };
+}
+
+/** Tells the project owner their Free key was paused for sending too much. Sent once per pause. */
+export function renderKeyPausedEmail(args: { projectName: string; projectId: string; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
+  const why = "It kept sending far more than the Free plan's 300 calls a minute, so new runs are not saved while it is paused. The runs you already have are safe. Agents that use the SDK keep running, but model calls sent through the Uncoil gateway are refused until the key is back on.";
+  const next = "Look for a loop, or lower the sample rate. Then turn the same key back on from the API keys page. If the traffic was not yours, make a new key there instead.";
+  const content = `${button("Open the API keys page", keys)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${next}</p>${signoff()}`;
+  const html = shell({ tag: "Key paused", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your API key ${mark("is paused.")}`, intro: `We paused the API key of <strong>${escapeHtml(project)}</strong>. ${why}`, content, footer: `You get this once each time a key is paused. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `We paused the API key of "${project}". ${why}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil: the API key of ${project} is paused`, html, text };
 }

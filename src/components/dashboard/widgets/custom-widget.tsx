@@ -3,9 +3,8 @@
 import { useEffect, useState } from "react";
 import { WIDGET_METRICS, WIDGET_VIEWS, type WidgetConfig, type WidgetFilterKey } from "../../../../convex/dashboardWidgetConfig";
 import { customQuery, describeConfig, FILTERS, METRICS, VIEWS } from "@/lib/custom-widget";
-import { bucketLabel } from "@/lib/widget-utils";
 import { Columns, Lines } from "./widget-charts";
-import { pickTraces, useRemote, type Remote, type TracesData } from "./widget-data";
+import { pickTraces, usePeriods, useRemote, type Remote, type TracesData } from "./widget-data";
 
 const field = "h-8 w-full border border-[#2C333D] bg-[#0B0D10] px-2.5 font-mono text-xs text-[#E6E9EE] placeholder:text-[#6B7380] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]";
 const label = "font-mono text-[10px] uppercase tracking-[0.14em] text-[#8B93A1]";
@@ -24,19 +23,25 @@ export function CustomWidgetBody({ projectId, days, refresh, config, board }: { 
   const remote = useChartData(projectId, days, refresh, config, board);
   if (remote.state === "loading") return <div role="status" aria-label="Loading" className="grid gap-2"><div className="h-6 w-24 animate-pulse bg-[#11151A]" /><div className="h-24 animate-pulse bg-[#11151A]" /></div>;
   if (remote.state === "error") return <p role="alert" className="text-xs leading-5 text-[#FF8A8A]">{remote.message}</p>;
-  const { stats, histogram } = remote.data;
+  return <Chart data={remote.data} config={config} />;
+}
+
+function Chart({ data, config }: { data: TracesData; config: WidgetConfig }) {
+  const { stats } = data;
+  const periods = usePeriods(data);
   const metric = METRICS[config.metric];
   const total = metric.total(stats);
   if (!stats.traces) return <p className="py-6 text-center text-xs text-[#6B7380]">No matching runs in this period.</p>;
-  const points = histogram.buckets.map((bucket) => ({ label: bucketLabel(bucket.bucket, histogram.bucketSeconds), value: metric.bucket(bucket) }));
+  const points = periods.map((period) => ({ label: period.label, title: period.title, unknown: period.unknown, value: period.unknown ? null : metric.bucket(period) }));
   const headline = <div className="mb-2 flex items-baseline gap-2"><span className={`font-mono ${config.view === "number" ? "text-4xl" : "text-2xl"}`}>{total === null ? "–" : metric.format(total)}</span><span className="text-[11px] text-[#8B93A1]">{metric.unit}</span></div>;
-  if (config.view === "line") return <>{headline}<Lines label={config.title} format={metric.format} aLabel={metric.label} points={points.map((point) => ({ label: point.label, a: point.value, b: null }))} /></>;
-  if (config.view === "bars") return <>{headline}<Columns label={config.title} format={metric.format} points={points.map((point) => ({ label: point.label, value: point.value ?? 0 }))} /></>;
-  const values = points.map((point) => point.value ?? 0);
-  const max = Math.max(...values, 1e-9);
+  if (config.view === "line") return <>{headline}<Lines label={config.title} format={metric.format} aLabel={metric.label} points={points.map((point) => ({ label: point.label, title: point.title, unknown: point.unknown, a: point.value, b: null }))} /></>;
+  if (config.view === "bars") return <>{headline}<Columns label={config.title} format={metric.format} points={points} /></>;
+  const max = Math.max(...points.map((point) => point.value ?? 0), 1e-9);
   return (
     <>{headline}
-      <div aria-hidden className="mt-3 flex h-8 items-end gap-px">{values.map((value, index) => <span key={index} className="min-w-px flex-1 bg-[#F4D44D]/70" style={{ height: `${Math.max(4, (value / max) * 100)}%` }} />)}</div>
+      <div aria-hidden className="mt-3 flex h-8 items-end gap-px">{points.map(({ value, unknown }, index) => unknown
+        ? <span key={index} data-not-kept className="h-full min-w-px flex-1 bg-[#1A1F26]" />
+        : <span key={index} className="min-w-px flex-1 bg-[#F4D44D]/70" style={{ height: value === null ? 0 : `${Math.max(4, (value / max) * 100)}%` }} />)}</div>
     </>
   );
 }

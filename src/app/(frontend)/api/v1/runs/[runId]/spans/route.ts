@@ -1,6 +1,6 @@
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
-import { redactRecord, redactString } from "@/lib/redaction";
+import { redactErrorText, redactRecord, redactString } from "@/lib/redaction";
 import { getSpansForRun } from "@/lib/tinybird";
 
 function limitParam(value: string | null) {
@@ -38,7 +38,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ runI
       input: redact(span.input),
       output: redact(span.output),
       errorType: span.errorType || null,
-      errorMessage: span.errorMessage ? redact(span.errorMessage) : null,
+      errorMessage: span.errorMessage ? redactErrorText(String(span.errorMessage), rules) : null,
       metadata: span.metadata && typeof span.metadata === "object" ? redactRecord(span.metadata, rules) : {},
     }));
     return Response.json({ runId, total: rows.length, spans });

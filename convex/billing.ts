@@ -1,7 +1,7 @@
 import { v } from "convex/values";
-import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
-import { adoptProjectSubscription, billingAccountFor, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner } from "./billingAccounts";
+import { adoptProjectSubscription, billingAccountFor, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner, workspaceTiers } from "./billingAccounts";
 import { components } from "./_generated/api";
 import { canAccessProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
@@ -219,17 +219,17 @@ export const setAiCheckLevel = mutation({
 
 const USAGE_RUN_SCAN_LIMIT = 20_000;
 /** Runs the fallback may read in total while a project's counter is still being built; keeps the read under Convex's 16 MB limit. */
-const USAGE_FALLBACK_RUN_BUDGET = 3_000;
+export const USAGE_FALLBACK_RUN_BUDGET = 3_000;
 
 /**
  * Spans saved this calendar month (UTC) by each of the given projects. Test traces are free. Reads the kept
  * monthly counters; a project whose counter is still being built is counted from a small sample of its runs and
- * reported as truncated, so the page loads and the number catches up within minutes.
+ * reported as truncated, so the page loads and the number catches up within minutes. Pass one `budget` to several
+ * calls in the same query to share the sample size between them.
  */
-async function monthSpans(ctx: QueryCtx, projects: Doc<"projects">[]) {
+export async function monthSpans(ctx: QueryCtx, projects: Doc<"projects">[], budget = { runs: USAGE_FALLBACK_RUN_BUDGET }) {
   const monthStart = monthStartIso();
   let truncated = false;
-  let budget = USAGE_FALLBACK_RUN_BUDGET;
   const perProject = new Map<string, number>();
   for (const project of projects) {
     const row = await ctx.db.query("monthlySpans").withIndex("by_projectId_and_monthStart", (q) => q.eq("projectId", project._id).eq("monthStart", monthStart)).unique();
@@ -237,9 +237,9 @@ async function monthSpans(ctx: QueryCtx, projects: Doc<"projects">[]) {
       perProject.set(project._id, row.spans);
       continue;
     }
-    const limit = Math.min(USAGE_RUN_SCAN_LIMIT, budget);
+    const limit = Math.min(USAGE_RUN_SCAN_LIMIT, budget.runs);
     const runs = limit > 0 ? await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", monthStart)).take(limit + 1) : [];
-    budget -= Math.min(runs.length, limit);
+    budget.runs -= Math.min(runs.length, limit);
     truncated ||= runs.length > limit || (limit === 0);
     perProject.set(project._id, runs.slice(0, limit).reduce((total, run) => total + (run.testTrace ? 0 : run.spanCount), 0));
   }
@@ -306,14 +306,22 @@ export const getDailyUsage = query({
   },
 });
 
-/** Member limit for a workspace, from the best plan among its projects (null = unlimited). Read by the invitation check in auth. */
+/** Member limit for a workspace, from the best plan it can draw on (null = unlimited). Read by the invitation check in auth. */
 async function orgMemberLimit(ctx: QueryCtx, organizationId: string) {
-  const projects = await ctx.db
-    .query("projects")
-    .withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId))
-    .take(200);
-  return memberLimit(projects.map((project) => project.planTier));
+  return memberLimit(await workspaceTiers(ctx, organizationId));
 }
+
+/** Member limit of the signed-in person's active workspace, for the seat counter; the same number the invitation check uses. */
+export const getMySeatLimit = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    // The token names a workspace only while the person is a member of it.
+    const organizationId = identity?.org_id;
+    if (typeof organizationId !== "string" || !organizationId) return null;
+    return { limit: await orgMemberLimit(ctx, organizationId) };
+  },
+});
 
 export const memberLimitForOrg = internalQuery({
   args: { organizationId: v.string() },

@@ -4,6 +4,9 @@ import { NextRequest } from "next/server";
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 
+const settle = vi.fn<(name: unknown, args: { holdId: string; microUsd: number }) => Promise<null>>(async () => null);
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: settle }) }));
+
 const { POST } = await import("./route");
 
 const setup = { evaluator: { name: "Polite", type: "llm_judge", criteria: "Answer is polite" }, config: null, runs: [{ traceId: "a", good: true }, { traceId: "b", good: false }, { traceId: "c", good: true }] };
@@ -18,7 +21,7 @@ describe("POST /api/evaluators/agreement", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const replies = [true, true, false];
     vi.stubGlobal("fetch", vi.fn(async () => judgeSays(replies.shift() as boolean)));
-    const mutation = vi.fn(async () => true);
+    const mutation = vi.fn(async () => ({ ok: true, holdId: null }));
     getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation });
     const response = await post({ projectId: "p", evaluatorId: "e", items: [...items, { traceId: "zzz", output: "x" }] });
     const body = await response.json();
@@ -31,7 +34,7 @@ describe("POST /api/evaluators/agreement", () => {
   it("stops when the free AI checks run out and reports what it compared", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     vi.stubGlobal("fetch", vi.fn(async () => judgeSays(true)));
-    const mutation = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const mutation = vi.fn().mockResolvedValueOnce({ ok: true, holdId: null }).mockResolvedValue({ ok: false, reason: "budget" });
     getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation });
     const body = await (await post({ projectId: "p", evaluatorId: "e", items })).json();
     expect(body).toMatchObject({ compared: 1, stoppedByLimit: true });
@@ -41,7 +44,7 @@ describe("POST /api/evaluators/agreement", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const model = vi.fn();
     vi.stubGlobal("fetch", model);
-    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation: vi.fn(async () => false) });
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation: vi.fn(async () => ({ ok: false, reason: "checks" })) });
     const response = await post({ projectId: "p", evaluatorId: "e", items });
     expect(response.status).toBe(429);
     expect(model).not.toHaveBeenCalled();
@@ -50,5 +53,18 @@ describe("POST /api/evaluators/agreement", () => {
   it("refuses code checks", async () => {
     getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => ({ ...setup, evaluator: { ...setup.evaluator, type: "code" } })), mutation: vi.fn() });
     expect((await post({ projectId: "p", evaluatorId: "e", items })).status).toBe(422);
+  });
+
+  it("caps the answer at the length its reserved cost is based on, and books the real cost", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true }) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }));
+    vi.stubGlobal("fetch", model);
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation: vi.fn(async () => ({ ok: true, holdId: "h1" })) });
+    await post({ projectId: "p", evaluatorId: "e", items });
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    const sent = model.mock.calls.map(([, init]) => JSON.parse(init.body).max_tokens);
+    expect(sent).toEqual([1000, 1000, 1000]);
+    expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(3).fill(expect.objectContaining({ holdId: "h1", microUsd: 210 })));
   });
 });

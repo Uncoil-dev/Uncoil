@@ -34,7 +34,7 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
   {
     method: "GET",
     path: "/api/v1/fixes/check",
-    description: "Did a fix work? Runs that failed the same way as a failed run or error group since a fix (or since), against the same stretch before it, with a status.",
+    description: "Did a fix work? Runs that failed the same way as a failed run or error group since a fix (or since), against the same stretch before it (the last 30 days when that has under 20 runs), with a status.",
     auth: "api-key",
     query: [{ name: "runId", description: "A failed run (or send group)." }, { name: "group", description: "An error group id; needs since." }, { name: "since", description: "2h, 7d, a date or a release name. Default: the newest fix note." }],
   },

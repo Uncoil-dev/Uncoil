@@ -4,6 +4,9 @@ import { NextRequest } from "next/server";
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 
+const settle = vi.fn<(name: unknown, args: { holdId: string; microUsd: number }) => Promise<null>>(async () => null);
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: settle }) }));
+
 const { POST } = await import("./route");
 
 const valid = { projectId: "p1", evaluatorId: "e1", traceId: "t1", output: "hello" };
@@ -31,7 +34,7 @@ describe("POST /api/evaluators/run", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const openAi = vi.fn();
     vi.stubGlobal("fetch", openAi);
-    const mutation = vi.fn(async () => false);
+    const mutation = vi.fn(async () => ({ ok: false, reason: "checks" }));
     getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite" })), mutation });
     const response = await post(valid);
     vi.unstubAllGlobals();
@@ -39,5 +42,18 @@ describe("POST /api/evaluators/run", () => {
     expect(response.status).toBe(429);
     expect((await response.json()).error).toContain("Add your own AI key");
     expect(openAi).not.toHaveBeenCalled();
+  });
+
+  it("caps the answer at the length its reserved cost is based on, and books the real cost", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true }) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }));
+    vi.stubGlobal("fetch", model);
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async (_name: unknown, args: object) => ("evaluatorId" in args ? { type: "llm_judge", name: "Polite", criteria: "Answer is polite" } : null)), mutation: vi.fn(async () => ({ ok: true, holdId: "h1" })) });
+    await post(valid);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    const sent = model.mock.calls.map(([, init]) => JSON.parse(init.body).max_tokens);
+    expect(sent).toEqual([1000]);
+    expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(1).fill(expect.objectContaining({ holdId: "h1", microUsd: 210 })));
   });
 });

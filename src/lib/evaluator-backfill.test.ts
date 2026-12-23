@@ -20,9 +20,13 @@ describe("planBackfill", () => {
 });
 
 describe("aiChecksLeft", () => {
+  it("leaves only top-ups while the shared free budget is used up", () => {
+    expect(aiChecksLeft({ dailyLimit: 50, usedToday: 20, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 5, freePaused: true })).toBe(5);
+  });
+
   it("adds top-ups to the Free daily allowance and to the paid monthly one", () => {
-    expect(aiChecksLeft({ dailyLimit: 50, usedToday: 20, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 5 })).toBe(35);
-    expect(aiChecksLeft({ dailyLimit: null, usedToday: 0, monthlyLimit: 2000, usedThisMonth: 1990, topupChecksLeft: 0 })).toBe(10);
-    expect(aiChecksLeft({ dailyLimit: null, usedToday: 0, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 0 })).toBeNull();
+    expect(aiChecksLeft({ dailyLimit: 50, usedToday: 20, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 5, freePaused: false })).toBe(35);
+    expect(aiChecksLeft({ dailyLimit: null, usedToday: 0, monthlyLimit: 2000, usedThisMonth: 1990, topupChecksLeft: 0, freePaused: false })).toBe(10);
+    expect(aiChecksLeft({ dailyLimit: null, usedToday: 0, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 0, freePaused: false })).toBeNull();
   });
 });

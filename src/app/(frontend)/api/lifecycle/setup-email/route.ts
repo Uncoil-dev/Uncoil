@@ -18,7 +18,8 @@ export async function POST(request: NextRequest) {
   const recipient = await fetchAuthQuery(api.projects.lifecycleRecipient, { projectId: body.projectId as Id<"projects"> }).catch(() => null);
   if (!recipient) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const region = getUncoilRegion();
-  const prompt = buildAgentPrompt({ lang, region: region.id, projectId: body.projectId });
+  const project = await fetchAuthQuery(api.projects.getProjectById, { projectId: body.projectId as Id<"projects"> }).catch(() => null);
+  const prompt = buildAgentPrompt({ lang, region: region.id, projectId: body.projectId, projectName: project?.name });
   try {
     await sendTransactionalEmail({
       to: recipient.email,

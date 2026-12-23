@@ -4,8 +4,8 @@ import type { Id } from "convex/_generated/dataModel";
 import { isAuthenticated } from "@/lib/auth-server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { reportHandledError } from "@/lib/crash-report";
-import { buildSampleSpans, SAMPLE_ENVIRONMENT } from "@/lib/demo/sample-data";
-import { deleteSpansByEnvironment, ingestSpanRows, sampleDataCounts } from "@/lib/tinybird";
+import { buildSampleSpans } from "@/lib/demo/sample-data";
+import { deleteSampleData, ingestSpanRows, sampleDataCounts } from "@/lib/tinybird";
 
 async function denyNonAdmin(projectId: string) {
   if (!(await isAuthenticated())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -23,7 +23,7 @@ export async function POST(_request: NextRequest, { params }: { params: Promise<
   const denied = await denyNonAdmin(projectId);
   if (denied) return denied;
   try {
-    const { sample, total } = await sampleDataCounts(projectId, SAMPLE_ENVIRONMENT);
+    const { sample, total } = await sampleDataCounts(projectId);
     if (total > sample) return NextResponse.json({ error: "This project already has real traces, so sample data is not added." }, { status: 409 });
     if (sample > 0) return NextResponse.json({ ok: true, added: 0 });
     const spans = buildSampleSpans(projectId);
@@ -35,13 +35,13 @@ export async function POST(_request: NextRequest, { params }: { params: Promise<
   }
 }
 
-/** Removes the sample runs and nothing else. */
+/** Removes the sample runs, with their failure labels and scores, and nothing else. */
 export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
   const denied = await denyNonAdmin(projectId);
   if (denied) return denied;
   try {
-    await deleteSpansByEnvironment(projectId, SAMPLE_ENVIRONMENT);
+    await deleteSampleData(projectId);
     return NextResponse.json({ ok: true });
   } catch (error) {
     await reportHandledError("DELETE /api/projects/[projectId]/sample-data", error);

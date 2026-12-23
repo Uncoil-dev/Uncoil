@@ -1,0 +1,397 @@
+import { convexTest, type TestConvex } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api } from "../../convex/_generated/api";
+import schema from "../../convex/schema";
+import type { AiCall } from "./ai-cost";
+import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_AI_USD, monthKey, utcDay } from "./plan-limits";
+
+// The web server's side and the Convex side run together as written. Only the network is replaced.
+const backend = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("./convex.ts", () => ({ getConvexClient: () => backend.client }));
+const { startAi } = await import("./free-ai");
+const { chainCalls, completeWithFallback, streamWithFallback } = await import("./llm-chain");
+
+const modules = import.meta.glob("../../convex/**/*.ts");
+const BUDGET = FREE_AI_BUDGET_USD_PER_MONTH * 1_000_000;
+const month = () => monthKey(new Date());
+const keys = { openai: "sk-test" };
+const models = { openai: "gpt-4o-mini" };
+const prompt = { system: "Be brief", user: "Why did it fail?", maxOutputTokens: 100 };
+const answer = (inputTokens: number, outputTokens: number) => Response.json({ choices: [{ message: { content: "ok" } }], usage: { prompt_tokens: inputTokens, completion_tokens: outputTokens } });
+
+let t: TestConvex<typeof schema>;
+let owner: ReturnType<TestConvex<typeof schema>["withIdentity"]>;
+beforeEach(() => {
+  vi.stubEnv("EVALUATION_INTERNAL_SECRET", "test-secret");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  t = convexTest(schema, modules);
+  owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  backend.client = t;
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const project = (fields: { planTier?: "free" | "pro"; isInternalTest?: boolean } = {}) => t.run((ctx) => ctx.db.insert("projects", { name: "P", clerkOrgId: "org", clerkUserId: "owner", ...fields }));
+const spent = () => t.run(async (ctx) => (await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month())).unique())?.microUsd ?? 0);
+const holds = () => t.run(async (ctx) => (await ctx.db.query("aiBudgetHolds").collect()).length);
+const spend = (microUsd: number) => t.run(async (ctx) => { await ctx.db.insert("aiCheckBudget", { month: month(), microUsd }); });
+const start = (input: Partial<Parameters<typeof startAi>[0]> = {}) => startAi({ convex: owner as never, calls: chainCalls(keys, models, prompt), ...input });
+async function ask(input: Partial<Parameters<typeof startAi>[0]> = {}) {
+  const ai = await start(input);
+  return ai.ok ? { ok: true as const, ...(await ai.run(() => completeWithFallback("Test", keys, models, prompt))) } : ai;
+}
+
+describe("a project's daily limit for its own prompts", () => {
+  const DAY = FREE_DAILY_AI_USD.prompts * 1_000_000;
+  // Two of these reservations fit in a day, a third does not.
+  const large: AiCall[] = [{ model: "gpt-4o-mini", input: ["x".repeat(99_000)], maxOutputTokens: 50_000 }];
+  const usage = (projectId: unknown) => t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).find((row) => row.projectId === projectId) ?? null);
+  const own = (projectId: string, input: Partial<Parameters<typeof startAi>[0]> = {}) => start({ projectId, daily: "prompts", calls: large, ...input });
+  afterEach(() => { vi.useRealTimers(); });
+
+  test("stops one project at its share, also for calls at the same time, and leaves other projects and other features alone", async () => {
+    const [heavy, other] = [await project(), await project()];
+    const started = await Promise.all(Array.from({ length: 12 }, () => own(heavy)));
+    expect(started.filter((ai) => ai.ok)).toHaveLength(2);
+    const refused = started.find((ai) => !ai.ok);
+    expect(refused).toMatchObject({ ok: false, reason: "day", status: 429 });
+    expect(refused && !refused.ok && refused.error).toMatch(/today's free AI.*midnight UTC.*Add your own AI key/);
+    expect(await spent()).toBeLessThanOrEqual(DAY);
+    expect((await own(other)).ok).toBe(true);
+    for (const input of [{ check: true }, {}]) expect((await start({ projectId: heavy, ...input })).ok).toBe(true);
+    expect((await usage(heavy))?.used).toBe(1);
+  });
+
+  test("two projects at their limit every day of a month leave room in the shared budget", () => {
+    expect(2 * 31 * (FREE_DAILY_AI_USD.prompts + FREE_DAILY_AI_USD.tests)).toBeLessThan(FREE_AI_BUDGET_USD_PER_MONTH);
+  });
+
+  test("counts the real cost once a call is done, so cheap runs keep going", async () => {
+    const projectId = await project();
+    vi.stubGlobal("fetch", async () => answer(10, 4));
+    for (let run = 0; run < 5; run += 1) expect((await ask({ projectId, daily: "prompts", calls: large })).ok).toBe(true);
+    expect((await usage(projectId))?.promptsMicroUsd).toBe(await spent());
+    expect(await spent()).toBeLessThan(100);
+  });
+
+  test("starts over at midnight UTC, and a call that ends after midnight is booked on the day it began", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 0, 10, 23, 59), toFake: ["Date"] });
+    const projectId = await project();
+    const late = await own(projectId);
+    await own(projectId);
+    expect(await own(projectId)).toMatchObject({ ok: false, reason: "day" });
+    vi.setSystemTime(Date.UTC(2026, 0, 11, 0, 1));
+    expect((await own(projectId)).ok).toBe(true);
+    if (late.ok) await late.run(async () => null);
+    const rows = await t.run((ctx) => ctx.db.query("aiCheckUsage").collect());
+    const each = rows.find((row) => row.day === "2026-01-11")!.promptsMicroUsd!;
+    expect(rows.find((row) => row.day === "2026-01-10")!.promptsMicroUsd).toBe(each);
+  });
+
+  test("says when one prompt is larger than a whole day, and books nothing", async () => {
+    const projectId = await project();
+    const refused = await own(projectId, { calls: [{ model: "gpt-4o-mini", input: ["x".repeat(400_000)], maxOutputTokens: 1000 }] });
+    expect(refused).toMatchObject({ ok: false, reason: "size", status: 422 });
+    expect(!refused.ok && refused.error).toMatch(/too large.*shorter prompt.*add your own AI key/);
+    expect(await usage(projectId)).toBeNull();
+    expect(await spent()).toBe(0);
+  });
+
+  test("does not touch the day when the shared budget is what is used up", async () => {
+    const projectId = await project();
+    await spend(BUDGET);
+    expect(await own(projectId)).toMatchObject({ ok: false, reason: "budget" });
+    expect(await usage(projectId)).toBeNull();
+  });
+
+  const judge = (input: string): AiCall[] => [{ model: "gpt-4o-mini", input: [input], maxOutputTokens: 1000 }];
+  const testSet = (projectId: string, calls: AiCall[]) => start({ projectId, check: true, daily: "tests", calls });
+
+  test("all 50 free checks of a test-set run fit on the default model, also when the playground's day is used up", async () => {
+    const projectId = await project();
+    await own(projectId);
+    await own(projectId);
+    // Half are answers at the full length allowed, half are grades with 2,500 tokens to read.
+    for (let check = 0; check < FREE_AI_CHECKS_PER_DAY; check += 1) {
+      const grade = check % 2 === 1;
+      const ai = await testSet(projectId, grade ? judge("x".repeat(10_000)) : [{ model: "gpt-4o-mini", input: ["x".repeat(2_000)], maxOutputTokens: 2048 }]);
+      expect(ai).toMatchObject({ ok: true });
+      vi.stubGlobal("fetch", async () => (grade ? answer(2_500, 120) : answer(500, 2048)));
+      if (ai.ok) await ai.run(() => completeWithFallback("Test", keys, models, prompt));
+    }
+    expect(await testSet(projectId, judge("x"))).toMatchObject({ ok: false, reason: "checks" });
+    expect((await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).map((row) => row.used)).toEqual([FREE_AI_CHECKS_PER_DAY]);
+  });
+
+  test("stops costly test-set rows at the day's cost, without using a check, and leaves other checks and top-ups alone", async () => {
+    const projectId = await project();
+    const costly: AiCall[] = [{ model: "gpt-6.2-sol", input: ["x".repeat(2_000)], maxOutputTokens: 2048 }];
+    const started = await Promise.all(Array.from({ length: 10 }, () => testSet(projectId, costly)));
+    expect(started.filter((ai) => ai.ok)).toHaveLength(2);
+    const refused = started.find((ai) => !ai.ok);
+    expect(refused).toMatchObject({ ok: false, reason: "day", status: 429 });
+    expect(refused && !refused.ok && refused.error).toMatch(/Test-set runs have a small daily cost limit.*midnight UTC.*Add your own AI key/);
+    expect(await testSet(projectId, [{ model: "gpt-6.2-astra", input: ["x"], maxOutputTokens: 2048 }])).toMatchObject({ ok: false, reason: "size", status: 422 });
+    expect((await usage(projectId))?.used).toBe(2);
+    expect((await start({ projectId, check: true })).ok).toBe(true);
+    await t.run((ctx) => ctx.db.insert("aiCheckTopups", { projectId, checks: 1, remaining: 1, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 }));
+    expect((await testSet(projectId, costly)).ok).toBe(true);
+    expect((await testSet(projectId, costly)).ok).toBe(false);
+  });
+
+  test("deleting and remaking a project gives no fresh day, for costs or for checks", async () => {
+    vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "test-hash-secret");
+    const remade = async (attempt: (projectId: string) => Promise<{ ok: boolean }>) => {
+      let granted = 0;
+      for (let round = 0; round < 5; round += 1) {
+        const { projectId } = await owner.mutation(api.projects.createProject, { name: "Again" });
+        while ((await attempt(projectId)).ok) granted += 1;
+        await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Again", confirmationWord: "DELETE" });
+      }
+      return granted;
+    };
+    const costly: AiCall[] = [{ model: "gpt-6.2-sol", input: ["x".repeat(2_000)], maxOutputTokens: 2048 }];
+    expect(await remade((projectId) => own(projectId))).toBe(4);
+    expect(await remade((projectId) => testSet(projectId, costly))).toBe(4);
+    expect(await spent()).toBeLessThanOrEqual(2 * (FREE_DAILY_AI_USD.prompts + FREE_DAILY_AI_USD.tests) * 1_000_000);
+    // The four test-set rows took four of the 100 checks two projects have.
+    expect(await remade((projectId) => start({ projectId, check: true, calls: judge("x") }))).toBe(2 * FREE_AI_CHECKS_PER_DAY - 4);
+    // Someone else is not affected.
+    const other = await t.run((ctx) => ctx.db.insert("projects", { name: "Q", clerkUserId: "someone" }));
+    expect((await start({ convex: t.withIdentity({ subject: "someone" }) as never, projectId: other, check: true, daily: "tests", calls: judge("x") })).ok).toBe(true);
+  });
+
+  test("an owner who already has more than two Free projects keeps the full limits on each", async () => {
+    for (const projectId of [await project(), await project(), await project()]) {
+      await t.run((ctx) => ctx.db.insert("aiCheckUsage", { projectId, ownerId: "owner", day: utcDay(Date.now()), used: FREE_AI_CHECKS_PER_DAY - 1 }));
+      expect((await start({ projectId, check: true, calls: judge("x") })).ok).toBe(true);
+      expect(await start({ projectId, check: true, calls: judge("x") })).toMatchObject({ ok: false, reason: "checks" });
+      for (const expected of [true, true, false]) expect((await own(projectId)).ok).toBe(expected);
+    }
+  });
+
+  test("does not limit a paid plan or a project's own key", async () => {
+    const [free, pro] = [await project(), await project({ planTier: "pro" })];
+    for (let run = 0; run < 4; run += 1) {
+      expect((await own(pro)).ok).toBe(true);
+      expect((await own(free, { own: { apiKey: "own" } })).ok).toBe(true);
+    }
+    expect(await spent()).toBe(0);
+  });
+});
+
+describe("the monthly budget for free AI", () => {
+  test("books what a call really cost, not the estimate", async () => {
+    vi.stubGlobal("fetch", async () => {
+      // While the call runs, its most expensive outcome is set aside.
+      expect(await spent()).toBeGreaterThan(60);
+      expect(await holds()).toBe(1);
+      return answer(10, 4);
+    });
+    expect((await ask()).ok).toBe(true);
+    // 10 tokens in at $0.15 and 4 out at $0.60 per million, rounded up.
+    expect(await spent()).toBe(4);
+    expect(await holds()).toBe(0);
+  });
+
+  test("lets only as many calls at the same time through as the budget can pay for at their most expensive", async () => {
+    const calls: AiCall[] = [{ model: "gpt-4o-mini", input: ["x"], maxOutputTokens: 1000 }];
+    const { maxCostMicroUsd } = await import("./ai-cost");
+    const each = maxCostMicroUsd(calls[0]!)!;
+    await spend(BUDGET - each * 3 - 1);
+    const started = await Promise.all(Array.from({ length: 20 }, () => start({ calls })));
+    expect(started.filter((ai) => ai.ok)).toHaveLength(3);
+    expect(started.filter((ai) => !ai.ok && ai.reason === "budget")).toHaveLength(17);
+    expect(await spent()).toBeLessThanOrEqual(BUDGET);
+  });
+
+  test("keeps the real bill inside the budget when every call uses all it may", async () => {
+    let bill = 0;
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body) as { max_tokens: number; messages: Array<{ content: string }> };
+      const input = body.messages.reduce((sum, message) => sum + message.content.length, 0);
+      bill += input * 0.15 + body.max_tokens * 0.6;
+      return answer(input, body.max_tokens);
+    });
+    await spend(BUDGET - 2_000);
+    const results = await Promise.all(Array.from({ length: 60 }, () => ask()));
+    expect(results.some((result) => result.ok)).toBe(true);
+    expect(results.some((result) => !result.ok)).toBe(true);
+    expect(bill).toBeLessThanOrEqual(2_000);
+    expect(await spent()).toBeGreaterThanOrEqual(BUDGET - 2_000 + bill);
+  });
+
+  test("counts a call in full when its cost is unknown: a timeout, a server error, a cut stream or an answer without token counts", async () => {
+    const ai = await start();
+    const most = await spent();
+    if (ai.ok) await ai.run(async () => null);
+    expect(await spent()).toBe(0);
+    const failures: Array<() => Promise<Response>> = [
+      async () => { throw new DOMException("slow", "TimeoutError"); },
+      async () => Response.json({ error: { message: "down" } }, { status: 500 }),
+      async () => Response.json({ error: { message: "max_tokens reached" } }, { status: 400 }),
+      async () => Response.json({ choices: [{ message: { content: "ok" } }] }),
+    ];
+    for (const [index, fetch] of failures.entries()) {
+      vi.stubGlobal("fetch", fetch);
+      await ask();
+      expect(await spent()).toBe(most * (index + 1));
+    }
+    vi.stubGlobal("fetch", async () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "half" } }] })}\n\n`));
+    const stream = await start();
+    if (stream.ok) await stream.run(() => streamWithFallback("Test", keys, models, prompt, () => {}));
+    expect(await spent()).toBe(most * 5);
+  });
+
+  test("counts a stream in full when it stops early, even after it sent some token counts", async () => {
+    const event = (finish_reason: string | null) => `data: ${JSON.stringify({ choices: [{ delta: { content: "half" }, finish_reason }], usage: { prompt_tokens: 10, completion_tokens: 4 } })}\n\n`;
+    const ask = async (reply: () => Response) => {
+      vi.stubGlobal("fetch", async () => reply());
+      const before = await spent();
+      const ai = await start();
+      const most = await spent() - before;
+      if (ai.ok) await ai.run(() => streamWithFallback("Test", keys, models, prompt, () => {}));
+      return { most, booked: await spent() - before };
+    };
+    expect((await ask(() => new Response(event("stop")))).booked).toBe(4);
+    const cut = await ask(() => new Response(event(null)));
+    expect(cut.booked).toBe(cut.most);
+    const broken = await ask(() => {
+      let pulls = 0;
+      return new Response(new ReadableStream({ pull(controller) { if (pulls++) controller.error(new Error("reset")); else controller.enqueue(new TextEncoder().encode(event(null))); } }, { highWaterMark: 0 }));
+    });
+    expect(broken.booked).toBe(broken.most);
+  });
+
+  test("a request the provider turned away costs nothing", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: { message: "slow down" } }, { status: 429 }));
+    await ask();
+    expect(await spent()).toBe(0);
+  });
+
+  test("adds up retries and the fallback provider, and prices an unlisted alternate model as the dearest one", async () => {
+    vi.stubEnv("ASK_AI_ALT_BASE_URL", "https://alt.example/v1");
+    vi.stubEnv("ASK_AI_ALT_MODELS_ALLOWED", "house-model");
+    const both = { alt: "k", openai: "k" };
+    const names = { alt: "house-model", openai: "gpt-4o-mini" };
+    const run = async () => {
+      const ai = await start({ calls: chainCalls(both, names, prompt) });
+      if (ai.ok) await ai.run(() => completeWithFallback("Test", both, names, prompt));
+    };
+    vi.stubGlobal("fetch", async (url: string) => (url.includes("alt.example") ? Response.json({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 0 } }) : answer(10, 4)));
+    await run();
+    // Two empty answers from the unlisted model, then one from OpenAI.
+    const dear = await spent();
+    expect(dear).toBeGreaterThan(2 * 10 * 8);
+    vi.stubEnv("ASK_AI_ALT_PRICE_PER_M", "0,0");
+    await run();
+    expect(await spent()).toBe(dear + 4);
+  });
+
+  test("refuses a model a person picked when nobody knows its price, without using a check", async () => {
+    const projectId = await project();
+    const refused = await start({ projectId, check: true, calls: [{ model: "brand-new-pro", input: ["x"], maxOutputTokens: 10 }] });
+    expect(refused).toMatchObject({ ok: false, reason: "price" });
+    expect(await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).toHaveLength(0);
+  });
+
+  test("makes no call when the budget can't be reached, and keeps the reservation when the cost can't be reported", async () => {
+    const model = vi.fn(async () => answer(10, 4));
+    vi.stubGlobal("fetch", model);
+    expect(await startAi({ convex: { mutation: async () => { throw new Error("offline"); } } as never, calls: chainCalls(keys, models, prompt) })).toMatchObject({ ok: false, reason: "unavailable" });
+    expect(model).not.toHaveBeenCalled();
+    backend.client = { mutation: async () => { throw new Error("offline"); } };
+    expect((await ask()).ok).toBe(true);
+    expect(await spent()).toBeGreaterThan(60);
+  });
+
+  test("a full budget pauses free checks with a message about adding a key, and leaves the day's checks alone", async () => {
+    const projectId = await project();
+    await spend(BUDGET);
+    const refused = await start({ projectId, check: true });
+    expect(refused).toMatchObject({ ok: false, reason: "budget", status: 429 });
+    expect(!refused.ok && refused.error).toMatch(/paused until the 1st.*Add your own AI key/);
+    expect(await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).toHaveLength(0);
+    expect((await owner.query(api.aiChecks.summary, { projectId })).freePaused).toBe(true);
+  });
+
+  test("a full budget does not stop paid plans, prepaid checks or a project's own key", async () => {
+    const [free, pro] = [await project(), await project({ planTier: "pro" })];
+    await t.run((ctx) => ctx.db.insert("aiCheckTopups", { projectId: free, checks: 1, remaining: 1, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 }));
+    await spend(BUDGET);
+    for (const input of [{ projectId: pro, check: true }, { projectId: pro }, { projectId: free, check: true }, { own: { apiKey: "own" } }]) expect((await start(input)).ok).toBe(true);
+    // The prepaid check is gone now, so the next one is refused.
+    expect((await start({ projectId: free, check: true })).ok).toBe(false);
+    expect(await spent()).toBe(BUDGET);
+  });
+
+  test("the daily number of free checks stays the same", async () => {
+    const projectId = await project();
+    await t.run((ctx) => ctx.db.insert("aiCheckUsage", { projectId, day: utcDay(Date.now()), used: FREE_AI_CHECKS_PER_DAY - 1 }));
+    expect((await start({ projectId, check: true })).ok).toBe(true);
+    expect(await start({ projectId, check: true })).toMatchObject({ ok: false, reason: "checks" });
+  });
+
+  test("with no project open, a caller with a paid project is not held to the budget", async () => {
+    await spend(BUDGET);
+    await project();
+    expect(await start()).toMatchObject({ ok: false, reason: "budget" });
+    const freeProject = await project();
+    await project({ planTier: "pro" });
+    expect((await start()).ok).toBe(true);
+    expect((await start({ convex: t.withIdentity({ subject: "owner" }) as never })).ok).toBe(true);
+    // An open Free project still counts as free use, and so do visitors and other accounts.
+    for (const input of [{ projectId: freeProject }, { projectId: "not-an-id" }, { convex: t as never }, { convex: t.withIdentity({ subject: "outsider", orgId: "elsewhere" }) as never }]) expect(await start(input)).toMatchObject({ ok: false, reason: "budget" });
+  });
+
+  test("someone else's paid project does not lift the budget", async () => {
+    const pro = await project({ planTier: "pro" });
+    await spend(BUDGET);
+    const outsider = t.withIdentity({ subject: "outsider", orgId: "elsewhere" });
+    for (const client of [outsider, t]) expect(await start({ convex: client as never, projectId: pro })).toMatchObject({ ok: false, reason: "budget" });
+  });
+
+  test("only the server can reserve or report a cost, and a hold is settled once, in its own month", async () => {
+    const holdId = await t.run(async (ctx) => {
+      await ctx.db.insert("aiCheckBudget", { month: "2026-01", microUsd: 500 });
+      return ctx.db.insert("aiBudgetHolds", { month: "2026-01", microUsd: 400 });
+    });
+    await expect(owner.mutation(api.freeAiBudget.settle, { serverSecret: "guess", holdId, microUsd: 0 })).rejects.toThrow("Unauthorized");
+    await expect(owner.mutation(api.evaluators.startAi, { serverSecret: "guess", check: false, maxMicroUsd: 1 })).rejects.toThrow("Unauthorized");
+    for (let i = 0; i < 2; i += 1) await t.mutation(api.freeAiBudget.settle, { serverSecret: "test-secret", holdId, microUsd: 30 });
+    const january = await t.run((ctx) => ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", "2026-01")).unique());
+    expect(january?.microUsd).toBe(130);
+    expect(await spent()).toBe(0);
+  });
+});
+
+describe("live AI judges", () => {
+  async function grade(fetch: () => Promise<Response>) {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(fetch));
+    const projectId = await project();
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Polite", type: "llm_judge", criteria: "Answer is polite", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
+      await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 1, config: { target: "span", scoreType: "numeric", sampleRate: 1, enabledOnline: true }, createdBy: "owner", createdAt: now });
+    });
+    await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "t", spanId: "s", input: "Hi", output: "Thanks!" }) });
+    return globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+  }
+
+  test("book their real cost, with a failed first try counted in full", async () => {
+    const good = () => Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true }) } }], usage: { prompt_tokens: 100, completion_tokens: 10 } });
+    await grade(async () => good());
+    expect(await spent()).toBe(21);
+    const replies = [Response.json({ error: {} }, { status: 500 }), good()];
+    const model = await grade(async () => replies.shift()!);
+    expect(model).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(model.mock.calls[0]![1].body)).toMatchObject({ max_tokens: 1000 });
+    expect(await spent()).toBeGreaterThan(21 + 21 + 600);
+    expect(await holds()).toBe(0);
+  });
+
+  test("do not call the model once the budget is used up", async () => {
+    await spend(BUDGET);
+    expect(await grade(async () => answer(1, 1))).not.toHaveBeenCalled();
+  });
+});

@@ -3,6 +3,7 @@ import { findUnhappySignals } from "@/lib/unhappy-user";
 import { groupReleases } from "@/lib/error-group-release";
 import { FACET_KEYS, PATH_LIMIT, PATH_MAX_STEPS, TOPIC_TRACE_LIMIT, VERSION_AGENT_LIMIT, VERSION_LIMIT, VERSION_MIN_SHARE, type AgentPath, type AgentVersions, activityTimeZone, type ActivityDay, type ErrorGroup, type FacetCounts, type FacetKey, type HistogramBucket, type TraceListFilters, type TraceStats } from "@/lib/tinybird";
 import { groupTraceTopics, mergeTopicsByName } from "@/lib/trace-topics";
+import { readableError } from "@/lib/readable-error";
 import { flowGraph, flowPairId, type FlowStep } from "@/lib/trace-flow";
 import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
@@ -199,7 +200,7 @@ export function demoErrorGroups(runs: DemoRun[]) {
   for (const run of runs) {
     for (const error of run.errors) {
       const id = demoGroupId(error.tool, error.type, error.message);
-      const group = groups.get(id) ?? { id, tool: error.tool, errorType: error.type, message: error.message, sample: error.sample, count: 0, traces: 0, firstSeen: stamp(run.startMs), lastSeen: stamp(run.startMs), users: 0, sampleRunId: run.runId, runs: new Set<string>(), people: new Set<string>(), sightings: [] };
+      const group = groups.get(id) ?? { id, tool: error.tool, errorType: error.type, message: readableError(error.sample) || error.message, sample: error.sample, count: 0, traces: 0, firstSeen: stamp(run.startMs), lastSeen: stamp(run.startMs), users: 0, sampleRunId: run.runId, runs: new Set<string>(), people: new Set<string>(), sightings: [] };
       group.count++;
       group.sightings.push({ release: run.release, at: stamp(run.startMs) });
       group.runs.add(run.runId);
@@ -363,7 +364,7 @@ const DEMO_TOPIC_NAMES: Array<[RegExp, string]> = [
 export function demoTopics(runs: DemoRun[]) {
   const traces = [...runs].sort((a, b) => b.startMs - a.startMs).slice(0, TOPIC_TRACE_LIMIT);
   const inputs = new Map(traces.map((run) => [run.runId, run.input.toLowerCase()]));
-  const grouped = groupTraceTopics(traces.map((run) => ({ runId: run.runId, input: run.input, hasError: run.errorCount > 0, timedOut: run.timeouts > 0 })));
+  const grouped = groupTraceTopics(traces.map((run) => ({ runId: run.runId, input: run.input, hasError: run.errorCount > 0, timedOut: run.timeouts > 0, errorMessage: run.errors.at(-1)?.sample })));
   const topics = grouped.topics.map((topic) => {
     const votes = new Map<string, number>();
     for (const runId of topic.runIds) {
@@ -469,6 +470,7 @@ function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "
       totalCostUsd: runs.reduce((sum, run) => sum + run.totalCostUsd, 0), inputTokens: runs.reduce((sum, run) => sum + run.inputTokens, 0), outputTokens: runs.reduce((sum, run) => sum + run.outputTokens, 0),
       firstSeenAt: stamp(first), lastSeenAt: stamp(last), spanSeconds: Math.round((last - first) / 1000), others: others.size, other: runs[0][otherKey],
       environment: runs[0].environment, topModel: [...cost.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "",
+      outcomes: [...runs].sort((a, b) => a.startMs - b.startMs).map((run) => run.errorCount > 0),
       labels: kind === "session" ? findUnhappySignals([...runs].sort((a, b) => a.startMs - b.startMs).map((run) => previewText(run.input))).labels : [],
     };
   });

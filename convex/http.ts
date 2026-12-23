@@ -6,6 +6,8 @@ import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCos
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
+import { AiMeter, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "../src/lib/ai-cost";
+import { answerLimit } from "../src/lib/openai-chat";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
@@ -89,11 +91,19 @@ type FeedbackBody = {
 };
 
 
-async function fetchJudge(url: string, init: RequestInit, retries = 1) {
+type JudgeReply = { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
+const JUDGE_RETRIES = 1;
+
+/** Calls the judge, with one retry. Every request is counted by `meter`, also one that failed or timed out. */
+async function fetchJudge(url: string, init: RequestInit, model: string, meter: AiMeter, retries = JUDGE_RETRIES) {
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
-      const response = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+      const response = await meter.track(model, async () => {
+        const reply = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+        const data = await reply.json() as JudgeReply;
+        return { ok: reply.ok, status: reply.status, data, usage: { inputTokens: data.usage?.prompt_tokens, outputTokens: data.usage?.completion_tokens } };
+      });
       if (response.ok || attempt === retries) return response;
       lastError = new Error(`Judge request returned ${response.status}`);
     } catch (error) {
@@ -200,11 +210,25 @@ http.route({
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }
       const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
+      const judgeKey = ownJudge?.apiKey ?? process.env.OPENAI_API_KEY;
+      const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
+      const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
+      let holdId: Id<"aiBudgetHolds"> | null = null;
+      let messages: Array<{ role: "system" | "user"; content: string }> = [];
+      let meter = new AiMeter([]);
       if (item.evaluator.type !== "code") {
         // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
         if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
-        // Free projects get a daily number of AI checks on our model key; code checks and the project's own key are not counted.
-        if (!ownJudge && !(await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId }))) continue;
+        const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
+        messages = [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
+        // Free projects get a daily number of AI checks on our model key, inside the monthly budget for free AI; code checks and the project's own key are not counted.
+        if (!ownJudge && judgeKey) {
+          const calls = Array<AiCall>(1 + JUDGE_RETRIES).fill({ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS });
+          const grant = await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: totalMaxCostMicroUsd(calls) });
+          if (!grant.ok) continue;
+          holdId = grant.holdId;
+          meter = new AiMeter(calls);
+        }
       }
       const startedAt = Date.now();
       try {
@@ -217,13 +241,9 @@ http.route({
           const result = codeEvaluate(config.rule || item.evaluator.criteria, body.output, body.expectedOutput);
           value = result.value; status = result.status; explanation = result.explanation;
         } else {
-          const key = ownJudge?.apiKey ?? process.env.OPENAI_API_KEY;
-          if (!key) throw new JudgeKeyMissingError();
-          const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
-          const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
-          const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
-          const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }] }) });
-          const data = await judge.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
+          if (!judgeKey) throw new JudgeKeyMissingError();
+          const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...(holdId ? answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS) : {}), messages }) }, model, meter);
+          const data = judge.data;
           if (!judge.ok) throw new Error(ownJudge ? ownKeyErrorMessage(judge.status) : data.error?.message || "Judge request failed");
           const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}");
           const score = Number(parsed.score);
@@ -243,6 +263,9 @@ http.route({
         const failureStatus = gradeFailureStatus(error);
         await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: failureStatus, explanation: failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey });
         outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus });
+      } finally {
+        // If this fails, the reservation stays booked at its full size, so the budget never undercounts.
+        if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd })).catch((error) => console.error("AI budget could not be settled:", error));
       }
     }
     return Response.json({ ok: true, evaluated: outputs.length, results: outputs, alerts: monitorAlerts });

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   project: null as unknown,
+  paused: false,
   afterResponse: [] as Array<() => unknown>,
   spans: [] as Array<Record<string, unknown>>,
 }));
@@ -11,13 +12,13 @@ vi.mock("next/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/server")>()),
   after: (task: () => unknown) => { state.afterResponse.push(task); },
 }));
-vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query: vi.fn() }) }));
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query: vi.fn(async () => state.paused) }) }));
 vi.mock("@/lib/api-keys", () => ({
   getWrongRegionApiKeyResponse: () => null,
   hashApiKey: (key: string) => `hash:${key}`,
   isUncoilApiKey: (key: string) => key.startsWith("uncoil_sk_live_"),
 }));
-vi.mock("@/lib/ingest-cache", () => ({ apiKeyProjectCache: new Map(), cachedProjectForKey: vi.fn(async () => state.project) }));
+vi.mock("@/lib/ingest-cache", () => ({ apiKeyProjectCache: new Map(), pausedKeyCache: { get: () => undefined, set: () => {} }, cachedProjectForKey: vi.fn(async () => state.project) }));
 vi.mock("../../../ingest/route", () => ({
   POST: vi.fn(async (request: Request) => {
     state.spans.push(await request.json());
@@ -52,6 +53,7 @@ async function finish(response: Response) {
 describe("AI gateway", () => {
   beforeEach(() => {
     state.project = { _id: "p1", modelPrices: [] };
+    state.paused = false;
     state.afterResponse = [];
     state.spans = [];
     upstream.mockReset();
@@ -78,8 +80,8 @@ describe("AI gateway", () => {
 
     const [call1, root] = state.spans;
     expect(call1).toMatchObject({ spanType: "llm_call", modelId: "claude-sonnet-5-5", inputTokens: 11_000, outputTokens: 500, output: "Hello", endUserId: "dana", parentSpanId: root.spanId, runId: root.runId });
-    // 1,000 input + 10,000 cache reads at a tenth of the input price + 500 output, at $2 / $10 per million.
-    expect(call1.costUsd).toBeCloseTo((2_000 * 2 + 500 * 10) / 1_000_000);
+    // 1,000 input + 10,000 cache reads + 500 output, at $2 / $0.10 / $10 per million.
+    expect(call1.costUsd).toBeCloseTo((1_000 * 2 + 10_000 * 0.1 + 500 * 10) / 1_000_000, 10);
     expect(root.spanType).toBe("run_end");
     expect(JSON.stringify(state.spans)).not.toContain("sk-ant-user");
   });
@@ -98,6 +100,22 @@ describe("AI gateway", () => {
     expect(state.spans[0]).toMatchObject({ modelId: "gpt-5", inputTokens: 40, outputTokens: 2, output: "Hi" });
   });
 
+  it("prices OpenAI cache reads and writes, which are part of the input count", async () => {
+    const usage = { input_tokens: 15_000, output_tokens: 0, input_tokens_details: { cached_tokens: 4_000, cache_write_tokens: 3_000, cache_write_tokens_details: { ttl_30m_tokens: 2_000, ttl_12h_tokens: 1_000 } } };
+    const send = async () => {
+      state.spans = [];
+      upstream.mockResolvedValue(Response.json({ model: "gpt-6.3-astra", usage }));
+      await finish(await call("openai", ["v1", "responses"], { model: "gpt-6.3-astra" }, { authorization: "Bearer sk-user" }));
+      return state.spans[0];
+    };
+    const span = await send();
+    expect(span).toMatchObject({ inputTokens: 15_000, metadata: { cacheReadTokens: 4_000, cacheWriteTokens: 3_000 } });
+    expect(span.costUsd).toBeCloseTo((8_000 * 8 + 4_000 * 0.4 + 2_000 * 10 + 1_000 * 20) / 1_000_000, 10);
+    // A price the project saved without cache prices keeps charging every input token at the saved rate.
+    state.project = { _id: "p1", modelPrices: [{ pattern: "gpt-6.3-astra", inputPerM: 8, outputPerM: 40 }] };
+    expect((await send()).costUsd).toBeCloseTo(0.12, 10);
+  });
+
   it("records a refused call as a failed run and passes the provider's answer back", async () => {
     upstream.mockResolvedValue(Response.json({ error: { message: "invalid x-api-key" } }, { status: 401 }));
     const response = await call("anthropic", ["v1", "messages"], { model: "claude-opus-5-5" });
@@ -105,6 +123,15 @@ describe("AI gateway", () => {
     await finish(response);
     expect(state.spans).toHaveLength(1);
     expect(state.spans[0]).toMatchObject({ spanType: "error", errorType: "http_401" });
+  });
+
+  it("tells a paused key it is paused, without calling out", async () => {
+    state.project = null;
+    state.paused = true;
+    const response = await call("openai", ["v1", "chat", "completions"], {});
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "key_paused" });
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it("refuses calls without an Uncoil key, and unknown providers or paths, without calling out", async () => {

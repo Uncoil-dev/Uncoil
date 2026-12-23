@@ -216,6 +216,18 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("token totals on a span with no model of its own are not marked as an unknown cost", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const tokens = [attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "agent", parentSpanId: "root", attributes: [attr("gen_ai.operation.name", "invoke_agent"), ...tokens] }),
+    span({ spanId: "provider", parentSpanId: "root", attributes: [attr("gen_ai.system", "openai"), ...tokens] }),
+    span({ spanId: "model", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "mystery"), ...tokens] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => (event.data.metadata as Record<string, unknown>).costSource), [undefined, undefined, "none"]);
+});
+
 test("cache reads and writes on a span are priced at the cache rates", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   await exportSpans([

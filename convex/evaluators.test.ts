@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { FREE_AI_CHECKS_PER_DAY, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
+import { FREE_AI_CHECKS_PER_DAY, FREE_AI_BUDGET_USD_PER_MONTH, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -175,7 +175,7 @@ test("a rejected own key is stored as a fixed message, never the provider's text
 test("free AI checks pause for every Free project once the month's shared budget on Uncoil's key is used, and paid projects carry on", async () => {
   const t = convexTest(schema, modules);
   const [freeId, proId] = await t.run(async (ctx) => {
-    await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), used: FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS - 1 });
+    await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), microUsd: FREE_AI_BUDGET_USD_PER_MONTH * 1_000_000 - 20_000 });
     return [
       await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
       await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),

@@ -4,8 +4,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
+import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
+import { redactString } from "./redaction";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
 import { encodeValues } from "@/components/dashboard/tracing/facet-filter";
@@ -109,6 +110,35 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     const missing = await groupDetail(P, "user", "nobody", NOW);
     expect(missing.row).toBeNull();
     expect(missing.siblings).toEqual([]);
+  });
+
+  it("reads each failed run's error for topics from its deepest failed step", async () => {
+    const project = "proj_topic_errors";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const row = (id: string, runId: string, parent: string, type: string, message: string, minutesAgo: number) =>
+      `('${id}','${runId}','${project}','llm','in','${parent}','${type}','${message}',${ts(minutesAgo)})`;
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,parentSpanId,errorType,errorMessage,createdAt) VALUES ${[
+      row("a", "nested", "", "Error", "Agent gave up", 9), row("b", "nested", "a", "Error", "Order not found", 8),
+      // The wrapper step is written last but its child is where the run broke.
+      row("c", "late-parent", "", "Error", "Agent gave up", 3), row("d", "late-parent", "c", "Error", "Card declined", 4),
+      row("e", "type-only", "", "TimeoutError", "", 5), row("f", "clean", "", "", "", 2),
+      row("g", "trace", "", "ValueError", `Traceback (most recent call last):\\n${"  frame\\n".repeat(600)}ValueError: no rooms\\n`, 6),
+      row("h", "long", "", "Error", `Rejected ${"word ".repeat(797)}for jane.doe@example.com ${"word ".repeat(900)}`, 7),
+    ].join(",")}`);
+    const { traces } = await traceTopicInputs(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) })), { errors: true });
+    const errors = Object.fromEntries(traces.map((t) => [t.runId, t.errorMessage]));
+    expect(errors).toMatchObject({ nested: "Order not found", "late-parent": "Card declined", "type-only": "TimeoutError", clean: undefined, trace: expect.stringContaining("ValueError: no rooms") });
+    // The limit falls inside the address, so none of it is kept.
+    expect(errors.long).not.toContain("jane");
+  });
+
+  it("reads topic errors for as many runs and as long ids as a project can have", async () => {
+    const project = "proj_topic_long_ids";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,errorType,errorMessage,createdAt)
+      SELECT 's', concat(leftPad(toString(number), 20, '0'), repeat('a', 180)), '${project}', 'llm', 'in', 'Error', 'no rooms', ${ts(5)} FROM numbers(2000)`);
+    const { traces } = await traceTopicInputs(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) })), { errors: true });
+    expect(traces.filter((t) => t.errorMessage === "no rooms")).toHaveLength(2000);
   });
 });
 
@@ -345,12 +375,29 @@ describe.skipIf(!url)("filtering by one end user against ClickHouse", () => {
     expect(users.rows.map((row) => row.id)).toEqual(["Anna", "anna", "anna2", "o'neil, jr"]);
     expect(users.rows[1]).toMatchObject({ runs: 3, failedRuns: 1, totalCostUsd: 15, spanCount: 8, others: 3 });
     // Only e1 has no user; anna's untagged child steps stay with anna's run.
-    expect(users.untagged).toEqual({ runs: 1, failedRuns: 0, totalCostUsd: 40 });
+    expect(users.untagged).toEqual({ runs: 1, failedRuns: 0, totalCostUsd: 40, unknownCostSteps: 0 });
     expect(users.stats.totalCostUsd + users.untagged!.totalCostUsd).toBeCloseTo(6 + 1 + 8 + 10 + 20 + 30 + 40, 5);
     const detail = await groupDetail(project, "user", "anna", end);
     expect(detail.row).toMatchObject({ runs: 3, failedRuns: 1, totalCostUsd: 15 });
     expect(detail.siblings.map((item) => item.id).sort()).toEqual(["sa1", "sa2", "sa3"]);
     expect(detail.siblings.find((item) => item.id === "sa3")).toMatchObject({ runs: 1, totalCostUsd: 8 });
+  });
+});
+
+describe.skipIf(!url)("error groups when secrets are hidden", () => {
+  const project = "proj_hidden_errors_test";
+  const failures = [
+    "User jane@example.com not found", "Incorrect API key provided: " + "sk-proj-" + "abcd1234efgh5678ijkl", "Card 4242424242424242 was declined", "SSN 123-45-6789 is invalid",
+    "No customer with phone 4155550132", "login failed: password='hunter2xx'", "connect to postgres://app:hunter2pw@db.example.com:5432/x failed", "Invalid token: expired", "Order 1766412345 not found",
+  ];
+
+  it("a failure stored with its secret and the same failure stored without it are one group", async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const rows = failures.flatMap((message, i) => [message, redactString(message)].map((stored, j) => `('${i}-${j}','run-${i}-${j}','${project}','error','step','Boom','${esc(stored)}',${ts(5)})`));
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,toolName,errorType,errorMessage,createdAt) VALUES ${rows.join(",")}`);
+    const { total, groups } = await traceErrorGroups(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW + 60_000) }), NOW));
+    expect(total).toBe(failures.length);
+    expect(groups.map((group) => group.count)).toEqual(failures.map(() => 2));
   });
 });
 
@@ -491,5 +538,63 @@ describe.skipIf(!url)("Costs page totals against ClickHouse", () => {
     const { codingAgentSummary } = await import("./coding-agents");
     const claudeCode = await codingAgentSummary(project, 7);
     expect([cents(claudeCode.totals.costUsd), claudeCode.totals.sessions]).toEqual([200, 1]);
+  });
+});
+
+describe.skipIf(!url)("run order against ClickHouse", () => {
+  it("says which runs failed in the order they started", async () => {
+    const project = "order_fixture";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "o3", session: "s", user: "u", cost: 0, at: 10 },
+      { run: "o1", session: "s", user: "u", cost: 0, at: 30 },
+      { run: "o2", session: "s", user: "u", cost: 0, at: 20, err: "x" },
+    ], project);
+    const window = parseGroupFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW);
+    expect((await listGroups(project, "session", window)).rows[0]?.outcomes).toEqual([false, true, false]);
+    expect((await groupDetail(project, "user", "u", NOW)).row?.outcomes).toEqual([false, true, false]);
+  });
+});
+
+describe.skipIf(!url)("unknown cost against ClickHouse", () => {
+  const U = "proj_unknown_cost";
+  const unknown = '{"costSource":"none"}';
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${U}' SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "part", session: "s1", user: "anna", cost: 0.25, at: 30 },
+      { run: "part", session: "s1", user: "anna", cost: 0, at: 29, model: "mystery", metadata: unknown },
+      { run: "none", session: "s2", user: "bo", cost: 0, at: 20, model: "mystery", metadata: unknown },
+      // A local model priced at $0: tokens and no cost, but nothing unknown.
+      { run: "free", session: "s3", user: "cy", cost: 0, at: 10, model: "llama-local" },
+    ], U);
+  });
+  const range = { from: String(NOW - 86_400_000), to: String(NOW + 60_000) };
+
+  it("counts unknown steps on runs, totals, users and sessions, and leaves a real $0 alone", async () => {
+    const list = await listTraces(U, parseTraceFilters(new URLSearchParams(range), NOW));
+    expect(Object.fromEntries(list.rows.map((r) => [r.runId, [r.totalCostUsd, r.unknownCostSteps]]))).toEqual({ part: [0.25, 1], none: [0, 1], free: [0, 0] });
+    const filters = parseTraceFilters(new URLSearchParams(range), NOW);
+    expect((await traceStats(U, filters)).unknownCostSteps).toBe(2);
+    expect((await traceHistogram(U, filters)).buckets.reduce((sum, b) => sum + (b.unknownCostSteps ?? 0), 0)).toBe(2);
+    for (const kind of ["user", "session"] as const) {
+      const { rows, stats } = await listGroups(U, kind, parseGroupFilters(new URLSearchParams({ ...range, sort: "id", dir: "asc" }), NOW));
+      expect(rows.map((r) => r.unknownCostSteps)).toEqual([1, 1, 0]);
+      expect(stats.unknownCostSteps).toBe(2);
+    }
+    const costs = await costBreakdown(U, filters, "none-such-key");
+    expect(costs.totals.unknownCostSteps).toBe(2);
+    expect(costs.groups.model.find((g) => g.key === "llama-local")?.unknownCostSteps).toBe(0);
+    expect(costs.groups.model.find((g) => g.key === "mystery")?.unknownCostSteps).toBe(2);
+    expect(costs.metadata?.rows[0]?.unknownCostSteps).toBe(2);
+  });
+
+  it("counts unknown steps on the Steps page, listed and grouped", async () => {
+    const filters = parseTraceFilters(new URLSearchParams(range), NOW);
+    const listed = await traceSteps(U, filters);
+    expect(listed.stats.unknownCostSteps).toBe(2);
+    expect(listed.rows.map((r) => r.unknownCostSteps).sort()).toEqual([0, 0, 1, 1]);
+    const grouped = await traceSteps(U, filters, true);
+    expect(grouped.rows.reduce((sum, r) => sum + (r.unknownCostSteps ?? 0), 0)).toBe(2);
   });
 });

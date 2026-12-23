@@ -121,7 +121,7 @@ export const de: Copy = {
         ["Spans pro Tag", "10.000", "Kein Tageslimit", "Kein Tageslimit", "Bei Free kann eine Endlosschleife nicht den ganzen Monat an einem Tag verbrauchen."],
         ["Am Monatslimit", "Neue Daten stoppen bis zum nächsten Monat", "10 % Puffer, dann Stopp", "10 % Puffer, dann Stopp", "Es wird nie extra berechnet. Gespeicherte Daten bleiben."],
         ["Anfragen pro Minute", "300", "6.000", "6.000", "Pro Projekt."],
-        ["KI-Prüfungen pro Tag", "50", "Kein Tageslimit", "Kein Tageslimit", "KI-Bewertungen und Testset-Antworten über unseren Modellschlüssel, pro Projekt. Code-Prüfungen und Prüfungen über Ihren eigenen Modellschlüssel zählen nicht. Der Tag beginnt um Mitternacht UTC."],
+        ["KI-Prüfungen", "50 pro Tag", "2.000 pro Monat", "5.000 pro Monat", "Über unseren Modellschlüssel, pro Projekt gezählt. Pro und Team können mehr im Voraus kaufen. Code-Prüfungen und Prüfungen über Ihren eigenen Modellschlüssel zählen nicht."],
         ["Span-Größe", "256 KB, längerer Text wird gekürzt", "1 MB pro Anfrage", "1 MB pro Anfrage", "Gekürzte Spans erscheinen trotzdem, nur kürzer."]
       ] },
       { title: "Menschen und Daten", rows: [
@@ -137,7 +137,7 @@ export const de: Copy = {
         ["Fern-Notschalter", "—", "Enthalten", "Enthalten", "Stoppe einen Lauf, einen Agenten oder ein ganzes Projekt von außerhalb deines Codes. Kostengrenzen und Schleifenstopps im SDK gibt es in jedem Plan."],
         ["Prompt-Versionen", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Warnungen (E-Mail + Slack)", "—", "Enthalten", "Enthalten", ""],
-        ["Ask AI", "Fertige Fragen", "Jede Frage", "Jede Frage", ""],
+        ["Ask AI", "Jede Frage", "Jede Frage", "Jede Frage", "Eine Frage zu einem Run verbraucht einen KI-Check oder läuft über deinen eigenen Modell-Schlüssel."],
         ["Release-Gates", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Zusammenarbeit + Reviews", "Enthalten", "Enthalten", "Enthalten", "Kommentare und Reviews für so viele Personen, wie der Plan Mitglieder hat."],
         ["Support", "Community", "Standard", "Priorität", ""]

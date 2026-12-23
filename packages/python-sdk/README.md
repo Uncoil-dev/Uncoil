@@ -27,7 +27,7 @@ On Windows PowerShell:
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
-The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch` when you create a `UncoilClient` yourself. The shared client used by `@observe` and `span` never raises into your code: it prints one warning and records nothing. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
+The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then records nothing. A wrong key, region or host never raises into your code: the client prints one warning (or calls `on_error`), and your agent runs as usual. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
 
 3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup and make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
 
@@ -104,9 +104,53 @@ def answer(question):
 ```
 
 `type` is one of `agent`, `llm`, `tool`, `retrieval` or `span`. Errors are recorded with their type and
-message. Concurrent runs (threads or asyncio tasks) stay in separate traces. Inputs and outputs have obvious
+message. Concurrent runs (threads or asyncio tasks) stay in separate traces; for threads inside one run, see
+[Tools that run in parallel](#tools-that-run-in-parallel). Inputs and outputs have obvious
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
+
+### Agents that stream
+
+A function that streams its answer with `yield` works the same way, async or not. The run stays open until the stream
+ends, with every model call and tool inside it, also when a web framework such as FastAPI reads the stream:
+
+```python
+@uncoil.trace_agent()
+def answer(question):
+    for chunk in stream_model(question):
+        yield chunk
+```
+
+If the reader stops early, the run ends as completed with what was sent so far and `cancelled: true` in its metadata.
+A timeout around the code that reads an async stream, such as `asyncio.wait_for`, looks the same, so failure alerts do not
+fire for it. A timeout inside the agent's own code raises `TimeoutError` and fails the run.
+
+A normal generator that nobody reads any more can show as running until Python cleans it up; that wait is not counted in its
+duration. Decorate the function that has the `yield` in it: a function that only returns another generator ends its run at once.
+
+### Tools that run in parallel
+
+Python does not tell the threads of a `ThreadPoolExecutor` which run is current, so their steps end up in runs of their
+own, without the session or user. Wrap the function you hand to the pool with `in_current_run`:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+@uncoil.trace_agent()
+def answer(question):
+    with ThreadPoolExecutor() as pool:
+        return list(pool.map(uncoil.in_current_run(search_docs), plan_queries(question)))
+```
+
+It works the same with `pool.submit(uncoil.in_current_run(search_docs), query)`, `threading.Thread` and
+`loop.run_in_executor`. Call it inside the agent, where you hand over the work. The steps hang from the step that is open
+there, and `max_steps` and the Spend Guard count them. Runs can share one pool without mixing. Wait for the results before
+the agent returns, because the run ends at that point. If a limit stops work that is still going after that, the
+finished run changes to failed. `asyncio.gather` and `asyncio.to_thread` need nothing. A
+`ProcessPoolExecutor` is not covered.
+
+A generator function, or a lambda that returns a coroutine, is not covered either: its code runs after the call has
+returned. Wrap a function that reads the generator to the end instead.
 
 ### Stop runaway loops
 
@@ -132,19 +176,43 @@ except uncoil.StepLimitError:
 Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
 wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
 
-If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
+The OpenAI Agents SDK ignores errors from tracing processors, so raise the stop from its run hooks. Without them a
+limit is recorded and a warning printed, but the run goes on and returns its answer. A repeated tool call is noticed
+one model call later there, because the SDK reports the tool's input late:
+
+```python
+from agents import RunHooks, Runner
+
+class StopWithGuard(RunHooks):
+    async def on_llm_start(self, *args):
+        guard = uncoil.current_guard()
+        if guard and guard.stopped:
+            raise uncoil.GuardStopError(guard.stopped)
+
+# inside the guarded run
+result = await Runner.run(agent, question, hooks=StopWithGuard())
+```
+
+With `trace_include_sensitive_data=False` that SDK leaves out inputs, so the loop stop cannot see repeated calls; the
+other limits still work. Its runs also end at 10 turns by default, usually before the loop stop acts: set
+`loop={"max_tool_repeats": 3}` or raise `max_turns`.
+
+If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats in a row (10 when model calls come in between), with no remote kill switch. Pass a policy object to set your own values.
 
 To try limits on production traffic first, set `dry_run=True` on the policy. The guard never raises: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `on_stop` and prints one line to stderr, and the run carries on.
 
 - **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
-  reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
-  cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
+  reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`) and counts calls still in flight.
+  A call that costs more than any before it can still take the run past the cap, and so can the first calls of a
+  run when they start together, because there is nothing to reserve from yet. Set `estimate_cost_usd` to close that gap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
 - **Per-user and per-session caps:** `max_cost_per_user_usd` (rolling `user_window_ms`, 24 hours by default) and
   `max_cost_per_session_usd` stop new steps once the client's `end_user_id` or `session_id` has spent that much across
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited.
 - **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
   run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
-  long numbers are ignored when comparing, so near-identical calls count as repeats.
+  long numbers are ignored when comparing, so near-identical calls count as repeats. A tool call
+  that repeats with model calls in between is stopped after 10 repeats, so an agent can wait for a job; change it with
+  `loop={"max_tool_repeats": 20}`. That count compares the complete input and result, so different records never match.
 - **Kill switch:** `kill_run(run_id)`, `kill_agent(name)` or `kill_all()` stop runs at once; a killed agent
   refuses new runs until you call `resume_agent(name)` or `resume_all()`. A step already running cannot be
   interrupted, so watch `current_guard().stopped_event` in long calls; the run ends as stopped when the step returns.
@@ -185,7 +253,21 @@ before each model call, so caps hold across every server that uses the same key.
 `max_cost_per_day` cap a run and the whole project for the UTC day. `max_cost_per_user_per_day` caps each end
 user for the UTC day; it applies when the call has an end user (`end_user_id=` on `orchestrate`, on
 `trace_agent` or on the client). A stopped call raises `CostCeilingExceeded` and is recorded with reason
-`cost_ceiling`, `daily_cost_ceiling` or `user_cap`.
+`cost_ceiling`, `daily_cost_ceiling` or `user_cap`. If the project has its own cap too, the lower one applies.
+
+Caps count what `calculate_cost` returns, so pass it: a call without it counts as $0, and so does a call that
+fails or times out. Once spend reaches a cap, the next call is refused. A call already running can go past it, and
+calls started at the same moment can all pass the check, so set the cap below the most you can afford to lose. If
+Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy. A server that hangs
+adds up to 5 seconds before each call and 5 after it.
+
+Two warnings tell you when the shared count is off, each once per client: `cost_check_failed` when a check got no
+answer, and `cost_record_failed` when the cost of a finished call may not have been counted. In our load test every cost was
+counted with 100 calls finishing at the same moment in one project; with 200, about 4 in 10 were lost.
+
+Only calls made through `orchestrate` use these caps. Calls through `wrap_openai`, `wrap_anthropic` and `init()` do not;
+the Spend Guard checks those. A cap set only on the project is checked only when the policy in your code also lists a
+cap that applies to the call, so put the caps in the policy.
 
 ## Features
 
@@ -445,7 +527,7 @@ The variable is read when the client is created. Spans sent this way carry `cont
 
 ## Sending spans in the background
 
-Spans are queued and sent from a background thread, so tracing never waits on the network. Spans still queued when the program exits get up to two seconds to send; pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
+Spans are queued and sent from a background thread, so tracing never waits on the network. When the program exits, queued spans are sent for up to 5 seconds, or until Uncoil accepts nothing for two seconds. If some are still waiting then, the SDK prints how many. Pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
 
 ```python
 uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.

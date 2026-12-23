@@ -43,26 +43,26 @@ export function SpendGuardSettings({ projectId }: { projectId: string }) {
     const text = capText.trim();
     const value = text === "" ? null : Number(text);
     if (value !== null && !(Number.isFinite(value) && value > 0)) return setNotice("Type a dollar amount above 0, or leave it empty for no cap.");
-    if (await run(() => setCap({ projectId: id, maxCostUsd: value }), value === null ? "Cap removed" : `Runs now stop at $${value}`)) setCapText(null);
+    if (await run(() => setCap({ projectId: id, maxCostUsd: value }), value === null ? "Cap removed" : `Cap set to $${value} per run`)) setCapText(null);
   }
 
   return (
     <div className="settings-embed mt-5 grid gap-6">
       <p className="max-w-xl text-[14px] leading-6 text-[#8B93A1]">
-        Guarded runs check these before every step, through the SDK. <Link href="/docs/spend-guard" className="!text-[#E6E9EE] underline underline-offset-4">How the guard works</Link>
+        These reach guarded runs that turn on <code>remoteKillSwitch</code> (<code>remote_kill_switch</code> in Python). They check at the start and every 2 seconds by default. <Link href="/docs/spend-guard" className="!text-[#E6E9EE] underline underline-offset-4">How the guard works</Link>
       </p>
 
       <div className={`${box} flex items-center justify-between gap-4`}>
         <span>
-          <span className="block font-mono text-sm text-[#E6E9EE]">{stopped ? "Every agent is stopped" : "Agents may run"}</span>
-          <span className="block text-[13px] text-[#8B93A1]">{stopped ? "New steps in guarded runs stop until you turn this off." : "Turn on to stop every guarded run in this project at its next step."}</span>
+          <span className="block font-mono text-sm text-[#E6E9EE]">{stopped ? "Stop switch is on" : "Agents may run"}</span>
+          <span className="block text-[13px] text-[#8B93A1]">{stopped ? "Guarded runs with remoteKillSwitch on refuse new steps until you turn this off." : "Turn on to stop guarded runs that have remoteKillSwitch on. Each one refuses its next step once it sees the switch."}</span>
         </span>
-        <Switch on={stopped} label="Stop every agent" onToggle={() => void (stopped ? run(() => clear({ projectId: id, scope: "project" }), "Agents may run again") : run(() => stop({ projectId: id }), "Every agent is stopped"))} />
+        <Switch on={stopped} label="Stop every agent" onToggle={() => void (stopped ? run(() => clear({ projectId: id, scope: "project" }), "Agents may run again") : run(() => stop({ projectId: id }), "Stop switch is on"))} />
       </div>
 
       <div className={box}>
         <p className={eyebrow}>Cost cap per run</p>
-        <p className="mt-2 text-[13px] text-[#8B93A1]">A guarded run stops before it spends more than this. Its own limit still applies; the lower one wins.</p>
+        <p className="mt-2 text-[13px] text-[#8B93A1]">Applies to guarded runs with remoteKillSwitch on. Once a run reaches this, its next step is refused, so the last call can go past it. If the run has its own limit, the lower one wins.</p>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <span className="font-mono text-sm text-[#8B93A1]">$</span>
           <input aria-label="Cost cap per run in dollars" inputMode="decimal" placeholder="No cap" value={capText} onChange={(event) => setCapText(event.target.value)} className="h-9 w-32 border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-[12px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]" />

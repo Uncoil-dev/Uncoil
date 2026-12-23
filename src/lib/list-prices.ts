@@ -1,20 +1,26 @@
-import type { ModelPrice } from "../../convex/modelPricing.ts";
+import { cacheWritePrices, type ModelPrice } from "../../convex/modelPricing.ts";
 import { models, PRICES_CHECKED } from "./tools/models.ts";
+
+/** Short names a provider documents as pointing to one listed model. */
+const ALIASES = [{ alias: "gpt-5.6", id: "gpt-5.6-sol" }];
 
 /**
  * Public list prices that ingest uses when a project has not saved its own price for a model.
  * Built from the same table as the free tools, so both agree. Open models priced at a third-party host (note "Priced at ...")
- * are left out, so a self-hosted Llama is never billed at someone else's rate. Cache reads use the listed cached price;
- * cache writes cost 1.25 times the input price on Anthropic models (five-minute cache) and the normal input price elsewhere.
+ * are left out, so a self-hosted Llama is never billed at someone else's rate. Cache reads use the listed cached price
+ * and cache writes the provider's published multiple of the input price.
  */
-export const LIST_PRICES: ModelPrice[] = models
+export const LIST_PRICES: ModelPrice[] = [
+  ...models,
+  ...ALIASES.flatMap(({ alias, id }) => models.filter((model) => model.id === id).map((model) => ({ ...model, id: alias }))),
+]
   .filter((model) => !model.note?.startsWith("Priced at"))
   .map((model) => ({
     pattern: model.id,
     inputPerM: model.input,
     outputPerM: model.output,
     ...(model.cached === undefined ? {} : { cacheReadPerM: model.cached }),
-    ...(model.provider === "Anthropic" ? { cacheWritePerM: model.input * 1.25 } : {}),
+    ...cacheWritePrices(model.id, model.input),
   }));
 
 export const LIST_PRICES_CHECKED = PRICES_CHECKED;

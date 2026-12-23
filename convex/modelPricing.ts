@@ -1,54 +1,90 @@
 /** Model prices a project defines for itself, and the maths that turns tokens into dollars. Pure, so ingest and the settings page share it. */
 
-/** Prices in US dollars per million tokens. Cache prices are optional: without one, cached input tokens cost the normal input price. */
-export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number; note?: string };
+/**
+ * Prices in US dollars per million tokens. Cache prices are optional: without one, cached input tokens cost the normal input
+ * price. cacheWriteLongPerM is for writes kept longer than the default (12 hours at OpenAI, 1 hour at Anthropic); without it
+ * they cost the normal cache write price.
+ */
+export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number; cacheWriteLongPerM?: number; note?: string };
 
-/** Input tokens a provider served from (read) or wrote to (write) its prompt cache. Both are part of the step's input tokens. */
-export type CacheTokens = { read: number; write: number };
+/**
+ * Input tokens a provider served from (read) or wrote to (write) its prompt cache. Both are part of the step's input tokens.
+ * writeLong is the part of write that was kept for the longer lifetime, when the provider says so.
+ */
+export type CacheTokens = { read: number; write: number; writeLong?: number };
 
-export const MAX_MODEL_PRICES = 50;
+/**
+ * Cache write prices the providers publish as a multiple of the input price: Claude 1.25x (5 minutes) and 2x (1 hour),
+ * OpenAI 1.25x (30 minutes) and 2.5x (12 hours) from GPT-5.6 on. Other models have no separate cache write price.
+ */
+export function cacheWritePrices(model: string, inputPerM: number): Pick<ModelPrice, "cacheWritePerM" | "cacheWriteLongPerM"> {
+  if (model.startsWith("claude-")) return { cacheWritePerM: inputPerM * 1.25, cacheWriteLongPerM: inputPerM * 2 };
+  if (/^gpt-(?:5\.[6-9]|[6-9])/.test(model)) return { cacheWritePerM: inputPerM * 1.25, cacheWriteLongPerM: inputPerM * 2.5 };
+  return {};
+}
+
+export const MAX_MODEL_PRICES = 100;
 export const MAX_PRICE_PER_M = 10_000;
 
 /** Well-known list prices offered as one-click starting points. They are never applied unless the project saves them. */
 export const SUGGESTED_PRICES: ModelPrice[] = [
-  { pattern: "gpt-6.2-astra", inputPerM: 8, outputPerM: 40 },
-  { pattern: "gpt-6.2-sol", inputPerM: 2, outputPerM: 10 },
-  { pattern: "gpt-6.1-terra", inputPerM: 1, outputPerM: 5 },
-  { pattern: "gpt-6.1-sol", inputPerM: 2, outputPerM: 10 },
-  { pattern: "gpt-6-astra", inputPerM: 10, outputPerM: 50 },
-  { pattern: "gpt-6-sol", inputPerM: 2, outputPerM: 10 },
-  { pattern: "gpt-6-luna", inputPerM: 0.1, outputPerM: 0.5 },
-  { pattern: "gpt-5.6-sol", inputPerM: 5, outputPerM: 30 },
-  { pattern: "gpt-5.6-terra", inputPerM: 2, outputPerM: 12 },
-  { pattern: "gpt-5.6-luna", inputPerM: 0.2, outputPerM: 1.2 },
-  { pattern: "gpt-5.5", inputPerM: 5, outputPerM: 30 },
-  { pattern: "gpt-5.4-mini", inputPerM: 0.75, outputPerM: 4.5 },
-  { pattern: "gpt-5.4-nano", inputPerM: 0.2, outputPerM: 1.25 },
-  { pattern: "gpt-5.4", inputPerM: 2.5, outputPerM: 15 },
-  { pattern: "gpt-5-nano", inputPerM: 0.05, outputPerM: 0.4 },
-  { pattern: "gpt-5-mini", inputPerM: 0.25, outputPerM: 2 },
-  { pattern: "gpt-5", inputPerM: 1.25, outputPerM: 10 },
-  { pattern: "gpt-4.1-nano", inputPerM: 0.1, outputPerM: 0.4 },
-  { pattern: "gpt-4.1-mini", inputPerM: 0.4, outputPerM: 1.6 },
-  { pattern: "gpt-4.1", inputPerM: 2, outputPerM: 8 },
-  { pattern: "gpt-4o-mini", inputPerM: 0.15, outputPerM: 0.6 },
-  { pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 },
-  { pattern: "claude-fable-5-2", inputPerM: 8, outputPerM: 40 },
-  { pattern: "claude-fable-5", inputPerM: 10, outputPerM: 50 },
-  { pattern: "claude-opus-5-5", inputPerM: 4, outputPerM: 20 },
-  { pattern: "claude-opus-5", inputPerM: 5, outputPerM: 25 },
-  { pattern: "claude-sonnet-5", inputPerM: 2, outputPerM: 10 },
-  { pattern: "claude-haiku-5-5", inputPerM: 0.1, outputPerM: 0.5, note: "Prompts over 100K tokens cost $0.50 in, $2.50 out" },
-  { pattern: "claude-opus-4-8", inputPerM: 5, outputPerM: 25 },
-  { pattern: "claude-opus-4-7", inputPerM: 5, outputPerM: 25 },
-  { pattern: "claude-sonnet-4-6", inputPerM: 3, outputPerM: 15 },
-  { pattern: "claude-haiku-4-5", inputPerM: 1, outputPerM: 5 },
-  { pattern: "gemini-4-carbon", inputPerM: 4, outputPerM: 20 },
-  { pattern: "gemini-4-argon", inputPerM: 4, outputPerM: 20 },
-  { pattern: "gemini-3.8-flash", inputPerM: 0.75, outputPerM: 3.75, note: "Launch price until 31 December 2026" },
-  { pattern: "gemini-3.5-flash-lite", inputPerM: 0.3, outputPerM: 2.5 },
-  { pattern: "gemini-2.5-flash-lite", inputPerM: 0.1, outputPerM: 0.4 },
-];
+  { pattern: "gpt-6.3-astra", inputPerM: 8, outputPerM: 40, cacheReadPerM: 0.4 },
+  { pattern: "gpt-6.2-astra", inputPerM: 8, outputPerM: 40, cacheReadPerM: 0.4 },
+  { pattern: "gpt-6.2-sol", inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.1 },
+  { pattern: "gpt-6.1-terra", inputPerM: 1, outputPerM: 5, cacheReadPerM: 0.05 },
+  { pattern: "gpt-6.1-sol", inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.1 },
+  { pattern: "gpt-6-astra", inputPerM: 10, outputPerM: 50, cacheReadPerM: 1 },
+  { pattern: "gpt-6-sol", inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.2 },
+  { pattern: "gpt-6-luna", inputPerM: 0.1, outputPerM: 0.5, cacheReadPerM: 0.01 },
+  { pattern: "gpt-5.6-sol", inputPerM: 5, outputPerM: 30, cacheReadPerM: 0.5 },
+  { pattern: "gpt-5.6", inputPerM: 5, outputPerM: 30, cacheReadPerM: 0.5, note: "OpenAI runs this name on GPT-5.6 Sol" },
+  { pattern: "gpt-5.6-cyber", inputPerM: 12.5, outputPerM: 75, cacheReadPerM: 1.25 },
+  { pattern: "gpt-5.6-terra", inputPerM: 2, outputPerM: 12, cacheReadPerM: 0.2 },
+  { pattern: "gpt-5.6-luna", inputPerM: 0.2, outputPerM: 1.2, cacheReadPerM: 0.02 },
+  { pattern: "gpt-5.5", inputPerM: 5, outputPerM: 30, cacheReadPerM: 0.5 },
+  { pattern: "gpt-5.5-pro", inputPerM: 30, outputPerM: 180 },
+  { pattern: "gpt-5.4-pro", inputPerM: 30, outputPerM: 180 },
+  { pattern: "gpt-5.4-mini", inputPerM: 0.75, outputPerM: 4.5, cacheReadPerM: 0.075 },
+  { pattern: "gpt-5.4-nano", inputPerM: 0.2, outputPerM: 1.25, cacheReadPerM: 0.02 },
+  { pattern: "gpt-5.4", inputPerM: 2.5, outputPerM: 15, cacheReadPerM: 0.25 },
+  { pattern: "gpt-5.3-codex", inputPerM: 1.75, outputPerM: 14, cacheReadPerM: 0.175 },
+  { pattern: "gpt-5.3-chat-latest", inputPerM: 1.75, outputPerM: 14, cacheReadPerM: 0.175 },
+  { pattern: "gpt-5.2-pro", inputPerM: 21, outputPerM: 168 },
+  { pattern: "gpt-5.2", inputPerM: 1.75, outputPerM: 14, cacheReadPerM: 0.175 },
+  { pattern: "gpt-5.1", inputPerM: 1.25, outputPerM: 10, cacheReadPerM: 0.125 },
+  { pattern: "gpt-5.1-codex-mini", inputPerM: 0.25, outputPerM: 2, cacheReadPerM: 0.025 },
+  { pattern: "gpt-5-nano", inputPerM: 0.05, outputPerM: 0.4, cacheReadPerM: 0.005 },
+  { pattern: "gpt-5-mini", inputPerM: 0.25, outputPerM: 2, cacheReadPerM: 0.025 },
+  { pattern: "gpt-5", inputPerM: 1.25, outputPerM: 10, cacheReadPerM: 0.125 },
+  { pattern: "gpt-5-pro", inputPerM: 15, outputPerM: 120 },
+  { pattern: "gpt-4.1-nano", inputPerM: 0.1, outputPerM: 0.4, cacheReadPerM: 0.025 },
+  { pattern: "gpt-4.1-mini", inputPerM: 0.4, outputPerM: 1.6, cacheReadPerM: 0.1 },
+  { pattern: "gpt-4.1", inputPerM: 2, outputPerM: 8, cacheReadPerM: 0.5 },
+  { pattern: "gpt-4o-mini", inputPerM: 0.15, outputPerM: 0.6, cacheReadPerM: 0.075 },
+  { pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10, cacheReadPerM: 1.25 },
+  { pattern: "claude-fable-5-2", inputPerM: 8, outputPerM: 40, cacheReadPerM: 0.2 },
+  { pattern: "claude-fable-5", inputPerM: 10, outputPerM: 50, cacheReadPerM: 1 },
+  { pattern: "claude-fable-5-1", inputPerM: 10, outputPerM: 50, cacheReadPerM: 0.25 },
+  { pattern: "claude-opus-5-6", inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2 },
+  { pattern: "claude-opus-5-5", inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2 },
+  { pattern: "claude-opus-5", inputPerM: 5, outputPerM: 25, cacheReadPerM: 0.5 },
+  { pattern: "claude-sonnet-5", inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.2 },
+  { pattern: "claude-sonnet-5-5", inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.1 },
+  { pattern: "claude-sonnet-5-6", inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.1 },
+  { pattern: "claude-haiku-5-5", inputPerM: 0.1, outputPerM: 0.5, cacheReadPerM: 0.01, note: "Prompts over 100K tokens cost $0.50 in, $2.50 out" },
+  { pattern: "claude-opus-4-8", inputPerM: 5, outputPerM: 25, cacheReadPerM: 0.5 },
+  { pattern: "claude-opus-4-7", inputPerM: 5, outputPerM: 25, cacheReadPerM: 0.5 },
+  { pattern: "claude-opus-4-6", inputPerM: 5, outputPerM: 25, cacheReadPerM: 0.5 },
+  { pattern: "claude-opus-4-5", inputPerM: 5, outputPerM: 25, cacheReadPerM: 0.5 },
+  { pattern: "claude-sonnet-4-6", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3 },
+  { pattern: "claude-sonnet-4-5", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3 },
+  { pattern: "claude-haiku-4-5", inputPerM: 1, outputPerM: 5, cacheReadPerM: 0.1 },
+  { pattern: "gemini-4-carbon", inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2 },
+  { pattern: "gemini-4-argon", inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2 },
+  { pattern: "gemini-3.8-flash", inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, note: "Launch price until 31 December 2026" },
+  { pattern: "gemini-3.5-flash-lite", inputPerM: 0.3, outputPerM: 2.5, cacheReadPerM: 0.03 },
+  { pattern: "gemini-2.5-flash-lite", inputPerM: 0.1, outputPerM: 0.4, cacheReadPerM: 0.01 },
+].map((price) => ({ ...price, ...cacheWritePrices(price.pattern, price.inputPerM) }));
 
 /** Reads a price typed into a text field. A blank field is NaN (so the list check flags it) instead of Number("")'s silent 0, which would save the model as free. */
 export function parsePriceInput(text: string): number {
@@ -67,7 +103,8 @@ export function checkPrices(prices: ModelPrice[]): string | null {
     const key = pattern.toLowerCase();
     if (seen.has(key)) return `"${pattern}" is in the list twice.`;
     seen.add(key);
-    for (const value of [price.inputPerM, price.outputPerM]) {
+    const cachePrices = [price.cacheReadPerM, price.cacheWritePerM, price.cacheWriteLongPerM].filter((value) => value !== undefined);
+    for (const value of [price.inputPerM, price.outputPerM, ...cachePrices]) {
       if (!Number.isFinite(value) || value < 0 || value > MAX_PRICE_PER_M) return `Prices must be between 0 and ${MAX_PRICE_PER_M.toLocaleString("en-US")} dollars per million tokens.`;
     }
     if ((price.note?.length ?? 0) > 200) return "A note can be at most 200 characters.";
@@ -87,10 +124,17 @@ export function findPrice(modelId: string | undefined, prices: ModelPrice[] | un
   if (!prices?.length) return null;
   const candidates = idCandidates(modelId);
   let best: ModelPrice | null = null;
+  let bestLength = 0;
+  let bestAt = 0;
   for (const price of prices) {
     const pattern = price.pattern.trim().toLowerCase();
-    if (!pattern || (best && pattern.length <= best.pattern.trim().length)) continue;
-    if (candidates.some((candidate) => candidate.startsWith(pattern))) best = price;
+    if (!pattern) continue;
+    // Candidates run from the id as written to its rewrites, so between equally long names the earlier match wins.
+    const at = candidates.findIndex((candidate) => candidate.startsWith(pattern));
+    if (at === -1 || pattern.length < bestLength || (pattern.length === bestLength && at >= bestAt)) continue;
+    best = price;
+    bestLength = pattern.length;
+    bestAt = at;
   }
   return best;
 }
@@ -107,6 +151,11 @@ export function idCandidates(modelId: string | undefined): string[] {
   for (const candidate of [...candidates]) {
     const bare = candidate.replace(BEDROCK_PREFIX, "");
     if (bare !== candidate && bare) candidates.push(bare);
+  }
+  // Gateways such as OpenRouter write Claude versions with a dot ("claude-haiku-4.5") where Anthropic uses a dash.
+  for (const candidate of [...candidates]) {
+    const dashed = candidate.replace(/^(claude-[a-z]+-\d+)\.(\d+)/, "$1-$2");
+    if (dashed !== candidate) candidates.push(dashed);
   }
   return candidates;
 }
@@ -144,9 +193,11 @@ export function costFromTokens(price: ModelPrice, inputTokens: number, outputTok
   const output = count(outputTokens);
   const read = count(cache?.read);
   const write = count(cache?.write);
+  const writeLong = Math.min(write, count(cache?.writeLong));
+  const writePerM = price.cacheWritePerM ?? price.inputPerM;
   const reported = count(inputTokens);
   const input = read + write > reported ? reported + read + write : reported;
-  return ((input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + write * (price.cacheWritePerM ?? price.inputPerM) + output * price.outputPerM) / 1_000_000;
+  return ((input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + (write - writeLong) * writePerM + writeLong * (price.cacheWriteLongPerM ?? writePerM) + output * price.outputPerM) / 1_000_000;
 }
 
 const pick = (source: unknown, ...path: string[]): unknown =>
@@ -160,6 +211,12 @@ const pick = (source: unknown, ...path: string[]): unknown =>
 export function cacheTokensFrom(metadata: unknown): CacheTokens {
   const usage = pick(metadata, "usage");
   const first = (...values: unknown[]) => count(values.find((value) => count(value) > 0));
+  // LangChain sets cache_creation to 0 when Claude splits its writes by lifetime, and reports only the split.
+  const splitLong = count(pick(usage, "input_token_details", "ephemeral_1h_input_tokens"));
+  const splitWrites = count(pick(usage, "input_token_details", "ephemeral_5m_input_tokens")) + splitLong;
+  const writeLong = first(
+    splitLong, pick(usage, "cache_creation", "ephemeral_1h_input_tokens"), pick(usage, "input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"),
+  );
   return {
     read: first(
       pick(metadata, "cacheReadTokens"), pick(usage, "cache_read_input_tokens"), pick(usage, "prompt_tokens_details", "cached_tokens"),
@@ -168,8 +225,10 @@ export function cacheTokensFrom(metadata: unknown): CacheTokens {
     ),
     write: first(
       pick(metadata, "cacheWriteTokens"), pick(usage, "cache_creation_input_tokens"), pick(usage, "input_token_details", "cache_creation"),
-      pick(usage, "input_token_details", "cache_write"),
+      pick(usage, "input_token_details", "cache_write"), pick(usage, "prompt_tokens_details", "cache_write_tokens"),
+      pick(usage, "input_tokens_details", "cache_write_tokens"), splitWrites,
     ),
+    ...(writeLong ? { writeLong } : {}),
   };
 }
 
@@ -187,7 +246,8 @@ export function resolveCostUsd(reported: number | undefined, modelId: string | u
 
 /** Where a stored cost came from: sent by the caller, the project's own prices, public list prices, or nothing known. */
 export type CostSource = "reported" | "project" | "list" | "none" | "unpriced";
-// "unpriced" is a step with token counts and no known price for its model; its 0 is unknown, not free.
+// "unpriced" is a step with token counts and no known price for its model, or with a reported cost that is not a usable
+// number (NaN, infinite, negative); its 0 is unknown, not free.
 
 /**
  * Like resolveCostUsd, and also says where the cost came from. Order: a positive reported cost, a zero the caller marked
@@ -205,7 +265,8 @@ export function resolveCost(
 ): { costUsd: number; source: CostSource } {
   if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) return { costUsd: reported, source: "reported" };
   if (reportedKnown && reported === 0) return { costUsd: 0, source: "reported" };
-  if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: "none" };
+  const unusable = reported !== undefined && !(Number.isFinite(reported) && reported >= 0);
+  if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: unusable ? "unpriced" : "none" };
   const own = findPrice(modelId, projectPrices);
   if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache), source: "project" };
   const list = findListPrice(modelId, listPrices);

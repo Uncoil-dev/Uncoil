@@ -117,6 +117,7 @@ function PlanCell({ plan, on, interval }: { plan: Plan; on: boolean; interval: B
         </p>
         <DayStrip plan={plan} ink={ink} on={on} />
       </div>
+      {plan.id === "team" && <p className={`mt-4 ${LABEL}`}>Everything in Pro, plus</p>}
       <Bullets items={plan.features.slice(0, 3)} ink={ink} />
       <div className="mt-auto pt-6">
         <Link
@@ -197,7 +198,7 @@ export function Price() {
             <span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
           </h2>
           <p className="max-w-md text-[15px] leading-6 text-black/70 lg:justify-self-end">
-            Every plan has the trace view and the cost view. Pay for alerts, any question to Ask AI and longer history.
+            Every plan has the trace view and the cost view. Pay for alerts, more AI checks and longer history.
           </p>
         </div>
 

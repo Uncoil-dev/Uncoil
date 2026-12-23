@@ -36,7 +36,7 @@ export UNCOIL_API_KEY=uncoil_sk_live_...
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
-The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`.
+The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then records nothing. A wrong key, region or host never throws into your code: the client prints one warning (or calls `onError`), and your agent runs as usual.
 
 3. Call `init()` once at startup, then make a normal model call. Every OpenAI and Anthropic call is traced, with no client wrapping:
 
@@ -119,6 +119,49 @@ message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage). Inp
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
+### Agents that stream
+
+An agent written as an `async function*` stays one run until its stream ends, with every model call and tool inside it:
+
+```ts
+export const answer = traceAgent(async function* (question: string) {
+  for await (const chunk of streamModel(question)) yield chunk;
+});
+```
+
+If the reader stops early (`break`, or `return()` on the stream), the run ends as completed with what was sent so far and
+`cancelled: true` in its metadata. A stream that is dropped without either never ends its run. Wrap the function that has the
+`yield` in it: a function that only returns a generator or a bare `ReadableStream` made elsewhere ends its run at once.
+`observe()` does not cover streams. Compile to ES2018 or newer, so the function is still an async generator when it runs.
+
+An agent that returns a streamed web `Response`, such as a chat route in Next.js, stays one run until the body ends:
+
+```ts
+import { after } from "next/server";
+import { flush, traceAgent } from "@uncoil.dev/sdk";
+
+const chat = traceAgent(async function chat(request: Request) {
+  return new Response(streamAnswer(await request.json()), { headers: { "Content-Type": "text/event-stream" } });
+});
+
+export async function POST(request: Request) {
+  after(() => flush()); // on serverless: send the last steps once the answer has been streamed
+  return chat(request);
+}
+```
+
+The status, headers and bytes stay the same, and each chunk is passed on as it arrives. The run's output is the text of the
+body; for audio, images and other data it is the type and size. An error in the stream fails the run. When the reader leaves,
+the agent's stream is cancelled and the run ends as completed with `cancelled: true`. A stream that nobody reads or cancels
+never ends its run.
+
+A route that calls `await flush()` before it returns the stream works too: the end of the answer then waits until the last
+steps are sent, for up to 2 seconds. The text itself is not delayed. With `after()` the reader never waits.
+
+A response that is not a stream ends its run at once: text, HTML, JSON, bytes, a `Blob`, a form or no body. In Bun these, apart
+from JSON and an empty body, end their run when the body has been read. A body passed on from `fetch` counts as a stream when
+its type is an event stream or JSON lines.
+
 ### Stop runaway loops
 
 Pass `maxSteps` to `traceAgent` to cap how many steps one run may start (nested steps count). When the
@@ -140,18 +183,38 @@ try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) t
 Pass `guard` to `traceAgent` and every step, wrapped model call and wrapped tool call in the run is checked
 in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
 
-If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
+The OpenAI Agents SDK ignores errors from tracing processors, so give it the guard's signal. Without it a limit is
+recorded and a warning printed, but the run goes on and returns its answer:
+
+```ts
+import { currentGuard, traceAgent } from "@uncoil.dev/sdk";
+
+const support = traceAgent(
+  async (question: string) => (await run(agent, question, { signal: currentGuard()?.signal })).finalOutput,
+  { guard: "safe" },
+);
+```
+
+With `traceIncludeSensitiveData: false` that SDK leaves out inputs, and in most versions token usage, so the loop stop,
+`maxCostUsd` and `maxTokens` do not work there; step and time limits do. Its runs also end at 10 turns by default,
+usually before the loop stop acts: set `loop: { maxToolRepeats: 3 }` or raise `maxTurns`.
+
+If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats in a row (10 when model calls come in between), with no remote kill switch. Pass a policy object to set your own values.
 
 - **Cost cap:** `maxCostUsd`, `maxTokens`, `maxSteps` and `maxDurationMs`. Before each step the guard
-  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`), so one more turn cannot
-  carry the run past the cap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
+  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`) and counts calls still in flight.
+  A call that costs more than any before it can still take the run past the cap, and so can the first calls of a
+  run when they start together, because there is nothing to reserve from yet. Set `estimateCostUsd` to close that gap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
 - **Per-user and per-session caps:** `maxCostPerUserUsd` (rolling `userWindowMs`, 24 hours by default) and
   `maxCostPerSessionUsd` stop new steps once the client's `endUserId` or `sessionId` has spent that much across
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited. Call
   `resetGuardSpend()` to forget the tracked spend, for example between tests.
 - **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
   run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
-  long numbers are ignored when comparing, so near-identical calls count as repeats.
+  long numbers are ignored when comparing, so near-identical calls count as repeats. A tool call
+  that repeats with model calls in between is stopped after 10 repeats, so an agent can wait for a job; change it with
+  `loop: { maxToolRepeats: 20 }`. That count compares the complete input and result, so different records never match. The OpenAI Agents SDK reports a tool's input late, so there the repeat after the
+  limit still runs and the next model call is stopped.
 - **Kill switch:** `killRun(runId)`, `killAgent(name)` or `killAll()` stop runs at once and cancel wrapped
   model calls in flight. A killed agent refuses new runs until you call `resumeAgent(name)` or `resumeAll()`.
 
@@ -200,7 +263,21 @@ each call it asks Uncoil once, and the shared counters on the server check `maxC
 and `maxCostPerUserPerDay`. The per-user cap applies to the `endUserId` passed to `orchestrate`, or the
 client's `endUserId`; calls without one are not limited per user. A refused call throws `CostCeilingError`
 with `reason` set to `cost_ceiling`, `daily_cost_ceiling` or `user_cap`, and a blocked step is added to the
-trace. If Uncoil cannot be reached, the call goes ahead (fail open).
+trace. If the project has its own cap too, the lower one applies.
+
+Caps count what `calculateCost` returns, so pass it: a call without it counts as $0, and so does a call that
+fails or times out. Once spend reaches a cap, the next call is refused. A call already running can go past it, and
+calls started at the same moment can all pass the check, so set the cap below the most you can afford to lose. If
+Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy. A server that hangs
+adds up to 5 seconds before each call and 5 after it.
+
+Two warnings tell you when the shared count is off, each once per client: `cost_check_failed` when a check got no
+answer, and `cost_record_failed` when the cost of a finished call may not have been counted. In our load test every cost was
+counted with 100 calls finishing at the same moment in one project; with 200, about 4 in 10 were lost.
+
+Only calls made through `orchestrate` use these caps. Calls through `wrapOpenAI`, `wrapAnthropic` and `init()` do not;
+the Spend Guard checks those. A cap set only on the project is checked only when the policy in your code also lists a
+cap that applies to the call, so put the caps in the policy.
 
 ## Features
 
@@ -356,7 +433,7 @@ Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client 
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks
 record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. Use either framework model callbacks or a wrapped
-provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message.
+provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message and its cause, and a trace is a failed run when an agent run failed and none started after it worked. With `traceIncludeSensitiveData: false` the cause is left out. The trace's `groupId` becomes the session, and `user_id` or `end_user_id` in its metadata becomes the user.
 
 Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their structured-output `.parse()` and `.stream()` helpers;
 Anthropic `messages.create`, `messages.stream`, and beta messages equivalents. Async iteration and
@@ -469,7 +546,7 @@ export async function POST(request: Request) {
 }
 ```
 
-`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all; pass `flushOnExit: false` to turn that off. A process that calls `process.exit()` skips that step, so call `flush()` first.
+`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all. In Node.js 20.16 and later, a script that calls `process.exit()` or stops on an uncaught error sends its last spans too: the exit waits until they are sent, for up to 2 seconds. That covers spans, not feedback or scores. A process stopped by a signal, such as Ctrl+C, does not wait. Call `flush()` yourself when you need longer than 2 seconds, and pass `flushOnExit: false` to turn all of this off.
 
 Spans survive crashes and outages. In Node.js 20.16 and later each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool: "/path"` to choose the folder, and `spool: false` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
 
@@ -496,7 +573,7 @@ Opens your browser so you can sign in (or create a free account), pick or create
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key. It warns, with the usual causes, when the key has not sent a trace in the last 24 hours; the warning is checked before the test trace is sent.
 `npx @uncoil.dev/sdk fix <runId> "what fixed it"` saves a short note (up to 500 characters) on a failed run. Uncoil groups failures by cause, so the next run that fails the same way shows the note as `known_fix` in `GET /api/v1/runs/{runId}`. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
 
-`npx @uncoil.dev/sdk verify <runId>` tells you whether the fix worked: how many runs failed the same way since your newest fix note, against the same length of time before it (up to 30 days), with the last run that still failed. It compares runs from one setup (environment, trace name and step, with both the tool and the model when the step has both), the one where the error failed most before the fix, and names it in the output and in the `cohort` field. `--since` takes `2h`, `7d`, a date or a release name instead; `--group <id>` checks an error group from the Tracing page (with `--since`). It says "too early" until 20 runs have come in, "came back" when the last 24 hours fail at over half the earlier rate, "cannot tell" when the earlier rate rests on under 20 runs or under 3 failures (or is too low to expect 3 failures since), so no improvement can be shown, "cannot compare" when the failing step names no trace and no tool or model, and "runs recover" when the error still happens but a retry saved every run that hit it since, where runs used to end on it (`recoveredBefore` and `recoveredAfter` count the saved runs). Exit codes: 0 fixed, better, runs recover, too early, no baseline, too few earlier failures or cannot compare, 1 still failing or came back, 2 usage mistake or error, so it can gate a CI job. `latestRunFailed` in the JSON (and a "latest run failed this way" line) says the newest run since the fix failed this way, whatever the verdict. It uses `GET /api/v1/fixes/check`.
+`npx @uncoil.dev/sdk verify <runId>` tells you whether the fix worked: how many runs failed the same way since your newest fix note, against the same length of time before it (up to 30 days, and always the last 30 days when that stretch has under 20 runs), with the last run that still failed. It compares runs from one setup (environment, trace name and step, with both the tool and the model when the step has both), the one where the error failed most before the fix, and names it in the output and in the `cohort` field. `--since` takes `2h`, `7d`, a date or a release name instead; `--group <id>` checks an error group from the Tracing page (with `--since`). With few runs it says what it has seen ("3 runs since, none failed the same way"), and about how many more clean runs would show the fix worked (`runsNeeded`; at least 20 runs since are needed, and an error seen under 3 times before can never be shown fixed by clean runs alone). It says "not tested yet" when no run since reached the failing step, "happened again" when some of the few runs since failed the same way, "still failing" when they all did or when the same error ended a run in any other setup since (`failedElsewhere`; runs a retry saved are counted in `recoveredElsewhere`), "came back" when the last 24 hours fail at over half the earlier rate, "cannot compare" when the failing step names no trace and no tool or model, and "runs recover" when the error still happens but a retry saved every run that hit it since, where runs used to end on it (`recoveredBefore` and `recoveredAfter` count the saved runs). Exit codes: 0 fixed, better, runs recover, too early, no baseline, too few earlier failures or cannot compare, 1 still failing or came back, 2 usage mistake or error, so it can gate a CI job. `latestRunFailed` in the JSON (and a "latest run failed this way" line) says the newest run since the fix failed this way, whatever the verdict. It uses `GET /api/v1/fixes/check`.
 
 `npx @uncoil.dev/sdk open [runId]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (saved by `login`, read from `.env.local`/`.env`); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.
 

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   deny: vi.fn(),
+  query: vi.fn(),
   listTraces: vi.fn(),
   traceHistogram: vi.fn(),
   traceStats: vi.fn(),
@@ -12,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: mocks.deny }));
-vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: vi.fn() }));
+vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query: mocks.query }) }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 vi.mock("@/lib/fix-check", () => ({ withFixChecks: vi.fn() }));
 vi.mock("@/lib/tinybird", () => ({
@@ -27,8 +28,8 @@ vi.mock("@/lib/tinybird", () => ({
 
 import { GET } from "./route";
 
-function call(query: string) {
-  return GET(new NextRequest(`http://localhost/api/projects/p1/traces?${query}`), { params: Promise.resolve({ projectId: "p1" }) });
+function call(query: string, projectId = "p1") {
+  return GET(new NextRequest(`http://localhost/api/projects/${projectId}/traces?${query}`), { params: Promise.resolve({ projectId }) });
 }
 
 describe("GET /api/projects/[projectId]/traces facets", () => {
@@ -59,6 +60,18 @@ describe("GET /api/projects/[projectId]/traces facets", () => {
       expect(body.rows).toEqual([]);
     }
     expect(mocks.traceFacets).not.toHaveBeenCalled();
+  });
+
+  it("hides secrets in previews and errors stored readable, unless the project turned hiding off", async () => {
+    const row = { runId: "r1", inputPreview: '{"password":"Tr0ub4dor-9x","city":"Oslo"}', outputPreview: '{"note":"ok","password":"Tr0ub4dor-9x', firstErrorMessage: "login failed: password=Tr0ub4dor-9x" };
+    mocks.listTraces.mockResolvedValue({ rows: [row], total: 1, page: 0, pageSize: 25 });
+    mocks.query.mockResolvedValue({ redactionEnabled: true });
+    const hidden = await (await call("", "on")).json();
+    expect(JSON.stringify(hidden)).not.toContain("Tr0ub4dor");
+    expect(hidden.rows[0].inputPreview).toContain("Oslo");
+    expect(hidden.total).toBe(1);
+    mocks.query.mockResolvedValue({ redactionEnabled: false });
+    expect((await (await call("", "off")).json()).rows).toEqual([row]);
   });
 
   it("facets=1 keeps the combined answer", async () => {

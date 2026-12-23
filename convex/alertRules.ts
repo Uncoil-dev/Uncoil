@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { action, mutation, query, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { action, mutation, query, internalAction, internalMutation, internalQuery } from "./functions";
 import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -12,6 +12,7 @@ import { inQuietHours, isValidTimezone } from "./quietHours";
 import { describeBreach, isChangeMetric, meetsRunFloor, metricAt, metricSeries, topRunsAt, type SpikeRun } from "./alertMetrics";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { isInternalProject } from "../src/lib/internal-test";
+import { maskEmail, maskHost, refuseMasked } from "../src/lib/mask-address";
 
 const metricValidator = v.union(
   v.literal("failed_runs"),
@@ -28,12 +29,13 @@ const SITE = siteBase(process.env.SITE_URL);
 const MAX_DELIVERIES_PER_RULE = 20;
 const MAX_RULES_PER_PROJECT = 25;
 const MAX_RUNS_SCANNED = 2000;
-export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_PATTERN = /^[^\s@•]+@[^\s@]+\.[^\s@]+$/;
 
 /** Slack incoming webhooks only live on hooks.slack.com. */
 export function cleanSlackUrl(raw: string | undefined) {
   const value = raw?.trim();
   if (!value) return undefined;
+  refuseMasked(value);
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("That Slack link doesn't look right"); }
   if (url.protocol !== "https:" || url.hostname !== "hooks.slack.com" || !url.pathname.startsWith("/services/")) throw new Error("Paste a Slack incoming webhook link (starts with https://hooks.slack.com/services/)");
@@ -48,6 +50,7 @@ const WILDCARD_DNS_HOSTS = ["nip.io", "sslip.io", "xip.io", "localtest.me", "lvh
 export function cleanWebhookUrl(raw: string | undefined) {
   const value = raw?.trim();
   if (!value) return undefined;
+  refuseMasked(value);
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("That webhook link doesn't look right"); }
   const host = url.hostname.toLowerCase().replace(/\.+$/, "");
@@ -111,15 +114,17 @@ export const overview = query({
     const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
     return {
       now,
+      canChange: roleCanChange(project, identity),
       planTier: projectPlanTier(project, now),
       quietHours: quiet ? { enabled: quiet.enabled, startMinute: quiet.startMinute, endMinute: quiet.endMinute, timezone: quiet.timezone, activeNow: inQuietHours(quiet, now) } : null,
       rules: rules.map(({ slackUrl, webhookUrl, webhookSecret, ...rule }) => ({
         ...rule,
+        emailTo: roleCanChange(project, identity) ? rule.emailTo : rule.emailTo.map(maskEmail),
         webhookSigned: Boolean(webhookSecret),
         slackDelivery: latest(rule._id, "slack"),
         webhookDelivery: latest(rule._id, "webhook"),
         hasSlack: Boolean(slackUrl),
-        webhookHost: webhookUrl ? new URL(webhookUrl).hostname : undefined,
+        webhookHost: webhookUrl ? maskHost(new URL(webhookUrl).hostname) : undefined,
         value: metricAt(runs, rule.metric, rule.windowMinutes, now, rule.environment),
         series: metricSeries(runs, rule.metric, rule.windowMinutes, now, rule.environment),
       })),
@@ -462,13 +467,13 @@ export const checkAll = internalAction({
   },
 });
 
-/** Loads a saved rule's links for a test. Checks the signed-in person can open the project. */
+/** Loads a saved rule's links for a test. Checks the signed-in person may change the project's alerts. */
 export const loadForTest = internalQuery({
   args: { ruleId: v.id("alertRules") },
   handler: async (ctx, { ruleId }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireProject(ctx, rule.projectId);
+    await requireChanger(ctx, rule.projectId);
     const recent = await ctx.db.query("alertDeliveries").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).order("desc").take(4);
     const justTested = recent.some((item) => item.kind === "test" && Date.now() - item.at < 5_000);
     return { name: rule.name, metric: rule.metric, threshold: rule.threshold, projectId: rule.projectId as string, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, justTested };
@@ -477,7 +482,7 @@ export const loadForTest = internalQuery({
 
 export const projectForTest = internalQuery({
   args: { projectId: v.id("projects") },
-  handler: async (ctx, { projectId }) => { await requireProject(ctx, projectId); return true; },
+  handler: async (ctx, { projectId }) => { await requireChanger(ctx, projectId); return true; },
 });
 
 type TestOutcome = { slack?: DeliveryResult; webhook?: DeliveryResult };

@@ -6,6 +6,7 @@ import { applyResolutions, type ResolvedAtBySignature } from "@/lib/error-group-
 import { reportHandledError } from "@/lib/crash-report";
 import { withFixChecks } from "@/lib/fix-check";
 import { denyProjectAccess } from "@/lib/project-route-access";
+import { hideListSecrets } from "@/lib/stored-secrets";
 import { listTraces, traceErrorGroups, traceFacets, traceHistogram, traceStats } from "@/lib/tinybird";
 import { resolveTraceFlowFilters } from "@/lib/tinybird";
 import { facetValues, invalidTraceParam, parseTraceFilters } from "@/lib/trace-filters";
@@ -48,7 +49,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     ]);
     const tookMs = Date.now() - startedAt;
     if (tookMs > 3_000) console.warn(`[slow] trace list took ${tookMs} ms (${list.total} traces)`);
-    return NextResponse.json({ ...list, histogram, stats, facets, errorGroups, range: { from: filters.fromMs, to: filters.toMs } }, { headers: { "Server-Timing": `traces;dur=${tookMs}` } });
+    const rows = await hideListSecrets(projectId, list.rows);
+    return NextResponse.json({ ...list, rows, histogram, stats, facets, errorGroups, range: { from: filters.fromMs, to: filters.toMs } }, { headers: { "Server-Timing": `traces;dur=${tookMs}` } });
   } catch (error) {
     await reportHandledError("GET /api/projects/[projectId]/traces", error);
     return NextResponse.json({ error: "Trace data is temporarily unavailable. Try again in a moment." }, { status: 503 });

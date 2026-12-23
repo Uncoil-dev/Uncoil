@@ -7,10 +7,11 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { readLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
 import { hubWindowStart } from "@/lib/hub-summary";
-import { tracingHref } from "@/lib/tracing-href";
+import { homeTracingHref } from "@/lib/tracing-href";
 import { useLiveRefresh } from "@/hooks/use-live-refresh";
 import type { AgentVersions } from "@/lib/tinybird";
-import { formatCost, relativeTime } from "@/components/dashboard/tracing/format";
+import { costText, relativeTime } from "@/components/dashboard/tracing/format";
+import { UnpricedNote } from "../costs/unpriced-note";
 import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
@@ -20,7 +21,7 @@ import { DayChart, LatestRuns, versionPins, type LatestRun } from "./day-chart";
 import { buildTiles, feedTag, latestVersions, topFailures, type DayStats, type Previous } from "./home-strip";
 
 type Day = { stats: DayStats; histogram: { buckets: { bucket: string; traces: number; errors: number }[] }; rows: LatestRun[] };
-type Money = { previous: Previous; models: { key: string; costUsd: number }[] };
+type Money = { previous: Previous; models: { key: string; costUsd: number; unknownCostSteps?: number }[] };
 type Loaded = { groups: FeedGroup[]; versions: AgentVersions[]; day: Day; money: Money | null; windowStart: number };
 
 const seenKey = (projectId: string) => `uncoil.home.seen.${projectId}`;
@@ -76,7 +77,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
           getJson<{ agents: AgentVersions[] }>(`${base}/traces/versions?${week}`).catch(() => ({ agents: [] })),
           getJson<{ stats: DayStats; histogram: Day["histogram"]; rows?: LatestRun[] }>(`${base}/traces?from=${windowStart}&to=${to}&pageSize=10`),
           // Spend by model and the day before only add context, so Home still shows without them.
-          getJson<{ previous: Previous; groups: { model?: { key: string; costUsd: number }[] } }>(`${base}/costs?from=${windowStart}&to=${to}`).catch(() => null),
+          getJson<{ previous: Previous; groups: { model?: Money["models"] } }>(`${base}/costs?from=${windowStart}&to=${to}`).catch(() => null),
         ]);
         if (cancelled) return;
         setData({ groups: errors.errorGroups?.groups ?? [], versions: versions.agents, windowStart,
@@ -121,6 +122,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
 
       <div className="grid gap-3 p-4">
         <SetupBrokeNotice projectId={projectId} />
+        <UnpricedNote projectId={projectId} unknownSteps={data?.day.stats.unknownCostSteps} />
         <FailOpenAlert projectId={projectId} />
         <HelpUsCard hasTrace={Boolean(project?.apiKeyLastUsedAt || data?.day.stats.traces)} />
 
@@ -138,7 +140,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
           <div className="grid min-w-0 gap-3">
             <FirstThing item={first} loading={!items && !failed} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} hasRuns={Boolean(data?.day.stats.traces || project?.apiKeyLastUsedAt)} projectId={projectId} />
             {data ? (
-              <RailPanel title="Runs, last 24 hours" href={tracingHref(projectId, 1)} page="Tracing">
+              <RailPanel title="Runs, last 24 hours" href={homeTracingHref(projectId, 1)} page="Tracing">
                 <DayChart hours={hoursFromBuckets(data.day.histogram.buckets, data.windowStart)} windowStart={data.windowStart} since={since}
                   pins={versionPins(data.versions, data.windowStart, now)} base={`/dashboard/${projectId}`} />
               </RailPanel>
@@ -151,7 +153,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
               <Feed items={rest} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} now={now} projectId={projectId} />
             </section>
             {data ? (
-              <RailPanel title="Latest runs" href={tracingHref(projectId, 1)} page="All runs">
+              <RailPanel title="Latest runs" href={homeTracingHref(projectId, 1)} page="All runs">
                 <LatestRuns rows={data.day.rows} projectId={projectId} now={now} />
               </RailPanel>
             ) : null}
@@ -168,15 +170,15 @@ function FirstThing({ item, loading, failed, retry, hasRuns, projectId }: { item
   if (failed) return <p className={`${panel} px-3 py-4 text-[13px] ${dim}`}>Could not load the numbers for this project. <button type="button" onClick={retry} className={rowLink}>Try again</button></p>;
   if (loading) return <div className="h-[92px] animate-pulse border border-[#1F242C] bg-[#111418]" aria-hidden />;
   const body: { title: string; detail: string; actions: { label: string; href: string }[] } = item ?? (hasRuns
-    ? { title: "Nothing needs you right now", detail: "No new problems, prompt changes or alerts since you were last here.", actions: [{ label: "Open Tracing", href: tracingHref(projectId, 1) }] }
+    ? { title: "Nothing needs you right now", detail: "No new problems, prompt changes or alerts since you were last here.", actions: [{ label: "Open Tracing", href: homeTracingHref(projectId, 1) }] }
     : { title: "Send your first run", detail: "Once a run arrives, this is where you see what broke, what it cost and what to fix first.", actions: [{ label: "Connect your agent", href: `/dashboard/${projectId}/quickstart` }] });
   return (
     <section className={panel} aria-labelledby="first-title">
       <div className={head}><h2 className="text-[13px] font-medium">{item ? "Do this first" : "All clear"}</h2></div>
       <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3 shadow-[inset_3px_0_0_#F4D44D]">
         <div className="min-w-0 flex-1 basis-[320px]">
-          <h3 id="first-title" className="text-[15px] font-medium">{body.title}</h3>
-          <p className={`mt-1 text-[12.5px] leading-relaxed ${dim}`}>{body.detail}</p>
+          <h3 id="first-title" className="text-[15px] font-medium [overflow-wrap:anywhere]">{body.title}</h3>
+          <p className={`mt-1 text-[12.5px] leading-relaxed [overflow-wrap:anywhere] ${dim}`}>{body.detail}</p>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {body.actions.map((a, i) => (
@@ -209,7 +211,7 @@ function Feed({ items, failed, retry, now, projectId }: { items: FeedItem[] | nu
         </li>
       ))}
     </ol>
-    {hidden ? <p className={`border-t border-[#161A20] px-3 py-2.5 font-mono text-[11px] ${dim}`}>{hidden.toLocaleString()} more not shown. <Link href={tracingHref(projectId, 1)} className={rowLink}>Open Tracing</Link> to see every run.</p> : null}
+    {hidden ? <p className={`border-t border-[#161A20] px-3 py-2.5 font-mono text-[11px] ${dim}`}>{hidden.toLocaleString()} more not shown. <Link href={homeTracingHref(projectId, 1)} className={rowLink}>Open Tracing</Link> to see every run.</p> : null}
     </>
   );
 }
@@ -226,36 +228,36 @@ function RailPanel({ title, href, page, children }: { title: string; href: strin
 function Rail({ data, failed, projectId }: { data: Loaded | null; failed: boolean; projectId: string }) {
   const base = `/dashboard/${projectId}`;
   const failures = data ? topFailures(data.groups) : [];
-  const models = (data?.money?.models ?? []).filter((m) => m.costUsd > 0).slice(0, 3);
+  const models = (data?.money?.models ?? []).filter((m) => m.costUsd > 0 || m.unknownCostSteps).slice(0, 3);
   const top = models[0]?.costUsd ?? 0;
   const agents = data ? latestVersions(data.versions).slice(0, 4) : [];
   const empty = <p className={`px-3 py-3 text-[12.5px] ${dim}`}>{data ? "Nothing yet." : failed ? "Could not load." : "Loading…"}</p>;
   return (
     <div className="grid min-w-0 gap-3">
-      <RailPanel title={`Top failures, ${FEED_DAYS} days`} href={`${base}/failures`} page="Failures">
+      <RailPanel title={`Top failures, ${FEED_DAYS} days`} href={homeTracingHref(projectId, FEED_DAYS, { panel: "errors" })} page="Tracing">
         {failures.length ? <ul>{failures.map((g) => (
           <li key={g.id} className="border-t border-[#161A20] first:border-t-0">
-            <Link href={tracingHref(projectId, FEED_DAYS, { errorGroup: g.id })} className="flex justify-between gap-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none">
+            <Link href={homeTracingHref(projectId, FEED_DAYS, { errorGroup: g.id })} className="flex justify-between gap-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none">
               <span className="min-w-0 truncate">{g.tool} · {g.errorType}</span><span className="font-mono text-[#FF6B5E]">{g.traces.toLocaleString()}</span>
             </Link>
           </li>))}</ul> : empty}
       </RailPanel>
-      <RailPanel title="Where the money went, 24h" href={`${base}/costs`} page="Costs">
+      <RailPanel title="Where the money went, 24h" href={`${base}/costs?range=24h`} page="Costs">
         {models.length ? <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1.5 px-3 py-2.5 font-mono text-[11.5px]">
           {models.map((m) => [
             <span key={`${m.key}-n`} className="max-w-[140px] truncate">{m.key}</span>,
             <span key={`${m.key}-b`} className="h-[5px] bg-[#262C35]" aria-hidden><span className="block h-full bg-[#9BA3AF]" style={{ width: `${top ? Math.max(2, (m.costUsd / top) * 100) : 0}%` }} /></span>,
-            <span key={`${m.key}-v`} className="text-right">{formatCost(m.costUsd)}</span>,
+            <span key={`${m.key}-v`} className="text-right">{costText(m.costUsd, m.unknownCostSteps)}</span>,
           ])}
         </div> : empty}
       </RailPanel>
       <RailPanel title="Agents" href={`${base}/prompts`} page="Prompts">
         {agents.length ? <ul>{agents.map((a) => (
           <li key={a.agent} className="border-t border-[#161A20] first:border-t-0">
-            <Link href={tracingHref(projectId, FEED_DAYS, { traceName: a.agent, version: a.id })} className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none">
+            <Link href={homeTracingHref(projectId, FEED_DAYS, { traceName: a.agent, version: a.id })} className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none">
               <span className="min-w-0 truncate">{a.agent} <span className={dim}>v{a.number}</span></span>
               <span className="font-mono" title="Runs that succeeded">{Math.round(a.successRate * 100)}%</span>
-              <span className="font-mono" title="Cost per run">{formatCost(a.avgCostUsd)}</span>
+              <span className="font-mono" title="Cost per run">{costText(a.avgCostUsd, a.unknownCostSteps)}</span>
             </Link>
           </li>))}</ul> : empty}
       </RailPanel>

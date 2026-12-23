@@ -28,17 +28,18 @@ export function demoVoiceSpans(startMs: number): DemoSpan[] {
   return [
     step("call", 0, 23_000, {
       parentSpanId: "", traceName: DEMO_VOICE_AGENT, spanType: "error", costUsd: 0.054, input: ASKED,
-      output: `The caller asked for a haircut on Tuesday at ten. The agent said: "${SAID}"`,
+      output: `${SAID}\nGoodbye!`,
       errorType: "SaidDoneButFailed", errorMessage: `book_appointment failed: ${REASON}. The agent told the caller it was done.`,
       metadata: JSON.stringify({ "call.ended_reason": "user_hangup", "call.direction": "inbound", "call.platform_says_successful": "true", "call.caller_sentiment": "Positive" }),
     }),
     step("greeting", 1_000, 3_200, { output: "Hi, this is the Example Salon booking line. How can I help?" }),
+    step("request", 5_000, 3_000, { traceName: "caller", input: ASKED }),
     step("check", 9_000, 0, { spanType: "tool_call", toolName: "check_availability", traceName: "check_availability", input: SLOT, output: JSON.stringify({ available: true }) }),
     step("book", 10_000, 0, {
       spanType: "error", toolName: "book_appointment", traceName: "book_appointment", input: SLOT, output: JSON.stringify({ success: false, message: REASON }),
       errorType: "ToolFailed", errorMessage: `${REASON}. The agent told the caller it was done.`,
     }),
-    step("confirm", 12_000, 4_100, { input: ASKED, output: SAID }),
+    step("confirm", 12_000, 4_100, { output: SAID }),
     step("goodbye", 21_000, 900, { input: "Great, thanks. Bye!", output: "Goodbye!" }),
   ];
 }

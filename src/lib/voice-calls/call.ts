@@ -71,8 +71,15 @@ export function callToOtlp(call: VoiceCall, client?: string) {
   let heard: VoiceTurn[] = [];
   const said = () => heard.map((turn) => turn.text).join("\n");
 
+  const addHeard = () => {
+    if (heard.length) add("caller", heard[0].startMs, heard[heard.length - 1].endMs, [attribute("openinference.span.kind", "CHAIN"), attribute("input.value", said())]);
+    heard = [];
+  };
+
   for (const [index, step] of call.steps.entries()) {
     if (step.kind === "tool") {
+      // What the caller asked for comes before the tool it led to.
+      addHeard();
       const reason = outcome.failed?.index === index ? callReason(outcome.failed.reason, outcome.failed.claimed) : toolFailure(step);
       add(step.name, step.startMs, step.endMs, [attribute("openinference.span.kind", "TOOL"), attribute("tool.name", step.name), attribute("input.value", step.input),
         ...(step.output === undefined ? [attribute("tool.result", "none before the call ended")] : [attribute("output.value", step.output)])], reason ? failure("ToolFailed", reason) : {});
@@ -83,20 +90,22 @@ export function callToOtlp(call: VoiceCall, client?: string) {
       heard = [];
     }
   }
-  if (heard.length) add("caller", heard[0].startMs, heard[heard.length - 1].endMs, [attribute("openinference.span.kind", "CHAIN"), attribute("input.value", said())]);
+  addHeard();
 
   const failed = outcome.failed;
   const error = call.platformError ? failure("CallFailed", call.platformError)
     : failed ? failure(failed.claimed ? "SaidDoneButFailed" : "ActionFailed",
       `${failed.name} failed: ${callReason(failed.reason, failed.claimed)}`) : {};
   const turns = call.steps.filter((step): step is VoiceTurn => step.kind === "turn");
+  // The platform writes its summary from the words alone, so after a failed booking it can say "booked".
+  const saidAfter = failed && call.steps.slice(failed.index + 1).flatMap((step) => (step.kind === "turn" && step.speaker === "agent" ? [step.text] : [])).join("\n");
   const tags = [call.platform, ...(client ? [`client:${client}`] : []), ...(outcome.claimedWithoutTool ? ["said-done-no-tool"] : [])];
-  const details = Object.entries({ call_id: call.id, ended_reason: call.endedReason, ...call.details }).flatMap(([name, value]) => value === undefined || value === "" ? [] : [attribute(`call.${name}`, value)]);
+  const details = Object.entries({ call_id: call.id, ended_reason: call.endedReason, ...call.details, platform_summary: failed ? call.summary : undefined }).flatMap(([name, value]) => value === undefined || value === "" ? [] : [attribute(`call.${name}`, value)]);
   const root = {
     traceId, spanId: rootId, name: call.agentName, kind: 1, startTimeUnixNano: nano(call.startMs), endTimeUnixNano: nano(Math.max(call.endMs, call.startMs)),
     attributes: [runId, attribute("openinference.span.kind", "AGENT"), attribute("uncoil.tags", tags.join(",")),
       attribute("input.value", turns.find((turn) => turn.speaker === "caller")?.text ?? ""),
-      attribute("output.value", call.summary || turns.findLast((turn) => turn.speaker === "agent")?.text || ""),
+      attribute("output.value", saidAfter || (!failed && call.summary) || turns.findLast((turn) => turn.speaker === "agent")?.text || ""),
       ...(call.costUsd === undefined ? [] : [attribute("gen_ai.usage.cost", call.costUsd)]), ...details],
     ...error,
   };

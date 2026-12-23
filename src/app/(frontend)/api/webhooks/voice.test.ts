@@ -62,18 +62,18 @@ test("a booking that failed behind a 200 fails the call, although the agent and 
   const response = await send(analyzed({ content: '{"success":false,"message":"Slot already taken"}', successful: true }), `?key=${key}&client=Fjord%20Dental`);
 
   expect(response.status).toBe(202);
-  expect(services.stored).toHaveLength(4);
+  expect(services.stored).toHaveLength(5);
   expect(run()).toMatchObject({ runId: "retell_call_a1b2", spanType: "error", errorType: "SaidDoneButFailed", costUsd: 0.075, latencyMs: 30_000, tags: ["retell", "client:Fjord Dental"] });
   expect(run().errorMessage).toBe("book_slot failed: Slot already taken. The agent told the caller it was done.");
   expect(services.stored.find((row) => row.toolName === "book_slot")).toMatchObject({ spanType: "error", errorMessage: "Slot already taken. The agent told the caller it was done.", createdAt: new Date(START + 5000).toISOString() });
-  expect(services.stored.find((row) => row.output.startsWith("You're booked"))).toMatchObject({ input: "Can I come in Tuesday at 10?", spanType: "internal" });
+  expect(services.stored.find((row) => row.traceName === "caller")).toMatchObject({ input: "Can I come in Tuesday at 10?", spanType: "internal" });
   // The caller's number is not kept.
   expect(JSON.stringify(services.stored)).not.toContain("12345678");
 });
 
 test("every step carries the platform's call id as its session, so a caller's call can be found and deleted", async () => {
   await send(analyzed({ content: '{"success":true}', successful: true }));
-  expect(services.stored.map((row) => row.sessionId)).toEqual(Array(4).fill("call_a1b2"));
+  expect(services.stored.map((row) => row.sessionId)).toEqual(Array(5).fill("call_a1b2"));
   services.stored = [];
   await vapi.POST(new Request("https://uncoil.test/api/webhooks/vapi", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: JSON.stringify({ message: {
     type: "end-of-call-report", startedAt: new Date(START).toISOString(), endedAt: new Date(START + 9000).toISOString(), call: { id: "0199-vapi" }, assistant: { name: "Desk" },
@@ -106,7 +106,7 @@ test("a repeated webhook and the other events store nothing new", async () => {
   await send(body);
   expect((await send(body)).status).toBe(202);
   expect(await (await send({ ...body, event: "call_ended" })).json()).toEqual({ ok: true, ignored: true });
-  expect(services.stored).toHaveLength(4);
+  expect(services.stored).toHaveLength(5);
 });
 
 test("only a send-only key works in the address, any sending key works in the header", async () => {

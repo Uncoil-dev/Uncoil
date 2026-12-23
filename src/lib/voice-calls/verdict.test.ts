@@ -23,6 +23,8 @@ describe("a tool result", () => {
     ["Booking failed", "Booking failed"],
     ["The booking could not be completed", "The booking could not be completed"],
     ["Slot is taken", "Slot is taken"],
+    ["The appointment wasn't booked", "The appointment wasn't booked"],
+    ["Couldn’t book that time", "Couldn’t book that time"],
     ["That slot is booked", "That slot is booked"],
     ["Internal Server Error", "Internal Server Error"],
     ["No available slots", "No available slots"],
@@ -95,7 +97,7 @@ describe("what the caller was left with", () => {
   });
 
   test.each([
-    "You're booked for Tuesday at 10.", "I've just scheduled that for you.", "Your appointment on Tuesday at 10 a.m. is confirmed.", "I have successfully booked your appointment.",
+    "You're booked for Tuesday at 10.", "I've just scheduled that for you.", "You’re booked for Tuesday.", "Your appointment on Tuesday at 10 a.m. is confirmed.", "I have successfully booked your appointment.",
     "I've got you booked for Tuesday.", "Booked! See you Tuesday.", "Before you go, you're all set.", "You're booked for Tuesday, anything else?", "Ten was not free, but you're booked for 11.",
   ])("%s is a claim", (text) => {
     expect(doneClaim(text)).toBeDefined();

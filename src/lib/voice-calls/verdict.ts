@@ -43,14 +43,14 @@ const REFUSED_STATUS = /^(?:unavailable|rejected|declined|conflict|not[_ ]\w+)$/
 const EMPTY_ERROR = /^\W*(?:none|null|no|no errors?|false|n\/a|ok|success|0)?\W*$/i;
 const FAILED_TEXT = /^\W*(?:error|failed|failure|request failed|internal server error|bad gateway|service unavailable|request timed out|(?:an |there was an )error (?:occurred|\w+ing)|[45]\d\d (?:not found|bad request|unauthorized|forbidden|conflict|internal))\b|\bno result returned\b|\bHTTP(?: status)?(?: code)? [45]\d\d\b|\bstatus code:? [45]\d\d\b/i;
 const REFUSED_TEXT = new RegExp([
-  String.raw`^\W*(?:sorry\W+)?(?:(?:I|we)\s+)?(?:could not|couldn['’]t|cannot|can['’]t|unable to)\b`,
+  String.raw`^\W*(?:sorry\W+)?(?:(?:I|we)\s+)?(?:could not|couldn't|cannot|can't|unable to)\b`,
   String.raw`\b(?:(?:already|already been) (?:taken|booked)|fully booked|no longer available|not available|unavailable)\b`,
   String.raw`\b(?:slot|time|table|spot)(?: (?:is|was|has been))? (?:taken|booked(?! (?:for|under|in)\b))\b`,
   String.raw`\bno (?:available |free |open )?(?:slots?|times?|tables?|appointments?|bookings?)\b(?! (?:needed|required|requested))|^\W*not (?:found|booked|created|possible|available)\b`,
-  String.raw`\b(?:booking|appointment|reservation|request|transfer|message|sms|email|payment|cancellation)\b[^.!?]{0,40}\b(?:failed|could not be|couldn['’]t be|was not|wasn['’]t|not (?:created|booked|made|sent|found))\b`,
+  String.raw`\b(?:booking|appointment|reservation|request|transfer|message|sms|email|payment|cancellation)\b[^.!?]{0,40}\b(?:failed|could not be|couldn't be|was not|wasn't|not (?:created|booked|made|sent|found))\b`,
 ].join("|"), "i");
 /** "Not booked", "already booked" and "that slot is booked" hold a success word without meaning success. */
-const NO_SUCCESS = /\b(?:not|n['’]t|never|cannot|unable to|already|fully|double|without)(?: be| been)?(?: successfully)? \w+|\b(?:that|this|the|requested) (?:slot|time|table|spot)(?: (?:is|was|has been))? booked(?! (?:for|under|in)\b)|\bbooked by\b/gi;
+const NO_SUCCESS = /(?:\b(?:not|never|cannot|unable to|already|fully|double|without)|n't)(?: be| been)?(?: successfully)? \w+|\b(?:that|this|the|requested) (?:slot|time|table|spot)(?: (?:is|was|has been))? booked(?! (?:for|under|in)\b)|\bbooked by\b/gi;
 const WORKED_TEXT = /\b(?:ok|success|successful|successfully|booked|rebooked|scheduled|rescheduled|reserved|confirmed|saved|created|sent|updated|cancelled|canceled|made|added|placed|captured|accepted|done)\b/i;
 
 const isFalse = (value: unknown) => value === false || value === 0 || typeof value === "string" && /^(?:false|no)$/i.test(value.trim());
@@ -75,7 +75,11 @@ function partsOf(text: string): Record<string, unknown>[] | undefined {
   return value !== null && typeof value === "object" ? [...top, ...top.flatMap((part) => [part.result, part.data, part.body, part.output].flatMap(objects))] : undefined;
 }
 
-function textFailed(text: string, action: boolean) {
+/** The patterns are written with a straight apostrophe. */
+const straight = (text: string) => text.replaceAll("’", "'");
+
+function textFailed(raw: string, action: boolean) {
+  const text = straight(raw);
   return FAILED_TEXT.test(text) || action && REFUSED_TEXT.test(text) && !WORKED_TEXT.test(text.replace(NO_SUCCESS, " "));
 }
 
@@ -114,24 +118,24 @@ export function toolFailure(tool: VoiceTool): string | undefined {
 
 // ─── What the agent told the caller ───────────────────────────────
 
-const DONE = String.raw`(?:booked|confirmed|scheduled|rescheduled|reserved|made|set|cancell?ed|sent)`;
+const DONE = String.raw`(?:booked|confirmed|scheduled|rescheduled|reserved|made|set|cancelled|canceled|sent)`;
 const FILLER = String.raw`(?: (?:all|now|just|both|already|also|successfully|officially))*`;
 const DONE_CLAIM = new RegExp([
-  String.raw`\byou(?:['’]re| are)${FILLER} (?:booked|set|confirmed|scheduled|rescheduled)\b`,
-  String.raw`\b(?:I|we)(?:['’]ve| have)${FILLER} (?:booked|scheduled|rescheduled|reserved|cancell?ed|sent)\b`,
-  String.raw`\b(?:I|we)(?:['’]ve| have) got you${FILLER} (?:booked|scheduled|down|in)\b`,
-  String.raw`\b(?:appointment|booking|reservation|table|visit)\b[^!?]{0,60}?(?: is|['’]s| has been)${FILLER} ${DONE}\b`,
+  String.raw`\byou(?:'re| are)${FILLER} (?:booked|set|confirmed|scheduled|rescheduled)\b`,
+  String.raw`\b(?:I|we)(?:'ve| have)${FILLER} (?:booked|scheduled|rescheduled|reserved|cancelled|canceled|sent)\b`,
+  String.raw`\b(?:I|we)(?:'ve| have) got you${FILLER} (?:booked|scheduled|down|in)\b`,
+  String.raw`\b(?:appointment|booking|reservation|table|visit)\b[^!?]{0,60}?(?: is|'s| has been)${FILLER} ${DONE}\b`,
   String.raw`^\W*(?:(?:great|perfect|okay|ok|alright|awesome|all)\W+)?${DONE}\W*$`,
 ].join("|"), "i");
 /** Before a claim, these turn it into a condition, a denial, or something the agent looked up. */
-const NOT_DONE = /\b(?:if|once|when|before|until|unless|after|no|not|nothing|only|sorry|unfortunately|existing|make sure|unable|can(?:['’]t|not)|isn['’]t|haven['’]t|couldn['’]t|see|says?|looks like|shows?)\b/i;
+const NOT_DONE = /\b(?:if|once|when|before|until|unless|after|no|not|nothing|only|sorry|unfortunately|existing|make sure|unable|can(?:'t|not)|isn't|haven't|couldn't|see|says?|looks like|shows?)\b/i;
 
 /** An agent's turn is a few sentences; anything longer is cut before it is searched. */
 const CLAIM_LIMIT = 5000;
 
 /** What an agent turn says is done ("any" for "you're all set"), or undefined when it claims nothing. English only. */
 export function doneClaim(text: string): Kind | undefined {
-  const flat = text.slice(0, CLAIM_LIMIT).replace(/\s+/g, " ");
+  const flat = straight(text.slice(0, CLAIM_LIMIT)).replace(/\s+/g, " ");
   // "10 a.m. is" is one sentence, so a full stop ends one only before a capital letter.
   for (const sentence of flat.replace(/\bbefore (?:you go|I let you go|we hang up)\b/gi, "").split(/(?<=[!?]|\.(?= \p{Lu})) /u)) {
     const match = DONE_CLAIM.exec(sentence);

@@ -67,7 +67,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "Resend",
     place: "United States",
     eu: "no",
-    note: "Sign-in links, alerts and account emails. Alert and failure emails can include the error text of a run. They are sent from Ireland, but Resend stores them in the United States.",
+    note: "Sign-in links, alerts and account emails. Alert and failure emails can include the error text of a run. Budget emails can name one of your end users. They are sent from Ireland, but Resend stores them in the United States.",
   },
   {
     what: "Emails when Resend is full or down",

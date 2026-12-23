@@ -256,7 +256,8 @@ test("the looks-wrong check grades only runs that finished without an error, wit
     expect(prompts[0]).toMatch(/An honest no/);
     expect(prompts[0]).toContain("refused");
     expect(green.results).toEqual([expect.objectContaining({ status: "failed", looksWrong: expect.stringContaining("no booking step ran") })]);
-    // Sent again because the first answer never arrived: not judged twice, and the wrong answer is still named.
+    // Sent again because the first answer never arrived: not judged twice, and the wrong answer is still named, also once the day's cap is reached.
+    await t.run(async (ctx) => { const version = (await ctx.db.query("evaluatorVersions").first())!; await ctx.db.patch(version._id, { config: { ...version.config, trigger: { when: "every", dailyLimit: 1 } } }); });
     expect(await (await send("end", "run_end", { run })).json()).toMatchObject({ readsRun: true, results: [{ status: "failed", looksWrong: expect.stringContaining("no booking step ran") }] });
     expect(prompts).toHaveLength(1);
     expect(await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0))).toBe(1);

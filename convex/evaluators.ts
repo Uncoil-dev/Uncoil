@@ -261,7 +261,7 @@ export const latestVersion = query({
 });
 
 /** The grade this evaluator version already gave this step, or null. */
-export const alreadyGraded = internalQuery({
+export const gradeOf = internalQuery({
   args: { dedupeKey: v.string() },
   handler: async (ctx, args) => await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first(),
 });

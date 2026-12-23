@@ -18,6 +18,12 @@ describe("judge diagnostic redaction", () => {
   });
 
   it("still hides a birth date, in other languages and on the next line too", () => {
-    for (const text of ["dob: 03.02.1990", '{"date_of_birth":"03-02-1990"}', "Born 1990-02-03", "Date of birth:\n03.02.1990", "Geburtsdatum: 03.02.1990", "fødselsdato 03.02.1990", "Fecha de nacimiento: 03-02-1990"]) expect(redactJudgeText(text)).not.toContain("1990");
+    for (const text of ["dob: 03.02.1990", '{"date_of_birth":"03-02-1990"}', "Born 1990-02-03", "Date of birth:\n03.02.1990", "Geburtsdatum: 03.02.1990", "geb. 03.02.1990", "d.o.b. 03/02/1990", "Né le 03/02/1990", '"dob":\n  "1990-02-03"', "fødselsdato 03.02.1990", "Fecha de nacimiento: 03-02-1990"]) expect(redactJudgeText(text)).not.toContain("1990");
+  });
+
+  it("reads a long hostile text quickly", () => {
+    const started = Date.now();
+    for (const word of ["birth", "geburt", "fødsels", "1990-02-03 birth"]) redactJudgeText(word.repeat(20_000));
+    expect(Date.now() - started).toBeLessThan(3_000);
   });
 });

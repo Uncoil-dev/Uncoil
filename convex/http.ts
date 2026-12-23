@@ -212,20 +212,26 @@ http.route({
     const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string; noAnswer?: boolean; /** Why the answer looks wrong. */ looksWrong?: string }> = [];
     for (const item of bundle) {
       const config = item.version.config;
+      const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
+      const looksWrong = config.template === "looks_wrong";
+      if (looksWrong && (backfillId || config.enabledOnline)) {
+        // The caller may never have heard the first answer, so a wrong run is named again, also when the share or the daily cap would leave the run out now.
+        const earlier = await ctx.runQuery(internal.evaluators.gradeOf, { dedupeKey });
+        if (earlier?.status === "failed") outputs.push({ evaluatorId: item.evaluator._id, status: "failed", looksWrong: earlier.explanation ?? "" });
+        if (earlier) continue;
+      }
       if (!backfillId) {
         if (!config.enabledOnline) continue;
         if (!stepMatches(config.trigger, { spanType: body.spanType, modelId: body.modelId })) continue;
         if (Math.random() > config.sampleRate) continue;
       }
       if (!templateMatches(config.template, { spanType: body.spanType })) continue;
-      const looksWrong = config.template === "looks_wrong";
       // Without the run's steps this check would call every action made up, so an older web server that does not send them gets no grade.
       if (looksWrong && !body.run) continue;
       if (!backfillId && config.trigger?.dailyLimit !== undefined) {
         const gradedToday = await ctx.runQuery(internal.evaluators.gradesToday, { evaluatorId: item.evaluator._id, since: startOfUtcDay(Date.now()), limit: config.trigger.dailyLimit });
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }
-      const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
       const judgeKey = ownJudge?.apiKey ?? hostedKey("OPENAI_API_KEY");
       const configured = liveModel(judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL);
       const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
@@ -235,12 +241,7 @@ http.route({
       let meter = new AiMeter([]);
       if (item.evaluator.type !== "code") {
         // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
-        const earlier = await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey });
-        if (earlier) {
-          // The caller may never have heard the first answer, so a wrong run is named again.
-          if (looksWrong && earlier.status === "failed") outputs.push({ evaluatorId: item.evaluator._id, status: "failed", looksWrong: earlier.explanation ?? "" });
-          continue;
-        }
+        if (await ctx.runQuery(internal.evaluators.gradeOf, { dedupeKey })) continue;
         const prompt = judgeRubric(config, item.evaluator.criteria);
         messages = [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), ...(looksWrong ? body.run : {}), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
         // Every project gets a number of AI checks on our model key, inside the monthly AI budget; code checks and the project's own key are not counted.

@@ -35,6 +35,7 @@ export async function reportWrongAnswer(projectId: string, runId: string, reason
   await getConvexClient().mutation(api.agentRuns.markFlagged, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: projectId as Id<"projects">, runIds: [runId] });
 }
 
-/** For callers that cannot try again: the grade is saved by then, so a failure is logged and the grade stands. */
+/** For callers that cannot come back later, so it tries twice here: the grade is saved by then, so a failure is logged and the grade stands. */
 export const tryReportWrongAnswer = (projectId: string, runId: string, reason: string) => reportWrongAnswer(projectId, runId, reason)
+  .catch(() => reportWrongAnswer(projectId, runId, reason))
   .catch((error) => console.error("A wrong answer found by an AI check could not be shown:", { runId, error }));

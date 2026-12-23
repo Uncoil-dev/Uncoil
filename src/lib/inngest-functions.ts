@@ -59,7 +59,7 @@ export const processSpan = inngest.createFunction(
     if (readsWholeRun(span.spanType, span.projectDocId)) await step.sleep("wait-for-last-steps", "15s");
 
     // Convex saves the scores and sends any monitor alert they cause in the same transaction, so there is nothing to send from here.
-    await step.run("online-evaluation", async () => {
+    const graded = await step.run("online-evaluation", async () => {
       const convexSite = convexSiteUrl();
       const evaluationSecret = process.env.EVALUATION_INTERNAL_SECRET;
       if (!convexSite || !evaluationSecret || !span.spanId) return { skipped: true };
@@ -123,9 +123,7 @@ export const processSpan = inngest.createFunction(
             const dataType = typeof result.value === "number" ? "numeric" : typeof result.value === "boolean" ? "boolean" : "categorical";
             await tinybird.ingestEvaluationScore({ scoreId: result.resultId, projectId: span.projectDocId, traceId: span.runId, evaluatorId: result.evaluatorId, scoreName: result.scoreName, dataType, valueNumeric: typeof result.value === "number" ? result.value : 0, valueBoolean: typeof result.value === "boolean" ? result.value : false, valueCategorical: typeof result.value === "string" ? result.value : "", status: result.status ?? "passed", modelId: span.modelId ?? "", environment: span.environment ?? "", createdAt: new Date().toISOString() }).catch((error) => console.error("Evaluation score was not stored", { runId: span.runId, spanId: span.spanId, evaluatorId: result.evaluatorId, error }));
           }
-          // Last, because a failure here tries the step again, and the second answer names the wrong run but not its scores.
-          const wrong = body?.results?.find((result) => result.looksWrong !== undefined);
-          if (wrong) await (await import("@/lib/judge-run")).reportWrongAnswer(span.projectId ?? span.projectDocId, span.runId, wrong.looksWrong!);
+          return { skipped: false, status: response.status, looksWrong: body?.results?.find((result) => result.looksWrong !== undefined)?.looksWrong };
         }
         return { skipped: false, status: response.status };
       } catch (error) {
@@ -134,6 +132,10 @@ export const processSpan = inngest.createFunction(
         throw error;
       }
     });
+
+    // A step of its own, so trying it again never grades or stores a score twice.
+    const looksWrong = graded && "looksWrong" in graded ? graded.looksWrong : undefined;
+    if (looksWrong !== undefined) await step.run("report-wrong-answer", async () => (await import("@/lib/judge-run")).reportWrongAnswer(span.projectId ?? span.projectDocId, span.runId, looksWrong));
 
     await step.run("check-thresholds", async () => {
       // The per-run cost limit used to be checked here with two Convex reads per span. Those reads ran

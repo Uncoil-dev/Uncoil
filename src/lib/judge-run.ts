@@ -4,7 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { runSummaryFromSpans } from "@/inngest/run-labels";
 import { getConvexClient } from "@/lib/convex";
 import { redactJudgeText } from "@/lib/judge-redaction";
-import { judgeRun } from "@/lib/judge-steps";
+import { clean, judgeRun } from "@/lib/judge-steps";
 import { redactCredentials } from "@/lib/redaction";
 import { runLabelRow } from "@/lib/run-labels";
 import { getSpansForRun, insertRunLabels, storedStepCount } from "@/lib/tinybird";
@@ -13,7 +13,30 @@ import { getSpansForRun, insertRunLabels, storedStepCount } from "@/lib/tinybird
 export async function readJudgeRun(projectId: string, runId: string, endSpanId?: string) {
   const spans = await getSpansForRun(runId, projectId);
   const end = endSpanId ? spans.find((span) => span.spanId === endSpanId) : spans.findLast((span) => span.spanType === "run_end");
-  return end ? { input: end.input, output: end.output, run: judgeRun(spans, end.spanId) } : null;
+  return end ? { input: end.input, output: end.output, error: end.errorMessage || end.errorType || "", run: judgeRun(spans, end.spanId) } : null;
+}
+
+/** The question can be long, and the final answer is what is graded, so it gets the most room. */
+const MAX_QUESTION = 4_000;
+const MAX_ANSWER = 8_000;
+
+/** Room for a long run, and still small enough for a coding agent to take in as one answer. */
+export const MAX_RUN_TO_GRADE_BYTES = 61_440;
+
+/** The same run as an AI judge gets it, as one JSON text for an agent that grades it. When it is too big the oldest steps go, because an answer rests on the newest. */
+export async function runToGrade(projectId: string, runId: string) {
+  const whole = await readJudgeRun(projectId, runId);
+  if (!whole) return null;
+  const { conversation, steps, earlierStepsLeftOut = 0 } = whole.run;
+  const error = clean(whole.error, MAX_QUESTION);
+  const ends = { input: clean(whole.input ?? "", MAX_QUESTION), output: clean(whole.output ?? "", MAX_ANSWER), ...(error ? { error } : {}), conversation };
+  const withStepsFrom = (first: number) => JSON.stringify({
+    ...ends, ...(earlierStepsLeftOut + first ? { earlierStepsLeftOut: earlierStepsLeftOut + first } : {}), steps: steps.slice(first),
+  });
+  let first = 0;
+  let text = withStepsFrom(first);
+  while (Buffer.byteLength(text) > MAX_RUN_TO_GRADE_BYTES && first < steps.length) text = withStepsFrom(++first);
+  return text;
 }
 
 const MAX_EVIDENCE = 300;

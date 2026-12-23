@@ -65,7 +65,25 @@ describe("POST /api/mcp", () => {
     const init = await (await call({ jsonrpc: "2.0", id: 1, method: "initialize" })).json();
     expect(init.result.serverInfo.name).toBe("uncoil-traces");
     const list = await (await call({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span", "check_fix", "list_ai_checks", "save_ai_check_grade"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span", "check_fix", "list_ai_checks", "read_run_to_grade", "save_ai_check_grade"]);
+  });
+
+  it("read_run_to_grade gives question, steps and answer in one call, without personal data, and only for a finished run", async () => {
+    const at = (second: number) => `2026-01-01T00:00:0${second}.000Z`;
+    const steps = [
+      { spanId: "m", spanType: "llm_call", createdAt: at(0), input: "User: refund me, I am ana@example.com", output: "" },
+      { spanId: "t", spanType: "tool", toolName: "refund", createdAt: at(1), input: "{}", output: '{"status":"refused","dob":"1990-02-03","password":["Zk9qLm2x"],"file":"https://a.example/x?sig=abcdef123&email=ana%40example.com&card=4242%204242%204242%204242"}' },
+    ];
+    getSpansForRun.mockResolvedValue([...steps, { spanId: "e", spanType: "run_end", createdAt: at(2), input: "", output: "Done, refunded." }]);
+    const read = async () => (await (await tool("read_run_to_grade", { runId: "run_1" })).json()).result;
+    const output = (await read()).content[0].text as string;
+    expect(getSpansForRun).toHaveBeenCalledWith("run_1", "proj_A");
+    const run = JSON.parse(output.slice(output.indexOf("{"), output.lastIndexOf("}") + 1));
+    expect(run).toMatchObject({ output: "Done, refunded.", steps: [{ tool: "refund", output: expect.stringContaining("refused") }] });
+    expect(run.conversation).toContain("refund me");
+    expect(output).not.toMatch(/ana@|1990|ana%40|4242|Zk9q|abcdef123/);
+    getSpansForRun.mockResolvedValue(steps);
+    expect(await read()).toMatchObject({ isError: true });
   });
 
   it("list_runs scopes to the key's project, clamps the limit and redacts errors", async () => {

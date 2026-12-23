@@ -15,3 +15,4 @@ ce7e8b6b9e6e805de49c2e3523109d597d53c646:src/app/(frontend)/api/assistant/route.
 ce7e8b6b9e6e805de49c2e3523109d597d53c646:src/app/(frontend)/api/assistant/route.test.ts:private-key:119
 ce7e8b6b9e6e805de49c2e3523109d597d53c646:src/app/(frontend)/api/assistant/route.test.ts:gcp-api-key:114
 a5ce7aac7c8118634635b5377b338f6aef23fea0:convex/evaluation.test.ts:generic-api-key:194
+3c29f00fd8241ae5f079ebe10eb4889769696b01:src/lib/judge-run.test.ts:private-key:29

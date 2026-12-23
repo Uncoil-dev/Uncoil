@@ -172,7 +172,36 @@ test("the follow-up lists say who must not be written to", () => {
   expect(noContactReason(person)).toBeNull();
   expect(noContactReason({ ...person, sendsElsewhere: true })).toBe("another project works");
   expect(noContactReason({ ...person, verified: false })).toBe("email not confirmed");
+  expect(noContactReason({ ...person, verified: undefined })).toBe("account not loaded");
   expect(noContactReason({ verified: false, refused: true, sendsElsewhere: true })).toBe("asked for no emails");
+});
+
+test("the admin page leaves teammates off the stuck list and marks who refused emails", async () => {
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const create = async (model: string, data: Record<string, unknown>) => ((await t.mutation(components.betterAuth.adapter.create, { input: { model, data } as never })) as { _id: string })._id;
+  const signUp = (name: string, email = `${name}@acme.example`) => create("user", { name, email, emailVerified: true, createdAt: now - 3 * 86_400_000, updatedAt: now });
+  const admin = await signUp("admin", "admin@uncoil.dev");
+  const [stuck, refused, teammate, builder, gone] = [await signUp("stuck"), await signUp("refused"), await signUp("teammate"), await signUp("builder"), "deleted-account"];
+  const team = await create("organization", { name: "Team", slug: "team", createdAt: now });
+  await create("member", { organizationId: team, userId: teammate, role: "member", createdAt: now });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("adminStepUps", { email: "admin@uncoil.dev", sessionId: "s1", expiresAt: now + 3_600_000 });
+    await ctx.db.insert("emailOptOuts", { ownerId: refused, scope: "setup", createdAt: now });
+    const project = (name: string, ownerId: string, clerkOrgId?: string) => ctx.db.insert("projects", { name, ownerId, clerkOrgId, createdAt: now - 2 * 86_400_000 });
+    await project("quiet", builder, team);
+    await project("orphan", gone);
+    const works = await project("works", builder);
+    const at = new Date(now).toISOString();
+    await ctx.db.insert("agentRuns", { runId: "r1", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: at, createdAt: at, projectId: works });
+  });
+  const { followUp } = await t.withIdentity({ subject: admin, email: "admin@uncoil.dev", sessionId: "s1" }).query(api.admin.overview, {});
+  const noProject = new Map(followUp.noProject.map((u) => [u.id, u.noContact]));
+  expect(noProject.get(stuck)).toBeNull();
+  expect(noProject.get(refused)).toBe("asked for no emails");
+  expect(noProject.has(teammate)).toBe(false);
+  expect(new Map(followUp.noFirstTrace.map((p) => [p.name, p.noContact]))).toEqual(new Map([["quiet", "another project works"], ["orphan", "account not loaded"]]));
 });
 
 test("the admin people and project lists include test accounts, tagged", async () => {

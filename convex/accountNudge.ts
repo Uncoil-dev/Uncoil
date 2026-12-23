@@ -29,9 +29,19 @@ export async function refusesSetupEmail(ctx: QueryCtx, userId: string) {
   return optedOut !== null || !(await preferencesFor(ctx, userId)).operational;
 }
 
-async function needsNudge(ctx: QueryCtx, userId: string) {
+/** Whether a team is waiting for this person to accept an invitation, so a project of their own is not what they need. */
+async function hasOpenInvitation(ctx: QueryCtx, email: string, now: number) {
+  const { page } = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
+    model: "invitation",
+    where: [{ field: "email", value: email.toLowerCase() }],
+    paginationOpts: { cursor: null, numItems: 50 },
+  })) as { page: { status: string; expiresAt: number }[] };
+  return page.some((invitation) => invitation.status === "pending" && invitation.expiresAt > now);
+}
+
+async function needsNudge(ctx: QueryCtx, { _id: userId, email }: { _id: string; email: string }, now: number) {
   if (await ctx.db.query("accountNudges").withIndex("by_ownerId", (q) => q.eq("ownerId", userId)).first()) return false;
-  if ((await ownedProjects(ctx, userId)).length > 0 || (await hasTeamProject(ctx, userId))) return false;
+  if ((await ownedProjects(ctx, userId)).length > 0 || (await hasTeamProject(ctx, userId)) || (await hasOpenInvitation(ctx, email, now))) return false;
   return !(await refusesSetupEmail(ctx, userId));
 }
 
@@ -58,11 +68,11 @@ export const duePage = internalQuery({
       model: "user",
       sortBy: { field: "createdAt", direction: "desc" },
       paginationOpts: { cursor, numItems: PAGE_SIZE },
-    })) as { page: { _id: string; emailVerified: boolean; createdAt: number }[]; isDone: boolean; continueCursor: string };
+    })) as { page: { _id: string; email: string; emailVerified: boolean; createdAt: number }[]; isDone: boolean; continueCursor: string };
     const due: string[] = [];
     for (const user of result.page) {
       const age = now - user.createdAt;
-      if (user.emailVerified && age >= NUDGE_MIN_AGE_MS && age <= NUDGE_MAX_AGE_MS && (await needsNudge(ctx, user._id))) due.push(user._id);
+      if (user.emailVerified && age >= NUDGE_MIN_AGE_MS && age <= NUDGE_MAX_AGE_MS && (await needsNudge(ctx, user, now))) due.push(user._id);
     }
     const pastWindow = result.page.some((user) => now - user.createdAt > NUDGE_MAX_AGE_MS);
     return { due, cursor: result.isDone || pastWindow ? null : result.continueCursor };
@@ -73,8 +83,8 @@ export const duePage = internalQuery({
 export const claim = internalMutation({
   args: { userId: v.string(), now: v.number() },
   handler: async (ctx, { userId, now }): Promise<string | null> => {
-    const user = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "_id", value: userId }] })) as { email: string; emailVerified: boolean } | null;
-    if (!user?.emailVerified || !(await needsNudge(ctx, userId))) return null;
+    const user = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "_id", value: userId }] })) as { _id: string; email: string; emailVerified: boolean } | null;
+    if (!user?.emailVerified || !(await needsNudge(ctx, user, now))) return null;
     await ctx.db.insert("accountNudges", { ownerId: userId, sentAt: now });
     return user.email;
   },

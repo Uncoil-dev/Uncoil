@@ -18,9 +18,13 @@ export function attentionItems(counts: { newLeads: number; pastDue: number; acti
 
 const HOUR = 3600 * 1000;
 
-/** Why someone on the follow-up lists should not get a message, or null when they can. Refusing setup emails comes first. */
-export function noContactReason(person: { verified: boolean; refused: boolean; sendsElsewhere: boolean }): string | null {
+/**
+ * Why someone on the follow-up lists should not get a message, or null when they can. Refusing setup emails comes first.
+ * `verified` is undefined when the account is not among the ones the admin page loaded.
+ */
+export function noContactReason(person: { verified: boolean | undefined; refused: boolean; sendsElsewhere: boolean }): string | null {
   if (person.refused) return "asked for no emails";
+  if (person.verified === undefined) return "account not loaded";
   if (!person.verified) return "email not confirmed";
   return person.sendsElsewhere ? "another project works" : null;
 }
@@ -36,7 +40,7 @@ export function followUpLists(input: {
   const age = (at: number) => now - at;
   return {
     noProject: users.filter((u) => u.verified && u.projectCount === 0 && age(u.signedUpAt) > 24 * HOUR && age(u.signedUpAt) < 30 * 24 * HOUR)
-      .slice(0, 50).map((u) => ({ id: u.id, email: u.email, name: u.name, signedUpAt: u.signedUpAt })),
+      .map((u) => ({ id: u.id, email: u.email, name: u.name, signedUpAt: u.signedUpAt })),
     noFirstTrace: projects.filter((p) => p.minutesToFirstTrace == null && age(p.createdAt) > HOUR && age(p.createdAt) < 30 * 24 * HOUR)
       .sort((a, b) => b.createdAt - a.createdAt).slice(0, 50)
       .map((p) => ({ id: p.id, name: p.name, owner: p.owner, ownerEmail: p.ownerEmail, hasApiKey: p.hasApiKey, createdAt: p.createdAt })),

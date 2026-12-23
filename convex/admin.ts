@@ -130,10 +130,13 @@ export const overview = query({
     const lists = followUpLists({ now, users: usersWithProjects, projects, latestRunAt });
     const sending = new Set(projects.filter((p) => p.minutesToFirstTrace != null).map((p) => p.owner));
     const reasonFor = async (owner: string | null, sendsElsewhere: boolean) =>
-      owner ? noContactReason({ verified: userById.get(owner)?.verified === true, refused: await refusesSetupEmail(ctx, owner), sendsElsewhere }) : null;
+      noContactReason({ verified: owner ? userById.get(owner)?.verified : undefined, refused: owner !== null && (await refusesSetupEmail(ctx, owner)), sendsElsewhere });
     const noProject = [];
     // An invited teammate works in the team's project, so having none of their own is not being stuck.
-    for (const u of lists.noProject) if (!(await hasTeamProject(ctx, u.id))) noProject.push({ ...u, noContact: await reasonFor(u.id, false) });
+    for (const u of lists.noProject) {
+      if (noProject.length >= 50) break;
+      if (!(await hasTeamProject(ctx, u.id))) noProject.push({ ...u, noContact: await reasonFor(u.id, false) });
+    }
     const followUp = {
       noProject,
       noFirstTrace: await Promise.all(lists.noFirstTrace.map(async (p) => ({ ...p, noContact: await reasonFor(p.owner, sending.has(p.owner)) }))),

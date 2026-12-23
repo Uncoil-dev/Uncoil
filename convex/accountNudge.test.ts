@@ -56,6 +56,11 @@ test("only confirmed people without any project get the reminder, and only once"
   const empty = await create("organization", { name: "Empty", slug: "empty", createdAt: Date.now() });
   await create("member", { organizationId: empty, userId: alone, role: "owner", createdAt: Date.now() });
 
+  const invite = (name: string, expiresAt: number) => create("invitation", { organizationId: team, email: `${name}@x.test`, status: "pending", expiresAt, createdAt: Date.now(), inviterId: "someone-else" });
+  await signUp("invited");
+  await invite("invited", Date.now() + HOUR);
+  await invite("alone", Date.now() - HOUR);
+
   await t.action(internal.accountNudge.sendAll, {});
   expect(mail.to()).toEqual(["alone@x.test", "stuck@x.test"]);
   await t.action(internal.accountNudge.sendAll, {});
@@ -85,9 +90,10 @@ test("someone who makes a project between the search and the send gets nothing",
 test("the search reaches past the first page of newer accounts and stops after the window", async () => {
   const { t, signUp } = setup();
   const mail = mailbox();
-  for (let i = 0; i < 105; i++) await signUp(`new${i}`, 1);
-  await signUp("stuck");
+  // Accounts come back in the order they were stored, newest first, so the newest are stored last.
   await signUp("old", 100);
+  await signUp("stuck");
+  for (let i = 0; i < 105; i++) await signUp(`new${i}`, 1);
   await t.action(internal.accountNudge.sendAll, {});
   expect(mail.to()).toEqual(["stuck@x.test"]);
 });

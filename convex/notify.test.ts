@@ -250,7 +250,7 @@ test("routine email sends as usual when the count cannot be read", async () => {
   expect(sentTo(fetchMock)).toEqual(["https://api.resend.com/usage", "https://api.resend.com/emails"]);
 });
 
-const errorEmail = { ...email, text: "Error: card of Ann declined", html: "<p>card of Ann declined</p>", withoutErrorText: { subject: "s", text: "Open the run", html: "<p>Open the run</p>" } };
+const errorEmail = { ...email, text: "Error: card of Ann declined", html: "<p>card of Ann declined</p>", withoutRunText: { subject: "s", text: "Open the run", html: "<p>Open the run</p>" } };
 
 test("an email with a customer's error text goes through Brevo only when that is switched on", async () => {
   vi.stubEnv("RESEND_API_KEY", "re_test");

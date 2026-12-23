@@ -542,7 +542,7 @@ async function act(ctx: ActionCtx, reading: Reading) {
       sends.push(sendEmail({
         to: result.emailTo,
         ...renderAlertEmail(content),
-        ...(runs.some((run) => run.error) ? { withoutErrorText: renderAlertEmail({ ...content, runs: content.runs.map((run) => ({ ...run, error: undefined })) }) } : {}),
+        ...(runs.some((run) => run.error) ? { withoutRunText: renderAlertEmail({ ...content, runs: content.runs.map((run) => ({ ...run, error: undefined })) }) } : {}),
         idempotencyKey: `alert-${ruleId}-${Date.now()}`,
       }));
     }

@@ -82,7 +82,7 @@ export const send = internalAction({
       const result = await sendEmail({
         to: [email],
         ...renderFailureEmail(content),
-        withoutErrorText: renderFailureEmail({ ...content, hideError: true }),
+        withoutRunText: renderFailureEmail({ ...content, hideError: true }),
         idempotencyKey: `failure-${projectId}-${now}`,
         headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
         // Leaves the last of the day's email allowance to sign-in mail: near the cap these go through the backup provider.

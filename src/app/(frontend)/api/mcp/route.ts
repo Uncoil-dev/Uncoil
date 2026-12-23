@@ -26,6 +26,11 @@ const rpc = (id: unknown, result: unknown) => Response.json({ jsonrpc: "2.0", id
 const rpcError = (id: unknown, code: number, message: string) => Response.json({ jsonrpc: "2.0", id, error: { code, message } });
 const text = (id: unknown, value: string, isError = false) => rpc(id, { ...(isError ? { isError: true } : {}), content: [{ type: "text", text: value }] });
 
+/** The key alone decides which project is graded, so the caller has to say which one it means. */
+const PROJECT_ID = { type: "string", description: "The id of the project the person asked you to grade, from the grading prompt they copied. If you were not given one, ask them. Never guess it." };
+const WRONG_PROJECT = "This connection belongs to another Uncoil project, so nothing was read or saved. Stop and tell the person. To connect the right project, they follow step 1 under Settings > LLM Connections in that project.";
+const NO_PROJECT = "projectId is missing. Ask the person for the grading prompt under Settings > LLM Connections in their project. It names the project to grade.";
+
 const TOOLS = [
   {
     name: "list_runs",
@@ -55,12 +60,12 @@ const TOOLS = [
   {
     name: "list_ai_checks",
     description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read them with get_run and get_span), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
-    inputSchema: { type: "object", properties: {} },
+    inputSchema: { type: "object", properties: { projectId: PROJECT_ID }, required: ["projectId"] },
   },
   {
     name: "save_ai_check_grade",
     description: "Save your grade for one AI check on one run (or one step of it). Leave spanId out to grade the whole run. score is 0 to 1 by the check's rubric; explanation is one or two plain sentences on why. A step already graded at this check version keeps its first grade.",
-    inputSchema: { type: "object", properties: { checkId: { type: "string" }, runId: { type: "string" }, spanId: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, explanation: { type: "string", maxLength: 2000 } }, required: ["checkId", "runId", "score", "explanation"] },
+    inputSchema: { type: "object", properties: { projectId: PROJECT_ID, checkId: { type: "string" }, runId: { type: "string" }, spanId: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, explanation: { type: "string", maxLength: 2000 } }, required: ["projectId", "checkId", "runId", "score", "explanation"] },
   },
 ];
 
@@ -228,6 +233,10 @@ export async function POST(request: Request) {
         if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
         for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);
+        if (name === "list_ai_checks" || name === "save_ai_check_grade") {
+          if (typeof args.projectId !== "string" || !args.projectId.trim()) return text(id, NO_PROJECT, true);
+          if (args.projectId.trim() !== auth.projectId) return text(id, WRONG_PROJECT, true);
+        }
         if (name === "save_ai_check_grade") {
           if (["checkId", "runId", "explanation"].some((key) => typeof args[key] !== "string") || (args.spanId !== undefined && typeof args.spanId !== "string")) return rpcError(id, -32602, "checkId, runId and explanation must be strings");
           if (typeof args.score !== "number") return rpcError(id, -32602, "score must be a number from 0 to 1");

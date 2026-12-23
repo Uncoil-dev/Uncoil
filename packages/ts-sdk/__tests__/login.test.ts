@@ -20,6 +20,9 @@ describe("env file helpers", () => {
   it("keeps CRLF line endings when updating an env file", () => {
     expect(upsertEnv("A=1\r\nUNCOIL_API_KEY=old\r\n", { UNCOIL_API_KEY: "new", UNCOIL_PROJECT_ID: "p1" })).toBe("A=1\r\nUNCOIL_API_KEY=new\r\nUNCOIL_PROJECT_ID=p1\r\n");
   });
+  it("keeps every line of a file that ends its lines with a bare CR", () => {
+    expect(upsertEnv("UNCOIL_API_KEY=old\rA=1\r", { UNCOIL_API_KEY: "new" })).toBe("UNCOIL_API_KEY=new\rA=1\r");
+  });
   it("recognises ignore rules", () => {
     expect(gitignoreCovers("node_modules\n.env.local\n", ".env.local")).toBe(true);
     expect(gitignoreCovers(".env*\n", ".env.local")).toBe(true);

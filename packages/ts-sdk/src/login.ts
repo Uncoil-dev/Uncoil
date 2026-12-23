@@ -41,8 +41,8 @@ const MAX_SERVER_ERRORS = 5;
 
 /** Sets or replaces variables in an env file's text and keeps every other line, and the file's line endings, as they were. */
 export function upsertEnv(content: string, vars: Record<string, string | undefined>) {
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const lines = content === "" ? [] : content.replace(/\r\n/g, "\n").split("\n");
+  const eol = content.includes("\r\n") ? "\r\n" : content.includes("\n") || !content.includes("\r") ? "\n" : "\r";
+  const lines = content === "" ? [] : content.replace(/\r\n/g, "\n").split(eol === "\r" ? "\r" : "\n");
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
   for (const [name, value] of Object.entries(vars)) {
     const pattern = new RegExp(`^\\s*(export\\s+)?${name}\\s*=`);

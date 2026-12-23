@@ -21,8 +21,8 @@ MAX_SERVER_ERRORS = 5
 
 def upsert_env(content: str, values: Dict[str, Optional[str]]) -> str:
     """Sets or removes variables in env file text; every other line and the line endings stay as they were."""
-    eol = "\r\n" if "\r\n" in content else "\n"
-    lines = content.replace("\r\n", "\n").split("\n") if content else []
+    eol = "\r\n" if "\r\n" in content else "\n" if "\n" in content or "\r" not in content else "\r"
+    lines = content.replace("\r\n", "\n").split("\n" if eol == "\r\n" else eol) if content else []
     if lines and lines[-1] == "":
         lines.pop()
     for name, value in values.items():

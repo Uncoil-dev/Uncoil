@@ -11,19 +11,18 @@ export type TagManagerWindow = Window & {
   clarity?: (...args: unknown[]) => void;
   /** Scope of the loaded container; missing while none is loaded. */
   uncoilTagManagerScope?: AnalyticsScope;
+  /** Set once an app page was open, or about to open, in this document. */
   uncoilSawPrivatePage?: boolean;
   uncoilSentCleanAddress?: boolean;
 };
 
 const isStricter = (scope: AnalyticsScope, loaded: AnalyticsScope) => STRICTNESS[scope] > STRICTNESS[loaded];
 
-/** The page's own scope, lowered to "counts" when its address, its referrer or an earlier page in this tab's document leads into the app. */
-function currentScope(win: TagManagerWindow): AnalyticsScope {
-  const scope = analyticsScope(win.location.pathname);
-  if (scope === "none") win.uncoilSawPrivatePage = true;
-  if (scope !== "full") return scope;
-  const clean = [win.location.href, win.document.referrer].every((address) => cleanAddress(address, win.location) === address);
-  return clean && !win.uncoilSawPrivatePage ? "full" : "counts";
+/** The scope of an address, lowered from "full" when the address, the referrer or an earlier page in this document leads into the app. */
+function scopeOf(win: TagManagerWindow, href: string): AnalyticsScope {
+  const scope = analyticsScope(new URL(href).pathname);
+  if (scope !== "full" || win.uncoilSawPrivatePage) return scope === "full" ? "counts" : scope;
+  return [href, win.document.referrer].every((address) => cleanAddress(address, win.location) === address) ? "full" : "counts";
 }
 
 /** Google tags report the page address by themselves, so they are given the clean one when it differs. */
@@ -40,32 +39,49 @@ function setPageAddress(win: TagManagerWindow) {
  * page that allows less stops any recording and becomes a full page load, so the
  * loaded tags never see the new address or its content.
  */
-function guardHistory(win: TagManagerWindow, loaded: AnalyticsScope) {
-  for (const [method, load] of [["pushState", "assign"], ["replaceState", "replace"]] as const) {
+function guardMoves(win: TagManagerWindow, loaded: AnalyticsScope) {
+  let leaving = false;
+  const leave = () => {
+    win.clarity?.("stop");
+    // The new page may already be on screen, so PostHog limits itself from here too.
+    win.uncoilSawPrivatePage = true;
+    leaving = true;
+  };
+  for (const method of ["pushState", "replaceState"] as const) {
     const original = win.history[method];
     win.history[method] = function (this: History, state: unknown, unused: string, address?: string | URL | null) {
-      if (address != null) {
-        const next = new URL(address, win.location.href);
-        if (isStricter(analyticsScope(next.pathname), loaded)) {
-          win.clarity?.("stop");
-          win.location[load](next.href);
-          return;
-        }
+      const next = new URL(address ?? "", win.location.href).href;
+      if (isStricter(scopeOf(win, next), loaded)) {
+        // A redirect right after a move continues that move, so it keeps the page being left in the history.
+        const load = method === "pushState" || leaving ? "assign" : "replace";
+        leave();
+        win.location[load](next);
+        return;
       }
       original.call(this, state, unused, address);
+      setPageAddress(win);
     };
   }
+  // Back and forward change the address first. This listener is added before the container's, so theirs never run.
+  win.addEventListener("popstate", (event) => {
+    if (!isStricter(scopeOf(win, win.location.href), loaded)) return;
+    event.stopImmediatePropagation();
+    leave();
+    win.location.reload();
+  }, true);
 }
 
 function loadTagManager(win: TagManagerWindow, containerId: string) {
-  const scope = currentScope(win);
+  const scope = scopeOf(win, win.location.href);
   if (scope === "none" || win.uncoilTagManagerScope) return;
   win.uncoilTagManagerScope = scope;
-  guardHistory(win, scope);
-  setPageAddress(win);
+  guardMoves(win, scope);
   const layer = (win.dataLayer ??= []);
-  // First in line, so it applies to events that were queued before the container loaded.
-  if (scope === "counts") layer.unshift({ "gtm.blocklist": BLOCKED_TAG_TYPES });
+  const waiting = layer.splice(0);
+  // First in line, so both apply to events that were queued before the container loaded.
+  if (scope === "counts") layer.push({ "gtm.blocklist": BLOCKED_TAG_TYPES });
+  setPageAddress(win);
+  layer.push(...waiting);
   layer.push({ "gtm.start": Date.now(), event: "gtm.js" });
   const script = win.document.createElement("script");
   script.async = true;
@@ -78,17 +94,9 @@ function loadTagManager(win: TagManagerWindow, containerId: string) {
  * much of it as the page allows. Returns a cleanup that cancels a load that has not started.
  */
 export function followPage(win: TagManagerWindow, containerId: string): () => void {
-  const scope = currentScope(win);
-  const loaded = win.uncoilTagManagerScope;
-  if (loaded) {
-    // Only the browser's back and forward buttons get here with a stricter page.
-    if (isStricter(scope, loaded)) {
-      win.clarity?.("stop");
-      win.location.reload();
-    } else setPageAddress(win);
-    return () => {};
-  }
-  if (scope === "none") return () => {};
+  const scope = scopeOf(win, win.location.href);
+  if (scope === "none") win.uncoilSawPrivatePage = true;
+  if (scope === "none" || win.uncoilTagManagerScope) return () => {};
 
   let cancelled = false;
   const load = () => { if (!cancelled) loadTagManager(win, containerId); };

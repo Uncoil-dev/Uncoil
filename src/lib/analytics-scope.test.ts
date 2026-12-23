@@ -56,6 +56,7 @@ function browser(start: string, referrer = "") {
   let url = new URL(start, ORIGIN);
   const scripts: { src: string }[] = [];
   const idle: (() => void)[] = [];
+  const popstate: ((event: unknown) => void)[] = [];
   const history = {
     pushState: vi.fn((_state: unknown, _unused: string, next?: string) => { url = new URL(next!, url); }),
     replaceState: vi.fn((_state: unknown, _unused: string, next?: string) => { url = new URL(next!, url); }),
@@ -67,18 +68,22 @@ function browser(start: string, referrer = "") {
   const win = {
     document: { readyState: "complete", referrer, createElement: () => ({}), head: { appendChild: (script: { src: string }) => scripts.push(script) } },
     requestIdleCallback: (run: () => void) => idle.push(run),
-    addEventListener: () => {},
+    addEventListener: (type: string, listener: (event: unknown) => void) => { if (type === "popstate") popstate.push(listener); },
     location, history,
     clarity: vi.fn(),
     dataLayer: [] as Record<string, unknown>[],
-    gtag: vi.fn(),
+    gtag: (...args: unknown[]) => { win.dataLayer.push({ gtag: args }); },
   };
   vi.stubGlobal("window", win);
   const render = () => { GoogleTagManager(); };
   const runIdle = () => idle.splice(0).forEach((run) => run());
   const blocked = () => win.dataLayer.findIndex((entry) => entry["gtm.blocklist"] === BLOCKED_TAG_TYPES);
   render();
-  return { win, scripts, render, runIdle, blocked, back: (path: string) => { url = new URL(path, url); render(); } };
+  return { win, scripts, render, runIdle, blocked, back: (path: string) => {
+    url = new URL(path, url);
+    let stopped = false;
+    for (const listener of popstate) if (!stopped) listener({ stopImmediatePropagation: () => { stopped = true; } });
+  } };
 }
 
 describe("tag manager", () => {
@@ -111,11 +116,12 @@ describe("tag manager", () => {
     ["/demo/project", `${ORIGIN}/dashboard/p1/runs/r1?q=text`],
   ])("keeps app addresses from the tags on %s", (path, referrer) => {
     const { win, runIdle, blocked } = browser(path, referrer);
+    win.dataLayer.push({ event: "waiting" });
     runIdle();
     expect(blocked()).toBe(0);
-    const [command, values] = win.gtag.mock.calls[0];
-    expect(command).toBe("set");
-    expect(JSON.stringify(values)).not.toMatch(/p1|r1|text/);
+    expect((win.dataLayer[1].gtag as unknown[])[0]).toBe("set");
+    expect(win.dataLayer[2]).toEqual({ event: "waiting" });
+    expect(JSON.stringify(win.dataLayer)).not.toMatch(/p1|r1|text/);
   });
 
   it("drops a load that was waiting when the visitor moves to a customer page", () => {
@@ -127,20 +133,29 @@ describe("tag manager", () => {
   });
 
   it("turns a move to a stricter page into a full page load the loaded tags never see", () => {
-    for (const [from, to] of [["/demo/project", "/dashboard/p1/runs/r1"], ["/pricing", "/tools/log-scrubber"], ["/onboarding/install", "/dashboard/p1/runs/r1"]]) {
+    for (const [from, to] of [["/demo/project", "/dashboard/p1/runs/r1"], ["/pricing", "/tools/log-scrubber"], ["/onboarding/install", "/dashboard/p1/runs/r1"], ["/", "/cloud?next=%2Fdashboard%2Fp1"]]) {
       const { win, runIdle } = browser(from);
       const { pushState, replaceState } = win.history;
       runIdle();
       win.history.pushState(null, "", to);
-      win.history.replaceState(null, "", to);
       expect(pushState).not.toHaveBeenCalled();
       expect(replaceState).not.toHaveBeenCalled();
       expect(win.clarity).toHaveBeenCalledWith("stop");
       expect(win.location.assign).toHaveBeenCalledWith(`${ORIGIN}${to}`);
-      expect(win.location.replace).toHaveBeenCalledWith(`${ORIGIN}${to}`);
-      win.history.pushState(null, "", `${from}?tab=2`);
-      expect(pushState).toHaveBeenCalledTimes(1);
+      // A redirect during the load goes on with it instead of replacing the page being left.
+      win.history.replaceState(null, "", to);
+      expect(win.location.assign).toHaveBeenCalledTimes(2);
+      expect(win.location.replace).not.toHaveBeenCalled();
     }
+  });
+
+  it("leaves moves between equally open pages to the router", () => {
+    const { win, runIdle } = browser("/pricing");
+    const { pushState } = win.history;
+    runIdle();
+    win.history.pushState(null, "", "/blog?page=2");
+    expect(pushState).toHaveBeenCalledTimes(1);
+    expect(win.location.assign).not.toHaveBeenCalled();
   });
 
   it("records nothing after a customer page was open, and reloads when the back button returns to it", () => {
@@ -149,7 +164,10 @@ describe("tag manager", () => {
     render();
     runIdle();
     expect(blocked()).toBe(0);
+    const tag = vi.fn();
+    win.addEventListener("popstate", tag);
     back("/dashboard/p1");
+    expect(tag).not.toHaveBeenCalled();
     expect(win.location.reload).toHaveBeenCalledTimes(1);
   });
 });

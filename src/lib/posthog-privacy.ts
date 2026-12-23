@@ -44,7 +44,7 @@ export function posthogOptions(host: string, getPage: () => Page): Partial<PostH
     before_send: (event: CaptureResult | null) => {
       if (!event) return null;
       const page = getPage();
-      limited ||= analyticsScope(page.pathname) !== "full";
+      limited ||= analyticsScope(page.pathname) !== "full" || (globalThis as { uncoilSawPrivatePage?: boolean }).uncoilSawPrivatePage === true;
       let properties = event.properties;
       if (limited) {
         if (event.event.startsWith("$") && !BUILT_IN_EVENTS.has(event.event)) return null;

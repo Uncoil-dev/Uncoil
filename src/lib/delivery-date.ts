@@ -4,7 +4,7 @@ import { answerAndTools, type GroundingSpan } from "./answer-grounding.ts";
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
 // 2026-12-29, 29 Dec 2026 or Dec 29. Dates such as 04/05 are left out, since they read differently per country.
-const DATE = `\\b(?:(\\d{4})-(\\d{2})-(\\d{2})(?!\\d)|(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${MONTH}(?:,? (\\d{4}))?|${MONTH} (\\d{1,2})(?:st|nd|rd|th)?\\b(?:,? (\\d{4}))?)`;
+const DATE = `\\b(?:(\\d{4})-(\\d{2})-(\\d{2})(?!\\d)|(\\d{1,2})(?:[snrt][tdh])?(?: of)? ${MONTH}(?:,? (\\d{4}))?|${MONTH} (\\d{1,2})(?:[snrt][tdh])?\\b(?:,? (\\d{4}))?)`;
 const DATES = new RegExp(DATE, "gi");
 const DAY_MS = 86_400_000;
 

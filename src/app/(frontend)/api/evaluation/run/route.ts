@@ -111,7 +111,7 @@ export async function POST(request: NextRequest) {
     await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: failed ? "partial" : "completed" });
     return Response.json({ ok: true, failed });
   } catch (error) {
-    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error: error instanceof Error ? error.message : "Evaluation run failed" });
+    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error: error instanceof Error ? error.message : "Evaluation run failed" }).catch(() => {});
     return Response.json({ error: error instanceof Error ? error.message : "Evaluation run failed" }, { status: error instanceof OutOfAiError ? error.status : 502 });
   }
 }

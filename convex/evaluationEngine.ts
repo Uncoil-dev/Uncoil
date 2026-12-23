@@ -28,15 +28,16 @@ const MAX_ROW_BYTES = 10_000_000;
 /**
  * Leaves out results and scores on test sets the person may not open, because an explanation can quote the row it is
  * about. Rows are only looked up when the project has such a set. Past the limit, what was not looked up is left out.
+ * `alreadyRead` is what the query read besides these rows, in bytes.
  */
-export async function readableResults<Row extends { projectId: Id<"projects">; datasetItemId?: Id<"datasetItems"> }>(ctx: QueryCtx, rows: Row[], identity: { subject: string }) {
+export async function readableResults<Row extends { projectId: Id<"projects">; datasetItemId?: Id<"datasetItems"> }>(ctx: QueryCtx, rows: Row[], identity: { subject: string }, alreadyRead = 0) {
   const first = rows.find((row) => row.datasetItemId);
   if (!first) return rows;
   const datasets = await ctx.db.query("datasets").withIndex("by_projectId", (q) => q.eq("projectId", first.projectId)).collect();
   const open = new Set(datasets.filter((dataset) => canAccessDataset(dataset, identity)).map((dataset) => dataset._id));
   if (open.size === datasets.length) return rows;
   const readable = new Map<string, boolean>();
-  let bytes = rows.reduce((sum, row) => sum + getDocumentSize(row), 0);
+  let bytes = alreadyRead + rows.reduce((sum, row) => sum + getDocumentSize(row), 0);
   for (const { datasetItemId } of rows) {
     if (!datasetItemId || readable.has(datasetItemId) || bytes > MAX_ROW_BYTES) continue;
     const item = await ctx.db.get(datasetItemId);
@@ -107,7 +108,7 @@ export const overview = query({
       resultCount: results.length,
       passRate: results.length ? passed / results.length : null,
       recentJobs: jobs.slice(0, 8),
-      recentResults: await readableResults(ctx, results.slice(0, 20), identity),
+      recentResults: await readableResults(ctx, results.slice(0, 20), identity, [...allJobs, ...results].reduce((sum, row) => sum + getDocumentSize(row), 0)),
       recentMonitors: monitors.slice(0, 20),
       recentSuites: suites.slice(0, 20),
     };

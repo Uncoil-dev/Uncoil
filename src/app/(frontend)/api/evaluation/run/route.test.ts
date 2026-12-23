@@ -61,6 +61,15 @@ describe("POST /api/evaluation/run", () => {
     expect(model).not.toHaveBeenCalled();
   });
 
+  it("does not blame the role when the start fails for someone who may edit", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async (_name: unknown, args: object) => ("jobId" in args ? { job: { status: "queued", prompt: "Say hi" }, items: [], evaluators: [] } : "jobSecret" in args ? null : { canChange: true })), mutation: vi.fn(async () => { throw new Error("backend down"); }) });
+    const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(503);
+  });
+
   it("answers 429 with the reason when the day's free AI is used up, and calls no model", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const model = vi.fn();

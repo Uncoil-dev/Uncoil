@@ -309,6 +309,31 @@ test("a long list of scores on large test rows stays within what one query may r
   expect((await list("teammate")).filter((score) => score.name === "restricted")).toEqual([]);
 });
 
+test("the evaluation overview stays within what one query may read next to long prompts and large rows", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const by = { projectId, createdBy: "owner", createdAt: 1 };
+  const datasetId = await t.run(async (ctx) => {
+    await ctx.db.insert("datasets", { ...by, name: "Closed", access: "restricted", updatedAt: 1 });
+    return ctx.db.insert("datasets", { ...by, name: "Open", updatedAt: 1 });
+  });
+  for (let batch = 0; batch < 5; batch++) await t.run(async (ctx) => {
+    for (let i = 0; i < 10; i++) await ctx.db.insert("evaluationJobs", { ...by, mode: "offline", status: "completed", prompt: "a".repeat(130_000), itemCount: 0, completedCount: 0, failedCount: 0 });
+  });
+  const { evaluatorId, jobId } = await t.run(async (ctx) => ({
+    evaluatorId: await ctx.db.insert("evaluators", { ...by, name: "Judge", type: "code", criteria: "not_empty", active: true, updatedAt: 1 }),
+    jobId: (await ctx.db.query("evaluationJobs").first())!._id,
+  }));
+  for (let i = 0; i < 20; i++) await t.run(async (ctx) => {
+    // A whole number of the int64 kind can be stored too, and JSON has no form for it.
+    const datasetItemId = await ctx.db.insert("datasetItems", { projectId, datasetId, input: "a".repeat(700_000), metadata: { n: BigInt(5) }, createdAt: 1 });
+    await ctx.db.insert("evaluationResults", { projectId, jobId, evaluatorId, evaluatorVersion: 1, datasetItemId, value: true, dataType: "boolean", status: "passed", createdAt: 1 });
+  });
+  const overview = await t.withIdentity({ subject: "teammate", orgId: "org" }).query(api.evaluationEngine.overview, { projectId });
+  expect(overview?.jobCount).toBe(50);
+  expect(overview?.recentResults.length).toBeGreaterThan(0);
+});
+
 test("viewers and annotators cannot change datasets or evaluation setup; annotators may queue and score", async () => {
   const { t, projectId } = await setup();
   for (const orgRole of ["annotator", "org:viewer"]) {

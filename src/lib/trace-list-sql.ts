@@ -17,16 +17,21 @@ const MESSAGE_LISTS = ["", ", 'messages'", ", 'contents'", ", 'input'", ", 1", "
 /** The text of one message, from `content` or `parts`: a string, or its text parts joined. Images, files and tool results have no text. */
 const MESSAGE_TEXT = `if(JSONType(m, 'content') = 'String', JSONExtractString(m, 'content'), arrayStringConcat(arrayFilter(t -> t != '', arrayMap(p -> if(JSONType(p) = 'String', JSONExtractString(p), JSONExtractString(p, 'text')), arrayConcat(JSONExtractArrayRaw(m, 'content'), JSONExtractArrayRaw(m, 'parts')))), '\\n'))`;
 const TOOL_RESULTS_ONLY = `(notEmpty(JSONExtractArrayRaw(m, 'content')) AND arrayAll(p -> JSONExtractString(p, 'type') = 'tool_result', JSONExtractArrayRaw(m, 'content')))`;
+const FROM_USER = `(lowerUTF8(JSONExtractString(m, 'role')) IN ('user', 'human') OR JSONExtractString(m, 'type') = 'human')`;
+const FROM_MODEL = `(lowerUTF8(JSONExtractString(m, 'role')) IN ('assistant', 'model', 'ai') OR JSONExtractString(m, 'type') = 'ai')`;
+const CALLS_TOOL = `(notEmpty(JSONExtractArrayRaw(m, 'tool_calls')) OR arrayExists(p -> JSONExtractString(p, 'type') IN ('tool_use', 'tool-call') OR JSONHas(p, 'functionCall'), arrayConcat(JSONExtractArrayRaw(m, 'content'), JSONExtractArrayRaw(m, 'parts'))))`;
 /**
  * The newest message a user wrote in a stored chat, or the payload itself when it is no chat or that message has no text
- * to show (only an image, or a payload the SDK cut short). An older message is never shown in its place.
+ * to show (only an image, a payload the SDK cut short, or history that ends on an answer). An older message is never shown in its place.
  */
 export function latestUserTextSql(payload: string) {
   const lists = MESSAGE_LISTS.map((path) => `JSONExtractArrayRaw(j${path})`).join(", ");
   const chat = `arrayFirst(l -> notEmpty(l) AND arrayAll(m -> JSONExtractString(m, 'role') != '' OR JSONExtractString(m, 'type') IN ('human', 'ai', 'system', 'tool'), l), [${lists}])`;
-  const newest = `arrayLast(m -> (JSONExtractString(m, 'role') = 'user' OR JSONExtractString(m, 'type') = 'human') AND NOT ${TOOL_RESULTS_ONLY}, ${chat})`;
+  // The last turn that holds text or comes from the user. A chat that ends on an answer is history, passed next to a new question.
+  const last = `arrayLast(m -> ${FROM_USER} AND NOT ${TOOL_RESULTS_ONLY} OR ${FROM_MODEL} AND ${MESSAGE_TEXT} != '' AND NOT ${CALLS_TOOL}, ${chat})`;
+  const newest = `arrayFirst(m -> ${FROM_USER}, [${last}])`;
   const text = `arrayMap(m -> ${MESSAGE_TEXT}, [${newest}])[1]`;
-  return `arrayMap(j -> if(NOT match(j, '^\\\\s*[\\\\[{]') OR trimBoth(${text} AS found) = '', j, found), [${payload}])[1]`;
+  return `arrayMap(j -> if(NOT match(j, '^\\\\s*[\\\\[{]') OR NOT match(${text} AS found, '\\\\S'), j, found), [${payload}])[1]`;
 }
 
 /** A step that failed; the same rule as a trace's errorCount. */

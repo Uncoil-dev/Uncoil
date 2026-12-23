@@ -1,11 +1,11 @@
 import { isSilentTurn } from "./otel-livekit.ts";
 import { cameBackEmpty, toolsToldTo } from "./otel-pipecat.ts";
 
-type Kind = "requests" | "answers" | "words" | "spoken";
+type Kind = "requests" | "answers" | "words" | "spoken" | "turns";
 
 /**
  * What a step says about the call: one try at a model request, an answer that came another way (a speech-to-speech model,
- * or an agent's own code in place of the model), words of the caller, or text the agent spoke.
+ * or an agent's own code in place of the model), words of the caller, text the agent spoke, or a turn.
  */
 function kindOf(scope: string, span: Span): Kind | undefined {
   const has = (key: string) => span.attributes?.some((item) => item.key === key && item.value?.stringValue);
@@ -15,6 +15,7 @@ function kindOf(scope: string, span: Span): Kind | undefined {
     if (span.name === "tts") return has("text") ? "spoken" : undefined;
     return span.name === "stt" && has("transcript") ? "words" : undefined;
   }
+  if (scope === "pipecat.turn") return span.name === "turn" ? "turns" : undefined;
   if (scope !== "livekit-agents") return undefined;
   if (span.name === "llm_request_run") return "requests";
   // A node whose model failed ends like any other, but only one that answered has text or a time to the first word.
@@ -33,18 +34,22 @@ type ResourceSpans = { scopeSpans?: { scope?: { name?: string }; spans?: Span[] 
 /**
  * `tools` has the request that first reported each tool call, and `asked` is set after the first request. `answered` and
  * `failed` are when the latest answer and the latest failed model request started, and `words` when the caller spoke
- * after that answer. `empty` is the latest request that came back with nothing, and `spoke` when the agent last spoke.
+ * after that answer. `empty` is the latest request that came back with nothing, `spoke`
+ * when the agent last spoke, and `turnEnd` when the last turn ended.
  */
-type State = { tools: Record<string, string>; asked?: boolean; answered?: number; failed?: number; words: number[]; empty?: { at: number; end: number }; spoke?: number };
+type State = { tools: Record<string, string>; asked?: boolean; answered?: number; failed?: number; words: number[]; empty?: { at: number; end: number }; spoke?: number; turnEnd?: number };
 type Steps = Record<Kind, Span[]>;
 const MAX_WORDS = 200;
-/** In nanoseconds. A request that was open when the caller hung up ends with the call, one the model refused ends before. */
-const LEFT_WAITING = 2e9;
+/**
+ * In nanoseconds. A request that was open when the caller hung up ends together with the turn, one the model refused ends
+ * before it. The call itself can end much later, once the agent has saved its notes.
+ */
+const LEFT_WAITING = 5e8;
 
 export type CallMemory = {
   toolOwner: (traceId: string, toolCallId: string) => string | undefined;
-  /** Why nobody answered what the caller said last, for a call that ended at this moment. Undefined when somebody did. */
-  unanswered: (traceId: string, endedAt: number) => string | undefined;
+  /** Why nobody answered what the caller said last. Undefined when somebody did. */
+  unanswered: (traceId: string) => string | undefined;
 };
 
 function parse(state: string | null): State | undefined {
@@ -61,7 +66,7 @@ const endOf = (span: Span) => Number(span.endTimeUnixNano ?? 0) || 0;
 const later = (a: number | undefined, b: number) => Math.max(a ?? b, b);
 
 /** Adds the steps of one export to what earlier exports of the call left behind. The same export again changes nothing. */
-function withSteps(known: State | undefined, { requests, answers, words, spoken }: Steps): State {
+function withSteps(known: State | undefined, { requests, answers, words, spoken, turns }: Steps): State {
   const state: State = { ...known, tools: { ...known?.tools }, words: [...(known?.words ?? []), ...words.map(startOf)] };
   for (const span of requests) {
     // A model has to ask for a tool first, so what the first request already holds comes from before this call.
@@ -77,6 +82,7 @@ function withSteps(known: State | undefined, { requests, answers, words, spoken 
   }
   for (const span of answers) if (span.status?.code !== ERROR_STATUS) state.answered = later(state.answered, startOf(span));
   for (const span of spoken) state.spoke = later(state.spoke, startOf(span));
+  for (const span of turns) state.turnEnd = later(state.turnEnd, endOf(span));
   state.words = [...new Set(state.words)].filter((at) => at > (state.answered ?? -1)).sort((a, b) => a - b).slice(0, MAX_WORDS);
   return state;
 }
@@ -85,12 +91,14 @@ function withSteps(known: State | undefined, { requests, answers, words, spoken 
  * A failed request alone doesn't mean silence: LiveKit keeps testing a broken model while its backup answers, and some
  * agents ask a second model on the side. So the caller must have spoken after the last request that worked.
  */
-function unanswered({ answered, failed, words, empty, spoke }: State, endedAt: number): string | undefined {
+function unanswered({ answered, failed, words, empty, spoke, turnEnd }: State): string | undefined {
   const leftOpen = (at: number) => answered === undefined || (words.length > 0 && words[0] <= at);
   if (failed !== undefined && leftOpen(failed)) return "The call ended on a failed model request.";
   // Someone who talks on cancels the request, and it ends just as empty. So nothing may have been said after it.
   const wasLast = empty && !words.some((at) => at > empty.at) && (spoke ?? 0) <= empty.at;
-  return wasLast && leftOpen(empty.at) && endedAt - empty.end >= LEFT_WAITING ? "The call ended on a model request that brought no answer." : undefined;
+  // An agent that greeted someone who never spoke owes no answer.
+  const wasOwed = words.length > 0 || spoke === undefined;
+  return wasLast && wasOwed && leftOpen(empty.at) && (turnEnd ?? 0) - empty.end >= LEFT_WAITING ? "The call ended on a model request that brought no answer." : undefined;
 }
 
 /**
@@ -105,7 +113,7 @@ export async function rememberCalls(resourceSpans: ResourceSpans[], update: (tra
       const kind = kindOf(scope?.name ?? "", span);
       // The step that ends a call needs what is known of it. LiveKit Cloud puts a step only LiveKit gets around that one.
       if (!kind && span.parentSpanId && span.name !== "agent_session") continue;
-      const steps = traces.get(span.traceId) ?? { requests: [], answers: [], words: [], spoken: [] };
+      const steps = traces.get(span.traceId) ?? { requests: [], answers: [], words: [], spoken: [], turns: [] };
       traces.set(span.traceId, steps);
       if (kind) steps[kind].push(span);
     }
@@ -122,9 +130,9 @@ export async function rememberCalls(resourceSpans: ResourceSpans[], update: (tra
   }));
   return {
     toolOwner: (traceId, id) => states.get(traceId)?.tools[id],
-    unanswered: (traceId, endedAt) => {
+    unanswered: (traceId) => {
       const state = states.get(traceId);
-      return state && unanswered(state, endedAt);
+      return state && unanswered(state);
     },
   };
 }
@@ -132,7 +140,7 @@ export async function rememberCalls(resourceSpans: ResourceSpans[], update: (tra
 /** Fails the step that ends a call nobody answered at the end. Pipecat and LiveKit end such a call like any other. */
 export function failUnanswered<S extends Span, T extends { scopeSpans?: { scope?: { name?: string }; spans?: S[] }[] }>(resourceSpans: T[], memory: CallMemory): T[] {
   const read = (span: S): S => {
-    const reason = span.parentSpanId || span.status?.code === ERROR_STATUS ? undefined : memory.unanswered(span.traceId, endOf(span));
+    const reason = span.parentSpanId || span.status?.code === ERROR_STATUS ? undefined : memory.unanswered(span.traceId);
     if (!reason) return span;
     const exception = { name: "exception", attributes: [{ key: "exception.type", value: { stringValue: "no_answer" } }] };
     return { ...span, status: { code: ERROR_STATUS, message: reason }, events: [...(Array.isArray(span.events) ? span.events : []), exception] };

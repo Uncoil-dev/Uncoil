@@ -230,11 +230,12 @@ export interface OrchestrateOptions<T> {
 }
 
 /** Shared by all steps of a run: the error of its last streamed model call, until a later model call works. */
-type BrokenStream = { error?: { cause: unknown } };
+type BrokenStream = { error?: Error };
 
 /** True when the agent gave no answer of its own: nothing at all, or a chat response that only carries the stream's error. */
 function hasNoAnswer(output: unknown): boolean {
   if (output === undefined || output === null) return true;
+  if (Array.isArray(output)) return output.every(hasNoAnswer); // the items of an agent that streams its answer
   if (typeof output !== 'string') return false;
   return !output.trim() || (/^data: ?\{"type":"error"/m.test(output) && !/^data: ?\{"type":"text-delta"/m.test(output));
 }
@@ -1403,7 +1404,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       if (guard?.stopped && options.root && !guard.ranPastStop(result)) throw new GuardStopError(guard.stopped);
       // `streamText` reports a model error through onError and ends its text normally, so the run would look fine.
       const broken = options.root && !step.metadata.cancelled && hasNoAnswer(step.output) ? brokenStream?.error : undefined;
-      if (broken) finish(broken.cause ?? new Error('Stream failed'));
+      if (broken) finish(broken);
       else finish();
       return result;
     } catch (caught) {
@@ -1540,7 +1541,7 @@ function isStreamedResponse(value: unknown): value is Response {
 }
 
 /** Whether a signal was aborted by someone leaving. A timeout, or an abort with the app's own error, is a failure. */
-function wasAborted(value: unknown) {
+export function wasAborted(value: unknown) {
   return typeof AbortSignal === 'function' && value instanceof AbortSignal && value.aborted && /abort/i.test(String(value.reason?.name));
 }
 

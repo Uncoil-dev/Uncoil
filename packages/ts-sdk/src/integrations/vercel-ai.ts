@@ -1,5 +1,5 @@
-import { currentTraceContext } from "../index";
-import { observation, type IntegrationOptions } from "./observation";
+import { currentTraceContext, wasAborted } from "../index";
+import { errorField, observation, type IntegrationOptions } from "./observation";
 
 type Value = Record<string, any>; // The AI SDK changes its result shapes between versions, so these are read defensively.
 
@@ -45,6 +45,13 @@ function finishReasonOf(value: unknown): string | undefined {
 }
 function tagTruncated(obs: { data: { tags?: string[] } }, reason: string | undefined) {
   if (reason === "length" && !obs.data.tags?.includes("truncated")) obs.data.tags = [...(obs.data.tags ?? []), "truncated"];
+}
+
+/** Notes on the run that its streamed call failed. Someone stopping the answer is not a failure. */
+function noteFailure(run: { error?: Error } | undefined, cause: unknown, params: any) {
+  if (!run || wasAborted(params?.abortSignal)) return;
+  // Providers also send their error as a plain object.
+  run.error = cause instanceof Error ? cause : Object.assign(new Error(errorField(cause, "message") ?? String(cause)), { name: errorField(cause, "name") ?? "Error" });
 }
 
 function textOf(result: Value): string {
@@ -105,7 +112,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}): AiSdkMiddlew
       try {
         result = await doStream();
       } catch (error) {
-        if (run) run.error = { cause: error };
+        noteFailure(run, error, params);
         obs.finish(undefined, error);
         throw error;
       }
@@ -133,7 +140,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}): AiSdkMiddlew
           } else if (part?.type === "error") {
             broken = true;
             const error = part.error ?? new Error("Stream failed");
-            if (run) run.error = { cause: error };
+            noteFailure(run, error, params);
             record();
             obs.finish(text, error);
           }

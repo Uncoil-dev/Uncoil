@@ -107,12 +107,13 @@ describe("a run whose streamed answer never came", () => {
   const fails = async () => { throw new Error("model is down"); };
   const breaks = streamOf([{ type: "error", error: new Error("model is down") }]);
   const works = streamOf([{ type: "text-delta", delta: "hi" }]);
-  const stream = async (doStream: () => Promise<any>) => {
-    try { await drain((await middleware().wrapStream({ model, params: {}, doStream })).stream); } catch { /* as streamText does */ }
+  const stream = async (doStream: () => Promise<any>, params = {}) => {
+    try { await drain((await middleware().wrapStream({ model, params, doStream })).stream); } catch { /* as streamText does */ }
   };
-  const root = async (agent: () => Promise<unknown>) => {
-    const answer = await traceAgent(agent, { apiKey: KEY, name: "bot" })();
+  const root = async (agent: () => unknown) => {
+    const answer = await (traceAgent(agent as () => Promise<unknown>, { apiKey: KEY, name: "bot" })() as unknown);
     if (answer instanceof Response) await answer.text();
+    else if (answer && typeof answer === "object") for await (const _ of answer as AsyncIterable<unknown>);
     await flush();
     return sent.find((s) => s.toolName === "bot")!;
   };
@@ -122,6 +123,8 @@ describe("a run whose streamed answer never came", () => {
     ["the call fails and the text is empty", async () => { await stream(fails); return ""; }],
     ["the call fails and nothing is returned", async () => { await stream(fails); }],
     ["the stream breaks", async () => { await stream(breaks); return ""; }],
+    ["the provider sends its error as a plain object", async () => { await stream(streamOf([{ type: "error", error: { message: "model is down", type: "server_error" } }])); }],
+    ["a generator yields nothing", async function* () { await stream(fails); yield ""; }],
     ["a chat response carries the error", async () => { await stream(fails); return chat({ type: "start" }, { type: "error", errorText: "An error occurred." }); }],
   ])("is failed when %s", async (_name, agent) => {
     expect(await root(agent)).toMatchObject({ spanType: "error", errorMessage: "model is down" });
@@ -130,6 +133,7 @@ describe("a run whose streamed answer never came", () => {
   it.each([
     ["a retry worked", async () => { await stream(fails); await stream(works); return ""; }],
     ["a generate call after it worked", async () => { await stream(fails); await middleware().wrapGenerate({ model, params: {}, doGenerate: async () => ({ text: "hi" }) }); }],
+    ["the user stopped it", async () => { await stream(fails, { abortSignal: AbortSignal.abort() }); return ""; }],
     ["the agent has another answer", async () => { await stream(fails); return "Please try again later."; }],
     ["a chat response has text", async () => { await stream(fails); return chat({ type: "text-delta", delta: "Please try again later." }); }],
   ])("is not failed when %s", async (_name, agent) => {

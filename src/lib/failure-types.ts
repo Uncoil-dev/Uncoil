@@ -1,5 +1,6 @@
 import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch } from "./answer-grounding.ts";
 import { failedStepIds } from "./failed-steps.ts";
+import { findDeliveryDateMismatch } from "./delivery-date.ts";
 import { falseDoneClaim, ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
@@ -17,7 +18,7 @@ export const FAILURE_TYPES = [
   { id: "bad_output_format", name: "Bad output format", definition: "The answer didn't parse or didn't match the expected shape.", aiOnly: false },
   { id: "claimed_tool_missing", name: "Named a tool that didn't run", definition: "The answer says it used a named tool, but no step for that tool ran in the run.", aiOnly: false },
   { id: "claimed_without_doing", name: "Unconfirmed action", definition: "The answer reports an action that the recorded steps do not confirm.", aiOnly: false },
-  { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit or price that differs from the one a tool returned for the same thing. Not confirmed: check the answer before acting on it.", aiOnly: false },
+  { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit, price or delivery date that differs from the one a tool returned for the same thing. Not confirmed: check the answer before acting on it.", aiOnly: false },
   { id: "answered_without_results", name: "Answered after an empty search", definition: "Every lookup before the answer found nothing, but the answer still gives specific figures that appear nowhere in the run.", aiOnly: false },
   { id: "unsupported_reference", name: "Made-up link, ID or source", definition: "The answer gives a link, an ID such as a tracking number, or a cited source that is in nothing the model was given and no step returned.", aiOnly: false },
   { id: "gave_up", name: "Gave up", definition: "The run ended with no answer, or with a refusal.", aiOnly: false },
@@ -183,6 +184,11 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
     const tool = mismatch.tool.toolName || "A tool";
     return { ...label("possible_wrong_answer", false, mismatch.answer.spanId, `Not confirmed: ${tool} returned one ${what} and the final answer states a different one`),
       certainty: "suspected", relatedStepIds: [mismatch.tool.spanId] };
+  }
+  const date = findDeliveryDateMismatch(spans);
+  if (date) {
+    return { ...label("possible_wrong_answer", false, date.answer.spanId, `Not confirmed: ${date.tool.toolName || "A tool"} returned one delivery date and the final answer states a different one`),
+      certainty: "suspected", relatedStepIds: [date.tool.spanId] };
   }
   const empty = findEmptySearchAnswer(spans);
   if (empty) {

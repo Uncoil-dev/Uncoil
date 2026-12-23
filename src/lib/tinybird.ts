@@ -924,6 +924,14 @@ export const errorEnds = (text: string) => `if(lengthUTF8(${text}) > 8000, conca
 /** Goes first when a group's example is picked: a caller who was told it worked needs a call back, which one newer call without the claim must not hide. */
 const TOLD_CALLER = `endsWith(errorMessage, '${TOLD_IT_WORKED}')`;
 
+const SAMPLE_MAX = 300;
+/** The start of a long error. A claim made to the caller comes last and decides the advice, so it is kept. */
+function shortSample(text: string) {
+  if (text.length <= SAMPLE_MAX || !text.endsWith(TOLD_IT_WORKED)) return text.slice(0, SAMPLE_MAX);
+  const ending = `… ${TOLD_IT_WORKED}`;
+  return text.slice(0, SAMPLE_MAX - ending.length) + ending;
+}
+
 export const ERROR_GROUP_DEFAULT_LIMIT = 20;
 /** Most error groups one request can return, however many are asked for. */
 export const ERROR_GROUP_MAX_LIMIT = 100;
@@ -958,7 +966,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     total: Number(rows[0]?.totalGroups ?? 0),
     groups: rows.map((row) => ({ ...row, sample: dropCutWords(String(row.sample ?? "")) })).map((row): ErrorGroup => ({
       id: row.id, tool: row.tool, errorType: row.errorType, // `message` was the grouping key; people get the newest example in words. The id stays built from the key.
-      message: readableError(row.sample) || row.message, sample: row.sample.slice(0, 300), sampleRunId: row.sampleRunId || undefined,
+      message: readableError(row.sample) || row.message, sample: shortSample(row.sample), sampleRunId: row.sampleRunId || undefined,
       count: Number(row.count), traces: Number(row.traces), recoveredTraces: Number(row.recoveredTraces ?? 0), runningTraces: Number(row.runningTraces ?? 0), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
     })),
   };

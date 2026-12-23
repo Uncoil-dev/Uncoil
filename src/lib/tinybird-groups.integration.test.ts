@@ -80,6 +80,17 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     expect(suggestGroupFix(groups[0])?.fix).toContain("Contact each affected caller");
   });
 
+  it("keeps what the agent claimed when the reason before it is long", async () => {
+    const project = "proj_long_reason_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const message = `${"The calendar did not answer ".repeat(12).slice(0, 290)}. The agent told the caller it was done.`;
+    await insert([{ run: "l1", session: "", user: "", cost: 0, at: 2, type: "error", tool: "book_slot", err: "x" }], project);
+    await run(`ALTER TABLE spans UPDATE errorMessage = '${message}' WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const { groups } = await traceErrorGroups(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 86_400_000), to: String(NOW + 60_000) }), NOW));
+    expect(groups[0]!.sample.length).toBeLessThanOrEqual(300);
+    expect(suggestGroupFix(groups[0])?.fix).toContain("Contact each affected caller");
+  });
+
   const filters = (extra: Record<string, string> = {}) => parseGroupFilters(new URLSearchParams({ from: String(NOW - 90 * 86_400_000), to: String(NOW), ...extra }), NOW);
 
   it("groups steps into sessions, ignoring steps with no session id and other projects", async () => {

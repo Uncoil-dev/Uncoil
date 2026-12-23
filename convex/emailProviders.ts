@@ -13,6 +13,9 @@
  * sends of Resend's day and month to account mail (sign-up links, resets, invites, alert rules): near
  * the cap it goes straight to Brevo, or is skipped when Brevo is not set up.
  *
+ * Resend stores every email in the United States; Brevo stores them in the EU. With ERROR_EMAILS_VIA_BREVO=1 an
+ * email that quotes a customer's error text goes through Brevo first, and Resend only ever gets the version without it.
+ *
  * Plain module with no Convex imports, so the web app can share it.
  */
 
@@ -25,6 +28,8 @@ export type OutgoingEmail = {
   replyTo?: string;
   idempotencyKey?: string;
   headers?: Record<string, string>;
+  /** The same email without the customer's error text. Set only on emails that quote it. */
+  withoutErrorText?: { subject: string; html: string; text: string };
 };
 
 export type EmailProvider = "resend" | "brevo";
@@ -129,6 +134,7 @@ export async function deliverEmail(email: OutgoingEmail, env: Env = process.env,
   const resendKey = env.RESEND_API_KEY;
   const brevoKey = env.BREVO_API_KEY;
   if (!resendKey && !brevoKey) return { ok: false, notConfigured: true, error: "Email is not set up" };
+  if (email.withoutErrorText && env.ERROR_EMAILS_VIA_BREVO === "1") return deliverErrorEmail(email, email.withoutErrorText, env, doFetch, priority);
   if (resendKey && priority === "routine" && nearResendCap(await readResendUsage(env, doFetch), reserveFrom(env))) {
     if (!brevoKey) {
       console.warn("[email] resend is near its cap, routine email skipped:", email.subject);
@@ -152,4 +158,18 @@ export async function deliverEmail(email: OutgoingEmail, env: Env = process.env,
   if (outcome.ok) return outcome;
   console.error("[email] brevo failed", outcome.status ?? "network");
   return maybeSent ? { ...outcome, maybeSent } : outcome;
+}
+
+/** Brevo gets the full email. If it can't take it, Resend sends the version without the error text. */
+async function deliverErrorEmail(email: OutgoingEmail, withoutErrorText: NonNullable<OutgoingEmail["withoutErrorText"]>, env: Env, doFetch: Fetch, priority: EmailPriority): Promise<EmailOutcome> {
+  let maybeSent = false;
+  if (env.BREVO_API_KEY) {
+    const first = await sendWithBrevo(email, env.BREVO_API_KEY, doFetch);
+    if (first.ok) return first;
+    console.error("[email] brevo failed", first.status ?? "network");
+    if (!env.RESEND_API_KEY) return first;
+    maybeSent = first.maybeSent === true;
+  }
+  const second = await deliverEmail({ ...email, ...withoutErrorText, withoutErrorText: undefined }, { ...env, BREVO_API_KEY: undefined }, doFetch, priority);
+  return !second.ok && maybeSent ? { ...second, maybeSent } : second;
 }

@@ -249,3 +249,41 @@ test("routine email sends as usual when the count cannot be read", async () => {
   expect(await sendEmail({ ...email, priority: "routine" })).toEqual({ ok: true, status: 200 });
   expect(sentTo(fetchMock)).toEqual(["https://api.resend.com/usage", "https://api.resend.com/emails"]);
 });
+
+const errorEmail = { ...email, text: "Error: card of Ann declined", html: "<p>card of Ann declined</p>", withoutErrorText: { subject: "s", text: "Open the run", html: "<p>Open the run</p>" } };
+
+test("an email with a customer's error text goes through Brevo only when that is switched on", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => reply(200, "{}"));
+  expect((await sendEmail(errorEmail)).ok).toBe(true);
+  expect(sentTo(fetchMock)).toEqual(["https://api.resend.com/emails"]);
+  fetchMock.mockClear();
+  vi.stubEnv("ERROR_EMAILS_VIA_BREVO", "1");
+  expect((await sendEmail({ ...errorEmail, priority: "routine" })).ok).toBe(true);
+  expect(sentTo(fetchMock)).toEqual(["https://api.brevo.com/v3/smtp/email"]);
+  expect(String(fetchMock.mock.calls[0][1]?.body)).toContain("card of Ann declined");
+});
+
+test.each([["refuses the email", "xkeysib_test"], ["has no key", ""]])("Resend never gets the error text when Brevo %s", async (_, brevoKey) => {
+  vi.stubEnv("ERROR_EMAILS_VIA_BREVO", "1");
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", brevoKey);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => reply(String(url).includes("brevo") ? 402 : 200, "{}"));
+  expect((await sendEmail(errorEmail)).ok).toBe(true);
+  const toResend = fetchMock.mock.calls.filter(([url]) => String(url) === "https://api.resend.com/emails");
+  expect(toResend).toHaveLength(1);
+  expect(String(toResend[0][1]?.body)).toContain("Open the run");
+  expect(String(toResend[0][1]?.body)).not.toContain("Ann");
+});
+
+test("an error email that both providers refuse is reported as not sent, after one try each", async () => {
+  vi.stubEnv("ERROR_EMAILS_VIA_BREVO", "1");
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => reply(500, "{}"));
+  expect((await sendEmail(errorEmail)).ok).toBe(false);
+  expect(sentTo(fetchMock)).toEqual(["https://api.brevo.com/v3/smtp/email", "https://api.resend.com/emails"]);
+});

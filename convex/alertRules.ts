@@ -538,9 +538,11 @@ async function act(ctx: ActionCtx, reading: Reading) {
     const runs: AlertRun[] = result.runs.map((run) => ({ ...run, url: runUrl(`${SITE}/dashboard/${result.projectId}`, run.runId) }));
     const sends: Promise<unknown>[] = [];
     if (result.emailTo.length > 0) {
+      const content = { projectName: result.projectName, projectId: result.projectId, ruleName: result.name, message: result.message, runs: runs.map((run) => ({ ...run, cost: runCostText(run) })), runsLink: alertRunsLink(result.projectId, result), origin: SITE };
       sends.push(sendEmail({
         to: result.emailTo,
-        ...renderAlertEmail({ projectName: result.projectName, projectId: result.projectId, ruleName: result.name, message: result.message, runs: runs.map((run) => ({ ...run, cost: runCostText(run) })), runsLink: alertRunsLink(result.projectId, result), origin: SITE }),
+        ...renderAlertEmail(content),
+        ...(runs.some((run) => run.error) ? { withoutErrorText: renderAlertEmail({ ...content, runs: content.runs.map((run) => ({ ...run, error: undefined })) }) } : {}),
         idempotencyKey: `alert-${ruleId}-${Date.now()}`,
       }));
     }

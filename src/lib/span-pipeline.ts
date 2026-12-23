@@ -131,12 +131,12 @@ const progressKeyOf = (span: SpanEvent) => `span-progress:${span.projectDocId}:$
 /**
  * Stores a span and adds it to its run and session. The row goes to an append-only table and the run adds up costs, so when a later
  * write fails, the finished ones are remembered and the sender's retry does only the rest.
- * `onRowStored` runs once the row is saved, also when a summary write after it fails.
+ * `onRowStored` runs once the row is saved, also when a summary write after it fails. `rowStored` says the caller already saved it.
  */
-export async function persistSpan(span: SpanEvent, onRowStored?: () => void) {
+export async function persistSpan(span: SpanEvent, onRowStored?: () => void, rowStored = false) {
   const progressKey = progressKeyOf(span);
   let [done] = await getStrings([progressKey]);
-  if (!done) await storeSpanRow(span);
+  if (!done && !rowStored) await storeSpanRow(span);
   onRowStored?.();
   done ??= "row";
   try {
@@ -208,6 +208,9 @@ export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: Span
 
 /** Characters of text one shared write may carry, so a group of long prompts does not become one huge insert. */
 const MAX_TEXT_PER_WRITE = 4 * 1024 * 1024;
+/** Most that may wait per project. More is refused, so memory stays bounded and no span waits longer than its sender's claim on it lasts. */
+const MAX_WAITING_SPANS = 800;
+const MAX_WAITING_TEXT = 40 * 1024 * 1024;
 /** After this long a write no longer holds back the next one of its project, so one stuck request does not stop the rest. */
 const WRITE_LANE_MS = 3_000;
 
@@ -226,16 +229,17 @@ function nextGroup(waiting: Waiting[]) {
   return waiting.splice(0, count);
 }
 
-const saveAlone = ({ span, saved, failed }: Waiting) => persistSpan(span).then(saved, failed);
+const saveAlone = ({ span, saved, failed }: Waiting, rowStored = false) => persistSpan(span, undefined, rowStored).then(() => saved(), failed);
 
 async function saveGroup(group: Waiting[]) {
   if (group.length === 1) return saveAlone(group[0]!);
   let refused: Map<SpanEvent, unknown>;
+  const stored = new Set<SpanEvent>();
   try {
-    refused = await persistSpans(group.map(({ span }) => span));
+    refused = await persistSpans(group.map(({ span }) => span), (span) => stored.add(span));
   } catch {
-    // One span the database cannot take must not fail the others. What the group already saved is remembered, so nothing is saved twice.
-    await Promise.all(group.map(saveAlone));
+    // One span the database cannot take must not fail the others. One after another, because they add to the same counters.
+    for (const each of group) await saveAlone(each, stored.has(each.span));
     return;
   }
   for (const { span, saved, failed } of group) {
@@ -263,6 +267,10 @@ export function persistArrivingSpan(span: SpanEvent) {
     const entry = { span, saved, failed };
     const waiting = lanes.get(span.projectDocId);
     if (waiting) {
+      if (waiting.length >= MAX_WAITING_SPANS || waiting.reduce((text, each) => text + textOf(each.span), textOf(span)) > MAX_WAITING_TEXT) {
+        failed(new Error("Too many spans of this project are waiting to be saved"));
+        return;
+      }
       waiting.push(entry);
       return;
     }

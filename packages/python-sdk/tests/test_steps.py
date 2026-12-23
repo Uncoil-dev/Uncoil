@@ -471,11 +471,12 @@ def test_steps_sent_by_hand_outside_a_run_never_share_one(client):
     client.ingest(spanType="llm_call", modelId="m", promptVersionId="p1", spanId="s1", costUsd=0.5)
     client.ingest(spanType="run_end", toolName="job")
     client.ingest(spanType="llm_call", spanId="s2", isStreamChunk=True, streamSequence=0)
-    client.ingest(spanType="llm_call", spanId="s2", isStreamChunk=True, streamSequence=1)
+    client.ingest(spanType="llm_call", spanId="s2", isStreamChunk=True, streamSequence=1, streamFinal=True)
     llm, llm_root, job, *pieces = client.sent
     assert (llm["spanId"], llm["parentSpanId"], llm["promptVersionId"]) == ("s1", llm_root["spanId"], "p1")
     assert llm_root["costUsd"] == 0 and "promptVersionId" not in llm_root
-    assert [p["runId"] for p in pieces] == ["s2", "s2"]
+    assert [(p["runId"], p["spanType"]) for p in pieces] == [("s2", "llm_call"), ("s2", "llm_call"), ("s2", "run_end")]
+    assert pieces[0]["parentSpanId"] == pieces[1]["parentSpanId"] == pieces[2]["spanId"] and "isStreamChunk" not in pieces[2]
     assert len({llm["runId"], llm_root["runId"], job["runId"], "s2", "unknown"}) == 4
 
 

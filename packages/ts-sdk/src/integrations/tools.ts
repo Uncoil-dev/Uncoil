@@ -39,14 +39,19 @@ function finishTool(obs: ReturnType<typeof observation>, value: unknown) {
 
 /**
  * Frameworks call `execute(input, context)`. The context (call id, abort signal, the whole conversation so far) is not
- * what the model asked the tool to do, and would be stored again with every call.
+ * what the model asked the tool to do, and would be stored again with every call. Known by the keys the Vercel AI SDK,
+ * Mastra and the OpenAI Agents SDK put in it, so arguments of the app's own tools stay.
  */
-const isCallContext = (value: unknown) => value === undefined || (typeof value === "object" && value !== null && !Array.isArray(value));
+function isCallContext(value: unknown) {
+  if (value === undefined) return true;
+  if (typeof value !== "object" || value === null) return false;
+  return ["toolCallId", "toolCall", "runtimeContext", "requestContext"].some((key) => key in value) || ("context" in value && "usage" in value);
+}
 
 function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions, framework = false): AnyFunction {
   return function (this: unknown, ...args: any[]) {
-    const inputOnly = args.length < 2 || (framework && args.slice(1).every(isCallContext));
-    const obs = observation("tool", name, inputOnly ? args[0] : args, options);
+    const inputs = framework ? args.filter((arg, place) => place === 0 || !isCallContext(arg)) : args;
+    const obs = observation("tool", name, inputs.length > 1 ? inputs : inputs[0], options);
     obs.data.spanType = "tool_call";
     obs.data.toolName = name;
     obs.data.modelId = undefined;

@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
   if (!setup) return Response.json({ error: "Offline evaluation job not found" }, { status: 404 });
   /** Refuses to run the job and marks it failed with the reason. Nothing starts a queued job again, so it would look queued for good. */
   const refuse = async (error: string, status: number) => {
-    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error }).catch(() => {});
+    if (setup.job.status === "queued") await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error }).catch(() => {});
     return Response.json({ error }, { status });
   };
   if (!setup.job.prompt) return refuse("This job has no candidate prompt", 422);

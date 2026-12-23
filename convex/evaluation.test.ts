@@ -584,6 +584,29 @@ test("a grouped monitor measures each group apart, and tells and closes them apa
   expect((await alerts())[1].message).toBe("ids missing recovered at 0.250 for environment staging with 8 samples.");
 });
 
+test("an alert whose group gets no scores anymore is closed", async () => {
+  stubChat();
+  const { t, projectId, grade, settle, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5 });
+  const gradeIn = async (traceId: string, output: string, environment: string) => {
+    await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "s3cret" }, body: JSON.stringify({ projectId, traceId, spanId: "s1", input: "", output, environment }) });
+    await settle();
+  };
+  const states = async () => (await alerts()).map((alert) => alert.state);
+  // Crossed while all scores were still measured together. Once those scores are out of the window, the groups take over.
+  await grade("old", "bad");
+  await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("evaluationMonitors").first())!._id, { groupBy: "environment" }));
+  vi.advanceTimersByTime(16 * 60_000);
+  await gradeIn("s1", "bad", "staging");
+  expect(await states()).toEqual(["resolved", "active"]);
+  // A quiet hour says nothing about staging. After a day without scores its alert is closed, without a recovery message.
+  vi.advanceTimersByTime(60 * 60_000);
+  await gradeIn("p1", "id", "production");
+  expect(await states()).toEqual(["resolved", "active"]);
+  vi.advanceTimersByTime(24 * 60 * 60_000);
+  await gradeIn("p2", "id", "production");
+  expect(await states()).toEqual(["resolved", "resolved"]);
+});
+
 test("a monitor can group by model, tag or prompt version", async () => {
   stubChat();
   for (const [groupBy, expected] of [["model", ["model m1"]], ["tag", ["tag a", "tag b"]], ["prompt_version", ["prompt greeting v2"]]] as const) {

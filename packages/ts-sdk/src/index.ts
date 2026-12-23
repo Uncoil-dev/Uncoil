@@ -779,19 +779,20 @@ export class UncoilClient {
   }
 
   private async ingestAlone(data: SpanData) {
-    // The pieces of one stream share their step id, so that id keeps them in one run.
-    if (data.isStreamChunk) return this.ingest({ ...data, runId: data.spanId || createId() });
-    const own = { ...data, runId: createId() };
+    // The pieces of one stream share their step id, so that id keeps them in one run. The final piece closes it.
+    const streamId = data.isStreamChunk ? data.spanId : undefined;
+    const own = { ...data, runId: streamId || createId() };
     // This step ends its run itself.
     if (!data.parentSpanId && (data.spanType === 'run_end' || data.spanType === 'error')) return this.ingest(own);
-    const rootId = data.parentSpanId || createId();
+    const rootId = data.parentSpanId || (streamId ? `root-${streamId}` : createId());
     const name = data.traceName ?? data.toolName ?? data.modelId ?? data.spanType;
+    if (streamId && !data.streamFinal) return this.ingest({ ...own, parentSpanId: rootId, traceName: name });
     // Started together, so a flush() right after an unawaited call waits for both.
     await Promise.all([
       this.ingest({ ...own, parentSpanId: rootId, traceName: name }),
       this.ingest({
         ...own, spanId: rootId, parentSpanId: undefined, spanType: data.errorType || data.errorMessage ? 'error' : 'run_end', toolName: name, traceName: name,
-        costUsd: 0, inputTokens: 0, outputTokens: 0, promptVersionId: undefined, metadata: { implicitRoot: true },
+        costUsd: 0, inputTokens: 0, outputTokens: 0, promptVersionId: undefined, isStreamChunk: undefined, streamSequence: undefined, streamFinal: undefined, metadata: { implicitRoot: true },
       }),
     ]);
   }

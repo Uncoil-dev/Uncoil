@@ -62,12 +62,14 @@ describe("span helpers", () => {
     await client.ingest({ spanType: "llm_call", spanId: "s1", modelId: "m", promptVersionId: "p1", costUsd: 0.5 });
     await client.ingest({ spanType: "run_end", toolName: "job" });
     await client.ingest({ spanType: "llm_call", spanId: "s2", isStreamChunk: true, streamSequence: 0 });
-    await client.ingest({ spanType: "llm_call", spanId: "s2", isStreamChunk: true, streamSequence: 1 });
+    await client.ingest({ spanType: "llm_call", spanId: "s2", isStreamChunk: true, streamSequence: 1, streamFinal: true });
     const [llm, llmRoot, job, ...pieces] = sent;
     expect(llm).toMatchObject({ spanId: "s1", parentSpanId: llmRoot.spanId, promptVersionId: "p1" });
     expect(llmRoot).toMatchObject({ runId: llm.runId, spanType: "run_end", costUsd: 0 });
     expect(llmRoot).not.toHaveProperty("promptVersionId");
-    expect(pieces.map((piece) => piece.runId)).toEqual(["s2", "s2"]);
+    expect(pieces.map((piece) => [piece.runId, piece.spanType])).toEqual([["s2", "llm_call"], ["s2", "llm_call"], ["s2", "run_end"]]);
+    expect(pieces.slice(0, 2).map((piece) => piece.parentSpanId)).toEqual([pieces[2].spanId, pieces[2].spanId]);
+    expect(pieces[2]).not.toHaveProperty("isStreamChunk");
     expect(new Set([llm.runId, job.runId, "s2", "unknown"]).size).toBe(4);
   });
 

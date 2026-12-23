@@ -950,20 +950,21 @@ class UncoilClient:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
     def _ingest_alone(self, span: Dict[str, Any]):
-        run_id = str(uuid.uuid4())
-        # The pieces of one stream share their step id, so that id keeps them in one run.
-        if span.get("isStreamChunk"):
-            return self.ingest(**{**span, "runId": span.get("spanId") or run_id})
+        # The pieces of one stream share their step id, so that id keeps them in one run. The final piece closes it.
+        stream_id = span.get("spanId") if span.get("isStreamChunk") else None
+        run_id = stream_id or str(uuid.uuid4())
         # This step ends its run itself.
         if not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"):
             return self.ingest(**{**span, "runId": run_id})
-        root_id = span.get("parentSpanId") or str(uuid.uuid4())
+        root_id = span.get("parentSpanId") or (f"root-{stream_id}" if stream_id else str(uuid.uuid4()))
         name = span.get("traceName") or span.get("toolName") or span.get("modelId") or span.get("spanType")
         own = {**span, "runId": run_id, "traceName": name}
         self.ingest(**{**own, "parentSpanId": root_id})
+        if stream_id and not span.get("streamFinal"):
+            return
         failed = span.get("errorType") or span.get("errorMessage")
-        own.pop("parentSpanId", None)
-        own.pop("promptVersionId", None)
+        for key in ("parentSpanId", "promptVersionId", "isStreamChunk", "streamSequence", "streamFinal"):
+            own.pop(key, None)
         self.ingest(**{**own, "spanId": root_id, "spanType": "error" if failed else "run_end", "toolName": name, "costUsd": 0, "inputTokens": 0, "outputTokens": 0, "metadata": {"implicitRoot": True}})
 
     def ingest(self, **kwargs):

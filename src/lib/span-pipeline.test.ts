@@ -27,7 +27,7 @@ const stubs: Record<string, string> = {
     });`,
   "@/lib/redis-cache": `
     const values = new Map();
-    export const getStrings = async (keys) => keys.map((key) => values.get(key) ?? null);
+    export const getStrings = async (keys) => keys.map((key) => globalThis.__noRedis ? null : values.get(key) ?? null);
     export const setStrings = async (entries) => { for (const [key, value] of entries) values.set(key, value); };`,
   "@/lib/tinybird": `
     export const ingestSpan = async (row) => { globalThis.__calls.push(["ingest", row]); if (globalThis.__failRow) throw new Error("storage down"); };
@@ -43,7 +43,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string; __poison: string };
+const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string; __poison: string; __noRedis: boolean };
 const { persistArrivingSpan, persistSpan, persistSpans } = await import("./span-pipeline.ts");
 type Span = Parameters<typeof persistSpan>[0];
 
@@ -284,11 +284,22 @@ test("spans of one project that arrive during a write share the next one, and ea
 
 test("a span its group's run write cannot take does not fail the spans that came with it", async () => {
   g.__poison = "poison";
+  g.__noRedis = true; // Each row is still saved once when nothing can be remembered.
   const results = await Promise.allSettled(["first", "ok-1", "poison", "ok-2"].map((spanId) => persistArrivingSpan(makeSpan({ spanId }))));
   g.__poison = "";
+  g.__noRedis = false;
   assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled", "rejected", "fulfilled"]);
   const rows = g.__calls.filter((call) => call[0] === "ingest").flatMap((call) => call[1] as { spanId: string }[]).map((row) => row.spanId);
   assert.deepEqual(rows.sort(), ["first", "ok-1", "ok-2", "poison"]);
+});
+
+test("spans beyond what may wait for one project are refused at once, by number and by size", async () => {
+  const many = await Promise.allSettled(Array.from({ length: 803 }, (_, index) => persistArrivingSpan(makeSpan({ spanId: `queue-${index}` }))));
+  assert.deepEqual(many.flatMap((result, index) => result.status === "rejected" ? [index] : []), [801, 802]);
+  await new Promise((resolve) => setImmediate(resolve));
+  const input = "x".repeat(15 * 1024 * 1024);
+  const large = await Promise.allSettled(Array.from({ length: 4 }, (_, index) => persistArrivingSpan(makeSpan({ spanId: `large-${index}`, input }))));
+  assert.deepEqual(large.map((result) => result.status), ["fulfilled", "fulfilled", "fulfilled", "rejected"]);
 });
 
 test("a write that hangs holds back the next one of its project for three seconds at most", async (t) => {

@@ -44,6 +44,12 @@ describe("traceTools", () => {
     expect(spans()[0].input).toEqual({ q: "a" });
   });
 
+  it("keeps every argument of a tool object the app calls itself", async () => {
+    const { search } = traceTools({ search: { execute: async (_q: string, _options: object) => "ok" } }, { client: telemetry });
+    await search.execute("cats", { limit: 3 });
+    expect(spans()[0].input).toEqual(["cats", { limit: 3 }]);
+  });
+
   it("passes through values that are not tools", () => {
     const value = { name: "config" };
     expect(traceTools({ value, n: 1 }, { client: telemetry })).toEqual({ value, n: 1 });

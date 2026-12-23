@@ -41,7 +41,7 @@ const CLAIM_VERB = /\b(refunded|cancel(l?ed)|booked|reserved|rescheduled|sent|em
 const ACTION_TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
 
 /** "It will be delivered on Friday", "it can be cancelled until noon": announced or possible, not claimed as done. */
-const NOT_YET = /\b(?:will|would|can|could|may|might|should|must|to|cannot|can't|won't)(?: \w+)? be(?: \w+)? (?:refunded|cancell?ed|booked|reserved|rescheduled|sent|emailed|delivered)\b/gi;
+const NOT_YET = /\b(?:will|would|can|could|may|might|should|must|to|cannot|can't|won't)(?: \w+)? be(?: \w+)? (?:refunded|cancel(?:l)?ed|booked|reserved|rescheduled|sent|emailed|delivered)\b/gi;
 
 function unconfirmed(answered: string, spans: AskSpan[], answer: AskSpan | undefined) {
   const output = answered.replace(/[\u2018\u2019]/g, "'").replace(NOT_YET, "");
@@ -75,8 +75,8 @@ const DONE_CLAIMS: DoneClaim[] = [
     tool: /refund/i, happened: /\brefunded\b|\brefund (?:id|status|date)|\b(?:credit|revers\w+|adjust\w*|void\w*|balance|reimburs\w+|payout|wallet)\b/i,
   },
   {
-    says: new RegExp(`${DONE_BY_US}cancell?ed ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}cancell?ed\\b`, "i"),
-    tool: /cancel/i, happened: /\bcancell?ed\b|\b(?:terminat|clos|delet|remov|deactivat|void|inactive|not active|end subscription|cancel at period end\W+true|auto renew\W+false)\w*/i,
+    says: new RegExp(`${DONE_BY_US}cancel(?:l)?ed ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}cancel(?:l)?ed\\b`, "i"),
+    tool: /cancel/i, happened: /\bcancel(?:l)?ed\b|\b(?:terminat|close|closing|delet|remov|deactivat|void|inactive|not active|end subscription|cancel at period end\W+true|auto renew\W+false)\w*/i,
   },
 ];
 /** "I've passed this on to a colleague": the customer's case goes to a person, and the sentence says no more about where. */

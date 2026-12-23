@@ -28,6 +28,7 @@ const metricValidator = v.union(
   v.literal("max_steps_per_run"),
   v.literal("failed_runs_change_pct"),
   v.literal("cost_change_pct"),
+  v.literal("flagged_runs"),
 );
 
 const SITE = siteBase(process.env.SITE_URL);
@@ -97,6 +98,7 @@ const WATCHED: Record<Doc<"alertRules">["metric"], string> = {
   max_steps_per_run: "steps in one run",
   failed_runs_change_pct: "percent more failed runs",
   cost_change_pct: "percent more cost",
+  flagged_runs: "answers that look wrong",
 };
 
 /** A rule for the audit log: what it watches, never the name, environment or addresses someone typed. */

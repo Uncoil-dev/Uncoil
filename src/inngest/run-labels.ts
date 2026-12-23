@@ -1,3 +1,6 @@
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
+import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { recordJobRun } from "@/lib/job-health";
 import { closesRun } from "@/lib/failed-steps";
@@ -29,6 +32,8 @@ export type LabelDeps = {
   runs: (limit: number) => Promise<RunToLabel[]>;
   spans: (runId: string) => Promise<JobSpan[]>;
   save: (rows: RunLabelRow[]) => Promise<void>;
+  /** Tells the alert rules which runs gave an answer that looks wrong. */
+  flag?: (runIds: string[]) => Promise<unknown>;
   /** Throws when storage is down, which is no fault of any one run. */
   check: () => Promise<void>;
 };
@@ -82,6 +87,28 @@ async function labelRow(projectId: string, run: RunToLabel, deps: LabelDeps) {
   }
 }
 
+/** Failure types of a run that finished without an error but whose answer looks wrong. */
+const WRONG_ANSWER = new Set(["possible_wrong_answer", "claimed_without_doing"]);
+/** Runs reported in one call, so the write stays small. */
+const FLAG_BATCH = 25;
+/** A report that hangs is given up after this long, so it cannot hold back the labels. */
+const FLAG_TIMEOUT_MS = 10_000;
+
+/** Reported before the labels are saved: if that save fails, the runs are labelled again, and a second report changes nothing. */
+async function flagRows(rows: RunLabelRow[], flag: LabelDeps["flag"]) {
+  const runIds = rows.filter((row) => WRONG_ANSWER.has(row.failureType)).map((row) => row.runId);
+  for (let start = 0; flag && start < runIds.length; start += FLAG_BATCH) {
+    const some = runIds.slice(start, start + FLAG_BATCH);
+    // The labels matter more than the alert, so a report that fails twice does not stop them.
+    const report = () => {
+      let timer: ReturnType<typeof setTimeout>;
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("No answer in time")), FLAG_TIMEOUT_MS); });
+      return Promise.race([flag(some), late]).finally(() => clearTimeout(timer));
+    };
+    await report().catch(report).catch((error) => console.error("Flagged runs could not be reported to alerts:", error));
+  }
+}
+
 /** Saves a batch in one insert. If that is refused while storage works, saves run by run so one bad row costs only itself. */
 async function saveRows(projectId: string, batch: { run: RunToLabel; row: RunLabelRow }[], deps: LabelDeps) {
   try {
@@ -113,6 +140,7 @@ export async function labelProjectRuns(projectId: string, deps: LabelDeps) {
       const row = await labelRow(projectId, run, deps);
       if (row) batch.push({ run, row });
     }
+    await flagRows(batch.map(({ row }) => row), deps.flag);
     await saveRows(projectId, batch, deps);
     labelled += batch.length;
   }
@@ -136,6 +164,7 @@ export const labelRuns = inngest.createFunction(
         runs: (limit) => runsToLabel(projectId, limit),
         spans: (runId) => getSpansForRun(runId, projectId),
         save: insertRunLabels,
+        flag: async (runIds) => getConvexClient().mutation(api.agentRuns.markFlagged, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: projectId as Id<"projects">, runIds }),
         check: checkTinybirdHealth,
       });
       if (result.settled && event.data.steps !== undefined) await setStrings([[settledKey(projectId), String(event.data.steps)]], SETTLED_TTL_SECONDS);

@@ -75,7 +75,7 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
           </div>
           <div className="border-b border-[#1F242C] px-4 py-3">
             <div className="mb-2 text-[10px] tracking-[0.12em] text-[#6B7380]">1 · WHAT TO WATCH</div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="What to watch">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="What to watch">
               {(Object.keys(METRICS) as Metric[]).map((key) => (
                 <button key={key} type="button" role="radio" aria-checked={metric === key} onClick={() => { setMetric(key); setThreshold(String(METRICS[key].defaultLimit)); }} className={`border px-2.5 py-2 text-left ${metric === key ? "border-[#F4D44D] bg-[#17150a]" : "border-[#262C35] hover:border-[#4A5260]"}`}>
                   <b className={`block ${metric === key ? "text-[#F4D44D]" : ""}`}>{METRICS[key].title}</b>

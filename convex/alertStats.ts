@@ -43,7 +43,7 @@ const FALLBACK_RUNS = 2_000;
 /** Longest error shown per run, as in the failed-run email. */
 const MAX_ERROR_CHARS = 300;
 
-type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "failedAt" | "failedSteps" | "failedRoots" | "unknownCostSteps" | "environment">;
+type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "failedAt" | "flaggedAt" | "failedSteps" | "failedRoots" | "unknownCostSteps" | "environment">;
 type Step = { at: number; costUsd: number; failedSteps: number; unknownCostSteps: number };
 /** One change to the counters. Everything is added, so taking something back is a negative number. */
 type Change = Doc<"alertEvents">["changes"][number];
@@ -69,6 +69,7 @@ function runChanges(run: Run, sign: 1 | -1): Change[] {
     const at = run.failedAt ?? (Number.isFinite(finishedAt) ? finishedAt : startedAt);
     changes.push({ ...base, at, failedRuns: sign, ...(sign > 0 ? { top: { failedRuns: at } } : { dropFailed: true }) });
   }
+  if (run.flaggedAt !== undefined) changes.push({ ...base, at: run.flaggedAt, flaggedRuns: sign, ...(sign > 0 ? { top: { flaggedRuns: run.flaggedAt } } : {}) });
   // A cancelled run ends when someone presses the button, which says nothing about how slow it was.
   if (run.status !== "cancelled" && finishedAt >= startedAt) changes.push({ ...base, at: finishedAt, durationMs: finishedAt - startedAt, durations: sign });
   return changes;
@@ -92,15 +93,16 @@ function applyTo(row: Row, change: Change) {
   const m = Math.floor(change.at / MINUTE) % 5;
   let minute = row.minutes.find((entry) => entry.m === m);
   const longer = (change.maxSteps ?? 0) > (minute?.maxSteps ?? 0);
-  if (!change.runs && !change.failedRuns && !change.failedSteps && !change.costUsd && !longer) return false;
+  if (!change.runs && !change.failedRuns && !change.flaggedRuns && !change.failedSteps && !change.costUsd && !longer) return false;
   if (!minute) row.minutes.push((minute = { m, runs: 0, failedRuns: 0, failedSteps: 0, costUsd: 0, maxSteps: 0 }));
   minute.runs += change.runs ?? 0;
   minute.failedRuns += change.failedRuns ?? 0;
   minute.failedSteps += change.failedSteps ?? 0;
+  if (change.flaggedRuns) minute.flaggedRuns = (minute.flaggedRuns ?? 0) + change.flaggedRuns;
   minute.costUsd += change.costUsd ?? 0;
   minute.maxSteps = Math.max(minute.maxSteps, change.maxSteps ?? 0);
   if (change.dropFailed) row.top.failedRuns = row.top.failedRuns.filter((entry) => entry.runId !== change.runId);
-  for (const [name, n] of Object.entries(change.top ?? {}) as [keyof TopRuns, number | undefined][]) if (n !== undefined) row.top[name] = mergeTop([...row.top[name], { runId: change.runId, n }]);
+  for (const [name, n] of Object.entries(change.top ?? {}) as [keyof TopRuns, number | undefined][]) if (n !== undefined) row.top[name] = mergeTop([...(row.top[name] ?? []), { runId: change.runId, n }]);
   return true;
 }
 
@@ -200,7 +202,7 @@ export async function countForAlerts(ctx: MutationCtx, before: Doc<"agentRuns"> 
   const was = before ? runChanges(before, -1) : [];
   const is = runChanges(after, 1);
   // Only what differs is written: most steps leave the run's start, failure and duration alone.
-  const same = (a: Change, b: Change) => a.environment === b.environment && a.at === b.at && Math.abs(a.runs ?? 0) === Math.abs(b.runs ?? 0) && Math.abs(a.failedRuns ?? 0) === Math.abs(b.failedRuns ?? 0) && a.durationMs === b.durationMs;
+  const same = (a: Change, b: Change) => a.environment === b.environment && a.at === b.at && Math.abs(a.runs ?? 0) === Math.abs(b.runs ?? 0) && Math.abs(a.failedRuns ?? 0) === Math.abs(b.failedRuns ?? 0) && Math.abs(a.flaggedRuns ?? 0) === Math.abs(b.flaggedRuns ?? 0) && a.durationMs === b.durationMs;
   const changes = [...was.filter((a) => !is.some((b) => same(a, b))), ...is.filter((b) => !was.some((a) => same(a, b)))];
   if (step) {
     const at = Math.min(step.at, now);
@@ -353,6 +355,7 @@ function byMinute(rows: StatsRow[], durations: DurationsRow[], changes: Change[]
   for (const row of rows) for (const counts of row.minutes) {
     const total = entry(row, counts.m);
     for (const field of ["runs", "failedRuns", "failedSteps", "costUsd"] as const) total[field] += counts[field];
+    if (counts.flaggedRuns) total.flaggedRuns = (total.flaggedRuns ?? 0) + counts.flaggedRuns;
     total.maxSteps = Math.max(total.maxSteps, counts.maxSteps);
     total.tops.push(row.top);
   }

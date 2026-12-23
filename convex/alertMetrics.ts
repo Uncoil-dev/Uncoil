@@ -6,6 +6,8 @@ export type TopRuns = Doc<"alertStats">["top"];
 /** What happened in one minute of one environment. `at` is the start of the minute. */
 export type MinuteStats = {
   at: number; environment: string; runs: number; failedRuns: number; failedSteps: number; costUsd: number; maxSteps: number;
+  /** Finished runs whose answer looks wrong. */
+  flaggedRuns?: number;
   /** How many runs finished per duration in milliseconds, see addDuration. */
   durations?: Record<string, number>;
   tops: TopRuns[];
@@ -43,7 +45,7 @@ export function addDuration(counts: Record<string, number>, ms: number, count: n
 }
 
 /** The three highest entries, one per run. */
-export function mergeTop(entries: TopRuns[keyof TopRuns]) {
+export function mergeTop(entries: TopRuns["cost"]) {
   const best = new Map<string, number>();
   for (const { runId, n } of entries) best.set(runId, Math.max(n, best.get(runId) ?? -Infinity));
   return [...best].map(([runId, n]) => ({ runId, n })).sort((a, b) => b.n - a.n).slice(0, 3);
@@ -101,10 +103,11 @@ export function metricAt(minutes: MinuteStats[], metric: AlertMetric, windowMinu
   if (metric === "failed_runs_change_pct") return changePct(minutes, "failed_runs", windowMinutes, at, environment);
   if (metric === "cost_change_pct") return changePct(minutes, "cost_usd", windowMinutes, at, environment);
   const seen = inWindow(minutes, windowMinutes, metric === "failed_runs" ? settled(at) : at, environment);
-  const sum = (field: "failedRuns" | "failedSteps" | "costUsd") => Math.max(0, seen.reduce((total, minute) => total + minute[field], 0));
+  const sum = (field: "failedRuns" | "failedSteps" | "costUsd" | "flaggedRuns") => Math.max(0, seen.reduce((total, minute) => total + (minute[field] ?? 0), 0));
   switch (metric) {
     case "failed_runs": return sum("failedRuns");
     case "failed_steps": return sum("failedSteps");
+    case "flagged_runs": return sum("flaggedRuns");
     // Not rounded to cents, so small spend still counts. This only removes floating point noise.
     case "cost_usd": return Math.round(sum("costUsd") * 1e6) / 1e6;
     case "max_steps_per_run": return seen.reduce((max, minute) => Math.max(max, minute.maxSteps), 0);
@@ -127,7 +130,7 @@ export function meetsRunFloor(minutes: MinuteStats[], minRuns: number | undefine
 }
 
 const TOP_FOR: Partial<Record<AlertMetric, keyof TopRuns>> = {
-  cost_usd: "cost", cost_change_pct: "cost", failed_runs: "failedRuns", failed_runs_change_pct: "failedRuns", failed_steps: "failedSteps", max_steps_per_run: "steps",
+  cost_usd: "cost", cost_change_pct: "cost", failed_runs: "failedRuns", failed_runs_change_pct: "failedRuns", failed_steps: "failedSteps", max_steps_per_run: "steps", flagged_runs: "flaggedRuns",
 };
 
 /** Runs in the window that explain a cost, failure or step-count alert, worst first. Other metrics have no single run to blame. */
@@ -135,7 +138,7 @@ export function topRunIdsAt(minutes: MinuteStats[], metric: AlertMetric, windowM
   const name = TOP_FOR[metric];
   if (!name) return [];
   const best = new Map<string, number>();
-  for (const { tops } of inWindow(minutes, windowMinutes, at, environment)) for (const { runId, n } of tops.flatMap((top) => top[name])) best.set(runId, Math.max(n, best.get(runId) ?? -Infinity));
+  for (const { tops } of inWindow(minutes, windowMinutes, at, environment)) for (const { runId, n } of tops.flatMap((top) => top[name] ?? [])) best.set(runId, Math.max(n, best.get(runId) ?? -Infinity));
   return [...best].sort((a, b) => b[1] - a[1]).map(([runId]) => runId);
 }
 
@@ -195,6 +198,7 @@ export function describeBreach(rule: Pick<Doc<"alertRules">, "name" | "metric" |
   switch (rule.metric) {
     case "failed_runs": return `${rule.name}: ${value} failed ${value === 1 ? "run" : "runs"} in the last ${per} (limit ${rule.threshold}).`;
     case "failed_steps": return `${rule.name}: ${value} failed ${value === 1 ? "step" : "steps"} in the last ${per} (limit ${rule.threshold}).`;
+    case "flagged_runs": return `${rule.name}: ${value} ${value === 1 ? "answer looks" : "answers look"} wrong in the last ${per} (limit ${rule.threshold}).`;
     case "cost_usd": return `${rule.name}: ${usd(value)} spent in the last ${per} (limit $${rule.threshold}).`;
     case "slow_p95_seconds": return `${rule.name}: slowest 5% of runs took ${value}s (limit ${rule.threshold}s).`;
     case "max_steps_per_run": return `${rule.name}: a run took ${value} ${value === 1 ? "step" : "steps"} in the last ${per} (limit ${rule.threshold}).`;

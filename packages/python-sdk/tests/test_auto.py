@@ -161,6 +161,24 @@ def test_init_records_streams_behind_raw_responses():
     assert len(llms(recorder)) == 3 and 'errorType' not in llms(recorder)[2]
 
 
+def test_a_raw_stream_is_recorded_when_only_the_stream_is_kept():
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    raw = OpenAI(api_key='test', http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    def ask(): return raw.chat.completions.with_raw_response.create(model='test-model', messages=[], stream=True)
+    stream = ask().parse()
+    gc.collect()  # the response is gone, the stream is still to be read
+    assert len(list(stream)) == 2
+    assert [(s['output'], s['inputTokens']) for s in llms(recorder)] == [('hello', 8)]
+    # An unread one is recorded late, and still outside the run that happens to be open by then.
+    ask()
+    with uncoil.span('other', type='agent', client=recorder): gc.collect()
+    late = llms(recorder)[1]
+    root = next(s for s in recorder.sent if s['spanId'] == late['parentSpanId'])
+    assert not root.get('parentSpanId') and root['runId'] == late['runId']
+    raw.close()
+
+
 def test_raw_streams_can_be_read_piece_by_piece_or_left_unread():
     recorder = Recorder()
     uncoil.init(client=recorder)

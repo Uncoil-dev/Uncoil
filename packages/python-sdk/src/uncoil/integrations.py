@@ -1,4 +1,5 @@
 """One-line, optional provider instrumentation. Provider libraries remain optional."""
+import contextvars
 import copy
 import inspect
 import json
@@ -355,6 +356,7 @@ def _observe_raw(result, obs):
 
 def _observe_on_parse(result, obs):
     parse, seen = result.parse, {}
+    context = contextvars.copy_context()  # The step may end in a garbage collection, while another run is open.
     def record(parsed):
         # parse() returns the same object every time, and so does this.
         if id(parsed) not in seen:
@@ -362,7 +364,8 @@ def _observe_on_parse(result, obs):
             seen[id(parsed)] = (parsed, body)
             if isinstance(body, _Stream):
                 obs.reading = False
-                weakref.finalize(body, _end_unread, obs)
+                body.response_owner = result  # Callers often keep only the stream, and dropping the response ends the step.
+                weakref.finalize(body, context.run, _end_unread, obs)
         return seen[id(parsed)][1]
     def parse_and_record(*args, **kwargs):
         obs.reading = True
@@ -382,7 +385,7 @@ def _observe_on_parse(result, obs):
         result.parse = parse_and_record_async if inspect.iscoroutinefunction(parse) else parse_and_record
         _after(result.http_response, ("close", "aclose"), lambda: _end_unread(obs))
         _after(result, ("close",), lambda: obs.finish(cancelled=True))
-        weakref.finalize(result, _end_unread, obs)
+        weakref.finalize(result, context.run, _end_unread, obs)
     except Exception:
         obs.finish()  # a response that cannot be changed
     return result

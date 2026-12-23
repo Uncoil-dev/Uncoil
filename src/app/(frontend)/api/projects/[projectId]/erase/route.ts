@@ -119,9 +119,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   };
   // Late steps make a session's row again. It goes once more, unless someone has started a new run in it since. Shared
   // sessions are not set again: the totals read before the deletion would undo steps the other person sent meanwhile.
+  // Only the deleted person is taken off them.
   const eraseSessionsAgain = async () => {
     for (let i = 0; i < found.sessionIds.length; i += BATCH) {
       await convex.mutation(api.projectData.eraseRuns, { projectId: id, runIds: [], sessionIds: found.sessionIds.slice(i, i + BATCH), emptySessionsOnly: true });
+    }
+    const shared = found.sharedSessions.map((session) => session.sessionId);
+    for (let i = 0; endUserIds.length && i < shared.length; i += GROUP_BATCH) {
+      await convex.mutation(api.projectData.forgetInSessions, { projectId: id, sessionIds: shared.slice(i, i + GROUP_BATCH), endUserIds });
     }
   };
   const endUserIds = subject.kind === "endUser" ? [...subject.values] : [];

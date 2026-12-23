@@ -312,6 +312,19 @@ export const eraseRuns = mutation({
   },
 });
 
+/** Takes the listed end users off sessions that stay because someone else used them too: a late step can put them back. */
+export const forgetInSessions = mutation({
+  args: { projectId: v.id("projects"), sessionIds: v.array(v.string()), endUserIds: v.array(v.string()) },
+  handler: async (ctx, { projectId, sessionIds, endUserIds }) => {
+    await requireAdmin(ctx, projectId);
+    if (sessionIds.length > MAX_PEOPLE || endUserIds.length > MAX_PEOPLE) throw new Error("Too many ids per call");
+    for (const sessionId of sessionIds) {
+      const session = await ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).unique();
+      if (session?.endUserId && endUserIds.includes(session.endUserId)) await ctx.db.patch(session._id, { endUserId: undefined });
+    }
+  },
+});
+
 const MAX_PEOPLE = 100;
 const MAX_ERROR_GROUPS = 100;
 // A comment and a reason can hold 10,000 characters each, so feedback is read a few rows at a time.

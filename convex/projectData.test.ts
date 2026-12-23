@@ -321,7 +321,8 @@ test("a topic build that read a run before it was deleted cannot save its summar
   const save = (runIds: string[]) => t.mutation(api.topics.jobReplaceTopics, { jobSecret: "job", projectId, topics, runIds });
   vi.stubEnv("UNCOIL_RETENTION_SECRET", "job");
   try {
-    await expect(save(["kept", "erased"])).rejects.toThrow("deleted during the topic build");
+    await t.run(async (ctx) => { for (let i = 0; i < 250; i++) await ctx.db.insert("traceSummaries", { projectId, runId: `more${i}`, ...summary }); });
+    await expect(save([...Array.from({ length: 250 }, (_, i) => `more${i}`), "erased"])).rejects.toThrow("deleted during the topic build");
     expect(await t.run((ctx) => ctx.db.query("topics").collect())).toEqual([]);
     await save(["kept"]);
     expect(await t.run((ctx) => ctx.db.query("topics").collect())).toHaveLength(1);
@@ -367,6 +368,18 @@ test("a session row a late step made again is removed, but not once someone has 
   });
   await owner.mutation(api.projectData.eraseRuns, { projectId, runIds: [], sessionIds: ["late", "new"], emptySessionsOnly: true });
   expect((await t.run((ctx) => ctx.db.query("sessions").collect())).map((row) => row.sessionId)).toEqual(["new"]);
+});
+
+test("a deleted person a late step put back on a shared session is taken off again, and the other person's totals stay", async () => {
+  const { t, owner, projectId } = await setup();
+  const member = t.withIdentity({ subject: "m", orgId: "org", orgRole: "org:member" });
+  await t.run(async (ctx) => {
+    for (const endUserId of ["ann", "anna"]) await ctx.db.insert("sessions", { projectId, sessionId: `with-${endUserId}`, endUserId, tags: [], firstSeenAt: "", lastSeenAt: "", traceCount: 2, spanCount: 3, totalCostUsd: 8, latestStatus: "completed" });
+  });
+  const args = { projectId, sessionIds: ["with-ann", "with-anna"], endUserIds: ["ann"] };
+  await expect(member.mutation(api.projectData.forgetInSessions, args)).rejects.toThrow("Admin access required");
+  await owner.mutation(api.projectData.forgetInSessions, args);
+  expect((await t.run((ctx) => ctx.db.query("sessions").collect())).map((row) => [row.endUserId, row.traceCount, row.spanCount, row.totalCostUsd])).toEqual([[undefined, 2, 3, 8], ["anna", 2, 3, 8]]);
 });
 
 test("a deletion entry an admin sends by hand is marked as not confirmed, and only the signed record reads as deleted", async () => {

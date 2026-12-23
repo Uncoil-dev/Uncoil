@@ -166,6 +166,9 @@ export const saveMap = internalMutation({
   handler: async (ctx, { projectId, ...fields }) => writeMap(ctx, projectId, fields),
 });
 
+// More than the 400 a build samples, so every run is checked and none is passed over in silence.
+const MAX_BUILD_RUNS = 1000;
+
 // Swaps the project's topics for a new set. Trace summaries are left untouched. `runIds` are the runs whose summaries
 // the topics were made from: when one of those summaries is gone, the run was deleted during the build and the topics
 // may repeat its words, so nothing is saved and the job tries again with the summaries that are left.
@@ -175,7 +178,8 @@ async function swapTopics(
   topics: Omit<Doc<"topics">, "_id" | "_creationTime" | "projectId">[],
   runIds: string[] = [],
 ) {
-  const summaries = await Promise.all(runIds.slice(0, MAX_RUNS).map((runId) => findSummary(ctx, projectId, runId)));
+  if (runIds.length > MAX_BUILD_RUNS) throw new Error(`At most ${MAX_BUILD_RUNS} runs per topic build`);
+  const summaries = await Promise.all(runIds.map((runId) => findSummary(ctx, projectId, runId)));
   if (summaries.some((summary) => !summary)) throw new Error("A run was deleted during the topic build");
   const old = await ctx.db
     .query("topics")

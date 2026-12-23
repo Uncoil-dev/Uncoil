@@ -7,7 +7,7 @@ import { erasureProofText, type ErasureRecord } from "../../../../../../lib/eras
 // The route runs unchanged; only the session, Convex and trace storage are stubbed.
 const stubs: Record<string, string> = {
   "next/server": `export class NextRequest {} export const NextResponse = { json: (body, init) => ({ body, status: init?.status ?? 200 }) };`,
-  "convex/_generated/api": `export const api = { projectData: { exportProject: "exportProject", eraseRuns: "eraseRuns", eraseLeftovers: "eraseLeftovers", personRecords: "personRecords", recordErasure: "recordErasure" } };`,
+  "convex/_generated/api": `export const api = { projectData: { exportProject: "exportProject", eraseRuns: "eraseRuns", eraseLeftovers: "eraseLeftovers", forgetInSessions: "forgetInSessions", personRecords: "personRecords", recordErasure: "recordErasure" } };`,
   "@/lib/auth-server": `export const isAuthenticated = async () => true;`,
   "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({
     query: async (fn, args) => { if (globalThis.__erase.denied) throw new Error("denied"); return fn === "personRecords" ? { feedback: [], more: false, other: 0, ...globalThis.__erase.people[args.endUserId] } : {}; },
@@ -60,10 +60,11 @@ test("notes the start, clears the dashboard, saved copies and trace storage, swe
   assert.equal(res.status, 200);
   assert.equal(res.body.runs, 150);
   // What finds a person without runs goes last, so a request that failed before that can still be repeated for them.
-  assert.deepEqual(order(), ["recordErasure", "eraseRuns", "explanations", "cache", "storage", "eraseRuns", "storage", "explanations", "cache", "people", "recordErasure"]);
+  assert.deepEqual(order(), ["recordErasure", "eraseRuns", "explanations", "cache", "storage", "eraseRuns", "forgetInSessions", "storage", "explanations", "cache", "people", "recordErasure"]);
   const batches = logged("eraseRuns");
   assert.equal(batches.length, 31);
   assert.deepEqual(batches[30], { projectId: "p1", runIds: [], sessionIds: ["s1"], emptySessionsOnly: true });
+  assert.deepEqual(logged("forgetInSessions"), [{ projectId: "p1", sessionIds: ["s2"], endUserIds: ["user-7"] }]);
   assert.deepEqual(batches.slice(0, 15).flatMap((batch) => batch.runIds), g.__erase.found.runs.map((run) => run.runId));
   assert.deepEqual([batches[0].sessionIds, batches[0].sharedSessions, batches[1].sessionIds], [["s1"], [{ sessionId: "s2" }], []]);
   const saved = { projectId: "p1", endUserIds: [], errorGroups: ["g1"] };

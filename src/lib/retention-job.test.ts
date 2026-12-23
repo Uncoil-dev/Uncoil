@@ -9,13 +9,14 @@ const root = new URL("../", import.meta.url).pathname;
 const stubs: Record<string, string> = {
   "convex/_generated/api": `
     export const api = {
-      retention: { listProjectsForRetention: "retention.list", listKeptRunIds: "retention.kept", purgeProjectData: "retention.purge", purgeExperiments: "retention.experiments" },
+      retention: { listProjectsForRetention: "retention.list", listKeptRunIds: "retention.kept", currentRetentionSettings: "retention.current", purgeProjectData: "retention.purge", purgeExperiments: "retention.experiments" },
     };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
       query: async (name, args) => {
         globalThis.__calls.push(["query", name, args]);
         if (name === "retention.kept") return globalThis.__kept(args);
+        if (name === "retention.current") return globalThis.__current(args);
         return globalThis.__pages[args.cursor ?? "start"];
       },
       mutation: async (name, args) => {
@@ -43,6 +44,7 @@ const g = globalThis as unknown as {
   __calls: unknown[][];
   __pages: Record<string, Page>;
   __kept: (args: { projectId: string; cursor: string | null }) => { runIds: string[]; continueCursor: string | null };
+  __current: (args: { projectIds: string[] }) => Project[];
   __purge: (args: { projectId: string; olderThan: number }) => { deleted: number; hasMore: boolean };
 };
 const { runRetention } = await import("./retention-job.ts");
@@ -54,6 +56,8 @@ beforeEach(() => {
   g.__calls = [];
   g.__pages = { start: { projects: [], continueCursor: null } };
   g.__kept = () => ({ runIds: [], continueCursor: null });
+  // Nothing changes while the job runs, unless a test says so.
+  g.__current = ({ projectIds }) => Object.values(g.__pages).flatMap((page) => page.projects).filter((project) => projectIds.includes(project.projectId));
   g.__purge = () => ({ deleted: 0, hasMore: false });
 });
 
@@ -66,7 +70,7 @@ test("pages through every project and purges analytics once per retention length
   };
   const result = await runRetention("secret", NOW);
 
-  assert.deepEqual(callsOf("query").map((c) => c[2]), [{ jobSecret: "secret", cursor: null }, { jobSecret: "secret", cursor: "next" }]);
+  assert.deepEqual(callsOf("query").filter((c) => c[1] === "retention.list").map((c) => c[2]), [{ jobSecret: "secret", cursor: null }, { jobSecret: "secret", cursor: "next" }]);
   assert.deepEqual(callsOf("analytics").map((c) => c.slice(1)), [[["a", "c"], 30], [["b"], 90]]);
   assert.deepEqual(result, { projects: 4, analyticsGroups: 2, deleted: 0, hasMore: false });
 });
@@ -160,4 +164,32 @@ test("purges experiments only for projects that set a window, capped at the plan
     { projectId: "capped", olderThan: NOW - 30 * DAY_MS, jobSecret: "secret" },
     { projectId: "ent", olderThan: NOW - 400 * DAY_MS, jobSecret: "secret" },
   ]);
+});
+
+test("steps are deleted by the plan and window a project has right before the delete", async () => {
+  g.__pages = { start: { projects: ["upgraded", "unlimited", "longer", "shorter", "same", "gone"].map((projectId) => ({ projectId, planTier: "free", hasKeptRuns: true })), continueCursor: null } };
+  g.__kept = ({ projectId }) => ({ runIds: [`kept-${projectId}`], continueCursor: null });
+  g.__current = () => [
+    { projectId: "upgraded", planTier: "pro" },
+    { projectId: "unlimited", planTier: "enterprise" },
+    { projectId: "longer", planTier: "enterprise", retentionDays: 60 },
+    { projectId: "shorter", planTier: "free", retentionDays: 7 },
+    { projectId: "same", planTier: "free" },
+  ];
+  await runRetention("secret", NOW);
+  // A window that got shorter still uses the 30 days the job started with.
+  assert.deepEqual(callsOf("analytics"), [["analytics", ["shorter", "same"], 30, [{ projectId: "shorter", runId: "kept-shorter" }, { projectId: "same", runId: "kept-same" }]]]);
+});
+
+test("no steps are deleted when the settings cannot be read again, and the job reports it", async () => {
+  g.__pages = { start: { projects: [{ projectId: "a", planTier: "free" }], continueCursor: null } };
+  g.__current = () => { throw new Error("convex down"); };
+  await assert.rejects(runRetention("secret", NOW), /Retention finished with 1 failed step/);
+  assert.equal(callsOf("analytics").length, 0);
+});
+
+test("one analytics delete covers at most 200 projects, so their settings fit in one read", async () => {
+  g.__pages = { start: { projects: Array.from({ length: 450 }, (_, i) => ({ projectId: `p${i}`, planTier: "free" })), continueCursor: null } };
+  await runRetention("secret", NOW);
+  assert.deepEqual(callsOf("analytics").map((call) => (call[1] as string[]).length), [200, 200, 50]);
 });

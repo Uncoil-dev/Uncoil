@@ -9,6 +9,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ROUNDS_PER_PROJECT = 20;
 /** Above every plan's cap. A project keeping more than this (say after a downgrade) is left out of the analytics delete. */
 export const MAX_KEPT_PER_PROJECT = MAX_KEPT_RUNS;
+/** Projects in one analytics delete. Their settings are read again in one call right before it. */
+const MAX_PROJECTS_PER_DELETE = 200;
 /** Most kept runs named in one analytics delete, so the statement stays a few MiB at most. */
 const MAX_KEPT_PER_DELETE = 10_000;
 
@@ -26,6 +28,12 @@ async function keptRunIds(convex: Convex, jobSecret: string, projectId: string):
     cursor = page.continueCursor;
   } while (cursor);
   return ids;
+}
+
+/** Which of these projects still have a window of at most `days`. Someone may have upgraded or chosen a longer window since the job listed them. */
+async function stillExpiring(convex: Convex, jobSecret: string, projectIds: string[], days: number): Promise<Set<string>> {
+  const current: Project[] = await convex.query(api.retention.currentRetentionSettings, { jobSecret, projectIds: projectIds as Id<"projects">[] });
+  return new Set(current.filter((project) => (effectiveRetentionDays(project.planTier, project.retentionDays) ?? Infinity) <= days).map((project) => project.projectId));
 }
 
 /**
@@ -53,7 +61,10 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
     let kept: { projectId: string; runId: string }[] = [];
     const flush = async () => {
       try {
-        await purgeExpiredAnalytics(chunk, days, kept);
+        // Deleted steps cannot be brought back, so a failed read here deletes nothing for these projects today.
+        const expiring = await stillExpiring(convex, jobSecret, chunk, days);
+        const ids = chunk.filter((projectId) => expiring.has(projectId));
+        if (ids.length) await purgeExpiredAnalytics(ids, days, kept.filter((run) => expiring.has(run.projectId)));
       } catch (error) {
         errors++;
         console.error("Retention analytics delete failed", { days, projects: chunk.length, error });
@@ -71,7 +82,7 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
       }
       // Fail closed: when the kept list is unknown or too long, this project's analytics are not deleted today.
       if (runIds === null) { errors++; continue; }
-      if (kept.length + runIds.length > MAX_KEPT_PER_DELETE && chunk.length) await flush();
+      if (chunk.length === MAX_PROJECTS_PER_DELETE || (kept.length + runIds.length > MAX_KEPT_PER_DELETE && chunk.length)) await flush();
       chunk.push(projectId);
       kept.push(...runIds.map((runId) => ({ projectId, runId })));
     }

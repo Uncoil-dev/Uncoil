@@ -14,7 +14,7 @@ const COUNTS = ["/sign-in", "/sign-up", "/onboarding", "/pricing/checkout"];
 // Rendered outside production only, with the real dashboard shell.
 const PREVIEWS = ["/operations-preview", "/tracing-preview", "/uncoil-preview"];
 
-/** App paths get "none" unless they are listed above, so a new app area starts out private. */
+/** Paths under CLOUD_APP_PREFIXES get "none" unless they are listed above. A new app area has to be added there to be served by the cloud host. */
 export function analyticsScope(pathname: string): AnalyticsScope {
   if (matchesPrefix(pathname, FULL)) return "full";
   if (matchesPrefix(pathname, COUNTS) || pathname.startsWith("/tools/")) return "counts";

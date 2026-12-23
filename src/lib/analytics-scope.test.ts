@@ -57,6 +57,7 @@ function browser(start: string, referrer = "") {
   const scripts: { src: string }[] = [];
   const idle: (() => void)[] = [];
   const popstate: ((event: unknown) => void)[] = [];
+  const pageshow: ((event: unknown) => void)[] = [];
   const history = {
     pushState: vi.fn((_state: unknown, _unused: string, next?: string) => { url = new URL(next!, url); }),
     replaceState: vi.fn((_state: unknown, _unused: string, next?: string) => { url = new URL(next!, url); }),
@@ -68,7 +69,7 @@ function browser(start: string, referrer = "") {
   const win = {
     document: { readyState: "complete", referrer, createElement: () => ({}), head: { appendChild: (script: { src: string }) => scripts.push(script) } },
     requestIdleCallback: (run: () => void) => idle.push(run),
-    addEventListener: (type: string, listener: (event: unknown) => void) => { if (type === "popstate") popstate.push(listener); },
+    addEventListener: (type: string, listener: (event: unknown) => void) => { if (type === "popstate") popstate.push(listener); if (type === "pageshow") pageshow.push(listener); },
     location, history,
     clarity: vi.fn(),
     dataLayer: [] as Record<string, unknown>[],
@@ -79,7 +80,7 @@ function browser(start: string, referrer = "") {
   const runIdle = () => idle.splice(0).forEach((run) => run());
   const blocked = () => win.dataLayer.findIndex((entry) => entry["gtm.blocklist"] === BLOCKED_TAG_TYPES);
   render();
-  return { win, scripts, render, runIdle, blocked, back: (path: string) => {
+  return { win, scripts, render, runIdle, blocked, restore: () => pageshow.forEach((listener) => listener({ persisted: true })), back: (path: string) => {
     url = new URL(path, url);
     let stopped = false;
     for (const listener of popstate) if (!stopped) listener({ stopImmediatePropagation: () => { stopped = true; } });
@@ -102,6 +103,25 @@ describe("tag manager", () => {
     expect(scripts).toHaveLength(1);
     expect(blocked()).toBe(0);
     expect(win.dataLayer.at(-1)?.event).toBe("gtm.js");
+  });
+
+  it("blocks Google's automatic tracking, which reports full addresses, on a counts page", () => {
+    const { win, runIdle } = browser("/sign-in?redirect_url=%2Fdashboard%2Fp1%2Fruns%2Fr1");
+    runIdle();
+    expect(win.dataLayer[0]["gtm.blocklist"]).toEqual(expect.arrayContaining(["ogt_auto_events", "ogt_1p_data_v2", "ccd_em_form", "ccd_em_page_view", "ccd_em_outbound_click", "ccd_em_download", "ccd_em_scroll", "ccd_em_site_search", "ccd_em_video"]));
+  });
+
+  it("finishes a full page load the new page would have cancelled, and starts afresh when Back restores the old one", () => {
+    const { win, runIdle, restore } = browser("/demo/project");
+    const { replaceState } = win.history;
+    runIdle();
+    restore();
+    expect(win.location.reload).not.toHaveBeenCalled();
+    win.history.pushState(null, "", "/dashboard/p1/costs");
+    win.history.replaceState(null, "", "/demo/project?range=7d");
+    expect(replaceState).not.toHaveBeenCalled();
+    restore();
+    expect(win.location.reload).toHaveBeenCalledTimes(1);
   });
 
   it("loads the whole container on a public page", () => {

@@ -1,7 +1,17 @@
 import { analyticsScope, cleanAddress, type AnalyticsScope } from "./analytics-scope.ts";
 
 /** Tag types that can run a screen recorder or send to anyone but Google. */
-export const BLOCKED_TAG_TYPES = ["customScripts", "customPixels", "nonGoogleScripts", "nonGoogleIframes", "nonGooglePixels", "sandboxedScripts"];
+const OTHER_TAGS = ["customScripts", "customPixels", "nonGoogleScripts", "nonGoogleIframes", "nonGooglePixels", "sandboxedScripts"];
+
+/**
+ * Google's automatic tracking (forms, address changes, links, downloads, scrolling,
+ * site search, video, contact details). It reads addresses and page fields by itself
+ * and ignores the clean address set below. The first page view and named events don't need it.
+ */
+const AUTOMATIC_TRACKING = ["ogt_auto_events", "ogt_1p_data_v2", "ccd_em_form", "ccd_em_page_view", "ccd_em_outbound_click", "ccd_em_download", "ccd_em_scroll", "ccd_em_site_search", "ccd_em_video"];
+
+/** What a "counts" page keeps out of the container. */
+export const BLOCKED_TAG_TYPES = [...OTHER_TAGS, ...AUTOMATIC_TRACKING];
 
 const STRICTNESS: Record<AnalyticsScope, number> = { full: 0, counts: 1, none: 2 };
 
@@ -58,6 +68,9 @@ function guardMoves(win: TagManagerWindow, loaded: AnalyticsScope) {
         win.location[load](next);
         return;
       }
+      // The new page can already be on screen and tidy up the address it thinks it has. That would cancel the load.
+      if (leaving && method === "replaceState") return;
+      leaving = false;
       original.call(this, state, unused, address);
       setPageAddress(win);
     };
@@ -69,6 +82,10 @@ function guardMoves(win: TagManagerWindow, loaded: AnalyticsScope) {
     leave();
     win.location.reload();
   }, true);
+  // Back can restore this document as it was when it was left, with the next page on screen. Start it afresh.
+  win.addEventListener("pageshow", (event) => {
+    if (event.persisted && leaving) win.location.reload();
+  });
 }
 
 function loadTagManager(win: TagManagerWindow, containerId: string) {

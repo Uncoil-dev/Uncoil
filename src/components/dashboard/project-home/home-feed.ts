@@ -24,7 +24,8 @@ const ALERT_TITLE: Record<string, string> = { cost_exceeded: "Cost spike", durat
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 const pct = (rate: number) => `${Math.round(rate * 100)}%`;
-const name = (g: FeedGroup) => `${g.tool} · ${g.errorType}`;
+/** A problem outside any tool, such as a call that never connected, has only its error type. */
+export const groupName = (g: Pick<FeedGroup, "tool" | "errorType">) => (g.tool ? `${g.tool} · ${g.errorType}` : g.errorType);
 
 /** An error message as a sentence. Only a plain first word is capitalised, so a field name stays as written. */
 function sentence(message: string) {
@@ -63,17 +64,17 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
   for (const g of groups) {
     const first = parseTime(g.firstSeen), last = parseTime(g.lastSeen);
     if (g.cameBack && last >= since) {
-      items.push({ id: `back:${g.id}`, at: last, tone: "bad", title: `Came back: ${name(g)}`,
+      items.push({ id: `back:${g.id}`, at: last, tone: "bad", title: `Came back: ${groupName(g)}`,
         detail: `You marked it fixed, but it showed up again. ${plural(g.traces, "run")} hit it in the last ${FEED_DAYS} days.`,
         actions: [{ label: "Open the runs", href: runs(groupFilters(g)) }] });
     } else if (g.resolved) {
       const fixedAt = g.fixCheck ? parseTime(g.fixCheck.since) : NaN;
       if (g.fixCheck?.status === "fixed" && fixedAt >= since) {
-        items.push({ id: `fixed:${g.id}`, at: fixedAt, tone: "good", title: `Your fix worked: ${name(g)}`,
+        items.push({ id: `fixed:${g.id}`, at: fixedAt, tone: "good", title: `Your fix worked: ${groupName(g)}`,
           detail: `${plural(g.fixCheck.runsAfter, "run")} since you marked it fixed, none failed this way.`, actions: [] });
       }
     } else if (first >= since) {
-      items.push({ id: `new:${g.id}`, at: first, tone: "bad", title: `New problem: ${name(g)}`,
+      items.push({ id: `new:${g.id}`, at: first, tone: "bad", title: `New problem: ${groupName(g)}`,
         detail: `${sentence(g.message)} ${plural(g.traces, "run")} failed this way${g.users ? `, ${plural(g.users, "user")} hit` : ""}.`,
         actions: [{ label: g.traces === 1 ? "Open the run" : `Open the ${plural(g.traces, "run")}`, href: runs(groupFilters(g)) }] });
     } else if (last >= since || firstVisit) {
@@ -86,7 +87,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
     .sort((a, b) => count(b.traces) - count(a.traces) || count(b.users) - count(a.users) || parseTime(b.lastSeen) - parseTime(a.lastSeen));
   for (const g of ranked.slice(0, 3)) {
     const users = count(g.users);
-    items.push({ id: `older:${g.id}`, at: parseTime(g.lastSeen), tone: "warn", title: `Still happening: ${name(g)}`,
+    items.push({ id: `older:${g.id}`, at: parseTime(g.lastSeen), tone: "warn", title: `Still happening: ${groupName(g)}`,
       detail: `${sentence(g.message)} ${plural(count(g.traces), "run")} in the last ${FEED_DAYS} days${users ? `, ${plural(users, "user")} hit` : ""}.`,
       actions: [{ label: "Open the runs", href: runs(groupFilters(g)) }] });
   }

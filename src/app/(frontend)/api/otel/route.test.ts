@@ -759,7 +759,7 @@ async function exportCall(livekit: Record<string, unknown>[], own: Record<string
 }
 const step = (spanId: string, parentSpanId: string | undefined, name: string, attributes: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => span({
   spanId, parentSpanId, name, ...extra,
-  attributes: Object.entries(attributes).map(([key, value]) => ({ key, value: typeof value === "number" ? { intValue: value } : { stringValue: value } })),
+  attributes: Object.entries(attributes).map(([key, value]) => ({ key, value: typeof value === "number" ? { intValue: value } : typeof value === "boolean" ? { boolValue: value } : { stringValue: value } })),
 });
 const said = (role: string, content: string) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
 const request = (reply?: string) => ({
@@ -814,4 +814,39 @@ test("the shutdown LiveKit reports after a call is no run of its own, unless som
   const failed = step("save", "broken-root", "shutdown_callback", {}, { traceId: "broken", status: { code: 2, message: "CRM down" } });
   const sent = await exportCall([...shutdown("idle"), ...shutdown("busy"), ...shutdown("broken"), failed], [summary]);
   assert.deepEqual(Object.keys(sent).sort(), ["broken-root", "busy-root", "save", "summary"]);
+});
+
+test("a LiveKit call shows what was said, what the tool returned and which reply was muted", async () => {
+  const sent = await exportCall([
+    step("session", undefined, "agent_session", { "lk.agent_name": "sales" }),
+    step("caller", "session", "user_turn", { "gen_ai.request.model": "nova-3", "lk.pii.user_transcript": "What does the front light cost?", "lk.transcript_confidence": 1 }),
+    step("turn", "session", "agent_turn", { "gen_ai.operation.name": "invoke_agent", "lk.pii.user_input": "What does the front light cost?", "lk.pii.response.text": "It is 39 euro." }),
+    step("tool", "turn", "function_tool", { "gen_ai.tool.name": "look_up_price", "lk.pii.function_tool.arguments": '{"sku":"front"}', "lk.pii.function_tool.output": "39 euro", "lk.function_tool.is_error": false }),
+    step("voice", "turn", "tts_request", { "gen_ai.request.model": "sonic", "lk.pii.input_text": "It is 39 euro." }),
+    step("muted", "session", "on_user_turn_completed", {}, { events: [{ name: "stop_response", timeUnixNano: "1700000000500000000" }] }),
+    step("not-muted", "session", "on_user_turn_completed"),
+  ]);
+  const words = (id: string) => [sent[id].input, sent[id].output];
+
+  assert.equal(sent.session.traceName, "sales");
+  assert.deepEqual(words("caller"), ["What does the front light cost?", ""]);
+  assert.deepEqual(words("turn"), ["What does the front light cost?", "It is 39 euro."]);
+  assert.deepEqual(words("tool"), ['{"sku":"front"}', "39 euro"]);
+  assert.deepEqual(words("voice"), ["It is 39 euro.", ""]);
+  assert.deepEqual([words("muted")[1], "not-muted" in sent], ["No reply: on_user_turn_completed raised StopResponse.", false]);
+  assert.deepEqual([sent.caller.modelId, sent.voice.modelId, sent.tool.errorType], ["", "", ""]);
+  assert.match(JSON.stringify(sent.caller.metadata), /nova-3/);
+  assert.doesNotMatch(JSON.stringify(sent.turn.metadata), /front light|39 euro/);
+});
+
+test("a LiveKit tool that raised is a failed step, though the call went on", async () => {
+  const sent = await exportCall([
+    step("tool", "turn", "function_tool", { "gen_ai.tool.name": "look_up_price", "lk.pii.function_tool.output": "price db down", "lk.function_tool.is_error": true }),
+  ]);
+  assert.deepEqual([sent.tool.spanType, sent.tool.errorType, sent.tool.toolName, sent.tool.output], ["error", "tool_error", "look_up_price", "price db down"]);
+});
+
+test("words from LiveKit versions before the pii names are read too", async () => {
+  const sent = await exportCall([step("caller", "session", "user_turn", { "lk.user_transcript": "Hello?" })]);
+  assert.deepEqual([sent.caller.input, sent.caller.modelId], ["Hello?", ""]);
 });

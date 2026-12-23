@@ -37,18 +37,61 @@ function wasDropped(span: Span) {
   return !tokens && !replied && reasons.every((reason) => reason.stringValue === "error");
 }
 
+/** LiveKit marks attributes that hold what people said with "pii". Versions before that used the same names without it. */
+const textOf = (span: Span, name: string) => valueOf(span, `lk.pii.${name}`)?.stringValue || valueOf(span, `lk.${name}`)?.stringValue || "";
+
+/** What was said, and by whom, on the steps that hold it only under LiveKit's own names. */
+function wordsOf(span: Span): { input?: string; output?: string } {
+  switch (span.name) {
+    case "user_turn": return { input: textOf(span, "user_transcript") };
+    case "agent_turn": return { input: textOf(span, "user_input") || textOf(span, "instructions"), output: textOf(span, "response.text") };
+    case "llm_node": {
+      const calls = textOf(span, "response.function_calls");
+      return { input: textOf(span, "chat_ctx"), output: textOf(span, "response.text") || (calls === "[]" ? "" : calls) };
+    }
+    case "tts_request": return { input: textOf(span, "input_text") };
+    case "function_tool": return { input: textOf(span, "function_tool.arguments"), output: textOf(span, "function_tool.output") };
+    case "llm_request": return wasDropped(span) ? { output: "No reply: LiveKit dropped this request before the model answered." } : {};
+    case "on_user_turn_completed":
+      return span.events?.some((event) => event.name === "stop_response") ? { output: "No reply: on_user_turn_completed raised StopResponse." } : {};
+    default: return {};
+  }
+}
+
+/** Attributes whose text moves to the step's input or output, so it is not stored a second time in its metadata. */
+const MOVED = /^lk\.(?:pii\.)?(?:user_transcript|user_input|instructions|response\.text|response\.function_calls|chat_ctx|input_text|function_tool\.(?:arguments|output))$/;
+const SPEECH_STEPS = new Set(["user_turn", "tts_request"]);
+
 /** Rewrites what only LiveKit's own names say into attributes every OpenTelemetry step is read by. */
 function inCommonTerms<S extends Span>(span: S): S {
-  if (!wasDropped(span)) return span;
-  return { ...span, attributes: [...(span.attributes ?? []), attribute("output.value", "No reply: LiveKit dropped this request before the model answered.")] };
+  const { input, output } = wordsOf(span);
+  const moved = Boolean(input || output);
+  const attributes = (span.attributes ?? []).filter(({ key }) => !(moved && MOVED.test(key))).map((item) => {
+    // The speech model of a turn or a voice request writes no answer, so it is not the model of that step.
+    if (SPEECH_STEPS.has(span.name) && item.key === "gen_ai.request.model") return { ...item, key: "lk.speech_model" };
+    if (item.key === "gen_ai.response.time_to_first_chunk") return { key: "ai.ttft_ms", value: { doubleValue: Math.round(Number(item.value.doubleValue ?? item.value.intValue ?? 0) * 1000) } };
+    // Seconds with sixteen decimals look like a phone number to redaction.
+    if (item.value.doubleValue !== undefined) return { ...item, value: { doubleValue: Math.round(item.value.doubleValue * 1000) / 1000 } };
+    return item;
+  });
+  if (input) attributes.push(attribute("input.value", input));
+  if (output) attributes.push(attribute("output.value", output));
+  if (span.name === "llm_node") attributes.push(attribute("ai.span.type", "llm_call"));
+  if (SPEECH_STEPS.has(span.name) || span.name === "on_user_turn_completed" && output) attributes.push(attribute("ai.span.type", "internal"));
+  // The run is named after the agent that took the call, so several agents do not all read "agent_session".
+  const agent = span.parentSpanId ? "" : textOf(span, "agent_name");
+  if (agent) attributes.push(attribute("uncoil.trace.name", agent));
+
+  // A tool that raised is reported as a normal step with an error flag, because the call goes on.
+  if (span.name !== "function_tool" || failed(span) || !valueOf(span, "lk.function_tool.is_error")?.boolValue) return { ...span, attributes };
+  const exception = { name: "exception", attributes: [attribute("exception.type", "tool_error"), attribute("exception.message", output ?? "")] };
+  return { ...span, attributes, status: { code: ERROR_STATUS, message: output }, events: [...(span.events ?? []), exception] };
 }
 
 /** A turn LiveKit opened for a sound that held no words. With the words left out on purpose, the speech events still say how long they were. */
 function isSilentTurn(span: Span) {
   if (span.name !== "user_turn") return false;
-  const text = (key: string) => valueOf(span, key)?.stringValue;
-  if (text("lk.pii.user_transcript") || text("lk.user_transcript")) return false;
-  return !/"transcript_length":\s*[1-9]/.test(text("lk.stt.events") ?? "");
+  return !textOf(span, "user_transcript") && !/"transcript_length":\s*[1-9]/.test(valueOf(span, "lk.stt.events")?.stringValue ?? "");
 }
 
 const liveKitSpans = <S extends Span>(resourceSpans: ResourceSpans<S>[]) =>

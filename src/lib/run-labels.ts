@@ -3,7 +3,7 @@ import { classifyRun, timeMs, type ClassifyRun, type ClassifySpan, type FailureT
 import { ruleFacets } from "./trace-facets.ts";
 
 /** Bumped whenever a rule changes, so newer labels can be told apart from older ones. */
-export const CLASSIFIER_VERSION = 3;
+export const CLASSIFIER_VERSION = 4;
 
 export type LabelSpan = ClassifySpan & { costUsd?: number; latencyMs?: number; endUserId?: string; sessionId?: string; environment?: string; release?: string };
 

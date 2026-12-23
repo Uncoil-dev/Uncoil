@@ -160,6 +160,53 @@ describe("classifyRun, answers that contradict a tool result", () => {
     expect(run("get_price", '{"price":"€49.00"}', "That item costs $19.")).toBeNull();
   });
 
+  it("flags a delivery date that differs from the one a tool returned", () => {
+    const result = run("lookup_order", '{"id":"A1","eta":"Tue 29 Dec"}', "Order A1 arrives on Friday 20 December.");
+    expect(result).toMatchObject({ type: "possible_wrong_answer", stepId: "a", relatedStepIds: ["t"], certainty: "suspected" });
+    expect(result?.evidence).toBe("Not confirmed: lookup_order returned one delivery date and the final answer states a different one");
+    expect(run("track_parcel", '{"shipment":{"estimatedDelivery":"2026-12-29T10:00:00Z"}}', "Your parcel should arrive December 20th, 2026.")?.type).toBe("possible_wrong_answer");
+    expect(run("lookup_order", '{"eta":"2026-12-29"}', "No need to worry, it won't be late: it arrives on 20 December.")?.type).toBe("possible_wrong_answer");
+    expect(run("track_parcel", '{"delivery_date":"2 Jan 2027"}', "It will be delivered on 20 Jan.")?.type).toBe("possible_wrong_answer");
+  });
+
+  it("leaves a delivery date alone when it matches, is safe or is not the same date", () => {
+    for (const [output, answer] of [
+      ['{"eta":"Tue 29 Dec"}', "Order A1 arrives on 29 December."],
+      ['{"eta":"2026-12-29T23:30:00Z"}', "It arrives on 30 December."],
+      ['{"eta":"2026-12-31"}', "It arrives on 1 January."],
+      ['{"eta":"29 Dec"}', "It will be delivered by 2 January at the latest."],
+      ['{"eta":"29 Dec"}', "It arrives between 20 Dec and 2 Jan."],
+      ['{"eta":"29 Dec"}', "It was supposed to arrive on 20 Dec."],
+      ['{"ordered_at":"2026-12-15"}', "It arrives on 29 Dec."],
+      ['{"eta_from":"20 Dec","eta_to":"24 Dec"}', "It arrives on 28 Dec."],
+      ['[{"eta":"20 Dec"},{"eta":"29 Dec"}]', "The second parcel arrives on 28 Dec."],
+      ['{"eta":"04/05/2026"}', "It arrives on 9 May."],
+      ['{"eta":"29 Dec"}', "It arrives soon. We may be closed on 1 Jan."],
+      ['{"eta":"2026-12-29"}', "The order you placed on December 15 will arrive soon."],
+      ['{"eta":"2026-12-29"}', "It shipped on 22 December and is now out for delivery."],
+      ['{"eta":"2026-12-29"}', "Delivery is paused on 1 January."],
+      ['{"eta":"2026-12-29"}', "Your 12 decorations and 2 marble coasters will arrive tomorrow."],
+      ['{"eta":"27 Dec"}', "It should arrive on 24-29 December."],
+      ['{"eta":"24 Dec"}', "It should arrive on 27 December or 29 December."],
+      ['{"eta":"2026-12-29"}', "It will arrive no later than 31 December."],
+      ['{"delivery_cutoff":"2026-12-18"}', "Your parcel arrives on 23 December."],
+      ['{"eta":"2026-12-29","delivery_note":"Gate code changes 1 Jan"}', "It arrives on 20 December."],
+      ['{"eta":"2026-12-29","options":["2026-12-24"]}', "With express it arrives on 24 December."],
+      ['{"eta":"2026-12-29"}', "The engineer will arrive on 5 January to install it."],
+      ['{"eta":"2026-12-29"}', "Your gift card will arrive on 24 December."],
+      ['{"eta":"2026-12-29"}', "Earlier I said it would arrive on 20 December. The carrier now shows 29 December."],
+      ["The parcel arrives 29 Dec", "It arrives on 20 Dec."],
+    ]) expect(run("lookup_order", output!, answer!), `${output} ${answer}`).toBeNull();
+  });
+
+  it("leaves a delivery date alone when a tool may have changed the delivery", () => {
+    const steps = [tool("t", "lookup_order", { output: '{"eta":"2026-12-20"}', createdAt: "2026-12-10T10:00:00Z" }),
+      tool("r", "reschedule_delivery", { output: '{"ok":true}', createdAt: "2026-12-10T10:00:01Z" }),
+      llm("a", { input: "q", output: "Your parcel will now arrive on 24 December.", createdAt: "2026-12-10T10:00:02Z" })];
+    expect(classifyRun(steps, { status: "completed" })).toBeNull();
+    expect(classifyRun([steps[0]!, steps[2]!], { status: "completed" })?.type).toBe("possible_wrong_answer");
+  });
+
   it("leaves fees, discounts, quantities and narrowed rules alone", () => {
     expect(run("get_price", '{"price":"$49.00"}', "With shipping it costs $54.")).toBeNull();
     expect(run("get_price", '{"price":"$49.00"}', "Two of them cost $98.")).toBeNull();

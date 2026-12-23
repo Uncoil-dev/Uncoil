@@ -115,12 +115,16 @@ const liveKitSpans = <S extends Span>(resourceSpans: ResourceSpans<S>[]) =>
 /** The traces of this export that hold steps of a LiveKit voice call. */
 export const liveKitTraces = (resourceSpans: ResourceSpans<Span>[]) => new Set(liveKitSpans(resourceSpans).map((span) => span.traceId));
 
+/** What LiveKit's job does around a call, each in a trace of its own: Node joins the room before the call starts. */
+const JOB_STEPS = new Set(["job_shutdown", "room_connect"]);
+
 /**
- * The traces LiveKit sends when a finished call's job shuts down and nothing failed or was done in it. Each would be an
- * empty run after every call. Work such as a summary of the call can be in an earlier export, so the caller checks that.
+ * The traces LiveKit sends when a job joins a room or shuts down after a call and nothing failed or was done in it. Each
+ * would be an empty run beside every call. Work such as a summary of the call can be in an earlier export, so the caller
+ * checks that.
  */
-export function idleShutdowns(resourceSpans: ResourceSpans<Span>[]): Set<string> {
-  const roots = liveKitSpans(resourceSpans).filter((span) => span.name === "job_shutdown" && !span.parentSpanId);
+export function idleJobSteps(resourceSpans: ResourceSpans<Span>[]): Set<string> {
+  const roots = liveKitSpans(resourceSpans).filter((span) => JOB_STEPS.has(span.name) && !span.parentSpanId);
   if (roots.length === 0) return new Set();
   const busy = new Set(resourceSpans.flatMap((resource) => resource.scopeSpans ?? []).flatMap(({ scope, spans = [] }) => spans
     .filter((span) => failed(span) || scope?.name !== LIVEKIT_SCOPE || span.attributes?.some(({ key }) => key === "gen_ai.operation.name" || key === "gen_ai.request.model"))
@@ -138,10 +142,13 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
 
   const requestsIn = new Set(spans.flatMap(({ traceId, parentSpanId, name }) =>
     parentSpanId && !ATTEMPTS.has(name) ? [`${keyOf(traceId, parentSpanId)}:${String(name).slice(0, 4)}`] : []));
+  const voiceTries = new Set(spans.filter((span) => span.name === "tts_request_run").map((span) => keyOf(span.traceId, span.spanId)));
   const repeats = (span: Span) => {
     // The first step of a trace ends its run, so it always stays.
     if (failed(span) || !span.parentSpanId) return false;
     if (ATTEMPTS.has(span.name) || span.name === "start_agent_activity" || isSilentTurn(span)) return true;
+    // A voice that can't stream is asked per sentence, inside the request for the whole reply. Node gives those no text.
+    if (span.name === "tts_request" && !textOf(span, "input_text") && voiceTries.has(keyOf(span.traceId, span.parentSpanId))) return true;
     const request = NODES.get(span.name);
     return request !== undefined && requestsIn.has(`${keyOf(span.traceId, span.spanId)}:${request}`);
   };

@@ -6,8 +6,10 @@ import { PLAN_RETENTION_DAYS } from "./retention.ts";
  * - Our server (web app, API, ClickHouse, Inngest, Redis): one Contabo machine in Lauterbourg,
  *   France, checked by IP location and Contabo's EU data centre page.
  * - Backups: nightly to a Cloudflare R2 bucket with EU jurisdiction, 14 days kept.
- * - Email: Resend, sending region Ireland (eu-west-1). Backup sender Brevo: OVH France and
- *   Germany plus Google Cloud Belgium (Brevo help article "Data storage location").
+ * - Email: Resend sends from Ireland (eu-west-1) but stores every email in the United States, whatever
+ *   the sending region (resend.com/security/gdpr). Backup sender Brevo: OVH France and Germany plus
+ *   Google Cloud Belgium (Brevo help article "Data storage location").
+ * - Analytics: PostHog's EU cloud in Frankfurt (NEXT_PUBLIC_POSTHOG_HOST is eu.i.posthog.com).
  * TRACE_STORE_LOCATION is the city and country of that server.
  */
 export const TRACE_STORE_LOCATION: string | null = "Lauterbourg, France";
@@ -63,9 +65,9 @@ export const dataLocations: readonly DataLocation[] = [
   {
     what: "Emails we send",
     where: "Resend",
-    place: "Ireland (AWS eu-west-1)",
-    eu: "yes",
-    note: "Sign-in links, alerts and account emails.",
+    place: "United States",
+    eu: "no",
+    note: "Sign-in links, alerts and account emails. Alert and failure emails can include the error text of a run. They are sent from Ireland, but Resend stores them in the United States.",
   },
   {
     what: "Emails when Resend is full or down",
@@ -84,9 +86,9 @@ export const dataLocations: readonly DataLocation[] = [
   {
     what: "Site analytics, if you accept it",
     where: "PostHog and Google Analytics",
-    place: "United States",
+    place: "Germany (PostHog) and United States (Google)",
     eu: "no",
-    note: "Page visits and clicks. Off until you accept it in the cookie banner.",
+    note: "Page visits and clicks. Microsoft Clarity also records scrolling and mouse movement. All of it is off until you accept it in the cookie banner.",
   },
   {
     what: "AI checks and AI answers",
@@ -94,6 +96,13 @@ export const dataLocations: readonly DataLocation[] = [
     place: "United States (OpenAI)",
     eu: "no",
     note: "Only the run text a check or question needs, and only when you run one.",
+  },
+  {
+    what: "Sign-in protection",
+    where: "Better Auth",
+    place: "Can be in the United States",
+    eu: "no",
+    note: "Browser details when you open a sign-in page. It can also receive sign-in activity with your email and IP address.",
   },
 ];
 

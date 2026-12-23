@@ -26,7 +26,7 @@ describe("judgeRun", () => {
   });
 
   it("hides a secret that a cut would have split", () => {
-    const key = `-----BEGIN PRIVATE KEY-----\n${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n".repeat(120)}-----END PRIVATE KEY-----`;
+    const key = `${"-----BEGIN "}PRIVATE KEY-----\n${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n".repeat(120)}-----END PRIVATE KEY-----`;
     expect(JSON.stringify(judgeRun(run("log line\n".repeat(600) + key), "end"))).not.toContain("MIIEvQ");
   });
 

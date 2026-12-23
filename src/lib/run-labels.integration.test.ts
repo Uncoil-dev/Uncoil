@@ -34,7 +34,7 @@ describe.skipIf(!url)("run labels against ClickHouse", () => {
     await run("DROP TABLE IF EXISTS run_labels");
     await ensureRunLabelsTable();
     await run("ALTER TABLE run_labels DROP COLUMN steps");
-    await run(`ALTER TABLE spans DELETE WHERE projectId = '${P}' SETTINGS mutations_sync = 2`);
+    await run(`ALTER TABLE spans DELETE WHERE projectId IN ('${P}', '${P}-live') SETTINGS mutations_sync = 2`);
   });
 
   it("labels again a run that was labelled before the step count existed", async () => {
@@ -76,19 +76,28 @@ describe.skipIf(!url)("run labels against ClickHouse", () => {
     await step("going", "llm_call", 0);
     await step("stuck", "tool_call", 0, "HTTPError");
     await step("closed", "error", 0, "HTTPError");
-    expect((await page()).pending).toEqual({ runs: 2, failed: 2, ready: 0 });
+    // "stuck" failed a step just now but has not ended, so it may still recover: only "closed" is a failure.
+    expect((await page()).pending).toEqual({ runs: 1, failed: 1, ready: 0 });
     expect(await label()).toEqual({ labelled: 0, settled: false });
   });
 
   it("does not list a run again that is already counted as failed", async () => {
     await step("slow", "llm_call", 0.4);
-    expect((await page()).pending).toEqual({ runs: 2, failed: 2, ready: 1 });
+    expect((await page()).pending).toEqual({ runs: 1, failed: 1, ready: 1 });
+  });
+
+  it("waits with a run that goes on after a failed OpenTelemetry step", async () => {
+    // 20 seconds old, still open: the failed step has a parent and a 16-digit id, so it does not end the run.
+    await run(`INSERT INTO spans (spanId, runId, projectId, spanType, parentSpanId, latencyMs, errorType, createdAt) VALUES
+      ('00f067aa0ba902b7', 'otel-live', '${P}-live', 'error', 'b7ad6b7169203331', 5, 'ToolError', now() - 20)`);
+    const [live] = await runsToLabel(`${P}-live`, 10);
+    expect(live).toMatchObject({ runId: "otel-live", ready: false, failed: false });
   });
 
   it("does not call a run a retry saved failed", async () => {
     await step("saved", "error", 3, "HTTPError");
     await step("saved", "run_end", 2);
-    expect((await page()).pending).toEqual({ runs: 3, failed: 2, ready: 2 });
+    expect((await page()).pending).toEqual({ runs: 2, failed: 1, ready: 2 });
   });
 });
 

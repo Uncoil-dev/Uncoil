@@ -5,6 +5,18 @@ const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 const API_KEY_COPIED_STORAGE_KEY = "uncoil.onboarding.apiKeyCopied";
 
+/** Step 3 for someone who chose their coding agent on the key page. */
+export const CODING_AGENT_SETUP_PATH = "/onboarding/install?with=agent";
+
+/**
+ * Which way to connect step 3 opens on. The coding agent prompt signs in and saves a key itself, so
+ * someone who copied the key on the page before starts on the steps that use it, unless they chose the agent.
+ */
+export function startingSetupMethod(): "agent" | "manual" {
+  if (new URLSearchParams(window.location.search).get("with") === "agent") return "agent";
+  return hasOneTimeApiKey() && window.sessionStorage.getItem(API_KEY_COPIED_STORAGE_KEY) === "true" ? "manual" : "agent";
+}
+
 function readStoredProjectId() {
   return (
     window.sessionStorage.getItem(PROJECT_ID_STORAGE_KEY) ||

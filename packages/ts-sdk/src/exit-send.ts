@@ -8,9 +8,11 @@ export type UnsentSpan = {
   spanId: string;
   /** The disk copy the span is kept in until Uncoil gave a final answer for it. */
   spool: Spool | null;
+  /** Uncoil asked for no requests before this time. */
+  heldUntil: () => number;
 };
 
-/** Spans of clients that flush on exit, kept here from the moment their request starts until it is answered. */
+/** Spans of clients that flush on exit, kept here from the moment they are recorded until they are answered. */
 export const unsentSpans = new Set<UnsentSpan>();
 
 /** How long a process that still has spans to send may be held at exit. The Python SDK waits as long. */
@@ -47,9 +49,10 @@ Promise.all(Array.from({ length: 8 }, lane)).finally(() => { Atomics.store(slots
  * this thread waits. Uncoil ignores a span it already has, so repeating one that did arrive is safe.
  */
 export function sendUnsentSpans(waitMs = EXIT_WAIT_MS) {
-  if (unsentSpans.size === 0) return;
-  const spans = [...unsentSpans];
+  // A pause Uncoil asked for that outlasts the wait would only end in refusals; those spans stay on disk for the next start.
+  const spans = [...unsentSpans].filter((span) => span.heldUntil() <= Date.now() + waitMs);
   unsentSpans.clear();
+  if (spans.length === 0) return;
   try {
     const { Worker } = process.getBuiltinModule("node:worker_threads");
     const slots = new Int32Array(new SharedArrayBuffer(4 * (spans.length + 1)));

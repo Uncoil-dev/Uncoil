@@ -126,6 +126,8 @@ describe("ErrorGroupsPanel", () => {
     expect(fixCheckLine(base, clock)).toContain("Lower error rate");
     expect(fixCheckLine(base, clock)).toContain("The latest run failed this way.");
     expect(fixCheckLine({ ...base, latestRunFailed: false }, clock)).not.toContain("latest run");
+    expect(fixCheckLine({ ...base, status: "too_early", failedAfter: 0, latestRunFailed: false, runningAfter: 1 }, clock)).toContain("1 run that hit it is still running.");
+    expect(fixCheckLine({ ...base, status: "too_early", runsBefore: 0, failedAfter: 0, latestRunFailed: false, runningAfter: 2 }, clock)).toMatch(/^Error seen again .* 2 runs that hit it are still running\./);
     expect(fixCheckLine({ ...base, status: "weak_baseline", runsBefore: 4, failedBefore: 1 }, clock)).toContain("The latest run failed this way.");
     expect(fixCheckLine({ ...base, status: "still_failing" }, clock)).not.toContain("The latest run failed this way.");
   });
@@ -239,6 +241,9 @@ it("distinguishes recovered errors from failures even with cached AI advice", ()
   expect(topFailure([retry])).toBeUndefined();
   expect(topFailure([retry, mixed])).toBe(mixed);
   expect(whyFailingAnswer(mixed, 2)).toContain("1 recovered");
+  const live = { ...group("live", "2026-11-26", "l"), runningTraces: 2 };
+  expect(topFailure([live])).toBeUndefined();
+  expect(whyFailingAnswer({ ...live, runningTraces: 1 }, 2)).toContain("1 still running");
   expect(fixQuestion(retry)).toContain("How did it recover");
   const html = renderToStaticMarkup(createElement(ErrorGroupsPanel, {
     data: { total: 1, groups: [retry] }, open: true, loading: false, clock,

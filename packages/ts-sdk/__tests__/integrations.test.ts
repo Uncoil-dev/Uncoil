@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { StateGraph, Annotation } from "@langchain/langgraph";
@@ -9,6 +9,9 @@ import {
   UncoilClient,
   UncoilLangGraphHandler,
   span,
+  init,
+  uninit,
+  GuardStopError,
 } from "../src/index";
 const records: any[] = [];
 const telemetry = new UncoilClient({ apiKey: "test-key" });
@@ -313,5 +316,179 @@ describe("OpenAI usage details", () => {
     }
     expect(records[0]).toMatchObject({ inputTokens: 90, outputTokens: 30 });
     expect(records[0].metadata.usage).toMatchObject(usage);
+  });
+});
+
+describe("OpenAI stream and tool-loop helpers", () => {
+  type Setup = "wrap" | "init" | "both";
+  const setups: Setup[] = ["wrap", "init", "both"];
+  const text = { ...completion, object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] };
+  const { usage: _usage, ...textWithoutUsage } = text;
+  const call = { ...textWithoutUsage, choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "search", arguments: "{}" } }] }, finish_reason: "tool_calls" }] };
+  const usageOnly = { ...completion, object: "chat.completion.chunk", choices: [] };
+  const response = {
+    id: "r1", object: "response", created_at: 1, status: "completed", model: "test-model", usage: { input_tokens: 7, output_tokens: 2, total_tokens: 9 },
+    output: [{ type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] }],
+  };
+  const responseEvents = [
+    { type: "response.created", sequence_number: 0, response: { ...response, status: "in_progress", output: [], usage: null } },
+    { type: "response.output_item.added", sequence_number: 1, output_index: 0, item: { ...response.output[0], content: [] } },
+    { type: "response.content_part.added", sequence_number: 2, output_index: 0, item_id: "m1", content_index: 0, part: { type: "output_text", text: "", annotations: [] } },
+    { type: "response.output_text.delta", sequence_number: 3, output_index: 0, item_id: "m1", content_index: 0, delta: "ok", logprobs: [] },
+    { type: "response.completed", sequence_number: 4, response },
+  ];
+  /** Answers like OpenAI: a tool call first when tools are given, and a usage chunk only when it is asked for. */
+  const api = async (url: any, init: any) => {
+    const body = JSON.parse(init.body);
+    if (String(url).endsWith("/responses")) return body.stream ? eventStream(responseEvents) : json(response);
+    const tool = body.tools && body.messages.at(-1).role !== "tool";
+    if (body.stream) return eventStream([tool ? call : textWithoutUsage, ...(body.stream_options?.include_usage ? [usageOnly] : [])]);
+    return json(tool ? { ...completion, choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: call.choices[0].delta.tool_calls } }] } : completion);
+  };
+  const refuse = async () => new Response(JSON.stringify({ error: { message: "bad" } }), { status: 400, headers: { "content-type": "application/json" } });
+  const plain = (fetch: any = api) => new OpenAI({ apiKey: "fake", maxRetries: 0, fetch });
+  const traced = async (setup: Setup, fetch: any = api) => {
+    if (setup !== "wrap") await init({ client: telemetry }).ready;
+    return setup === "init" ? plain(fetch) : wrapOpenAI(plain(fetch), { client: telemetry });
+  };
+  const body = { model: "test-model", messages: [{ role: "user" as const, content: "hi" }] };
+  const tools = [{ type: "function" as const, function: { name: "search", description: "", parameters: {}, parse: JSON.parse, function: async () => "found" } }];
+  const llms = () => records.filter((r) => r.spanType === "llm_call");
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  /** Everything the caller can listen to, in order. */
+  const watch = async (runner: any) => {
+    const seen: string[] = [runner.constructor.name];
+    for (const name of ["chunk", "event", "message", "chatCompletion", "content", "functionToolCallResult", "totalUsage", "end"])
+      runner.on(name, (...args: any[]) => seen.push(`${name} ${JSON.stringify(args)}`));
+    await runner.done();
+    return seen;
+  };
+  afterEach(() => uninit());
+
+  it.each(setups)("records a chat stream once with its tokens and leaves its events alone (%s)", async (setup) => {
+    const expected = await watch(plain().chat.completions.stream(body));
+    expect(await watch((await traced(setup)).chat.completions.stream(body))).toEqual(expected);
+    expect(llms()).toHaveLength(1);
+    expect(llms()[0]).toMatchObject({ modelId: "test-model", output: "ok", inputTokens: 12, outputTokens: 4 });
+    expect(llms()[0].errorType).toBeUndefined();
+  });
+  it("passes on the usage chunk the caller asked for", async () => {
+    const final = await (await traced("wrap")).chat.completions.stream({ ...body, stream_options: { include_usage: true } }).finalChatCompletion();
+    expect(final.usage?.total_tokens).toBe(16);
+    expect(llms()[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
+  });
+  const named = { error: { message: "Unrecognized request argument supplied: stream_options" } };
+  const refusals = [[400, named], [422, { detail: [{ loc: ["body", "stream_options"], msg: "Extra inputs are not permitted" }] }]] as const;
+  /** A provider that does not know `stream_options` and refuses any request that has it. `sent` lists which requests had it. */
+  const withoutUsageOption = (sent: boolean[], status: number, reply: object) => async (url: any, init: any) => {
+    sent.push("stream_options" in JSON.parse(init.body));
+    return sent.at(-1) ? new Response(JSON.stringify(reply), { status, headers: { "content-type": "application/json" } }) : api(url, init);
+  };
+  it.each(setups.flatMap((setup) => refusals.map(([status, reply]) => [setup, status, reply] as const)))("answers when the provider refuses the usage option (%s, %s)", async (setup, status, reply) => {
+    const uses: Record<string, (ai: OpenAI, params: any) => Promise<unknown>> = {
+      stream: (ai, params) => watch(ai.chat.completions.stream(params)),
+      runTools: (ai, params) => watch(ai.chat.completions.runTools({ ...params, tools, stream: true })),
+      create: async (ai, params) => { const seen = []; for await (const chunk of await ai.chat.completions.create({ ...params, stream: true }) as any) seen.push(chunk); return seen; },
+      withResponse: async (ai, params) => { const { data, response } = await ai.chat.completions.create({ ...params, stream: true }).withResponse(); const seen: unknown[] = [response.status]; for await (const chunk of data as any) seen.push(chunk); return seen; },
+    };
+    for (const [name, use] of Object.entries(uses)) {
+      const params = { ...body, model: `refuses-${setup}-${status}-${name}` };
+      uninit();
+      const expected = await use(plain(), params);
+      const sent: boolean[] = [];
+      const ai = await traced(setup, withoutUsageOption(sent, status, reply));
+      records.length = 0;
+      expect(await use(ai, params)).toEqual(expected);
+      const calls = name === "runTools" ? 2 : 1;
+      // Only the first request has the option; later ones already leave it out.
+      expect(sent).toEqual([true, ...Array(calls).fill(false)]);
+      expect(llms()).toHaveLength(calls);
+      for (const record of llms()) { expect(record.errorType).toBeUndefined(); expect(record.inputTokens).toBeUndefined(); }
+      await use(ai, params);
+      expect(sent.filter(Boolean)).toHaveLength(1);
+    }
+  });
+  it("does not leave an unhandled rejection when the caller reads a refused call later", async () => {
+    const unhandled: unknown[] = [];
+    const note = (error: unknown) => unhandled.push(error);
+    process.on("unhandledRejection", note);
+    const ai = await traced("wrap", withoutUsageOption([], 400, named));
+    const reply = ai.chat.completions.create({ ...body, model: "refuses-later", stream: true });
+    await settled();
+    process.off("unhandledRejection", note);
+    let text = "";
+    for await (const chunk of await reply) text += chunk.choices[0].delta.content;
+    expect([text, unhandled]).toEqual(["ok", []]);
+  });
+  it.each([
+    ["another reason", 400, { error: { message: "bad" } }, {}],
+    ["another status", 500, named, {}],
+    ["the caller's own usage option", 400, named, { stream_options: { include_usage: true } }],
+    ["the caller's own other option", 400, named, { stream_options: { include_obfuscation: false } }],
+  ])("sends a request refused for %s only once", async (_, status, reply, own) => {
+    let sent = 0;
+    const ai = await traced("wrap", async () => { sent++; return new Response(JSON.stringify(reply), { status, headers: { "content-type": "application/json" } }); });
+    await expect(ai.chat.completions.create({ ...body, stream: true, ...own })).rejects.toMatchObject({ status });
+    expect(sent).toBe(1);
+    expect(llms()).toHaveLength(1);
+    expect(llms()[0].errorType).toBeDefined();
+  });
+  it.each(setups)("records a Responses stream once (%s)", async (setup) => {
+    const params = { model: "test-model", input: "hi" };
+    const expected = await watch(plain().responses.stream(params));
+    expect(await watch((await traced(setup)).responses.stream(params))).toEqual(expected);
+    expect(llms()).toHaveLength(1);
+    expect(llms()[0]).toMatchObject({ output: "ok", inputTokens: 7, outputTokens: 2 });
+  });
+  it.each(setups.flatMap((setup) => [[setup, false], [setup, true]] as const))("records every model call of runTools (%s, stream %s)", async (setup, stream) => {
+    const params: any = { ...body, tools, stream };
+    const expected = await watch(plain().chat.completions.runTools(params));
+    expect(await watch((await traced(setup)).chat.completions.runTools(params))).toEqual(expected);
+    expect(llms().map((r) => [r.inputTokens, r.outputTokens, r.metadata.finishReason])).toEqual([[12, 4, "tool_calls"], [12, 4, "stop"]]);
+  });
+  it.each(setups)("records structured-output parse() once (%s)", async (setup) => {
+    const ai = await traced(setup);
+    expect((await ai.chat.completions.parse(body)).choices[0].message.content).toBe("ok");
+    expect((await ai.responses.parse({ model: "test-model", input: "hi" })).output_text).toBe("ok");
+    expect(llms().map((r) => r.inputTokens)).toEqual([12, 7]);
+  });
+  it.each(setups)("records failed helper calls and gives the caller the same error (%s)", async (setup) => {
+    const ai = await traced(setup, refuse);
+    const params: any = { ...body, tools };
+    await expect(ai.chat.completions.stream(body).done()).rejects.toMatchObject({ status: 400 });
+    await expect(ai.responses.stream({ model: "test-model", input: "hi" }).done()).rejects.toMatchObject({ status: 400 });
+    await expect(ai.chat.completions.runTools(params).done()).rejects.toMatchObject({ status: 400 });
+    await expect(ai.chat.completions.parse(body)).rejects.toMatchObject({ status: 400 });
+    expect(llms().map((r) => [r.errorMessage, r.metadata.cancelled])).toEqual(Array(4).fill(["400 bad", false]));
+  });
+  it.each(setups)("marks a helper stopped early as cancelled, once (%s)", async (setup) => {
+    const ai = await traced(setup);
+    for await (const _ of ai.chat.completions.stream(body)) break;
+    for await (const _ of ai.responses.stream({ model: "test-model", input: "hi" })) break;
+    const beforeSending = ai.chat.completions.stream(body);
+    beforeSending.abort();
+    await beforeSending.done().catch(() => {});
+    await settled();
+    expect(llms().map((r) => [r.errorType, r.metadata.cancelled])).toEqual(Array(3).fill(["AbortError", true]));
+  });
+  it("ends the step of a stream whose request was never sent", async () => {
+    await expect((await traced("wrap")).chat.completions.stream({ model: "test-model" } as any).done()).rejects.toThrow();
+    await settled();
+    expect(llms()).toHaveLength(1);
+    expect(llms()[0].errorMessage).toBe("The request was not sent");
+  });
+  it("keeps the calls in their run and stops them at the run's limit", async () => {
+    const ai = await traced("wrap");
+    const limited = (body: () => Promise<unknown>) => span("agent", body, { type: "agent", client: telemetry, root: true, guard: { maxSteps: 1 } });
+    await expect(limited(() => ai.chat.completions.runTools({ ...body, tools } as any).done())).rejects.toThrow();
+    expect(llms()).toHaveLength(1);
+    expect(new Set(records.map((r) => r.runId)).size).toBe(1);
+    let second: unknown;
+    await limited(async () => {
+      await ai.chat.completions.stream(body).done();
+      try { ai.chat.completions.stream(body); } catch (error) { second = error; }
+    }).catch(() => {});
+    expect(second).toBeInstanceOf(GuardStopError);
+    expect(llms()).toHaveLength(2);
   });
 });

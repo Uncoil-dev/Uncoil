@@ -8,7 +8,9 @@ import test, { beforeEach } from "node:test";
 const stubs: Record<string, string> = {
   "next/server": `export const after = () => undefined;`,
   "@/lib/span-pipeline": `
-    export const persistSpan = async (span) => { globalThis.__sent.push({ data: span }); return { created: true }; };`,
+    export const MAX_SPANS_PER_WRITE = 50;
+    export const persistSpans = async (spans) => { for (const span of spans) globalThis.__sent.push({ data: span }); return new Map(); };`,
+  "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
   "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "convex/_generated/api": `
     export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused", markApiKeyUsed: "markApiKeyUsed" } };`,
@@ -21,8 +23,12 @@ const stubs: Record<string, string> = {
     export const inngest = { send: async (event) => { globalThis.__sent.push(event); } };`,
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
-    export const claimOnce = async () => { throw new Error("Redis is not set up in this test"); };
-    export const extendClaim = async () => undefined;
+    export const consumeBatchLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const returnRateLimit = async () => undefined;
+    export const claimOnce = async () => true;
+    export const getStrings = async (keys) => keys.map(() => null);
+    export const extendClaim = async () => true;
+    export const updateString = async (key, ttl, change) => { change(null); };
     export const releaseClaim = async () => undefined;`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;
@@ -130,6 +136,46 @@ test("secrets in a failed span's status and exception are hidden before it is st
   ]);
   assert.ok(!JSON.stringify(g.__sent[0].data).includes(secret));
   assert.equal(g.__sent[0].data.errorMessage, "order_id 9912345678 refused for [REDACTED_EMAIL], password='[REDACTED_SECRET]'");
+});
+
+test("URL-encoded text in a span's input and attributes is cleaned before it is stored", async () => {
+  const secret = "Vk3mirror" + "Canary81";
+  const url = `https://a.example/cb?x=${encodeURIComponent(`{"password": "${secret}"}`)}`;
+  const kept = "https://a.example/search?q=red%20shoes%2C%20size%2042";
+  await exportSpans([
+    span({ spanId: "call", parentSpanId: "root", attributes: [{ key: "ai.input", value: { stringValue: `${kept} ${url}` } }, { key: "url.full", value: { stringValue: url } }] }),
+  ]);
+  const stored = JSON.stringify(g.__sent[0].data);
+  assert.ok(!stored.includes(secret), stored);
+  assert.ok(stored.includes(kept));
+});
+
+test("a full request of hostile text is cleaned in a bounded time", async () => {
+  const count = 400;
+  for (const part of ["{1token%2B ", "a2026-12-22%2B{, ", "%7B123412342026-12-22-", "password%3Da "]) {
+    const value = { stringValue: part.repeat(Math.ceil(1_200_000 / count / 3 / part.length)) };
+    const spans = Array.from({ length: count }, (_, i) => span({
+      spanId: `s${i}`, parentSpanId: "root", attributes: [{ key: "ai.input", value }, { key: "url.full", value }], status: { code: 2, message: value.stringValue },
+    }));
+    const start = performance.now();
+    const response = await exportSpans(spans);
+    const took = performance.now() - start;
+    assert.equal(response.status, 202);
+    assert.ok(took < 8000, `${part} took ${Math.round(took)}ms`);
+  }
+});
+
+test("a full request of hostile error text is cleaned in a bounded time", async () => {
+  const count = 400;
+  for (const part of ["{1token%2B ", "password%3Da ", "a%41 "]) {
+    const message = part.repeat(Math.ceil(1_200_000 / count / part.length));
+    const spans = Array.from({ length: count }, (_, i) => span({ spanId: `s${i}`, parentSpanId: "root", status: { code: 2, message } }));
+    const start = performance.now();
+    const response = await exportSpans(spans);
+    const took = performance.now() - start;
+    assert.equal(response.status, 202);
+    assert.ok(took < 8000, `${part} took ${Math.round(took)}ms`);
+  }
 });
 
 test("status.message wins over the exception message", async () => {

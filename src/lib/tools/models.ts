@@ -11,6 +11,8 @@
  * scripts/ci/price-refresh.mjs refreshes these prices weekly.
  */
 
+import { longPromptFactors, longPromptRates } from "../../../convex/modelPricing.ts";
+
 export const PRICES_CHECKED = "2026-12-08";
 export const PRICES_CHECKED_LABEL = "8 December 2026";
 export const PRICE_SOURCE_NOTE =
@@ -130,13 +132,19 @@ export function getModel(id: string): Model | undefined {
   return models.find((m) => m.id === id);
 }
 
-/** Dollar cost of one call. Cached input tokens use the cached rate when the model has one. */
+/** Dollar cost of a number of tokens at the normal rates, such as a day's total. Cached input tokens use the cached rate when the model has one. */
 export function callCost(model: Model, inputTokens: number, outputTokens: number, cachedInputTokens = 0): number {
   const input = Math.max(0, Number.isFinite(inputTokens) ? inputTokens : 0);
   const output = Math.max(0, Number.isFinite(outputTokens) ? outputTokens : 0);
   const cachedTokens = model.cached === undefined ? 0 : Math.min(input, Math.max(0, cachedInputTokens || 0));
   const fresh = input - cachedTokens;
   return (fresh * model.input + cachedTokens * (model.cached ?? model.input) + output * model.output) / 1e6;
+}
+
+/** Dollar cost of one call: like callCost, with the higher rate some models charge when the prompt is long. */
+export function oneCallCost(model: Model, inputTokens: number, outputTokens: number, cachedInputTokens = 0): number {
+  const long = longPromptFactors(longPromptRates(model.id).longPrompt, inputTokens);
+  return callCost(model, inputTokens, 0, cachedInputTokens) * long.input + callCost(model, 0, outputTokens) * long.output;
 }
 
 export function formatTokens(value: number): string {

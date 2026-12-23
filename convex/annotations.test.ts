@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -80,4 +81,51 @@ test("an annotator takes the next item only for themselves", async () => {
   expect(await t.run((ctx) => ctx.db.get(first))).toMatchObject({ status: "in_review", assignee: "ann" });
   expect(await other.mutation(api.annotations.assignNext, next(["ann"]))).toEqual({ annotationId: second, assignee: "ann" });
   expect(await annotator.mutation(api.annotations.assignNext, next(["ann"]))).toBeNull();
+});
+
+test("giving an item back puts it behind everything waiting, and the only item comes round again", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: 1_000 });
+  try {
+    const { t, owner, projectId } = await setup();
+    const add = async (traceId: string) => { vi.advanceTimersByTime(10); return owner.mutation(api.annotations.create, { projectId, traceId }); };
+    const next = async () => (await owner.mutation(api.annotations.assignNext, { projectId, reviewerIds: ["owner"], strategy: "least_loaded" }))?.annotationId;
+    const giveBack = async (annotationId: Id<"annotations">) => { vi.advanceTimersByTime(10); await owner.mutation(api.annotations.release, { projectId, annotationId }); };
+    // An item saved before queue times existed still goes first.
+    const old = await t.run((ctx) => ctx.db.insert("annotations", { projectId, traceId: "old", status: "queued", createdBy: "owner", createdAt: 1 }));
+    const second = await add("second");
+    expect(await next()).toBe(old);
+    await giveBack(old);
+    const late = await add("late");
+    expect(await next()).toBe(second);
+    expect(await next()).toBe(old);
+    expect(await next()).toBe(late);
+    expect(await next()).toBeUndefined();
+    await giveBack(late);
+    expect(await next()).toBe(late);
+  } finally { vi.useRealTimers(); }
+});
+
+test("an annotator cannot change an item someone else holds, but a developer can", async () => {
+  const { t, owner, other, projectId } = await setup();
+  const annotator = t.withIdentity({ subject: "ann", orgId: "org", orgRole: "annotator" });
+  const id = await owner.mutation(api.annotations.create, { projectId, traceId: "t1" });
+  const row = () => t.run((ctx) => ctx.db.get(id));
+  await owner.mutation(api.annotations.assign, { projectId, annotationId: id, assignee: "bob", method: "manual" });
+  for (const status of ["queued", "in_review", "completed"] as const) {
+    await expect(annotator.mutation(api.annotations.update, { projectId, annotationId: id, status, label: "bad" })).rejects.toThrow("someone else");
+  }
+  // A second opinion is kept, without finishing the item for the person who holds it.
+  await annotator.mutation(api.annotations.submitReview, { projectId, annotationId: id, label: "bad" });
+  expect(await row()).toMatchObject({ status: "in_review", assignee: "bob" });
+  expect((await row())?.label).toBeUndefined();
+  expect(await owner.query(api.annotations.listReviews, { projectId, annotationId: id })).toMatchObject([{ reviewerId: "ann", label: "bad", status: "submitted" }]);
+
+  await other.mutation(api.annotations.update, { projectId, annotationId: id, status: "completed", label: "good" });
+  await expect(annotator.mutation(api.annotations.update, { projectId, annotationId: id, status: "queued" })).rejects.toThrow("someone else");
+  await other.mutation(api.annotations.update, { projectId, annotationId: id, status: "queued" });
+  expect(await row()).toMatchObject({ status: "queued", label: "good" });
+
+  await annotator.mutation(api.annotations.assignNext, { projectId, reviewerIds: ["ann"], strategy: "least_loaded" });
+  await annotator.mutation(api.annotations.update, { projectId, annotationId: id, status: "completed", label: "bad" });
+  expect(await row()).toMatchObject({ status: "completed", label: "bad", assignee: "ann" });
 });

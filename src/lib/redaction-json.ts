@@ -111,6 +111,9 @@ function closeCutJson(text: string): string | undefined {
   }
 }
 
+/** True for a complete JSON object or list. Unlike a failed `JSON.parse`, a "no" is quick. */
+export const isWholeJson = (text: string) => /^[{[]/.test(text) && closeCutJson(text) === "";
+
 /**
  * Cleans the values of a JSON text one by one, so a mask can never swallow a quote, an escape or a bracket.
  * Everything that is not masked keeps its exact characters, including numbers too long for JavaScript.

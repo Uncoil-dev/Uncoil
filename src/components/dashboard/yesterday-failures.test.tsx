@@ -20,7 +20,7 @@ describe("YesterdayFailuresView", () => {
     expect(html).toContain("Up from 10");
     expect(html).toContain(">New<");
     expect(html).toContain("Likely fix");
-    expect(html).toContain(`/dashboard/p1/tracing?from=${window.yesterday.fromMs}&amp;to=${window.yesterday.toMs}&amp;status=error&amp;errors=1&amp;errorGroup=aaaa`);
+    expect(html).toContain(`/dashboard/p1/tracing?from=${window.yesterday.fromMs}&amp;to=${window.yesterday.toMs}&amp;failedOnly=1&amp;errors=1&amp;errorGroup=aaaa`);
     expect(html).toContain("All 4 error groups from yesterday");
   });
 
@@ -35,7 +35,7 @@ describe("YesterdayFailuresView", () => {
   });
 
   it("says so on a clear day and when the data can't load", () => {
-    expect(render(dailyFailureDigest([], [], { day: window.day, ...window.yesterday }))).toContain("No open errors yesterday.");
+    expect(render(dailyFailureDigest([], [], { day: window.day, ...window.yesterday }))).toContain("No open failures yesterday.");
     expect(render(null)).toContain("unavailable right now");
   });
 });

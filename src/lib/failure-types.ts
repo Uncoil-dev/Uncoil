@@ -153,7 +153,9 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
 
 /** Types for runs that raised no error but still went wrong, judged from the final model answer. */
 function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
-  const answer = [...spans].reverse().find(isModel);
+  // A step sent without its content is not an empty answer, so the last model step with text recorded is judged first.
+  const models = [...spans].reverse().filter(isModel);
+  const answer = models.find((s) => Boolean(s.input || s.output)) ?? models[0];
   if (!answer) return null;
   const text = (answer.output ?? "").trim();
   const facetSpans = spans.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));
@@ -190,7 +192,9 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
   }
   // An empty answer only counts when other steps recorded text, so runs with payload capture off are not flagged.
   const captured = spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));
-  if ((!text && captured) || REFUSAL.test(text)) {
+  // The run's last model step must have an input recorded: one with neither input nor output was sent without its content.
+  const endedEmpty = !text && captured && answer === models[0] && Boolean(answer.input);
+  if (endedEmpty || REFUSAL.test(text)) {
     return label("gave_up", false, answer.spanId, text ? "The final answer was a refusal" : "The run ended with an empty answer");
   }
   if (LEAK.test(text)) {

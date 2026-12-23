@@ -8,7 +8,9 @@ import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactErrorText, redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { fixCheckFor } from "@/lib/fix-check";
-import { getRunSummary, getSpansForRun, listTraces } from "@/lib/tinybird";
+import { listSteps, oneRowPerStep } from "@/lib/run-steps";
+import { isFailed } from "@/lib/trace-diff";
+import { getRunSummary, getSpansForRun, getStepsForRun, listTraces } from "@/lib/tinybird";
 
 export const runtime = "nodejs";
 
@@ -29,27 +31,27 @@ const text = (id: unknown, value: string, isError = false) => rpc(id, { ...(isEr
 const TOOLS = [
   {
     name: "list_runs",
-    description: "List recent agent runs for this project, newest first. One line per run.",
+    description: "List this project's agent runs from the last 24 hours, newest first. One line per run with its outcome: running, failed, recovered (a step failed and the run got past it) or succeeded. status failed lists runs that ended failed, succeeded lists runs where no step failed, and any also shows recovered and running ones.",
     inputSchema: { type: "object", properties: { status: { type: "string", enum: ["any", "failed", "succeeded"] }, limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
   {
     name: "get_run",
-    description: "Get one run: totals, first error, its failing steps and, when the same failure was fixed before, the saved fix note.",
-    inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"] },
+    description: "Get one run: totals, first error, its failing steps, the saved fix note when the same failure was fixed before, and its steps in start order with FAILED on the ones that failed. Each step has the id that get_span needs to read its input and output. A long run shows its failures and the steps around them; fromStep reads on from a step number.",
+    inputSchema: { type: "object", properties: { runId: { type: "string" }, fromStep: { type: "integer", minimum: 1, description: "Step number to list from, for a run too long to show at once" } }, required: ["runId"] },
   },
   {
     name: "find_failed_runs",
-    description: "Find runs that failed in the last 24 hours.",
+    description: "Find runs that ended failed in the last 24 hours. Runs that hit an error and recovered, or are still running, are not listed; list_runs shows them.",
     inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
   {
     name: "get_span",
-    description: "Get one step of a run: its input and output (each trimmed to 8 KB), tool name, error, timings and the names of its parent steps.",
+    description: "Get one step of a run, by the id that get_run lists for it: its input and output (each trimmed to 8 KB), tool name, error, timings and the names of its parent steps.",
     inputSchema: { type: "object", properties: { runId: { type: "string" }, spanId: { type: "string" } }, required: ["runId", "spanId"] },
   },
   {
     name: "check_fix",
-    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early, no_baseline, came_back (failing again in the last day, or after a clean stretch since the fix, with returned true), weak_baseline (too little seen before the fix to judge), not_comparable or recovered (it still happens, but a retry saved every run since), latestRunFailed (the newest run failed this way, whatever the status) and runsNeeded (more clean runs that would show it is fixed; null when it failed again or more runs cannot show it). failedElsewhere counts runs since that failed this way outside the compared setup. Only fixed means fixed: with too_early or weak_baseline, report the counts. Except for not_comparable, runsAfter 0 means the failing step has not run since.",
+    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early, no_baseline, came_back (failing again in the last day, or after a clean stretch since the fix, with returned true), weak_baseline (too little seen before the fix to judge), not_comparable or recovered (it still happens, but every run since got past it, for example through a retry), latestRunFailed (the newest run failed this way, whatever the status) and runsNeeded (more clean runs that would show it is fixed; null when it failed again or more runs cannot show it). failedElsewhere counts runs since that failed this way outside the compared setup. Only fixed means fixed: with too_early or weak_baseline, report the counts. runningAfter counts runs since the fix that hit the error and are still running: with any of them the answer is too_early instead of fixed, so check again when they end. Except for not_comparable, runsAfter 0 means the failing step has not run since.",
     inputSchema: { type: "object", properties: { runId: { type: "string" }, group: { type: "string" }, since: { type: "string", description: "2h, 7d, a date, or a release name" } } },
   },
   {
@@ -87,14 +89,15 @@ function limitArg(value: unknown) {
 
 function runLine(run: ReturnType<typeof toRunSummary>) {
   const error = run.firstError ? ` | error: ${run.firstError.replace(/\s+/g, " ").slice(0, MAX_TEXT)}` : "";
-  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
+  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.outcome} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
 }
 
-async function recentRuns(projectId: string, rules: Rules, status: "all" | "error" | "healthy", limit: number) {
+async function recentRuns(projectId: string, rules: Rules, status: "all" | "failed" | "healthy", limit: number) {
   const toMs = Date.now();
-  const { rows } = await listTraces(projectId, { fromMs: toMs - 86_400_000, toMs, status, sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
+  const { rows } = await listTraces(projectId, { fromMs: toMs - 86_400_000, toMs, status: status === "failed" ? "all" : status, failedOnly: status === "failed" || undefined, sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
   const lines = rows.slice(0, limit).map((row) => runLine(toRunSummary(row, rules)));
-  return lines.length ? lines.join("\n") : "No runs found in the last 24 hours.";
+  if (lines.length) return lines.join("\n");
+  return status === "failed" ? "No run ended failed in the last 24 hours. list_runs also shows runs that recovered or are still running." : "No runs found in the last 24 hours.";
 }
 
 /** The newest fix note saved for this failure, as one line. A lookup problem never fails the run request. */
@@ -135,10 +138,10 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     }
   }
   if (name === "list_runs") {
-    const status = args.status === "failed" ? "error" : args.status === "succeeded" ? "healthy" : "all";
+    const status = args.status === "failed" ? "failed" : args.status === "succeeded" ? "healthy" : "all";
     return recentRuns(projectId, rules, status, limitArg(args.limit));
   }
-  if (name === "find_failed_runs") return recentRuns(projectId, rules, "error", limitArg(args.limit));
+  if (name === "find_failed_runs") return recentRuns(projectId, rules, "failed", limitArg(args.limit));
   if (name === "check_fix") {
     const runId = typeof args.runId === "string" ? args.runId.trim() : undefined;
     const group = typeof args.group === "string" ? args.group.trim() : undefined;
@@ -153,16 +156,18 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     const row = await getRunSummary(projectId, runId, { extras: ["firstErrorMessage"] });
     if (!row) return null;
     const lines = [runLine(toRunSummary(row, rules)), `steps: ${Number(row.spanCount)}, errors: ${Number(row.errorCount)}`];
+    const spans = oneRowPerStep(await getStepsForRun(runId, projectId));
     if (Number(row.errorCount) > 0) {
-      const spans = await getSpansForRun(runId, projectId);
-      for (const span of spans.filter((span) => span.errorMessage || span.errorType).slice(0, 5)) lines.push(`failed step: ${span.toolName || span.modelId || span.spanType} | ${clip(span.errorType, rules, redactErrorText)} | ${clip(span.errorMessage, rules, redactErrorText)}`);
+      for (const span of spans.filter(isFailed).slice(0, 5)) lines.push(`failed step: ${clip(span.toolName || span.modelId || span.spanType, rules)} | ${clip(span.errorType, rules, redactErrorText)} | ${clip(span.errorMessage, rules, redactErrorText)}`);
       const failure = summarizeFailure(spans, rules);
       if (failure) {
-        lines.push(`first failure: step ${failure.stepIndex + 1} ${failure.stepName}${failure.parentChain.length ? ` (inside ${failure.parentChain.join(" > ")})` : ""}`);
+        lines.push(`first failure: step ${failure.stepIndex + 1} ${clip(failure.stepName, rules)}${failure.parentChain.length ? ` (inside ${clip(failure.parentChain.join(" > "), rules)})` : ""}`);
         const fix = await knownFixLine(request, fingerprintOfFailure(failure), rules);
         if (fix) lines.push(fix);
       }
     }
+    const steps = listSteps(spans, { text: (value) => clip(value, rules), error: (value) => clip(value, rules, redactErrorText) }, args.fromStep as number | undefined);
+    if (steps) lines.push(steps);
     return lines.join("\n");
   }
   if (name === "get_span") {
@@ -226,6 +231,7 @@ export async function POST(request: Request) {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
         if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
+        if (name === "get_run" && args.fromStep !== undefined && !(Number.isInteger(args.fromStep) && Number(args.fromStep) >= 1)) return rpcError(id, -32602, "fromStep must be a step number, 1 or higher");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
         for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);
         if (name === "save_ai_check_grade") {

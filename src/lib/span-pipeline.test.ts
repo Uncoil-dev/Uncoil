@@ -7,22 +7,30 @@ import test, { beforeEach } from "node:test";
 const stubs: Record<string, string> = {
   "convex/_generated/api": `
     export const api = {
-      agentRuns: { upsertRunFromSpan: "agentRuns.upsertRunFromSpan" },
-      sessions: { upsertFromSpan: "sessions.upsertFromSpan" },
+      agentRuns: { upsertRunFromSpan: "agentRuns.upsertRunFromSpan", upsertRunsFromSpans: "agentRuns.upsertRunsFromSpans" },
+      sessions: { upsertFromSpan: "sessions.upsertFromSpan", upsertFromSpans: "sessions.upsertFromSpans" },
     };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
       mutation: async (name, args) => {
         globalThis.__calls.push(["mutation", name, args]);
-        if (globalThis.__conflicts > 0) {
-          globalThis.__conflicts--;
+        if (globalThis.__hangAt && name.startsWith(globalThis.__hangAt)) await new Promise(() => {});
+        const failSession = name.startsWith("sessions.") && globalThis.__failSession > 0;
+        if (globalThis.__conflicts > 0 || failSession) {
+          if (failSession) globalThis.__failSession--; else globalThis.__conflicts--;
           throw new Error('{"code":"OptimisticConcurrencyControlFailure","message":"Documents read from or written to the \\"agentRuns\\" table changed while this mutation was being run"}');
         }
+        if (name === "agentRuns.upsertRunsFromSpans") return args.steps.map((_, index) => globalThis.__created && index === 0);
         return { created: globalThis.__created };
       },
     });`,
+  "@/lib/redis-cache": `
+    const values = new Map();
+    export const getStrings = async (keys) => keys.map((key) => values.get(key) ?? null);
+    export const setStrings = async (entries) => { for (const [key, value] of entries) values.set(key, value); };`,
   "@/lib/tinybird": `
-    export const ingestSpan = async (row) => { globalThis.__calls.push(["ingest", row]); };`,
+    export const ingestSpan = async (row) => { globalThis.__calls.push(["ingest", row]); if (globalThis.__failRow) throw new Error("storage down"); };
+    export const ingestSpanRows = async (rows) => { if (!rows.length) return; globalThis.__calls.push(["ingest", rows]); if (globalThis.__failRow) throw new Error("storage down"); if (rows.some((row) => row.spanId.startsWith("refused"))) throw new Error("cannot parse", { cause: 400 }); };`,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};
@@ -34,8 +42,8 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number };
-const { persistSpan } = await import("./span-pipeline.ts");
+const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string };
+const { persistSpan, persistSpans } = await import("./span-pipeline.ts");
 type Span = Parameters<typeof persistSpan>[0];
 
 function makeSpan(overrides: Partial<Span> = {}): Span {
@@ -54,6 +62,8 @@ beforeEach(() => {
   g.__calls = [];
   g.__created = true;
   g.__conflicts = 0;
+  g.__failSession = 0;
+  g.__failRow = false;
 });
 
 test("persistSpan retries a run or session write that lost a race with a parallel span", async () => {
@@ -62,6 +72,35 @@ test("persistSpan retries a run or session write that lost a race with a paralle
   assert.deepEqual(run, { created: true });
   const names = g.__calls.filter((c) => c[0] === "mutation").map((c) => c[1]);
   assert.deepEqual(names, ["agentRuns.upsertRunFromSpan", "agentRuns.upsertRunFromSpan", "agentRuns.upsertRunFromSpan", "sessions.upsertFromSpan"]);
+});
+
+test("persistSpan saves the row once when the run write fails and the span is sent again", async () => {
+  g.__conflicts = 4;
+  const span = makeSpan({ spanId: "retry-run", sessionId: "sess" });
+  await assert.rejects(persistSpan(span));
+  await persistSpan(span);
+  assert.equal(g.__calls.filter((c) => c[0] === "ingest").length, 1);
+  assert.deepEqual(g.__calls.slice(-2).map((c) => c[1]), ["agentRuns.upsertRunFromSpan", "sessions.upsertFromSpan"]);
+});
+
+test("persistSpan does not add the cost to the run again when only the session write failed", async () => {
+  const span = makeSpan({ spanId: "retry-session", sessionId: "sess" });
+  g.__failSession = 4;
+  await assert.rejects(persistSpan(span));
+  g.__calls = [];
+  g.__created = false;
+  assert.deepEqual(await persistSpan(span), { created: true });
+  assert.deepEqual(g.__calls.map((c) => c[1]), ["sessions.upsertFromSpan"]);
+  assert.equal((g.__calls[0][2] as { isNewTrace: boolean }).isNewTrace, true);
+});
+
+test("persistSpan saves the row again when saving it is what failed", async () => {
+  const span = makeSpan({ spanId: "retry-row" });
+  g.__failRow = true;
+  await assert.rejects(persistSpan(span));
+  g.__failRow = false;
+  await persistSpan(span);
+  assert.equal(g.__calls.filter((c) => c[0] === "ingest").length, 2);
 });
 
 test("persistSpan writes Tinybird before the run mutation and skips sessions without a sessionId", async () => {
@@ -111,10 +150,125 @@ test("persistSpan passes the new-trace flag from the run upsert and returns the 
   assert.equal(call[2].isNewTrace, false);
 });
 
+test("persistSpan tells the run when a step failed or timed out without being an error step", async () => {
+  await persistSpan(makeSpan({ spanType: "tool_call", errorType: "HTTPError" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", timedOut: true }));
+  await persistSpan(makeSpan({ spanType: "tool_call" }));
+  const failed = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { stepFailed?: boolean }).stepFailed);
+  assert.deepEqual(failed, [true, true, undefined]);
+});
+
+test("persistSpan says whether a failed step closes its run", async () => {
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "" }));
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root" }));
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root", insideRun: true }));
+  await persistSpan(makeSpan({ spanType: "run_end", parentSpanId: "" }));
+  const closes = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { closesRun?: boolean }).closesRun);
+  assert.deepEqual(closes, [true, undefined, false, undefined]);
+});
+
+test("persistSpan tells the run when a step went well, and not for one that carries any error", async () => {
+  await persistSpan(makeSpan({ spanType: "tool_call" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", errorType: "HTTPError" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", errorMessage: "no luck" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", timedOut: true }));
+  await persistSpan(makeSpan({ spanType: "error" }));
+  const well = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { stepWentWell?: boolean }).stepWentWell);
+  assert.deepEqual(well, [true, undefined, undefined, undefined, undefined]);
+});
+
+test("persistSpan tells the run when a step's cost is not known, and not for a free or listed one", async () => {
+  await persistSpan(makeSpan({ metadata: { costSource: "none" } }));
+  await persistSpan(makeSpan({ metadata: { costSource: "list" } }));
+  await persistSpan(makeSpan({ metadata: {} }));
+  const unknown = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { costUnknown?: boolean }).costUnknown);
+  assert.deepEqual(unknown, [true, undefined, undefined]);
+});
+
+test("persistSpan treats a failed orchestrate() try as proof that the SDK keeps its run", async () => {
+  const metadata = { orchestrationError: true };
+  await persistSpan(makeSpan({ spanType: "llm_call", errorType: "Error", errorMessage: "model down", metadata }));
+  await persistSpan(makeSpan({ spanType: "error", errorType: "Error", errorMessage: "model down", metadata }));
+  const sent = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => c[2] as { stepWentWell?: boolean; stepFailed?: boolean });
+  assert.deepEqual(sent.map((c) => [c.stepFailed, c.stepWentWell]), [[true, true], [true, undefined]]);
+});
+
 test("persistSpan passes the guard primitive of a guard_stop step to the run, and nothing for other spans", async () => {
   await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "loop_stop" } }));
   await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "bogus" } }));
   await persistSpan(makeSpan({ toolName: "search", metadata: { primitive: "cost_cap" } }));
   const guards = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { guardStop?: string }).guardStop);
   assert.deepEqual(guards, ["loop_stop", undefined, undefined]);
+});
+
+/** What was written, in order: the span ids of each insert and mutation. */
+const written = () => g.__calls.map((call) => call[0] === "ingest"
+  ? ["rows", ...(call[1] as Span[]).map((row) => row.spanId)]
+  : [String(call[1]).split(".")[0], ...(call[2] as { steps: { spanId: string }[] }).steps.map((step) => step.spanId)]);
+
+test("persistSpans stores a group with one insert, one run write and one session write", async () => {
+  const stored: string[] = [];
+  await persistSpans([makeSpan({ spanId: "g1", sessionId: "sess" }), makeSpan({ spanId: "g2" }), makeSpan({ spanId: "g3", sessionId: "sess" })], (span) => stored.push(span.spanId));
+  assert.deepEqual(written(), [["rows", "g1", "g2", "g3"], ["agentRuns", "g1", "g2", "g3"], ["sessions", "g1", "g3"]]);
+  assert.deepEqual((g.__calls[2][2] as { steps: { isNewTrace: boolean }[] }).steps.map((step) => step.isNewTrace), [true, false]);
+  assert.deepEqual(stored, ["g1", "g2", "g3"]);
+});
+
+test("persistSpans tries again when the group lost a race with other writes to the same rows", async () => {
+  g.__conflicts = 6;
+  await persistSpans([makeSpan({ spanId: "race" })]);
+  assert.deepEqual(written(), [["rows", "race"], ...Array(7).fill(["agentRuns", "race"])]);
+});
+
+test("persistSpans continues where a failed run or session write left off, also in a group with new spans", async () => {
+  const first = makeSpan({ spanId: "half", sessionId: "sess" });
+  const fresh = makeSpan({ spanId: "fresh", sessionId: "sess" });
+  const stored: string[] = [];
+  g.__conflicts = 10;
+  await assert.rejects(persistSpans([first], (span) => stored.push(span.spanId)));
+  assert.deepEqual(stored, ["half"]);
+  g.__calls = [];
+  g.__failSession = 10;
+  await assert.rejects(persistSpans([first]));
+  assert.deepEqual(written().slice(0, 2), [["agentRuns", "half"], ["sessions", "half"]]);
+  g.__calls = [];
+  g.__created = false;
+  await persistSpans([first, fresh]);
+  assert.deepEqual(written(), [["rows", "fresh"], ["agentRuns", "fresh"], ["sessions", "half", "fresh"]]);
+  assert.deepEqual((g.__calls[2][2] as { steps: { isNewTrace: boolean }[] }).steps.map((step) => step.isNewTrace), [true, false]);
+});
+
+test("persistSpans saves nothing of a group whose rows failed, and all of it on the retry", async () => {
+  const group = [makeSpan({ spanId: "f1" }), makeSpan({ spanId: "f2" })];
+  g.__failRow = true;
+  await assert.rejects(persistSpans(group, () => assert.fail("no row was saved")));
+  g.__failRow = false;
+  g.__calls = [];
+  await persistSpans(group);
+  assert.deepEqual(written(), [["rows", "f1", "f2"], ["agentRuns", "f1", "f2"]]);
+});
+
+test("persistSpans saves the rest of a group one by one when storage refuses a value, and returns the refused span", async () => {
+  const bad = makeSpan({ spanId: "refused", sessionId: "sess" });
+  const refused = await persistSpans([makeSpan({ spanId: "ok1", sessionId: "sess" }), bad, makeSpan({ spanId: "ok2" })]);
+  assert.deepEqual([...refused.keys()], [bad]);
+  assert.deepEqual(written(), [["rows", "ok1", "refused", "ok2"], ["rows", "ok1"], ["rows", "refused"], ["rows", "ok2"], ["agentRuns", "ok1", "ok2"], ["sessions", "ok1"]]);
+});
+
+test("rows hold whole numbers that fit their column, whatever the sender gave", async () => {
+  await persistSpans([makeSpan({ spanId: "numbers", ttftMs: 12.5, inputTokens: -1, outputTokens: NaN, retryCount: 70_000, timeoutMs: 1e12, latencyMs: 1e12 })]);
+  const [row] = g.__calls[0][1] as Span[];
+  assert.deepEqual([row.ttftMs, row.inputTokens, row.outputTokens, row.retryCount, row.timeoutMs, row.latencyMs], [13, 0, 0, 65_535, 4_294_967_295, 2_147_483_647]);
+});
+
+test("a group whose server stopped is continued where it was, without a second row or a second count", async () => {
+  const span = makeSpan({ spanId: "cut-off", sessionId: "sess" });
+  for (const hangAt of ["agentRuns", "sessions"]) {
+    g.__hangAt = hangAt;
+    void persistSpans([span]);
+    while (written().at(-1)?.[0] !== hangAt) await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  g.__hangAt = "";
+  await persistSpans([span]);
+  assert.deepEqual(written().map(([write]) => write), ["rows", "agentRuns", "agentRuns", "sessions", "sessions"]);
 });

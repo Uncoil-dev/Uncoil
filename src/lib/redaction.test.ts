@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 
-import { DEFAULT_REDACTION_RULES, redactCredentials, redactError, redactErrorText, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactCredentials, redactError, redactErrorText, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
 
 test("redactCredentials hides more token shapes and whole label values", () => {
   const shapes = [
@@ -582,24 +582,6 @@ test("a mask never breaks the JSON around it", () => {
   assert.equal(redactString('```json\n{"phone": 4155550132}\n```'), '```json\n{"phone": "[REDACTED_PHONE]"}\n```');
 });
 
-test("a card inside a long run of digits is still found", () => {
-  const run = `${"1-".repeat(500)}4242-4242-4242-4242${"-1".repeat(500)}`;
-  assert.ok(!redactString(run).includes("4242"));
-  assert.ok(!redactForShare(run).includes("4242"));
-});
-
-// These took up to 2 seconds per MB when every group of digits was read again for each start.
-test("very long runs of digits and dates are cleaned in linear time", () => {
-  for (const part of ["1-", "1 ", "1", "1--", "2026-01-01 ", "12345678901234567 "]) {
-    const text = part.repeat(Math.ceil(4_000_000 / part.length));
-    for (const clean of [redactString, redactForShare]) {
-      const start = performance.now();
-      clean(text);
-      assert.ok(performance.now() - start < 5000, `${part} took ${Math.round(performance.now() - start)}ms`);
-    }
-  }
-});
-
 test("number and JSON scanning stays fast on hostile input", () => {
   for (const text of ["1 ".repeat(500_000), "[".repeat(300_000) + "]".repeat(300_000), '{"a":['.repeat(100_000) + "]}".repeat(100_000), JSON.stringify({ a: '\\"\n'.repeat(200_000) }), "\\".repeat(500_000), "password: [".repeat(90_000), "tokens={a'".repeat(100_000)]) {
     const start = performance.now();
@@ -642,6 +624,204 @@ test("an error keeps its code, field names, order numbers and reason", () => {
     "Vault secret: permission denied", "credentials: Unable to locate credentials", '{"token":"Token has wrong audience"}', "get_secret: [Errno 111] Connection refused", "password: too_short",
     "Unexpected token abc123 in JSON", "secret prod-db-2 not found", "API key expired at 2026-12-22T14:05:00Z", "jwt RS256 signature invalid", "at refreshToken (/app/token.ts:120:15)",
   ]) assert.equal(redactErrorText(text), text);
+});
+
+test("an error is cleaned the same way when its text is URL encoded", () => {
+  const twice = (text: string) => encodeURIComponent(encodeURIComponent(text));
+  for (const text of [
+    "404 for url: https://api.example.com/users?email=ann.lee%40example.org&page=2", `GET /x?u=${encodeURIComponent(`postgres://svc:${HIDDEN}@db`)}`, `h=${encodeURIComponent(`Authorization: Bearer ${HIDDEN}`)}`,
+    `h=Authorization%3A+Bearer+${HIDDEN}`, `next=X-Amz-Signature%3D${HIDDEN}`, `body=${encodeURIComponent(JSON.stringify({ password: HIDDEN }))}`, `u=${twice("https://a.example/?email=ann.lee@example.org")}`,
+    `{"error":{"url":"https://a.example/?email=ann.lee%40example.org"}}`, `x=${encodeURIComponent(`password=${HIDDEN}`)}%E2%8`, "tel=%2B1%20415%20555%200143", "q=4242+4242+4242+4242", `x=${twice(twice(twice(`password=${HIDDEN}`)))}`,
+  ]) {
+    const out = redactErrorText(text);
+    assert.ok(![HIDDEN, "ann.lee", "555", "4242"].some((secret) => out.includes(secret)), out);
+    assert.match(out, /REDACTED/);
+    assert.equal(redactErrorText(out), out);
+  }
+  for (const text of [
+    "404 for url: https://api.example.com/search?q=red%20shoes&sort=a%2Cb", "disk is 95% full, 5%25 left", "bad escape %ZZ in path /a%2Fb%2", "city=%E6%9D%B1%E4%BA%AC",
+  ]) assert.equal(redactErrorText(text), text);
+  assert.equal(redactErrorText("404 for url: https://api.example.com/users?email=ann.lee%40example.org&page=2"), "404 for url: https://api.example.com/users?email=[REDACTED_EMAIL]&page=2");
+  assert.equal(redactErrorText("error=password%20is%20required"), "error=password is required");
+  assert.equal(redactErrorText("msg=token%3A%20expired"), "msg=token: expired");
+  const start = performance.now();
+  for (const text of ["%25".repeat(20_000), "a%40".repeat(20_000), `${"%2525".repeat(4_000)}40`, "x".repeat(60_000) + "%", "%" + "25".repeat(125_000), `a%${"25".repeat(20)}40b `.repeat(5_000)]) redactErrorText(text);
+  assert.ok(performance.now() - start < 3000, `took ${performance.now() - start} ms`);
+});
+
+test("stored inputs, outputs, logs and metadata are cleaned when their text is URL encoded", () => {
+  const strict = (text: string) => encodeURIComponent(text).replace(/'/g, "%27");
+  const form = (text: string) => new URLSearchParams({ x: text }).toString().slice(2);
+  const twice = (text: string) => encodeURIComponent(encodeURIComponent(text));
+  for (const plain of [
+    `password=${HIDDEN}`, `{"password": "${HIDDEN}"}`, `{'password': '${HIDDEN}'}`, `login(password='${HIDDEN}')`, `The token '${HIDDEN}' has expired`, `Authorization: Bearer ${HIDDEN}`,
+    `Cookie: a=b; sid=${HIDDEN}`, `postgres://svc:${HIDDEN}@db/x`, `X-Amz-Signature=${HIDDEN}`, "ann.lee@example.org", "+1 415 555 0143", "4242 4242 4242 4242",
+  ]) {
+    for (const encode of [encodeURIComponent, strict, form, twice]) {
+      const url = `GET https://a.example/cb?x=${encode(plain)}&page=2 done`;
+      for (const out of [redactString(url), redactPayload({ rows: [{ url }] }), redactPayload(JSON.stringify({ log: JSON.stringify({ url }) })), JSON.stringify(redactRecord({ http: { url } }))]) {
+        const shown = out.replace(/%25/g, "%").replace(/%40/g, "@");
+        assert.ok(![HIDDEN, "ann.lee", "0143", "4242"].some((secret) => shown.includes(secret)), `${url} gave ${out}`);
+      }
+      assert.equal(redactString(redactString(url)), redactString(url));
+      assert.doesNotThrow(() => JSON.parse(redactPayload({ rows: [{ url }] })));
+    }
+  }
+});
+
+test("a public share page cleans URL-encoded text and keeps harmless URLs", () => {
+  for (const plain of [`password=${HIDDEN}`, `{'password': '${HIDDEN}'}`, `{"password": "${HIDDEN}"}`, `Cookie: a=b; sid=${HIDDEN}`, "ann.lee@example.org", "4242 4242 4242 4242", "4155550143", "10.20.30.40"]) {
+    for (const encoded of [encodeURIComponent(plain), new URLSearchParams({ x: plain }).toString().slice(2), encodeURIComponent(encodeURIComponent(plain))]) {
+      const url = `GET https://a.example/cb?x=${encoded}&page=2 done`;
+      for (const out of [redactForShare(url), redactForShare(JSON.stringify({ rows: [{ url }] })), redactForShare(`{"rows":[{"url":"${url}"`)]) {
+        assert.ok(![HIDDEN, "ann.lee", "4242", "0143", "30.40"].some((secret) => out.includes(secret)), `${url} gave ${out}`);
+        assert.equal(redactForShare(out), out);
+      }
+    }
+  }
+  for (const text of ["https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "width:100%;height:50%"]) assert.equal(redactForShare(text), text);
+  for (const part of ["a%40b ", "password%3Da ", "4242+4242+4242+4242 ", "%C3%28", "1%20", "'%41"]) {
+    const start = performance.now();
+    redactForShare(part.repeat(1_000_000 / part.length));
+    assert.ok(performance.now() - start < 5000, `${part} took ${Math.round(performance.now() - start)}ms`);
+  }
+});
+
+test("a date range in a URL is not a phone number, and a phone after an escape still is", () => {
+  const range = "https://a.example/?range=2026-01-01%20to%202026-12-31";
+  for (const clean of [redactString, redactErrorText, (text: string) => redactForShare(text)]) {
+    assert.equal(clean(range), range);
+    assert.doesNotMatch(clean("tel=%204155550143"), /0143/);
+    assert.doesNotMatch(clean("tel=%20415-555-0143"), /0143/);
+  }
+});
+
+test("harmless URLs and percent signs in stored text stay as they were sent", () => {
+  for (const text of [
+    "https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "https://a.example/wiki/K%C3%B8benhavn", "https://a.example/?at=2026-12-22T14%3A05%3A00%2B01%3A00",
+    "https://a.example/?ll=59.913868%2C10.752245", "https://a.example/?filter=%7B%22status%22%3A%22open%22%2C%22max_tokens%22%3A500%7D", "https://a.example/?q=forgot%20password%20help", "https://a.example/?q=100+200+300",
+    "https://a.example/?page%5Bsize%5D=20", "width:100%;height:50%", "a LIKE '%25abc%'", "printf('%20s|%5.2f|%d%s')", "bad escape %ZZ, %FF and %E2%8", "['https://a.example/x%20y','https://b.example/c%2Fd']",
+  ]) {
+    assert.equal(redactString(text), text);
+    assert.equal(redactPayload({ text }), JSON.stringify({ text }));
+    assert.deepEqual(redactRecord({ text }), { text });
+  }
+  const list = "['https://a.example/x%20y','https://b.example/?e=ann.lee%40example.org']";
+  assert.equal(redactString(list), "['https://a.example/x%20y','https://b.example/?e=[REDACTED_EMAIL]']");
+});
+
+test("a sum written with pluses stays, and a card written with pluses is hidden", () => {
+  for (const clean of [redactString, redactErrorText, (text: string) => redactForShare(text), (text: string) => JSON.parse(redactPayload({ expression: text })).expression as string]) {
+    for (const sum of ["1200+3400+5600", "2024+2025+2026", "1024+2048+4096+8192", "1200+3400+5600%"]) assert.equal(clean(sum), sum);
+    assert.equal(clean("q=4242+4242+4242+4242&x=1200+3400+5600"), "q=[REDACTED_CARD]&x=1200+3400+5600");
+    assert.equal(clean("q=3782+822463+10005"), "q=[REDACTED_CARD]");
+  }
+  assert.equal(redactString("q=4242+4242+4242+4242", ["email"]), "q=4242+4242+4242+4242");
+});
+
+test("a card inside a long run of digits is still found", () => {
+  const run = `${"1-".repeat(500)}4242-4242-4242-4242${"-1".repeat(500)}`;
+  assert.ok(!redactString(run).includes("4242"));
+  assert.ok(!redactForShare(run).includes("4242"));
+});
+
+// These took 2 to 5 seconds per MB when every group of digits was read again for each start.
+test("very long runs of digits and dates are cleaned in linear time", () => {
+  for (const part of ["1-", "1%2D", "1 ", "1", "1--", "2026-01-01 ", "12345678901234567 "]) {
+    for (const end of ["", "%41"]) {
+      const text = part.repeat(Math.ceil(4_000_000 / part.length)) + end;
+      for (const clean of [redactString, redactForShare]) {
+        const start = performance.now();
+        clean(text);
+        assert.ok(performance.now() - start < 5000, `${part}${end} took ${Math.round(performance.now() - start)}ms`);
+      }
+    }
+  }
+});
+
+test("text that only starts like JSON is cleaned in time that grows with its length", () => {
+  for (const part of ["{1token%2B ", "%2B {1token", "{1%41 ", "[1token%2B ", "{%22a%22:t%2B ", "[nul%6cx ", "sig=2026-12-22%22", "%7B123412342026-12-22-"]) {
+    const text = part.repeat(Math.ceil(400_000 / part.length));
+    for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) {
+      const start = performance.now();
+      clean(text);
+      assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
+    }
+  }
+  const value = Array(60_000).fill("{1abc");
+  for (const clean of [() => redactPayload({ value }), () => redactRecord({ value }), () => redactForShare({ value })]) {
+    const start = performance.now();
+    clean();
+    assert.ok(performance.now() - start < 3000, `list took ${Math.round(performance.now() - start)}ms`);
+  }
+});
+
+test("long lists of short texts are cleaned quickly", () => {
+  for (const items of [["a"], ["The", " quick", " fox", ",", " don't", "\n", " 12"], ["hello there"], ["item-42"], ["env:prod"]]) {
+    const value = Array.from({ length: 200_000 }, (_, i) => items[i % items.length]);
+    for (const clean of [() => redactPayload(value), () => redactErrorText(JSON.stringify(value)), () => redactRecord({ value }), () => redactForShare({ value })]) {
+      const start = performance.now();
+      clean();
+      assert.ok(performance.now() - start < 1500, `${items[0]} took ${Math.round(performance.now() - start)}ms`);
+    }
+  }
+});
+
+test("a JSON text cut off at any point is still read as JSON", () => {
+  const whole = JSON.stringify({ a: [1, -2.5e+3, true, null, "x\"\\\n\u0001é"], password: HIDDEN, b: { c: false, d: [] } });
+  for (let end = 1; end < whole.length; end++) {
+    for (const note of ["", "… [truncated 120 chars]"]) {
+      const output = redactString(whole.slice(0, end) + note);
+      assert.ok(!output.includes(HIDDEN.slice(0, 4)), output);
+      if (end < whole.indexOf(HIDDEN)) assert.equal(output, whole.slice(0, end) + note);
+    }
+  }
+  for (const text of ['{"a":01}', '{"a":"\\x"}', "[1,]", '{"a" 1}', "[1}", "{a:1}", "[1] x"]) assert.equal(redactString(text), text);
+});
+
+test("a text with encoded words past the limit is hidden whole", () => {
+  for (const text of [`postgres://u:Vk3%2520${HIDDEN}@db/x`, `token%3D api_key%253a%2520${HIDDEN}`, `curl -u%20bob:Vk3%20${HIDDEN}`, `call 4155550143 my%20phone`, `a+b%2Bc ${HIDDEN}`]) {
+    for (const clean of [redactString, redactErrorText]) assert.equal(clean(text, undefined, { ...encodedLimit(), words: 0 }), "[REDACTED_SECRET]");
+    assert.deepEqual(redactRecord({ url: text, id: "order 7" }, undefined, 0, { ...encodedLimit(), words: 0 }), { url: "[REDACTED_SECRET]", id: "order 7" });
+    assert.equal(redactPayload({ url: text, id: "order 7" }, undefined, { ...encodedLimit(), words: 0 }), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
+  }
+  // Nothing here is encoded, so it is cleaned as usual.
+  assert.equal(redactString("100% of order-7 is 1+2", undefined, { ...encodedLimit(), words: 0 }), "100% of order-7 is 1+2");
+  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 1 }), "[REDACTED_SECRET]");
+  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 2 }), "a%20bc.example d%20ef.example");
+  const limit = encodedLimit();
+  const before = limit.words;
+  redactPayload({ rows: ["a%40b.example", "c%20d.example"] }, undefined, limit);
+  redactRecord({ row: "e%20f.example" }, undefined, 0, limit);
+  assert.equal(before - limit.words, 3);
+});
+
+test("a project that hides only emails keeps the rest of an encoded URL", () => {
+  const url = `https://a.example/?X-Amz-Signature%3D${HIDDEN}%20ok`;
+  assert.equal(redactString(url, ["email"]), url);
+  assert.equal(redactString("e=ann.lee%40example.org", ["email"]), "e=[REDACTED_EMAIL]");
+});
+
+// The largest accepted request is 4 MB. A linear pass over 1 MB takes about a second at worst, a quadratic one takes minutes.
+for (const part of ["%41 ", "a%40b ", "a%40", "%25", "%2525252541 ", "%C3%28", "%E2%8", "password%3Da ", "password%3D'", "'%41", "x'%3D", "a%3A+'", "4242+4242+4242+4242 ", "password%3A%5B", "%7B%22password%22%3A", "x-signature%3D", "-%20", ";+%20"]) {
+  test(`cleaning 1 MB of ${JSON.stringify(part)} stays fast`, () => {
+    const text = `${part.repeat(Math.ceil(400_000 / part.length))}%41`;
+    for (const clean of [redactString, (value: string) => redactPayload({ value })]) {
+      const start = performance.now();
+      clean(text);
+      const took = performance.now() - start;
+      assert.ok(took < 5000, `took ${Math.round(took)}ms`);
+    }
+  });
+}
+
+test("cleaning many short encoded values stays fast", () => {
+  const value = Array(120_000).fill("a%40b");
+  for (const clean of [() => redactPayload({ value }), () => redactRecord({ value })]) {
+    const start = performance.now();
+    clean();
+    assert.ok(performance.now() - start < 5000, `took ${Math.round(performance.now() - start)}ms`);
+  }
 });
 
 test("words that explain an error can be a passphrase in any other text", () => {
@@ -699,27 +879,54 @@ test("a list of texts that only start like JSON is cleaned in time that grows wi
   }
 });
 
-test("long lists of short texts are cleaned quickly", () => {
-  for (const items of [["a"], ["The", " quick", " fox", ",", " don't", "\n", " 12"], ["hello there"], ["item-42"], ["env:prod"]]) {
-    const value = Array.from({ length: 200_000 }, (_, i) => items[i % items.length]);
-    for (const clean of [() => redactPayload(value), () => redactErrorText(JSON.stringify(value)), () => redactRecord({ value })]) {
-      const start = performance.now();
-      clean();
-      assert.ok(performance.now() - start < 1500, `${items[0]} took ${Math.round(performance.now() - start)}ms`);
-    }
+test("error text that only starts like JSON is cleaned in time that grows with its length", () => {
+  for (const part of ["{1token%2B ", "%2B {1token", "{1%41 ", "[1token%2B ", "{%22a%22:t%2B ", "[nul%6cx "]) {
+    const text = part.repeat(Math.ceil(400_000 / part.length));
+    const start = performance.now();
+    redactErrorText(text);
+    assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
   }
 });
 
-test("a JSON text cut off at any point is still read as JSON", () => {
+test("a JSON error cut off at any point is still read as JSON", () => {
   const whole = JSON.stringify({ a: [1, -2.5e+3, true, null, "x\"\\\n\u0001é"], password: HIDDEN, b: { c: false, d: [] } });
   for (let end = 1; end < whole.length; end++) {
     for (const note of ["", "… [truncated 120 chars]"]) {
-      const output = redactString(whole.slice(0, end) + note);
+      const output = redactErrorText(whole.slice(0, end) + note);
       assert.ok(!output.includes(HIDDEN.slice(0, 4)), output);
       if (end < whole.indexOf(HIDDEN)) assert.equal(output, whole.slice(0, end) + note);
     }
   }
-  for (const text of ['{"a":01}', '{"a":"\\x"}', "[1,]", '{"a" 1}', "[1}", "{a:1}", "[1] x"]) assert.equal(redactString(text), text);
+  for (const text of ['{"a":01}', '{"a":"\\x"}', "[1,]", '{"a" 1}', "[1}", "{a:1}", "[1] x"]) assert.equal(redactErrorText(text), text);
+});
+
+test("an error with encoded words past the limit is hidden whole", () => {
+  for (const text of [`postgres://u:Vk3%2520${HIDDEN}@db/x`, `token%3D api_key%253a%2520${HIDDEN}`, `curl -u%20bob:Vk3%20${HIDDEN}`, `call 4155550143 my%20phone`, `a+b%2Bc ${HIDDEN}`]) {
+    assert.equal(redactErrorText(text, undefined, { ...encodedLimit(), words: 0 }), "[REDACTED_SECRET]");
+    assert.equal(redactErrorText(JSON.stringify({ url: text, id: "order 7" }), undefined, { ...encodedLimit(), words: 0 }), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
+  }
+  // Nothing here is encoded, so it is cleaned as usual.
+  assert.equal(redactErrorText("100% of order-7 is 1+2", undefined, { ...encodedLimit(), words: 0 }), "100% of order-7 is 1+2");
+  assert.equal(redactErrorText("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 1 }), "[REDACTED_SECRET]");
+  assert.equal(redactErrorText("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 2 }), "a%20bc.example d%20ef.example");
+  const limit = encodedLimit();
+  const before = limit.words;
+  redactError({ errorType: "a%20b.example", errorMessage: "c%20d.example", stackTrace: "e%20f.example" }, undefined, limit);
+  assert.equal(before - limit.words, 3);
+});
+
+test("one very long encoded word counts by its size", () => {
+  const limit = { ...encodedLimit(), characters: 20 };
+  assert.equal(redactString("a%20bc.example", undefined, limit), "a%20bc.example");
+  assert.equal(redactString("a%20bc.example", undefined, limit), "[REDACTED_SECRET]");
+  // An encoded picture or JSON of ordinary size stays as sent.
+  const picture = `data:image/svg+xml,${encodeURIComponent('<path d="M1 2 L3 4"/>'.repeat(5_000))}`;
+  assert.equal(redactString(picture), picture);
+  for (const part of ["%2D4242424242424242a", "4155550143555%41", "jwt555|%25550e8400-e29b-41d4-a716-446655440000"]) {
+    const start = performance.now();
+    assert.equal(redactString(part.repeat(Math.ceil(4_000_000 / part.length))), "[REDACTED_SECRET]");
+    assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
+  }
 });
 
 test("secret scanning stays fast on hostile log text", () => {

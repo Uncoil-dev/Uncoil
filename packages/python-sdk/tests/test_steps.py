@@ -218,7 +218,7 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     errors = []
     client.on_error = errors.append
     uncoil.llm_call("p", "r", "claude", 0.01, 5, client=client, input_tokens=float("nan"), output_tokens="12")
-    llm = client.sent[-1]
+    llm = client.sent[0]
     assert "inputTokens" not in llm and llm["outputTokens"] == 12
     with uncoil.span("step", client=client) as step:
         step.set(output_tokens="n/a", input_tokens="7", cost_usd=float("inf"))
@@ -235,7 +235,8 @@ def test_a_step_whose_cost_is_not_a_number_is_sent_with_its_cost_unknown(client,
     uncoil.llm_call("p", "r", "m", bad, 5, client=client)
     with uncoil.span("step", client=client) as step:
         step.set(cost_usd=float("nan"))
-    orchestrated, called, stepped = client.sent
+    orchestrated, ended, called, _, stepped = client.sent
+    assert ended["spanType"] == "run_end" and not ended.get("errorMessage")  # the call is its own run and completed
     assert calls == ["m"]  # a bad cost never makes the model call run again
     for sent in (orchestrated, called, stepped):
         assert not sent.get("costUsd") and sent["metadata"]["costUnknown"] is True
@@ -252,7 +253,7 @@ def test_a_cost_function_that_raises_returns_the_answer_and_calls_the_model_once
     policy = uncoil.RuntimePolicy(enforcement_mode="enforce", fallback_chain=["backup"])
     result = client.orchestrate(policy=policy, call=lambda model, token: calls.append(model) or "ok", model="unpriced", calculate_cost=lambda result, model: {}[model])
     assert result == "ok" and calls == ["unpriced"]
-    assert len(client.sent) == 1 and client.sent[0]["spanType"] == "llm_call"
+    assert [s["spanType"] for s in client.sent] == ["llm_call", "run_end"] and not client.sent[1].get("errorMessage")
     assert client.sent[0]["metadata"]["costUnknown"] is True and "costUsd" not in client.sent[0]
     assert [e.code for e in errors] == ["bad_number"] and "KeyError" in str(errors[0])
 
@@ -454,3 +455,19 @@ def test_in_current_run_leaves_a_function_alone_outside_a_run(client):
 
     uncoil.trace_agent(client=client, name="agent")(search)()
     assert len({s["runId"] for s in client.sent}) == 1
+
+
+def test_a_finished_call_recorded_outside_a_run_is_its_own_closed_run(client):
+    uncoil.llm_call("q", "a", "claude", 0.01, 5, client=client, input_tokens=10)
+    uncoil.tool_call("search", "q", "hits", 3, client=client)
+    llm, llm_root, tool, tool_root = client.sent
+    assert llm["runId"] == llm_root["runId"] != tool["runId"] == tool_root["runId"]
+    assert llm["parentSpanId"] == llm_root["spanId"] and "parentSpanId" not in llm_root
+    assert (llm["spanType"], llm_root["spanType"], tool_root["spanType"]) == ("llm_call", "run_end", "run_end")
+    assert (llm["costUsd"], llm_root["costUsd"], llm_root["inputTokens"], llm_root["toolName"]) == (0.01, 0, 0, "claude")
+
+
+def test_a_call_with_a_run_id_from_the_environment_joins_that_run(client, monkeypatch):
+    monkeypatch.setenv("UNCOIL_CURRENT_RUN_ID", "run-1")
+    uncoil.tool_call("search", "q", "hits", 3, client=client)
+    assert [span["runId"] for span in client.sent] == ["run-1"]

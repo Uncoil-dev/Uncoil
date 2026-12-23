@@ -178,6 +178,8 @@ function shortError(span: ExplainSpan, empty = "failed", keepTimeout = false) {
 }
 
 function loopCount(spans: ExplainSpan[], failed: ExplainSpan) {
+  // Steps sent without their content all have the same empty input, so they say nothing about repeats.
+  if (!failed.input) return 0;
   const key = nameOf(failed);
   return spans.filter((s) => kind(s) === "tool" && nameOf(s) === key && (s.input ?? "") === (failed.input ?? "")).length;
 }

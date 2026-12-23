@@ -9,7 +9,7 @@ import { compactNumber, formatTime, parseTime, relativeTime } from "./format";
 
 export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
-  count: number; traces: number; recoveredTraces?: number; users?: number; firstSeen: string; lastSeen: string; sampleRunId?: string; resolved?: boolean; cameBack?: boolean;
+  count: number; traces: number; recoveredTraces?: number; runningTraces?: number; users?: number; firstSeen: string; lastSeen: string; sampleRunId?: string; resolved?: boolean; cameBack?: boolean;
   firstRelease?: string; lastRelease?: string;
   /** Runs that failed this way since the group was resolved, against before; only on resolved or came-back groups. */
   fixCheck?: FixCheck;
@@ -33,15 +33,16 @@ export function fixQuestion(group: Pick<ErrorGroup, "tool" | "errorType" | "mess
 
 /** The open group that hit the most runs (ties go to more errors), with an example run to open; the answer to "why are runs failing?". */
 export function topFailure(groups: ErrorGroup[]) {
-  const failed = (group: ErrorGroup) => group.traces - (group.recoveredTraces ?? 0);
+  const failed = (group: ErrorGroup) => group.traces - (group.recoveredTraces ?? 0) - (group.runningTraces ?? 0);
   return groups.filter((group) => !group.resolved && group.sampleRunId && failed(group) > 0)
     .sort((a, b) => failed(b) - failed(a) || b.count - a.count)[0];
 }
 
 /** "7 of 20 failed runs hit search · RateLimitError: limit exceeded"; the total is left out when unknown. */
 export function whyFailingAnswer(group: ErrorGroup, failedRuns: number) {
-  if (group.recoveredTraces) {
-    return `${compactNumber(group.traces)} runs hit ${errorGroupLabel(group)}. ${compactNumber(group.recoveredTraces)} recovered.`;
+  if (group.recoveredTraces || group.runningTraces) {
+    const rest = [group.recoveredTraces ? `${compactNumber(group.recoveredTraces)} recovered` : "", group.runningTraces ? `${compactNumber(group.runningTraces)} still running` : ""].filter(Boolean).join(", ");
+    return `${compactNumber(group.traces)} runs hit ${errorGroupLabel(group)}. ${rest}.`;
   }
   const known = failedRuns > 0 && failedRuns >= group.traces;
   const share = known ? `${compactNumber(group.traces)} of ${compactNumber(failedRuns)}` : compactNumber(group.traces);
@@ -93,13 +94,18 @@ export function fixCheckLine(check: FixCheck, clock: number) {
   const since = relativeTime(check.since, clock);
   const cohort = fixCohortLabel(check);
   if (check.status === "not_comparable") return `Cannot compare. The failing step names no trace and no tool or model, so no runs can be matched to it.${cohort ? ` ${cohort}` : ""}`;
+  const running = check.runningAfter ? ` ${compactNumber(check.runningAfter)} ${check.runningAfter === 1 ? "run that hit it is" : "runs that hit it are"} still running.` : "";
   if (!check.runsBefore || check.status === "no_baseline") {
-    return check.failedAfter || (check.failedElsewhere && check.status === "still_failing")
-      ? `Error seen again since resolution ${since}. No comparable baseline.`
+    return check.failedAfter || check.runningAfter || (check.failedElsewhere && check.status === "still_failing")
+      ? `Error seen again since resolution ${since}.${running} No comparable baseline.`
       : `Nothing to compare. This error did not happen in the stretch right before resolution ${since}, and has not since.`;
   }
   const setup = cohort ? ` ${cohort}` : "";
   const before = `${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}`;
+  if (check.status === "too_early" && check.runningAfter && !check.failedAfter) {
+    const ended = check.runsAfter ? ` ${plural(check.runsAfter, "run")} ended since resolution ${since}, none failed the same way, previously ${before}.` : ` No run has ended since resolution ${since}. Before: ${before} runs hit this error.`;
+    return `Too early to tell ·${running}${ended}${elsewhere(check)}${setup}`;
+  }
   if (!check.runsAfter && check.failedElsewhere && check.status === "still_failing") {
     return `Still failing · ${plural(check.failedElsewhere, "run")} since resolution ${since} failed the same way in another setup.${savedElsewhere(check)} Before: ${before} runs hit this error.${setup}`;
   }
@@ -110,14 +116,14 @@ export function fixCheckLine(check: FixCheck, clock: number) {
     return `Not tested yet · no runs since resolution ${since}. Run the input that failed before to check the fix. Before: ${before} runs hit this error.${elsewhere(check)}${setup}`;
   }
   const recent = check.recent ? ` Last ${check.recent.hours} hours: ${compactNumber(check.recent.failed)} of ${compactNumber(check.recent.runs)}.` : "";
-  if (check.status === "too_early" || check.status === "weak_baseline") return `${unprovenLine(check, since, before)}${elsewhere(check)}${recent}${setup}`;
+  if (check.status === "too_early" || check.status === "weak_baseline") return `${unprovenLine(check, since, before)}${running}${elsewhere(check)}${recent}${setup}`;
   const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", recovered: "Runs recover" }[check.status];
   const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" && check.status !== "recovered" ? " The latest run failed this way." : "";
   const saved = check.recoveredAfter ? ` A retry saved ${check.recoveredAfter === check.failedAfter ? "every one" : compactNumber(check.recoveredAfter)} of the runs since, ${compactNumber(check.recoveredBefore ?? 0)} before.` : "";
   const returned = check.returned && check.cleanRunsAfter !== undefined && check.runsSinceReturn
     ? ` The first ${compactNumber(check.cleanRunsAfter)} runs were clean, then ${compactNumber(check.failedAfter)} of the next ${compactNumber(check.runsSinceReturn)} hit it.`
     : "";
-  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${saved}${returned}${latest}${elsewhere(check)}${otherErrors(check)}${recent}${cohort ? ` ${cohort}` : ""}`;
+  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${running}${saved}${returned}${latest}${elsewhere(check)}${otherErrors(check)}${recent}${cohort ? ` ${cohort}` : ""}`;
 }
 function CopyMessage({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

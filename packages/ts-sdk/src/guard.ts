@@ -285,6 +285,8 @@ export class SpendGuard {
   private recorded = 0;
   /** Set when a step reported by a framework finished after the stop, which means the framework never saw the stop. */
   private outran?: "llm" | "tool";
+  /** Set when a framework ended an agent because of the stop. */
+  private obeyed = false;
   private lastCheckpoint?: unknown;
   private receipt?: GuardReceipt;
   /** Dry run: the first stop the guard would have made. The run is never stopped. */
@@ -370,12 +372,15 @@ export class SpendGuard {
   get wouldHaveStopped(): GuardReceipt | undefined { return this.wouldStop; }
 
   /** A framework that only reports its steps finished one after the stop: nothing refused it. */
-  noteOutran(type: string) {
+  noteOutran(type: string, howToStop: string | null = "Pass it the guard's signal, for example run(agent, input, { signal: currentGuard()?.signal }), so the run can be stopped.") {
     if (!this.receipt) return;
-    // Only a model call shows the signal is missing: a tool may simply ignore it.
-    if (type === "llm" && this.outran !== "llm") console.warn("Uncoil Spend Guard: a limit was reached, but the agent framework kept going. Pass it the guard's signal, for example run(agent, input, { signal: currentGuard()?.signal }), so the run can be stopped.");
+    // Only a model call shows the signal is missing: a tool may simply ignore it. Null means the run was already ending.
+    if (howToStop && type === "llm" && this.outran !== "llm") console.warn(`Uncoil Spend Guard: a limit was reached, but the agent framework kept going. ${howToStop}`);
     if (this.outran !== "llm") this.outran = type === "llm" ? "llm" : "tool";
   }
+
+  /** A framework ended an agent because of the stop, so the run ends as stopped even if another agent in it finished. */
+  noteObeyed() { if (this.receipt) this.obeyed = true; }
 
   /**
    * True when a stop never reached the agent framework, so the run went on and `result` is its real answer.
@@ -383,7 +388,7 @@ export class SpendGuard {
    * so then there has to be a result as well. A kill switch always ends the run as stopped.
    */
   ranPastStop(result?: unknown): boolean {
-    return this.receipt !== undefined && this.receipt.primitive !== "kill_switch" && (this.outran === "llm" || (this.outran === "tool" && result !== undefined));
+    return this.receipt !== undefined && !this.obeyed && this.receipt.primitive !== "kill_switch" && (this.outran === "llm" || (this.outran === "tool" && result !== undefined));
   }
 
   /** Save the latest state worth keeping; it is attached to the receipt if the run is stopped. */
@@ -399,6 +404,14 @@ export class SpendGuard {
    * for the step, which `afterStep` releases. A check that throws stops the run (fail closed).
    */
   beforeStep(step: GuardStep): number {
+    const reserve = this.check(step);
+    this.steps += 1;
+    this.reservedUsd += reserve;
+    return reserve;
+  }
+
+  /** The check of `beforeStep` without counting the step, for frameworks that report the step itself later. */
+  check(step: GuardStep): number {
     if (this.receipt) throw new GuardStopError(this.receipt);
     let primitive: GuardPrimitive = "kill_switch";
     try {
@@ -428,15 +441,31 @@ export class SpendGuard {
       }
       primitive = "loop_stop";
       this.checkLoop(step);
-      this.steps += 1;
-      this.reservedUsd += reserve;
       return reserve;
     } catch (error) {
       if (error instanceof GuardStopError) throw error;
       const stop = this.trip({ primitive, reason: "check_failed", message: `A guard check failed, so the run was stopped to be safe: ${errorText(error)}`, failedClosed: true, attemptedStep: step });
-      if (this.policy.dryRun) { this.steps += 1; return 0; }
+      if (this.policy.dryRun) return 0;
       throw stop;
     }
+  }
+
+  /** Count a step a framework only reported once it was under way. Nothing is checked here: the next `check` decides. */
+  record(step: GuardStep, result: GuardStepResult = {}) {
+    this.steps += 1;
+    this.afterStep(step, result);
+  }
+
+  /** Add spend to a step that was already recorded. `stepCostUsd` is what that step has cost in total. */
+  addSpend(costUsd: number, tokens: number, stepCostUsd = costUsd) {
+    if (costUsd > 0) {
+      this.costUsd += costUsd;
+      const now = Date.now();
+      if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined) userSpend.add(this.userId, costUsd, this.policy.userWindowMs ?? DAY_MS, now);
+      if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined) sessionSpend.add(this.sessionId, costUsd, Infinity, now);
+      this.maxStepCost = Math.max(this.maxStepCost, stepCostUsd);
+    }
+    this.tokens += tokens;
   }
 
   /** Record what a step cost and returned. Spend is counted even when the guard has already stopped the run. */
@@ -447,14 +476,7 @@ export class SpendGuard {
       console.warn("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculateCost to the provider wrapper, or call step.set({ costUsd }).");
     }
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
-    this.costUsd += cost;
-    if (cost > 0) {
-      const now = Date.now();
-      if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined) userSpend.add(this.userId, cost, this.policy.userWindowMs ?? DAY_MS, now);
-      if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined) sessionSpend.add(this.sessionId, cost, Infinity, now);
-    }
-    this.maxStepCost = Math.max(this.maxStepCost, cost);
-    this.tokens += (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0);
+    this.addSpend(cost, (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0));
     const error = result.error === undefined ? undefined : errorText(result.error);
     // Calls whose input or result was not recorded may all be different, so they never count as repeats across model turns.
     const unknownInput = step.input === undefined || step.input === null || step.input === "";
@@ -467,7 +489,7 @@ export class SpendGuard {
       outcome: error ? `error:${fingerprint(error)}` : fingerprint(result.output),
       ...(cost ? { costUsd: cost } : {}), ...(error ? { error: error.slice(0, 300) } : {}),
     };
-    if (error && step.lateInput) entry.outcome = `error:${result.vagueError ? exactInput ?? unique : exact(error)}`;
+    if (error && (step.lateInput || result.vagueError)) entry.outcome = `error:${result.vagueError ? exactInput ?? unique : exact(error)}`;
     this.trail = [...this.trail, entry].slice(-TRAIL_SIZE);
     if (this.policy.loop === false) return;
     const size = this.policy.loop?.window ?? 20;

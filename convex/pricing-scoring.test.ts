@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, isFastMode, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
 import { LIST_PRICES } from "../src/lib/list-prices.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
@@ -178,6 +178,44 @@ test("costFromTokens prices cache reads and writes at their own rates, inside th
   assert.equal(costFromTokens(price("m", 2, 10), 1000, 0, { read: 800, write: 100 }), costFromTokens(price("m", 2, 10), 1000, 0));
 });
 
+test("a long prompt costs the higher rate for the whole call, cached tokens included", () => {
+  const cost = (id: string, input: number, own?: ModelPrice[], oneCall = true) => resolveCost(undefined, id, input, 1000, own, LIST_PRICES, false, { read: 50_000, write: 10_000 }, oneCall).costUsd;
+  const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+  // Up to 100,000 tokens Haiku 5.5 costs $0.10 in, above it $0.50, and the 50,000 cached tokens count toward the size.
+  near(cost("claude-haiku-5-5", 100_000), (40_000 * 0.1 + 50_000 * 0.01 + 10_000 * 0.125 + 1000 * 0.5) / 1e6);
+  near(cost("claude-haiku-5-5", 100_001), (40_001 * 0.5 + 50_000 * 0.05 + 10_000 * 0.625 + 1000 * 2.5) / 1e6);
+  near(cost("gpt-6.3-astra", 272_000), (212_000 * 8 + 50_000 * 0.4 + 10_000 * 10 + 1000 * 40) / 1e6);
+  near(cost("gpt-6.3-astra", 300_000), (240_000 * 16 + 50_000 * 0.8 + 10_000 * 20 + 1000 * 60) / 1e6);
+  // xAI starts at 200,000 tokens, the other providers above their limit.
+  near(cost("grok-4.7", 200_000), (140_000 * 4 + 50_000 * 1 + 10_000 * 4 + 1000 * 12) / 1e6);
+  // Tokens added up over several calls, and prices the project saved, stay at one rate.
+  near(cost("gpt-6.3-astra", 300_000, undefined, false), (240_000 * 8 + 50_000 * 0.4 + 10_000 * 10 + 1000 * 40) / 1e6);
+  near(cost("gpt-6.3-astra", 300_000, [price("gpt-6.3-astra", 8, 40)]), (300_000 * 8 + 1000 * 40) / 1e6);
+});
+
+test("long prompt rates are set only for models whose provider publishes one", () => {
+  const over = (id: string) => findListPrice(id, LIST_PRICES)?.longPrompt?.over;
+  for (const id of ["gpt-6.2-sol", "gpt-6-luna", "gpt-5.6", "gpt-5.6-terra", "gpt-5.5-2026-04-23", "gpt-5.5-pro", "gpt-5.4-pro"]) assert.equal(over(id), 272_000, id);
+  for (const id of ["gemini-3.1-pro-preview", "gemini-2.5-pro"]) assert.equal(over(id), 200_000, id);
+  for (const id of ["gpt-5.4-mini", "gpt-5.2", "gpt-4.1", "claude-opus-5-6", "claude-haiku-4-5", "gemini-4-carbon"]) assert.equal(over(id), undefined, id);
+});
+
+test("fast mode doubles every rate where Anthropic publishes a price for it, and only there", () => {
+  const cache = { read: 10, write: 300, writeLong: 200 };
+  const cost = (model: string, prices?: ModelPrice[]) => resolveCost(undefined, model, 1318, 108, prices, LIST_PRICES, false, cache, true, isFastMode({ usage: { speed: "fast" } }));
+  // The amount Claude Code itself reports for this call: 1008 new input tokens, 100 and 200 written, 10 read, 108 out.
+  const { costUsd, source } = cost("claude-opus-5-5");
+  assert.ok(Math.abs(costUsd - 0.016588) < 1e-9);
+  assert.equal(source, "list");
+  assert.deepEqual(cost("claude-sonnet-5-6"), { costUsd: 0, source: "unpriced" });
+  const fast = LIST_PRICES.filter((price) => price.fastMode).map((price) => price.pattern).sort();
+  assert.deepEqual(fast.filter((id) => id !== "claude-mythos-5-2"), ["claude-fable-5-2", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6"]);
+  const own = cost("claude-opus-5-5", [{ pattern: "claude-opus-5-5", inputPerM: 4, outputPerM: 20 }]);
+  assert.ok(Math.abs(own.costUsd - (1318 * 4 + 108 * 20) / 1e6) < 1e-9, "a price the project saved is one rate for every call");
+  assert.equal(isFastMode({ usage: { speed: "standard" } }), false);
+  assert.equal(isFastMode(undefined), false);
+});
+
 test("cacheTokensFrom reads the usage shapes providers and integrations send", () => {
   assert.deepEqual(cacheTokensFrom({ usage: { cache_read_input_tokens: 800, cache_creation_input_tokens: 100 } }), { read: 800, write: 100 });
   assert.deepEqual(cacheTokensFrom({ usage: { prompt_tokens_details: { cached_tokens: 64 } } }), { read: 64, write: 0 });
@@ -216,6 +254,29 @@ test("list prices carry the cache rates each provider publishes", () => {
   // OpenAI charges for cache writes from GPT-5.6 on.
   assert.deepEqual(writes("gpt-5.5"), [undefined, undefined]);
   assert.deepEqual(writes("gpt-4o"), [undefined, undefined]);
+});
+
+test("Bedrock ids are priced as AWS lists them, and a model without a confirmed price stays unknown", () => {
+  // Input, output, cache read and cache write per million tokens, from the AWS price list for us-east-1 on 22 December 2026.
+  const rows: [string, (number | undefined)[]][] = [
+    ["global.anthropic.claude-sonnet-5-5", [2, 10, 0.1, 2.5]],
+    ["eu.anthropic.claude-sonnet-5-5", [2.2, 11, 0.11, 2.75]],
+    ["anthropic.claude-sonnet-5-5", [2.2, 11, 0.11, 2.75]],
+    ["global.anthropic.claude-haiku-4-5-20251001-v1:0", [1, 5, 0.1, 1.25]],
+    ["bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0", [1.1, 5.5, 0.11, 1.375]],
+    ["in.anthropic.claude-haiku-5-5", [0.11, 0.55, 0.011, 0.1375]],
+    ["us.anthropic.claude-opus-4-1-20250805-v1:0", [15, 75, 1.5, 18.75]],
+    ["arn:aws:bedrock:eu-west-1::foundation-model/anthropic.claude-sonnet-5-5", [2.2, 11, 0.11, 2.75]],
+    ["openai.gpt-5.4", [2.75, 16.5, 0.275, undefined]],
+    ["anthropic/claude-sonnet-5-5", [2, 10, 0.1, 2.5]],
+  ];
+  for (const [id, expected] of rows) {
+    const price = findListPrice(id, LIST_PRICES);
+    assert.deepEqual([price?.inputPerM, price?.outputPerM, price?.cacheReadPerM, price?.cacheWritePerM], expected, id);
+  }
+  for (const id of ["anthropic.claude-3-5-sonnet-20240620-v1:0", "us-gov.anthropic.claude-sonnet-5-5", "arn:aws-us-gov:bedrock:us-gov-west-1::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0", "bedrock/us-gov-west-1/anthropic.claude-sonnet-5-5", "mistral.mistral-large", "amazon.nova-pro-v1:0"]) {
+    assert.deepEqual(resolveCost(undefined, id, 1200, 300, undefined, LIST_PRICES), { costUsd: 0, source: "unpriced" }, id);
+  }
 });
 
 test("findListPrice takes date and version tags but never prices a newer model as an older one", () => {

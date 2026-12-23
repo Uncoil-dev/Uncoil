@@ -14,3 +14,4 @@ c0770c917397d68ee40997a1c7adabe83af3c41d:packages/python-sdk/tests/compat/test_l
 ce7e8b6b9e6e805de49c2e3523109d597d53c646:src/app/(frontend)/api/assistant/route.test.ts:gitlab-pat:114
 ce7e8b6b9e6e805de49c2e3523109d597d53c646:src/app/(frontend)/api/assistant/route.test.ts:private-key:119
 ce7e8b6b9e6e805de49c2e3523109d597d53c646:src/app/(frontend)/api/assistant/route.test.ts:gcp-api-key:114
+a5ce7aac7c8118634635b5377b338f6aef23fea0:convex/evaluation.test.ts:generic-api-key:194

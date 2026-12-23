@@ -1,15 +1,16 @@
 import { v } from "convex/values";
 import { mutation, query, internalAction, internalMutation, internalQuery } from "./functions";
-import type { QueryCtx } from "./_generated/server";
+import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { roleCanChange } from "./memberRoles";
 import { EMAIL_PATTERN, cleanSlackUrl } from "./alertRules";
-import { MAX_RUNS_SCANNED, runsSince } from "./budgets";
+import { MAX_RUNS_SCANNED, budgetSpend, runsSince } from "./budgets";
+import { catchUp, loadSpend } from "./alertStats";
 import { postJson, sendEmail } from "./notify";
-import { buildWeeklySummary, costliestRunSlackLines, periodBounds, renderSummaryEmail, spendBetween, summaryLines } from "./spendMetrics";
-import type { BudgetLine } from "./spendMetrics";
+import { buildWeeklySummary, costliestRunSlackLines, mergeTallies, periodBounds, renderSummaryEmail, summaryFrom, summaryLines, tallyWeek } from "./spendMetrics";
+import type { BudgetLine, WeekTally } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { isInternalProject } from "../src/lib/internal-test";
@@ -35,19 +36,21 @@ async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
   return found;
 }
 
-async function build(ctx: QueryCtx, projectId: Id<"projects">, now: number) {
-  const project = await ctx.db.get(projectId);
+/** The earliest moment a budget line counts from. */
+const budgetStart = (now: number) => Math.min(periodBounds("month", now).start, periodBounds("week", now).start);
+
+/** What each enabled budget has spent, for the budget lines of the summary. `stored` saves reading the newest runs twice. */
+async function budgetLines(ctx: QueryCtx, projectId: Id<"projects">, now: number, stored?: Awaited<ReturnType<typeof runsSince>>): Promise<BudgetLine[]> {
   const budgets = (await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(10)).filter((budget) => budget.enabled);
-  // Two weeks for the comparison, or back to the 1st when a monthly budget line needs more.
-  const since = budgets.some((budget) => budget.period === "month") ? Math.min(now - 14 * DAY, periodBounds("month", now).start) : now - 14 * DAY;
-  const { runs, truncated } = await runsSince(ctx, projectId, since);
-  const summary = buildWeeklySummary(runs, now);
-  const lines: BudgetLine[] = budgets.map((budget) => {
-    const bounds = periodBounds(budget.period, now);
-    const scoped = budget.environment ? runs.filter((run) => run.environment === budget.environment) : runs;
-    return { name: budget.name, period: budget.period, limitUsd: budget.limitUsd, spent: spendBetween(scoped, bounds.start, bounds.end) };
-  });
-  return { projectName: project?.name ?? "Your project", summary, budgets: lines, truncated, dashboardUrl: `${SITE}/dashboard/${projectId}` };
+  if (budgets.length === 0) return [];
+  const spend = await loadSpend(ctx, projectId, budgetStart(now));
+  const { runs, truncated } = spend ? { runs: [], truncated: spend.truncated } : stored ?? (await runsSince(ctx, projectId, budgetStart(now)));
+  return budgets.map((budget) => ({ name: budget.name, period: budget.period, limitUsd: budget.limitUsd, ...budgetSpend(budget, spend, runs, now), ...(truncated ? { partial: true } : {}) }));
+}
+
+async function header(ctx: QueryCtx, projectId: Id<"projects">) {
+  const project = await ctx.db.get(projectId);
+  return { projectName: project?.name ?? "Your project", dashboardUrl: `${SITE}/dashboard/${projectId}` };
 }
 
 export const get = query({
@@ -59,7 +62,9 @@ export const get = query({
     if (!project || !canAccessProject(project, identity)) return null;
     const now = Date.now();
     const settings = await ctx.db.query("weeklySummaries").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
-    const built = await build(ctx, projectId, now);
+    // The preview is one live read, so it stops at the newest runs. The message that is sent counts them all.
+    const stored = await runsSince(ctx, projectId, Math.min(now - 14 * DAY, budgetStart(now)));
+    const summary = buildWeeklySummary(stored.runs, now);
     return {
       enabled: settings?.enabled ?? false,
       emailTo: roleCanChange(project, identity) ? settings?.emailTo ?? [] : (settings?.emailTo ?? []).map(maskEmail),
@@ -68,8 +73,8 @@ export const get = query({
       sendDay: settings?.sendDay ?? DEFAULT_SEND_DAY,
       sendHour: settings?.sendHour ?? DEFAULT_SEND_HOUR,
       emailConfigured: Boolean(process.env.RESEND_API_KEY),
-      truncated: built.truncated || false,
-      preview: { ...summaryLines(built.projectName, built.summary, built.budgets), totals: built.summary.current, topRuns: built.summary.topRuns },
+      truncated: stored.truncated,
+      preview: { ...summaryLines((await header(ctx, projectId)).projectName, summary, await budgetLines(ctx, projectId, now, stored)), totals: summary.current, topRuns: summary.topRuns },
       scanLimit: MAX_RUNS_SCANNED,
     };
   },
@@ -144,20 +149,51 @@ export const content = internalQuery({
   handler: async (ctx, { summaryId }) => {
     const settings = await ctx.db.get(summaryId);
     if (!settings || isInternalProject(await ctx.db.get(settings.projectId))) return null;
-    const built = await build(ctx, settings.projectId, Date.now());
-    return { settings: { emailTo: settings.emailTo, slackUrl: settings.slackUrl }, ...built };
+    const { projectId, emailTo, slackUrl, sendDay = DEFAULT_SEND_DAY } = settings;
+    return { projectId, settings: { emailTo, slackUrl, sendDay }, budgets: await budgetLines(ctx, projectId, Date.now()), ...(await header(ctx, projectId)) };
   },
 });
+
+/** Run documents are large, so a page stays far below the 16 MB read limit. */
+const RUNS_PER_PAGE = 1_000;
+
+/** Counts one page of a project's runs from the two weeks before `now`. */
+export const tallyPage = internalQuery({
+  args: { projectId: v.id("projects"), now: v.number(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { projectId, now, cursor }) => {
+    const page = await ctx.db.query("agentRuns").withIndex("by_projectId", (q) => q.eq("projectId", projectId).gte("_creationTime", now - 15 * DAY)).order("desc").paginate({ cursor, numItems: RUNS_PER_PAGE });
+    return { tally: tallyWeek(page.page, now), nextCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** The week's numbers from every run, however many there are. */
+async function countWeek(ctx: ActionCtx, projectId: Id<"projects">, now: number) {
+  let tally = tallyWeek([], now);
+  let cursor: string | null = null;
+  do {
+    const page: { tally: WeekTally; nextCursor: string | null } = await ctx.runQuery(internal.weeklySummary.tallyPage, { projectId, now, cursor });
+    tally = mergeTallies(tally, page.tally);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return summaryFrom(tally, now);
+}
 
 export const deliver = internalAction({
   args: { summaryId: v.id("weeklySummaries"), weekKey: v.string() },
   handler: async (ctx, { summaryId, weekKey }) => {
-    const data = await ctx.runQuery(internal.weeklySummary.content, { summaryId });
+    let data = await ctx.runQuery(internal.weeklySummary.content, { summaryId });
     if (!data) return;
+    if (data.budgets.length > 0) {
+      // Budget lines read daily totals, which wait for a check. If adding them up fails, the line says "at least".
+      await catchUp(ctx, data.projectId).catch((error) => console.error("[weekly-summary] could not add up budget spend", summaryId, error));
+      data = await ctx.runQuery(internal.weeklySummary.content, { summaryId });
+      if (!data) return;
+    }
+    const summary = await countWeek(ctx, data.projectId, Date.now());
     const sends: Promise<unknown>[] = [];
     if (data.settings.emailTo.length > 0) {
       const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("weekly", summaryId));
-      const email = renderSummaryEmail(data.projectName, data.summary, data.budgets, data.dashboardUrl, link);
+      const email = renderSummaryEmail(data.projectName, summary, data.budgets, data.dashboardUrl, data.settings.sendDay, link);
       sends.push(sendEmail({
         to: data.settings.emailTo,
         ...email,
@@ -167,8 +203,8 @@ export const deliver = internalAction({
       }));
     }
     if (data.settings.slackUrl) {
-      const { title, lines } = summaryLines(data.projectName, data.summary, data.budgets);
-      const costliest = costliestRunSlackLines(data.summary, data.dashboardUrl);
+      const { title, lines } = summaryLines(data.projectName, summary, data.budgets);
+      const costliest = costliestRunSlackLines(summary, data.dashboardUrl);
       const costliestText = costliest.length ? `\n*Costliest runs*\n${costliest.map((line) => `• ${line}`).join("\n")}` : "";
       sends.push(postJson("slack", data.settings.slackUrl, { text: `*Your Uncoil week: ${title}*\n${lines.map((line) => `• ${line}`).join("\n")}${costliestText}\n<${data.dashboardUrl}|See the details>` }));
     }
@@ -184,10 +220,12 @@ export const sendAll = internalAction({
     const weekKey = periodBounds("week", now).key;
     const date = new Date(now);
     const ids: Id<"weeklySummaries">[] = await ctx.runQuery(internal.weeklySummary.dueIds, { day: (date.getUTCDay() + 6) % 7, hour: date.getUTCHours() });
+    let delay = 0;
     for (const summaryId of ids) {
       try {
         const claimed: boolean = await ctx.runMutation(internal.weeklySummary.claimWeek, { summaryId, weekKey });
-        if (claimed) await ctx.runAction(internal.weeklySummary.deliver, { summaryId, weekKey });
+        // Each summary gets its own run, so a very busy project cannot use up the time of the others. They start a second apart to stay under the email rate limit.
+        if (claimed) await ctx.scheduler.runAfter(1_000 * delay++, internal.weeklySummary.deliver, { summaryId, weekKey });
       } catch (error) {
         console.error("[weekly-summary] failed", summaryId, error);
       }

@@ -1,9 +1,11 @@
 """One-line, optional provider instrumentation. Provider libraries remain optional."""
+import copy
 import inspect
 import json
 import time
 import uuid
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Set
 from urllib.parse import urlsplit
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
 from ._collecting import Var
@@ -24,6 +26,8 @@ class Observation:
         self.client = _client(options.get("client"))
         self.started = time.time()
         self.ended = False
+        self.hide_usage = False
+        self.managed = False  # A stream helper's `with` block ends this step when its stream is not read to the end.
         self.text = ""
         self.calls = None
         self.tool_calls = {}
@@ -42,23 +46,29 @@ class Observation:
         # Calls observed before they run (no scope) are checked by the run's guard first; a stop raises before the call.
         # Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
         # enclosing agent, trace and chain spans are not steps.
-        counts_as_step = not scope or (not scope.get("root") and scope.get("type", "llm_call") in ("llm_call", "tool_call"))
-        self.guard = _current_guard.get() if counts_as_step else None
+        # `own_guard` means the integration does this itself; `guard` is the run's guard when its hooks may run elsewhere.
+        counts_as_step = not scope or (not scope.get("root") and not scope.get("own_guard") and scope.get("type", "llm_call") in ("llm_call", "tool_call"))
+        self.guard = (scope.get("guard") or _current_guard.get()) if counts_as_step else None
         is_tool = scope.get("type") == "tool_call"
         self.guard_step = GuardStep(scope.get("name") if is_tool and scope.get("name") else "%s.%s" % (provider, model or "call"), "tool" if is_tool else "llm", input_data, scope.get("late_input", False))
         # Some frameworks drop errors raised in their tracing hooks, so there a guard stop is noted instead of raised.
+        # `how_to_stop` replaces the advice printed when the framework then keeps going.
         self.report_only = scope.get("report_only", False)
+        self.how_to_stop = scope.get("how_to_stop")
         self.reserved = 0
         try:
             if self.guard: self.reserved = self.guard.before_step(self.guard_step)
         except GuardStopError:
             if not self.report_only: raise
 
-    def usage(self, raw, model=None):
+    def usage(self, raw, model=None, input_tokens=None):
+        """Record a call's tokens. `input_tokens` is the full input with cached tokens, when a framework already worked it out."""
         usage = _dict(raw)
         self.data["modelId"] = model or self.data["modelId"]
         self.data["inputTokens"] = int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0)
-        if self.data["metadata"]["provider"] == "anthropic":
+        if input_tokens: self.data["inputTokens"] = int(input_tokens)
+        elif self.data["metadata"]["provider"] in ("anthropic", "claude-agent-sdk"):
+            # Claude reports cached tokens beside input_tokens, not inside it.
             self.data["inputTokens"] += int(usage.get("cache_creation_input_tokens", 0) or 0) + int(usage.get("cache_read_input_tokens", 0) or 0)
         self.data["outputTokens"] = int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0)
         self.data["metadata"]["usage"] = usage
@@ -125,15 +135,16 @@ class Observation:
             self.finish(error=RuntimeError(message or (event["message"] if isinstance(event.get("message"), str) else None) or "Provider stream failed"))
         return text
 
-    def finish(self, output=None, error=None, cancelled=False, ended_at=None, vague_error=False):
-        """`vague_error` tells the run's guard that the error text hides its cause, so it cannot show a repeat."""
+    def finish(self, output=None, error=None, cancelled=False, ended_at=None, reader_left=False, vague_error=False):
+        """End the step. `cancelled` records a failure; `reader_left` a stream that nobody reads any more, which is not one.
+        `vague_error` tells the run's guard that the error text hides its cause, so it cannot show a repeat."""
         if self.ended: return
         self.ended = True
         self.data["latencyMs"] = elapsed_ms(self.started, ended_at)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
         result = output if output is not None else self.calls if self.calls is not None else streamed
         self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else result
-        self.data["metadata"]["cancelled"] = cancelled
+        self.data["metadata"]["cancelled"] = cancelled or reader_left
         if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.
             self.data["tags"] = [*(getattr(self.client, "tags", None) or []), "truncated"]
@@ -143,7 +154,7 @@ class Observation:
             if error is not None:
                 self.data["metadata"] = with_error_code(self.data["metadata"], error)
         if self.guard:
-            if self.report_only and error is None and not cancelled: self.guard.note_outran()
+            if self.report_only and error is None and not cancelled: self.guard.note_outran(*([self.how_to_stop] if self.how_to_stop else []))
             self.guard.after_step(self.guard_step, dict(cost_usd=self.data.get("costUsd"), input_tokens=self.data.get("inputTokens"), output_tokens=self.data.get("outputTokens"),
                                                          output=result, error=error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error=vague_error), self.reserved)
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
@@ -178,25 +189,29 @@ class _Stream:
         try:
             for value in self.raw:
                 self.observation.collect(value)
+                if self.observation.hide_usage and _is_usage_only(value): continue
                 yield value
             complete = True
         except GeneratorExit: raise
         except BaseException as error:
             self.observation.finish(error=error)
             raise
-        finally: self.observation.finish(cancelled=not complete)
+        finally:
+            if complete or not self.observation.managed: self.observation.finish(cancelled=not complete)
     async def __aiter__(self):
         complete = False
         try:
             async for value in self.raw:
                 self.observation.collect(value)
+                if self.observation.hide_usage and _is_usage_only(value): continue
                 yield value
             complete = True
         except GeneratorExit: raise
         except BaseException as error:
             self.observation.finish(error=error)
             raise
-        finally: self.observation.finish(cancelled=not complete)
+        finally:
+            if complete or not self.observation.managed: self.observation.finish(cancelled=not complete)
     def close(self):
         try: return self.raw.close()
         finally: self.observation.finish(cancelled=True)
@@ -266,6 +281,33 @@ class _StreamManager:
         finally: self.observation.finish(error=error, cancelled=not self.observation.ended)
 
 
+class _HelperStreamManager:
+    """The manager an OpenAI `.stream()` helper returns. The caller gets OpenAI's own stream object; the request behind
+    it is what is recorded, and leaving the block ends that record when the stream was not read to its end."""
+    def __init__(self, raw, observed): self.raw, self.observed = raw, observed
+    def __getattr__(self, key): return getattr(self.raw, key)
+    def _end(self, error, tb):
+        # An error raised while OpenAI's helper read or parsed the reply belongs to the call; any other one is the caller leaving.
+        failed = False
+        while error is not None and tb is not None and not failed:
+            failed = tb.tb_frame.f_globals.get("__name__", "").startswith("openai.lib.streaming")
+            tb = tb.tb_next
+        for observation in self.observed: observation.finish(error=error if failed else None, cancelled=not failed)
+    def __enter__(self): return self.raw.__enter__()
+    def __exit__(self, typ, error, tb):
+        self._end(error, tb)
+        return self.raw.__exit__(typ, error, tb)
+    async def __aenter__(self): return await self.raw.__aenter__()
+    async def __aexit__(self, typ, error, tb):
+        self._end(error, tb)
+        return await self.raw.__aexit__(typ, error, tb)
+
+
+def _is_usage_only(chunk):
+    """True for the extra last chunk a chat stream gets when usage is asked for: token counts and no choices."""
+    return getattr(chunk, "choices", None) == [] and getattr(chunk, "usage", None) is not None
+
+
 def _is_raw_response(result):
     """True for the OpenAI SDK's `with_raw_response` result (used by CrewAI and others): the body is behind `.parse()`."""
     return callable(getattr(result, "parse", None)) and hasattr(result, "http_response") and not hasattr(result, "__aiter__")
@@ -309,27 +351,104 @@ def _observe_result(result, obs):
 _inside_wrapped = Var("uncoil_inside_wrapped", default=False)
 
 
-def _traced_call(provider, path, value, args, kwargs, options, label=None):
-    """Run one provider call (`value`) and record it. Shared by wrapped clients and `auto_instrument`."""
-    params = dict(kwargs)
-    if provider == "openai" and path.startswith("chat.") and params.get("stream") and "include_usage" not in (params.get("stream_options") or {}): params["stream_options"] = dict(params.get("stream_options") or {}, include_usage=True)
+# (address, model) pairs that refused `stream_options`. Kept by address because many apps make a client per request.
+_refuses_usage: Set[Any] = set()
+
+
+def _usage_key(resource, model):
+    client = getattr(resource, "_client", None) or getattr(getattr(resource, "_completions", None), "_client", None)
+    address = getattr(client, "base_url", None)
+    return (str(address), str(model)) if address else None
+
+
+def _refused_usage(error):
+    """True when the provider turned the request down because of the usage option, which some do not know."""
+    if getattr(error, "status_code", None) not in (400, 422): return False
+    # OpenAI's error message leaves out bodies that are not in its own format, such as {"detail": [...]}.
+    try: body = error.response.text
+    except Exception: body = None
+    if body is not None and not body.strip(): return True  # No reason given, so it may be the option.
+    reason = str(error) + (body or "")
+    return "stream_options" in reason or "include_usage" in reason
+
+
+def _traced_call(provider, path, value, args, kwargs, options, label=None, observed=None, resource=None):
+    """Run one provider call (`value`) and record it. Shared by wrapped clients and `auto_instrument`.
+
+    `observed`, when given, is a list that receives the call's Observation. `resource` is the object `value` belongs to.
+    """
+    # OpenAI's helpers pass every parameter on, with an Omit or NotGiven marker for the ones the caller left out.
+    params = {key: item for key, item in kwargs.items() if type(item).__name__ not in ("Omit", "NotGiven")}
+    hide_usage = False
+    own_params = None  # The caller's request, kept while it can be sent again without the option added here.
+    usage_key = _usage_key(resource, params.get("model"))
+    if provider == "openai" and path.startswith("chat.") and params.get("stream") and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage:
+        if not params.get("stream_options"): own_params = dict(params)
+        params["stream_options"] = dict(params.get("stream_options") or {}, include_usage=True)
+        # The `.stream()` helpers turn each chunk into events, so the usage chunk the caller did not ask for stays out of them.
+        hide_usage = "X-Stainless-Helper-Method" in (params.get("extra_headers") or {})
     input_data = params.get("messages", params.get("input", ""))
     if params.get("system"): input_data = [dict(role="system", content=params["system"])] + list(params.get("messages", []))
     if params.get("instructions"): input_data = dict(instructions=params["instructions"], input=params.get("input"))
     obs = Observation(label or provider, params.get("model", ""), input_data, options)
+    obs.hide_usage = hide_usage
+    if observed is not None:
+        obs.managed = True
+        observed.append(obs)
     if path == "embeddings.create": obs.data["spanType"] = "retrieval"
-    try: result = value(*args, **params)
+    def send_own():
+        # An async call is sent again after the caller's own guard was reset.
+        token = _inside_wrapped.set(True)
+        try: return value(*args, **own_params)
+        finally: _inside_wrapped.reset(token)
+    def accepted_own():
+        obs.hide_usage = False
+        if usage_key: _refuses_usage.add(usage_key)
+    try:
+        try: result = value(*args, **params)
+        except Exception as error:
+            if own_params is None or not _refused_usage(error): raise
+            result = send_own()
+            accepted_own()
     except BaseException as error:
         obs.finish(error=error)
         raise
     if inspect.isawaitable(result):
+        async def receive():
+            try: return await result
+            except Exception as error:
+                if own_params is None or not _refused_usage(error): raise
+            reply = await send_own()
+            accepted_own()
+            return reply
         async def resolve():
-            try: return _observe_result(await result, obs)
+            try: return _observe_result(await receive(), obs)
             except BaseException as error:
                 obs.finish(error=error)
                 raise
         return resolve()
     return _observe_result(result, obs)
+
+
+def _traced_stream_helper(provider, path, resource, helper, args, kwargs, options, label=None):
+    """Run an OpenAI `.stream()` helper and record the `create` request it makes.
+
+    `helper` is called with a copy of `resource` whose `create` is recorded, so the request is counted once and the
+    helper's own events and final result stay as they are.
+    """
+    observed = []
+    # Before openai 1.92 the chat helper lived under `client.beta` and used the client's own `chat.completions.create`.
+    own_create = hasattr(resource, "create")
+    create = resource.create if own_create else resource._client.chat.completions.create
+    def traced_create(*create_args, **params):
+        # The helper sends its request when the `with` block is entered, after the caller's own guard was reset.
+        token = _inside_wrapped.set(True)
+        try: return _traced_call(provider, path.replace(".stream", ".create"), create, create_args, params, options, label, observed, resource)
+        finally: _inside_wrapped.reset(token)
+    recorded = copy.copy(resource)
+    if own_create: recorded.create = traced_create
+    else: recorded._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=traced_create)))
+    return _HelperStreamManager(helper(recorded, *args, **kwargs), observed)
 
 
 class _ClientProxy:
@@ -346,17 +465,22 @@ class _ClientProxy:
     async def __aexit__(self, *args): return await self._target.__aexit__(*args)
     def __getattr__(self, key):
         value = getattr(self._target, key)
-        path = self._path + ("." if self._path else "") + key
-        allowed = ("chat.completions.create", "chat.completions.parse", "responses.create", "responses.parse", "embeddings.create", "chat.completions.with_raw_response.create", "responses.with_raw_response.create", "embeddings.with_raw_response.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream", "messages.with_raw_response.create", "beta.messages.with_raw_response.create")
+        full_path = self._path + ("." if self._path else "") + key
+        # OpenAI also offers the chat helpers under `client.beta.chat`, where they started.
+        path = full_path[len("beta."):] if self._provider == "openai" and (full_path + ".").startswith("beta.chat.") else full_path
+        allowed = ("chat.completions.create", "chat.completions.parse", "chat.completions.stream", "responses.create", "responses.parse", "responses.stream", "embeddings.create", "chat.completions.with_raw_response.create", "responses.with_raw_response.create", "embeddings.with_raw_response.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream", "messages.with_raw_response.create", "beta.messages.with_raw_response.create")
         if path in allowed and callable(value):
             def call(*args, **kwargs):
                 token = _inside_wrapped.set(True)
-                try: return _traced_call(self._provider, path, value, args, kwargs, self._options, self._label)
+                try:
+                    if self._provider == "openai" and key == "stream":
+                        return _traced_stream_helper(self._provider, path, self._target, lambda resource, *a, **k: resource.stream(*a, **k), args, kwargs, self._options, self._label)
+                    return _traced_call(self._provider, path, value, args, kwargs, self._options, self._label, resource=self._target)
                 finally: _inside_wrapped.reset(token)
             return call
         if path in ("chat", "chat.completions", "chat.completions.with_raw_response", "responses", "responses.with_raw_response", "embeddings", "embeddings.with_raw_response", "messages", "messages.with_raw_response", "beta", "beta.messages", "beta.messages.with_raw_response"):
-            if path not in self._cache: self._cache[path] = _ClientProxy(value, self._provider, self._options, path, self._cache, self._label)
-            return self._cache[path]
+            if full_path not in self._cache: self._cache[full_path] = _ClientProxy(value, self._provider, self._options, full_path, self._cache, self._label)
+            return self._cache[full_path]
         return value
 
 

@@ -14,7 +14,8 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
     description: "List recent runs for the project the API key belongs to, newest first.",
     auth: "api-key",
     query: [
-      { name: "status", description: "any (default), failed or succeeded." },
+      { name: "status", description: "any (default), failed (any step failed) or succeeded (no step failed)." },
+      { name: "outcome", description: "any (default) or failed: only runs that ended failed, without runs that recovered or are still running." },
       { name: "limit", description: "Number of runs, 1-20. Default 10." },
       { name: "sinceMinutes", description: "Look-back window in minutes, 1-10080. Default 1440." },
       { name: "agentName", description: "Only runs from this agent name." },

@@ -24,28 +24,35 @@ const stubs: Record<string, string> = {
       },
     };`,
   "@/lib/span-pipeline": `
-    export const persistSpan = async (span) => {
+    export const MAX_SPANS_PER_WRITE = 3;
+    export const persistSpans = async (spans) => {
       globalThis.__inFlight++;
       globalThis.__maxInFlight = Math.max(globalThis.__maxInFlight, globalThis.__inFlight);
+      globalThis.__groups.push(spans.length);
       await new Promise((resolve) => setTimeout(resolve, 1));
       globalThis.__inFlight--;
-      if (span.spanId.startsWith("storefail")) throw new Error("ClickHouse down");
-      globalThis.__sent.push({ data: span });
-      return { created: true };
+      if (spans.some((span) => span.spanId.startsWith("storefail"))) throw new Error("ClickHouse down");
+      for (const span of spans) globalThis.__sent.push({ data: span });
+      return new Map();
     };`,
+  "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
   "@/lib/crash-report": `
     export const reportHandledError = async (where) => { globalThis.__reported.push(where); };`,
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const consumeBatchLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const returnRateLimit = async () => undefined;
     export const claimOnce = async (key) => {
       if (globalThis.__claims.has(key)) return false;
       globalThis.__claims.add(key);
       return true;
     };
-    export const extendClaim = async () => undefined;
+    export const extendClaim = async () => true;
+    export const getStrings = async (keys) => keys.map((key) => globalThis.__claims.has(key) ? "1" : null);
+    export const updateString = async (key, ttl, change) => { change(null); };
     export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
-    export const planLimitResponse = async () => null;
+    export const planLimitResponse = async (project, spans) => { globalThis.__counted.push(spans); return null; };
     export const refundPlanUsage = async (project, spans) => { globalThis.__refunded.push(spans); };
     export const recordRateLimitStrike = async () => undefined;`,
 };
@@ -66,7 +73,7 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
-  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[];
+  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __groups: number[]; __counted: number[];
 };
 const { POST } = await import("./route.ts");
 
@@ -102,15 +109,17 @@ beforeEach(() => {
   g.__inFlight = 0;
   g.__maxInFlight = 0;
   g.__refunded = [];
+  g.__groups = [];
+  g.__counted = [];
 });
 
-test("spans are stored before the export is answered, with separate runs stored side by side", async () => {
+test("spans of separate runs are stored together before the export is answered", async () => {
   const response = await exportSpans([
     span({ traceId: "t1", spanId: "a" }), span({ traceId: "t2", spanId: "b" }), span({ traceId: "t3", spanId: "c" }),
   ]);
 
   assert.deepEqual(await response.json(), { ok: true, accepted: 3, failed: 0 });
-  assert.equal(g.__maxInFlight, 3);
+  assert.deepEqual(g.__groups, [3]);
   assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
   // Every span was stored, so nothing is given back to the plan count.
   assert.deepEqual(g.__refunded, [0]);
@@ -123,12 +132,13 @@ test("spans are stored before the export is answered, with separate runs stored 
   }
 });
 
-test("at most four spans of one run are stored at once", async () => {
+test("an export is stored in groups, one after another", async () => {
   const input = [{ key: "ai.input", value: { stringValue: "hi" } }];
-  await exportSpans(["a", "b", "c", "d", "e", "f"].map((spanId) => span({ spanId, parentSpanId: "root", attributes: input })));
+  await exportSpans(["a", "b", "c", "d", "e", "f", "g"].map((spanId) => span({ spanId, parentSpanId: "root", attributes: input })));
 
-  assert.equal(g.__maxInFlight, 4);
-  assert.equal(g.__sent.length, 6);
+  assert.deepEqual(g.__groups, [3, 3, 1]);
+  assert.equal(g.__maxInFlight, 1);
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["a", "b", "c", "d", "e", "f", "g"]);
 });
 
 test("with the background queue down, the spans are still stored and the export is accepted", async () => {
@@ -144,7 +154,8 @@ test("with the background queue down, the spans are still stored and the export 
 });
 
 test("when storage fails the export gets a 503 so the exporter retries, and the retry skips spans already stored", async () => {
-  const response = await exportSpans([span({ spanId: "kept" }), span({ spanId: "storefail" })]);
+  const kept = ["kept", "kept2", "kept3"].map((spanId) => span({ spanId }));
+  const response = await exportSpans([...kept, span({ spanId: "storefail" })]);
 
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("retry-after"), "5");
@@ -152,13 +163,13 @@ test("when storage fails the export gets a 503 so the exporter retries, and the 
   assert.deepEqual(g.__reported, ["POST /api/otel span storage"]);
   // The stored span is skipped on the retry, so its follow-up work is queued with the 503.
   await Promise.all(g.__after);
-  assert.deepEqual(g.__queued.map((event) => [event.data.spanId, event.data.persisted]), [["kept", true]]);
+  assert.deepEqual(g.__queued.map((event) => [event.data.spanId, event.data.persisted]), [["kept", true], ["kept2", true], ["kept3", true]]);
 
-  const retry = await exportSpans([span({ spanId: "kept" }), span({ spanId: "fixed" })]);
-  assert.deepEqual(await retry.json(), { ok: true, accepted: 2, failed: 0 });
-  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["kept", "fixed"]);
-  // Each stored span counts once against the plan: the failed span is given back on the 503, the resent one on the retry.
-  assert.deepEqual(g.__refunded, [1, 1]);
+  const retry = await exportSpans([...kept, span({ spanId: "fixed" })]);
+  assert.deepEqual(await retry.json(), { ok: true, accepted: 4, failed: 0 });
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["kept", "kept2", "kept3", "fixed"]);
+  // Each stored span counts once against the plan: the failed span is given back on the 503, the resent one is never counted.
+  assert.deepEqual(g.__refunded, [1, 0]);
 });
 
 test("projects without online evaluators only queue error spans for follow-up", async () => {
@@ -181,7 +192,7 @@ test("a root span without an error is stored as run_end", async () => {
     ["child", "llm_call"],
     ["root", "run_end"],
   ]);
-  assert.equal(g.__sent[1].data.createdAt, "2023-11-14T22:13:21.000Z");
+  assert.equal(g.__sent[1].data.createdAt, "2023-11-14T22:13:20.000Z");
 });
 
 test("a root span with status code 2 is stored as error", async () => {
@@ -238,6 +249,20 @@ test("cache reads and writes on a span are priced at the cache rates", async () 
   assert.equal(cached.costUsd, (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
 });
 
+test("the long prompt rate covers single model calls, not agent steps that add up several", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const base = [attr("gen_ai.request.model", "claude-haiku-5-5"), attr("gen_ai.usage.input_tokens", "200000"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "call", parentSpanId: "root", kind: 3, attributes: base }),
+    span({ spanId: "chat", parentSpanId: "root", kind: 1, attributes: [...base, attr("gen_ai.operation.name", "chat")] }),
+    span({ spanId: "agent", parentSpanId: "root", kind: 3, attributes: [...base, attr("gen_ai.operation.name", "invoke_agent")] }),
+    span({ spanId: "generate", parentSpanId: "root", kind: 1, attributes: [...base, attr("ai.operationId", "ai.generateText")] }),
+    span({ spanId: "generate-call", parentSpanId: "root", kind: 1, attributes: [...base, attr("ai.operationId", "ai.generateText.doGenerate")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.1, 0.1, 0.02, 0.02, 0.1]);
+});
+
 test("a span for a model the project has no price for is priced from public list prices and marked as such", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   await exportSpans([
@@ -267,6 +292,58 @@ test("OpenInference attributes are read as model, tokens, input, output, tool an
   const [llm, tool] = g.__sent.map((event) => event.data);
   assert.deepEqual([llm.spanType, llm.modelId, llm.costUsd, llm.input, llm.output], ["llm_call", "gpt-4o", 0.0075, "hi", "hello"]);
   assert.deepEqual([tool.spanType, tool.toolName], ["tool_call", "search"]);
+});
+
+test("GenAI tool and agent steps are kept with their type, arguments and result", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "tool", parentSpanId: "root", attributes: [attr("gen_ai.operation.name", "execute_tool"), attr("gen_ai.tool.name", "lookup_order"), attr("gen_ai.tool.call.arguments", '{"order_id":"A-1001"}'), attr("gen_ai.tool.call.result", '{"total":4200}')] }),
+    span({ spanId: "agent", parentSpanId: "tool", attributes: [attr("gen_ai.operation.name", "invoke_agent")] }),
+    span({ spanId: "chat", parentSpanId: "agent", attributes: [attr("gen_ai.operation.name", "chat"), attr("gen_ai.request.model", "gpt-4o"), attr("ai.input", "hi")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.spanType, data.toolName, data.input, data.output]), [
+    ["tool", "tool_call", "lookup_order", '{"order_id":"A-1001"}', '{"total":4200}'],
+    ["agent", "internal", "", "", ""],
+    ["chat", "llm_call", "", "hi", ""],
+  ]);
+});
+
+test("agent steps sent without their content are kept, and other empty steps are still skipped", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "model", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500")] }),
+    span({ spanId: "tool", parentSpanId: "root", attributes: [attr("tool.name", "search")] }),
+    span({ spanId: "agent", parentSpanId: "root", attributes: [attr("gen_ai.operation.name", "invoke_agent"), attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500")] }),
+    span({ spanId: "http", parentSpanId: "root", kind: 3, attributes: [attr("http.request.method", "GET")] }),
+  ]);
+
+  // The agent step repeats the usage of the model call inside it, so only the model call is counted.
+  assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.costUsd, data.inputTokens]), [["model", 0.0075, 1000], ["tool", 0, 0], ["agent", 0, 0]]);
+});
+
+test("steps sent without their text are marked as not recorded", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const model = [attr("gen_ai.operation.name", "chat"), attr("gen_ai.request.model", "gpt-4o")];
+  const messages = (role: string, ...parts: object[]) => JSON.stringify([{ role, parts }]);
+  await exportSpans([
+    span({ spanId: "bare", parentSpanId: "root", attributes: model }),
+    span({ spanId: "failed", parentSpanId: "root", attributes: model, status: { code: 2, message: "rate limited" } }),
+    // Pydantic AI with content off sends the messages without their text.
+    span({ spanId: "answer", parentSpanId: "root", attributes: [...model, attr("gen_ai.input.messages", messages("user", { type: "text" })), attr("gen_ai.output.messages", messages("assistant", { type: "text" }))] }),
+    span({ spanId: "calls", parentSpanId: "root", attributes: [...model, attr("gen_ai.input.messages", messages("user", { type: "tool_call_response", id: "c1", name: "search" })), attr("gen_ai.output.messages", messages("assistant", { type: "tool_call", id: "c2", name: "refund" }))] }),
+    span({ spanId: "text", parentSpanId: "root", attributes: [...model, attr("ai.output", "hi")] }),
+    span({ spanId: "root" }),
+  ]);
+
+  assert.deepEqual(g.__sent.map(({ data }) => [data.spanId, data.input, data.output, (data.metadata as { contentRecorded?: boolean }).contentRecorded]), [
+    ["bare", "", "", false],
+    ["failed", "", "rate limited", false],
+    ["answer", "", "", false],
+    ["calls", "", '[{"role":"assistant","parts":[{"type":"tool_call","id":"c2","name":"refund"}]}]', false],
+    ["text", "", "hi", undefined],
+    ["root", "", "", undefined],
+  ]);
 });
 
 test("indexed OpenInference and OpenLLMetry message attributes become input, output and tool calls", async () => {
@@ -326,6 +403,59 @@ test("a LiteLLM proxy span is kept, with its messages, tokens and LiteLLM's own 
   assert.equal(sent.costUsd, 0.0000135);
   assert.equal(sent.input, JSON.stringify([{ role: "system", content: "Be brief." }, { role: "user", content: "Say hi" }]));
   assert.equal(sent.output, "Hello there");
+});
+
+// Names, kinds and attributes as LiteLLM 1.115 exports them for one web request to its proxy.
+function proxyRequest(traceId: string, method: string, route: string, extra: Record<string, unknown>[] = []) {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  return [
+    span({ traceId, spanId: `${traceId}-endpoint`, parentSpanId: `${traceId}-root`, name: "fastapi.endpoint", attributes: [attr("code.function.name", "litellm.proxy.proxy_server.endpoint")] }),
+    ...extra.map((step) => span({ traceId, parentSpanId: `${traceId}-root`, ...step })),
+    span({ traceId, spanId: `${traceId}-root`, name: `${method} ${route}`, kind: 2, attributes: [
+      attr("http.request.method", method), attr("url.path", route), attr("http.route", route), { key: "http.response.status_code", value: { intValue: 200 } },
+    ] }),
+  ];
+}
+
+test("health checks of a LiteLLM proxy are not runs and take no room, also when the check fails", async () => {
+  const probes = ["/health/liveliness", "/health/liveness", "/health/readiness"].flatMap((route, index) => proxyRequest(`probe${index}`, "GET", route));
+  const failed = proxyRequest("probe-failed", "GET", "/health/readiness").map((step) => ({ ...step, status: { code: 2 } }));
+  const response = await exportSpans([...probes, ...failed, ...proxyRequest("probe-head", "HEAD", "/health/readiness")]);
+  assert.equal(response.status, 202);
+  assert.deepEqual(g.__sent, []);
+  assert.deepEqual(g.__counted, [0]);
+});
+
+test("requests that only look like health checks are kept", async () => {
+  const model = { spanId: "chat", name: "chat", attributes: [{ key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } }, { key: "gen_ai.prompt", value: { stringValue: "hi" } }] };
+  await exportSpans([
+    ...proxyRequest("probe", "GET", "/health/liveliness"),
+    ...proxyRequest("call", "POST", "/v1/chat/completions", [{ ...model, spanId: "call-chat" }]),
+    // Asking LiteLLM to test its models sends real, paid model calls.
+    ...proxyRequest("model-test", "GET", "/health", [{ ...model, spanId: "model-test-chat" }]),
+    ...proxyRequest("agent", "GET", "/health/readiness", [{ ...model, spanId: "agent-chat" }]),
+    ...proxyRequest("posted", "POST", "/health/readiness"),
+    ...proxyRequest("patients", "GET", "/api/health/readiness"),
+    span({ traceId: "named", spanId: "named-root", name: "GET /health/liveliness" }),
+  ]);
+  const runs = [...new Set(g.__sent.map((event) => event.data.runId))].sort();
+  assert.deepEqual(runs, ["agent", "call", "model-test", "named", "patients", "posted"].map((id) => `otel_${id}`));
+});
+
+test("health checks of another service are kept", async () => {
+  const check = (traceId: string, step: Record<string, unknown>) => [
+    span({ traceId, spanId: `${traceId}-step`, parentSpanId: `${traceId}-root`, ...step }),
+    span({ traceId, spanId: `${traceId}-root`, name: "GET /health/readiness", kind: 2, attributes: [
+      { key: "http.request.method", value: { stringValue: "GET" } }, { key: "http.route", value: { stringValue: "/health/readiness" } },
+    ] }),
+  ];
+  await exportSpans([
+    ...check("database", { name: "SELECT 1", status: { code: 2, message: "connection refused" }, attributes: [{ key: "db.system", value: { stringValue: "postgresql" } }] }),
+    ...check("own-names", { name: "warm up", attributes: [{ key: "acme.step", value: { stringValue: "index" } }, { key: "code.function.name", value: { stringValue: "acme.health.warm_up" } }] }),
+    ...check("events-only", { name: "chat", events: [{ name: "gen_ai.user.message", timeUnixNano: "1700000000000000000", attributes: [{ key: "content", value: { stringValue: "hi" } }] }] }),
+  ]);
+  const runs = [...new Set(g.__sent.map((event) => event.data.runId))].sort();
+  assert.deepEqual(runs, ["otel_database", "otel_events-only", "otel_own-names"]);
 });
 
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {

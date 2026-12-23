@@ -5,7 +5,8 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { AlertChart } from "./alert-chart";
-import { METRICS, type Metric } from "./alert-metrics";
+import { previewSummary } from "./alert-preview-summary";
+import { METRICS, sendsErrors, type Metric } from "./alert-metrics";
 import { TestLink } from "./delivery-status";
 
 export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId: string; defaultEmail: string; onClose: () => void }) {
@@ -22,6 +23,7 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
   const [slackUrl, setSlackUrl] = useState("");
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
+  const [includeError, setIncludeError] = useState(true);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -54,7 +56,7 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
     setSaving(true);
     setError("");
     try {
-      await create({ projectId: projectId as Id<"projects">, name: name.trim() || autoName, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined, emailTo: useEmail ? emails.split(/[,\s]+/).filter(Boolean) : [], slackUrl: useSlack ? slackUrl.trim() : undefined, webhookUrl: useWebhook ? webhookUrl.trim() : undefined, webhookSecret: useWebhook ? webhookSecret.trim() || undefined : undefined });
+      await create({ projectId: projectId as Id<"projects">, name: name.trim() || autoName, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined, emailTo: useEmail ? emails.split(/[,\s]+/).filter(Boolean) : [], slackUrl: useSlack ? slackUrl.trim() : undefined, webhookUrl: useWebhook ? webhookUrl.trim() : undefined, webhookSecret: useWebhook ? webhookSecret.trim() || undefined : undefined, includeError: sendsErrors(metric) ? includeError : undefined });
       onClose();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message.replace(/^.*Uncaught Error:\s*/, "") : "Could not save the rule.");
@@ -109,13 +111,12 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
             ) : null}
           </div>
           <div className="border-b border-[#1F242C] px-4 py-3">
-            <div className="mb-2 text-[10px] tracking-[0.12em] text-[#6B7380]">PREVIEW · LAST 7 DAYS</div>
+            <div className="mb-2 text-[10px] tracking-[0.12em] text-[#6B7380]">PREVIEW · {preview?.truncated ? "RECENT RUNS" : "LAST 7 DAYS"}</div>
             {preview ? (
               <>
-                <AlertChart series={preview.series} threshold={limit} color="#F4D44D" height={120} bars label={`Preview of ${config.title} over the last 7 days`} />
-                <p className="mt-2 font-mono text-[12px] text-[#8B93A1]">
-                  {preview.series.every((value) => value === 0) ? "No runs recorded in the last 7 days, so there is nothing to preview yet." : <>This rule would have fired <b className={preview.fires ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}>{preview.fires} {preview.fires === 1 ? "time" : "times"}</b>.</>}
-                  {preview.truncated ? " Based on the most recent 2,000 runs." : ""}
+                <AlertChart series={preview.series} threshold={limit} color="#F4D44D" height={120} bars label={`Preview of ${config.title}`} />
+                <p className={`mt-2 font-mono text-[12px] ${preview.fires ? "text-[#FF8A8A]" : "text-[#8B93A1]"}`}>
+                  {previewSummary(preview, { metric, threshold: limit, minRuns: effectiveMinRuns, environment: environment.trim() || undefined }, (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }))}
                 </p>
               </>
             ) : <div className="h-[120px] animate-pulse bg-[#111418]" aria-label="Loading preview" />}
@@ -145,6 +146,17 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
               </div>
             ) : null}
           </div>
+          {sendsErrors(metric) ? (
+            <div className="border-b border-[#1F242C] px-4 py-3">
+              <label className="flex items-start gap-2.5">
+                <input type="checkbox" checked={includeError} onChange={(event) => setIncludeError(event.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[#F4D44D]" />
+                <span>
+                  <span className="block">Include the error text</span>
+                  <span className="mt-0.5 block text-[11px] text-[#8B93A1]">Goes to everyone this rule tells. Passwords, keys, email addresses, phone and card numbers are hidden. Names and other words in the error are not.</span>
+                </span>
+              </label>
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center gap-3 px-4 py-3">
             <input aria-label="Rule name" value={name} onChange={(event) => setName(event.target.value)} placeholder={autoName} className="h-8 min-w-[180px] flex-1 border border-[#262C35] bg-[#111418] px-2.5 outline-none focus:border-[#4A5260]" />
             {error ? <span role="alert" className="text-[12px] text-[#FF8A8A]">{error}</span> : null}

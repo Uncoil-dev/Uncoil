@@ -84,8 +84,10 @@ describe("Step.set", () => {
     await expect(c.orchestrate({ policy, model: "unpriced", input: "hi", call, calculateCost: () => { throw new Error("no price"); } })).resolves.toBe("ok");
     await flush();
     expect(call).toHaveBeenCalledTimes(1);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ spanType: "llm_call", metadata: { costUnknown: true } });
+    // The model call, then the step that ends the run as completed.
+    expect(sent.map((s) => s.spanType)).toEqual(["llm_call", "run_end"]);
+    expect(sent[0]).toMatchObject({ metadata: { costUnknown: true } });
+    expect(sent[1]).not.toHaveProperty("errorMessage");
     expect(errors).toEqual([expect.stringContaining("calculateCost threw (no price) for unpriced")]);
   });
 

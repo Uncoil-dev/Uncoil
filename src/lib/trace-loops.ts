@@ -46,6 +46,8 @@ export function findRepeatedToolCalls(spans: LoopSpan[], minRepeats = 3): Repeat
   const groups = new Map<string, RepeatedToolCall>();
   for (const span of spans) {
     if (!span.toolName || (span.spanType !== "tool_call" && span.spanType !== "tool")) continue;
+    // Steps sent without their content all look the same, so they say nothing about repeats.
+    if (!span.input && !span.output) continue;
     const key = JSON.stringify([span.toolName, canonicalPayload(span.input), canonicalPayload(span.output)]);
     const group = groups.get(key) ?? { toolName: span.toolName, count: 0, spanIds: [] };
     group.count += 1;

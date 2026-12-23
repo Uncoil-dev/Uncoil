@@ -4,6 +4,8 @@ type Node = { fs: typeof import("fs"); path: typeof import("path"); os: typeof i
 
 /** A spool file stops taking new spans past this size; those spans are still sent, just not kept on disk. */
 export const MAX_SPOOL_FILE_BYTES = 10 * 1024 * 1024;
+/** A full spool file is rewritten only when that frees at least this much. */
+const MIN_COMPACT_BYTES = MAX_SPOOL_FILE_BYTES / 4;
 /** Spool files older than this are deleted unread on the next start. */
 const MAX_SPOOL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -23,6 +25,8 @@ let fileCounter = 0;
 export class Spool {
   private bytes = 0;
   private open = new Map<string, string>();
+  /** Room the spans in `open` take in the file; the rest of `bytes` can be freed by a compact. */
+  private openBytes = 0;
   private broken = false;
 
   private constructor(private node: Node, private dir: string, private prefix: string, private file: string) {}
@@ -59,18 +63,27 @@ export class Spool {
   /** Keep a span on disk until `done` is called for it. */
   write(spanId: string, json: string) {
     if (this.broken) return; // nothing is kept on disk, so nothing is kept in memory either
+    const size = Buffer.byteLength(json) + 1;
     // Answered spans only take room until the next compact, so a busy app clears them before giving up on the disk copy.
-    const size = Buffer.byteLength(json);
-    if (this.bytes + size > MAX_SPOOL_FILE_BYTES) this.compact();
+    // It rewrites the whole file, so it has to free a good part of it: otherwise every span of a full spool would rewrite it again.
+    if (this.bytes + size > MAX_SPOOL_FILE_BYTES && this.bytes - this.openBytes >= MIN_COMPACT_BYTES) this.compact();
     if (this.bytes + size > MAX_SPOOL_FILE_BYTES) return;
+    this.forget(spanId);
     this.open.set(spanId, json);
+    this.openBytes += size;
     this.append(json);
   }
 
   /** Uncoil answered for this span, so it is not sent again after a crash. */
   done(spanId: string) {
-    if (!this.open.delete(spanId)) return;
-    this.append(JSON.stringify({ done: spanId }));
+    if (this.forget(spanId)) this.append(JSON.stringify({ done: spanId }));
+  }
+
+  private forget(spanId: string) {
+    const json = this.open.get(spanId);
+    if (json === undefined) return false;
+    this.openBytes -= Buffer.byteLength(json) + 1;
+    return this.open.delete(spanId);
   }
 
   /** Rewrite the file with only the spans Uncoil has not answered for yet; a temp file and rename keep it whole through a crash. */

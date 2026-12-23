@@ -6,17 +6,22 @@ type Value = Record<string, any>; // The AI SDK changes its result shapes betwee
 const countOf = (value: unknown) => (value && typeof value === "object" ? (value as Value).total : value);
 
 // Cache and reasoning breakdowns go under input_token_details / output_token_details (the LangChain shape) so they reach
-// span metadata without being added to the totals a second time: the AI SDK totals already include them.
-function usageOf(usage: Value = {}) {
+// span metadata without being added to the totals a second time: the AI SDK totals already include them. The exception is
+// AI SDK v5 and older with Claude or Bedrock, where the input is a plain number that leaves cached tokens out.
+const EXCLUDES_CACHED = /^(anthropic|vertex\.anthropic|bedrock|amazon-bedrock)\b/;
+function usageOf(usage: Value = {}, provider: unknown, providerMetadata: Value = {}) {
   const nested = (value: unknown, key: string) => (value && typeof value === "object" ? (value as Value)[key] : undefined);
   const present = (details: Value) => Object.fromEntries(Object.entries(details).filter(([, count]) => typeof count === "number"));
+  const { anthropic, bedrock } = providerMetadata;
   const input = present({
-    cache_read: nested(usage.inputTokens, "cacheRead") ?? usage.cachedInputTokens,
-    cache_write: nested(usage.inputTokens, "cacheWrite"),
+    cache_read: nested(usage.inputTokens, "cacheRead") ?? usage.cachedInputTokens ?? anthropic?.cacheReadInputTokens ?? bedrock?.usage?.cacheReadInputTokens,
+    cache_write: nested(usage.inputTokens, "cacheWrite") ?? anthropic?.cacheCreationInputTokens ?? bedrock?.usage?.cacheWriteInputTokens,
   });
+  const total = countOf(usage.inputTokens) ?? usage.promptTokens ?? 0;
+  const apart = typeof usage.inputTokens !== "object" && EXCLUDES_CACHED.test(String(provider));
   const output = present({ reasoning: nested(usage.outputTokens, "reasoning") ?? usage.reasoningTokens });
   return {
-    input_tokens: countOf(usage.inputTokens) ?? usage.promptTokens ?? 0,
+    input_tokens: apart ? Number(total) + (input.cache_read ?? 0) + (input.cache_write ?? 0) : total,
     output_tokens: countOf(usage.outputTokens) ?? usage.completionTokens ?? 0,
     ...(Object.keys(input).length ? { input_token_details: input } : {}),
     ...(Object.keys(output).length ? { output_token_details: output } : {}),
@@ -49,24 +54,36 @@ function textOf(result: Value): string {
 }
 
 /**
+ * A middleware type that `wrapLanguageModel` of AI SDK 5, 6 and 7 all accept, without installing `ai` here. Each version
+ * has its own types for the call and its result, so those are left open. AI SDK 6 asks for `specificationVersion` "v3",
+ * 7 takes any text and 5 has no such field.
+ */
+type AiSdkMiddleware = {
+  readonly specificationVersion: "v3";
+  wrapGenerate(options: { doGenerate: () => PromiseLike<any>; params: any; model?: any }): Promise<any>;
+  wrapStream(options: { doStream: () => PromiseLike<any>; params: any; model?: any }): Promise<any>;
+};
+
+/**
  * One-line tracing for the Vercel AI SDK. Pass it to `wrapLanguageModel`:
  *
  *   const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMiddleware() });
  *
  * Every `generateText`, `streamText` or `generateObject` call made with that model becomes an Uncoil step.
  */
-export function uncoilMiddleware(options: IntegrationOptions = {}) {
+export function uncoilMiddleware(options: IntegrationOptions = {}): AiSdkMiddleware {
   // Request headers (authorization, cookies, API keys) belong to the HTTP call, not the prompt, so they are never recorded.
   const start = (model: Value | undefined, params: unknown) => {
     const { headers: _headers, ...recorded } = (params && typeof params === "object" ? params : {}) as Value;
     return observation(model?.provider?.split?.(".")[0] ?? "vercel-ai", model?.modelId ?? "unknown", params && typeof params === "object" ? recorded : params, options);
   };
   return {
-    async wrapGenerate({ doGenerate, params, model }: { doGenerate: () => Promise<Value>; params: unknown; model?: Value }) {
+    specificationVersion: "v3",
+    async wrapGenerate({ doGenerate, params, model }) {
       const obs = start(model, params);
       try {
         const result = await doGenerate();
-        if (result.usage) obs.usage(usageOf(result.usage));
+        if (result.usage) obs.usage(usageOf(result.usage, model?.provider, result.providerMetadata));
         const toolCalls = toolCallsOf(result);
         const finishReason = finishReasonOf(result.finishReason);
         obs.data.metadata = { ...obs.data.metadata, finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
@@ -78,7 +95,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
         throw error;
       }
     },
-    async wrapStream({ doStream, params, model }: { doStream: () => Promise<Value>; params: unknown; model?: Value }) {
+    async wrapStream({ doStream, params, model }) {
       const obs = start(model, params);
       let result: Value;
       try {
@@ -106,7 +123,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
             if (typeof part.toolName === "string") toolCalls.push(part.toolName);
           } else if (part?.type === "finish") {
             finishReason = finishReasonOf(part.finishReason);
-            if (part.usage) obs.usage(usageOf(part.usage));
+            if (part.usage) obs.usage(usageOf(part.usage, model?.provider, part.providerMetadata));
           } else if (part?.type === "error") { record(); obs.finish(text, part.error ?? new Error("Stream failed")); }
           controller.enqueue(part);
         },

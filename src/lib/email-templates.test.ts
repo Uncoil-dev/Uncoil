@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyPausedEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyPausedEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -102,4 +102,29 @@ test("key paused email says why, links the API keys page and escapes the project
   assert.match(email.text, /300 calls a minute/);
   assert.match(email.text, /turn the same key back on/);
   assert.match(email.text, /gateway are refused/);
+});
+
+const alertEmail = (runs: Parameters<typeof renderAlertEmail>[0]["runs"]) => renderAlertEmail({
+  projectName: "<b>Bot</b>", projectId: "p1", ruleName: "Failures <i>", message: "Failures <i>: 3 failed runs in the last hour (limit 0).", runs,
+  runsLink: { label: "Open the failed runs", href: "/dashboard/p1/tracing?failedOnly=1&range=24h" }, origin,
+});
+
+test("alert email shows the project, the error with its fix and a button to the run, escaped", () => {
+  const email = alertEmail([
+    { runId: "r 1", cost: "$0.50", status: "failed" },
+    { runId: "r2", cost: "$0.50", status: "failed", error: "OpenAI 429: rate limit reached for <x>" },
+    { runId: "r3", cost: "$0.50", status: "failed", error: "OpenAI 429: rate limit reached for <x>" },
+  ]);
+  assert.equal(email.subject, "Uncoil alert: Failures <i> in <b>Bot</b>");
+  assert.ok(!/<b>|<i>|<x>/.test(email.html));
+  assert.match(email.text, /Error: OpenAI 429/);
+  assert.match(email.text, /Open the run to fix it: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\/r2\n/);
+  assert.match(email.text, /no error text yet\nhttps:.*r%201\nsame error\nhttps:.*r3/);
+  assert.ok(email.html.includes("Why it failed") && email.html.includes("/dashboard/p1/alerts"));
+});
+
+test("alert email with no run to blame opens the list the rule looked at", () => {
+  const email = alertEmail([]);
+  assert.match(email.text, /Open the failed runs: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\?failedOnly=1/);
+  assert.ok(!email.text.includes("Error:") && !email.html.includes("Run behind it"));
 });

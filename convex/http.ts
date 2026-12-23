@@ -8,6 +8,7 @@ import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import { AiMeter, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "../src/lib/ai-cost";
 import { answerLimit } from "../src/lib/openai-chat";
+import { FEEDBACK_WAITING, feedbackRefusal, withConflictRetry } from "../src/lib/feedback-answers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
@@ -114,7 +115,7 @@ async function fetchJudge(url: string, init: RequestInit, model: string, meter: 
   throw lastError instanceof Error ? lastError : new Error("Judge request failed");
 }
 
-async function hmacApiKey(apiKey: string) {
+export async function hmacApiKey(apiKey: string) {
   const secret = (process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET);
   if (!secret) throw new Error("API key hashing is not configured");
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -191,12 +192,11 @@ http.route({
     const backfillId = body.backfillEvaluatorId;
     const bundle = (await ctx.runQuery(internal.evaluationEngine.getExecutionBundle, { projectId })).filter((item) => !backfillId || item.evaluator._id === backfillId);
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
-    if (!bundle.some((item) => backfillId || item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
+    if (!bundle.some((item) => backfillId || item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
     const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl) : null;
     const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
     const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
-    const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
       const config = item.version.config;
       if (!backfillId) {
@@ -255,9 +255,7 @@ http.route({
           // Grades on the project's own key cost Uncoil nothing; their provider bills them.
           costUsd = ownJudge ? 0 : judgeCost(model, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
         }
-        const persisted = await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey });
-        const resultId = persisted.resultId;
-        monitorAlerts.push(...persisted.alerts);
+        const { resultId } = await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey });
         outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status });
       } catch (error) {
         const failureStatus = gradeFailureStatus(error);
@@ -268,7 +266,7 @@ http.route({
         if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd })).catch((error) => console.error("AI budget could not be settled:", error));
       }
     }
-    return Response.json({ ok: true, evaluated: outputs.length, results: outputs, alerts: monitorAlerts });
+    return Response.json({ ok: true, evaluated: outputs.length, results: outputs });
   }),
 });
 
@@ -282,7 +280,15 @@ http.route({
     const project = await ctx.runQuery(api.projects.getProjectByApiKey, { apiKeyHash: await hmacApiKey(body.apiKey) });
     if (!project || project._id !== body.projectId) return Response.json({ error: "Invalid API key" }, { status: 401 });
     if (!scopeAllows(project.apiKeyScope, "send")) return Response.json({ error: "This API key is read-only and cannot send data. Use a full-access key.", code: "key_scope" }, { status: 403 });
-    const feedbackId = await ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey });
+    let feedbackId: Id<"evaluationFeedback"> | null;
+    try {
+      feedbackId = await withConflictRetry(() => ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey }));
+    } catch (error) {
+      const refusal = feedbackRefusal(error);
+      if (!refusal) throw error;
+      return Response.json({ error: refusal.message }, { status: refusal.status });
+    }
+    if (!feedbackId) return Response.json(FEEDBACK_WAITING, { status: 202 });
     return Response.json({ ok: true, feedbackId });
   }),
 });

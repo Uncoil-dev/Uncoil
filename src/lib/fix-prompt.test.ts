@@ -119,7 +119,7 @@ describe("buildFixPrompt", () => {
     const prompt = buildFixPrompt([span({ parentSpanId: "", input: huge, errorType: "Boom", errorMessage: huge, stackTrace: huge })])!;
     expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS + 60);
     expect(prompt).toContain("## Error\nBoom: x");
-    expect(prompt).toContain("[cut, 48806 more characters]");
+    expect(prompt).toMatch(/\[cut, 4\d{4} more characters\]/);
   });
 
   it("keeps the framing sections whole and shortens only data when fields are huge", () => {
@@ -134,8 +134,8 @@ describe("buildFixPrompt", () => {
     expect(prompt).toContain("## What to do\nLocate the code that runs this step");
     expect(prompt).toContain("do not try to recover them.");
     expect(prompt).toContain("## How to check the fix\n");
-    expect(prompt).toContain("run `uncoil verify` with the run id below to see whether the failure stopped.");
-    expect(prompt.endsWith("to see whether the failure stopped.")).toBe(true);
+    expect(prompt).toContain("call `check_fix` with the same run id to compare the runs before and after it.");
+    expect(prompt.endsWith("https://www.uncoil.dev/docs/coding-agent-trace-tool")).toBe(true);
     expect(prompt).toContain("[cut, ");
   });
 
@@ -484,10 +484,10 @@ it("keeps uncertain writes actionable and hides alphabetic and short bearer cred
 describe("How to check the fix", () => {
   const checkOf = (prompt: string) => prompt.split("## How to check the fix\n")[1]?.split("\n\n")[0] ?? "";
 
-  it("replays a plain tool error with the step named, then points at uncoil verify", () => {
+  it("replays a plain tool error with the step named, then points at a fix note and a check that work in any project", () => {
     const check = checkOf(buildFixPrompt(run)!);
     expect(check).toContain("confirm search_docs no longer fails");
-    expect(check).toContain("uncoil verify");
+    expect(check).toMatch(/npx @uncoil\.dev\/sdk fix <run id>.*call `check_fix`/);
     expect(check).not.toContain("Check fix");
     expect(check).not.toContain("did not go through");
   });

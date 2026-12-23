@@ -73,14 +73,34 @@ function textHint(text: string, start: number, end: number, field: NumberHint): 
   return field;
 }
 
+function passesLuhn(digits: string) {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    const digit = Number(digits[digits.length - 1 - i]) * (i % 2 ? 2 : 1);
+    sum += digit > 9 ? digit - 9 : digit;
+  }
+  return sum % 10 === 0;
+}
+
+// 13 to 19 digits, a first digit card networks use, and a valid checksum. Clock times in ms, us and ns start with 1.
+function isCard(digits: string) {
+  return digits.length >= 13 && digits.length <= 19 && (/^(?:[2-6]|81|82|9792)/.test(digits) || /^1\d{14}$/.test(digits)) && passesLuhn(digits);
+}
+
+/** Hides a card that a form wrote with a plus for each space. */
+export function redactPlusCards(text: string): string {
+  return text.replace(/(?<!\d)(?:\d{4}\+\d{4}\+\d{4}\+\d{4}|\d{4}\+\d{6}\+\d{4,5})(?!\d)/g, (run) => isCard(run.replaceAll("+", "")) ? CARD_MASK : run);
+}
+
+const digitBuffers = (size: number) => ({ plain: new Uint32Array(size), shifted: new Uint32Array(size), digits: new Uint8Array(size), starts: new Uint32Array(size), firsts: new Uint32Array(size) });
+// Most runs are short, and one text can hold very many of them, so those share their buffers. Each run is done with before the next is read.
+const SHORT_RUN = 256;
+const shortRun = digitBuffers(SHORT_RUN);
+
 /** Reads a run of digits once, so that asking about any stretch of it takes one step however long the run is. */
 function readDigits(run: string) {
   // The checksum doubles every second digit from the end, so there is one running total for each way to start.
-  const plain = new Uint32Array(run.length + 1);
-  const shifted = new Uint32Array(run.length + 1);
-  const digits = new Uint8Array(run.length);
-  const starts = new Uint32Array(run.length + 1);
-  const firsts = new Uint32Array(run.length + 1);
+  const { plain, shifted, digits, starts, firsts } = run.length < SHORT_RUN ? shortRun : digitBuffers(run.length + 1);
   let count = 0;
   let groups = 0;
   let inGroup = false;
@@ -102,7 +122,6 @@ function readDigits(run: string) {
     count++;
   }
   firsts[groups] = count;
-  // 13 to 19 digits, a first digit card networks use, and a valid checksum. Clock times in ms, us and ns start with 1.
   const isCardAt = (from: number, length: number) => {
     if (length < 13 || length > 19) return false;
     const [a, b] = [digits[from], digits[from + 1]];
@@ -203,10 +222,13 @@ function looksLikePhone(token: string, text: string, start: number, field: Numbe
   return !id || digits.length < 9 || US_PHONE.test(token) || /^0[1-9]/.test(token);
 }
 
+/** "to%202026-12-31": the first two digits belong to the escape in front of the date. */
+const isEncodedDate = (token: string, text: string, start: number) => text[start - 1] === "%" && isDateOrVersion(token.slice(2));
+
 /** `label` gives cards and SSNs inside a hidden stretch their own mask. */
 export function redactPhones(text: string, label: (match: string) => string, field?: NumberHint): string {
   const hide = (token: string, start: number) => {
-    if (isDateOrVersion(token)) return token;
+    if (isDateOrVersion(token) || isEncodedDate(token, text, start)) return token;
     const labelled = label(token);
     if (labelled !== token && !/\d/.test(labelled)) return labelled;
     // A stretch holding a card and other digits is hidden whole, so no part of it stays visible.
@@ -251,8 +273,8 @@ export const isMessageKey = (key: string) => MESSAGE_KEY.test(key);
  * except calendar dates and short versions. Losing an order number there is cheaper than showing a phone.
  */
 export function redactAllNumbers(text: string, label: (match: string) => string): string {
-  return text.replace(PHONE, (match: string) => {
-    if (match.split(/\s+/).every(isDateOrVersion)) return match;
+  return text.replace(PHONE, (match: string, start: number) => {
+    if (match.split(/\s+/).every(isDateOrVersion) || isEncodedDate(match, text, start)) return match;
     const labelled = label(match);
     return /\d/.test(labelled) ? PHONE_MASK : labelled;
   });

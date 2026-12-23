@@ -87,6 +87,15 @@ describe("UncoilLangGraphHandler", () => {
     expect(records[0].metadata.usage).toMatchObject({ total_tokens: 23, input_token_details: { cache_read: 15 } });
   });
 
+  it("keeps cache details when llmOutput.tokenUsage has counts too, without adding them to the input", () => {
+    const h = make();
+    h.handleLLMStart({}, ["hi"], "l1", undefined, { invocation_params: { model: "m-1" } });
+    const usage_metadata = { input_tokens: 20, output_tokens: 3, total_tokens: 23, input_token_details: { cache_read: 15 } };
+    h.handleLLMEnd({ llmOutput: { tokenUsage: { promptTokens: 20, completionTokens: 3, totalTokens: 23 } }, generations: [[{ text: "ok", message: { usage_metadata } }]] }, "l1");
+    expect(records[0]).toMatchObject({ inputTokens: 20, outputTokens: 3 });
+    expect(records[0].metadata.usage).toMatchObject({ promptTokens: 20, input_token_details: { cache_read: 15 } });
+  });
+
   it("honors captureInput and captureOutput", () => {
     const h = new UncoilLangGraphHandler({ client: telemetry, captureInput: false, captureOutput: false });
     h.handleToolStart({ name: "t" }, "secret", "t1");

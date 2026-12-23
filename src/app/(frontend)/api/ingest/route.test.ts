@@ -34,6 +34,7 @@ vi.mock("@/lib/redis-cache", () => ({
   claimOnce: vi.fn(async (key: string) => (state.seen.has(key) ? false : (state.seen.add(key), true))),
   releaseClaim: vi.fn(async (key: string) => { state.seen.delete(key); }),
   extendClaim: vi.fn(async () => {}),
+  shareRunCost: vi.fn(),
 }));
 vi.mock("@/lib/ingest-cache", () => ({
   apiKeyProjectCache: new Map(),
@@ -44,6 +45,7 @@ vi.mock("@/lib/ingest-cache", () => ({
 vi.mock("@/lib/span-pipeline", () => ({ persistSpan: vi.fn() }));
 
 import { persistSpan } from "@/lib/span-pipeline";
+import { shareRunCost } from "@/lib/redis-cache";
 import { POST } from "./route";
 
 const KEY = "uncoil_sk_live_test";
@@ -228,6 +230,48 @@ describe("POST /api/ingest rejections", () => {
     expect(event.costUsd).toBeCloseTo((100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6, 10);
   });
 
+  it("charges the long prompt rate on one model call, not on steps that add up several, and never on a saved price", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const step = { ...span, spanType: "llm_call", modelId: "gpt-6.3-astra", inputTokens: 300_000, outputTokens: 1000 };
+    const usage = { input_tokens: 300_000, output_tokens: 1000 };
+    await call(JSON.stringify(step));
+    await call(JSON.stringify({ ...step, spanId: "s2", spanType: "run_end", metadata: { usage } }));
+    await call(JSON.stringify({ ...step, spanId: "s3", spanType: "run_end" }));
+    await call(JSON.stringify({ ...step, spanId: "s4", tags: ["codex"] }));
+    await call(JSON.stringify({ ...step, spanId: "s5", metadata: { provider: "mastra" } }));
+    await call(JSON.stringify({ ...step, spanId: "s7", tags: ["usage-import"], metadata: { source: "usage-csv" } }));
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), modelPrices: [{ pattern: "gpt-6.3-astra", inputPerM: 8, outputPerM: 40 }] };
+    await call(JSON.stringify({ ...step, spanId: "s6" }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([4.86, 4.86, 2.44, 2.44, 2.44, 2.44, 2.44]);
+  });
+
+  it("stores the shared cost for a run total and the steps it includes, and the sent cost when Redis is down", async () => {
+    const step = { ...span, parentSpanId: "root", modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, metadata: { costInRunTotal: true } };
+    const total = { ...span, spanId: "root", spanType: "run_end", costUsd: 0.05, metadata: { costKnown: true, costIncludesSteps: true } };
+    vi.mocked(shareRunCost).mockResolvedValueOnce(0.0105).mockResolvedValueOnce(0.0395).mockRejectedValueOnce(new Error("no Redis"));
+    await call(JSON.stringify(step));
+    await call(JSON.stringify(total));
+    await call(JSON.stringify({ ...total, runId: "r2", spanId: "root2" }));
+    await call(JSON.stringify({ ...span, spanId: "plain" }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([0.0105, 0.0395, 0.05, 0]);
+    const [first, second] = vi.mocked(shareRunCost).mock.calls;
+    expect(first[0]).toBe(second[0]);
+    expect(first[1]).toEqual({ id: "s1", costUsd: expect.closeTo(0.0105, 10), isTotal: false });
+    expect(second[1]).toEqual({ id: "root", costUsd: 0.05, isTotal: true });
+    expect(shareRunCost).toHaveBeenCalledTimes(3);
+  });
+
+  it("charges twice for a Claude call in fast mode", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const usage = { input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 100, output_tokens: 500 };
+    const step = { ...span, modelId: "claude-opus-5-5", inputTokens: 1000, outputTokens: 500 };
+    await call(JSON.stringify({ ...step, metadata: { usage: { ...usage, speed: "standard" } } }));
+    await call(JSON.stringify({ ...step, spanId: "s2", metadata: { usage: { ...usage, speed: "fast" } } }));
+    const [normal, fast] = vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd!);
+    expect(normal).toBeCloseTo((100 * 4 + 800 * 0.2 + 100 * 5 + 500 * 20) / 1e6, 10);
+    expect(fast).toBeCloseTo(normal * 2, 10);
+  });
+
   it("rejects with 401 when the last-used write reports the key is revoked", async () => {
     state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: 0 };
     state.markUsed.mockRejectedValueOnce(new Error("Invalid API key"));
@@ -306,6 +350,20 @@ describe("POST /api/ingest rejections", () => {
   });
 });
 
+it("masks the error text of a failed try from an older SDK", async () => {
+  state.seen.clear();
+  vi.mocked(persistSpan).mockReset();
+  const failedTry = {
+    ...span, spanType: "error", output: "no quota for ann@example.com",
+    metadata: { orchestrationError: true, orchestrationModel: "a", orchestrationOriginalModel: "a", orchestrationPolicy: JSON.stringify({ enforcementMode: "observe", fallbackChain: ["b"] }) },
+  };
+  for (const [redactionEnabled, text] of [[true, "no quota for [REDACTED_EMAIL]"], [false, "no quota for ann@example.com"]] as const) {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled };
+    expect((await call(JSON.stringify({ ...failedTry, spanId: `try-${redactionEnabled}` }))).status).toBe(202);
+    expect(vi.mocked(persistSpan).mock.lastCall![0]).toMatchObject({ spanType: "llm_call", output: text, errorMessage: text });
+  }
+});
+
 it("masks deeply nested metadata before persistence and honors disabled redaction", async () => {
   state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
   state.seen.clear();
@@ -321,6 +379,23 @@ it("masks deeply nested metadata before persistence and honors disabled redactio
   state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled: false };
   await call(body);
   expect(vi.mocked(persistSpan).mock.calls[1][0].metadata).toEqual(metadata);
+});
+
+it("masks URL-encoded text in input, output, attachments and metadata before persistence", async () => {
+  const secret = "Vk3mirror" + "Canary81";
+  const url = `https://a.example/cb?x=${encodeURIComponent(`{"password": "${secret}"}`)}`;
+  const kept = "https://a.example/search?q=red%20shoes%2C%20size%2042";
+  const sent = { input: { url, kept }, output: `log: ${url}`, attachments: [{ url }], metadata: { http: { url, kept } } };
+  for (const redactionEnabled of [true, false]) {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled };
+    state.seen.clear();
+    vi.mocked(persistSpan).mockReset();
+    vi.mocked(inngest.send).mockReset();
+    expect((await call(JSON.stringify({ ...span, ...sent }))).status).toBe(202);
+    const stored = JSON.stringify([vi.mocked(persistSpan).mock.calls, vi.mocked(inngest.send).mock.calls]);
+    expect(stored.includes(secret)).toBe(!redactionEnabled);
+    expect(stored).toContain(kept);
+  }
 });
 
 it("masks the error message and stack trace before persistence and honors disabled redaction", async () => {

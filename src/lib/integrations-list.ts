@@ -2,16 +2,16 @@ import type { Integration } from "@/components/marketing/company/integration-gri
 
 /** Adapters shown on the public integrations page. Each entry must be something the SDKs, the OTLP endpoint or a documented alert channel actually supports. */
 export const integrations: Integration[] = [
-  { name: "OpenTelemetry (OTLP)", description: "Ingest spans through the standard OTLP HTTP JSON protocol. Any OTel-instrumented library or exporter works out of the box.", badge: "Native", category: "Tracing" },
+  { name: "OpenTelemetry (OTLP)", description: "Ingest spans through OTLP over HTTP, as protobuf or JSON. Works with any OTel exporter that sends traces over HTTP.", badge: "Native", category: "Tracing" },
   { name: "OpenLLMetry", description: "Drop-in LLM observability instrumentation for OpenAI, Anthropic, Cohere, and more.", badge: "Compatible", category: "Tracing" },
   { name: "LangChain", description: "Trace LangChain agents, chains, and tool calls through the Python SDK callback handler, which `init()` registers automatically.", category: "Frameworks" },
   { name: "LangGraph", description: "Trace LangGraph graph runs, node steps and tool calls through the Python or TypeScript SDK.", category: "Frameworks" },
   { name: "CrewAI", description: "Monitor CrewAI multi-agent workflows through Python SDK instrumentation.", category: "Frameworks" },
   { name: "LlamaIndex", description: "Trace LlamaIndex queries, retrieval and agent steps through Python SDK instrumentation.", category: "Frameworks" },
-  { name: "Mastra", description: "Trace Mastra agents and workflows through the TypeScript SDK or OpenTelemetry.", category: "Frameworks" },
+  { name: "Mastra", description: "Trace Mastra agents, workflows, model calls and tools with an exporter in the TypeScript SDK.", category: "Frameworks" },
   { name: "Pydantic AI", description: "Trace Pydantic AI agent runs and tool calls through the Python SDK or OpenTelemetry.", category: "Frameworks" },
   { name: "OpenAI Agents SDK", description: "Trace agent runs, handoffs and tool calls from the OpenAI Agents SDK.", category: "Frameworks" },
-  { name: "AutoGen", description: "Trace AutoGen conversations and tool execution through OTel instrumentation or the Python decorator.", category: "Frameworks" },
+  { name: "AutoGen", description: "Trace AutoGen conversations, model calls and the tools you wrap with the Python SDK, or send its OpenTelemetry spans.", category: "Frameworks" },
   { name: "OpenAI SDK", description: "Capture model, latency, tokens, and cost for every OpenAI API call automatically.", category: "Providers" },
   { name: "Anthropic SDK", description: "Trace Claude model calls, including streaming, with model, latency, tokens and cost.", category: "Providers" },
   { name: "Vercel AI SDK", description: "Trace streaming calls, tool use, and multi-step generations from the Vercel AI SDK.", category: "Providers" },

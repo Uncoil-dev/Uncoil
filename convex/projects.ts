@@ -10,7 +10,7 @@ import { action, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
-import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
+import { hubWindowStart, startOfUtcMonth, summarizeHubRuns, unknownCostSteps } from "../src/lib/hub-summary";
 import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 import { projectContact } from "./ownerEmail";
@@ -1038,6 +1038,7 @@ export const getProjectManagementSummary = query({
         failedRuns,
         totalSpans,
         totalCostUsd,
+        unknownCostSteps: unknownCostSteps(countedRuns),
         alertCount: alerts.length,
       },
       latestActivityAt:
@@ -1048,6 +1049,7 @@ export const getProjectManagementSummary = query({
         status: run.status,
         spanCount: run.spanCount,
         totalCostUsd: run.totalCostUsd,
+        unknownCostSteps: unknownCostSteps([run]),
         startedAt: run.startedAt,
         lastSpanAt: run.lastSpanAt ?? null,
         primaryModel: run.primaryModel ?? null,

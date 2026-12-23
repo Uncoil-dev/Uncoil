@@ -85,7 +85,9 @@ const agent = traceAgent(async (query: string) => {
 ```
 
 `llmCall`, `toolCall` and `decision` made inside a `traceAgent` function are sent with that agent's settings,
-such as an `apiKey` passed to it. Outside one, they use `UNCOIL_API_KEY`.
+such as an `apiKey` passed to it. Outside one, they use `UNCOIL_API_KEY`
+and each call is a run of its own, so make them inside `traceAgent` to see them together. A call on its own
+counts as two steps toward your monthly limit: the call and the end of its run.
 
 ## Steps
 
@@ -181,7 +183,24 @@ try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) t
 ### Spend Guard: cost cap, loop stop, kill switch
 
 Pass `guard` to `traceAgent` and every step, wrapped model call and wrapped tool call in the run is checked
-in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
+in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too. LangGraph and Claude Agent runs are stopped on their own (for Claude, pass the hooks as shown under [Provider integrations](#provider-integrations)). OpenAI Agents and Mastra runs need one more line from you, because they ignore errors from tracing code. A run that finished anyway keeps its answer, unless another agent in the same run was stopped.
+
+For Mastra, set `mastraGuard` on each agent. It aborts the next model call and skips the next tool call:
+
+```ts
+import { mastraGuard } from "@uncoil.dev/sdk";
+
+const support = new Agent({ /* your settings */ defaultOptions: mastraGuard });
+// or for one call: agent.generate(question, { ...mastraGuard(), maxSteps: 20 })
+```
+
+Your own `abortSignal` or `hooks` in a call replace the ones from `mastraGuard`. Tools the model calls together in one turn
+can all run before the limit is seen.
+
+Dollar caps on Mastra and Claude agents need `calculateCost` on the exporter or on `UncoilClaudeAgent`. Claude reports the
+full output token count of a turn only with `includePartialMessages: true`; its own `maxBudgetUsd` option is a good second cap.
+A Claude turn counts once your code reads it from `watch()`, so a slow reader can miss a cost or token cap. After a failed
+tool Claude starts one more model turn, and the run ends at the next tool call.
 
 The OpenAI Agents SDK ignores errors from tracing processors, so give it the guard's signal. Without it a limit is
 recorded and a warning printed, but the run goes on and returns its answer:
@@ -435,12 +454,17 @@ calls get a completed root, so unrelated requests never share an `unknown` run. 
 record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. Use either framework model callbacks or a wrapped
 provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message and its cause, and a trace is a failed run when an agent run failed and none started after it worked. With `traceIncludeSensitiveData: false` the cause is left out. The trace's `groupId` becomes the session, and `user_id` or `end_user_id` in its metadata becomes the user.
 
-Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their structured-output `.parse()` and `.stream()` helpers;
+Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their `.parse()` and `.stream()` helpers, and
+`chat.completions.runTools` with one step for each model call it makes (record the tools yourself with `span` or `observe`);
 Anthropic `messages.create`, `messages.stream`, and beta messages equivalents. Async iteration and
 helper event/final-result APIs are observed. OpenAI `.withResponse()` retains headers/request IDs;
 `.asResponse()` remains unparsed and records request timing only. Stream conversion helpers such as
 `.tee()` and `.toReadableStream()` are passed through and do not observe consumption: iterate the
 wrapped stream for complete usage/TTFT. Explicit `stream_options.include_usage: false` is respected.
+The `.stream()` and `runTools` helpers do not pass on the usage chunk Uncoil asks for, so your events stay the same.
+A plain `create` with `stream: true` does pass it on as an extra last chunk with an empty `choices` list, so read
+`chunk.choices[0]?.delta`. If a provider refuses `stream_options`, the call is sent once more exactly as you wrote it and
+recorded without tokens.
 Cancel/abort records partial output once; telemetry failure never replaces the provider's result or error.
 
 Payloads use the SDK's existing redaction and size caps. Disable capture with
@@ -451,7 +475,8 @@ leaves unknown models at zero. Supply `calculateCost({provider, model, inputToke
 using your own current rate card to record your exact USD cost, which is never changed. Missing provider usage remains unknown, not an
 estimated token count. None of these wrappers publishes your key or changes provider billing.
 
-Anthropic total input tokens include uncached input plus cache reads and cache writes; the original
+Anthropic total input tokens include uncached input plus cache reads and cache writes, also through
+LangChain or the Claude Agent SDK; the original
 usage breakdown remains in metadata for rate-card calculations. See the [provider’s token breakdown](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
 
 ## Framework one-liners
@@ -551,6 +576,8 @@ export async function POST(request: Request) {
 Spans survive crashes and outages. In Node.js 20.16 and later each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool: "/path"` to choose the folder, and `spool: false` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
+
+When a run goes over your plan's spans per minute, the rest wait in memory (up to 1,000) and are sent when the minute is over; `onError` gets one `rate_limited` error. `flush()` returns `false` at once when that pause is longer than its timeout, and a script that ends does not wait for it: those spans stay in the spool file for the next start.
 
 When a project reaches its monthly or daily plan limit, `onError` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sampleRate` does not lift a plan limit.
 

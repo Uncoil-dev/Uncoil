@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilClaudeAgent } from "../src/index";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { traceAgent, UncoilClient, UncoilClaudeAgent } from "../src/index";
 
 const records: any[] = [];
 const telemetry = new UncoilClient({ apiKey: "test-key" });
@@ -21,6 +21,47 @@ async function* stream(items: any[], fail?: Error) {
 const drain = async (iterable: AsyncIterable<any>) => { for await (const _ of iterable); };
 
 describe("UncoilClaudeAgent", () => {
+  it("counts cached tokens in a turn's input", async () => {
+    const turn = assistant("msg_1", "hi");
+    turn.message.usage = { input_tokens: 8, output_tokens: 5, cache_read_input_tokens: 4, cache_creation_input_tokens: 3 };
+    await drain(new UncoilClaudeAgent({ client: telemetry }).watch(stream([turn]), "go"));
+    expect(records.find((r) => r.spanId === "msg_1")).toMatchObject({ inputTokens: 15, outputTokens: 5 });
+  });
+
+  // Two model calls; the first arrives as a text message and a tool_use message with the same id and usage.
+  const twoBlockRun = () => {
+    const usage = { input_tokens: 8, output_tokens: 5, cache_read_input_tokens: 4, cache_creation_input_tokens: 3 };
+    const items: any[] = [assistant("msg_1", "reading"), assistant("msg_1", ""), assistant("msg_2", "done")];
+    items[0].message.content.pop();
+    items[1].message.content.shift();
+    items[2].message.content.pop();
+    for (const item of items) item.message.usage = usage;
+    return items;
+  };
+
+  it("marks the run's total as including its model calls", async () => {
+    const agent = new UncoilClaudeAgent({ client: telemetry });
+    await drain(agent.watch(stream([...twoBlockRun(), { type: "result", subtype: "success", result: "ok", total_cost_usd: 0.02 }])));
+    const calls = records.filter((r) => r.spanType === "llm_call");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ spanId: "msg_1", output: "reading", inputTokens: 15, metadata: { costInRunTotal: true } });
+    expect(calls[1]).toMatchObject({ spanId: "msg_2", output: "done", inputTokens: 15, metadata: { costInRunTotal: true } });
+    // Ingest prices these from their tokens and takes that off the total.
+    for (const call of calls) expect(call.costUsd).toBeUndefined();
+    expect(records.at(-1)).toMatchObject({ spanType: "run_end", costUsd: 0.02, metadata: { costIncludesSteps: true, reportedCostUsd: 0.02 } });
+  });
+
+  it("sends a model call while the run is still going, and claims no total when there is none", async () => {
+    const sent: number[] = [];
+    const last = assistant("msg_3", "last");
+    last.message.content.pop();
+    for await (const _ of new UncoilClaudeAgent({ client: telemetry }).watch(stream([...twoBlockRun(), last]))) sent.push(records.filter((r) => r.spanType === "llm_call").length);
+    // A call can span several messages, so it goes out when it calls a tool or the next call starts.
+    expect(sent).toEqual([0, 1, 1, 2]);
+    expect(records.filter((r) => r.spanType === "llm_call")).toHaveLength(3);
+    expect(records.at(-1).metadata).not.toHaveProperty("costIncludesSteps");
+  });
+
   it("records tool hooks, assistant turns and the result's total cost as one run", async () => {
     const agent = new UncoilClaudeAgent({ client: telemetry });
     const hooks = agent.hooks();
@@ -70,5 +111,135 @@ describe("UncoilClaudeAgent", () => {
     const agent = new UncoilClaudeAgent({ client: telemetry });
     await expect(drain(agent.watch(stream([assistant("m", "hi")], new Error("network down"))))).rejects.toThrow("network down");
     expect(records.find((r) => r.parentSpanId === undefined)).toMatchObject({ spanType: "error", errorMessage: "network down" });
+  });
+});
+
+describe("Spend Guard on a Claude agent", () => {
+  /** Plays the Agent SDK: runs the hooks around each tool call and obeys their answers, as the real CLI does. */
+  async function run(guard: any, turns: number, options: { hooks?: boolean; input?: (i: number) => unknown; error?: string } = {}) {
+    const agent = new UncoilClaudeAgent({ client: telemetry, calculateCost: () => 1 });
+    const seen = { modelCalls: 0, toolsRun: 0 };
+    const input = options.input ?? ((i) => ({ command: String(i) }));
+    async function* query() {
+      const hooks: Record<string, any> = options.hooks === false ? {} : agent.hooks();
+      const hook = async (event: string, data: any = {}) => (await hooks[event]?.[0].hooks[0](data, data.tool_use_id)) ?? {};
+      const success = (result: string) => ({ type: "result", subtype: "success", is_error: false, result });
+      if ((await hook("UserPromptSubmit")).continue === false) return yield success("");
+      for (let i = 1; i <= turns; i++) {
+        seen.modelCalls++;
+        // The real SDK sends one message per content block, with the same id and usage. Text comes before tool calls.
+        const text = assistant(`msg_${i}`, "part one ");
+        text.message.content.pop();
+        yield text;
+        yield assistant(`msg_${i}`, "part two");
+        const id = { tool_use_id: `tool_${i}` };
+        let answer = await hook("PreToolUse", { ...id, tool_name: "Bash", tool_input: input(i) });
+        if (answer.hookSpecificOutput?.permissionDecision !== "deny") {
+          seen.toolsRun++;
+          // The CLI ignores the answer to PostToolUseFailure.
+          if (options.error) await hook("PostToolUseFailure", { ...id, error: options.error });
+          else answer = await hook("PostToolUse", { ...id, tool_response: "ok" });
+        }
+        yield { type: "user", parent_tool_use_id: null, message: { content: [] } };
+        if (answer.continue === false) return yield success("");
+      }
+      seen.modelCalls++;
+      yield assistant("msg_last", "the answer");
+      yield success("the answer");
+    }
+    const traced = traceAgent(async () => {
+      let result: string | undefined;
+      for await (const m of agent.watch<any>(query(), "go")) if (m.type === "result") result = m.result;
+      return result;
+    }, { apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", guard });
+    const outcome = await traced().then((answer) => ({ answer, stop: undefined }), (stop) => ({ answer: undefined, stop }));
+    return { ...outcome, ...seen, root: records.find((r) => r.input === "go") };
+  }
+  beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => new Response("{}"))); vi.spyOn(console, "error").mockImplementation(() => {}); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it.each([
+    [{ maxCostUsd: 3 }, "max_cost_usd", 3, 2],
+    [{ maxSteps: 3 }, "max_steps", 2, 1],
+    [{ maxSteps: 4 }, "max_steps", 2, 2],
+  ])("stops the agent before its next call: %o", async (guard, reason, modelCalls, toolsRun) => {
+    const outcome = await run(guard, 5);
+    expect(outcome.stop).toMatchObject({ name: "GuardStopError", reason });
+    expect(outcome).toMatchObject({ modelCalls, toolsRun, root: { spanType: "error", errorType: "GuardStopError" } });
+  });
+
+  it("keeps the answer of a run that ends exactly at its limit, with one step per turn", async () => {
+    expect((await run({ maxSteps: 3, maxCostUsd: 2 }, 1)).answer).toBe("the answer");
+    expect(records.filter((r) => r.spanType === "llm_call").map((r) => r.output)).toEqual(["part one part two", "the answer"]);
+  });
+
+  it("keeps the answer and warns when the hooks were not passed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await run({ maxSteps: 2 }, 5, { hooks: false })).answer).toBe("the answer");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("hooks: uncoil.hooks()"));
+  });
+
+  it("stops real loops, not polling or commands that only share an exit code", async () => {
+    const input = () => ({ command: "status" });
+    expect((await run({}, 8, { input })).answer).toBe("the answer");
+    expect((await run({}, 14, { input })).stop?.reason).toBe("repeated_action");
+    expect((await run({}, 5, { error: "File does not exist." })).answer).toBe("the answer");
+    expect((await run({}, 5, { input, error: "File does not exist." })).stop?.reason).toBe("repeated_error");
+  });
+
+  it("stops at the next tool call when a limit is reached at a failed tool", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const outcome = await run({ maxSteps: 2 }, 5, { error: "disk full" });
+    expect(outcome).toMatchObject({ stop: { reason: "max_steps" }, modelCalls: 2, toolsRun: 1, root: { errorType: "GuardStopError" } });
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("hooks"));
+  });
+
+  it("ends as stopped when one agent was refused, even if another one finished", async () => {
+    const ask = async (name: string, wait: number) => {
+      const agent = new UncoilClaudeAgent({ client: telemetry });
+      const hooks = agent.hooks();
+      async function* query() {
+        const refused = (await hooks.UserPromptSubmit[0].hooks[0]({})).continue === false;
+        if (!refused) { await new Promise((resolve) => setTimeout(resolve, wait)); yield assistant(name, "answer"); }
+        yield { type: "result", subtype: "success", is_error: false, result: refused ? "" : "answer" };
+      }
+      await drain(agent.watch(query(), name));
+    };
+    const guarded = traceAgent(async () => { await ask("first", 60); await ask("second", 0); }, { apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", guard: { maxDurationMs: 30 } });
+    await expect(guarded()).rejects.toMatchObject({ name: "GuardStopError", reason: "max_duration_ms" });
+    expect(Object.fromEntries(records.filter((r) => ["first", "second"].includes(r.input)).map((r) => [r.input, r.spanType]))).toEqual({ first: "run_end", second: "error" });
+  });
+
+  it("sends a partial turn at its end, and only counts a subagent's turn", async () => {
+    const agent = new UncoilClaudeAgent({ client: telemetry });
+    const event = (event: any) => ({ type: "stream_event", parent_tool_use_id: null, event });
+    const first = assistant("m1", "a");
+    (first.message.usage as any).cache_read_input_tokens = 6;
+    const sent: number[] = [];
+    let spent: any;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await traceAgent(async () => {
+      for await (const _ of agent.watch(stream([
+        event({ type: "message_start", message: { id: "m1" } }), first, event({ type: "message_delta", usage: { output_tokens: 50 } }), event({ type: "message_stop" }),
+        assistant("sub", "s", { parent_tool_use_id: "x" }), { type: "user", parent_tool_use_id: null },
+      ]))) sent.push(records.filter((r) => r.spanType === "llm_call").length);
+    }, { apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", guard: { maxTokens: 80, onStop: (receipt) => { spent = receipt.spent; } } })().catch(() => {});
+    expect(sent).toEqual([0, 0, 0, 1, 1, 1]);
+    expect(records.find((r) => r.spanId === "m1")).toMatchObject({ inputTokens: 16, outputTokens: 50, metadata: { costInRunTotal: true } });
+    expect(records.find((r) => r.spanId === "sub")).toBeUndefined();
+    expect(spent).toMatchObject({ steps: 2, tokens: 80 });
+  });
+
+  it("uses the final token counts of partial messages", async () => {
+    const agent = new UncoilClaudeAgent({ client: telemetry });
+    const event = (event: any) => ({ type: "stream_event", parent_tool_use_id: null, event });
+    const guarded = traceAgent(() => drain(agent.watch(stream([
+      event({ type: "message_start", message: { id: "m1" } }), assistant("m1", "a"), assistant("m1", "b"),
+      event({ type: "message_delta", usage: { output_tokens: 50 } }), { type: "user", parent_tool_use_id: null },
+    ]))), { apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", guard: { maxTokens: 60, onStop: (receipt) => { spent = receipt.spent; } } });
+    let spent: any;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await guarded().catch(() => {});
+    expect(spent).toMatchObject({ steps: 1, tokens: 60 });
   });
 });

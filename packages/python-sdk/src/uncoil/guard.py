@@ -302,6 +302,7 @@ class SpendGuard:
         self._tool_window: List[Dict[str, Any]] = []
         self._recorded = 0
         self._outran = False  # a step reported by a framework finished after the stop, so the framework never saw it
+        self._obeyed = False  # a framework ended an agent because of the stop
         self._checkpoint: Any = None
         self._receipt: Optional[Dict[str, Any]] = None
         self._would_stop: Optional[Dict[str, Any]] = None  # dry run: the first stop the guard would have made
@@ -320,18 +321,24 @@ class SpendGuard:
     def stopped(self) -> Optional[Dict[str, Any]]:
         return self._receipt
 
-    def note_outran(self) -> None:
-        """A framework that only reports its steps finished one after the stop: nothing refused it."""
+    def note_outran(self, how_to_stop: Optional[str] = "The run will go on unless one of its hooks raises GuardStopError when current_guard().stopped is set.") -> None:
+        """A framework that only reports its steps finished one after the stop: nothing refused it. `how_to_stop` is
+        None when the run was already ending, so there is nothing to warn about."""
         with self._lock:
             if not self._receipt or self._outran: return
             self._outran = True
-        print("Uncoil Spend Guard: a limit was reached, but the agent framework was not stopped by it. The run will go on unless one of its hooks raises GuardStopError when current_guard().stopped is set.", file=sys.stderr)
+        if how_to_stop: print(f"Uncoil Spend Guard: a limit was reached, but the agent framework was not stopped by it. {how_to_stop}", file=sys.stderr)
+
+    def note_obeyed(self) -> None:
+        """A framework ended an agent because of the stop, so the run ends as stopped even if another agent in it finished."""
+        with self._lock:
+            if self._receipt: self._obeyed = True
 
     @property
     def ran_past_stop(self) -> bool:
         """True when a stop never reached the agent framework, so the run went on and its answer is real. A kill
         switch always ends the run as stopped."""
-        return self._outran and self._receipt is not None and self._receipt["primitive"] != "kill_switch"
+        return self._outran and not self._obeyed and self._receipt is not None and self._receipt["primitive"] != "kill_switch"
 
     def close(self) -> None:
         """The run has ended: it no longer receives kill switch calls."""
@@ -417,6 +424,14 @@ class SpendGuard:
         """Check a step before it runs. Raises GuardStopError when any limit is reached; returns the cost reserved
         for the step, which `after_step` releases. A check that raises stops the run (fail closed)."""
         with self._lock:
+            reserve = self.check(step)
+            self._steps += 1
+            self._reserved += reserve
+            return reserve
+
+    def check(self, step: GuardStep) -> float:
+        """The check of `before_step` without counting the step, for frameworks that report the step itself later."""
+        with self._lock:
             if self._receipt:
                 raise GuardStopError(self._receipt)
             primitive = "kill_switch"
@@ -453,17 +468,34 @@ class SpendGuard:
                         self._limit(step, "session_cap", p.max_cost_per_session_usd, spent, "This session has used up its spend allowance.")
                 primitive = "loop_stop"
                 self._check_loop(step)
-                self._steps += 1
-                self._reserved += reserve
                 return reserve
             except GuardStopError:
                 raise
             except Exception as error:
                 stop = self._trip(primitive, "check_failed", f"A guard check failed, so the run was stopped to be safe: {_error_text(error)}", failed_closed=True, step=step)
                 if self.policy.dry_run:
-                    self._steps += 1
                     return 0
                 raise stop from error
+
+    def record(self, step: GuardStep, result: Optional[Dict[str, Any]] = None) -> None:
+        """Count a step a framework only reported once it was under way. Nothing is checked here: the next `check` decides."""
+        with self._lock:
+            self._steps += 1
+        self.after_step(step, result)
+
+    def add_spend(self, cost: float, tokens: int, step_cost: Optional[float] = None) -> None:
+        """Add spend to a step that was already recorded. `step_cost` is what that step has cost in total."""
+        with self._lock:
+            self._tokens += tokens
+            if cost <= 0:
+                return
+            self._cost += cost
+            self._max_step_cost = max(self._max_step_cost, cost if step_cost is None else step_cost)
+            now = _now_ms()
+            if self.user_id is not None and self.policy.max_cost_per_user_usd is not None:
+                _user_spend.add(self.user_id, cost, self.policy.user_window_ms, now)
+            if self.session_id is not None and self.policy.max_cost_per_session_usd is not None:
+                _session_spend.add(self.session_id, cost, math.inf, now)
 
     def after_step(self, step: GuardStep, result: Optional[Dict[str, Any]] = None, reserved: float = 0) -> None:
         """Record what a step cost and returned (keys: cost_usd, input_tokens, output_tokens, output, error).
@@ -493,20 +525,11 @@ class SpendGuard:
         if error:
             entry["error"] = error[:300]
             # This error text says nothing about the cause, so it only counts as the same error for the same step and input.
-            if step.late_input: entry["outcome"] = f"error:{(exact_input or unique) if result.get('vague_error') else _exact(error)}"
+            if step.late_input or result.get("vague_error"): entry["outcome"] = f"error:{(exact_input or unique) if result.get('vague_error') else _exact(error)}"
         with self._lock:
             self._reserved = max(0.0, self._reserved - reserved)
-            self._cost += cost
-            self._max_step_cost = max(self._max_step_cost, cost)
-            if cost:
-                now = _now_ms()
-                if self.user_id is not None and self.policy.max_cost_per_user_usd is not None:
-                    _user_spend.add(self.user_id, cost, self.policy.user_window_ms, now)
-                if self.session_id is not None and self.policy.max_cost_per_session_usd is not None:
-                    _session_spend.add(self.session_id, cost, math.inf, now)
-            for key in ("input_tokens", "output_tokens"):
-                value = result.get(key)
-                self._tokens += int(value) if isinstance(value, (int, float)) and math.isfinite(value) else 0
+            counts = (result.get(key) for key in ("input_tokens", "output_tokens"))
+            self.add_spend(cost, sum(int(value) for value in counts if isinstance(value, (int, float)) and math.isfinite(value)))
             self._trail = (self._trail + [entry])[-TRAIL_SIZE:]
             if self.policy.loop is not False:
                 size = (self.policy.loop or {}).get("window", 20) if isinstance(self.policy.loop, dict) else 20

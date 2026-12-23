@@ -37,6 +37,25 @@ describe("span helpers", () => {
     expect(sent[0]).toMatchObject({ ...fields, spanType });
   });
 
+  it.each([
+    [{}, "run_end"],
+    [{ errorType: "Timeout", errorMessage: "too slow" }, "error"],
+  ])("gives a call outside a run its own closed run (%o)", async (failure, ending) => {
+    const sent = recordFetch();
+    const { runId: _run, spanId: _span, ...finished } = fields;
+    await llmCall({ ...finished, ...failure });
+    await toolCall(finished);
+    await flush();
+    const [llm, llmRoot, tool, toolRoot] = sent;
+    expect(sent).toHaveLength(4);
+    expect(llm.runId).toBe(llmRoot.runId);
+    expect(tool.runId).toBe(toolRoot.runId);
+    expect(llm.runId).not.toBe(tool.runId);
+    expect(llm).toMatchObject({ spanType: "llm_call", parentSpanId: llmRoot.spanId, costUsd: 0.25 });
+    expect(llmRoot).toMatchObject({ spanType: ending, toolName: "search", costUsd: 0, inputTokens: 0, outputTokens: 0 });
+    expect(llmRoot).not.toHaveProperty("parentSpanId");
+  });
+
   it("flush waits 10 seconds by default, then reports false while a send is still pending", async () => {
     vi.useFakeTimers();
     try {

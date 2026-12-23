@@ -20,21 +20,73 @@ export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs
  * (up to the run itself) as failed, so a failed step whose own child failed is the same failure and is not counted.
  */
 export const ERROR_COUNT_EXPR = `arrayCount(id -> NOT has(groupArrayIf(parentSpanId, ${IS_ERROR}), id), groupArrayIf(spanId, ${IS_ERROR}))`;
-/** The run's closing step that ends last is run_end, not error. Part of RECOVERED_EXPR, for queries that already know the run hit an error. */
-export const ENDED_WITH_RUN_END = `(argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs, spanType IN ('run_end', 'error')) = 'run_end')`;
 /**
- * A run that hit errors but whose closing step that ends last is run_end: a retry saved it. This is the same rule
- * as the stored run summary, so the trace list and the run page agree. A run with no closing step yet stays failed.
+ * The run's closing step is run_end, not error. Part of RECOVERED_EXPR, for queries that already know the run hit an error.
+ * createdAt is stored in whole seconds, so a root can seem to end up to a second before a step inside it. The root gets that second
+ * back; a step that fails later than that still counts as failed.
  */
-export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND ${ENDED_WITH_RUN_END})`;
-/** Over lean rows: a run that ended failed. Recovered runs keep their error count but are not failures. */
-export const FAILED_RUN = `(errorCount > 0 AND NOT recovered)`;
+export const ENDED_WITH_RUN_END = `(argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs + if(parentSpanId = '', 1000, 0), spanType IN ('run_end', 'error')) = 'run_end')`;
+const END_MS = `(toUnixTimestamp(createdAt) * 1000 + latencyMs)`;
+/**
+ * A step that ends its run: run_end, or an error step. OpenTelemetry stores any failed step as an error step, so one
+ * inside a run (it has a parent and OpenTelemetry's 16-digit hex id) does not end it. `closesRun` in failed-steps.ts matches.
+ */
+export const CLOSES_RUN = `(spanType = 'run_end' OR (spanType = 'error' AND NOT (parentSpanId != '' AND match(spanId, '^[0-9a-fA-F]{16}$'))))`;
+/** Nothing ended in the last five minutes. An end far in the future is a wrong clock and does not keep a run open. */
+const quiet = (now: string) => `(countIf(${END_MS} BETWEEN (${now} - 300) * 1000 AND (${now} + 300) * 1000) = 0)`;
+/** Longest run whose end is still found when it started before the page's time range. */
+const EARLIER_START_SECONDS = 86_400;
+/**
+ * Steps are stored at the time they start, so a range can hold the steps of a run while its closing step, which started
+ * before the range, is left out. This gives those runs with the type of the closing step that ends last. `project`
+ * limits the steps to one project. A run that started more than `lookBackSeconds` before the range is not looked up.
+ */
+export function closedEarlierSql(project: string, fromMs: number, lookBackSeconds = EARLIER_START_SECONDS) {
+  const from = Math.floor(fromMs / 1000);
+  return `(SELECT runId, argMax(spanType, ${END_MS}) FROM spans WHERE ${project} AND createdAt >= toDateTime(${Math.max(0, from - lookBackSeconds)}) AND createdAt < toDateTime(${from})
+    AND ${CLOSES_RUN} AND ${END_MS} >= ${from * 1000} GROUP BY runId)`;
+}
+
+/**
+ * How a run stands, for queries with one row per run. `closedEarlier` is closedEarlierSql for queries over a time range;
+ * a query that reads every step of its runs leaves it out.
+ *
+ * `running`: no closing step yet, and heard from in the last five minutes. Failed-run alerts wait the same way. The SDK
+ * setup check and the onboarding connection test send one step and no run_end, so they count as finished at once.
+ *
+ * `recovered`: the run hit errors but got past them. Its closing step that ends last is run_end, or it went quiet
+ * without a closing step after a later step went well. Starts are stored in whole seconds, so ends less than a second
+ * apart cannot be ordered and the run then counts as failed. This follows the stored run summary that alerts use.
+ *
+ * `nowMs` is for callers that work from their own clock; without it the database's clock decides what is quiet.
+ */
+export function runState(closedEarlier?: string, nowMs?: number) {
+  const isQuiet = quiet(nowMs === undefined ? "toUnixTimestamp(now())" : String(Math.floor(nowMs / 1000)));
+  const open = closedEarlier
+    ? `(countIf(${CLOSES_RUN}) = 0 AND (runId, 'run_end') NOT IN ${closedEarlier} AND (runId, 'error') NOT IN ${closedEarlier})`
+    : `(countIf(${CLOSES_RUN}) = 0)`;
+  const endedWell = closedEarlier
+    ? `(${ENDED_WITH_RUN_END} OR (countIf(${CLOSES_RUN}) = 0 AND (runId, 'run_end') IN ${closedEarlier}))`
+    : ENDED_WITH_RUN_END;
+  const wentOn = `(${open} AND ${isQuiet} AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000)`;
+  return {
+    running: `(${open} AND NOT ${isQuiet} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`,
+    recovered: `(${ERROR_COUNT_EXPR} > 0 AND (${endedWell} OR ${wentOn}))`,
+  };
+}
+/** The columns FAILED_RUN reads, for any query with one row per run. */
+export function runOutcomeSql(closedEarlier?: string) {
+  const { running, recovered } = runState(closedEarlier);
+  return `${ERROR_COUNT_EXPR} AS errorCount, ${recovered} AS recovered, ${running} AS running`;
+}
+/** Over lean rows: a run that ended failed. Recovered and running runs keep their error count but are not failures. */
+export const FAILED_RUN = `(errorCount > 0 AND NOT recovered AND NOT running)`;
 
 /** Run ids with a terminal failure in the supplied project and time scope. */
-export function failedRunIdsSql(scope: string) {
+export function failedRunIdsSql(scope: string, closedEarlier: string) {
   return `SELECT runId FROM (
-    SELECT runId, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered
-    FROM spans WHERE ${scope} GROUP BY runId
+    SELECT runId, ${runOutcomeSql(closedEarlier)}
+    FROM spans WHERE ${scope} AND runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR}) GROUP BY runId
   ) AS runOutcomes WHERE ${FAILED_RUN}`;
 }
 
@@ -46,14 +98,22 @@ export const INTERNAL_PROMPT_PATTERN = "(generate|write|create|come up with|sugg
 /** A step the app marked as internal in its metadata, or whose prompt looks like a side call. */
 export const INTERNAL_CALL = `(JSONExtractBool(metadata, 'internal') OR match(lower(substring(input, 1, 400)), '${INTERNAL_PROMPT_PATTERN.replace(/\\/g, "\\\\")}'))`;
 
+/** Metadata key that keeps the milliseconds of a step's start, because the spans table stores createdAt in whole seconds. */
+export const START_MS = "uncoil.start_ms";
+/** Milliseconds within the second; 0 for steps stored without them. Reads the metadata column, so keep it out of lean queries. */
+export const START_MS_EXPR = `JSONExtractUInt(metadata, '${START_MS}')`;
+/** Sort key that puts a run's steps in the order they started. */
+export const STEP_ORDER = `tuple(createdAt, ${START_MS_EXPR}, spanId)`;
+
 /**
  * The spans that match `where`, each stored step once. The same span can be stored twice: the SDKs resend spans
  * they kept on disk after a crash, and a queue retry can repeat an insert that already landed. Ingest skips a span it
  * saw in the last day, but not while Redis is down, so cost, token and step totals read one copy. The identity is the
  * one the ingest check uses. The result is named spans, so columns written as spans.modelId still resolve.
+ * `columns` can add a value worked out per step, so a long text column does not have to travel further than this query.
  */
-export function uniqueSpans(where: string) {
-  return `(SELECT * FROM spans WHERE ${where} LIMIT 1 BY runId, spanId, streamSequence, createdAt) AS spans`;
+export function uniqueSpans(where: string, columns = "*") {
+  return `(SELECT ${columns} FROM spans WHERE ${where} LIMIT 1 BY runId, spanId, streamSequence, createdAt) AS spans`;
 }
 
 /**
@@ -71,14 +131,13 @@ export function spansWithRunIdentity(where: string, runScope: string, filter = "
 }
 
 /** One row per run with only the cheap columns: enough for sorting, HAVING filters, totals and the chart. */
-export const LEAN_AGGREGATE = `
+export const leanAggregate = (closedEarlier: string) => `
   runId,
   min(createdAt) AS startedAt,
   max(createdAt) AS lastSeenAt,
   ${DURATION_EXPR} AS durationMs,
   count() AS spanCount,
-  ${ERROR_COUNT_EXPR} AS errorCount,
-  ${RECOVERED_EXPR} AS recovered,
+  ${runOutcomeSql(closedEarlier)},
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,
   sum(outputTokens) AS outputTokens`;
@@ -91,15 +150,15 @@ export function isLeanSort(sortId: string) {
 }
 
 /** Step 1 of the list: the run ids of one page, ordered, from lean rows. */
-export function leanPageSql(args: { where: string; having: string; sortColumn: string; direction: "ASC" | "DESC"; pageSize: number; page: number }) {
-  return `SELECT runId FROM (SELECT ${LEAN_AGGREGATE} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})
+export function leanPageSql(args: { where: string; having: string; closedEarlier: string; sortColumn: string; direction: "ASC" | "DESC"; pageSize: number; page: number }) {
+  return `SELECT runId FROM (SELECT ${leanAggregate(args.closedEarlier)} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})
     ORDER BY ${args.sortColumn} ${args.direction}, runId LIMIT ${args.pageSize} OFFSET ${args.page * args.pageSize}`;
 }
 
 /** The number of matching runs. Without HAVING filters a plain distinct count is enough and reads one column. */
-export function leanCountSql(args: { where: string; having: string }) {
+export function leanCountSql(args: { where: string; having: string; closedEarlier: string }) {
   return args.having
-    ? `SELECT count() AS total FROM (SELECT ${LEAN_AGGREGATE} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})`
+    ? `SELECT count() AS total FROM (SELECT ${leanAggregate(args.closedEarlier)} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})`
     : `SELECT uniqExact(runId) AS total FROM spans WHERE ${args.where}`;
 }
 
@@ -116,14 +175,15 @@ export function inPageOrder<T extends { runId: string }>(runIds: string[], rows:
 }
 
 /** Join only failed steps to their own run. A propagated error must not become another group. */
-export function errorStepsSql(scope: string, where: string, having: string) {
+export function errorStepsSql(scope: string, where: string, having: string, closedEarlier: string) {
+  const { running, recovered } = runState(closedEarlier);
   // A span stored twice (an SDK resend) is one failure.
   return `FROM ${uniqueSpans(`${scope} AND ${IS_ERROR}`)} INNER JOIN (
     SELECT runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents,
-      ${RECOVERED_EXPR} AS runRecovered, ${ERROR_COUNT_EXPR} AS errorCount,
+      ${recovered} AS runRecovered, ${running} AS runRunning, ${ERROR_COUNT_EXPR} AS errorCount,
       ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,
       sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
-    FROM ${uniqueSpans(where)} GROUP BY runId
+    FROM ${uniqueSpans(`${where} AND runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR})`)} GROUP BY runId
     ${having ? having + " AND" : "HAVING"} errorCount > 0
   ) AS failedRuns USING (runId)
   WHERE ${scope} AND ${IS_ERROR} AND NOT has(failedParents, spanId)`;

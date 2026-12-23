@@ -1,9 +1,11 @@
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
+import { FAILURE_ANNOUNCE_DELAY_MS, QUIET_AFTER_FAILURE_MS } from "./agentRuns";
 import schema from "./schema";
 import * as agentRuns from "./agentRuns";
+import { sampleBucket } from "../src/lib/sample-bucket";
+import { sampleBucket as sdkSampleBucket } from "../packages/ts-sdk/src/index";
 const modules = import.meta.glob("./**/*.ts");
 const serverSecret = "server-secret-for-tests";
 process.env.EVALUATION_INTERNAL_SECRET = serverSecret;
@@ -112,6 +114,14 @@ describe("a run's status follows its last terminal span", () => {
     expect(await t.run((ctx) => ctx.db.query("agentRuns").first())).toMatchObject({ status: "completed", errorCount: 1, finishedAt: "2026-01-01T00:00:10.000Z" });
   });
 
+  test("a run_end in the same millisecond as an error inside the run completes it, in either order", async () => {
+    for (const order of [["error", "run_end"], ["run_end", "error"]]) {
+      const { send, run } = await setup();
+      for (const type of order) await send(type, 5);
+      expect(await run()).toMatchObject({ status: "completed", errorCount: 1 });
+    }
+  });
+
   test("a delivered-again error span is counted once", async () => {
     const { send, run } = await setup();
     await send("error", 1);
@@ -194,6 +204,222 @@ describe("a failed run waits for a retry before automations hear about it", () =
     await send("error", 3);
     await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an agent that dies midway", () => {
+  const MINUTE = 60_000;
+  const setup = async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T10:00:00.000Z") });
+    const sent: { url: string; body: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { sent.push({ url: String(url), body: String(init?.body ?? "") }); return new Response("{}"); }));
+    vi.stubEnv("RESEND_API_KEY", "test-key");
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }));
+    const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+    await owner.mutation(api.alertRules.create, { projectId, name: "Failures", metric: "failed_runs", threshold: 0, windowMinutes: 60, emailTo: ["me@example.com"] });
+    let count = 0;
+    /** A step that ends now, after `latencyMs`. */
+    const send = (spanType: string, stepFailed = false, latencyMs = 1000, endedAgoMs = 0) =>
+      t.mutation(api.agentRuns.upsertRunFromSpan, {
+        serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `step-${++count}`, latencyMs,
+        createdAt: new Date(Date.now() - endedAgoMs - latencyMs).toISOString(), stepFailed: stepFailed || undefined,
+        stepWentWell: (spanType !== "error" && !stepFailed) || undefined,
+      });
+    /** Lets time pass a minute at a time, with the alert check every five minutes as in production. */
+    const pass = async (minutes: number) => {
+      for (let i = 0; i < minutes; i++) {
+        vi.advanceTimersByTime(MINUTE);
+        await t.finishInProgressScheduledFunctions();
+        if (new Date().getUTCMinutes() % 5 === 0) await t.action(internal.alertRules.checkAll, {});
+      }
+    };
+    const run = () => t.run((ctx) => ctx.db.query("agentRuns").first());
+    const ruleEmails = () => sent.filter((item) => item.body.includes("Uncoil alert: Failures")).length;
+    const alertStates = () => t.run(async (ctx) => (await ctx.db.query("alerts").collect()).filter((alert) => alert.type === "run_failed").map((alert) => alert.state));
+    const runAlerts = async () => (await alertStates()).length;
+    const billingFailed = async () => (await owner.query(api.projects.getProjectManagementSummary, { projectId }))?.totals.failedRuns;
+    return { t, projectId, send, pass, run, ruleEmails, alertStates, runAlerts, billingFailed };
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  test("a run that goes quiet after a failed step is failed, counted on Billing and alerted once", async () => {
+    const { send, pass, run, ruleEmails, runAlerts, billingFailed } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await pass(4);
+    expect(await run()).toMatchObject({ status: "running" });
+    await pass(6);
+    expect(await run()).toMatchObject({ status: "failed", finishedAt: "2026-01-01T10:00:00.000Z" });
+    expect(await billingFailed()).toBe(1);
+    expect(ruleEmails()).toBe(1);
+    await pass(120);
+    expect(ruleEmails()).toBe(1);
+    expect(await runAlerts()).toBe(1);
+  });
+
+  test("a run that starts long before the alert window and dies inside it is alerted", async () => {
+    const { send, pass, ruleEmails } = await setup();
+    await send("llm_call", false, 1000);
+    await pass(180);
+    await send("tool_call", true);
+    await pass(10);
+    expect(ruleEmails()).toBe(1);
+  });
+
+  test("a slow or waiting run whose last step went well is never failed", async () => {
+    const { send, pass, run, ruleEmails } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await send("tool_call");
+    await pass(180);
+    expect(await run()).toMatchObject({ status: "running" });
+    expect(ruleEmails()).toBe(0);
+  });
+
+  test("a retry that keeps the run going within five minutes is not a failure", async () => {
+    const { send, pass, run, ruleEmails } = await setup();
+    await send("llm_call");
+    for (let i = 0; i < 4; i++) {
+      await send("tool_call", true);
+      await pass(3);
+    }
+    await send("tool_call");
+    await send("run_end", false, 12 * MINUTE);
+    await pass(30);
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect(ruleEmails()).toBe(0);
+  });
+
+  test("a failed step that arrives after the good step that followed it does not fail the run", async () => {
+    const { send, pass, run } = await setup();
+    await send("tool_call");
+    await send("tool_call", true, 1000, 5000);
+    await pass(30);
+    expect(await run()).toMatchObject({ status: "running" });
+  });
+
+  test("a run that comes back after going quiet is running again and can still complete", async () => {
+    const { send, pass, run, billingFailed, alertStates } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await pass(6);
+    expect(await run()).toMatchObject({ status: "failed" });
+    expect(await alertStates()).toEqual(["active"]);
+    await send("llm_call");
+    expect(await run()).toMatchObject({ status: "running" });
+    expect(await alertStates()).toEqual(["resolved"]);
+    expect((await run())?.finishedAt).toBeUndefined();
+    await send("run_end", false, 7 * MINUTE);
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect(await billingFailed()).toBe(0);
+    await pass(30);
+    expect(await alertStates()).toEqual(["resolved"]);
+  });
+
+  test("a run that ends normally after its alert went out closes the alert", async () => {
+    const { send, pass, run, alertStates } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await pass(20);
+    expect(await alertStates()).toEqual(["active"]);
+    await send("run_end", false, 21 * MINUTE);
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect(await alertStates()).toEqual(["resolved"]);
+  });
+
+  test("a run that comes back and goes quiet again opens its alert again", async () => {
+    const { send, pass, run, alertStates } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await pass(6);
+    await send("llm_call");
+    await send("tool_call", true);
+    expect(await alertStates()).toEqual(["resolved"]);
+    await pass(8);
+    expect(await run()).toMatchObject({ status: "failed" });
+    expect(await alertStates()).toEqual(["active"]);
+  });
+
+  // An SDK with a sample rate below 1 sends only the failed steps of a run it does not keep.
+  describe("a run that only ever sent failed steps", () => {
+    const byBucket = Array.from({ length: 40 }, (_, i) => `run-${i}`).sort((a, b) => sampleBucket(a) - sampleBucket(b));
+    const low = byBucket[0], middle = byBucket[20], high = byBucket[39];
+    const dies = async (wholeRuns: { runId: string; createdAt?: string; environment?: string; testTrace?: boolean }[], runId: string) => {
+      const { t, pass, ruleEmails, projectId } = await setup();
+      const step = (id: string, ok: boolean, extra: object = {}) => t.mutation(api.agentRuns.upsertRunFromSpan, {
+        serverSecret, runId: id, projectId, costUsd: 0, spanType: ok ? "run_end" : "tool_call", spanId: `${id}-${ok}`, latencyMs: 1000,
+        createdAt: new Date(Date.now() - 1000).toISOString(), stepFailed: !ok || undefined, stepWentWell: ok || undefined, ...extra,
+      });
+      for (const { runId: id, ...extra } of wholeRuns) await step(id, true, extra);
+      await pass(1);
+      await step(runId, false);
+      await pass(15);
+      const status = await t.run(async (ctx) => (await ctx.db.query("agentRuns").collect()).find((run) => run.runId === runId)?.status);
+      return { status, emails: ruleEmails() };
+    };
+
+    test("is judged by the same number the SDK uses", () => {
+      expect(byBucket.map(sampleBucket)).toEqual(byBucket.map(sdkSampleBucket));
+    });
+
+    test("is alerted in a project that has no whole run yet", async () => {
+      expect(await dies([], high)).toEqual({ status: "failed", emails: 1 });
+    });
+
+    test("is alerted when a run that sampling drops sooner arrived whole", async () => {
+      expect(await dies([{ runId: low }, { runId: high }], middle)).toEqual({ status: "failed", emails: 1 });
+    });
+
+    test("is left alone when only runs that sampling keeps sooner arrived whole", async () => {
+      expect(await dies([{ runId: low }, { runId: middle }], high)).toEqual({ status: "running", emails: 0 });
+    });
+
+    test("is judged by the newest whole runs, so turning sampling on is noticed", async () => {
+      const ids = Array.from({ length: 900 }, (_, i) => `job-${i * 7919}`);
+      const before = ids.filter((id) => sampleBucket(id) > 0.5).slice(0, 60), after = ids.filter((id) => sampleBucket(id) < 0.1).slice(0, 20);
+      expect([before.length, after.length]).toEqual([60, 20]);
+      const older = new Date(Date.parse("2026-01-01T09:00:00.000Z")).toISOString();
+      expect(await dies([...before.map((runId) => ({ runId, createdAt: older })), ...after.map((runId) => ({ runId }))], middle)).toEqual({ status: "running", emails: 0 });
+    });
+
+    test("is not judged by setup traces or another environment", async () => {
+      expect(await dies([{ runId: low }, { runId: high, environment: "dev" }, { runId: byBucket[38], testTrace: true }], middle)).toEqual({ status: "running", emails: 0 });
+    });
+  });
+
+  test("a good step that is delivered after the failed one that followed it still lets the run fail", async () => {
+    const { send, pass, run } = await setup();
+    await send("tool_call", true);
+    await send("llm_call", false, 1000, 5000);
+    await pass(10);
+    expect(await run()).toMatchObject({ status: "failed" });
+  });
+
+  test("the run's own error arriving late does not alert a second time", async () => {
+    const { send, pass, run, ruleEmails, runAlerts } = await setup();
+    await send("llm_call");
+    await send("tool_call", true);
+    await pass(90);
+    await send("error", true, 90 * MINUTE);
+    await pass(30);
+    expect(await run()).toMatchObject({ status: "failed", errorCount: 1 });
+    expect(ruleEmails()).toBe(1);
+    expect(await runAlerts()).toBe(1);
+  });
+
+  test("imported history that ended on a failed step is failed without an alert", async () => {
+    const { send, pass, run, ruleEmails, runAlerts } = await setup();
+    await send("llm_call", false, 1000, 10 * 24 * 60 * MINUTE + 5000);
+    await send("tool_call", true, 1000, 10 * 24 * 60 * MINUTE);
+    await pass(QUIET_AFTER_FAILURE_MS / MINUTE + 10);
+    expect(await run()).toMatchObject({ status: "failed" });
+    expect(ruleEmails()).toBe(0);
+    expect(await runAlerts()).toBe(0);
   });
 });
 
@@ -419,4 +645,91 @@ test("new spans move the project's activity mark at most once a minute, and only
 test("the activity mark is null for an id that is not a project, such as the public demo", async () => {
   const t = convexTest(schema, modules);
   expect(await t.withIdentity({ subject: "owner" }).query(api.projectActivity.lastActivity, { projectId: "demo" })).toBeNull();
+});
+
+describe("steps written in groups", () => {
+  type Step = { runId: string; spanId: string; spanType: string; second: number; costUsd?: number; latencyMs?: number; testTrace?: boolean; guardStop?: string; modelId?: string; sessionId?: string };
+  // Out of order, with a retry that recovers a failed run, a run that stays failed, a repeated step, a test trace and shared sessions.
+  const steps: Step[] = [
+    { runId: "recovered", spanId: "a1", spanType: "llm", second: 5, costUsd: 0.2, modelId: "m1", sessionId: "s1" },
+    { runId: "failed", spanId: "b1", spanType: "error", second: 6, costUsd: 0.1, sessionId: "s1" },
+    { runId: "recovered", spanId: "a2", spanType: "error", second: 7, sessionId: "s1" },
+    { runId: "recovered", spanId: "a1", spanType: "llm", second: 5, costUsd: 0.2, modelId: "m1", sessionId: "s1" },
+    { runId: "sample", spanId: "c1", spanType: "run_end", second: 1, testTrace: true },
+    { runId: "failed", spanId: "b2", spanType: "tool", second: 2, costUsd: 0.3, guardStop: "loop_stop", sessionId: "s2" },
+    { runId: "recovered", spanId: "a0", spanType: "run_end", second: 1, latencyMs: 9000, modelId: "m2", sessionId: "s1" },
+    { runId: "failed", spanId: "b3", spanType: "error", second: 9, sessionId: "s2" },
+    { runId: "open", spanId: "d1", spanType: "llm", second: 3, costUsd: 0.4 },
+  ];
+
+  const totalsAfter = async (groupSize: number | "single") => {
+    vi.useFakeTimers({ now: new Date("2026-01-15T00:00:00.000Z") });
+    try {
+      const t = convexTest(schema, modules);
+      const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+      const runSteps = steps.map(({ second, costUsd = 0, ...step }) => ({ ...step, costUsd, projectId, createdAt: `2026-01-02T00:00:${String(second).padStart(2, "0")}.000Z` }));
+      const sessionSteps = (group: typeof runSteps, created: boolean[]) => group.flatMap(({ sessionId, spanId, spanType, createdAt, costUsd }, index) => sessionId ? [{
+        projectId, sessionId, spanId, createdAt, costUsd, tags: [spanType], isNewTrace: created[index],
+        status: spanType === "error" ? "failed" as const : spanType === "run_end" ? "completed" as const : "running" as const,
+      }] : []);
+      // The month's counter starts with a backfill, so it is finished before the steps that are compared.
+      await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, projectId, runId: "earlier", spanId: "e1", spanType: "run_end", costUsd: 0, createdAt: "2026-01-01T00:00:00.000Z" });
+      vi.advanceTimersByTime(1);
+      await t.finishInProgressScheduledFunctions();
+      const created: boolean[] = [];
+      if (groupSize === "single") {
+        for (const step of runSteps) {
+          const run = await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, ...step });
+          created.push(run.created);
+          for (const session of sessionSteps([step], [run.created])) await t.mutation(api.sessions.upsertFromSpan, { serverSecret, ...session });
+        }
+      } else {
+        for (let start = 0; start < runSteps.length; start += groupSize) {
+          const group = runSteps.slice(start, start + groupSize);
+          const opened = await t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: group });
+          created.push(...opened);
+          await t.mutation(api.sessions.upsertFromSpans, { serverSecret, steps: sessionSteps(group, opened) });
+        }
+      }
+      return await t.run(async (ctx) => {
+        const checks = (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.name.includes("agentRuns"));
+        const plain = (rows: Record<string, unknown>[]) => rows.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !["_id", "_creationTime", "projectId", "failureCheck"].includes(key))));
+        return {
+          created,
+          runs: plain(await ctx.db.query("agentRuns").collect()),
+          sessions: plain(await ctx.db.query("sessions").collect()),
+          monthlySpans: (await ctx.db.query("monthlySpans").collect()).map((row) => [row.spans, row.complete]),
+          failureChecks: checks.map((job) => job.state.kind),
+          runsWithCheck: (await ctx.db.query("agentRuns").collect()).filter((run) => run.failureCheck !== undefined).map((run) => run.runId),
+        };
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  test("give the same runs, sessions, usage count and failure checks as one step at a time", async () => {
+    const single = await totalsAfter("single");
+    expect(single.runs.map((run) => [run.runId, run.status, run.spanCount, run.errorCount])).toEqual([
+      ["earlier", "completed", 1, undefined], ["recovered", "completed", 3, 1], ["failed", "failed", 3, 2], ["sample", "completed", 1, undefined], ["open", "running", 1, undefined],
+    ]);
+    expect(single.monthlySpans).toEqual([[8, true]]);
+    expect(single.failureChecks.length).toBeGreaterThan(0);
+    for (const groupSize of [2, 4, 50]) expect(await totalsAfter(groupSize)).toEqual(single);
+  });
+
+  test("sent again after a lost answer still say which step opened the run", async () => {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+    const group = ["a", "b"].map((spanId) => ({ projectId, runId: "r1", spanId, spanType: "llm", costUsd: 0, createdAt: "2026-01-02T00:00:00.000Z" }));
+    const write = () => t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: group });
+    expect(await write()).toEqual([true, false]);
+    expect(await write()).toEqual([true, false]);
+  });
+
+  test("are refused without the server secret", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret: "wrong", steps: [] })).rejects.toThrow();
+    await expect(t.mutation(api.sessions.upsertFromSpans, { serverSecret: "wrong", steps: [] })).rejects.toThrow();
+  });
 });

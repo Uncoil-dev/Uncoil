@@ -25,9 +25,10 @@ export function formatCost(usd: number | null | undefined) {
  * A summed cost, honest about steps whose cost is unknown: the known part, and that some is missing. Nothing known
  * reads "cost unknown"; a real zero with nothing missing stays $0.
  */
-export function costText(usd: number | null | undefined, unknownSteps: number | string | null | undefined) {
-  if (!(Number(unknownSteps) > 0)) return formatCost(usd);
-  return Number(usd) > 0 ? `${formatCost(usd)} + unknown` : "cost unknown";
+export function costText(usd: number | null | undefined, unknownSteps: number | string | null | undefined, format: (usd: number) => string = formatCost) {
+  const known = Number(usd) || 0;
+  if (!(Number(unknownSteps) > 0)) return format(known);
+  return known > 0 ? `${format(known)} + unknown` : "cost unknown";
 }
 
 /** The export column that says how much of a cost is missing. */
@@ -557,9 +558,11 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
   return best ? { spanId: best.spanId, reason: best.reason } : null;
 }
 
-/** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
-export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string }, failedCheck?: string) {
-  const status = runRecovered(row) ? "finished with failed steps" : Number(row.errorCount) > 0 ? "failed" : "succeeded";
+/** Accessible name for a trace row: its name (or short run id), whether it is running or failed, and when it started. */
+export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string; running?: number | boolean | string }, failedCheck?: string) {
+  const errors = Number(row.errorCount);
+  const status = runRunning(row) ? `running${errors > 0 ? ` with ${errors} failed ${errors === 1 ? "step" : "steps"}` : ""}`
+    : runRecovered(row) ? "finished with failed steps" : errors > 0 ? "failed" : "succeeded";
   const outcome = failedCheck ? `${status === "succeeded" ? "completed" : status}, failed check ${failedCheck}` : status;
   return `${row.traceName || row.runId.slice(0, 12)}, ${outcome}, ${formatTime(row.startedAt)}`;
 }
@@ -690,13 +693,24 @@ export function runRecovered(row: { recovered?: number | boolean | string }) {
   return Number(row.recovered) > 0 || row.recovered === true;
 }
 
-/** A run that ended failed: it has errors and no retry finished it. Runs without a recovered flag count as failed. */
-export function runEndedFailed(row: { errorCount: number | string; recovered?: number | boolean | string }) {
-  return Number(row.errorCount) > 0 && !runRecovered(row);
+/** The trace row's running flag: the run has not ended and was heard from in the last five minutes. */
+export function runRunning(row: { running?: number | boolean | string }) {
+  return Number(row.running) > 0 || row.running === true;
+}
+
+/** A run that ended failed: it has errors, it is not still going and no retry finished it. Runs without the flags count as failed. */
+export function runEndedFailed(row: { errorCount: number | string; recovered?: number | boolean | string; running?: number | boolean | string }) {
+  return Number(row.errorCount) > 0 && !runRecovered(row) && !runRunning(row);
+}
+
+/** One word for how a run stands, for lists that have no room for a badge. */
+export function runOutcome(row: Parameters<typeof runEndedFailed>[0]): "running" | "failed" | "recovered" | "ok" {
+  if (runRunning(row)) return "running";
+  return runEndedFailed(row) ? "failed" : runRecovered(row) ? "recovered" : "ok";
 }
 
 /** The run a compare view opens as the bad one (the first that ended failed) and the one it sets against it (the first without errors, else any other). */
-export function comparePair<T extends { runId: string; errorCount: number | string; recovered?: number | boolean | string }>(runs: T[]) {
+export function comparePair<T extends { runId: string; errorCount: number | string; recovered?: number | boolean | string; running?: number | boolean | string }>(runs: T[]) {
   const bad = runs.find(runEndedFailed) ?? runs[0]!;
   const good = runs.find((run) => Number(run.errorCount) === 0 && run.runId !== bad.runId) ?? runs.find((run) => run.runId !== bad.runId)!;
   return { bad, good };

@@ -78,6 +78,8 @@ async def my_agent(query: str):
     return "Final Answer"
 ```
 
+A call recorded outside a `@trace_agent` function is a run of its own. It counts as two steps toward your monthly limit: the call and the end of its run.
+
 ## Steps
 
 Inside a `@trace_agent` function, every step you record is linked to the step it ran in, so the trace graph
@@ -126,7 +128,41 @@ A timeout around the code that reads an async stream, such as `asyncio.wait_for`
 fire for it. A timeout inside the agent's own code raises `TimeoutError` and fails the run.
 
 A normal generator that nobody reads any more can show as running until Python cleans it up; that wait is not counted in its
-duration. Decorate the function that has the `yield` in it: a function that only returns another generator ends its run at once.
+duration.
+
+An agent that returns a stream made elsewhere stays one run too: a generator, a FastAPI or Starlette `StreamingResponse`, a
+Flask `Response` with a streamed body, or a Django `StreamingHttpResponse`.
+
+```python
+@app.post("/chat")
+@uncoil.trace_agent()
+async def chat(question: str):
+    return StreamingResponse(stream_model(question), media_type="text/event-stream")
+```
+
+You get the same response object back, with the same status, headers and chunks, and each chunk is passed on as it comes. The
+run's output is the text of the answer; for audio, images and other data it is the type and size. A tool that breaks while the
+answer is sent fails the run, and a closed browser tab cancels the agent's work and ends the run as completed with
+`cancelled: true`. A stream that nobody reads ends its run when Python drops it. On a host that may freeze your app after
+the answer, call `uncoil.flush()` before you return the stream, as in any other handler: the end of the answer then waits
+until the run's last spans are sent, for up to 2 seconds. The chunks are not delayed. If the reader leaves early nothing waits,
+so there those spans are only sent if the app runs again.
+
+Flask and Django work the same way, in sync and async views:
+
+```python
+@app.post("/chat")
+@uncoil.trace_agent()
+def chat():
+    return Response(stream_model(request.json["question"]), mimetype="text/event-stream")
+```
+
+A Flask view may also return the generator itself, alone or with a status and headers. Files from `send_file` and
+`FileResponse` are left alone, and their run ends at once.
+
+After `uncoil.flush()`, the end of the answer can wait for up to 2 seconds here too. When a normal (not async) view returns a
+response object, the wait comes while the server closes the response. Over HTTP/1.1 the visitor then usually has the whole
+answer already. Over HTTP/1.0, which some proxies use, the connection closes after the wait.
 
 ### Tools that run in parallel
 
@@ -174,7 +210,12 @@ except uncoil.StepLimitError:
 ### Spend Guard: cost cap, loop stop, kill switch
 
 Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
-wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
+wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, smolagents, LlamaIndex and Claude Agent integrations count too. LangGraph, smolagents and Claude Agent runs are stopped on their own (for Claude, pass `hooks=tracer.hooks()` as shown below). OpenAI Agents runs need the hook below. LlamaIndex runs cannot be stopped from its tracing: check `uncoil.current_guard().stopped` between your own calls. A run that finished anyway keeps its answer, unless another agent in the same run was stopped.
+
+Dollar caps on Claude agents need `calculate_cost` on the tracer. Claude reports the full output token count of a turn
+only with `include_partial_messages=True`; its own `max_budget_usd` option is a good second cap.
+A Claude turn counts once your code reads it from `watch()`, so a slow reader can miss a cost or token cap. After a
+failed tool Claude starts one more model turn, and the run ends at the next tool call.
 
 The OpenAI Agents SDK ignores errors from tracing processors, so raise the stop from its run hooks. Without them a
 limit is recorded and a warning printed, but the run goes on and returns its answer. A repeated tool call is noticed
@@ -422,15 +463,19 @@ async for message in tracer.watch(query(prompt="Hello", options=options), prompt
 
 Tool hooks record each tool call; each assistant turn is a model call with its token usage; the final result carries the run's cost and turn count. A stopped stream marks open steps cancelled.
 
-Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create` APIs,
-including streams; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async
+Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create`, `parse` and `stream`,
+including streams that are stopped early; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async
 context managers, text streams and final messages. Close streams when stopping early. Raw-response
 calls (`with_raw_response.create` for OpenAI chat, Responses and embeddings, and for Anthropic messages) are
 traced too, and you still get the raw response back. Other convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.
 
+For chat streams Uncoil asks the provider for token counts (`stream_options`). If the provider refuses that option, the call is
+sent once more exactly as you wrote it and recorded without tokens. A plain `create(stream=True)` hands you the extra last chunk
+with the counts, and its `choices` list is empty, so check `chunk.choices` before you read `chunk.choices[0]`.
+
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
-concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. `llamaindex_instrument()` registers span and event handlers on LlamaIndex's instrumentation dispatcher once per process: each query, retrieval, LLM call and tool call becomes a step linked to its parent, with the model name and token usage when the provider returns them. The smolagents callback records one run per agent run, a model step for each action or planning step, and a tool step for each tool call; reaching the step limit ends the run as failed. Pass `step_callbacks` as the dict the callback provides, so planning steps and the final answer are seen too. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
+concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. `llamaindex_instrument()` registers span and event handlers on LlamaIndex's instrumentation dispatcher once per process: each query, retrieval, LLM call and tool call becomes a step linked to its parent, with the model name and token usage when the provider returns them. A streamed answer, which LlamaIndex agents use, is one step that ends with the stream. For OpenAI the SDK asks for the token counts of streams (`stream_options`). OpenAI then sends one more piece at the end, with an empty `raw.choices`, so check that list before you read `raw.choices[0]`. `llamaindex_instrument(stream_usage=False)` turns this off, and streamed steps then have no tokens or cost. For other servers behind `OpenAI` or `OpenAILike`, pass `additional_kwargs={"stream_options": {"include_usage": True}}` to the LLM if the server supports it. The smolagents callback records one run per agent run, a model step for each action or planning step, and a tool step for each tool call; reaching the step limit ends the run as failed. Pass `step_callbacks` as the dict the callback provides, so planning steps and the final answer are seen too. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. A run that raises, or that hits a turn limit no error handler answers, is a failed run; one that recovers from a failure is not, and a streamed run you cancel ends as completed with `cancelled: true`. With `trace_include_sensitive_data=False` error texts that can hold private data are left out. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
 Provider packages remain optional; newer framework extras may require a newer Python than the core SDK.
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.
@@ -441,7 +486,8 @@ public list prices or your project's saved prices when the span arrives. Supply
 `provider`, `model`, `input_tokens`, `output_tokens`, and raw `usage` (including cache details).
 Missing usage is not estimated. Telemetry failures do not change provider results or exceptions.
 
-Anthropic total input tokens include uncached input plus cache reads and cache writes; the original
+Anthropic total input tokens include uncached input plus cache reads and cache writes, also through
+LangChain, LlamaIndex or the Claude Agent SDK; the original
 usage breakdown remains in metadata for rate-card calculations. See the [provider’s token breakdown](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
 
 ## Framework one-liners
@@ -527,10 +573,10 @@ The variable is read when the client is created. Spans sent this way carry `cont
 
 ## Sending spans in the background
 
-Spans are queued and sent from a background thread, so tracing never waits on the network. When the program exits, queued spans are sent for up to 5 seconds, or until Uncoil accepts nothing for two seconds. If some are still waiting then, the SDK prints how many. Pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
+Spans are queued and sent from up to 8 background threads, so tracing never waits on the network. When a run goes over your plan's spans per minute, the rest wait and are sent when the minute is over; `on_error` gets one `rate_limited` error. A program that ends during that pause does not wait for it. When the program exits, queued spans are sent for up to 5 seconds, or until Uncoil accepts nothing for two seconds. If some are still waiting then, the SDK prints how many. Pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
 
 ```python
-uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.
+uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting, at once when the pause for the per-minute limit is longer than the timeout.
 ```
 
 Spans survive crashes and outages. Each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool="/path"` to choose the folder, and `spool=False` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.

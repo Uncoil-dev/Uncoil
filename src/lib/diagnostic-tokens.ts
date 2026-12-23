@@ -1,6 +1,6 @@
 const TOKEN = /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\d{4}-\d{2}-\d{2}/gi;
 const WORD = /[A-Za-z0-9_-]/;
-const SECRET_CONTEXT = /(?:[\w-]*(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|signature|sig)["']?\s*[:=]\s*["']?(?:(?:Bearer|Basic)\s+)?|\b(?:Bearer|Basic)\s+|:\/\/[^\s/?#@]*:)$/i;
+const SECRET_CONTEXT = /(?:(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|signature|sig)["']?\s*[:=]\s*["']?(?:(?:Bearer|Basic)\s+)?|\b(?:Bearer|Basic)\s+|:\/\/[^\s/?#@]*:)$/i;
 
 function validDate(token: string) {
   const [year, month, day] = token.split("-").map(Number);

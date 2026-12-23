@@ -11,10 +11,9 @@ import { recordJobRun } from "@/lib/job-health";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
 import { redactErrorText } from "./redaction.ts";
+import { noErrorMessage } from "./run-failed-message.ts";
 import { runRetention } from "@/lib/retention-job";
 import { convexSiteUrl } from "./convex-site-url.ts";
-
-type EvaluationAlert = { projectId: string; runId: string; type: string; message: string; triggeredAt: string };
 
 /**
  * Puts a job that ran out of retries into the owner's error digest. Without this a lost span or alert
@@ -53,13 +52,13 @@ export const processSpan = inngest.createFunction(
       });
     }
 
-    const evaluation = await step.run("online-evaluation", async () => {
+    // Convex saves the scores and sends any monitor alert they cause in the same transaction, so there is nothing to send from here.
+    await step.run("online-evaluation", async () => {
       const convexSite = convexSiteUrl();
       const evaluationSecret = process.env.EVALUATION_INTERNAL_SECRET;
       if (!convexSite || !evaluationSecret || !span.spanId) return { skipped: true };
       // Projects with no online evaluators are remembered for a minute, so most spans never call Convex here.
       if (noEvaluatorsCache.get(span.projectDocId)) return { skipped: true, reason: "no-evaluators" };
-      let alerts: EvaluationAlert[] = [];
       try {
         // A project's own model connection grades on its own key, so it is not held to the Free daily AI check limit.
         // Projects without a connection are remembered for a minute, so most spans skip the lookup.
@@ -95,9 +94,8 @@ export const processSpan = inngest.createFunction(
           if (response.status >= 500) throw new Error(`Online evaluation returned ${response.status}`);
         }
         if (response.ok) {
-          const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string }>; alerts?: EvaluationAlert[] } | null;
+          const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string }> } | null;
           if (body?.noEvaluators) noEvaluatorsCache.set(span.projectDocId, true);
-          alerts = body?.alerts ?? [];
           const tinybird = await import("@/lib/tinybird");
           for (const result of body?.results ?? []) {
             if (!result.resultId || !result.evaluatorId || !result.scoreName || result.value === undefined) continue;
@@ -105,21 +103,13 @@ export const processSpan = inngest.createFunction(
             await tinybird.ingestEvaluationScore({ scoreId: result.resultId, projectId: span.projectDocId, traceId: span.runId, evaluatorId: result.evaluatorId, scoreName: result.scoreName, dataType, valueNumeric: typeof result.value === "number" ? result.value : 0, valueBoolean: typeof result.value === "boolean" ? result.value : false, valueCategorical: typeof result.value === "string" ? result.value : "", status: result.status ?? "passed", modelId: span.modelId ?? "", environment: span.environment ?? "", createdAt: new Date().toISOString() }).catch((error) => console.error("Evaluation score was not stored", { runId: span.runId, spanId: span.spanId, evaluatorId: result.evaluatorId, error }));
           }
         }
-        return { skipped: false, status: response.status, alerts };
+        return { skipped: false, status: response.status };
       } catch (error) {
         console.error("Online evaluation failed", { runId: span.runId, spanId: span.spanId, error });
         // Timeouts, network errors and 5xx responses are rethrown so the step retries instead of dropping the evaluation.
         throw error;
       }
     });
-
-    // Sending is its own step: if it fails, Inngest retries only the send and does not repeat the evaluation call.
-    const evaluationAlerts = "alerts" in evaluation ? evaluation.alerts ?? [] : [];
-    if (evaluationAlerts.length > 0) {
-      await step.run("send-evaluation-alerts", async () => {
-        for (const alert of evaluationAlerts) await inngest.send({ name: "uncoil/alert.triggered", data: alert });
-      });
-    }
 
     await step.run("check-thresholds", async () => {
       // The per-run cost limit used to be checked here with two Convex reads per span. Those reads ran
@@ -150,7 +140,7 @@ export const processSpan = inngest.createFunction(
  */
 function failedRunMessage(span: { runId?: unknown; errorType?: unknown; errorMessage?: unknown }): string {
   const text = [span.errorType, span.errorMessage].map((part) => (typeof part === "string" ? part.trim() : "")).filter(Boolean).join(": ");
-  if (!text) return `Run ${String(span.runId)} encountered an error span.`;
+  if (!text) return noErrorMessage(String(span.runId));
   const shown = redactErrorText(text);
   return shown.length > 500 ? `${shown.slice(0, 499)}…` : shown;
 }

@@ -26,7 +26,7 @@ let checkSql: string[] = [];
 function answer({ group, release }: { group: string | null; release: string | null }) {
   checkSql = [];
   tinybirdRows.mockImplementation(async (sql: string) => {
-    if (sql.includes("ORDER BY createdAt, spanId LIMIT 1")) return group ? [{ id: group }] : [];
+    if (sql.includes("AS id FROM spans")) return group ? [{ id: group }] : [];
     if (sql.includes("min(createdAt) AS first")) return [{ first: release ?? "1970-01-01 00:00:00", n: release ? 3 : 0 }];
     if (sql.includes("count() OVER () AS cohorts")) return [{ environment: "prod", traceName: "agent", operation: '["search",""]', cohorts: 1 }];
     checkSql.push(sql);

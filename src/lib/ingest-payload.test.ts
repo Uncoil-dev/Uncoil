@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { validatePayload } from "./ingest-payload.ts";
+import { validatePayload, withoutFalseRunFailure } from "./ingest-payload.ts";
 
 test("the HTTP snippet on the site posts a span that ingest accepts", () => {
   const source = readFileSync(new URL("../components/marketing/company/code-tabs.tsx", import.meta.url), "utf8");
@@ -118,4 +118,30 @@ test("the deploymentId the SDKs send is kept in metadata", () => {
     ok: false,
     error: "deploymentId must be a string of at most 128 characters",
   });
+});
+
+test("a failed try from an older SDK ends the run only when no other model is certain to follow", () => {
+  const send = (model: string, policy: object | string, extra: object = {}) => {
+    const result = validatePayload({
+      spanId: "s", runId: "r", spanType: "error", createdAt: "2026-01-01T00:00:05.000Z", latencyMs: 4000, input: "hi", output: "model down", ...extra,
+      metadata: { orchestrationError: true, orchestrationModel: model, orchestrationOriginalModel: "a", orchestrationPolicy: typeof policy === "string" ? policy : JSON.stringify(policy) },
+    });
+    assert.ok(result.ok);
+    return withoutFalseRunFailure(result.payload);
+  };
+  const chain = { enforcementMode: "observe", fallbackChain: ["a", "b"], maxCostPerRun: null };
+  const followed = send("a", chain);
+  assert.equal(followed.spanType, "llm_call");
+  assert.equal(followed.errorType, "Error");
+  assert.equal(followed.createdAt, "2026-01-01T00:00:01.000Z");
+  const endless = send("a", chain, { latencyMs: 9e15 });
+  assert.deepEqual([endless.spanType, endless.createdAt], ["llm_call", "2026-01-01T00:00:05.000Z"], "an impossible duration leaves the time alone");
+  assert.equal(send("a", { ...chain, enforcementMode: "enforce" }).spanType, "llm_call");
+  assert.equal(send("a", { ...chain, maxCostPerRun: 1 }).spanType, "llm_call");
+
+  assert.equal(send("b", chain).spanType, "error", "last model");
+  assert.equal(send("a", { ...chain, fallbackChain: [] }).spanType, "error", "no fallback");
+  assert.equal(send("a", { ...chain, enforcementMode: "enforce", maxCostPerRun: 1 }).spanType, "error", "a cap may refuse the next model");
+  assert.equal(send("a", "{cut").spanType, "error", "unreadable policy");
+  assert.equal(send("a", chain, { errorType: "Error" }).spanType, "error", "newer SDK");
 });

@@ -380,6 +380,8 @@ describe("formatVerify", () => {
     expect(formatVerify({ ...base, status: "better", latestRunFailed: false })).not.toContain("latest run failed");
     // Already part of the verdict, so it is not said twice.
     expect(formatVerify({ ...base, status: "still_failing", latestRunFailed: true })).not.toContain("The latest run failed this way.");
+    expect(formatVerify({ ...base, status: "too_early" })).toContain("fewer than 20 runs");
+    expect(formatVerify({ ...base, status: "too_early", runningAfter: 2 })).toContain("Too early to tell: 2 runs that hit it are still running.");
   });
 
   it("says runs recover when a retry saved every run since, without calling it a fresh failure", () => {

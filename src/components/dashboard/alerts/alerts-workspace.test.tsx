@@ -25,6 +25,19 @@ describe("alerts page", () => {
     expect(await renderAlerts({})).not.toContain('aria-label="New alert rule"');
   });
 
+  it("asks about error text with a ticked box on a new rule, and shows what a saved rule does", async () => {
+    overview.planTier = "pro";
+    expect(await renderAlerts({ view: "create" })).toMatch(/<input type="checkbox"[^>]*checked=""[^>]*\/><span><span class="block">Include the error text/);
+    const base = { metric: "failed_runs", threshold: 5, windowMinutes: 60, emailTo: [], hasSlack: false, value: 1, series: [1, 2], enabled: true, state: "ok" };
+    overview.rules = [{ ...base, _id: "a", name: "Old" }, { ...base, _id: "b", name: "New", includeError: true }, { ...base, _id: "c", name: "Spend", metric: "cost_usd" }];
+    const html = await renderAlerts({});
+    overview.rules = [];
+    expect(html).toMatch(/aria-label="Include error text in messages from New"[^>]*checked=""/);
+    expect(html).toContain('messages from Old"');
+    expect(html).not.toMatch(/messages from Old"[^>]*checked/);
+    expect(html).not.toContain("messages from Spend");
+  });
+
   it("shows the upgrade prompt instead of the form on the Free plan", async () => {
     overview.planTier = "free";
     const html = await renderAlerts({ view: "create" });

@@ -159,6 +159,22 @@ def test_anthropic_chat_model_in_a_graph_reports_usage(provider, ingest, client)
     assert (call["inputTokens"], call["outputTokens"]) == (18, 3)
 
 
+CLAUDE_CACHE = {"cache_read_input_tokens": 4000, "cache_creation_input_tokens": 3000}
+CLAUDE_CACHE_BY_LIFETIME = {**CLAUDE_CACHE, "cache_creation": {"ephemeral_5m_input_tokens": 2000, "ephemeral_1h_input_tokens": 1000}}
+
+
+@pytest.mark.parametrize("cache", [CLAUDE_CACHE, CLAUDE_CACHE_BY_LIFETIME])
+@pytest.mark.parametrize("stream", [False, True])
+def test_claude_cached_tokens_are_counted_once_in_the_input(provider, ingest, client, cache, stream):
+    provider.queue({**text("hello", 8000, 1000), "usage": cache})
+    uncoil.init(client=client)
+    model = lc_anthropic.ChatAnthropic(model="mock-claude", base_url=provider.url, api_key="k", max_retries=0)
+    list(model.stream("hi")) if stream else model.invoke("hi")
+    assert client.flush(10) and not ingest.rejected
+    call, = ingest.received
+    assert (call["inputTokens"], call["outputTokens"]) == (15000, 1000)
+
+
 def test_run_inside_trace_agent_nests_under_the_agent_and_carries_the_session(provider, ingest, client):
     provider.queue(text("done", 9, 2))
     uncoil.init(client=client)

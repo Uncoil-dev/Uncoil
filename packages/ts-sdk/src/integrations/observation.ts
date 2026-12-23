@@ -49,9 +49,13 @@ export function observation(
     reportOnly?: boolean;
     /** The framework fills in the input after the step has started; `finish` takes it. */
     lateInput?: boolean;
+    /** The trace this step belongs to, for frameworks whose callbacks may run outside it. */
+    context?: ReturnType<typeof currentTraceContext>;
+    /** The integration checks and counts this step with the guard itself. */
+    ownGuard?: boolean;
   },
 ) {
-  const context = currentTraceContext(),
+  const context = scope?.context ?? currentTraceContext(),
     inheritedRun = currentRunId();
   const implicit = !scope && inheritedRun === "unknown";
   const runId = scope?.runId ?? (implicit ? randomUUID() : inheritedRun);
@@ -61,7 +65,7 @@ export function observation(
   // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
   // Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
   // enclosing agent, trace and chain spans are not steps.
-  const countsAsStep = !scope || (!scope.root && (scope.type === "llm_call" || scope.type === "tool_call"));
+  const countsAsStep = !scope || (!scope.root && !scope.ownGuard && (scope.type === "llm_call" || scope.type === "tool_call"));
   const guard = countsAsStep ? context?.guard : undefined;
   const scopedTool = scope?.type === "tool_call";
   const guardStep: GuardStep = {
@@ -103,7 +107,8 @@ export function observation(
     usage(raw: Record<string, unknown> = {}, actualModel = model) {
       data.modelId = actualModel;
       data.inputTokens = Number(raw.input_tokens ?? raw.prompt_tokens ?? 0);
-      if (provider === "anthropic") data.inputTokens += Number(raw.cache_creation_input_tokens ?? 0) + Number(raw.cache_read_input_tokens ?? 0);
+      // Claude reports cached tokens beside input_tokens, not inside it.
+      if (provider === "anthropic" || provider === "claude-agent-sdk") data.inputTokens += Number(raw.cache_creation_input_tokens ?? 0) + Number(raw.cache_read_input_tokens ?? 0);
       data.outputTokens = Number(
         raw.output_tokens ?? raw.completion_tokens ?? 0,
       );
@@ -128,11 +133,11 @@ export function observation(
     token() {
       data.ttftMs ??= Date.now() - start;
     },
-    /** `guardFacts` is for the run's guard only and is not recorded: the late input, and whether the error hides its cause. */
-    finish(output?: unknown, error?: unknown, cancelled = false, guardFacts: { input?: unknown; vagueError?: boolean } = {}) {
+    /** `facts` are not recorded as such: the late input and whether the error hides its cause are for the run's guard, and `endedAt` is when the step ended if that was before now. */
+    finish(output?: unknown, error?: unknown, cancelled = false, facts: { input?: unknown; vagueError?: boolean; endedAt?: number } = {}) {
       if (ended) return;
       ended = true;
-      data.latencyMs = Date.now() - start;
+      data.latencyMs = (facts.endedAt ?? Date.now()) - start;
       data.output =
         options.captureOutput === false ? "[not captured]" : (output ?? "");
       if (error !== undefined || cancelled) {
@@ -146,11 +151,11 @@ export function observation(
         );
       }
       data.metadata = { ...withErrorCode(data.metadata, error), cancelled };
-      if (guardFacts.input !== undefined) guardStep.input = guardFacts.input;
+      if (facts.input !== undefined) guardStep.input = facts.input;
       if (scope?.reportOnly && error === undefined && !cancelled) guard?.noteOutran(guardStep.type);
       guard?.afterStep(guardStep, {
         costUsd: data.costUsd, inputTokens: data.inputTokens, outputTokens: data.outputTokens, output,
-        error: error ?? (cancelled ? new Error("cancelled") : undefined), vagueError: guardFacts.vagueError,
+        error: error ?? (cancelled ? new Error("cancelled") : undefined), vagueError: facts.vagueError,
       }, reserved);
       if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";
       safeSend(data);

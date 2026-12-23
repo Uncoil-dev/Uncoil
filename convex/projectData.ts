@@ -63,6 +63,13 @@ const PURGE_ONLY_TABLES = {
   resolvedErrorGroups: "by_projectId_and_signature",
   // Mirrors agentRuns.keepUntil, which the export already carries.
   keptRuns: "by_projectId_and_keepUntil",
+  // Counters behind alert rules and cost budgets, derived from agentRuns.
+  alertStats: "by_projectId_and_start_and_environment",
+  alertDurations: "by_projectId_and_start_and_environment",
+  spendDays: "by_projectId_and_day_and_environment",
+  alertEvents: "by_projectId",
+  alertStatsState: "by_projectId",
+  waitingFeedback: "by_projectId_and_shard",
   // When data last arrived, for live dashboard refresh.
   projectActivity: "by_projectId",
 } as const;

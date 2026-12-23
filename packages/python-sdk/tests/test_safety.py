@@ -645,14 +645,14 @@ def test_memory_stays_bounded_when_the_host_never_answers():
             client.ingest(spanType="llm_call", runId="r", input="x")
         grown = tracemalloc.get_traced_memory()[0] - before
         assert client._queue.qsize() <= client.MAX_QUEUED_SPANS
-        assert len(posts) <= 1
+        assert len(posts) <= client.MAX_SENDERS
         assert any(e.code == "queue_full" for e in seen)
         assert grown < 50 * 1024 * 1024
     finally:
         tracemalloc.stop()
         release.set()
     assert client.flush(timeout=30)
-    assert threading.active_count() <= threads_before + 1
+    assert threading.active_count() <= threads_before + client.MAX_SENDERS
 
 @pytest.mark.parametrize("env", [
     {"UNCOIL_HOST": "not a url"},
@@ -705,12 +705,17 @@ def step():
 def agent_stream():
     yield
 
-steps = step
+@uncoil.trace_agent(client=client, name="left")
+def returned_stream():
+    return (letter for letter in "ab")
+
+steps, read = step, True
 
 def abandon():
     # The error and this frame refer to each other, so only the garbage collector can end the step.
     stream = steps()
-    next(stream)
+    if read:
+        next(stream)
     try:
         raise ValueError
     except ValueError as error:
@@ -725,7 +730,7 @@ def run_script(code, first=""):
     return done.stdout.split()
 
 
-@pytest.mark.parametrize("left", ["step", "agent_stream"])
+@pytest.mark.parametrize("left", ["step, True", "agent_stream, True", "returned_stream, True", "returned_stream, False"])
 @pytest.mark.parametrize("threshold", [50, 97])
 def test_a_step_ended_by_the_garbage_collector_does_not_crash_python(threshold, left):
     # Up to Python 3.11 this ended the whole process: the collector ran in the middle of setting a context variable.
@@ -734,7 +739,7 @@ def test_a_step_ended_by_the_garbage_collector_does_not_crash_python(threshold, 
 def agent():
     return "x"
 
-steps = {left}
+steps, read = {left}
 gc.set_threshold({threshold})
 for _ in range(400):
     abandon()

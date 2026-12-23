@@ -87,7 +87,7 @@ function howToCheck(failing: FixPromptSpan, loopSentence: boolean, ruleCheck?: s
   if (loopSentence) lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
   if (ruleCheck) lines.push(clean(ruleCheck));
   else if (!loopSentence) lines.push(`Repeat the same request with every call that changes data mocked, and confirm ${name} no longer fails.`);
-  lines.push(`After ${RUNS_BEFORE_VERDICT} more runs, run \`uncoil verify\` with the run id below to see whether the failure stopped.`);
+  lines.push(`When the fix is live, save a note with the run id below: \`npx @uncoil.dev/sdk fix <run id> "what you changed"\`. This works in Python projects too. After ${RUNS_BEFORE_VERDICT} more runs, call \`check_fix\` with the same run id to compare the runs before and after it. It is one of the Uncoil trace tools: https://www.uncoil.dev/docs/coding-agent-trace-tool`);
   return lines.map((line) => `- ${line}`).join("\n");
 }
 /** The rule-based cause and fix for this error, when a rule matches. Nothing is guessed when none does. */

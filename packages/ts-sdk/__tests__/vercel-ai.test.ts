@@ -102,6 +102,32 @@ describe("uncoilMiddleware wrapStream", () => {
   });
 });
 
+describe("uncoilMiddleware cached tokens", () => {
+  const anthropic = { anthropic: { cacheCreationInputTokens: 3 } };
+  it.each([
+    ["AI SDK v5 Claude", "anthropic.messages", { inputTokens: 8, outputTokens: 5, cachedInputTokens: 4 }, anthropic],
+    ["AI SDK v5 Claude on Vertex", "vertex.anthropic.messages", { inputTokens: 8, outputTokens: 5, cachedInputTokens: 4 }, anthropic],
+    ["AI SDK v5 Bedrock", "amazon-bedrock", { inputTokens: 8, outputTokens: 5, cachedInputTokens: 4 }, { bedrock: { usage: { cacheWriteInputTokens: 3 } } }],
+    ["AI SDK v4 Claude", "anthropic.messages", { promptTokens: 8, completionTokens: 5 }, { anthropic: { cacheCreationInputTokens: 3, cacheReadInputTokens: 4 } }],
+    ["AI SDK v6 Claude, total included", "anthropic.messages", { inputTokens: { total: 15, noCache: 8, cacheRead: 4, cacheWrite: 3 }, outputTokens: { total: 5 } }, anthropic],
+  ])("counts them once in the input: %s", async (_name, provider, usage, providerMetadata) => {
+    const claude = { provider, modelId: "claude-test" };
+    await middleware().wrapGenerate({ model: claude, params: {}, doGenerate: async () => ({ text: "hi", usage, providerMetadata }) });
+    const streamed = await middleware().wrapStream({ model: claude, params: {}, doStream: streamOf([{ type: "finish", usage, providerMetadata }]) });
+    await drain(streamed.stream);
+    await flush();
+    expect(llmSpans()).toHaveLength(2);
+    for (const span of llmSpans())
+      expect(span).toMatchObject({ inputTokens: 15, outputTokens: 5, metadata: { usage: { input_token_details: { cache_read: 4, cache_write: 3 } } } });
+  });
+
+  it("does not add them for OpenAI, whose input already has them", async () => {
+    await middleware().wrapGenerate({ model, params: {}, doGenerate: async () => ({ text: "hi", usage: { inputTokens: 15, outputTokens: 5, cachedInputTokens: 4 } }) });
+    await flush();
+    expect(llmSpans()[0]).toMatchObject({ inputTokens: 15, outputTokens: 5 });
+  });
+});
+
 describe("uncoilMiddleware wrapGenerate", () => {
   it("maps promptTokens and completionTokens to input and output tokens", async () => {
     await middleware().wrapGenerate({

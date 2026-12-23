@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./functions";
 import type { Doc } from "./_generated/dataModel";
 import { roleCanChange } from "./memberRoles";
+import { unknownCostSteps } from "../src/lib/hub-summary";
 
 function orgField(identity: unknown, camel: "orgId" | "orgRole", snake: "org_id" | "org_role") {
   const value = (identity as Record<string, unknown>)[camel] ?? (identity as Record<string, unknown>)[snake];
@@ -191,6 +192,7 @@ export const resolve = query({
       status: run.status,
       spanCount: run.spanCount,
       totalCostUsd: run.totalCostUsd,
+      unknownCostSteps: unknownCostSteps([run]),
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
       primaryModel: run.primaryModel,

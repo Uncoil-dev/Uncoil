@@ -4,11 +4,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
+import { costBreakdown, getCostByUser, getDailyCosts, getRunSummary, listTraces, traceActivity, traceAgentPaths, traceAgentTable, traceGroupComparison, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { redactString } from "./redaction";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
+import { runOutcome } from "@/components/dashboard/tracing/format";
 import { encodeValues } from "@/components/dashboard/tracing/facet-filter";
 import { stackSeries } from "./cost-breakdown";
 
@@ -120,7 +121,7 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,parentSpanId,errorType,errorMessage,createdAt) VALUES ${[
       row("a", "nested", "", "Error", "Agent gave up", 9), row("b", "nested", "a", "Error", "Order not found", 8),
       // The wrapper step is written last but its child is where the run broke.
-      row("c", "late-parent", "", "Error", "Agent gave up", 3), row("d", "late-parent", "c", "Error", "Card declined", 4),
+      row("c", "late-parent", "", "Error", "Agent gave up", 13), row("d", "late-parent", "c", "Error", "Card declined", 14),
       row("e", "type-only", "", "TimeoutError", "", 5), row("f", "clean", "", "", "", 2),
       row("g", "trace", "", "ValueError", `Traceback (most recent call last):\\n${"  frame\\n".repeat(600)}ValueError: no rooms\\n`, 6),
       row("h", "long", "", "Error", `Rejected ${"word ".repeat(797)}for jane.doe@example.com ${"word ".repeat(900)}`, 7),
@@ -161,9 +162,13 @@ describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
     step("f1root", "f1", "error", "", 900);
     step("f1child", "f1", "error", "f1root", 50);
     step("f2ok", "f2", "tool", "f2root", 50, "mixed", "b");
-    step("f2root", "f2", "error", "", 900, "mixed", "b");
-    step("r1err", "r1", "error", "r1root", 50);
-    step("r1end", "r1", "run_end", "", 900);
+    // An earlier turn of the same run closed well, and a step of the next turn failed ten seconds later.
+    step("f2root", "f2", "run_end", "", 900, "mixed", "b");
+    step("f2late", "f2", "error", "f2turn", 50, "mixed", "b", second - 20);
+    // The root runs from 0.900 s to 2.950 s and the error inside it from 1.150 s to 2.250 s. Starts are stored in whole
+    // seconds, so by start plus latency the root ends at 2.050 s, before the error at 2.100 s.
+    step("r1err", "r1", "error", "r1root", 1100, "mixed", "a", second - 29);
+    step("r1end", "r1", "run_end", "", 2050);
     step("r2err", "r2", "error", "r2root", 50);
     step("r2end", "r2", "run_end", "", 900);
     step("clean", "clean", "run_end", "", 100);
@@ -171,8 +176,9 @@ describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
     step("onlyend", "only", "run_end", "", 900, "recovered", "");
     step("otherend", "f1", "run_end", "", 999, "else", "a", second - 30, "outcome_other");
     step("outsideend", "f1", "run_end", "", 999, "mixed", "a", second + 7200);
-    step("auxerr", "auxfail", "tool", "auxroot", 50, "aux", "", second - 30, "outcome_aux", "Timeout");
-    step("auxroot", "auxfail", "llm", "", 900, "aux", "needle", second - 30, "outcome_aux");
+    // No closing step, so it only counts as failed once it has been quiet for five minutes.
+    step("auxerr", "auxfail", "tool", "auxroot", 50, "aux", "", second - 600, "outcome_aux", "Timeout");
+    step("auxroot", "auxfail", "llm", "", 900, "aux", "needle", second - 600, "outcome_aux");
     step("auxrecovererr", "auxrecover", "error", "auxrecoverroot", 50, "aux", "", second - 30, "outcome_aux");
     step("auxrecoverend", "auxrecover", "run_end", "", 900, "aux", "", second - 30, "outcome_aux");
     step("auxeval", "auxeval", "error", "", 900, "eval", "eval-user", second - 30, "outcome_aux");
@@ -184,7 +190,7 @@ describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
     const list = await listGroups(project, "session", groupFilters());
     expect(list.rows.find((r) => r.id === "mixed")).toMatchObject({ runs: 5, failedRuns: 2, others: 2 });
     expect(list.stats).toMatchObject({ groups: 2, runs: 6, failedRuns: 2, groupsWithErrors: 1 });
-    expect(list.rows.find((r) => r.id === "mixed")).toMatchObject({ spanCount: 9, inputTokens: 90, outputTokens: 45, totalCostUsd: 4.5 });
+    expect(list.rows.find((r) => r.id === "mixed")).toMatchObject({ spanCount: 10, inputTokens: 100, outputTokens: 50, totalCostUsd: 5 });
     const detail = await groupDetail(project, "session", "mixed", (second + 1) * 1000);
     expect(detail.row).toMatchObject({ runs: 5, failedRuns: 2 });
     expect(detail.siblings.map((r) => [r.id, r.failedRuns]).sort()).toEqual([["a", 1], ["b", 1]]);
@@ -220,6 +226,111 @@ describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
     // auxfail's root step names the user "needle", so only auxrecover has no user.
     const users = await listGroups("outcome_aux", "user", groupFilters());
     expect(users.untagged).toMatchObject({ runs: 1, failedRuns: 0 });
+  });
+});
+
+describe.skipIf(!url)("runs that started before the time range against ClickHouse", () => {
+  const project = "started_earlier_fixture";
+  const second = Math.floor(Date.now() / 1000);
+  // [run, seconds ago it started, type, parent, error, latency ms, span id]. The range is the last hour.
+  const steps: Array<[string, number, string, string, string, number, string]> = [
+    // The root failed a moment ago. Inside the range a step failed and a later one went well.
+    ["failed-now", 4000, "error", "", "Boom", 3_990_000, "a1"], ["failed-now", 60, "tool", "a1", "Boom", 100, "a2"], ["failed-now", 50, "llm", "a1", "", 9000, "a3"],
+    ["failed-quiet", 5000, "error", "", "Boom", 4_100_000, "b1"], ["failed-quiet", 1000, "tool", "b1", "Boom", 100, "b2"], ["failed-quiet", 950, "llm", "b1", "", 9000, "b3"],
+    ["finished", 4000, "run_end", "", "", 3_990_000, "c1"], ["finished", 60, "llm", "c1", "", 100, "c2"],
+    ["finished-saved", 4000, "run_end", "", "", 3_990_000, "d1"], ["finished-saved", 60, "tool", "d1", "Boom", 100, "d2"],
+    // Nothing closed this one, and an end from before the range does not close what came after it.
+    ["still-going", 4000, "llm", "e1", "", 100, "e2"], ["still-going", 60, "llm", "e1", "", 100, "e3"],
+    ["next-turn", 7200, "run_end", "", "", 100, "f1"], ["next-turn", 60, "llm", "f2", "", 100, "f3"],
+  ];
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,parentSpanId,sessionId,traceName,errorType,createdAt) VALUES ${steps.map(([id, ago, type, parent, err, latency, span]) =>
+      `('${span}','${id}','${project}','${type}',${latency},'${parent}','s','agent','${err}',toDateTime(${second - ago}))`).join(",")}`);
+  });
+
+  it("reads how the run ended, although the closing step is stored before the range", async () => {
+    const range = { from: String((second - 3600) * 1000), to: String((second + 60) * 1000) };
+    const filters = parseTraceFilters(new URLSearchParams({ ...range, pageSize: "50" }), (second + 60) * 1000);
+    const { rows } = await listTraces(project, filters);
+    expect(Object.fromEntries(rows.map((row) => [row.runId, runOutcome(row)]))).toEqual({
+      "failed-now": "failed", "failed-quiet": "failed", finished: "ok", "finished-saved": "recovered", "still-going": "running", "next-turn": "running",
+    });
+    expect(await traceStats(project, filters)).toMatchObject({ traces: 6, errors: 2, recovered: 1, runningTraces: 2 });
+    expect((await traceErrorGroups(project, filters)).groups).toMatchObject([{ traces: 3, recoveredTraces: 1, runningTraces: 0 }]);
+    expect((await costBreakdown(project, filters)).totals).toMatchObject({ erroredTraces: 2 });
+    expect((await listGroups(project, "session", parseGroupFilters(new URLSearchParams(range), (second + 60) * 1000))).rows).toMatchObject([{ runs: 6, failedRuns: 2 }]);
+  });
+});
+
+describe.skipIf(!url)("running, quiet and ended runs against ClickHouse", () => {
+  const project = "running_fixture";
+  const second = Math.floor(Date.now() / 1000);
+  const filters = (extra: Record<string, string> = {}) => parseTraceFilters(new URLSearchParams({ from: String((second - 3600) * 1000), to: String((second + 60) * 1000), ...extra }), (second + 60) * 1000);
+  const hex = (n: number) => n.toString(16).padStart(16, "0");
+  // [run, seconds ago it started, type, parent, error, latency ms, span id]
+  const steps: Array<[string, number, string, string, string, number, string]> = [
+    // Still going: an SDK tool step failed, and an OpenTelemetry step failed inside its run.
+    ["sdk-live", 60, "tool", "root", "Boom", 100, "a1"], ["sdk-live", 30, "llm", "root", "", 900, "a2"],
+    ["otel-live", 60, "error", hex(1), "Boom", 100, hex(2)], ["otel-live", 30, "llm", hex(1), "", 900, hex(3)],
+    // The last step failed, but nothing says the run is over yet.
+    ["just-failed", 20, "tool", "root", "Boom", 100, "b1"],
+    // A clean run that is going.
+    ["clean-live", 20, "llm", "root", "", 100, "c1"],
+    // Ended with an error seconds ago: an SDK root, an SDK error step that ends its run, an OpenTelemetry root.
+    ["root-failed", 20, "error", "", "Boom", 100, "d1"], ["sdk-stopped", 20, "error", "root", "Boom", 100, "e1"], ["otel-failed", 20, "error", "", "Boom", 100, hex(4)],
+    // Quiet: died on a failed step, or went on after one and then stopped sending.
+    ["died", 900, "llm", "root", "", 100, "f1"], ["died", 890, "tool", "root", "Boom", 100, "f2"],
+    ["went-on", 900, "tool", "root", "Boom", 100, "g1"], ["went-on", 890, "llm", "root", "", 100, "g2"],
+    // Both ends fall in the same second, so the order is unknown and the failure is kept.
+    ["unclear", 900, "tool", "root", "Boom", 100, "h1"], ["unclear", 900, "llm", "root", "", 800, "h2"],
+    // The failed step started long ago and ended a minute ago, so the run was heard from recently.
+    ["slow-step", 660, "tool", "root", "Boom", 600_000, "i1"],
+    // A step stamped far in the future does not keep a quiet run open.
+    ["wrong-clock", 900, "tool", "root", "Boom", 86_400_000, "j1"],
+    ["saved", 30, "tool", "k2", "Boom", 100, "k1"], ["saved", 31, "run_end", "", "", 9000, "k2"],
+  ];
+  const failed = ["died", "otel-failed", "root-failed", "sdk-stopped", "unclear", "wrong-clock"];
+  const running = ["clean-live", "just-failed", "otel-live", "sdk-live", "slow-step"];
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,inputTokens,outputTokens,errorType,createdAt) VALUES ${steps.map(([id, ago, type, parent, err, latency, span]) =>
+      `('${span}','${id}','${project}','${type}','in','out',${latency},0,'m','t','${parent}','s','u','prod','v1',[],'agent','{}',1,1,'${err}',toDateTime(${second - ago}))`).join(",")}`);
+  });
+
+  it("gives each run one state in the list and counts it once in the totals", async () => {
+    const { rows } = await listTraces(project, filters({ pageSize: "50" }));
+    const state = (row: (typeof rows)[number]) => [row.running, row.recovered, Number(row.errorCount) > 0 && !Number(row.running) && !Number(row.recovered)].filter(Boolean).length;
+    expect(rows.filter((row) => Number(row.running)).map((row) => row.runId).sort()).toEqual(running);
+    expect(rows.filter((row) => Number(row.recovered)).map((row) => row.runId).sort()).toEqual(["saved", "went-on"]);
+    expect(rows.map(state)).toEqual(rows.map(() => 1));
+    expect(rows.find((row) => row.runId === "otel-live")).toMatchObject({ errorCount: 1 });
+    expect(await getRunSummary(project, "otel-live")).toMatchObject({ running: 1, errorCount: 1 });
+    expect(await traceStats(project, filters())).toMatchObject({ traces: 13, errors: 6, recovered: 2, runningTraces: 5 });
+  });
+
+  it("uses the same failed runs everywhere they are listed or counted", async () => {
+    expect((await listTraces(project, filters({ failedOnly: "1", pageSize: "50" }))).rows.map((row) => row.runId).sort()).toEqual(failed);
+    expect((await listTraces(project, filters({ status: "error", pageSize: "50" }))).total).toBe(12);
+    expect((await traceHistogram(project, filters())).buckets.reduce((sum, bucket) => sum + bucket.errors, 0)).toBe(6);
+    expect((await traceActivity(project, filters(), "UTC")).reduce((sum, day) => sum + day.errors, 0)).toBe(6);
+    expect((await traceAgentTable(project, filters()))[0]).toMatchObject({ runs: 13, failedRuns: 6 });
+    expect((await traceGroupComparison(project, filters(), "release"))[0]).toMatchObject({ runs: 13, failedRuns: 6 });
+    expect((await costBreakdown(project, filters())).totals).toMatchObject({ erroredTraces: 6 });
+    expect((await traceTopicInputs(project, filters())).traces.filter((trace) => trace.hasError).map((trace) => trace.runId).sort()).toEqual(failed);
+    const { paths } = await traceAgentPaths(project, filters());
+    expect(Math.round(paths.reduce((sum, path) => sum + path.runs * (1 - path.successRate), 0))).toBe(6);
+    const sessions = await listGroups(project, "session", parseGroupFilters(new URLSearchParams({ from: String((second - 3600) * 1000), to: String((second + 60) * 1000) }), (second + 60) * 1000));
+    expect(sessions.rows).toMatchObject([{ runs: 13, failedRuns: 6 }]);
+  });
+
+  it("says how many runs behind an error are still going, and shows a failed one as the example", async () => {
+    const { groups } = await traceErrorGroups(project, filters());
+    expect(groups).toMatchObject([{ traces: 12, recoveredTraces: 2, runningTraces: 4 }]);
+    // Failed only, alone and with a filter on the whole run.
+    expect((await traceErrorGroups(project, filters({ failedOnly: "1" }))).groups).toMatchObject([{ traces: 6, recoveredTraces: 0, runningTraces: 0 }]);
+    expect((await traceErrorGroups(project, filters({ failedOnly: "1", minLatencyMs: "80000000" }))).groups).toMatchObject([{ traces: 1, sampleRunId: "wrong-clock" }]);
+    expect(failed).toContain(groups[0]!.sampleRunId);
   });
 });
 

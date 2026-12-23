@@ -3,6 +3,8 @@ import { v } from "convex/values";
 import { widgetConfigValidator, widgetLayoutValidator } from "./dashboardWidgetConfig";
 import { apiKeyScopeValidator } from "./apiKeyAccess";
 
+const topRunsValidator = v.array(v.object({ runId: v.string(), n: v.number() }));
+
 export default defineSchema({
   projects: defineTable({
     name: v.string(),
@@ -197,8 +199,28 @@ export default defineSchema({
     guardStop: v.optional(v.string()),
     // Error spans counted into this run. A completed run with errors recovered through a retry.
     errorCount: v.optional(v.number()),
+    // Steps that failed, whatever their type, for alerts. A failed step that closes the run is counted in failedRoots.
+    failedSteps: v.optional(v.number()),
+    failedRoots: v.optional(v.number()),
+    // Steps whose cost is not known, so totalCostUsd is only the known part.
+    unknownCostSteps: v.optional(v.number()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
+    // Epoch ms at which the run became failed; cleared when it recovers. Failed-run alerts count by this time.
+    failedAt: v.optional(v.number()),
+    // When the step that ended last ended. Tells whether a failed step was followed by a good one.
+    lastStepEndedAt: v.optional(v.string()),
+    // When that same step started and its exact end in nanoseconds, to order steps that end in the same millisecond.
+    lastStepStartedAt: v.optional(v.string()),
+    lastStepEndedAtNano: v.optional(v.string()),
+    // Epoch ms the run was last heard from, set only while the step that ended last is a failed one.
+    failedStepHeardAt: v.optional(v.number()),
+    // True once a step without any error arrived. Runs an SDK sampled out send only their failed steps.
+    hadGoodStep: v.optional(v.boolean()),
+    // True while a scheduled check is waiting to see whether the run went quiet after a failed step.
+    quietCheckPending: v.optional(v.boolean()),
+    // True when the run counts as failed because it went quiet after a failed step, not because it sent an error end.
+    wentQuiet: v.optional(v.boolean()),
     // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.
     keepUntil: v.optional(v.number()),
   })
@@ -221,6 +243,74 @@ export default defineSchema({
     cursorCreatedAt: v.optional(v.string()),
     cursorCreationTime: v.optional(v.number()),
   }).index("by_projectId_and_monthStart", ["projectId", "monthStart"]),
+
+  // Counters that alert rules read instead of run documents. One row per project, environment ("" when a run has
+  // none) and five minutes, with numbers per minute (`m` is 0 to 4). Only projects that have had an alert rule. Kept 9 days.
+  alertStats: defineTable({
+    projectId: v.id("projects"),
+    environment: v.string(),
+    start: v.number(),
+    minutes: v.array(v.object({ m: v.number(), runs: v.number(), failedRuns: v.number(), failedSteps: v.number(), costUsd: v.number(), maxSteps: v.number() })),
+    // Up to three runs behind each kind of alert, highest first.
+    top: v.object({ failedRuns: topRunsValidator, failedSteps: topRunsValidator, cost: topRunsValidator, steps: topRunsValidator }),
+  })
+    .index("by_projectId_and_start_and_environment", ["projectId", "start", "environment"])
+    .index("by_start", ["start"]),
+
+  // What a project spent per UTC day and environment ("" when a run has none), for cost budgets. unknownSteps counts
+  // steps whose cost is not known, so a total can say what it leaves out. Built with alertStats and kept 40 days.
+  spendDays: defineTable({
+    projectId: v.id("projects"),
+    environment: v.string(),
+    day: v.number(),
+    costUsd: v.number(),
+    unknownSteps: v.number(),
+  })
+    .index("by_projectId_and_day_and_environment", ["projectId", "day", "environment"])
+    .index("by_day", ["day"]),
+
+  // Changes to runs that are not in alertStats and spendDays yet. Each arriving step inserts one row and the next alert check
+  // adds it to the counters and deletes it, so steps never wait for a shared row.
+  alertEvents: defineTable({
+    projectId: v.id("projects"),
+    changes: v.array(v.object({
+      runId: v.string(),
+      environment: v.string(),
+      at: v.number(),
+      runs: v.optional(v.number()),
+      failedRuns: v.optional(v.number()),
+      failedSteps: v.optional(v.number()),
+      costUsd: v.optional(v.number()),
+      unknownSteps: v.optional(v.number()),
+      maxSteps: v.optional(v.number()),
+      durationMs: v.optional(v.number()),
+      durations: v.optional(v.number()),
+      // The run's place in the lists of worst runs, and whether to take it out of the failed ones.
+      top: v.optional(v.object({ failedRuns: v.optional(v.number()), failedSteps: v.optional(v.number()), cost: v.optional(v.number()), steps: v.optional(v.number()) })),
+      dropFailed: v.optional(v.boolean()),
+    })),
+  }).index("by_projectId", ["projectId"]),
+
+  // How long finished runs took: per minute, how many runs per duration in milliseconds. Only slow-run rules read it.
+  alertDurations: defineTable({
+    projectId: v.id("projects"),
+    environment: v.string(),
+    start: v.number(),
+    minutes: v.array(v.object({ m: v.number(), counts: v.record(v.string(), v.number()) })),
+  })
+    .index("by_projectId_and_start_and_environment", ["projectId", "start", "environment"])
+    .index("by_start", ["start"]),
+
+  // Projects whose alert counters are kept, and whether their stored runs are in alertStats yet. The cursor is the last run counted so far.
+  alertStatsState: defineTable({
+    projectId: v.id("projects"),
+    // Missing on counters built before spendDays existed; those are built again.
+    countsSpend: v.optional(v.boolean()),
+    since: v.string(),
+    complete: v.boolean(),
+    cursorCreatedAt: v.optional(v.string()),
+    cursorCreationTime: v.optional(v.number()),
+  }).index("by_projectId", ["projectId"]),
 
   // One small row per kept run, so counting and listing kept runs never reads the large run documents.
   // Mirrors agentRuns.keepUntil; keptRuns.keepRun writes both and the daily purge clears lapsed ones.
@@ -303,6 +393,8 @@ export default defineSchema({
     webhookUrl: v.optional(v.string()),
     // Shared secret chosen by the owner; webhook posts carry an HMAC signature made with it. Never sent back to the browser.
     webhookSecret: v.optional(v.string()),
+    // Whether messages carry the error text of failed runs. Missing means no: nobody chose it for that rule.
+    includeError: v.optional(v.boolean()),
     enabled: v.boolean(),
     // While this is in the future the rule still records alerts but sends no email, Slack or webhook.
     snoozedUntil: v.optional(v.number()),
@@ -424,6 +516,7 @@ export default defineSchema({
     modelCosts: v.array(v.object({
       modelId: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
       p50LatencyMs: v.optional(v.number()),
@@ -435,6 +528,7 @@ export default defineSchema({
     toolCosts: v.optional(v.array(v.object({
       toolName: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
     }))),
@@ -685,10 +779,13 @@ export default defineSchema({
     adjudicatedBy: v.optional(v.string()),
     createdBy: v.string(),
     createdAt: v.number(),
+    // When the item last joined the waiting line. Rows from before this field have none and sort first.
+    queuedAt: v.optional(v.number()),
     completedAt: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_status", ["projectId", "status"])
+    .index("by_projectId_and_status_and_queuedAt", ["projectId", "status", "queuedAt"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"]),
 
   annotationReviews: defineTable({
@@ -725,8 +822,8 @@ export default defineSchema({
   // "Your setup broke" notices: one row per problem. Closed automatically when the problem goes away.
   setupNotices: defineTable({
     projectId: v.id("projects"),
-    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data")),
-    // Which thing is broken (automation or evaluator id); empty for the project-wide "no data" notice.
+    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data"), v.literal("feedback_dropped")),
+    // Which thing is broken (automation or evaluator id); empty for the project-wide notices.
     subject: v.string(),
     message: v.string(),
     createdAt: v.number(),
@@ -850,6 +947,7 @@ export default defineSchema({
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    runAt: v.optional(v.number()), // last step of the graded run; monitors leave out grades given to runs from before their window
     createdAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
@@ -989,6 +1087,8 @@ export default defineSchema({
     breached: v.boolean(),
     measured: v.number(),
     sampleCount: v.number(),
+    told: v.optional(v.boolean()), // a message went out for the crossing that is open now
+    alertedAt: v.optional(v.number()), // last crossing message, for the cooldown
     updatedAt: v.number(),
   })
     .index("by_monitorId", ["monitorId"])
@@ -1009,6 +1109,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_dedupeKey", ["dedupeKey"]),
+
+  // How much feedback of a project waits for its run. Split over many rows so parallel agents rarely write the same one.
+  waitingFeedback: defineTable({
+    projectId: v.id("projects"),
+    shard: v.number(),
+    count: v.number(),
+  }).index("by_projectId_and_shard", ["projectId", "shard"]),
 
   leadSubmissions: defineTable({
     name: v.string(),

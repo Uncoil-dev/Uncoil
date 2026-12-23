@@ -42,9 +42,57 @@ async def drain(tracer, messages, **kwargs):
     return [m async for m in tracer.watch(messages, **kwargs)]
 
 
+def test_a_turn_counts_cached_tokens_in_its_input():
+    recorder = Recorder()
+    message = turn("hi")
+    message.usage = {"input_tokens": 8, "output_tokens": 5, "cache_read_input_tokens": 4, "cache_creation_input_tokens": 3}
+    run(drain(UncoilClaudeAgent(client=recorder), stream(message, done())))
+    call, = kinds(recorder, "llm_call")
+    assert (call["inputTokens"], call["outputTokens"]) == (15, 5)
+
+
+def two_block_run():
+    """Two model calls; the first arrives as a text message and a tool_use message with the same id and usage."""
+    usage = {"input_tokens": 8, "output_tokens": 5, "cache_read_input_tokens": 4, "cache_creation_input_tokens": 3}
+    first, tool, second = turn("reading"), turn("", tool=True), turn("done", message_id="msg_2")
+    tool.content = tool.content[1:]
+    for message in (first, tool, second): message.usage = dict(usage)
+    return first, tool, second
+
+
+def test_the_run_total_is_marked_as_including_its_model_calls():
+    recorder = Recorder()
+    run(drain(UncoilClaudeAgent(client=recorder), stream(*two_block_run(), done())))
+    calls = kinds(recorder, "llm_call")
+    assert [(c["spanId"], c["output"], c["inputTokens"], c["outputTokens"]) for c in calls] == [("msg_1", "reading", 15, 5), ("msg_2", "done", 15, 5)]
+    # Ingest prices these from their tokens and takes that off the total.
+    assert all("costUsd" not in c and c["metadata"]["costInRunTotal"] for c in calls)
+    root = recorder.sent[-1]
+    assert (root["spanType"], root["costUsd"], root["metadata"]["costIncludesSteps"], root["metadata"]["reportedCostUsd"]) == ("run_end", 0.0123, True, 0.0123)
+
+
+def test_a_model_call_is_sent_while_the_run_is_still_going():
+    recorder = Recorder()
+
+    async def scenario():
+        sent = []
+        async for _ in UncoilClaudeAgent(client=recorder).watch(stream(*two_block_run(), turn("last", message_id="msg_3"))): sent.append(len(kinds(recorder, "llm_call")))
+        return sent
+
+    # A call can span several messages, so it goes out when it calls a tool or the next call starts.
+    assert run(scenario()) == [0, 1, 1, 2]
+    assert len(kinds(recorder, "llm_call")) == 3
+
+
+def test_a_run_without_a_total_claims_none():
+    recorder = Recorder()
+    run(drain(UncoilClaudeAgent(client=recorder), stream(*two_block_run(), done(total_cost_usd=None))))
+    assert "costUsd" not in recorder.sent[-1] and "costIncludesSteps" not in recorder.sent[-1]["metadata"]
+
+
 def test_hooks_cover_tool_lifecycle_events():
     hooks = UncoilClaudeAgent(client=Recorder()).hooks()
-    assert set(hooks) == {"PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}
+    assert set(hooks) == {"UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}
     assert all(isinstance(matcher, sdk.HookMatcher) for group in hooks.values() for matcher in group)
 
 
@@ -102,3 +150,148 @@ def test_stream_stopped_early_marks_open_steps_cancelled():
     tool, = kinds(recorder, "tool_call")
     root, = kinds(recorder, "error")
     assert tool["metadata"]["cancelled"] and root["metadata"]["cancelled"]
+
+
+class FakeAgent:
+    """Plays the Agent SDK: runs the hooks around each tool call and obeys their answers, as the real CLI does."""
+    def __init__(self, tracer, turns, hooks=True, command=lambda i: {"command": str(i)}, error=None):
+        self.hooks = tracer.hooks() if hooks else {}
+        self.turns, self.command, self.error, self.model_calls, self.tools_run = turns, command, error, 0, 0
+
+    async def hook(self, event, **data):
+        for matcher in self.hooks.get(event, []):
+            answer = await matcher.hooks[0](data, data.get("tool_use_id"), None)
+            if answer.get("continue_") is False: return answer
+        return {}
+
+    async def query(self):
+        if await self.hook("UserPromptSubmit"):
+            yield done(result="")
+            return
+        for i in range(1, self.turns + 1):
+            self.model_calls += 1
+            # The real SDK sends one message per content block, with the same id and usage.
+            yield turn("part one ", message_id=f"msg_{i}")
+            yield turn("part two", tool=True, message_id=f"msg_{i}")
+            refused = await self.hook("PreToolUse", tool_name="Bash", tool_input=self.command(i), tool_use_id=f"tool_{i}")
+            if refused.get("hookSpecificOutput", {}).get("permissionDecision") != "deny":
+                self.tools_run += 1
+                if self.error: await self.hook("PostToolUseFailure", error=self.error, tool_use_id=f"tool_{i}")  # the CLI ignores the answer
+                else: refused = refused or await self.hook("PostToolUse", tool_response="ok", tool_use_id=f"tool_{i}")
+            yield sdk.UserMessage(content="tool result")
+            if refused:
+                yield done(result="")
+                return
+        self.model_calls += 1
+        yield turn("the answer", message_id="msg_last")
+        yield done(result="the answer")
+
+
+def guarded(guard, turns=5, **options):
+    recorder = Recorder()
+
+    async def scenario():
+        tracer = UncoilClaudeAgent(client=recorder, calculate_cost=lambda _: 1)
+        fake = FakeAgent(tracer, turns, **options)
+        outcome["fake"] = fake
+
+        @uncoil.trace_agent(client=recorder, name="agent", guard=guard)
+        async def agent():
+            result = None
+            async for message in tracer.watch(fake.query(), "go"):
+                if isinstance(message, sdk.ResultMessage): result = message.result
+            return result
+        return await agent()
+    outcome = {}
+    try: outcome["answer"] = run(scenario())
+    except uncoil.GuardStopError as stop: outcome["stop"] = stop
+    outcome["root"] = next(s for s in recorder.sent if s.get("input") == "go")
+    outcome["sent"] = recorder.sent
+    return outcome
+
+
+@pytest.mark.parametrize("policy, reason, model_calls, tools_run", [
+    (dict(max_cost_usd=3), "max_cost_usd", 3, 2),
+    (dict(max_steps=3), "max_steps", 2, 1),
+    (dict(max_steps=4), "max_steps", 2, 2),
+])
+def test_a_limit_stops_the_agent_before_its_next_call(policy, reason, model_calls, tools_run):
+    outcome = guarded(uncoil.GuardPolicy(**policy))
+    assert outcome["stop"].receipt["reason"] == reason
+    assert (outcome["fake"].model_calls, outcome["fake"].tools_run) == (model_calls, tools_run)
+    assert (outcome["root"]["spanType"], outcome["root"]["errorType"]) == ("error", "GuardStopError")
+
+
+def test_a_run_that_ends_exactly_at_its_limit_keeps_its_answer():
+    outcome = guarded(uncoil.GuardPolicy(max_steps=3, max_cost_usd=2), turns=1)
+    assert outcome["answer"] == "the answer"
+    assert [s["output"] for s in outcome["sent"] if s["spanType"] == "llm_call"] == ["part one part two", "the answer"]
+
+
+def test_without_hooks_the_agent_is_not_stopped_but_keeps_its_answer_and_warns(capsys):
+    outcome = guarded(uncoil.GuardPolicy(max_steps=2), hooks=False)
+    assert outcome["answer"] == "the answer"
+    assert "hooks=tracer.hooks()" in capsys.readouterr().err
+
+
+def test_only_real_loops_are_stopped():
+    same = lambda i: {"command": "status"}
+    assert guarded(uncoil.GuardPolicy(), turns=8, command=same)["answer"] == "the answer"
+    assert guarded(uncoil.GuardPolicy(), turns=14, command=same)["stop"].receipt["reason"] == "repeated_action"
+    assert guarded(uncoil.GuardPolicy(), error="File does not exist.")["answer"] == "the answer"
+    assert guarded(uncoil.GuardPolicy(), command=same, error="File does not exist.")["stop"].receipt["reason"] == "repeated_error"
+
+
+def test_a_limit_reached_at_a_failed_tool_stops_at_the_next_tool_call(capsys):
+    outcome = guarded(uncoil.GuardPolicy(max_steps=2), error="disk full")
+    assert outcome["stop"].receipt["reason"] == "max_steps"
+    assert (outcome["fake"].model_calls, outcome["fake"].tools_run) == (2, 1)
+    assert outcome["root"]["errorType"] == "GuardStopError"
+    assert "hooks" not in capsys.readouterr().err
+
+
+def test_a_finished_agent_does_not_hide_the_stop_of_the_next_one():
+    recorder = Recorder()
+
+    async def ask(name, wait=0.0):
+        tracer = UncoilClaudeAgent(client=recorder)
+        async for message in tracer.watch(FakeAgent(tracer, 0).query(), name):
+            if isinstance(message, sdk.AssistantMessage) and wait: await asyncio.sleep(wait)
+
+    @uncoil.trace_agent(client=recorder, name="agent", guard=uncoil.GuardPolicy(max_duration_ms=100))
+    async def agent():
+        await ask("first", wait=0.2)
+        await ask("second")
+    with pytest.raises(uncoil.GuardStopError): run(agent())
+    roots = {s["input"]: s["spanType"] for s in recorder.sent if s.get("input") in ("first", "second")}
+    assert roots == {"first": "run_end", "second": "error"}
+
+
+def test_a_partial_turn_is_sent_at_its_end_and_a_subagent_turn_only_counts():
+    recorder, guard = Recorder(), uncoil.guard.SpendGuard()
+    tracer = UncoilClaudeAgent(client=recorder)
+    tracer.guard = guard
+    event = lambda **e: sdk.types.StreamEvent(uuid="u", session_id="s", event=e)
+    tool, subagent = turn("a", tool=True), turn("sub", message_id="msg_sub")
+    subagent.parent_tool_use_id = "tool_1"
+    tool.usage = {"input_tokens": 8, "output_tokens": 1, "cache_read_input_tokens": 4}
+
+    async def scenario():
+        sent = []
+        async for _ in tracer.watch(stream(event(type="message_start", message={"id": "msg_1"}), tool, event(type="message_delta", usage={"output_tokens": 50}), event(type="message_stop"), subagent, done())):
+            sent.append(len(kinds(recorder, "llm_call")))
+        return sent
+    assert run(scenario()) == [0, 0, 0, 1, 1, 1]
+    call, = kinds(recorder, "llm_call")
+    assert (call["spanId"], call["inputTokens"], call["outputTokens"]) == ("msg_1", 12, 50)
+    assert (guard._steps, guard._tokens) == (2, 62 + 17)
+
+
+def test_final_token_counts_from_partial_messages_count_once():
+    guard = uncoil.guard.SpendGuard()
+    tracer = UncoilClaudeAgent(client=Recorder())
+    tracer.guard = guard
+    event = lambda **e: sdk.types.StreamEvent(uuid="u", session_id="s", event=e)
+    messages = stream(event(type="message_start", message={"id": "msg_1"}), turn("a"), turn("b"), event(type="message_delta", usage={"output_tokens": 50}, delta={"stop_reason": "end_turn"}), done())
+    run(drain(tracer, messages))
+    assert (guard._steps, guard._tokens) == (1, 62)

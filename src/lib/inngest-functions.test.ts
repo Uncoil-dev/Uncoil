@@ -75,30 +75,6 @@ test("span and alert jobs that run out of retries land in the owner's error dige
   ]);
 });
 
-test("a failed alert send is retried without calling the evaluation endpoint again", async () => {
-  const sends = (globalThis as unknown as { __sends: { sent: unknown[]; failNext: boolean } }).__sends ??= { sent: [], failNext: false };
-  Object.assign(sends, { sent: [], failNext: true });
-  Object.assign(process.env, { NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" });
-  const alert = { projectId: "p1", runId: "run-4", type: "evaluation_failed", message: "Score too low", triggeredAt: "2026-01-01T00:00:00.000Z" };
-  let evaluationCalls = 0;
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async () => { evaluationCalls++; return Response.json({ alerts: [alert], results: [] }); }) as typeof fetch;
-  const memo = new Map<string, unknown>();
-  const durableStep = { run: async (id: string, fn: () => Promise<unknown>) => {
-    if (!memo.has(id)) memo.set(id, await fn());
-    return memo.get(id);
-  } };
-  const event = { data: { spanId: "s2", runId: "run-4", projectDocId: "p1", spanType: "llm_call", persisted: true } };
-  try {
-    await assert.rejects(processSpan.handler({ event, step: durableStep }), /inngest unavailable/);
-    await processSpan.handler({ event, step: durableStep });
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-  assert.equal(evaluationCalls, 1);
-  assert.equal(sends.sent.length, 1);
-});
-
 test("the online evaluation call to Convex is bounded by a timeout", async () => {
   const env = process.env;
   const realFetch = globalThis.fetch;
@@ -149,7 +125,7 @@ test("a project's own model connection is sent with the online evaluation call, 
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
   const realFetch = globalThis.fetch;
   const judges: unknown[] = [];
-  globalThis.fetch = (async (_url: string, init?: RequestInit) => { judges.push(JSON.parse(String(init?.body)).judge); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { judges.push(JSON.parse(String(init?.body)).judge); return Response.json({ results: [] }); }) as typeof fetch;
   try {
     for (const projectDocId of ["own-key-project", "plain-project"]) {
       await processSpan.handler({ event: { data: { spanId: "s1", runId: "run-own", projectDocId, spanType: "llm_call", persisted: true } }, step });
@@ -166,7 +142,7 @@ test("the online evaluation call goes to the Convex HTTP actions host, not the c
   const realFetch = globalThis.fetch;
   const urls: string[] = [];
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example-123.eu-west-1.convex.cloud", NEXT_PUBLIC_CONVEX_SITE_URL: "", EVALUATION_INTERNAL_SECRET: "test-secret" };
-  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return Response.json({ results: [] }); }) as typeof fetch;
   try {
     await processSpan.handler({ event: { data: { spanId: "s6", runId: "run-site", projectDocId: "p-site", spanType: "llm_call", persisted: true } }, step });
   } finally {
@@ -199,7 +175,7 @@ test("a slim follow-up event is graded on the span text read back from storage",
   const realFetch = globalThis.fetch;
   let body: Record<string, unknown> = {};
   process.env = { ...env, NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
-  globalThis.fetch = (async (_url: string, init?: RequestInit) => { body = JSON.parse(String(init?.body)); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { body = JSON.parse(String(init?.body)); return Response.json({ results: [] }); }) as typeof fetch;
   try {
     await processSpan.handler({ event: { data: { spanId: "s10", runId: "run-10", projectDocId: "p-slim", spanType: "llm_call", persisted: true } }, step });
   } finally {

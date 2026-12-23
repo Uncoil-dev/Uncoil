@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://www.uncoil.dev"><img src="docs/images/readme-banner.png" alt="Uncoil: see where your AI agent went wrong" width="100%"></a>
+  <a href="https://www.uncoil.dev"><img src="docs/images/readme-banner.png" alt="Uncoil: see where your AI agent failed" width="100%"></a>
 </p>
 
 <p align="center">
@@ -9,7 +9,7 @@
   <a href="https://github.com/Uncoil-dev/Uncoil/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Uncoil-dev/Uncoil?style=flat&color=f4d44d&labelColor=090909"></a>
 </p>
 
-**Uncoil is AI agent tracing for developers, at [uncoil.dev](https://www.uncoil.dev). It shows the exact step where your AI agent went wrong, what it cost, and how to fix it.**
+**Uncoil is AI agent tracing for developers, at [uncoil.dev](https://www.uncoil.dev). It shows the exact step where your AI agent failed, what the run cost, and a prompt to fix it.**
 
 [Open the live demo](https://www.uncoil.dev/demo/project) · [Start free](https://eu.cloud.uncoil.dev/sign-up) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status) · [LinkedIn](https://www.linkedin.com/company/uncoil-dev) · [X](https://x.com/uncoil_dev)
 
@@ -154,10 +154,10 @@ Already using a framework or provider? One line of setup is usually enough. Each
 | OpenAI, Anthropic (Python) | `uncoil.init()` | [Provider setup](https://www.uncoil.dev/docs/provider-integrations) |
 | OpenAI, Anthropic (TypeScript) | `init()` | [Provider setup](https://www.uncoil.dev/docs/provider-integrations) |
 | LangChain, LangGraph | `uncoil.init()` (Python) or `callbacks: [new UncoilLangGraphHandler()]` (TypeScript) | [LangChain](https://www.uncoil.dev/integrations/langchain) · [LangGraph](https://www.uncoil.dev/integrations/langgraph) |
-| Vercel AI SDK | `wrapLanguageModel({ model, middleware: uncoilMiddleware() })` | [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk) |
+| Vercel AI SDK | `wrapLanguageModel({ model, middleware: uncoilMiddleware() as never })` | [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk) |
 | OpenAI Agents SDK, CrewAI, Pydantic AI | `uncoil.init()` plus `@uncoil.trace_agent` | [OpenAI Agents](https://www.uncoil.dev/integrations/openai-agents-sdk) · [CrewAI](https://www.uncoil.dev/integrations/crewai) · [Pydantic AI](https://www.uncoil.dev/integrations/pydantic-ai) |
-| Mastra | `traceAgent()` | [Mastra](https://www.uncoil.dev/integrations/mastra) |
-| Anything with OpenTelemetry | OTLP over HTTP (JSON) | [OpenTelemetry](https://www.uncoil.dev/docs/integrations) |
+| Mastra | `exporters: [new UncoilMastraExporter() as never]` | [Mastra](https://www.uncoil.dev/integrations/mastra) |
+| Anything with OpenTelemetry | OTLP over HTTP (protobuf or JSON) | [OpenTelemetry](https://www.uncoil.dev/docs/integrations) |
 
 All guides: [uncoil.dev/integrations](https://www.uncoil.dev/integrations). Runnable starters: [TypeScript](packages/ts-sdk/templates) and [Python](packages/python-sdk/templates).
 

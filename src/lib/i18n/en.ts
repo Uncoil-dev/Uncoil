@@ -18,7 +18,7 @@ export const en: Copy = {
     badge: "SDK v0.6.0 · TypeScript and Python",
     heroA: "Watch your agent",
     heroB: "think.",
-    lede: "Uncoil turns every agent run into a map you can read. Each model call, tool call, retry and dollar, wired together so you see exactly where it went sideways.",
+    lede: "Uncoil turns every agent run into a map you can read. Each model call, tool call, retry and dollar, wired together so you see exactly which step failed.",
     ctaPrimary: "Start tracing free",
     ctaSecondary: "Explore the demo",
     works: "Works with",
@@ -27,7 +27,7 @@ export const en: Copy = {
     steps: [
       ["Wrap", "Wrap your agent's entry point once. Everything else keeps working the way it does today."],
       ["Run", "Run it as usual. Every model call, tool call and retry is recorded as a span."],
-      ["Read", "Open the run as a map. See the step where it went wrong, what it cost, and why."],
+      ["Read", "Open the run as a map. See which step failed, its error, and what the run cost."],
     ],
     seeEyebrow: "What you see",
     seeTitle: "Every step, with the receipts.",

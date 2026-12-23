@@ -51,7 +51,7 @@ export function IngestQuotaCard({ projectId }: { projectId: string }) {
   const nearLimit = usedPct >= 80;
 
   return (
-    <Panel title="Ingest rate" hint="Spans accepted per rolling 60 seconds. Above it, requests get HTTP 429.">
+    <Panel title="Ingest rate" hint="Spans accepted per rolling 60 seconds. Above it, requests get HTTP 429. An OpenTelemetry batch that starts below the limit is saved whole, and the extra spans are taken from the next minutes.">
       {error || !quota?.available ? (
         <p className="font-mono text-[11px] uppercase text-[#8B93A1]">Quota data unavailable right now.</p>
       ) : (

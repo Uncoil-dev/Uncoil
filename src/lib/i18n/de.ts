@@ -18,7 +18,7 @@ export const de: Copy = {
     badge: "TypeScript SDK v0.4.0 · OpenAI, Anthropic und LangGraph",
     heroA: "Sieh deinem Agenten beim",
     heroB: "Denken zu.",
-    lede: "Uncoil macht jeden Agentenlauf zu einer Karte, die du lesen kannst. Jeder Modellaufruf, Tool-Aufruf, Wiederholungsversuch und jeder Cent, verknüpft, damit du genau siehst, wo es schiefging.",
+    lede: "Uncoil macht jeden Agentenlauf zu einer Karte, die du lesen kannst. Jeder Modellaufruf, Tool-Aufruf, Wiederholungsversuch und jeder Cent, verknüpft, damit du genau siehst, welcher Schritt fehlgeschlagen ist.",
     ctaPrimary: "Kostenlos starten",
     ctaSecondary: "Demo ansehen",
     works: "Funktioniert mit",
@@ -27,7 +27,7 @@ export const de: Copy = {
     steps: [
       ["Einbinden", "Binde den Einstiegspunkt deines Agenten einmal ein. Alles andere funktioniert wie bisher."],
       ["Ausführen", "Führe ihn wie gewohnt aus. Jeder Modellaufruf, Tool-Aufruf und Wiederholungsversuch wird als Span erfasst."],
-      ["Lesen", "Öffne den Lauf als Karte. Sieh, an welchem Schritt es schiefging, was er gekostet hat und warum."],
+      ["Lesen", "Öffne den Lauf als Karte. Sieh, welcher Schritt fehlgeschlagen ist, seinen Fehler und was der Lauf gekostet hat."],
     ],
     seeEyebrow: "Was du siehst",
     seeTitle: "Jeder Schritt, mit Beleg.",

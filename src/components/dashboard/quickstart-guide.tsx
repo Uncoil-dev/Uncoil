@@ -97,7 +97,7 @@ export function lastStepHref(projectId: string, runId?: string) {
 }
 
 /** The setup guide as a full page body: a step rail, the current step, and a side column for status and help. */
-export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: string; apiKey?: string; aside?: React.ReactNode }) {
+export function QuickstartGuide({ projectId, apiKey, startOn = "agent", aside }: { projectId: string; apiKey?: string; startOn?: Method; aside?: React.ReactNode }) {
   const reduce = useReducedMotion();
   const region = getUncoilRegion(getDeploymentRegion());
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
@@ -110,7 +110,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
   const updateProgress = useMutation(api.projects.updateOnboardingProgress);
   const [pickedLang, setPickedLang] = useState<Lang | null>(null);
   const lang: Lang = pickedLang ?? project?.onboardingSdk ?? "python";
-  const [mode, setMode] = useState<Method>("agent");
+  const [mode, setMode] = useState<Method>(startOn);
   const [provider, setProvider] = useState<GatewayProviderId>("openai");
   const [step, setStep] = useState(0);
   const [elapsed, setElapsed] = useState(0);

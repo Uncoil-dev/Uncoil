@@ -229,11 +229,21 @@ export interface OrchestrateOptions<T> {
   endUserId?: string;
 }
 
+/** Shared by all steps of a run: the error of its last streamed model call, until a later model call works. */
+type BrokenStream = { error?: { cause: unknown } };
+
+/** True when the agent gave no answer of its own: nothing at all, or a chat response that only carries the stream's error. */
+function hasNoAnswer(output: unknown): boolean {
+  if (output === undefined || output === null) return true;
+  if (typeof output !== 'string') return false;
+  return !output.trim() || (/^data: ?\{"type":"error"/m.test(output) && !/^data: ?\{"type":"text-delta"/m.test(output));
+}
+
 /**
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream }>();
 
 export function currentRunId() {
   return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
@@ -1333,6 +1343,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
   const guard = options.root ? (guardPolicy ? startGuard(guardPolicy, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
   const guardStep = { name, type: step.type, input: options.input };
+  const brokenStream: BrokenStream | undefined = options.root ? {} : parent?.runId === runId ? parent.brokenStream : undefined;
   let reserved = 0;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
@@ -1360,7 +1371,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       } : {}),
     });
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream }, async () => {
     if (!options.root) {
       try { countStep(stepLimit); } catch (limitError) {
         // Record why the run stopped before the error unwinds, so the trace shows the cause.
@@ -1390,7 +1401,10 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped. The
       // exception is a framework that never saw the stop and finished the run: its answer is not thrown away.
       if (guard?.stopped && options.root && !guard.ranPastStop(result)) throw new GuardStopError(guard.stopped);
-      finish();
+      // `streamText` reports a model error through onError and ends its text normally, so the run would look fine.
+      const broken = options.root && !step.metadata.cancelled && hasNoAnswer(step.output) ? brokenStream?.error : undefined;
+      if (broken) finish(broken.cause ?? new Error('Stream failed'));
+      else finish();
       return result;
     } catch (caught) {
       // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.

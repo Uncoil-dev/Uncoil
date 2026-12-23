@@ -1,3 +1,4 @@
+import { currentTraceContext } from "../index";
 import { observation, type IntegrationOptions } from "./observation";
 
 type Value = Record<string, any>; // The AI SDK changes its result shapes between versions, so these are read defensively.
@@ -81,6 +82,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}): AiSdkMiddlew
     specificationVersion: "v3",
     async wrapGenerate({ doGenerate, params, model }) {
       const obs = start(model, params);
+      const run = currentTraceContext()?.brokenStream;
       try {
         const result = await doGenerate();
         if (result.usage) obs.usage(usageOf(result.usage, model?.provider, result.providerMetadata));
@@ -89,6 +91,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}): AiSdkMiddlew
         obs.data.metadata = { ...obs.data.metadata, finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
         tagTruncated(obs, finishReason);
         obs.finish(textOf(result));
+        if (run) run.error = undefined;
         return result;
       } catch (error) {
         obs.finish(undefined, error);
@@ -97,15 +100,18 @@ export function uncoilMiddleware(options: IntegrationOptions = {}): AiSdkMiddlew
     },
     async wrapStream({ doStream, params, model }) {
       const obs = start(model, params);
+      const run = currentTraceContext()?.brokenStream;
       let result: Value;
       try {
         result = await doStream();
       } catch (error) {
+        if (run) run.error = { cause: error };
         obs.finish(undefined, error);
         throw error;
       }
       let text = "";
       let finishReason: string | undefined;
+      let broken = false;
       const toolCalls: string[] = [];
       const record = () => {
         const metadata: Value = { ...obs.data.metadata };
@@ -124,10 +130,20 @@ export function uncoilMiddleware(options: IntegrationOptions = {}): AiSdkMiddlew
           } else if (part?.type === "finish") {
             finishReason = finishReasonOf(part.finishReason);
             if (part.usage) obs.usage(usageOf(part.usage, model?.provider, part.providerMetadata));
-          } else if (part?.type === "error") { record(); obs.finish(text, part.error ?? new Error("Stream failed")); }
+          } else if (part?.type === "error") {
+            broken = true;
+            const error = part.error ?? new Error("Stream failed");
+            if (run) run.error = { cause: error };
+            record();
+            obs.finish(text, error);
+          }
           controller.enqueue(part);
         },
-        flush() { record(); obs.finish(text); },
+        flush() {
+          if (run && !broken) run.error = undefined;
+          record();
+          obs.finish(text);
+        },
         cancel() { record(); obs.finish(text, undefined, true); },
       } as Transformer & { cancel?: () => void });
       return { ...result, stream: result.stream.pipeThrough(watcher) };

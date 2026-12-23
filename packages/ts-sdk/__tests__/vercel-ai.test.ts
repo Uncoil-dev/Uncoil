@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, uncoilMiddleware } from "../src/index";
+import { UncoilClient, traceAgent, uncoilMiddleware } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 const model = { provider: "openai.chat", modelId: "gpt-test" };
@@ -99,6 +99,41 @@ describe("uncoilMiddleware wrapStream", () => {
     await flush();
     expect(llmSpans()[0]).toMatchObject({ output: "half", errorType: "AbortError" });
     expect(llmSpans()[0].metadata).toMatchObject({ cancelled: true });
+  });
+});
+
+// streamText hands a model error to onError and ends its text stream normally, so the agent itself never throws.
+describe("a run whose streamed answer never came", () => {
+  const fails = async () => { throw new Error("model is down"); };
+  const breaks = streamOf([{ type: "error", error: new Error("model is down") }]);
+  const works = streamOf([{ type: "text-delta", delta: "hi" }]);
+  const stream = async (doStream: () => Promise<any>) => {
+    try { await drain((await middleware().wrapStream({ model, params: {}, doStream })).stream); } catch { /* as streamText does */ }
+  };
+  const root = async (agent: () => Promise<unknown>) => {
+    const answer = await traceAgent(agent, { apiKey: KEY, name: "bot" })();
+    if (answer instanceof Response) await answer.text();
+    await flush();
+    return sent.find((s) => s.toolName === "bot")!;
+  };
+  const chat = (...parts: object[]) => new Response(parts.map((part) => `data: ${JSON.stringify(part)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } });
+
+  it.each([
+    ["the call fails and the text is empty", async () => { await stream(fails); return ""; }],
+    ["the call fails and nothing is returned", async () => { await stream(fails); }],
+    ["the stream breaks", async () => { await stream(breaks); return ""; }],
+    ["a chat response carries the error", async () => { await stream(fails); return chat({ type: "start" }, { type: "error", errorText: "An error occurred." }); }],
+  ])("is failed when %s", async (_name, agent) => {
+    expect(await root(agent)).toMatchObject({ spanType: "error", errorMessage: "model is down" });
+  });
+
+  it.each([
+    ["a retry worked", async () => { await stream(fails); await stream(works); return ""; }],
+    ["a generate call after it worked", async () => { await stream(fails); await middleware().wrapGenerate({ model, params: {}, doGenerate: async () => ({ text: "hi" }) }); }],
+    ["the agent has another answer", async () => { await stream(fails); return "Please try again later."; }],
+    ["a chat response has text", async () => { await stream(fails); return chat({ type: "text-delta", delta: "Please try again later." }); }],
+  ])("is not failed when %s", async (_name, agent) => {
+    expect((await root(agent)).spanType).toBe("run_end");
   });
 });
 

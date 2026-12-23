@@ -3,7 +3,7 @@
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 npx vitest run src/lib/trace-paths.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { errorGroupOfRun } from "./fix-check";
-import { backfillRuns, exportAnalyticsPage, getCostByModel, getCostByTool, listTraces, traceAgentMap, traceAgentPaths, traceAgentTable, traceAgentVersions, traceGroupComparison, traceStats } from "./tinybird";
+import { backfillRuns, exportAnalyticsPage, getCostByModel, getCostByTool, listTraces, searchTraces, traceAgentMap, traceAgentPaths, traceAgentTable, traceAgentVersions, traceGroupComparison, traceStats } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 
 const url = process.env.CLICKHOUSE_URL;
@@ -62,6 +62,7 @@ describe.skipIf(!url)("agent paths against ClickHouse", () => {
       await run(`INSERT INTO spans (spanId,runId,projectId,spanType,parentSpanId,traceName,createdAt) VALUES ('${runId}-z','${runId}','${project}','run_end','','sales',${ts(600)})`);
     }
     expect((await listTraces(project, filters())).rows.map((row) => row.traceName)).toEqual(["sales", "sales"]);
+    expect((await searchTraces(project, {})).map((row) => row.traceName)).toEqual(["sales", "sales"]);
     expect((await traceAgentTable(project, filters())).map((row) => [row.name, row.runs])).toEqual([["sales", 2]]);
     expect((await traceAgentPaths(project, filters())).paths.map((path) => path.agent)).toEqual(["sales"]);
     expect((await traceAgentVersions(project, filters())).map((row) => row.agent)).toEqual(["sales"]);

@@ -468,7 +468,7 @@ export async function searchTraces(projectId: string, filters: TraceSearchFilter
       any(endUserId) AS endUserId,
       any(environment) AS environment,
       any(release) AS release,
-      any(traceName) AS traceName,
+      ${RUN_NAME} AS traceName,
       min(createdAt) AS startedAt,
       max(createdAt) AS lastSeenAt,
       count() AS spanCount,

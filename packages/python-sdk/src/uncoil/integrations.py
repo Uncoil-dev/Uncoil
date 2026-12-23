@@ -28,6 +28,7 @@ class Observation:
         self.ended = False
         self.hide_usage = False
         self.managed = False  # A stream helper's `with` block ends this step when its stream is not read to the end.
+        self.parsing = False  # The caller asked a raw response for its parsed body.
         self.text = ""
         self.calls = None
         self.tool_calls = {}
@@ -313,27 +314,80 @@ def _is_raw_response(result):
     return callable(getattr(result, "parse", None)) and hasattr(result, "http_response") and not hasattr(result, "__aiter__")
 
 
+def _is_stream(value):
+    return hasattr(value, "__aiter__") or hasattr(value, "__iter__") and hasattr(value, "close")
+
+
 def _observe_parsed(parsed, obs):
-    if parsed is None or isinstance(parsed, (str, bytes)) or hasattr(parsed, "__iter__") and hasattr(parsed, "close"):
-        obs.finish()  # a raw stream or an unreadable body: record the call without a body
+    """Record what `.parse()` returned. A stream comes back wrapped, so it is recorded while the caller reads it."""
+    if _is_stream(parsed):
+        return _Stream(parsed, obs)
+    if parsed is None or isinstance(parsed, (str, bytes)):
+        obs.finish()  # an unreadable body: record the call without it
     else:
         _observe_result(parsed, obs)
+    return parsed
 
 
 def _observe_raw(result, obs):
-    """Read usage and output from a raw response. parse() caches its result, so the caller still gets the same object."""
-    try:
-        parsed = result.parse()
-    except Exception:
-        parsed = None
+    """Record a raw response. A whole body is read here: parse() caches its result, so the caller still gets the same object.
+
+    A stream, and any body behind an async parse(), can only be read by the caller, so it is recorded when they parse it."""
+    if inspect.iscoroutinefunction(result.parse): return _observe_on_parse(result, obs)
+    try: parsed = result.parse()
+    except Exception: parsed = None
+    if _is_stream(parsed): return _observe_on_parse(result, obs)
     _observe_parsed(parsed, obs)
     return result
+
+
+def _observe_on_parse(result, obs):
+    parse, seen = result.parse, {}
+    def record(parsed):
+        # parse() returns the same object every time, and so does this.
+        if id(parsed) not in seen: seen[id(parsed)] = (parsed, _observe_parsed(parsed, obs))
+        return seen[id(parsed)][1]
+    def parse_and_record(*args, **kwargs):
+        obs.parsing = True
+        try: return record(parse(*args, **kwargs))
+        except BaseException as error:
+            obs.finish(error=error)
+            raise
+    async def parse_and_record_async(*args, **kwargs):
+        obs.parsing = True
+        try: return record(await parse(*args, **kwargs))
+        except BaseException as error:
+            obs.finish(error=error)
+            raise
+    result.parse = parse_and_record_async if inspect.iscoroutinefunction(parse) else parse_and_record
+    # A caller can also read the body without parse(), or leave a parsed stream unread. Closing the response ends the step then.
+    def unread():
+        if not obs.parsing: obs.finish()
+    def left(): obs.finish(cancelled=True)
+    _after(result.http_response, ("close", "aclose"), unread)
+    _after(result, ("close",), left)
+    return result
+
+
+def _after(target, names, done):
+    """Call `done` after each of the target's methods `names`, sync or async."""
+    def wrap(method):
+        def call(*args, **kwargs):
+            try: return method(*args, **kwargs)
+            finally: done()
+        async def call_async(*args, **kwargs):
+            try: return await method(*args, **kwargs)
+            finally: done()
+        return call_async if inspect.iscoroutinefunction(method) else call
+    for name in names:
+        method = getattr(target, name, None)
+        if callable(method): setattr(target, name, wrap(method))
 
 
 def _observe_result(result, obs):
     if _is_raw_response(result):
         return _observe_raw(result, obs)
-    if hasattr(result, "__iter__") and hasattr(result, "close") or hasattr(result, "__aiter__"):
+    if _is_stream(result):
         return _Stream(result, obs)
     if hasattr(result, "__enter__") or hasattr(result, "__aenter__"):
         return _StreamManager(result, obs)

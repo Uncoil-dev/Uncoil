@@ -12,6 +12,7 @@ from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
 from ._cli import Parser
+from .region import region_of_host
 from .version import __version__
 
 REGION_HOSTS = {
@@ -42,6 +43,7 @@ def _key_region(api_key: str) -> Optional[str]:
 
 def _request(method: str, url: str, timeout: float, headers: Optional[Dict[str, str]] = None, body: Optional[Dict[str, Any]] = None) -> int:
     """Returns the HTTP status; raises on network trouble. Uses httpx or requests, whichever the SDK already needs."""
+    response: Any
     try:
         import httpx
         response = httpx.request(method, url, headers=headers, json=body, timeout=timeout, follow_redirects=False)
@@ -54,6 +56,7 @@ def _request(method: str, url: str, timeout: float, headers: Optional[Dict[str, 
 def _get_json(url: str, timeout: float, headers: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
     """Returns the JSON body of a successful GET, or None for any other answer or error."""
     try:
+        response: Any
         try:
             import httpx
             response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False)
@@ -108,12 +111,12 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     add("key", "API key", "ok", f"Found {mask_key(key)}")
 
     if wanted and wanted not in REGION_HOSTS:
-        add("region", "Region and host", "fail", f"The region {wanted!r} is not one Uncoil offers.", "Set UNCOIL_REGION to eu or us (or run with --region eu or us); the SDK refuses to start with any other value.")
+        add("region", "Region and host", "fail", f"The region {wanted!r} is not one Uncoil offers.", "Set UNCOIL_REGION to eu or us (or run with --region eu or us); the SDK records nothing with any other value.")
         return report()
     if not target.startswith(("http://", "https://")):
         add("region", "Region and host", "fail", f'The host "{target}" is not a valid web address.', 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.')
         return report()
-    host_region = next((k for k, v in REGION_HOSTS.items() if v == target), None)
+    host_region = region_of_host(target, REGION_HOSTS)
     if found and host_region and found != host_region:
         add("region", "Region and host", "fail", f"This key belongs to {found.upper()}, but you are pointing at {host_region.upper()}.", f"Set UNCOIL_REGION={found} (or run with --region {found}), or create a key in the {host_region.upper()} region.")
         return report()
@@ -167,7 +170,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     elif code == 401:
         add("trace", "Test trace", "fail", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Create a fresh one on the API keys page.")
     elif code == 403:
-        add("trace", "Test trace", "fail", "This key is not allowed to send data (403).", "Check that the key belongs to the project you expect and has not been disabled.")
+        add("trace", "Test trace", "fail", "This key is not allowed to send data (403).", "The key may be paused, read-only or from another project. The API keys page of your dashboard shows which.")
     elif code in (402, 429):
         add("trace", "Test trace", "fail", f"Uncoil is not taking data right now ({code}).", "You may be over your plan's limit or sending too fast. Check usage on the billing page, then try again.")
     elif code >= 500:

@@ -467,7 +467,8 @@ Wrap sync or async clients once. Supported: OpenAI chat completions and Response
 including streams that are stopped early; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async
 context managers, text streams and final messages. Close streams when stopping early. Raw-response
 calls (`with_raw_response.create` for OpenAI chat, Responses and embeddings, and for Anthropic messages) are
-traced too, and you still get the raw response back. Other convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.
+traced too, and you still get the raw response back. With `uncoil.init()`, `with_streaming_response.create` is traced as well,
+and streams behind either are recorded as you read what `.parse()` returns. Other convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.
 
 For chat streams Uncoil asks the provider for token counts (`stream_options`). If the provider refuses that option, the call is
 sent once more exactly as you wrote it and recorded without tokens. A plain `create(stream=True)` hands you the extra last chunk

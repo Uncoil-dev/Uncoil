@@ -23,6 +23,15 @@ def resolve_capture_content(option: Optional[bool] = None) -> bool:
     return (os.environ.get("UNCOIL_CAPTURE_CONTENT") or "").strip().lower() not in _FALSE_VALUES
 
 
+def resolve_capture_images(option: Optional[bool] = None) -> bool:
+    """An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values capture."""
+    if isinstance(option, str):
+        return option.strip().lower() not in _FALSE_VALUES
+    if option is not None:
+        return bool(option)
+    return (os.environ.get("UNCOIL_CAPTURE_IMAGES") or "").strip().lower() not in _FALSE_VALUES
+
+
 _TRUE_VALUES = {"true", "1", "yes", "on"}
 
 

@@ -5,7 +5,7 @@ from openai import OpenAI, AsyncOpenAI
 from anthropic import Anthropic
 import uncoil
 from test_steps import Recorder
-from test_integrations import CHAT, MESSAGE, transport, llms, streaming_transport, message_events
+from test_integrations import CHAT, MESSAGE, RESPONSE, transport, llms, streaming_transport, chat_events, message_events
 
 
 @pytest.fixture(autouse=True)
@@ -105,6 +105,72 @@ async def test_init_reads_usage_from_async_raw_responses():
     await raw.close()
 
 
+RESPONSE_EVENTS = [
+    dict(type='response.created', sequence_number=0, response=dict(RESPONSE, status='in_progress', usage=None)),
+    dict(type='response.output_text.delta', sequence_number=1, item_id='m', output_index=0, content_index=0, delta='hello', logprobs=[]),
+    dict(type='response.completed', sequence_number=2, response=RESPONSE),
+]
+
+
+@pytest.mark.asyncio
+async def test_init_records_async_streaming_responses(recwarn):
+    # The OpenAI Agents SDK streams this way: the body is behind an async .parse(), and the block closes the response.
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    raw = AsyncOpenAI(api_key='test', http_client=httpx.AsyncClient(transport=streaming_transport(RESPONSE_EVENTS)))
+    async with raw.responses.with_streaming_response.create(model='test-model', input='hi', stream=True) as reply:
+        assert reply.request_id is None and llms(recorder) == []
+        events = [event async for event in await reply.parse()]
+    assert [event.type for event in events] == [event['type'] for event in RESPONSE_EVENTS]
+    # Left early, never parsed, and a body that is not a stream.
+    async with raw.responses.with_streaming_response.create(model='test-model', input='hi', stream=True) as reply:
+        stream = await reply.parse()
+        await stream.__aiter__().__anext__()
+    async with raw.responses.with_streaming_response.create(model='test-model', input='hi', stream=True) as reply:
+        assert [line async for line in reply.iter_lines()]
+    await raw.close()
+    raw = AsyncOpenAI(api_key='test', http_client=httpx.AsyncClient(transport=transport(RESPONSE)))
+    async with raw.responses.with_streaming_response.create(model='test-model', input='hi') as reply:
+        assert (await reply.parse()).id == RESPONSE['id'] and await reply.parse() is await reply.parse()
+    await raw.close()
+    read, left, unparsed, whole = llms(recorder)
+    assert read['output'] == 'hello' and read['inputTokens'] == 90 and read['outputTokens'] == 30 and 'errorType' not in read
+    assert left['metadata']['cancelled'] is True
+    assert 'errorType' not in unparsed
+    assert whole['inputTokens'] == 90 and whole['outputTokens'] == 30
+    assert not [w for w in recwarn if 'never awaited' in str(w.message)]
+
+
+def test_init_records_streams_behind_raw_responses():
+    # Some libraries send every OpenAI call through with_raw_response, streams included.
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    raw = OpenAI(api_key='test', http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    reply = raw.chat.completions.with_raw_response.create(model='test-model', messages=[], stream=True)
+    assert [chunk.choices[0].delta.content for chunk in reply.parse() if chunk.choices] == ['hello']
+    with raw.chat.completions.with_streaming_response.create(model='test-model', messages=[], stream=True) as reply:
+        assert len(list(reply.parse())) == 2
+    raw.close()
+    # A body that arrives over the network and is read without .parse().
+    unread = lambda request: httpx.Response(200, headers={'content-type': 'text/event-stream'}, stream=httpx.ByteStream(b'data: [DONE]\n\n'), request=request)
+    raw = OpenAI(api_key='test', http_client=httpx.Client(transport=httpx.MockTransport(unread)))
+    unparsed = raw.chat.completions.with_raw_response.create(model='test-model', messages=[], stream=True)
+    assert list(unparsed.http_response.iter_lines())
+    assert [(s['output'], s['inputTokens']) for s in llms(recorder)[:2]] == [('hello', 8)] * 2
+    assert len(llms(recorder)) == 3 and 'errorType' not in llms(recorder)[2]
+
+
+@pytest.mark.asyncio
+async def test_init_records_async_streams_behind_raw_responses():
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    raw = AsyncOpenAI(api_key='test', http_client=httpx.AsyncClient(transport=streaming_transport(chat_events())))
+    reply = await raw.chat.completions.with_raw_response.create(model='test-model', messages=[], stream=True)
+    assert len([chunk async for chunk in reply.parse()]) == 2
+    assert [(s['output'], s['inputTokens']) for s in llms(recorder)] == [('hello', 8)]
+    await raw.close()
+
+
 def test_init_warns_once_when_no_library_is_importable(monkeypatch):
     import uncoil.auto as auto
 
@@ -150,7 +216,6 @@ def test_calling_init_again_does_not_trace_a_call_twice_and_uses_new_options():
 
 
 def test_init_traces_openai_responses_and_anthropic_beta_messages():
-    from test_integrations import RESPONSE
     recorder = Recorder()
     uncoil.init(client=recorder)
     openai = OpenAI(api_key='test', http_client=httpx.Client(transport=transport(RESPONSE)))

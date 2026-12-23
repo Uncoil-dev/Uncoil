@@ -32,9 +32,9 @@ const EXPECTED_FUNCTION_IDS = [
   "error-came-back",
   "label-runs",
   "label-runs-sweep",
+  "match-ai-check-levels",
   "process-alert",
   "process-span",
-  "stop-unused-ai-check-levels",
 ];
 
 // Inngest registers each onFailure handler as one more function of its own.

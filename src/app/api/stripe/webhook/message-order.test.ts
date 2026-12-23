@@ -33,11 +33,17 @@ vi.mock("@/lib/stripe", async (importOriginal) => {
     getStripe: () => {
       const stripe = actual.getStripe();
       stripe.subscriptions.retrieve = (async (id: string) => {
+        if (!held.has(id)) throw new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", code: "resource_missing", message: "No such subscription" });
         const answer = structuredClone(held.get(id));
         await beforeRead?.(id);
         return answer;
       }) as never;
       stripe.subscriptions.cancel = (async (id: string) => change(id, { status: "canceled" })) as never;
+      stripe.subscriptions.update = (async (id: string, { metadata, ...next }: Partial<Sub>) => {
+        // Like Stripe: metadata is merged, and an empty value removes the key.
+        const merged = Object.fromEntries(Object.entries({ ...held.get(id)!.metadata, ...metadata }).filter(([, value]) => value !== ""));
+        return change(id, { ...next, metadata: merged });
+      }) as never;
       return stripe;
     },
   };
@@ -232,23 +238,102 @@ describe("AI check level messages in any order", () => {
     expect(await project()).toMatchObject({ aiCheckLevel: 20_000, aiCheckLevelSubscriptionId: "lvl_new" });
   });
 
-  test("the nightly job stops a level on a Free project, and one already gone at Stripe does not stop the rest", async () => {
-    const { stopUnusedAiCheckLevels } = await import("@/lib/stripe-sync");
+  test("the nightly job ends a level on a Free project and resumes it on a paid one, and one already gone at Stripe does not stop the rest", async () => {
+    const { matchAiCheckLevels } = await import("@/lib/stripe-sync");
     const { getStripe } = await import("@/lib/stripe");
     await t.run((ctx) => ctx.db.insert("projects", { name: "Gone", clerkUserId: "other", aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: "lvl_gone" }));
     await t.run((ctx) => ctx.db.insert("projects", { name: "Paid", clerkUserId: "third", planTier: "pro", aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: "lvl_paid" }));
+    await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("projects").first())!._id, { aiCheckLevel: 20_000, aiCheckLevelSubscriptionId: "lvl" }));
     create("lvl", "active", await metadata(), LEVEL);
     create("lvl_paid", "active", {}, LEVEL);
-    await deliver(messages[0]);
-    const stripe = getStripe();
-    const cancel = stripe.subscriptions.cancel.bind(stripe.subscriptions);
-    stripe.subscriptions.cancel = (async (id: string) => {
-      if (id === "lvl_gone") throw new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", code: "resource_missing", message: "No such subscription" });
-      return cancel(id);
-    }) as never;
     const client = { query: (reference: never, args: never) => t.query(reference, ...([args] as never)) } as never;
-    expect(await stopUnusedAiCheckLevels({ stripe, client, syncSecret: "sync_xxxxxxxxxxxx" })).toEqual({ stopped: 2 });
-    expect(["lvl", "lvl_paid"].map((id) => held.get(id)!.status)).toEqual(["canceled", "active"]);
+    const nightly = () => matchAiCheckLevels({ stripe: getStripe(), client, syncSecret: "sync_xxxxxxxxxxxx" });
+    expect(await nightly()).toEqual({ ended: 2, resumed: 0 });
+    // What is paid for stays: it only stops renewing.
+    expect(["lvl", "lvl_paid"].map((id) => [held.get(id)!.status, held.get(id)!.cancel_at_period_end])).toEqual([["active", true], ["active", false]]);
+    await deliver(messages.at(-1)!);
+    // The owner got their role back, which Stripe knows nothing about.
+    await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("projects").first())!._id, { planTier: "pro" }));
+    expect(await nightly()).toMatchObject({ resumed: 1 });
+    expect(held.get("lvl")).toMatchObject({ status: "active", cancel_at_period_end: false });
+  });
+
+  /** A Pro plan with a paid AI check level, all messages delivered. */
+  async function planWithLevel() {
+    create("sub_1", "active");
+    await deliverAll();
+    create("lvl", "active", await metadata(), LEVEL);
+    await deliverAll();
+  }
+  async function deliverAll() {
+    while (messages.length) expect((await deliver(messages.shift()!)).status).toBe(200);
+  }
+  async function failingFor8Days() {
+    change("sub_1", { status: "past_due" });
+    await deliverAll();
+    const pastDueSince = Date.now() - 8 * 86_400_000;
+    await t.run(async (ctx) => {
+      await ctx.db.patch((await ctx.db.query("billingAccounts").unique())!._id, { pastDueSince });
+      await ctx.db.patch((await ctx.db.query("projects").first())!._id, { pastDueSince });
+    });
+  }
+  /** The plan's payment has been failing for 8 days, and Stripe sends another message about it. */
+  async function eightDaysLate() {
+    await failingFor8Days();
+    change("sub_1", { status: "past_due" });
+    await deliverAll();
+  }
+
+  test("a late plan payment does not take away a level that is already paid for", async () => {
+    await planWithLevel();
+    await eightDaysLate();
+    expect(held.get("lvl")).toMatchObject({ status: "active", cancel_at_period_end: true });
+    change("sub_1", { status: "active" });
+    await deliverAll();
+    expect(held.get("lvl")).toMatchObject({ status: "active", cancel_at_period_end: false });
+    expect(held.get("lvl")!.metadata.stoppedOnFree).toBeUndefined();
+    expect(await project()).toMatchObject({ planTier: "pro", aiCheckLevel: 20_000 });
+  });
+
+  test("the plan is paid before the message about the ending level arrives, and the level still goes on", async () => {
+    await planWithLevel();
+    await failingFor8Days();
+    change("sub_1", { status: "past_due" });
+    await deliver(messages.shift()!);
+    const aboutLevel = messages.splice(0);
+    expect(aboutLevel).toHaveLength(1);
+    change("sub_1", { status: "active" });
+    await deliver(messages.shift()!);
+    messages.push(...aboutLevel);
+    await deliverAll();
+    expect(held.get("lvl")).toMatchObject({ status: "active", cancel_at_period_end: false });
+  });
+
+  test("a level the customer stopped is never started again", async () => {
+    await planWithLevel();
+    change("lvl", { cancel_at_period_end: true });
+    await deliverAll();
+    await eightDaysLate();
+    change("sub_1", { status: "active" });
+    await deliverAll();
+    expect(held.get("lvl")).toMatchObject({ status: "active", cancel_at_period_end: true });
+  });
+
+  test("an end date set after ours was taken off counts as the customer's", async () => {
+    await planWithLevel();
+    change("lvl", { metadata: { ...(await metadata()), stoppedOnFree: "1" } });
+    await deliverAll();
+    change("lvl", { cancel_at_period_end: true });
+    await deliverAll();
+    expect(held.get("lvl")).toMatchObject({ status: "active", cancel_at_period_end: true });
+  });
+
+  test("a cancelled plan still stops its level at once", async () => {
+    await planWithLevel();
+    change("sub_1", { status: "canceled" });
+    await deliverAll();
+    expect(held.get("lvl")!.status).toBe("canceled");
+    expect(await project()).toMatchObject({ planTier: "free", aiCheckLevel: 0 });
   });
 
   test("a real second level is still cancelled", async () => {

@@ -175,30 +175,42 @@ export const syncSubscription = mutation({
     });
     const covered = await ctx.db.query("projects").withIndex("by_workspacePlanOwner", (q) => q.eq("workspacePlan.ownerId", account.ownerId)).collect();
     await copyPlanToProjects(ctx, (await ctx.db.get(account._id))!);
-    // A monthly AI check level only works on a paid plan, so it must stop billing once no plan covers the project any more.
+    // A monthly AI check level only works on a paid plan. It stops with a cancelled plan. After any other drop it runs out
+    // at the end of its paid month, so a late payment that still arrives brings it back.
     const cancelAiCheckLevels: string[] = [];
+    const endAiCheckLevels: string[] = [];
+    const resumeAiCheckLevels: string[] = [];
     for (const { _id } of new Map([...(await ownedProjects(ctx, account.ownerId)), ...covered].map((project) => [project._id, project])).values()) {
-      const unused = unusedAiCheckLevel(await ctx.db.get(_id), Date.now());
-      if (unused) cancelAiCheckLevels.push(unused);
+      const project = await ctx.db.get(_id);
+      if (!project?.aiCheckLevelSubscriptionId) continue;
+      if (args.status === "canceled" && projectPlanTier(project, Date.now()) === "free") cancelAiCheckLevels.push(project.aiCheckLevelSubscriptionId);
+      else if (aiCheckLevelChange(project, Date.now()) === "end") endAiCheckLevels.push(project.aiCheckLevelSubscriptionId);
+      else if (aiCheckLevelChange(project, Date.now()) === "resume") resumeAiCheckLevels.push(project.aiCheckLevelSubscriptionId);
     }
-    return { synced: true as const, cancelAiCheckLevels };
+    return { synced: true as const, cancelAiCheckLevels, endAiCheckLevels, resumeAiCheckLevels };
   },
 });
 
-/** The subscription of a monthly AI check level that is paid for but adds nothing, because its project is on Free. */
-function unusedAiCheckLevel(project: Doc<"projects"> | null, now: number) {
-  return project?.aiCheckLevelSubscriptionId && (project.aiCheckLevel ?? 0) > 0 && projectPlanTier(project, now) === "free" ? project.aiCheckLevelSubscriptionId : null;
+/**
+ * What should happen to a project's paid monthly AI check level. On Free it adds nothing, so it must not renew ("end").
+ * Once a plan covers the project again, a level we stopped that way goes on ("resume"). One the customer stopped does not.
+ */
+function aiCheckLevelChange(project: Doc<"projects">, now: number): "end" | "resume" | null {
+  if (!project.aiCheckLevelSubscriptionId || !project.aiCheckLevel) return null;
+  const free = projectPlanTier(project, now) === "free";
+  if (free === Boolean(project.aiCheckLevelStoppedOnFree)) return null;
+  return free ? "end" : "resume";
 }
 
-/** One page of the AI check level subscriptions to stop, for the web app's nightly job. */
-export const aiCheckLevelsOnFree = query({
+/** One page of the AI check level subscriptions to end or resume, for the web app's nightly job. */
+export const aiCheckLevelChanges = query({
   args: { syncSecret: v.string(), cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { syncSecret, cursor }) => {
     requireSyncSecret(syncSecret);
     const page = await ctx.db.query("projects").paginate({ numItems: 200, cursor });
     const now = Date.now();
-    const subscriptionIds = page.page.map((project) => unusedAiCheckLevel(project, now)).filter((id) => id !== null);
-    return { subscriptionIds, continueCursor: page.isDone ? null : page.continueCursor };
+    const ids = (change: "end" | "resume") => page.page.flatMap((project) => (aiCheckLevelChange(project, now) === change ? [project.aiCheckLevelSubscriptionId!] : []));
+    return { end: ids("end"), resume: ids("resume"), continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
 
@@ -240,7 +252,7 @@ export const refundAiCheckTopup = mutation({
  * dropped, events from a replaced subscription are ignored, and a second paid level is returned so it can be cancelled.
  */
 export const setAiCheckLevel = mutation({
-  args: { syncSecret: v.string(), projectId: v.id("projects"), stripeSubscriptionId: v.string(), status: v.string(), level: v.number(), eventCreated: v.optional(v.number()) },
+  args: { syncSecret: v.string(), projectId: v.id("projects"), stripeSubscriptionId: v.string(), status: v.string(), level: v.number(), stoppedOnFree: v.optional(v.boolean()), eventCreated: v.optional(v.number()) },
   handler: async (ctx, args) => {
     requireSyncSecret(args.syncSecret);
     if (!(AI_CHECK_LEVELS as readonly number[]).includes(args.level)) throw new Error("Unknown AI check level");
@@ -257,10 +269,12 @@ export const setAiCheckLevel = mutation({
     await ctx.db.patch(project._id, {
       aiCheckLevel: paid ? args.level : 0,
       aiCheckLevelSubscriptionId: args.stripeSubscriptionId,
+      aiCheckLevelStoppedOnFree: args.stoppedOnFree || undefined,
       ...(args.eventCreated !== undefined ? { aiCheckLevelEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
-    return { synced: true };
+    // The plan may have changed while this message was on its way, so the caller is told what the level needs now.
+    return { synced: true, change: aiCheckLevelChange((await ctx.db.get(project._id))!, Date.now()) };
   },
 });
 

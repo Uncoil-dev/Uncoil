@@ -117,7 +117,7 @@ describe("stripe webhook", () => {
     expect(mutation).not.toHaveBeenCalled();
     await POST(signedRequest({ id: "evt_lvl", object: "event", created: 1_800_000_000, type: "customer.subscription.updated", data: { object: { id: "sub_level", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata, items: { data: [{ price: { id: "price_x", unit_amount: 1_500 } }] } } } }));
     expect(mutation).toHaveBeenCalledTimes(1);
-    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", stripeSubscriptionId: "sub_level", status: "active", level: 20_000 });
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", stripeSubscriptionId: "sub_level", status: "active", level: 20_000, stoppedOnFree: false });
   });
 
   test("a disputed top-up payment takes all of its unused checks back", async () => {

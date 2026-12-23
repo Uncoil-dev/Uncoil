@@ -20,7 +20,7 @@ export function HeldHistoryLine({ held, billingHref }: { held: HeldHistory; bill
   return (
     <div role="status" className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F4D44D] bg-[#fff4b5] px-5 py-3 font-mono text-[11px] text-[#0B0D10]">
       <span>
-        This project&apos;s plan now shows {held.days} days of history. Older runs are hidden and will be deleted after {day}. Go back to {held.planTier === "enterprise" ? "Enterprise" : "a paid plan"} by then to keep them.
+        This project&apos;s plan now shows {held.days} days of history. Older runs will be deleted after {day}. Go back to {held.planTier === "enterprise" ? "Enterprise" : "a paid plan"} by then to keep them.
       </span>
       {billingHref ? <Link href={billingHref} className="inline-flex items-center gap-2 bg-[#0B0D10] px-3 py-2 uppercase tracking-[0.12em] text-[#E6E9EE] hover:bg-[#262C35]">See plans <ArrowRight className="size-3.5" /></Link> : null}
     </div>

@@ -48,6 +48,19 @@ describe("POST /api/evaluation/run", () => {
     expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(2).fill(expect.objectContaining({ holdId: "h1", microUsd: 150 })));
   });
 
+  it("makes no model call when the person may not start the run", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async (_name: unknown, args: object) => ("jobId" in args ? { job: { status: "queued", prompt: "Say hi" }, items: [{ _id: "i1", input: "hi" }], evaluators: [] } : null)), mutation: vi.fn(async () => { throw new Error("Developer access required"); }) });
+    const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(403);
+    expect(model).not.toHaveBeenCalled();
+  });
+
   it("answers 429 with the reason when the day's free AI is used up, and calls no model", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const model = vi.fn();

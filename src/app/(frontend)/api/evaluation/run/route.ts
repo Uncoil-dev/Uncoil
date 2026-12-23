@@ -54,7 +54,10 @@ export async function POST(request: NextRequest) {
   if (stop) return refuse((await stop.json() as { error: string }).error, stop.status);
   const key = own?.apiKey ?? hostedKey("OPENAI_API_KEY");
   if (!key) return refuse(AI_DOWN_MESSAGE, 503);
-  await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
+  // Refused for people who may not change the project, before any model call is made.
+  try {
+    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
+  } catch (error) { console.error("Offline evaluation start failed:", error); return Response.json({ error: "This test set run could not be started. Running one needs a developer or admin role." }, { status: 403 }); }
   let failed = 0;
   try {
     await traceOperation("Offline evaluation", async () => { for (const item of setup.items) {

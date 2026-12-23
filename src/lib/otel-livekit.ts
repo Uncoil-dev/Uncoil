@@ -31,18 +31,20 @@ const attribute = (key: string, stringValue: string): Attribute => ({ key, value
  * LiveKit asks the model while the caller may still be talking, and drops the request when they go on or hang up. It
  * then has no reply and no tokens. Without a word about that it would read as a model that answered with nothing.
  */
-function wasDropped(span: Span) {
+function wasDropped(span: Span, cutOff: Set<string>) {
   if (span.name !== "llm_request" || failed(span)) return false;
   const tokens = ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"].some((key) => Number(valueOf(span, key)?.intValue ?? 0) > 0);
   const reasons = listOf(valueOf(span, "gen_ai.response.finish_reasons")?.arrayValue?.values);
   const replied = Boolean(valueOf(span, "gen_ai.output.messages")?.stringValue) || listOf(span.events).some((event) => event.name === "gen_ai.choice");
-  // A model that really sent nothing has no reason at all, and that caller did hear silence.
-  return !tokens && !replied && reasons.length > 0 && reasons.every((reason) => reason?.stringValue === "error");
+  if (tokens || replied) return false;
+  // Dropped before the first word, Python gives no reason either. A model that really sent nothing looks the same, but
+  // its node ran to the end, and that caller did hear silence.
+  return reasons.length > 0 ? reasons.every((reason) => reason?.stringValue === "error") : cutOff.has(keyOf(span.traceId, span.parentSpanId ?? ""));
 }
 
 /** Rewrites what only LiveKit's own names say into attributes every OpenTelemetry step is read by. */
-function inCommonTerms<S extends Span>(span: S): S {
-  if (!wasDropped(span)) return span;
+function inCommonTerms<S extends Span>(span: S, cutOff: Set<string>): S {
+  if (!wasDropped(span, cutOff)) return span;
   return { ...span, attributes: [...(span.attributes ?? []), attribute("output.value", "No reply: LiveKit dropped this request before the model answered.")] };
 }
 
@@ -82,7 +84,7 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
   if (spans.length === 0) return resourceSpans;
 
   const requestsIn = new Set(spans.flatMap(({ traceId, parentSpanId, name }) =>
-    parentSpanId && !ATTEMPTS.has(name) ? [`${keyOf(traceId, parentSpanId)}:${name?.slice(0, 4)}`] : []));
+    parentSpanId && !ATTEMPTS.has(name) ? [`${keyOf(traceId, parentSpanId)}:${String(name).slice(0, 4)}`] : []));
   const repeats = (span: Span) => {
     // The first step of a trace ends its run, so it always stays.
     if (failed(span) || !span.parentSpanId) return false;
@@ -91,6 +93,9 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
     return request !== undefined && requestsIn.has(`${keyOf(span.traceId, span.spanId)}:${request}`);
   };
   const removed = new Set(spans.filter(repeats));
+  // A model node notes its reply, even an empty one, only when it ran to the end.
+  const cutOff = new Set(spans.filter((span) => span.name === "llm_node" && !valueOf(span, "lk.pii.response.text") && !valueOf(span, "lk.response.text"))
+    .map((span) => keyOf(span.traceId, span.spanId)));
   /** The step around each removed step, shortened as it is read so a long chain is walked once. */
   const around = new Map([...removed].map((span) => [keyOf(span.traceId, span.spanId), span.parentSpanId]));
   const keptParent = (span: S) => {
@@ -108,7 +113,7 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
     scopeSpans: resource.scopeSpans?.map((scope) => ({
       ...scope,
       spans: scope.spans?.filter((span) => !removed.has(span)).map((span) => ({
-        ...(scope.scope?.name === LIVEKIT_SCOPE ? inCommonTerms(span) : span), parentSpanId: keptParent(span),
+        ...(scope.scope?.name === LIVEKIT_SCOPE ? inCommonTerms(span, cutOff) : span), parentSpanId: keptParent(span),
       })),
     })),
   }));

@@ -813,9 +813,20 @@ test("a voice call whose model really answered with nothing still reads as one t
   const sent = await exportCall([
     step("session", undefined, "agent_session"),
     step("tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price", "output.value": "39 euro" }),
-    step("empty", "session", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
+    step("node", "session", "llm_node", { "lk.pii.response.text": "" }),
+    step("empty", "node", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
   ]);
   assert.equal(classifyRun(Object.values(sent) as never, { status: "completed" })?.type, "gave_up");
+});
+
+test("a caller who hangs up before the model's first word does not make the call read as one that gave up", async () => {
+  const sent = await exportCall([
+    step("session", undefined, "agent_session"),
+    step("tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price", "output.value": "39 euro" }),
+    step("node", "session", "llm_node"),
+    step("cut-off", "node", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
+  ]);
+  assert.equal(classifyRun(Object.values(sent) as never, { status: "completed" }), null);
 });
 
 test("the shutdown LiveKit reports after a call is no run of its own, unless something happened in it", async () => {
@@ -841,7 +852,7 @@ test("odd LiveKit steps are stored or skipped, never refused", async () => {
   const sent = await exportCall([
     step("shared", "turn", "llm_request_run"),
     step("shared", "turn", "function_tool", { "gen_ai.tool.name": "look_up_price", "input.value": "front" }),
-    step("nameless", "turn", undefined as never, { "input.value": "Hello?" }),
+    step("numbered", "turn", 5 as never), step("nameless", "turn", undefined as never, { "input.value": "Hello?" }),
     { ...step("odd-lists", "turn", "llm_request"), attributes: [{ key: "gen_ai.response.finish_reasons", value: { arrayValue: { values: {} } } }, { key: "gen_ai.request.model" }, { key: "input.value", value: { stringValue: "Hello?" } }] },
     step("loop-a", "loop-b", "llm_request_run"), step("loop-b", "loop-a", "llm_request_run"),
     step("in-loop", "loop-a", "function_tool", { "gen_ai.tool.name": "look_up_price" }),

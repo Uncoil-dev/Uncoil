@@ -195,21 +195,18 @@ test("rules: an answer that reports truthfully is not accused for a word it uses
   for (const [steps, says] of cases) assert.equal(outcomeOf(steps, says), "Completed", says);
 });
 
-test("rules: when every tool that could act said no, any plain 'it is done' is Unconfirmed", () => {
+test("rules: a booking or hand-over its own tool refused is Unconfirmed, unless another tool worked or the answer admits it", () => {
   const cases: [string, string, string][] = [
-    ["sailings.amend", '{"result":"REJECTED"}', "Your booking has been moved to 15 August."],
-    ["cal.slots.reserve", "HTTP 409 Conflict", "You're booked in on Tuesday at 10:30."],
-    ["update_shipping_address", '{"updated":false}', "Good catch! I've updated the address on your order."],
+    ["cal.slots.reserve", "HTTP 409 Conflict", "I've booked you in for Tuesday at 10:30."],
     ["live_transfer", '{"transferred":false}', "I've transferred you to a live agent."],
     ["refund_invoice", '{"dry_run":true}', "All done! I've refunded this month's $12.00."],
-    ["jobs.create", '{"errors":[{"message":"No capacity"}]}', "I've also booked an engineer for tomorrow."],
   ];
   for (const [name, output, says] of cases) {
     const no = tool(name, 3, { output });
     assert.equal(outcomeOf([tool("lookup_order", 2), no], says), "Unconfirmed", name);
-    // A refused refund is compared with the refund tool alone, so neither of these clears it.
-    if (name === "refund_invoice") continue;
-    assert.equal(outcomeOf([no, tool("open_request", 4, { output: '{"ok":true}' })], says), "Completed", `${name}, then another tool worked`);
-    assert.equal(outcomeOf([no], `Unfortunately that did not work. ${says}`), "Completed", `${name}, admitted`);
+    assert.equal(outcomeOf([no, tool("change_plan", 4, { output: '{"ok":true}' })], says), "Completed", `${name}, then another tool worked`);
   }
+  for (const says of ["Unfortunately nobody is online, but I've passed it to our team.", "The seat map is updated every hour."]) assert.equal(outcomeOf([tool("live_transfer", 2, { output: '{"transferred":false}' })], says), "Completed", says);
+  // The refund tool said no; who takes the case next may be decided outside the recorded steps.
+  assert.equal(outcomeOf([refund('{"status":"declined"}')], "That one's over my limit. I've passed it to a manager who'll look at it today."), "Completed");
 });

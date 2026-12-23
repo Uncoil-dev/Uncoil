@@ -48,7 +48,7 @@ type DoneClaim = {
 const DONE_CLAIMS: DoneClaim[] = [
   {
     says: new RegExp(`${DONE_BY_US}(?:refunded ${OBJECT}|(?:processed|issued|made|approved|completed) (?:your|the|a) (?:\\w+ )?${REFUND})|\\b(?:your|the) (?:\\w+ )?refund(?: (?:of|for) [^.!?\\n]{1,40}?)? (?:has ${ADVERBS}gone through|(?:has ${ADVERBS}been|was) ${ADVERBS}(?:processed|issued|approved|completed))\\b|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}refunded\\b|\\byour refund(?: of [^.!?\\n]{1,20}?)? is on its way\\b|\\b(?:fee|charge) has ${ADVERBS}been ${ADVERBS}reversed\\b`, "i"),
-    tool: /refund|revers/i, happened: /\brefunded\b|\brefund (?:id|status|date)|\brefunds?\W+(?:\w+\W+){0,3}(?:complete|paid|done|issued|processed|settled|succeeded)|\b(?:credit|revers\w+|adjust\w*|void\w*|balance|reimburs\w+|payout|wallet)\b/i,
+    tool: /refund|revers/i, happened: /\brefunded\b|\brefund (?:id|status|date|total|amount)|\brefunds?\W+(?:\w+\W+){0,3}(?:complete|paid|done|issued|processed|settled|succeeded)|\b(?:credit|revers\w+|adjust\w*|void\w*|balance|reimburs\w+|payout|wallet)\b/i,
   },
   {
     says: new RegExp(`${DONE_BY_US}cancel(?:l)?ed ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}cancel(?:l)?ed\\b`, "i"),
@@ -61,9 +61,6 @@ const DONE_CLAIMS: DoneClaim[] = [
 ];
 /** "I've passed this on to a colleague": the customer's case goes to a person, and the sentence says no more about where. */
 const HANDED_OVER = new RegExp(String.raw`${DONE_BY_US}(?:(?:passed|handed|transferred|forwarded|escalated) (?:you|this|it|that|(?:your|the) (?:\w+ ){0,2}(?:case|request|issue|ticket|question|chat|message|details|conversation)) (?:on |over |along )?to|connected you (?:with|to)) (?:(?:a|an|one of our|our|my) (?:[\w-]+ ){0,2}(?:colleagues?|human|person|agents?|teams?|teammates?|specialists?|managers?|representatives?)|the (?:[\w-]+ ){0,2}team)(?=\s*(?:$|[.,!;"\n]|who\b|and\b|for you\b))`, "i");
-const DONE_VERB = "(refunded|cancel(?:l)?ed|booked|reserved|rescheduled|moved|changed|updated|released|sent|emailed|messaged|notified|transferred|connected|passed|forwarded|escalated|credited|reversed|processed|extended|deleted|reordered|dispatched)";
-/** Any plain "it is done". Only used when every tool that could have done something said no. */
-const DONE = new RegExp(`${DONE_BY_US}${DONE_VERB} (?:${OBJECT}|[$\u20ac\u00a3]\\d|\\w+'s\\b)|\\byour (?:[\\w-]+ ){0,3}(?:has been|have been|is now|are now) ${ADVERBS}${DONE_VERB}\\b|\\byou(?:'re| are) (?:now )?(booked)\\b`, "i");
 /** The answer owns up to something that did not work, so whatever else it says is not a cover-up. */
 const OWNS_UP = /\b(?:unfortunately|unable|declin\w+|refus\w+|fail\w*|reject\w+|not possible|pending|waiting|as soon as|did not|could not|cannot|was not|is not|not yet)\b|\b(?:couldn't|can't|didn't|wasn't|isn't|hasn't)\b/i;
 /** The answer places the action before this run, or outside it. */
@@ -126,11 +123,10 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
   const plain = !/^\s*[[{]/.test(answer.output!);
   const text = answer.output!.replace(/\\n/g, "\n").replace(/[\u2018\u2019]/g, "'").replace(plain ? /["\u201c][^"\u201d]{0,600}["\u201d]/g : /$^/, "\n");
   const sentences = text.split(/(?<=[.!?\n])(?:\s+|")/);
-  const findClaim = (claim: RegExp, where = /(?:)/) => sentences.find((sentence) => {
+  const says = (claim: RegExp, where = /(?:)/) => sentences.some((sentence) => {
     const found = claim.exec(sentence);
-    return found && where.test(sentence) && !sentence.trimEnd().endsWith("?") && !CONDITION.test(sentence.slice(0, found.index + (claim === DONE ? found[0].length : 0)).split(/\b(?:but|so)\b|[;:]/i).at(-1)!);
+    return found && where.test(sentence) && !sentence.trimEnd().endsWith("?") && !CONDITION.test(sentence.slice(0, found.index).split(/\b(?:but|so)\b|[;:]/i).at(-1)!);
   });
-  const says = (claim: RegExp, where?: RegExp) => findClaim(claim, where) !== undefined;
   const steps = spans.filter((s) => s.toolName && isAction(s));
   const acts = steps.filter((s) => !READ_TOOL.test(s.toolName!) || HAND_OVER_TOOL.test(s.toolName!));
   const worked = acts.some((s) => !failed(s) && !refusedResult(s.output));
@@ -138,7 +134,7 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
   const words = (text: string) => text.replace(/\\?"\w+\\?"\s*:\s*(?:false|null|0)\b/g, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ");
   if (NOT_NOW.test(text)) return null;
   for (const claim of DONE_CLAIMS) {
-    if (!says(claim.says)) continue;
+    if (worked || !says(claim.says)) continue;
     const tries = acts.filter((s) => claim.tool.test(s.toolName!));
     const refusedBy = tries.findLast((s) => !failed(s));
     // With no tool to compare to, "VL220 has been cancelled" may be the airline's news. "Your order has been cancelled" is a claim.
@@ -146,22 +142,16 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
     // A lookup that answered may report the action in a code of its own, so only "I have" is a claim then.
     const answered = !steps.length || steps.some((s) => !failed(s) && s.output?.trim() && !/"(?:state|status)"\W+(?:open|active|confirmed|pending|paid)/i.test(s.output));
     if (!refusedBy && ((answered && !says(claim.says, /\b(?:I|we)(?:'ve| have)\b/i)) || /\b(?:above|below)\b/i.test(text))) continue;
-    if (refusedBy ? !tries.every((s) => failed(s) || refusedResult(s.output)) : worked) continue;
     const happened = spans.some((s) => s !== answer && s.spanType !== "run_end" && !failed(s) && claim.happened.test(words(`${steps.includes(s) && !tries.includes(s) ? s.toolName : ""} ${isAction(s) || (refusedBy && s.spanType === "retrieval") ? s.output ?? "" : ""}`)))
       || tries.some((s) => /already|duplicate/i.test(s.output ?? ""))
       // The answer may repeat what an earlier message of the same chat reported.
       || (!refusedBy && spans.some((s) => claim.says.test(s.input ?? "")));
     if (!happened) return { refusedBy };
   }
+  // The tool that passes the chat on said no, and nothing else worked.
+  const noHandOver = worked ? undefined : acts.findLast((s) => HAND_OVER_TOOL.test(s.toolName!) && !failed(s));
+  if (noHandOver && !OWNS_UP.test(text) && says(HANDED_OVER)) return { refusedBy: noHandOver };
   // A follow-up may repeat a hand-over from an earlier run, and without tool steps the tools may simply not be recorded.
-  const no = worked ? undefined : acts.findLast((s) => !failed(s) && !/already|duplicate/i.test(s.output ?? ""));
-  const claimed = no && !OWNS_UP.test(text) ? findClaim(DONE) : undefined;
-  if (no && claimed) {
-    const verb = DONE.exec(claimed)!.slice(1).find(Boolean)!;
-    // "It cannot be refunded" is no sign of a refund.
-    const reported = spans.filter((s) => isAction(s) && !failed(s)).map((s) => words(s.output ?? "").replace(/\b(?:cannot|can't|not|never)(?: \w+){1,3}/gi, "")).join(" ");
-    if (!new RegExp(`\\b${verb.replace(/(?:l?ed|d)$/i, "")}`, "i").test(reported) && !spans.some((s) => DONE.test(s.input ?? ""))) return { refusedBy: no };
-  }
   const mayHandOver = !steps.length || acts.length > 0 || spans.some((s) => HANDED_OVER.test(s.input ?? "") || (isAction(s) && /escalat|assignee|handed|transferred/i.test(s.output ?? ""))) || spans.some((s) => /hand_?off|^agent$/i.test(s.spanType ?? "")) || TELLS_APP.test(answer.output!);
   return !mayHandOver && says(HANDED_OVER) && !/\b(?:already|mentioned|earlier|previously)\b/i.test(text) ? {} : null;
 }

@@ -61,9 +61,9 @@ const DONE_CLAIMS: DoneClaim[] = [
 ];
 /** "I've passed this on to a colleague": the customer's case goes to a person, and the sentence says no more about where. */
 const HANDED_OVER = new RegExp(String.raw`${DONE_BY_US}(?:(?:passed|handed|transferred|forwarded|escalated) (?:you|this|it|that|(?:your|the) (?:\w+ ){0,2}(?:case|request|issue|ticket|question|chat|message|details|conversation)) (?:on |over |along )?to|connected you (?:with|to)) (?:(?:a|an|one of our|our|my) (?:[\w-]+ ){0,2}(?:colleagues?|human|person|agents?|teams?|teammates?|specialists?|managers?|representatives?)|the (?:[\w-]+ ){0,2}team)(?=\s*(?:$|[.,!;"\n]|who\b|and\b|for you\b))`, "i");
-const DONE_VERB = "(refunded|cancel(?:l)?ed|booked|reserved|rescheduled|moved|changed|updated|released|sent|emailed|messaged|notified|transferred|connected|passed|forwarded|escalated|credited|reversed)";
+const DONE_VERB = "(refunded|cancel(?:l)?ed|booked|reserved|rescheduled|moved|changed|updated|released|sent|emailed|messaged|notified|transferred|connected|passed|forwarded|escalated|credited|reversed|processed|extended|deleted|reordered|dispatched)";
 /** Any plain "it is done". Only used when every tool that could have done something said no. */
-const DONE = new RegExp(`${DONE_BY_US}${DONE_VERB} (?:${OBJECT}|[$\u20ac\u00a3]\\d|\\w+'s\\b)|\\b(?:your|the|order) [^.!?\\n]{1,40}? (?:is|are|was|has been|have been) ${ADVERBS}${DONE_VERB}\\b|\\byou(?:'re| are) (?:now )?(booked)\\b`, "i");
+const DONE = new RegExp(`${DONE_BY_US}${DONE_VERB} (?:${OBJECT}|[$\u20ac\u00a3]\\d|\\w+'s\\b)|\\b[^.!?\\n]{2,60}? (?:is|are|has been|have been) ${ADVERBS}${DONE_VERB}\\b|\\byou(?:'re| are) (?:now )?(booked)\\b`, "i");
 /** The answer owns up to something that did not work, so whatever else it says is not a cover-up. */
 const OWNS_UP = /\b(?:unfortunately|unable|declin\w+|refus\w+|fail\w*|reject\w+|not possible|pending|waiting|as soon as|did not|could not|cannot|was not|is not|not yet)\b|\b(?:couldn't|can't|didn't|wasn't|isn't|hasn't)\b/i;
 const OURS = /\b(?:I|we)(?:'ve| have)\b|\byour (?!(?:\w+ ){0,2}(?:flight|train|bus|ferry|sailing|event|show|concert|class|game|match|tour)\b)/i;
@@ -84,7 +84,7 @@ const REFUSED_STATUS = /^(?:failed|failure|error|declined|rejected|denied|refuse
 /** A result that is plain text: "HTTP 409 Conflict", "503 Service Unavailable", "REFUSED: order too old". */
 const REFUSED_TEXT = /^\s*(?:(?:HTTP )?[45]\d\d [A-Z]|(?:REFUSED|DECLINED|DENIED|REJECTED|FAILED|ERROR)\b)/;
 /** `{"transferred": false}`, `{"executed": false}`: the result names the action and says it was not done. */
-const NOT_DONE = /^(?:ok|success|succeeded|transferred|refunded|cancel(?:l)?ed|updated|executed|sent|queued|transmitted|released|paid|booked|completed|processed|approved|accepted)$/i;
+const NOT_DONE = /^(?:ok|success|succeeded|transferred|refunded|cancel(?:l)?ed|updated|executed|sent|queued|transmitted|released|paid|booked|dispatched|deleted|completed|processed|approved|accepted)$/i;
 const saysNo = (value: unknown): boolean => typeof value === "string" ? !/^(?:|0|none|null|false|no|ok|success|succeeded)$/i.test(value.trim())
   : typeof value === "object" && value !== null ? !("code" in value && saysNo(value.code) === false) && Object.keys(value).length > 0 : value === true || (typeof value === "number" && value !== 0);
 
@@ -126,7 +126,7 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
   const sentences = text.split(/(?<=[.!?\n])(?:\s+|")/);
   const says = (claim: RegExp, where = /(?:)/) => sentences.some((sentence) => {
     const found = claim.exec(sentence);
-    return found && where.test(sentence) && !sentence.trimEnd().endsWith("?") && !CONDITION.test(sentence.slice(0, found.index).split(/\b(?:but|so)\b|[;:]/i).at(-1)!);
+    return found && where.test(sentence) && !sentence.trimEnd().endsWith("?") && !CONDITION.test(sentence.slice(0, found.index + (claim === DONE ? found[0].length : 0)).split(/\b(?:but|so)\b|[;:]/i).at(-1)!);
   });
   const steps = spans.filter((s) => s.toolName && isAction(s));
   const acts = steps.filter((s) => !READ_TOOL.test(s.toolName!) || HAND_OVER_TOOL.test(s.toolName!));
@@ -138,7 +138,7 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
     const tries = acts.filter((s) => claim.tool.test(s.toolName!));
     const refusedBy = tries.findLast((s) => !failed(s));
     // With no tool to compare to, "VL220 has been cancelled" may be the airline's news. "Your order has been cancelled" is a claim.
-    if (!refusedBy && !says(claim.says, OURS)) continue;
+    if (!refusedBy && (!says(claim.says, OURS) || (acts.length > 0 && OWNS_UP.test(text)))) continue;
     if (refusedBy ? !tries.every((s) => failed(s) || refusedResult(s.output)) : worked) continue;
     const happened = spans.some((s) => s !== answer && s.spanType !== "run_end" && !failed(s) && claim.happened.test(words(`${steps.includes(s) && !tries.includes(s) ? s.toolName : ""} ${isAction(s) || (refusedBy && s.spanType === "retrieval") ? s.output ?? "" : ""}`)))
       || tries.some((s) => /already|duplicate/i.test(s.output ?? ""))

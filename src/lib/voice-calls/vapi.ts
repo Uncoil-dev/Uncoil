@@ -48,14 +48,14 @@ const ms = (value: string | undefined) => (value ? Date.parse(value) || undefine
 /** Reads the `message` of a Vapi end-of-call report. Null for other messages and for a report without a call id. */
 export function vapiCall(report: VapiReport): VoiceCall | null {
   const call = report.call;
-  if (report.type !== "end-of-call-report" || !call?.id) return null;
+  if (report.type !== "end-of-call-report" || !call || !asText(call.id).trim()) return null;
   // The report's own timestamp stays the same when it is sent again, so a call without times is still stored once.
   const known = ms(report.endedAt) ?? ms(call.endedAt) ?? (report.timestamp || ms(call.createdAt));
   const endMs = known ?? Date.now();
   const startMs = ms(report.startedAt) ?? ms(call.startedAt) ?? endMs;
   const reason = report.endedReason ?? "";
   return {
-    platform: "vapi", id: asText(call.id), agentName: asText(report.assistant?.name || call.assistant?.name || call.assistantId) || "Vapi assistant", startMs, endMs, untimed: known === undefined, endedReason: reason,
+    platform: "vapi", id: asText(call.id).trim(), agentName: asText(report.assistant?.name || call.assistant?.name || call.assistantId) || "Vapi assistant", startMs, endMs, untimed: known === undefined, endedReason: reason,
     platformError: BROKEN.test(reason) ? `Vapi ended the call: ${reason}` : undefined,
     costUsd: report.cost, summary: asText(report.analysis?.summary),
     steps: vapiSteps(report.artifact?.messages ?? [], startMs),

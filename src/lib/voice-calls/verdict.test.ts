@@ -32,6 +32,7 @@ describe("a tool result", () => {
     ["There was an error booking the appointment", "There was an error booking the appointment"],
     ["That time isn’t available", "That time isn’t available"],
     ["No appointment was created", "No appointment was created"],
+    ["No meeting was scheduled", "No meeting was scheduled"],
     ["The booking didn't go through", "The booking didn't go through"],
     ['{"error":"Слот уже занят"}', "Слот уже занят"],
     ["Appointment not created", "Appointment not created"],

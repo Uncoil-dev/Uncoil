@@ -48,7 +48,7 @@ const REFUSED_TEXT = new RegExp([
   String.raw`\b(?:slot|time|table|spot)(?: (?:is|was|has been))? (?:taken|booked(?! (?:for|under|in)\b))\b`,
   String.raw`\bno (?:available |free |open )?(?:slots?|times?|tables?|appointments?|bookings?)\b(?! (?:needed|required|requested|conflicts?))|^\W*not (?:found|booked|created|possible|available)\b`,
   String.raw`\b(?:booking|appointment|reservation|request|transfer|message|sms|email|payment|cancellation)\b[^.!?]{0,40}\b(?:failed|could not be|couldn't be|was not|wasn't|not (?:created|booked|made|sent|found)|did(?:n't| not) go through)\b`,
-  String.raw`\b(?:no (?:new )?(?:appointments?|bookings?|reservations?|slots?|events?|orders?)|nothing) (?:was|were|has been|got) (?:booked|created|made|sent|reserved)\b`,
+  String.raw`\b(?:no (?:new )?(?:appointments?|bookings?|reservations?|slots?|events?|orders?|meetings?|visits?|consultations?|lessons?|tables?)|nothing) (?:was|were|has been|got) (?:booked|scheduled|created|made|sent|reserved)\b`,
 ].join("|"), "i");
 /** "Not booked", "already booked" and "that slot is booked" hold a success word without meaning success. */
 const NO_SUCCESS = /(?:\b(?:not|never|cannot|unable to|already|fully|double|without)|n't)(?: be| been)?(?: successfully)? \w+|\b(?:that|this|the|requested) (?:slot|time|table|spot)(?: (?:is|was|has been))? booked(?! (?:for|under|in)\b)|\b(?:no \w+|nothing) (?:was|were|has been|got) \w+|\bbooked by\b/gi;

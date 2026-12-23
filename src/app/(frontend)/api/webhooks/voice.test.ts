@@ -87,6 +87,15 @@ test.each(["You're booked for Tuesday at 10.", "Sorry, I could not do that."])("
   expect(endingFailure(services.stored as never[])?.step).toMatchObject({ toolName: "book_slot" });
 });
 
+test("the run opens on the failed booking when a later step broke with the same text", async () => {
+  const body = analyzed({ content: "Internal Server Error", successful: false }, "Sorry, I could not do that.");
+  body.call.transcript_with_tool_calls.push(
+    { role: "tool_call_invocation", tool_call_id: "t2", name: "get_customer", type: "custom", arguments: "{}" } as never,
+    { role: "tool_call_result", tool_call_id: "t2", content: "Internal Server Error", successful: false } as never);
+  await send(body);
+  expect(endingFailure(services.stored as never[])?.step).toMatchObject({ toolName: "book_slot" });
+});
+
 test("a booking that worked is a finished call", async () => {
   await send(analyzed({ content: '{"success":true}', successful: true }));
   expect(run()).toMatchObject({ spanType: "run_end", errorType: "", output: "The caller booked Tuesday at 10." });

@@ -43,7 +43,7 @@ function retellSteps(items: RetellItem[], startMs: number): VoiceStep[] {
 
 /** Reads the `call` of a Retell webhook. Null when it has no call id. */
 export function retellCall(call: RetellCall): VoiceCall | null {
-  if (!call.call_id) return null;
+  if (!asText(call.call_id).trim()) return null;
   const endMs = call.end_timestamp || call.start_timestamp || Date.now();
   const startMs = call.start_timestamp || endMs;
   const reason = call.disconnection_reason ?? "";
@@ -54,7 +54,7 @@ export function retellCall(call: RetellCall): VoiceCall | null {
   const transcript = storesNoText ? [] : storesEverything ? call.transcript_with_tool_calls : call.scrubbed_transcript_with_tool_calls;
   const cents = call.call_cost?.combined_cost;
   return {
-    platform: "retell", id: asText(call.call_id), agentName: asText(call.agent_name || call.agent_id) || "Retell agent", startMs, endMs, untimed: !call.start_timestamp && !call.end_timestamp, endedReason: reason,
+    platform: "retell", id: asText(call.call_id).trim(), agentName: asText(call.agent_name || call.agent_id) || "Retell agent", startMs, endMs, untimed: !call.start_timestamp && !call.end_timestamp, endedReason: reason,
     platformError: BROKEN.test(reason) || call.call_status === "error" ? `Retell ended the call: ${reason || "error"}` : undefined,
     costUsd: cents === undefined ? undefined : cents / 100,
     summary: storesEverything ? asText(call.call_analysis?.call_summary) : undefined,

@@ -119,6 +119,19 @@ def test_run_links_tool_and_model_spans_under_one_root_with_cost():
     assert {s["runId"] for s in recorder.sent} == {tracer.run_id}
 
 
+@pytest.mark.parametrize("options,fields,message", [
+    ({}, dict(result="There's an issue with the selected model"), "There's an issue with the selected model"),
+    ({}, dict(result=None), "Claude API error"),
+    (dict(capture_output=False), dict(result="There's an issue with the selected model"), "Claude API error"),
+    ({}, dict(result=None, subtype="error_max_turns"), "error_max_turns"),
+])
+def test_a_failed_api_call_names_its_cause(options, fields, message):
+    # The Agent SDK reports it as subtype "success" with is_error set, and the reason in the result text.
+    recorder = Recorder()
+    run(drain(UncoilClaudeAgent(client=recorder, **options), stream(done(is_error=True, **fields))))
+    assert recorder.sent[-1]["spanType"] == "error" and recorder.sent[-1]["errorMessage"] == message
+
+
 def test_failed_tool_and_error_result_are_recorded_as_errors():
     recorder = Recorder()
     tracer = UncoilClaudeAgent(client=recorder)

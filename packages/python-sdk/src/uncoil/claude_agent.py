@@ -191,6 +191,12 @@ class UncoilClaudeAgent:
         turn.closed = True
         turn.step.finish(turn.text, error=turn.error, ended_at=turn.last_at)
 
+    def _reason(self, message):
+        """Why the query failed. A failed API call comes with the subtype "success" and its reason in the result text."""
+        if message.errors: return "; ".join(message.errors)
+        if message.subtype != "success": return message.subtype
+        return (self.options.get("capture_output") is not False and message.result) or "Claude API error"
+
     def _result(self, message):
         self._close_turn()
         root = self._root()
@@ -203,5 +209,5 @@ class UncoilClaudeAgent:
         # A limit that passed while the last turn was finishing (the time limit) refused nothing, so the answer stands.
         if stopped and not self.refused and not message.is_error: self.guard.note_outran(None)
         if stopped and self.refused: root.finish(error=GuardStopError(stopped))
-        elif message.is_error: root.finish(error=RuntimeError("; ".join(message.errors or []) or message.subtype))
+        elif message.is_error: root.finish(error=RuntimeError(self._reason(message)))
         else: root.finish(message.result or "")

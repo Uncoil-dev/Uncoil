@@ -65,6 +65,17 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     expect(await findSubjectRuns(project, { kind: "session", value: "nobody" })).toEqual({ runIds: [], sessionIds: [], steps: 0 });
   });
 
+  it("counts a cause once, whether or not the phone agent claimed it had worked", async () => {
+    const project = "proj_one_cause_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const messages = ["Calendar token expired", "Calendar token expired. It never went through.", "Calendar token expired. The agent told the caller it was done.", "Slot taken. It never went through."];
+    await insert(messages.map((err, i) => ({ run: `c${i}`, session: "", user: "", cost: 0, at: 5, type: "error", tool: "book_slot", err })), project);
+    for (const [i, message] of messages.entries()) await run(`ALTER TABLE spans UPDATE errorMessage = '${message}' WHERE projectId = '${project}' AND runId = 'c${i}' SETTINGS mutations_sync = 2`);
+    const { groups, total } = await traceErrorGroups(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 86_400_000), to: String(NOW + 60_000) }), NOW));
+    expect(total).toBe(2);
+    expect(groups.map((group) => group.traces)).toEqual([3, 1]);
+  });
+
   const filters = (extra: Record<string, string> = {}) => parseGroupFilters(new URLSearchParams({ from: String(NOW - 90 * 86_400_000), to: String(NOW), ...extra }), NOW);
 
   it("groups steps into sessions, ignoring steps with no session id and other projects", async () => {

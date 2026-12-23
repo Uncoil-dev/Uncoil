@@ -24,6 +24,12 @@ test("same cause with different ids, numbers and timestamps collides", () => {
   expect(fp(parse[0], "parse", "JSONDecodeError")).toBe(fp(parse[1], "parse", "JSONDecodeError"));
 });
 
+test("a failed phone call has one cause, whether or not the agent claimed it had worked", () => {
+  const messages = ["Calendar token expired", "Calendar token expired. It never went through.", "Calendar token expired. The agent told the caller it was done."];
+  expect(new Set(messages.map((m) => fp(m, "book_slot", "ToolFailed"))).size).toBe(1);
+  expect(fp("Slot taken. It never went through.", "book_slot", "ToolFailed")).not.toBe(fp(messages[1], "book_slot", "ToolFailed"));
+});
+
 test("uuids, quoted values, paths and iso timestamps are stripped", () => {
   const a = `Tool 'get_user' failed for 3f2b8c1e-9d4a-4e7b-8a21-5c6d7e8f9a0b at 2026-05-01T12:00:03Z in /srv/app/tools/user.py`;
   const b = `Tool 'get_invoice' failed for 91a0b2c3-1111-2222-3333-444455556666 at 2026-06-09T08:15:44.123Z in /home/x/tools/invoice.py`;

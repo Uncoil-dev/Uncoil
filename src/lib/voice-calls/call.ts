@@ -1,3 +1,4 @@
+import { NEVER_WENT_THROUGH, TOLD_IT_WORKED } from "./call-ending.ts";
 import { createHash } from "node:crypto";
 import { MAX_SPANS_PER_REQUEST } from "../plan-limits.ts";
 import { callOutcome, toolFailure } from "./verdict.ts";
@@ -36,7 +37,7 @@ export type VoiceStep = VoiceTurn | VoiceTool;
 export const asText = (value: unknown) => (typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value));
 
 /** On the step and on the call the same words, so the run page opens on the step that failed. */
-const callReason = (reason: string, claimed: boolean) => `${reason.replace(/\.$/, "")}. ${claimed ? "The agent told the caller it was done." : "It never went through."}`;
+const callReason = (reason: string, claimed: boolean) => `${reason.replace(/\.$/, "")}. ${claimed ? TOLD_IT_WORKED : NEVER_WENT_THROUGH}`;
 
 const hash = (value: string, length: number) => createHash("sha256").update(value).digest("hex").slice(0, length);
 const nano = (ms: number) => `${Math.round(ms)}000000`;

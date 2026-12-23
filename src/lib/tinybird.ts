@@ -7,6 +7,7 @@ export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
 import { RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
+import { CALL_ENDING } from "./voice-calls/call-ending.ts";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
@@ -563,7 +564,7 @@ const ERROR_TOOL = `if(toolName != '', toolName, modelId)`;
 // so they read the same in JS and ClickHouse literals. A value hidden at ingest reads the same as the value it hides, so
 // a failure stored before and after hiding stays in one group.
 const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(
-  substring(errorMessage, 1, 600),
+  replaceRegexpOne(substring(errorMessage, 1, 600), '${CALL_ENDING}', ''),
   '[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]"<>]+', '<url>'),
   '[[]REDACTED_EMAIL[]]', '<email>'),
   '[[]REDACTED_(PHONE|CARD)[]]', '<id>'),

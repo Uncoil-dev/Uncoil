@@ -1,4 +1,4 @@
-import { DEFAULT_UNCOIL_REGION, UNCOIL_REGIONS } from "@/lib/regions";
+import { UNCOIL_REGIONS } from "@/lib/regions";
 
 /**
  * Copy text for running AI checks through the person's own coding agent, so the grading uses the
@@ -21,7 +21,8 @@ export function connectPrompt({ id, name, origin }: GradingProject) {
   const file = `"$HOME/.uncoil/${id}/.env.local"`;
   const url = `${origin}/api/mcp`;
   const region = Object.values(UNCOIL_REGIONS).find((item) => item.origin === origin);
-  const target = !region ? ` --host ${origin}` : region.id === DEFAULT_UNCOIL_REGION ? "" : ` --region ${region.id}`;
+  // Always named, because a UNCOIL_REGION set in the shell would otherwise decide.
+  const target = !region ? ` --host ${origin}` : ` --region ${region.id}`;
   const key = `KEY=$(sed -n 's/^UNCOIL_API_KEY=//p' ${file} | tr -d '"\\r')`;
   return `Connect yourself to my Uncoil project ${quoted(name)} (project id ${id}), so you can grade its AI checks. This only adds the grading tools: do not turn on tracing, do not create a project and do not change files in this folder. Follow the steps in order and stop to tell me if one fails. Never print the API key or ask me to paste it.
 
@@ -30,11 +31,11 @@ export function connectPrompt({ id, name, origin }: GradingProject) {
    Without Node, run uvx --from "uncoil-sdk[login]" uncoil login${target} in that folder instead.
    Show me the web address and the code it prints. Tell me to choose the project ${quoted(name)} in the browser, not a new one. Ignore the "Next" hint it ends with.
 3. Check that you are on the right project. Run: grep -x "UNCOIL_PROJECT_ID=${id}" ${file}
-   If it prints nothing, I chose another project. Delete that file, tell me, and stop.
+   If it prints nothing, I chose another project. Delete that file and stop. Tell me to revoke the key this sign-in just made, on the API keys page of the project I chose by mistake.
    Then check the key. Run: ${key}; curl -s -o /dev/null -w "%{http_code}" ${url} -H "Authorization: Bearer $KEY" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-   If it prints 401, the key was revoked: delete that file and go back to step 2.
-4. Add the Uncoil tools for all folders, under the name ${server}. Read the key from the file inside the same command, as shown. If ${server} is already there, remove it first.
-   - Claude Code: ${key}; claude mcp add --scope user --transport http ${server} ${url} --header "Authorization: Bearer $KEY"
+   If it prints 401, the key was revoked: delete that file and go back to step 2. If it prints anything else but 200, stop and tell me.
+4. Add the Uncoil tools for all folders, under the name ${server}. Read the key from the file inside the same command, as shown. If ${server} is already there, remove it first. In PowerShell, do the same with its own commands, and never show the key.
+   - Claude Code: ${key}; claude mcp add --scope user --transport http ${server} ${url} --header "Authorization: Bearer $KEY" >/dev/null
    - Codex: codex mcp remove ${server}; ${key}; mkdir -p ~/.codex; printf '\\n[mcp_servers.${server}]\\nurl = "${url}"\\nhttp_headers = { Authorization = "Bearer %s" }\\n' "$KEY" >> ~/.codex/config.toml; chmod 600 ~/.codex/config.toml
    - OpenCode: in ~/.config/opencode/opencode.json add under "mcp" the entry "${server}": { "type": "remote", "url": "${url}", "headers": { "Authorization": "Bearer <key>" } }. Use a script that reads the key from the file and keeps my other settings.
    - Another agent: add a remote (streamable HTTP) MCP server to your user settings with that name, address and header.

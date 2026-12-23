@@ -25,7 +25,7 @@ describe("own plan grading prompts", () => {
   });
 
   it("signs in to the region or host of the page", () => {
-    expect(connectPrompt(project)).toContain("sdk login)");
+    expect(connectPrompt(project)).toContain("sdk login --region eu)");
     expect(connectPrompt({ ...project, origin: "https://us.cloud.uncoil.dev" })).toContain("sdk login --region us)");
     const own = connectPrompt({ ...project, origin: "http://localhost:3100" });
     expect(own).toContain("sdk login --host http://localhost:3100)");
@@ -44,6 +44,17 @@ describe("own plan grading prompts", () => {
     const output = execFileSync("bash", ["-c", line.slice(line.indexOf("KEY="))], { env: { ...process.env, HOME: home }, encoding: "utf8" });
     expect(output).toBe("");
     expect(readFileSync(path.join(home, ".codex", "config.toml"), "utf8")).toBe(`\n[mcp_servers.${gradingServerName(project.id)}]\nurl = "https://eu.cloud.uncoil.dev/api/mcp"\nhttp_headers = { Authorization = "Bearer test_key_1" }\n`);
+  });
+
+  it.skipIf(process.platform === "win32")("hides what claude mcp add prints, because older versions echo the key", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "uncoil-grade-"));
+    mkdirSync(path.join(home, ".uncoil", project.id), { recursive: true });
+    writeFileSync(path.join(home, ".uncoil", project.id, ".env.local"), `UNCOIL_API_KEY=test_key_1\nUNCOIL_PROJECT_ID=${project.id}\n`);
+    writeFileSync(path.join(home, "claude"), '#!/bin/sh\necho "$@"\necho "$@" > "$HOME/called"\n', { mode: 0o755 });
+    const line = connectPrompt(project).split("\n").find((item) => item.includes("- Claude Code: "))!;
+    const output = execFileSync("bash", ["-c", line.slice(line.indexOf("KEY="))], { env: { ...process.env, HOME: home, PATH: `${home}:${process.env.PATH}` }, encoding: "utf8" });
+    expect(output).toBe("");
+    expect(readFileSync(path.join(home, "called"), "utf8")).toContain("Authorization: Bearer test_key_1");
   });
 
   it("opens Claude Code with the prompt typed in and fits its 5,000 character link limit", () => {

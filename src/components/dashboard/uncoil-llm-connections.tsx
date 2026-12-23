@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Copy, KeyRound, LogIn, Plus, ShieldCheck, Star, Terminal, Trash2, Zap } from "lucide-react";
@@ -163,7 +164,7 @@ function OwnPlanGrading({ projectId }: { projectId: string }) {
   const target = project ? { id: projectId, name: project.name, origin } : null;
   const steps = target ? [
     { id: "connect", title: "1 · Connect your agent once", prompt: connectPrompt(target), text: `Gives your agent the grading tools for ${target.name}. It asks you to approve in the browser: choose ${target.name} there. It does not turn on tracing.` },
-    { id: "grade", title: "2 · Ask it to grade", prompt: gradePrompt(target), text: `Close your agent and start it again first, so it loads the new tools. It then grades the 20 newest runs of ${target.name}, and the grades show up under Scores.` },
+    { id: "grade", title: "2 · Ask it to grade", prompt: gradePrompt(target), text: <>Grades the 20 newest runs of {target.name}, and the grades show up under Scores. You need at least one AI judge first: <Link href={`/dashboard/${projectId}/evaluators`} className="underline underline-offset-4 hover:text-[#F4D44D]">add one under Evaluators</Link>. If you copy the prompt, close your agent and start it again first, so it loads the new tools.</> },
   ] : [];
   return (
     <section className={`${card} p-6`}>

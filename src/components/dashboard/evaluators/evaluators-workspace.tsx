@@ -159,7 +159,7 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
                         const active = row.evaluator._id === query.id;
                         const rate = row.stats.passRate;
                         return (
-                          <li key={row.evaluator._id} className={`rounded border bg-[#0B0D10] ${active ? "border-[#F4D44D]" : "border-[#1F242C] hover:border-[#2E3540]"}`}>
+                          <li key={row.evaluator._id} className={`min-w-0 rounded border bg-[#0B0D10] ${active ? "border-[#F4D44D]" : "border-[#1F242C] hover:border-[#2E3540]"}`}>
                             <button type="button" aria-current={active} onClick={() => { setCreating(false); setEditing(false); update({ id: row.evaluator._id }); }} className="flex w-full items-center gap-3 p-3 text-left">
                               <Ring rate={rate} />
                               <span className="min-w-0 flex-1">

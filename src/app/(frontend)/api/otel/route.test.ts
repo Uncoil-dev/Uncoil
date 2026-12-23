@@ -989,6 +989,10 @@ test("an answer from a speech-to-speech model or the agent's own code counts, an
     assert.deepEqual(await endOf([speaks(1), step(name, "turn", name, attributes, at(2)), tries(3, down)]), ["run_end", ""]);
     g.__strings.clear(); g.__claims.clear();
   }
+  const afterItsOwnModelFailed = step("node", "turn", "llm_node", { "lk.pii.response.text": "Hello" }, at(2));
+  assert.deepEqual(await endOf([speaks(1), afterItsOwnModelFailed, tries(3, down)]), ["run_end", ""]);
+  g.__strings.clear(); g.__claims.clear();
+  assert.deepEqual(await endOf([speaks(1), step("node", "turn", "llm_node", { "lk.pii.response.text": "" }, at(2)), tries(3, down)]), unanswered);
   const pipecat = await exportPipecat([step("spoken", "turn", "llm_response", {}, at(1)), ask("side", 2, asked, "", down), step("call", undefined, "conversation")]);
   assert.equal(pipecat.call.spanType, "run_end");
 });
@@ -1074,6 +1078,12 @@ test("a Pipecat tool is one step though every later request repeats it, and a to
   g.__claims.clear();
   await exportPipecat([ask("third", 3, toldTool(raised))]);
   assert.deepEqual(tools().map((data) => data.spanId), [first.spanId, first.spanId]);
+});
+
+test("a tool a Pipecat speech-to-speech model reported itself is not added again from a side request", async () => {
+  await exportPipecat([step("own", "turn", "llm_tool_call", { "gen_ai.tool.name": "look_up_price" }), step("spoken", "turn", "llm_response", {}, at(1))]);
+  await exportPipecat([ask("side", 2, toldTool("39 euro"))]);
+  assert.equal(g.__sent.filter(({ data }) => data.toolName === "look_up_price").length, 1);
 });
 
 test("tools from before a Pipecat call are not steps of it, and without the cache a call is still stored", async () => {

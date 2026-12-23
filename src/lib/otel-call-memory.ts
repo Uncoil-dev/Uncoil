@@ -16,20 +16,25 @@ function kindOf(scope: string, span: Span): Kind | undefined {
   }
   if (scope !== "livekit-agents") return undefined;
   if (span.name === "llm_request_run") return "requests";
-  if (span.name === "realtime_inference" || (span.name === "llm_node" && has("gen_ai.operation.name"))) return "answers";
+  // A node whose model failed ends like any other, but only one that answered has text or a time to the first word.
+  if (span.name === "llm_node") return OWN_ANSWER.some(has) || span.attributes?.some(({ key }) => key === "lk.response.ttft") ? "answers" : undefined;
+  if (span.name === "realtime_inference") return "answers";
   return span.name === "user_turn" && !isSilentTurn(span) ? "words" : undefined;
 }
 
+/** The operation name is there when no LiveKit model ran inside the node. */
+const OWN_ANSWER = ["gen_ai.operation.name", "lk.pii.response.text", "lk.response.text"];
 const VOICE_SCOPES = new Set<unknown>(["pipecat", "pipecat.turn", "livekit-agents"]);
 const ERROR_STATUS = 2;
 
 type Span = Parameters<typeof toolsToldTo>[0];
 type ResourceSpans = { scopeSpans?: { scope?: { name?: string }; spans?: Span[] }[] };
 /**
- * `tools` has the request that first reported each tool call. `answered` and `failed` are when the latest answer and the
- * latest failed model request started, and `words` when the caller spoke after that answer.
+ * `tools` has the request that first reported each tool call, and `asked` is set after the first request. `answered` and
+ * `failed` are when the latest answer and the latest failed model request started, and `words` when the caller spoke
+ * after that answer.
  */
-type State = { tools: Record<string, string>; answered?: number; failed?: number; words: number[] };
+type State = { tools: Record<string, string>; asked?: boolean; answered?: number; failed?: number; words: number[] };
 type Steps = Record<Kind, Span[]>;
 const MAX_WORDS = 200;
 
@@ -56,7 +61,8 @@ function withSteps(known: State | undefined, { requests, answers, words }: Steps
   const state: State = { ...known, tools: { ...known?.tools }, words: [...(known?.words ?? []), ...words.map(startOf)] };
   for (const span of requests) {
     // A model has to ask for a tool first, so what the first request already holds comes from before this call.
-    const owner = state.answered === undefined && state.failed === undefined ? "" : span.spanId;
+    const owner = state.asked ? span.spanId : "";
+    state.asked = true;
     for (const { id } of toolsToldTo(span)) state.tools[id] ??= owner;
     const outcome = span.status?.code === ERROR_STATUS ? "failed" : "answered";
     state[outcome] = later(state[outcome], startOf(span));

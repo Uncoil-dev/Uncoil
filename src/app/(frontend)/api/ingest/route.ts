@@ -159,8 +159,14 @@ async function handlePost(request: NextRequest) {
   // A cost the SDK sent always wins. A step with tokens but no cost is priced from the project's own prices, then from
   // public list prices; a list-priced step is marked so the dashboard can say the figure is a list price.
   // A cost the SDK could not work out (NaN, infinite) is stored as unknown, unless tokens and a price can fill it in.
-  const reportedCost = costUnknown && !payload.costUsd ? Number.NaN : payload.costUsd ?? undefined;
-  const cost = resolveCost(reportedCost, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
+  // A model call inside a run's total sends a zero, which keeps older servers from adding it twice. What the app's own
+  // cost function said about it is in turnCostUsd; without that the call is priced here.
+  const inRunTotal = payload.metadata?.costInRunTotal === true;
+  const turnCost = inRunTotal ? payload.metadata?.turnCostUsd : undefined;
+  const hasTurnCost = typeof turnCost === "number" && Number.isFinite(turnCost) && turnCost >= 0;
+  const reportedCost = hasTurnCost ? turnCost : costUnknown && !payload.costUsd ? Number.NaN : payload.costUsd ?? undefined;
+  const costKnown = hasTurnCost || (payload.metadata?.costKnown === true && !inRunTotal);
+  const cost = resolveCost(reportedCost, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, costKnown, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
   payload.costUsd = cost.costUsd;
   // Token totals on a step that is not a model call and names no model usually repeat its child calls, so only a
   // broken cost makes such a step unknown.

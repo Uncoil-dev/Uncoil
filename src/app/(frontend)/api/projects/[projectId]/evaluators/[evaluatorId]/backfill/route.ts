@@ -17,6 +17,7 @@ type Body = { days?: number; confirm?: boolean };
  * Run one evaluator on runs that already happened. Without `confirm` it only counts: how many runs match, how many
  * the evaluator has not graded yet, and what the AI grades will use. With `confirm` it grades the newest ungraded runs
  * through the same path as live grading, so the plan's AI check limits and a project's own key apply unchanged.
+ * Counting is open to everyone in the project; grading needs a role that may change it.
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ projectId: string; evaluatorId: string }> }) {
   const { projectId, evaluatorId } = await params;
@@ -26,6 +27,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   let convex;
   try { convex = await getAuthedConvexClient(); } catch { return NextResponse.json({ error: "Sign in again to continue." }, { status: 401 }); }
   try {
+    if (body.confirm === true && !(await convex.query(api.projects.myAccess, { projectId: projectId as Id<"projects"> }))?.canChange) return NextResponse.json({ error: "Your role can count past runs but not grade them. Ask a developer or an admin in your workspace." }, { status: 403 });
     const evaluator = await convex.query(api.evaluators.get, { projectId: projectId as Id<"projects">, evaluatorId: evaluatorId as Id<"evaluators"> });
     if (!evaluator) return NextResponse.json({ error: "Evaluator not found or switched off." }, { status: 404 });
     const version = await convex.query(api.evaluators.latestVersion, { projectId: projectId as Id<"projects">, evaluatorId: evaluator._id });

@@ -472,6 +472,64 @@ describe("orchestrate: cost ceiling enforcement", () => {
     }
   });
 
+    /** Adds to the user, run and day counters in that order and stops at the first one that would pass its cap. */
+    const olderServer = (caps: Record<string, number>) => {
+      const spent: Record<string, number> = {};
+      const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        if (!String(url).endsWith("/check-cost")) return new Response("{}", { status: 200 });
+        const body = JSON.parse(String(init?.body)) as { incrementUsd: number; runId: string; endUserId?: string };
+        for (const [reason, key] of [["maxCostPerUserPerDay", body.endUserId], ["maxCostPerRun", body.runId], ["maxCostPerDay", "day"]] as const) {
+          if (!key || caps[reason] === undefined) continue;
+          const total = (spent[key] ?? 0) + body.incrementUsd;
+          if (total > caps[reason]) return Response.json({ allowed: false, reason, currentCost: spent[key] ?? 0, ceiling: caps[reason] });
+          spent[key] = total;
+        }
+        return Response.json({ allowed: true });
+      });
+      return { spent, spy };
+    };
+    const newClientCall = (costUsd: number, runId: string, endUserId?: string) => new UncoilClient({ apiKey: "k" }).orchestrate({
+      policy: { enforcementMode: "enforce", maxCostPerRun: 0.05, fallbackChain: [], retryPolicy: { maxAttempts: 1, backoffMs: 1, backoffMultiplier: 1, retryableErrors: [] } },
+      call: async () => "ok", model: "gpt-4o", calculateCost: () => costUsd, runId, endUserId,
+    });
+
+    it("holds a shared day cap on an older server when calls take most of the run cap", async () => {
+      const { spy } = olderServer({ maxCostPerRun: 0.05, maxCostPerDay: 0.1 });
+      try {
+        for (let i = 0; i < 3; i++) await newClientCall(0.04, `r${i}`);
+        await expect(newClientCall(0.04, "r3")).rejects.toThrow(CostCeilingError);
+      } finally { spy.mockRestore(); }
+    });
+
+    it("does not charge the user again when it fills a run cap on an older server", async () => {
+      const { spent, spy } = olderServer({ maxCostPerUserPerDay: 1, maxCostPerRun: 0.05 });
+      try {
+        for (const cost of [0.02, 0.04]) await newClientCall(cost, "r1", "alice");
+        expect(spent.alice).toBeCloseTo(0.06, 6);
+        expect(spent.r1).toBeCloseTo(0.05, 6);
+      } finally { spy.mockRestore(); }
+    });
+
+    it("holds a shared cap on an older server that adds every amount it allows", async () => {
+      let spent = 0;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        if (!String(url).endsWith("/check-cost")) return new Response("{}", { status: 200 });
+        const total = spent + (JSON.parse(String(init?.body)) as { incrementUsd: number }).incrementUsd;
+        if (total > 0.05) return Response.json({ allowed: false, reason: "maxCostPerRun", currentCost: spent, ceiling: 0.05 });
+        spent = total;
+        return Response.json({ allowed: true });
+      });
+      // Each call from a new client, like separate servers.
+      const oneCall = () => new UncoilClient({ apiKey: "k" }).orchestrate({
+        policy: { enforcementMode: "enforce", maxCostPerRun: 0.05, fallbackChain: [], retryPolicy: { maxAttempts: 1, backoffMs: 1, backoffMultiplier: 1, retryableErrors: [] } },
+        call: async () => "ok", model: "gpt-4o", calculateCost: () => 0.02, runId: "r1",
+      });
+      try {
+        for (let i = 0; i < 3; i++) await oneCall();
+        await expect(oneCall()).rejects.toThrow(CostCeilingError);
+      } finally { fetchSpy.mockRestore(); }
+    });
+
   it("checks without adding an estimate, then records the real cost for the same user", async () => {
     const client = makeClient();
     const restore = mockFetchForCostCheck({ ok: true, body: { allowed: true } });
@@ -486,7 +544,7 @@ describe("orchestrate: cost ceiling enforcement", () => {
       });
       const bodies = vi.mocked(globalThis.fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
       expect(bodies).toEqual([
-        { phase: "check", runId: "r1", incrementUsd: 0, endUserId: "alice", maxCostPerRun: 1, maxCostPerDay: 1, maxCostPerUserPerDay: 1 },
+        { phase: "check", runId: "r1", incrementUsd: 1e-9, endUserId: "alice", maxCostPerRun: 1, maxCostPerDay: 1, maxCostPerUserPerDay: 1 },
         { phase: "record", runId: "r1", incrementUsd: 0.002, endUserId: "alice" },
       ]);
     } finally {

@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { readableResults } from "./evaluationEngine";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
 import { checkValue } from "./scoreConfigRules";
 
@@ -128,7 +129,7 @@ export const listScores = query({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccess(project, identity)) return [];
     const count = Math.min(Math.max(Math.floor(limit ?? 100), 1), MAX_SCORES_SHOWN);
-    return ctx.db.query("scores").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(count);
+    return readableResults(ctx, await ctx.db.query("scores").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(count), identity);
   },
 });
 

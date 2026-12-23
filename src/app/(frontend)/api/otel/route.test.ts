@@ -49,7 +49,10 @@ const stubs: Record<string, string> = {
     };
     export const extendClaim = async () => true;
     export const getStrings = async (keys) => keys.map((key) => globalThis.__claims.has(key) ? "1" : null);
-    export const updateString = async (key, ttl, change) => { change(null); };
+    export const updateString = async (key, ttl, change) => {
+      if (globalThis.__cacheDown) throw new Error("Redis is down");
+      globalThis.__strings.set(key, change(globalThis.__strings.get(key) ?? null));
+    };
     export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async (project, spans) => { globalThis.__counted.push(spans); return null; };
@@ -73,7 +76,7 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
-  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __groups: number[]; __counted: number[]; __stored?: { runId: string }[];
+  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __groups: number[]; __counted: number[]; __strings: Map<string, string>; __cacheDown: boolean; __stored?: { runId: string }[];
 };
 const { POST } = await import("./route.ts");
 const { classifyRun } = await import("../../../../lib/failure-types.ts");
@@ -105,6 +108,8 @@ beforeEach(() => {
   g.__after = [];
   g.__reported = [];
   g.__claims = new Set();
+  g.__strings = new Map();
+  g.__cacheDown = false;
   g.__project = {};
   g.__queueDown = false;
   g.__inFlight = 0;
@@ -935,4 +940,215 @@ test("LiveKit text that is not shown as input or output stays in metadata, and s
   const metadata = sent.llm.metadata as Record<string, unknown>;
   assert.match(JSON.stringify(sent.turn.metadata), /Offer 10% off/);
   assert.deepEqual([sent.llm.costUsd, Number(metadata["my.score"]), Number(metadata["lk.delay"]), Number(metadata["lk.odds"])], [0.00042, 0.00012, 0.5, 0.00042]);
+});
+
+test("joining the room is no run of its own, and Node's repeated voice requests are skipped", async () => {
+  const sent = await exportCall([
+    step("join", undefined, "room_connect", {}, { traceId: "join" }),
+    step("failed-join", undefined, "room_connect", {}, { traceId: "failed-join", status: { code: 2, message: "timed out" } }),
+    step("voice", "turn", "tts_request"),
+    step("voice-try", "voice", "tts_request_run"),
+    step("sentence", "voice-try", "tts_request"),
+  ]);
+  assert.deepEqual(Object.keys(sent), ["failed-join", "voice"]);
+});
+
+const at = (second: number) => ({ startTimeUnixNano: String(BigInt(1_790_000_000 + second) * BigInt(1_000_000_000)), endTimeUnixNano: String(BigInt(1_790_000_001 + second) * BigInt(1_000_000_000)) });
+const down = { status: { code: 2, message: "Error code: 500" } };
+
+/** Sends the exports of one LiveKit call and returns how its last step was stored. */
+async function endOf(...exports: Record<string, unknown>[][]) {
+  for (const steps of exports) await exportCall(steps);
+  const { session } = await exportCall([step("session", undefined, "agent_session")]);
+  return [session.spanType, session.output];
+}
+const unanswered = ["error", "The call ended on a failed model request."];
+const speaks = (second: number) => step(`words-${second}`, "session", "user_turn", { "lk.pii.user_transcript": "Hello?" }, at(second));
+const tries = (second: number, extra: Record<string, unknown> = {}) => step(`try-${second}`, "request", "llm_request_run", {}, { ...at(second), ...extra });
+
+test("a voice call whose last question only met failed model requests is failed, in whatever order its steps arrive", async () => {
+  assert.deepEqual(await endOf([speaks(1), tries(2)], [speaks(3), tries(4, down), tries(5, down)]), unanswered);
+  g.__strings.clear(); g.__claims.clear();
+  assert.deepEqual(await endOf([tries(5, down)], [tries(2), speaks(3)], [tries(4, down)]), unanswered);
+  g.__strings.clear(); g.__claims.clear();
+  assert.deepEqual(await endOf([tries(1, down)]), unanswered);
+});
+
+test("a voice call that got an answer is not failed by a model that broke beside it", async () => {
+  const retried = [speaks(1), tries(2, down), tries(3)];
+  const testedAgainWhileTheBackupAnswered = [speaks(4), tries(5, down), tries(6), tries(7, down)];
+  assert.deepEqual(await endOf(retried, testedAgainWhileTheBackupAnswered, [speaks(8)]), ["run_end", ""]);
+  const atOnce = [speaks(9), tries(10), { ...tries(10, down), spanId: "side-model" }];
+  assert.deepEqual(await endOf(atOnce), ["run_end", ""]);
+  const cough = step("cough", "session", "user_turn", { "lk.stt.events": "[]" }, at(12));
+  assert.deepEqual(await endOf([cough, { ...tries(13, down), spanId: "summary" }]), ["run_end", ""]);
+});
+
+test("an answer from a speech-to-speech model or the agent's own code counts, and a side model that failed doesn't", async () => {
+  for (const [name, attributes] of Object.entries({ realtime_inference: {}, llm_node: { "gen_ai.operation.name": "chat" } })) {
+    assert.deepEqual(await endOf([speaks(1), step(name, "turn", name, attributes, at(2)), tries(3, down)]), ["run_end", ""]);
+    g.__strings.clear(); g.__claims.clear();
+  }
+  const afterItsOwnModelFailed = step("node", "turn", "llm_node", { "lk.pii.response.text": "Hello" }, at(2));
+  assert.deepEqual(await endOf([speaks(1), afterItsOwnModelFailed, tries(3, down)]), ["run_end", ""]);
+  g.__strings.clear(); g.__claims.clear();
+  assert.deepEqual(await endOf([speaks(1), step("node", "turn", "llm_node", { "lk.pii.response.text": "" }, at(2)), tries(3, down)]), unanswered);
+  const pipecat = await exportPipecat([step("spoken", "turn", "llm_response", {}, at(1)), ask("side", 2, asked, "", down), step("call", undefined, "conversation")]);
+  assert.equal(pipecat.call.spanType, "run_end");
+});
+
+test("a LiveKit Cloud call that ends in a later export than its failed request is failed", async () => {
+  await exportCall([speaks(1), tries(2, down)]);
+  const { session } = await exportCall([step("session", "job-only-livekit-gets", "agent_session")]);
+  assert.deepEqual([session.spanType, session.output], unanswered);
+});
+
+test("an export with too many steps is refused before anything of it is remembered", async () => {
+  const resourceSpans = [{ scopeSpans: [{ scope: { name: "pipecat" }, spans: Array.from({ length: 5000 }, (_, index) => step(`s-${index}`, undefined, "llm", {}, { traceId: `t-${index}` })) }] }];
+  const response = await POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST", headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" }, body: JSON.stringify({ resourceSpans }),
+  }) as never);
+  assert.deepEqual([response.status, g.__strings.size], [413, 0]);
+});
+
+/** One export of Pipecat steps. Returns everything stored so far, by step id, with a tool step under its tool's name. */
+async function exportPipecat(spans: Record<string, unknown>[], service = "sales-bot"): Promise<Record<string, Record<string, unknown>>> {
+  const resource = { attributes: [{ key: "service.name", value: { stringValue: service } }] };
+  const isTurn = ({ name }: Record<string, unknown>) => name === "turn" || name === "conversation";
+  const scopeSpans = [{ scope: { name: "pipecat" }, spans: spans.filter((item) => !isTurn(item)) }, { scope: { name: "pipecat.turn" }, spans: spans.filter(isTurn) }];
+  const response = await POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST", headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ resource, scopeSpans }] }),
+  }) as never);
+  assert.equal(response.status, 202);
+  return Object.fromEntries(g.__sent.map(({ data }) => [data.toolName || data.spanId, data]));
+}
+const asked = [{ role: "system", content: "Sell bike lights." }, { role: "user", content: "What does it cost?" }];
+const toldTool = (content: string) => [...asked, { role: "assistant", tool_calls: [{ id: "call_1", type: "function", function: { name: "look_up_price", arguments: '{"sku":"front"}' } }] }, { role: "tool", tool_call_id: "call_1", content }];
+const ask = (spanId: string, second: number, messages: unknown, output = "", extra: Record<string, unknown> = {}) => step(spanId, "turn", "llm", {
+  "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o-mini", "metrics.ttfb": { doubleValue: 0.25 }, input: JSON.stringify(messages), output,
+}, { ...at(second), ...extra });
+
+test("a Pipecat call reads as one conversation: who said what, the tool with its result, and the call's name", async () => {
+  const sent = await exportPipecat([
+    step("caller", "turn", "stt", { "gen_ai.request.model": "nova-3", transcript: "What does it cost?" }),
+    ask("first", 1, asked),
+    ask("second", 3, toldTool('{"price": "39 euro"}'), "It is 39 euro."),
+    step("voice", "turn", "tts", { "gen_ai.request.model": "sonic", text: "It is 39 euro." }),
+    step("turn", "call", "turn", { "turn.number": 2, "turn.was_interrupted": true, "turn.user_bot_latency_seconds": { doubleValue: 1.04 } }),
+    step("call", undefined, "conversation", { "conversation.id": "caller-7", "conversation.type": "voice" }),
+  ]);
+  const words = (id: string) => [sent[id].input, sent[id].output, sent[id].modelId];
+
+  assert.deepEqual([sent.call.traceName, sent.call.spanType, sent.call.sessionId, sent.call.modelId], ["sales-bot", "run_end", "caller-7", ""]);
+  assert.deepEqual([sent.turn.traceName, sent.turn.parentSpanId, ...words("turn")], ["turn 2", "call", "", "The agent answered after 1.0 s. The turn was cut short by the caller or by the end of the call.", ""]);
+  assert.deepEqual([words("caller"), words("voice")], [["What does it cost?", "", ""], ["It is 39 euro.", "", ""]]);
+  assert.deepEqual([JSON.parse(sent.second.input as string).at(-2).content, words("second")[1]], ['look_up_price({"sku":"front"})', "It is 39 euro."]);
+  assert.deepEqual([sent.look_up_price.spanType, sent.look_up_price.parentSpanId, ...words("look_up_price")], ["tool_call", "turn", '{"sku":"front"}', '{"price": "39 euro"}', ""]);
+  assert.doesNotMatch(JSON.stringify([sent.second.metadata, sent.voice.metadata]), /39 euro/);
+});
+
+test("a session and a name the developer set on a Pipecat call are kept", async () => {
+  const sent = await exportPipecat([
+    step("turn", "call", "turn", { "conversation.id": "random" }),
+    step("call", undefined, "conversation", { "conversation.id": "random", "session.id": "caller-7", "ai.trace.name": "Bookings" }),
+  ]);
+  assert.deepEqual([sent.turn.sessionId, sent.call.sessionId, sent.call.traceName], ["", "caller-7", "Bookings"]);
+});
+
+test("a Pipecat tool that runs beside the conversation gets its result once it has one", async () => {
+  const note = (status: string, result?: string) => JSON.stringify({ type: "async_tool", status, tool_call_id: "call_1", description: "Wait.", result });
+  const started = toldTool(note("running"));
+  let sent = await exportPipecat([ask("first", 1, asked), ask("second", 2, started), ask("third", 3, [...started, { role: "developer", content: note("running", "partial") }])]);
+  assert.equal("look_up_price" in sent, false);
+  sent = await exportPipecat([ask("fourth", 4, [...started, { role: "developer", content: note("finished", "39 euro") }])]);
+  assert.deepEqual([sent.look_up_price.spanType, sent.look_up_price.output], ["tool_call", "39 euro"]);
+  assert.deepEqual(JSON.parse(sent.fourth.input as string).at(-1), { role: "tool", content: "39 euro" });
+});
+
+test("a Pipecat tool is one step though every later request repeats it, and a tool that raised is failed", async () => {
+  const raised = JSON.stringify("The function `look_up_price` failed and returned no result.");
+  const tools = () => g.__sent.filter(({ data }) => data.toolName === "look_up_price").map(({ data }) => data);
+  await exportPipecat([ask("first", 1, asked), ask("waiting", 2, toldTool("IN_PROGRESS"))]);
+  assert.equal(tools().length, 0);
+  await exportPipecat([ask("fourth", 4, toldTool(raised)), ask("third", 3, toldTool(raised))]);
+  await exportPipecat([ask("fifth", 5, toldTool(raised))]);
+  assert.deepEqual(tools().map((data) => [data.spanType, data.errorType, data.output]), [["error", "tool_error", raised]]);
+
+  const [first] = tools();
+  g.__claims.clear();
+  await exportPipecat([ask("third", 3, toldTool(raised))]);
+  assert.deepEqual(tools().map((data) => data.spanId), [first.spanId, first.spanId]);
+});
+
+test("a Pipecat call left without an answer by a service that hides its errors is failed, and one that was cut off is not", async () => {
+  const empty = (second: number, provider = "gcp.gemini") => step(`empty-${second}`, "turn", "llm", { "gen_ai.provider.name": provider, "gen_ai.usage.input_tokens": 0 }, at(second));
+  const answered = (second: number) => step(`answer-${second}`, "turn", "llm", { "gen_ai.provider.name": "anthropic", "gen_ai.usage.input_tokens": 1000 }, at(second));
+  const heard = (second: number) => step(`heard-${second}`, "turn", "stt", { transcript: "Hello?" }, at(second));
+  const until = (second: number) => ({ ...at(0), endTimeUnixNano: at(second).startTimeUnixNano });
+  const endedAt = (second: number, turnEnd = second) => [step("turn", "call", "turn", {}, until(turnEnd)), step("call", undefined, "conversation", {}, until(second))];
+  const end = async (...exports: Record<string, unknown>[][]) => {
+    g.__strings.clear(); g.__claims.clear();
+    for (const steps of exports) await exportPipecat(steps);
+    return g.__sent.at(-1)?.data.output;
+  };
+  const noAnswer = "The call ended on a model request that brought no answer.";
+
+  assert.equal(await end([heard(1), answered(2), heard(4)], [empty(5)], endedAt(20)), noAnswer);
+  assert.equal(await end([heard(1), empty(2, "anthropic"), heard(6), empty(7, "aws.bedrock"), ...endedAt(20)]), noAnswer);
+  assert.equal(g.__sent.find(({ data }) => data.spanId === "empty-7")?.data.output, "No answer: the request ended without text or tokens.");
+  const healthy = {
+    "hung up while the model was asked": [heard(1), answered(2), heard(4), empty(5), ...endedAt(6)],
+    "hung up, and the agent saved its notes for a while": [heard(1), answered(2), heard(4), empty(5), ...endedAt(20, 6)],
+    "nobody spoke after the greeting": [step("voice", "turn", "tts", { text: "Hi, this is Anna." }, at(1)), empty(5), ...endedAt(20)],
+    "said goodbye over the request, and hung up": [heard(1), answered(2), heard(4), empty(5), ...endedAt(8)],
+    "talked on, and was answered": [heard(1), empty(2), heard(3), answered(4), ...endedAt(20)],
+    "talked on, and hung up": [heard(1), answered(2), heard(4), empty(5), heard(6), ...endedAt(20)],
+    "side model beside the answer": [heard(1), answered(2), empty(3), ...endedAt(20)],
+    "agent said something itself": [heard(1), empty(2), step("voice", "turn", "tts", { text: "I will put you through." }, at(3)), ...endedAt(20)],
+    "service that reports its errors": [heard(1), empty(2, "openai"), ...endedAt(20)],
+  };
+  for (const [name, steps] of Object.entries(healthy)) assert.equal(await end(steps), "", name);
+});
+
+test("a tool a Pipecat speech-to-speech model reported itself is not added again from a side request", async () => {
+  await exportPipecat([step("own", "turn", "llm_tool_call", { "gen_ai.tool.name": "look_up_price" }), step("spoken", "turn", "llm_response", {}, at(1))]);
+  await exportPipecat([ask("side", 2, toldTool("39 euro"))]);
+  assert.equal(g.__sent.filter(({ data }) => data.toolName === "look_up_price").length, 1);
+});
+
+test("tools from before a Pipecat call are not steps of it, and without the cache a call is still stored", async () => {
+  const sent = await exportPipecat([ask("first", 1, toldTool("39 euro"), "Hello again")]);
+  assert.deepEqual(Object.keys(sent), ["first"]);
+  g.__cacheDown = true;
+  assert.ok((await exportPipecat([ask("other", 1, asked, "Hi", { traceId: "other" }), ask("next", 2, toldTool("39 euro"), "It is 39 euro.", { traceId: "other" })])).look_up_price);
+});
+
+test("tool calls are read from the message formats of Anthropic, Gemini and Bedrock", async () => {
+  const formats: Record<string, (result: string) => unknown[]> = {
+    anthropic: (content) => [{ role: "assistant", content: [{ type: "tool_use", id: "a", name: "book", input: { day: 1 } }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "a", content }] }],
+    gemini: (value) => [{ role: "model", parts: [{ function_call: { id: "a", name: "book", args: { day: 1 } } }] }, { role: "user", parts: [{ function_response: { id: "a", name: "book", response: { value } } }] }],
+    bedrock: (text) => [{ role: "assistant", content: [{ toolUse: { toolUseId: "a", name: "book", input: { day: 1 } } }] }, { role: "user", content: [{ toolResult: { toolUseId: "a", content: [{ text }] } }] }],
+  };
+  for (const [traceId, messages] of Object.entries(formats)) {
+    const inTrace = { traceId };
+    const sent = await exportPipecat([
+      ask(`${traceId}-1`, 1, [{ role: "user", content: "Book it" }], "", inTrace), ask(`${traceId}-2`, 2, messages("IN_PROGRESS"), "One moment", inTrace), ask(`${traceId}-3`, 3, messages("done"), "Booked", inTrace),
+    ]);
+    assert.deepEqual([sent.book.runId, sent.book.input, sent.book.output], [`otel_${traceId}`, '{"day":1}', "done"]);
+    assert.deepEqual(JSON.parse(sent[`${traceId}-3`].input as string), [{ role: traceId === "gemini" ? "model" : "assistant", content: 'book({"day":1})' }, { role: "tool", content: "done" }]);
+  }
+});
+
+test("odd Pipecat steps are stored, never refused", async () => {
+  const sent = await exportPipecat([
+    step("plain", "turn", "llm", { input: "not json", output: "Hi" }), step("empty", "turn", "llm", { input: "[null, 5]", output: "Hi" }),
+    step("nested", "turn", "llm", { input: '[{"role":5,"content":{"a":1},"tool_calls":[null,{"function":"x"}],"parts":[{}]}]', output: "Hi" }),
+    step("no-roles", "turn", "llm", { input: '[{"type":"model_output","content":"Hi"}]', output: "Hi" }),
+    step("deep", "turn", "llm", { input: `[{"role":"user","tool_calls":[{"id":"a","function":{"name":"x","arguments":${"[".repeat(6000)}${"]".repeat(6000)}}}]}]`, output: "Hi" }),
+    { ...step("bare", "turn", "llm"), attributes: undefined }, { ...step("valueless", "turn", "tts"), attributes: [{ key: "text" }, {}] },
+    step("call", undefined, "conversation", {}, { startTimeUnixNano: undefined }),
+    step("turn", "call", "turn", { "turn.user_bot_latency_seconds": { doubleValue: "NaN" } }),
+  ], "unknown_service");
+  assert.deepEqual([sent.plain.input, sent.empty.input, sent.call.traceName], ["not json", "[null, 5]", "conversation"]);
+  assert.deepEqual([sent["no-roles"].input, "deep" in sent], ['[{"type":"model_output","content":"Hi"}]', true]);
 });

@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "@/../convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
 import { ANSWER_MAX_OUTPUT_TOKENS, JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
 import { AI_DOWN_MESSAGE, hasText, hasVerdict, hostedProblem, noReply, readGrade } from "@/lib/ai-answer";
@@ -54,7 +55,14 @@ export async function POST(request: NextRequest) {
   if (stop) return refuse((await stop.json() as { error: string }).error, stop.status);
   const key = own?.apiKey ?? hostedKey("OPENAI_API_KEY");
   if (!key) return refuse(AI_DOWN_MESSAGE, 503);
-  await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
+  // Refused for people who may not change the project, before any model call is made.
+  try {
+    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
+  } catch (error) {
+    console.error("Offline evaluation start failed:", error);
+    const denied = await denyWithoutEditAccess(convex, body.projectId as string, "This test set run could not be started. Running one needs a developer or admin role.").catch(() => null);
+    return denied ?? Response.json({ error: "This test set run could not be started. Try again in a minute." }, { status: 503 });
+  }
   let failed = 0;
   try {
     await traceOperation("Offline evaluation", async () => { for (const item of setup.items) {
@@ -103,7 +111,7 @@ export async function POST(request: NextRequest) {
     await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: failed ? "partial" : "completed" });
     return Response.json({ ok: true, failed });
   } catch (error) {
-    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error: error instanceof Error ? error.message : "Evaluation run failed" });
+    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error: error instanceof Error ? error.message : "Evaluation run failed" }).catch(() => {});
     return Response.json({ error: error instanceof Error ? error.message : "Evaluation run failed" }, { status: error instanceof OutOfAiError ? error.status : 502 });
   }
 }

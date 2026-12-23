@@ -257,6 +257,20 @@ describe("POST /api/ingest rejections", () => {
     expect(vi.mocked(persistArrivingSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([4.86, 4.86, 2.44, 2.44, 2.44, 2.44, 2.44]);
   });
 
+  it.each([0.25, 0])("keeps what the app's own cost function said about a model call inside a run total (%s)", async (turnCostUsd) => {
+    vi.mocked(shareRunCost).mockResolvedValueOnce(turnCostUsd);
+    await call(JSON.stringify({ ...span, parentSpanId: "root", modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, costUsd: 0, metadata: { costInRunTotal: true, costKnown: true, turnCostUsd } }));
+    expect(vi.mocked(shareRunCost).mock.lastCall?.[1]).toEqual({ id: "s1", costUsd: turnCostUsd, isTotal: false });
+    vi.mocked(shareRunCost).mockClear();
+  });
+
+  it("prices a model call inside a run total although it came with a known zero for older servers", async () => {
+    vi.mocked(shareRunCost).mockResolvedValueOnce(0.0105);
+    await call(JSON.stringify({ ...span, parentSpanId: "root", modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, costUsd: 0, metadata: { costInRunTotal: true, costKnown: true } }));
+    expect(vi.mocked(shareRunCost).mock.lastCall?.[1]).toEqual({ id: "s1", costUsd: expect.closeTo(0.0105), isTotal: false });
+    vi.mocked(shareRunCost).mockClear();
+  });
+
   it("stores the shared cost for a run total and the steps it includes, and the sent cost when Redis is down", async () => {
     const step = { ...span, parentSpanId: "root", modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, metadata: { costInRunTotal: true } };
     const total = { ...span, spanId: "root", spanType: "run_end", costUsd: 0.05, metadata: { costKnown: true, costIncludesSteps: true } };

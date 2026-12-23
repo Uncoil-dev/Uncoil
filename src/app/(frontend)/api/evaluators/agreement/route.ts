@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { openOwnConnection } from "@/lib/own-connection";
 import { chatUrl } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
@@ -29,6 +30,8 @@ export async function POST(request: NextRequest) {
   try { convex = await getAuthedConvexClient(); } catch { return Response.json({ error: "Authentication or Convex configuration is unavailable" }, { status: 503 }); }
   let setup;
   try {
+    const denied = await denyWithoutEditAccess(convex, body.projectId, "Your role can label runs but not run this comparison. Ask a developer or an admin in your workspace.");
+    if (denied) return denied;
     setup = await convex.query(api.evaluators.agreementSetup, { projectId: body.projectId as never, evaluatorId: body.evaluatorId as never, limit: MAX_AGREEMENT_RUNS });
   } catch { return Response.json({ error: "Evaluator access could not be verified" }, { status: 403 }); }
   if (!setup) return Response.json({ error: "Evaluator not found" }, { status: 404 });

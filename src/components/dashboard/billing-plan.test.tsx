@@ -118,8 +118,8 @@ describe("change plan popup", () => {
   });
 
   it("charges nothing today during a trial and the full price without one", () => {
-    expect(dueLines("pro", "monthly", 7)).toEqual({ today: "$0, 7 days free", then: "$19 a month" });
-    expect(dueLines("team", "annual", 0)).toEqual({ today: "$372 at checkout", then: "$372 a year" });
+    expect(dueLines("pro", "monthly", 7)).toEqual({ today: "$0, 7 days free", then: "$19 a month, plus any tax" });
+    expect(dueLines("team", "annual", 0)).toEqual({ today: "$372 plus any tax", then: "$372 a year, plus any tax" });
   });
 
   it("sends people with a subscription to the billing portal instead of a second checkout", () => {

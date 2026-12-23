@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Only the session, Convex, trace storage and the model call are replaced. The route and the safety rules run as written.
-const state = vi.hoisted(() => ({ saved: null as { cause: string; fix: string } | null, reply: "" }));
+const state = vi.hoisted(() => ({ saved: null as { cause: string; fix: string } | null, reply: "", sentSecret: undefined as string | undefined }));
 
 vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => null }));
 vi.mock("@/lib/convex-server", () => ({
   getAuthedConvexClient: async () => ({
     query: async (name: string) => (name === "explanation" ? state.saved : { runId: "run-1" }),
-    mutation: async (name: string, args: { cause?: string; fix?: string }) => (name === "saveExplanation" ? { cause: args.cause, fix: args.fix } : { ok: true, free: false, holdId: null }),
+    mutation: async (name: string, args: { cause?: string; fix?: string; serverSecret?: string }) => {
+      if (name !== "saveExplanation") return { ok: true, free: false, holdId: null };
+      state.sentSecret = args.serverSecret;
+      return { cause: args.cause, fix: args.fix };
+    },
   }),
 }));
 vi.mock("convex/_generated/api", () => ({ api: { errorGroups: { explanation: "explanation", saveExplanation: "saveExplanation" }, agentRuns: { getByRunIdForViewer: "run" }, evaluators: { startAi: "start" } } }));
@@ -39,6 +43,14 @@ describe("error group explanation route", () => {
     const body = await post();
     expect(body.fix).toMatch(/original request status/);
     expect(body.fix).not.toMatch(/immediately/i);
+  });
+
+  it("saves with the server's secret, so the first person to open a group can be in any role", async () => {
+    process.env.EVALUATION_INTERNAL_SECRET = "server-secret";
+    state.reply = JSON.stringify({ cause: "The order id was empty.", fix: "Check the order id before the call." });
+    expect((await post({ ...group, errorType: "ValidationError", message: "order id is empty" })).cause).toBe("The order id was empty.");
+    expect(state.sentSecret).toBe("server-secret");
+    delete process.env.EVALUATION_INTERNAL_SECRET;
   });
 
   it("does not trust a lookup-style tool name, for saved or fresh advice", async () => {

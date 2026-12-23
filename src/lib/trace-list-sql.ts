@@ -18,7 +18,7 @@ const MESSAGE_LISTS = ["", ", 'messages'", ", 'contents'", ", 'input'", ", 1", "
 const MESSAGE_TEXT = `if(JSONType(m, 'content') = 'String', JSONExtractString(m, 'content'), arrayStringConcat(arrayFilter(t -> t != '', arrayMap(p -> if(JSONType(p) = 'String', JSONExtractString(p), JSONExtractString(p, 'text')), arrayConcat(JSONExtractArrayRaw(m, 'content'), JSONExtractArrayRaw(m, 'parts')))), '\\n'))`;
 const TOOL_RESULTS_ONLY = `(notEmpty(JSONExtractArrayRaw(m, 'content')) AND arrayAll(p -> JSONExtractString(p, 'type') = 'tool_result', JSONExtractArrayRaw(m, 'content')))`;
 const FROM_USER = `(lowerUTF8(JSONExtractString(m, 'role')) IN ('user', 'human') OR JSONExtractString(m, 'type') = 'human')`;
-const FROM_MODEL = `(lowerUTF8(JSONExtractString(m, 'role')) IN ('assistant', 'model', 'ai') OR JSONExtractString(m, 'type') = 'ai')`;
+const FROM_MODEL = `(lowerUTF8(JSONExtractString(m, 'role')) NOT IN ('', 'user', 'human', 'system', 'developer', 'tool', 'function') OR JSONExtractString(m, 'type') = 'ai')`;
 const CALLS_TOOL = `(notEmpty(JSONExtractArrayRaw(m, 'tool_calls')) OR arrayExists(p -> JSONExtractString(p, 'type') IN ('tool_use', 'tool-call') OR JSONHas(p, 'functionCall'), arrayConcat(JSONExtractArrayRaw(m, 'content'), JSONExtractArrayRaw(m, 'parts'))))`;
 /**
  * The newest message a user wrote in a stored chat, or the payload itself when it is no chat or that message has no text

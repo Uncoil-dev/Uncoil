@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { demoFilter, demoList, demoStats, demoSummary } from "./demo-queries";
+import { suggestStepFix } from "@/lib/error-group-fix";
+import { demoCostStats, demoFilter, demoGroups, demoList, demoStats, demoSummary } from "./demo-queries";
 import { demoRuns, demoSpans } from "./demo-project";
+import { DEMO_VOICE_RUN_ID } from "./voice-call";
 
 const NOW = Date.UTC(2026, 9, 16, 12, 0, 0);
 
@@ -45,5 +47,40 @@ describe("public demo project", () => {
     const { groups } = demoSummary(30, NOW).errorGroups;
     expect(groups.length).toBeGreaterThan(0);
     for (const group of groups) expect(group.sampleRunId).toMatch(/\S/);
+  });
+
+  it("keeps the failed phone call on the same link and near the top of the list at any time", () => {
+    for (const now of [NOW, NOW + 5 * 60_000, NOW + 86_400_000]) {
+      const filters = { fromMs: now - 3_600_000, toMs: now };
+      expect(demoList(demoFilter(filters, undefined, now), filters).rows.map((row) => row.runId)).toContain(DEMO_VOICE_RUN_ID);
+      const { run, spans } = demoSpans(DEMO_VOICE_RUN_ID, now)!;
+      expect(run.startMs + run.durationMs).toBeLessThanOrEqual(now);
+      expect(spans.map((span) => span.startMs)).toEqual(spans.map((span) => span.startMs).sort((a, b) => a - b));
+      expect(demoRuns(now).every((item, i, all) => i === 0 || all[i - 1]!.startMs <= item.startMs)).toBe(true);
+    }
+  });
+
+  it("shows what the caller heard, the step that failed and why", () => {
+    const [call, ...steps] = demoSpans(DEMO_VOICE_RUN_ID, NOW)!.spans;
+    const failed = steps.filter((span) => span.errorType);
+    expect(failed.map((span) => span.toolName)).toEqual(["book_appointment"]);
+    expect(JSON.parse(failed[0]!.output)).toMatchObject({ success: false });
+    const heard = steps.find((span) => span.startMs > failed[0]!.startMs)!.output;
+    expect(heard).toMatch(/^You're booked/);
+    expect(call!.output).toContain(heard);
+    expect(call!.errorMessage).toContain("book_appointment failed");
+    for (const span of [call!, failed[0]!]) expect(suggestStepFix(span)?.fix).toContain("confirm only after the tool returns success");
+  });
+
+  it("adds no nameless user or session for the phone call, which has neither", () => {
+    const filters = { fromMs: NOW - 3_600_000, toMs: NOW, page: 0, pageSize: 500 } as Parameters<typeof demoGroups>[1];
+    for (const kind of ["session", "user"] as const) {
+      const { rows, environments } = demoGroups(kind, filters, NOW);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.id)).toBe(true);
+      expect(environments.every((item) => item.value)).toBe(true);
+    }
+    expect(demoSummary(1, NOW).users.every((item) => item.user)).toBe(true);
+    expect(demoCostStats(1, NOW).userCosts.every((item) => item.endUserId)).toBe(true);
   });
 });

@@ -422,8 +422,10 @@ export function demoSummary(days: number, nowMs = Date.now()) {
       const release = releases.get(run.release) ?? { release: run.release, traces: 0, errors: 0, costUsd: 0, durations: [], first: run.startMs };
       release.traces++; release.errors += run.errorCount > 0 ? 1 : 0; release.costUsd += run.totalCostUsd; release.durations.push(run.durationMs); release.first = Math.min(release.first, run.startMs); releases.set(run.release, release);
     }
-    const user = users.get(run.endUserId) ?? { user: run.endUserId, traces: 0, costUsd: 0 };
-    user.traces++; user.costUsd += run.totalCostUsd; users.set(run.endUserId, user);
+    if (run.endUserId) {
+      const user = users.get(run.endUserId) ?? { user: run.endUserId, traces: 0, costUsd: 0 };
+      user.traces++; user.costUsd += run.totalCostUsd; users.set(run.endUserId, user);
+    }
     for (const tool of run.tools) {
       const entry = tools.get(tool) ?? { tool, calls: 0, failures: 0 };
       entry.calls++; entry.failures += run.errors.some((error) => error.tool === tool) ? 1 : 0; tools.set(tool, entry);
@@ -457,7 +459,7 @@ function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "
   const needle = filters.query?.toLowerCase();
   for (const run of demoFilter({ fromMs: filters.fromMs, toMs: filters.toMs }, undefined, nowMs)) {
     if (kind === "session" && ((filters.traceNames?.length && !filters.traceNames.includes(run.traceName)) || filters.excludedTraceNames?.includes(run.traceName))) continue;
-    if (filters.environment && run.environment !== filters.environment) continue;
+    if (!run[key] || (filters.environment && run.environment !== filters.environment)) continue;
     if (needle && !run[key].toLowerCase().includes(needle) && !run[otherKey].toLowerCase().includes(needle)) continue;
     const group = groups.get(run[key]) ?? { runs: [], others: new Set<string>() };
     group.runs.push(run); group.others.add(run[otherKey]); groups.set(run[key], group);
@@ -497,6 +499,7 @@ export function demoGroups(kind: GroupKind, filters: GroupFilters, nowMs = Date.
   const key = kind === "session" ? "sessionId" : "endUserId";
   for (const run of demoFilter({ fromMs: filters.fromMs, toMs: filters.toMs }, undefined, nowMs)) {
     if (kind === "session" && ((filters.traceNames?.length && !filters.traceNames.includes(run.traceName)) || filters.excludedTraceNames?.includes(run.traceName))) continue;
+    if (!run[key]) continue;
     const needle = filters.query?.toLowerCase();
     const other = kind === "session" ? run.endUserId : run.sessionId;
     if (kind === "session" && (!run[key] || !run.environment || (needle && !run[key].toLowerCase().includes(needle) && !other.toLowerCase().includes(needle)))) continue;
@@ -546,6 +549,7 @@ export function demoCostStats(days: number, nowMs = Date.now()) {
       const entry = tools.get(span.toolName) ?? { toolName: span.toolName, totalCostUsd: 0, spanCount: 0 };
       entry.totalCostUsd += span.costUsd; entry.spanCount++; tools.set(span.toolName, entry);
     }
+    if (!run.endUserId) continue;
     const user = users.get(run.endUserId) ?? { endUserId: run.endUserId, totalCostUsd: 0, totalTokens: 0, spanCount: 0 };
     user.totalCostUsd += run.totalCostUsd; user.totalTokens += run.inputTokens + run.outputTokens; user.spanCount += run.spanCount; users.set(run.endUserId, user);
   }

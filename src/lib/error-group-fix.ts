@@ -123,6 +123,15 @@ const DELIVERY_RULES: Rule[] = [
 // First match wins. Keep narrow causes above generic status codes.
 const RULES: Rule[] = [
   {
+    // First, because the caller was misinformed whatever made the tool fail.
+    test: /SaidDoneButFailed|The agent told the caller it was done/,
+    fix: (tool) => ({
+      cause: `${tool || "A tool"} failed, and the agent still told the caller it had worked.`,
+      fix: "Have the agent confirm only after the tool returns success, and offer another option when it does not. Contact this caller, who believes it is done.",
+      check: "Repeat the call with the tool failing, and check that the agent says so.",
+    }),
+  },
+  {
     test: /expected (?:an? )?ISO (?:country )?code [a-z]{2,3},? got\b/i,
     fix: (tool) => ({ cause: `${tool || "The tool"} expected an ISO code and rejected the supplied value.`, fix: "Normalize the value to the ISO code required by the tool schema before calling it. Add a test that checks the exact argument sent and the returned result." }),
   },

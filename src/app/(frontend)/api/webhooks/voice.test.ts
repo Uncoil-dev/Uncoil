@@ -22,6 +22,7 @@ vi.mock("@/lib/redis-cache", () => {
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 process.env.EVALUATION_INTERNAL_SECRET = "server-secret-for-tests";
 const { GET, POST } = await import("./retell/route");
+const vapi = await import("./vapi/route");
 const { hashApiKey } = await import("@/lib/api-keys");
 
 let t: ReturnType<typeof convexTest>;
@@ -99,4 +100,11 @@ test("opening the address says which project it belongs to", async () => {
 
 test("a body that is no call is refused", async () => {
   expect((await send("hello")).status).toBe(422);
+});
+
+test("a Vapi report is stored through the header, and its other messages are answered and left out", async () => {
+  const post = (message: object) => vapi.POST(new Request("https://uncoil.test/api/webhooks/vapi?client=Nord", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ message }) }) as never);
+  expect(await (await post({ type: "status-update", call: { id: "v1" } })).json()).toEqual({ ok: true, ignored: true });
+  expect((await post({ type: "end-of-call-report", endedReason: "silence-timed-out", startedAt: "2026-12-01T09:00:00Z", endedAt: "2026-12-01T09:00:20Z", assistant: { name: "Nord Clinic" }, call: { id: "v1" }, artifact: { messages: [] } })).status).toBe(202);
+  expect(services.stored).toMatchObject([{ runId: "vapi_v1", traceName: "Nord Clinic", spanType: "run_end", tags: ["vapi", "client:Nord"], latencyMs: 20_000 }]);
 });

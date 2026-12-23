@@ -1,3 +1,4 @@
+import gc
 import re
 import httpx2 as httpx
 import pytest
@@ -160,6 +161,23 @@ def test_init_records_streams_behind_raw_responses():
     assert len(llms(recorder)) == 3 and 'errorType' not in llms(recorder)[2]
 
 
+def test_raw_streams_can_be_read_piece_by_piece_or_left_unread():
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    raw = OpenAI(api_key='test', http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    def ask(): return raw.chat.completions.with_raw_response.create(model='test-model', messages=[], stream=True)
+    stream = ask().parse()
+    assert next(stream).choices[0].delta.content == 'hello'
+    assert len(list(stream)) == 1
+    assert llms(recorder)[0]['output'] == 'hello' and llms(recorder)[0]['inputTokens'] == 8
+    ask()  # never parsed
+    ask().parse()  # never read
+    ask().parse().response.close()
+    gc.collect()
+    assert [('errorType' in step, step['metadata']['cancelled']) for step in llms(recorder)] == [(False, False)] * 4
+    raw.close()
+
+
 @pytest.mark.asyncio
 async def test_init_records_async_streams_behind_raw_responses():
     recorder = Recorder()
@@ -167,7 +185,10 @@ async def test_init_records_async_streams_behind_raw_responses():
     raw = AsyncOpenAI(api_key='test', http_client=httpx.AsyncClient(transport=streaming_transport(chat_events())))
     reply = await raw.chat.completions.with_raw_response.create(model='test-model', messages=[], stream=True)
     assert len([chunk async for chunk in reply.parse()]) == 2
-    assert [(s['output'], s['inputTokens']) for s in llms(recorder)] == [('hello', 8)]
+    stream = (await raw.chat.completions.with_raw_response.create(model='test-model', messages=[], stream=True)).parse()
+    assert (await stream.__anext__()).choices[0].delta.content == 'hello'
+    assert len([chunk async for chunk in stream]) == 1
+    assert [(s['output'], s['inputTokens']) for s in llms(recorder)] == [('hello', 8)] * 2
     await raw.close()
 
 

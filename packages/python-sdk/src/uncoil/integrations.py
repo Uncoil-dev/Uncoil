@@ -4,6 +4,7 @@ import inspect
 import json
 import time
 import uuid
+import weakref
 from types import SimpleNamespace
 from typing import Any, Set
 from urllib.parse import urlsplit
@@ -28,7 +29,7 @@ class Observation:
         self.ended = False
         self.hide_usage = False
         self.managed = False  # A stream helper's `with` block ends this step when its stream is not read to the end.
-        self.parsing = False  # The caller asked a raw response for its parsed body.
+        self.reading = False  # The caller is reading the body of a raw response, which ends this step.
         self.text = ""
         self.calls = None
         self.tool_calls = {}
@@ -170,7 +171,7 @@ class Observation:
 
 
 class _Stream:
-    def __init__(self, raw, observation): self.raw, self.observation = raw, observation
+    def __init__(self, raw, observation): self.raw, self.observation, self.reader = raw, observation, None
     def __getattr__(self, key):
         if key == "text_stream":
             if hasattr(self.raw, "__aiter__"):
@@ -185,7 +186,17 @@ class _Stream:
                     if text: yield text
             return texts()
         return getattr(self.raw, key)
-    def __iter__(self):
+    # Reading piece by piece with next() keeps one reader open. A loop gets its own, which ends the step when the loop is left.
+    def __iter__(self): return self.reader or self._read()
+    def __aiter__(self): return self.reader or self._read_async()
+    def __next__(self):
+        self.reader = self.reader or self._read()
+        return next(self.reader)
+    async def __anext__(self):
+        self.reader = self.reader or self._read_async()
+        return await self.reader.__anext__()
+    def _read(self):
+        self.observation.reading = True
         complete = False
         try:
             for value in self.raw:
@@ -199,7 +210,8 @@ class _Stream:
             raise
         finally:
             if complete or not self.observation.managed: self.observation.finish(cancelled=not complete)
-    async def __aiter__(self):
+    async def _read_async(self):
+        self.observation.reading = True
         complete = False
         try:
             async for value in self.raw:
@@ -345,28 +357,39 @@ def _observe_on_parse(result, obs):
     parse, seen = result.parse, {}
     def record(parsed):
         # parse() returns the same object every time, and so does this.
-        if id(parsed) not in seen: seen[id(parsed)] = (parsed, _observe_parsed(parsed, obs))
+        if id(parsed) not in seen:
+            body = _observe_parsed(parsed, obs)
+            seen[id(parsed)] = (parsed, body)
+            if isinstance(body, _Stream):
+                obs.reading = False
+                weakref.finalize(body, _end_unread, obs)
         return seen[id(parsed)][1]
     def parse_and_record(*args, **kwargs):
-        obs.parsing = True
+        obs.reading = True
         try: return record(parse(*args, **kwargs))
         except BaseException as error:
             obs.finish(error=error)
             raise
     async def parse_and_record_async(*args, **kwargs):
-        obs.parsing = True
+        obs.reading = True
         try: return record(await parse(*args, **kwargs))
         except BaseException as error:
             obs.finish(error=error)
             raise
-    result.parse = parse_and_record_async if inspect.iscoroutinefunction(parse) else parse_and_record
-    # A caller can also read the body without parse(), or leave a parsed stream unread. Closing the response ends the step then.
-    def unread():
-        if not obs.parsing: obs.finish()
-    def left(): obs.finish(cancelled=True)
-    _after(result.http_response, ("close", "aclose"), unread)
-    _after(result, ("close",), left)
+    # The caller can also read the body without parse(), or never read it. The step then ends without a body, when the
+    # response is closed or dropped.
+    try:
+        result.parse = parse_and_record_async if inspect.iscoroutinefunction(parse) else parse_and_record
+        _after(result.http_response, ("close", "aclose"), lambda: _end_unread(obs))
+        _after(result, ("close",), lambda: obs.finish(cancelled=True))
+        weakref.finalize(result, _end_unread, obs)
+    except Exception:
+        obs.finish()  # a response that cannot be changed
     return result
+
+
+def _end_unread(obs):
+    if not obs.reading: obs.finish()
 
 
 def _after(target, names, done):

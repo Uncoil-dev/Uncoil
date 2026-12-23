@@ -316,6 +316,9 @@ test("a topic build that read a run before it was deleted cannot save its summar
   const summary = { intent: "i", sentiment: "ok", outcome: "ok", issues: [] };
   await t.mutation(internal.topics.upsertSummaries, { projectId, summaries: [{ runId: "erased", ...summary }, { runId: "kept", ...summary }] });
   expect((await t.run((ctx) => ctx.db.query("traceSummaries").collect())).map((row) => row.runId)).toEqual(["kept"]);
+  const topic = { facet: "intent", description: "d", count: 1, share: 1 };
+  await t.mutation(internal.topics.replaceTopics, { projectId, topics: [{ ...topic, name: "from erased", sampleRunIds: ["kept", "erased"] }, { ...topic, name: "fine", sampleRunIds: ["kept"] }] });
+  expect((await t.run((ctx) => ctx.db.query("topics").collect())).map((row) => row.name)).toEqual(["fine"]);
 });
 
 test("erasing one person's leftovers hits exactly their id: not a longer one, not one that contains it, not another project", async () => {
@@ -345,6 +348,16 @@ test("a session someone else also used stays, without what the erased runs added
   expect(session).toMatchObject({ sessionId: "s1", tags: ["bo"], traceCount: 1, spanCount: 2, totalCostUsd: 1, lastSeenAt: "b" });
   expect(session).not.toHaveProperty("endUserId");
   expect(session).not.toHaveProperty("traceName");
+});
+
+test("a session row a late step made again is removed, but not once someone has a new run in it", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    for (const sessionId of ["late", "new"]) await ctx.db.insert("sessions", { projectId, sessionId, endUserId: "ann", tags: [], firstSeenAt: "", lastSeenAt: "", traceCount: 1, spanCount: 1, totalCostUsd: 0, latestStatus: "completed" });
+    await ctx.db.insert("agentRuns", { runId: "fresh", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: "", projectId, sessionId: "new" });
+  });
+  await owner.mutation(api.projectData.eraseRuns, { projectId, runIds: [], sessionIds: ["late", "new"], emptySessionsOnly: true });
+  expect((await t.run((ctx) => ctx.db.query("sessions").collect())).map((row) => row.sessionId)).toEqual(["new"]);
 });
 
 test("a deletion entry an admin sends by hand is marked as not confirmed, and only the signed record reads as deleted", async () => {

@@ -16,6 +16,18 @@ const GROUP_BATCH = 100;
 const MAX_IDS = 100;
 const PICK = `Pick end user or session and enter up to ${MAX_IDS} ids, one per line.`;
 
+/** Tries a step three times. Once the runs are gone from trace storage, a repeated request can no longer find them. */
+async function persist(step: () => Promise<unknown>) {
+  for (let left = 2; ; left--) {
+    try {
+      return await step();
+    } catch (error) {
+      if (!left) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+}
+
 function sign(text: string) {
   const secret = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;
   return secret ? createHmac("sha256", secret).update(text).digest("hex") : null;
@@ -92,10 +104,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (body.preview === true) return NextResponse.json({ ...counts, moreFeedback: found.moreFeedback, recent: found.recent, people: found.people });
 
   if (several && body.confirmRuns !== counts.runs) {
-    return NextResponse.json({ error: `These ids now have ${counts.runs} runs, not ${body.confirmRuns}. Nothing was deleted. Find their runs again.` }, { status: 409 });
+    return NextResponse.json({ error: `These ids now have ${counts.runs} runs, not ${body.confirmRuns}. This request deleted nothing. Find their runs again.` }, { status: 409 });
   }
   const people = found.people.filter((person) => person.runs || person.feedback || person.other).map((person) => ({ ...person, hash: subjectHash(projectId, subject.kind, person.value) }));
-  if (!people.length) return NextResponse.json({ error: "Nothing found for this, so nothing was deleted." }, { status: 404 });
+  if (!people.length) return NextResponse.json({ error: "Nothing is left to find for this. This request deleted nothing." }, { status: 404 });
   if (people.some((person) => !person.hash)) return NextResponse.json({ error: "Deletion is not set up on this server." }, { status: 500 });
 
   const runIds = found.runs.map((run) => run.runId);
@@ -103,6 +115,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     for (let i = 0; i < Math.max(runIds.length, sessionIds.length, sharedSessions.length); i += BATCH) {
       const batch = { projectId: id, runIds: runIds.slice(i, i + BATCH), sessionIds: sessionIds.slice(i, i + BATCH), sharedSessions: sharedSessions.slice(i, i + BATCH) };
       while ((await convex.mutation(api.projectData.eraseRuns, batch)).hasMore);
+    }
+  };
+  // Late steps make a session's row again. It goes once more, unless someone has started a new run in it since.
+  const eraseSessionsAgain = async () => {
+    for (let i = 0; i < Math.max(found.sessionIds.length, found.sharedSessions.length); i += BATCH) {
+      await convex.mutation(api.projectData.eraseRuns, { projectId: id, runIds: [], sessionIds: found.sessionIds.slice(i, i + BATCH), sharedSessions: found.sharedSessions.slice(i, i + BATCH), emptySessionsOnly: true });
     }
   };
   const endUserIds = subject.kind === "endUser" ? [...subject.values] : [];
@@ -128,22 +146,25 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     await record(true);
     await eraseRuns(found.sessionIds, found.sharedSessions);
     await clearSavedCopies();
-    await deleteRunAnalytics(projectId, runIds);
+    await persist(() => deleteRunAnalytics(projectId, runIds));
   } catch (error) {
     console.error("Erasure did not finish:", error);
     return NextResponse.json({ error: "The deletion did not finish. Run it again with the same ids to delete the rest." }, { status: 503 });
   }
   try {
     // Once more, for steps that arrived meanwhile and for what a page or a job saved while the steps were still there.
-    await eraseRuns([], []);
-    await deleteRunAnalytics(projectId, runIds);
-    await clearSavedCopies();
+    await persist(() => eraseRuns([], []));
+    await persist(eraseSessionsAgain);
+    await persist(() => deleteRunAnalytics(projectId, runIds));
+    await persist(clearSavedCopies);
     // What carries a person's id outside their runs goes last: it is how a repeat still finds someone whose runs are gone.
-    if (endUserIds.length) while ((await convex.mutation(api.projectData.eraseLeftovers, { projectId: id, endUserIds, errorGroups: [] })).hasMore);
+    await persist(async () => {
+      if (endUserIds.length) while ((await convex.mutation(api.projectData.eraseLeftovers, { projectId: id, endUserIds, errorGroups: [] })).hasMore);
+    });
     await record(false);
   } catch (error) {
     console.error("Erasure finished without its last clean-up or audit entry:", error);
-    return NextResponse.json({ error: `The runs are deleted, but the last clean-up did not finish. Run it again with the same ids. If nothing is found, it is done: the audit log shows when it started, with reference ${references.join(", ")}.` }, { status: 500 });
+    return NextResponse.json({ error: `The runs are deleted, but the last clean-up did not finish. Run it again with the same ids. If nothing is found then, copies made during the deletion may be left: contact support with reference ${references.join(", ")}.` }, { status: 500 });
   }
   return NextResponse.json({ ok: true, ...counts, references });
 }

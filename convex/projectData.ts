@@ -254,10 +254,11 @@ const sharedSession = v.object({
  * session. Kept runs go too: a deletion request outranks keeping a run. Each call stays within a read budget and
  * returns hasMore until nothing is left, so the caller repeats it with the same ids. `sharedSessions` stay, with
  * their person, name, tags and totals taken from the runs that are left. Their dates and last status are not worked out again.
+ * With `emptySessionsOnly`, a session that has a run again is left alone: someone started it after the deletion.
  */
 export const eraseRuns = mutation({
-  args: { projectId: v.id("projects"), runIds: v.array(v.string()), sessionIds: v.array(v.string()), sharedSessions: v.optional(v.array(sharedSession)) },
-  handler: async (ctx, { projectId, runIds, sessionIds, sharedSessions = [] }) => {
+  args: { projectId: v.id("projects"), runIds: v.array(v.string()), sessionIds: v.array(v.string()), sharedSessions: v.optional(v.array(sharedSession)), emptySessionsOnly: v.optional(v.boolean()) },
+  handler: async (ctx, { projectId, runIds, sessionIds, sharedSessions = [], emptySessionsOnly }) => {
     await requireAdmin(ctx, projectId);
     if (runIds.length > ERASE_BATCH || sessionIds.length > ERASE_BATCH || sharedSessions.length > ERASE_BATCH) throw new Error(`At most ${ERASE_BATCH} runs and sessions per call`);
     let budget = ERASE_BUDGET;
@@ -299,6 +300,7 @@ export const eraseRuns = mutation({
     }
     const sessionRow = (sessionId: string) => ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).unique();
     for (const sessionId of sessionIds) {
+      if (emptySessionsOnly && await ctx.db.query("agentRuns").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).first()) continue;
       const session = await sessionRow(sessionId);
       if (session) { await ctx.db.delete(session._id); deleted++; }
     }

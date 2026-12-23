@@ -11,7 +11,7 @@ const stubs: Record<string, string> = {
   "@/lib/auth-server": `export const isAuthenticated = async () => true;`,
   "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({
     query: async (fn, args) => { if (globalThis.__erase.denied) throw new Error("denied"); return fn === "personRecords" ? { feedback: [], more: false, other: 0, ...globalThis.__erase.people[args.endUserId] } : {}; },
-    mutation: async (fn, args) => { if (fn === globalThis.__erase.failing && !args.started) throw new Error("down"); globalThis.__erase.log.push([fn, args]); return { hasMore: false }; },
+    mutation: async (fn, args) => { if (fn === globalThis.__erase.failing && !args.started) throw new Error("down"); globalThis.__erase.log.push([fn, args]); if (fn === globalThis.__erase.more) { globalThis.__erase.more = ""; return { hasMore: true }; } return { hasMore: false }; },
   });`,
   "@/lib/redis-cache": `export const deleteKeys = async (keys) => { globalThis.__erase.log.push(["cache", keys]); };`,
   "@/lib/tinybird": `
@@ -30,7 +30,7 @@ register("data:text/javascript," + encodeURIComponent(hooks));
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-" + "secret";
 
 type Run = { runId: string; steps: number; subjects: string[]; recent?: boolean };
-type State = { denied: boolean; storageDown: boolean; failing: string; people: Record<string, { feedback?: string[]; other?: number }>; found: { runs: Run[]; sessionIds: string[]; sharedSessions: { sessionId: string }[] }; log: [string, unknown][] };
+type State = { denied: boolean; storageDown: boolean; failing: string; more: string; people: Record<string, { feedback?: string[]; other?: number }>; found: { runs: Run[]; sessionIds: string[]; sharedSessions: { sessionId: string }[] }; log: [string, unknown][] };
 const g = globalThis as unknown as { __erase: State };
 const { POST } = await import("./route.ts");
 type Res = { status: number; body: Record<string, unknown> };
@@ -42,7 +42,7 @@ const logged = (name: string) => g.__erase.log.filter(([where]) => where === nam
 
 beforeEach(() => {
   const runs = Array.from({ length: 150 }, (_, i) => ({ runId: `r${i}`, steps: 2, subjects: ["user-7"] }));
-  g.__erase = { denied: false, storageDown: false, failing: "", people: {}, found: { runs, sessionIds: ["s1"], sharedSessions: [{ sessionId: "s2" }] }, log: [] };
+  g.__erase = { denied: false, storageDown: false, failing: "", more: "", people: {}, found: { runs, sessionIds: ["s1"], sharedSessions: [{ sessionId: "s2" }] }, log: [] };
 });
 
 test("refuses a mismatched id, an unusable list or a non-admin before deleting anything", async () => {
@@ -62,7 +62,8 @@ test("notes the start, clears the dashboard, saved copies and trace storage, swe
   // What finds a person without runs goes last, so a request that failed before that can still be repeated for them.
   assert.deepEqual(order(), ["recordErasure", "eraseRuns", "explanations", "cache", "storage", "eraseRuns", "storage", "explanations", "cache", "people", "recordErasure"]);
   const batches = logged("eraseRuns");
-  assert.equal(batches.length, 30);
+  assert.equal(batches.length, 31);
+  assert.deepEqual(batches[30], { projectId: "p1", runIds: [], sessionIds: ["s1"], sharedSessions: [{ sessionId: "s2" }], emptySessionsOnly: true });
   assert.deepEqual(batches.slice(0, 15).flatMap((batch) => batch.runIds), g.__erase.found.runs.map((run) => run.runId));
   assert.deepEqual([batches[0].sessionIds, batches[0].sharedSessions, batches[1].sessionIds], [["s1"], [{ sessionId: "s2" }], []]);
   const saved = { projectId: "p1", endUserIds: [], errorGroups: ["g1"] };
@@ -79,6 +80,26 @@ test("notes the start, clears the dashboard, saved copies and trace storage, swe
   assert.doesNotMatch(JSON.stringify(audit), /user-7/);
 });
 
+test("a call that has more to delete is repeated with the same ids, for runs and for people", async () => {
+  g.__erase.more = "eraseRuns";
+  assert.equal((await post(ok)).status, 200);
+  assert.deepEqual(logged("eraseRuns")[0], logged("eraseRuns")[1]);
+  g.__erase = { ...g.__erase, log: [], more: "eraseLeftovers", people: { "user-7": { feedback: ["x"] } }, found: { runs: [], sessionIds: [], sharedSessions: [] } };
+  assert.equal((await post(ok)).status, 200);
+  assert.deepEqual(logged("eraseLeftovers").map((args) => args.endUserIds), [["user-7"], ["user-7"]]);
+});
+
+test("without the server secret nothing is deleted, since the audit entry could not be made", async () => {
+  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET;
+  delete process.env.UNCOIL_API_KEY_HASH_SECRET;
+  try {
+    assert.equal((await post(ok)).status, 500);
+    assert.deepEqual(g.__erase.log, []);
+  } finally {
+    process.env.UNCOIL_API_KEY_HASH_SECRET = secret;
+  }
+});
+
 test("a list shows what each id has, and is only deleted with the number of runs it showed", async () => {
   g.__erase.found.runs = [{ runId: "r1", steps: 3, subjects: ["c1"] }, { runId: "r2", steps: 4, subjects: ["c1", "c2"], recent: true }];
   const preview = await post({ ...list, preview: true, confirmationWord: undefined });
@@ -88,7 +109,7 @@ test("a list shows what each id has, and is only deleted with the number of runs
   assert.equal((await post(list)).status, 400);
   const changed = await post({ ...list, confirmRuns: 3 });
   assert.equal(changed.status, 409);
-  assert.match(String(changed.body.error), /now have 2 runs, not 3\. Nothing was deleted/);
+  assert.match(String(changed.body.error), /now have 2 runs, not 3\. This request deleted nothing/);
   assert.deepEqual(g.__erase.log, []);
   assert.equal((await post({ ...list, confirmRuns: 2 })).status, 200);
   // One entry per id that had something, none for the id that was not found. Session ids are never treated as people.

@@ -166,7 +166,11 @@ export const saveMap = internalMutation({
   handler: async (ctx, { projectId, ...fields }) => writeMap(ctx, projectId, fields),
 });
 
-// Swaps the project's topics for a new set. Trace summaries are left untouched.
+async function runExists(ctx: MutationCtx, projectId: Id<"projects">, runId: string) {
+  return (await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId)).first()) !== null;
+}
+
+// Swaps the project's topics for a new set. A topic made with a run that was deleted during the build is left out. Trace summaries are left untouched.
 async function swapTopics(
   ctx: MutationCtx,
   projectId: Id<"projects">,
@@ -177,8 +181,10 @@ async function swapTopics(
     .withIndex("by_projectId", (q) => q.eq("projectId", projectId))
     .take(MAX_TOPICS);
   for (const row of old) await ctx.db.delete(row._id);
-  for (const topic of topics.slice(0, MAX_TOPICS))
-    await ctx.db.insert("topics", { projectId, ...topic });
+  for (const topic of topics.slice(0, MAX_TOPICS)) {
+    const samples = await Promise.all(topic.sampleRunIds.map((runId) => runExists(ctx, projectId, runId)));
+    if (samples.every(Boolean)) await ctx.db.insert("topics", { projectId, ...topic });
+  }
 }
 
 export const replaceTopics = internalMutation({
@@ -197,8 +203,7 @@ async function writeSummaries(
 ) {
   for (const summary of summaries.slice(0, MAX_RUNS)) {
     // The run may have been deleted while the model was reading it.
-    const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", summary.runId)).first();
-    if (!run) continue;
+    if (!(await runExists(ctx, projectId, summary.runId))) continue;
     const existing = await findSummary(ctx, projectId, summary.runId);
     if (existing) await ctx.db.patch(existing._id, summary);
     else await ctx.db.insert("traceSummaries", { projectId, ...summary });

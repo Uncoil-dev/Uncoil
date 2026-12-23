@@ -101,7 +101,7 @@ export function EraseSubjectPanel({ projectId }: { projectId: string }) {
               </p>
               {preview.recent ? (
                 <p className="mt-2 text-[#F4D44D]">
-                  {preview.recent === 1 ? "One of these runs" : `${preview.recent.toLocaleString("en-US")} of these runs`} sent a step in the last 10 minutes. Wait until they have finished: steps that arrive after the deletion are saved again.
+                  {preview.recent === 1 ? "One of these runs has" : `${preview.recent.toLocaleString("en-US")} of these runs have`} a step from the last 10 minutes. Wait until they have finished: steps that arrive after the deletion are saved again.
                 </p>
               ) : null}
               {several ? (

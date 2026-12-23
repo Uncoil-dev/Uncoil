@@ -77,6 +77,15 @@ describe("POST /api/mcp", () => {
     expect(filters.status).toBe("error");
   });
 
+  it("list_runs looks back 1 day, or up to 30 when asked", async () => {
+    for (const [args, days] of [[{}, 1], [{ days: 7 }, 7], [{ days: 400 }, 30], [{ days: -3 }, 1]] as const) {
+      await tool("list_runs", args);
+      const [, filters] = listTraces.mock.calls.at(-1)!;
+      expect(filters.toMs - filters.fromMs).toBe(days * 86_400_000);
+    }
+    expect((await (await tool("list_runs", { days: "soon" })).json()).error.code).toBe(-32602);
+  });
+
   it("find_failed_runs looks back 24 hours at failed runs", async () => {
     await tool("find_failed_runs");
     const [, filters] = listTraces.mock.calls[0];

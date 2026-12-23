@@ -14,6 +14,7 @@ export const runtime = "nodejs";
 
 const protocolVersion = "2025-03-26";
 const MAX_LIMIT = 20;
+const MAX_DAYS = 30;
 const MAX_TEXT = 300;
 const MAX_PAYLOAD_BYTES = 8192;
 const MAX_BODY_BYTES = 16_384;
@@ -34,8 +35,8 @@ const NO_PROJECT = "projectId is missing. Ask the person for the grading prompt 
 const TOOLS = [
   {
     name: "list_runs",
-    description: "List recent agent runs for this project, newest first. One line per run.",
-    inputSchema: { type: "object", properties: { status: { type: "string", enum: ["any", "failed", "succeeded"] }, limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
+    description: "List recent agent runs for this project, newest first. One line per run. Looks back 1 day unless you give days.",
+    inputSchema: { type: "object", properties: { status: { type: "string", enum: ["any", "failed", "succeeded"] }, limit: { type: "number", minimum: 1, maximum: MAX_LIMIT }, days: { type: "number", minimum: 1, maximum: MAX_DAYS } } },
   },
   {
     name: "get_run",
@@ -95,11 +96,11 @@ function runLine(run: ReturnType<typeof toRunSummary>) {
   return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
 }
 
-async function recentRuns(projectId: string, rules: Rules, status: "all" | "error" | "healthy", limit: number) {
+async function recentRuns(projectId: string, rules: Rules, status: "all" | "error" | "healthy", limit: number, days = 1) {
   const toMs = Date.now();
-  const { rows } = await listTraces(projectId, { fromMs: toMs - 86_400_000, toMs, status, sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
+  const { rows } = await listTraces(projectId, { fromMs: toMs - days * 86_400_000, toMs, status, sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
   const lines = rows.slice(0, limit).map((row) => runLine(toRunSummary(row, rules)));
-  return lines.length ? lines.join("\n") : "No runs found in the last 24 hours.";
+  return lines.length ? lines.join("\n") : `No runs found in the last ${days === 1 ? "24 hours" : `${days} days`}.`;
 }
 
 /** The newest fix note saved for this failure, as one line. A lookup problem never fails the run request. */
@@ -141,7 +142,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
   }
   if (name === "list_runs") {
     const status = args.status === "failed" ? "error" : args.status === "succeeded" ? "healthy" : "all";
-    return recentRuns(projectId, rules, status, limitArg(args.limit));
+    return recentRuns(projectId, rules, status, limitArg(args.limit), Math.min(MAX_DAYS, Math.max(1, Number(args.days) || 1)));
   }
   if (name === "find_failed_runs") return recentRuns(projectId, rules, "error", limitArg(args.limit));
   if (name === "check_fix") {
@@ -230,6 +231,7 @@ export async function POST(request: Request) {
       try {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
+        if (args.days !== undefined && !Number.isFinite(Number(args.days))) return rpcError(id, -32602, `days must be a number between 1 and ${MAX_DAYS}`);
         if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
         for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);

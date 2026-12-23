@@ -10,9 +10,9 @@ const project = { id: "k57abcdefghijklmnopqrstuvwxyz123", name: "Refund bot", or
 describe("own plan grading prompts", () => {
   it("names every MCP step the agent needs and keeps the run count sane", () => {
     const prompt = gradePrompt(project, 500);
-    expect(prompt).toContain("100 newest runs");
+    expect(prompt).toContain("20 newest runs");
     for (const tool of ["list_ai_checks", "list_runs", "get_run", "get_span", "save_ai_check_grade"]) expect(prompt).toContain(tool);
-    expect(gradePrompt(project, Number.NaN)).toContain("20 newest runs");
+    expect(gradePrompt(project, 5)).toContain("list_runs with limit 5 and days 30");
   });
 
   it("ties both prompts to the project of the page and never makes a new one", () => {

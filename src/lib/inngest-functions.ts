@@ -63,8 +63,10 @@ export const processSpan = inngest.createFunction(
         // A project's own model connection grades on its own key, so it is not held to the Free daily AI check limit.
         // Projects without a connection are remembered for a minute, so most spans skip the lookup.
         const noConnectionUntil = noConnectionCache.get(span.projectDocId) ?? 0;
-        const own = noConnectionUntil > Date.now() ? null : await getProjectLlm(getConvexClient(), span.projectDocId, true);
-        if (!own) noConnectionCache.set(span.projectDocId, Math.max(noConnectionUntil, Date.now() + 60_000));
+        // A connection that can't be used is reported to Convex, which then skips the AI checks. It is never swapped for Uncoil's key.
+        let judgeUnusable = false;
+        const own = noConnectionUntil > Date.now() ? null : await getProjectLlm(getConvexClient(), span.projectDocId, true).catch(() => { judgeUnusable = true; return null; });
+        if (!own && !judgeUnusable) noConnectionCache.set(span.projectDocId, Math.max(noConnectionUntil, Date.now() + 60_000));
         // Events for stored spans carry only ids, so the text to grade is read back from span storage.
         const text = span.input === undefined
           ? await (await import("@/lib/tinybird")).getStoredSpanText(span.projectId ?? span.projectDocId, span.runId, span.spanId, span.streamSequence)
@@ -86,10 +88,16 @@ export const processSpan = inngest.createFunction(
             modelId: span.modelId ?? "",
             metadata: text.metadata || "{}",
             judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined,
+            judgeUnusable: judgeUnusable || undefined,
           }),
         });
         if (!response.ok) {
           console.error("Online evaluation failed", { runId: span.runId, spanId: span.spanId, status: response.status });
+          // A connection was added within the minute this project was remembered as having none: read it on the retry.
+          if (response.status === 409) {
+            noConnectionCache.delete(span.projectDocId);
+            throw new Error("The project's model connection changed, so this step is graded again");
+          }
           // Server errors are transient: fail the step so Inngest retries it. Client errors will not improve on retry.
           if (response.status >= 500) throw new Error(`Online evaluation returned ${response.status}`);
         }

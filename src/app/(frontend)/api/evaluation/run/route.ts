@@ -3,7 +3,8 @@ import { api } from "@/../convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
-import { chatUrl, getProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
+import { chatUrl } from "@/lib/project-llm";
 import { DEFAULT_SMALL_MODEL, jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 
 function codeEvaluate(rule: string, output: string, expectedOutput?: string) {
@@ -34,7 +35,8 @@ export async function POST(request: NextRequest) {
   if (!setup.job.prompt) return Response.json({ error: "This job has no candidate prompt" }, { status: 422 });
   await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
   // The project's own model connection runs the answers and AI grades on its own key, outside the Free daily AI check limit.
-  const own = await getProjectLlm(convex, body.projectId as string);
+  const { own, stop } = await openOwnConnection(convex, body.projectId as string);
+  if (stop) return stop;
   let failed = 0;
   try {
     await traceOperation("Offline evaluation", async () => { for (const item of setup.items) {

@@ -9,7 +9,8 @@ import { providerForKey } from "@/lib/openai-chat";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { MAX_PLAIN_WORDS, plainWordsPrompt, readPlainWords } from "@/lib/plain-words-filter";
 import { denyProjectAccess } from "@/lib/project-route-access";
-import { chatUrl, getProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
+import { chatUrl } from "@/lib/project-llm";
 
 export const maxDuration = 30;
 
@@ -35,7 +36,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const offset = typeof body?.tzOffsetMinutes === "number" && Math.abs(body.tzOffsetMinutes) <= 840 ? body.tzOffsetMinutes : 0;
 
   const convex = await getAuthedConvexClient();
-  const own = await getProjectLlm(convex, projectId).catch(() => null);
+  const { own, stop } = await openOwnConnection(convex, projectId);
+  if (stop) return stop;
   const keys = hostedKeys();
   if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: "Plain-words filters are not switched on for this workspace. Type filters like status:error instead." }, { status: 503 });
   if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: projectId as Id<"projects"> })) !== true) {

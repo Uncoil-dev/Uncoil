@@ -47,7 +47,8 @@ test("connection list never returns the encrypted key", async () => {
   expect(rows?.[0].isDefault).toBe(true);
   // A member session alone, or with a wrong secret, never reads the stored value.
   process.env.UNCOIL_RETENTION_SECRET = "job-secret-xxxx";
-  expect(await owner.query(api.llmConnections.getDefaultSecret, { projectId, jobSecret: "wrong" })).toBeNull();
+  // Null means "no connection", which would send the text to Uncoil's model, so a wrong secret has to fail.
+  await expect(owner.query(api.llmConnections.getDefaultSecret, { projectId, jobSecret: "wrong" })).rejects.toThrow(/may not read/);
   expect((await owner.query(api.llmConnections.getDefaultSecret, { projectId, jobSecret: "job-secret-xxxx" }))?.ciphertext).toBe("v2.aa.bb");
 });
 

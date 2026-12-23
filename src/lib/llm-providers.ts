@@ -1,6 +1,7 @@
 /** Model providers a project can connect, and the checks that keep a typed address safe to call from our server. Pure. */
 
 import { isReasoningModel } from "./openai-chat.ts";
+import { isInternalHost, isPublicWildcardHost } from "./public-host.ts";
 
 /** The model used when nobody picked one. */
 export const DEFAULT_SMALL_MODEL = "gpt-6-luna";
@@ -22,10 +23,8 @@ export function presetFor(id: string) {
   return PROVIDER_PRESETS.find((preset) => preset.id === id);
 }
 
-const PRIVATE_V4 = [/^10\./, /^127\./, /^0\./, /^169\.254\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./];
-
-/** Returns the cleaned address, or a plain-language reason it can not be used. Our server calls this address, so it must be public HTTPS. */
-export function checkBaseUrl(value: string): { ok: true; url: string } | { ok: false; reason: string } {
+/** Returns the cleaned address, or a plain-language reason it can not be used. Our server calls this address, so it must be public HTTPS. `saved` also accepts a name such as models.203.0.113.9.sslip.io, so connections made before that was refused keep working. */
+export function checkBaseUrl(value: string, saved = false): { ok: true; url: string } | { ok: false; reason: string } {
   let parsed: URL;
   try {
     parsed = new URL(value.trim());
@@ -35,11 +34,8 @@ export function checkBaseUrl(value: string): { ok: true; url: string } | { ok: f
   if (parsed.protocol !== "https:") return { ok: false, reason: "The address must start with https://." };
   if (parsed.username || parsed.password) return { ok: false, reason: "Leave the key out of the address. Paste it in the key box." };
   if (parsed.port && parsed.port !== "443") return { ok: false, reason: "Use the standard HTTPS port." };
-  const host = parsed.hostname.toLowerCase();
-  const bare = host.replace(/^\[|\]$/g, "");
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || !host.includes(".") && !bare.includes(":")) return { ok: false, reason: "That address is not reachable from the internet." };
-  if (bare.includes(":") || PRIVATE_V4.some((pattern) => pattern.test(bare))) return { ok: false, reason: "Use a public host name, not a private or numeric address." };
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(bare)) return { ok: false, reason: "Use a host name, not a numeric address." };
+  if (/^\[|^\d+\.\d+\.\d+\.\d+$/.test(parsed.hostname)) return { ok: false, reason: "Use a public host name, not a numeric address." };
+  if (isInternalHost(parsed.hostname) && !(saved && isPublicWildcardHost(parsed.hostname))) return { ok: false, reason: "That address is not reachable from the internet, or can point inside a private network. Use your service's own public host name." };
   parsed.hash = "";
   parsed.search = "";
   return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
@@ -68,12 +64,22 @@ const OPENAI_SWITCH = Date.UTC(2027, 0, 13);
 const REPLACED_MODELS: Record<string, { to: string; from: number }> = {
   "claude-3-5-haiku-latest": { to: "claude-haiku-5-5", from: 0 },
   "gemini-2.0-flash": { to: "gemini-3.8-flash", from: 0 },
-  ...Object.fromEntries(["gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14", "gpt-4o", "gpt-4.1"].flatMap((model) => ["", "openai/"].map((prefix) => [`${prefix}${model}`, { to: `${prefix}gpt-6-luna`, from: OPENAI_SWITCH }]))),
+  ...Object.fromEntries(["gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14", "gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "gpt-4.1", "gpt-4.1-2025-04-14"].flatMap((model) => ["", "openai/"].map((prefix) => [`${prefix}${model}`, { to: `${prefix}gpt-6-luna`, from: OPENAI_SWITCH }]))),
 };
 
 /** The replacement a saved model gets, now or later, or null when it stays as it is. */
 export function modelReplacement(model: string) {
   return REPLACED_MODELS[model] ?? null;
+}
+
+/** What someone reads beside an old model that a run would call as it is. Null while nothing is wrong with the model. */
+export function switchedOffNotice(model: string, now = Date.now()) {
+  const replaced = REPLACED_MODELS[model.trim()];
+  if (!replaced) return null;
+  if (replaced.from !== OPENAI_SWITCH) return `${model.trim()} has been switched off by its provider. Use ${replaced.to} instead.`;
+  return now < Date.UTC(2027, 0, 14)
+    ? `OpenAI switches off ${model.trim()} on January 14, 2027. After that this fails, so use ${replaced.to} for new experiments.`
+    : `OpenAI switched off ${model.trim()} on January 14, 2027. Use ${replaced.to} instead.`;
 }
 
 /** The model to call for a saved one: its replacement once the provider has switched it off. */

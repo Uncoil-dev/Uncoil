@@ -4,7 +4,8 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { compilePrompt, MAX_PLAYGROUND_MODELS } from "@/lib/prompt-utils";
 import { readJson } from "@/lib/safe-json";
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL, friendlyOpenAiError } from "@/lib/openai-chat";
-import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
+import { chatUrl, type ProjectLlm } from "@/lib/project-llm";
 import { isClaudeModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { anthropicUsage, openAiUsage, traceOperation, tracedProviderCall, type ProviderOutcome } from "@/lib/llm-trace";
 
@@ -39,7 +40,8 @@ async function authorise(projectId: string): Promise<{ denied: Response; own?: n
     console.error("Playground project lookup failed:", error);
     return { denied: Response.json({ error: "Project access could not be verified" }, { status: 403 }) };
   }
-  return { own: await getProjectLlm(convex, projectId) };
+  const { own, stop } = await openOwnConnection(convex, projectId);
+  return stop ? { denied: stop } : { own };
 }
 
 export async function GET(request: NextRequest) {

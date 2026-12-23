@@ -12,7 +12,7 @@ import { getSpansForRun } from "@/lib/tinybird";
 import type { AskSpan } from "@/lib/ask-ai";
 import { buildRunChatPrompt, RUN_CHAT_SYSTEM_PROMPT } from "@/lib/assistant-run";
 import { askOwnModel } from "@/lib/own-chat";
-import { getProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
 import { AI_CHECK_LIMIT_MESSAGE, AI_USED_UP_TODAY_MESSAGE } from "@/lib/plan-limits";
 
 /** The steps of the run a chat is about, for a person who may open that run. */
@@ -79,7 +79,8 @@ export async function POST(req: NextRequest) {
     }
     if (!spans.length) return finish({ reply: "This run has no recorded steps yet, so there is nothing to read.", action: null });
   }
-  const own = context.projectId ? await (async (projectId) => getProjectLlm(convex ?? await getAuthedConvexClient(), projectId))(context.projectId).catch(() => null) : null;
+  const { own, stop } = context.projectId ? await openOwnConnection(convex ?? await getAuthedConvexClient(), context.projectId) : { own: null };
+  if (stop) return stop;
   const prompt = {
     system: aboutRun ? RUN_CHAT_SYSTEM_PROMPT : ASSISTANT_SYSTEM_PROMPT,
     user: aboutRun ? buildRunChatPrompt(spans, turns) : buildAssistantPrompt(context, turns),

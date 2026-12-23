@@ -1,8 +1,9 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { DEFAULT_SMALL_MODEL, ownChatBody, ownKeyErrorMessage } from "@/lib/llm-providers";
-import { chatUrl, getProjectLlm } from "@/lib/project-llm";
+import { DEFAULT_SMALL_MODEL, ownChatBody, ownKeyErrorMessage, switchedOffNotice } from "@/lib/llm-providers";
+import { openOwnConnection } from "@/lib/own-connection";
+import { chatUrl } from "@/lib/project-llm";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
 
 type Body = { projectId: string; experimentId: string };
@@ -18,7 +19,8 @@ export async function POST(request: NextRequest) {
   if (invalid) return Response.json({ error: `${invalid} must be a non-empty string` }, { status: 422 });
   let convex;
   try { convex = await getAuthedConvexClient(); } catch (error) { console.error("Experiment auth/configuration failed:", error); return Response.json({ error: "Authentication or Convex configuration is unavailable" }, { status: 503 }); }
-  const own = await getProjectLlm(convex, body.projectId);
+  const { own, stop } = await openOwnConnection(convex, body.projectId);
+  if (stop) return stop;
   const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
   if (!key) return Response.json({ error: "Add a model connection in Project settings, or ask the owner to set OPENAI_API_KEY, to run experiments" }, { status: 503 });
   let setup;
@@ -34,7 +36,7 @@ export async function POST(request: NextRequest) {
     let failure = "Provider request failed";
     try {
       const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify(ownChatBody(model, [{ role: "user", content: compilePrompt(promptVersion.content, item.input) }], { temperature: 0.2 })) }));
-      if (!response.ok) { failure = own ? ownKeyErrorMessage(response.status) : data.error?.message || failure; throw new Error(failure); }
+      if (!response.ok) { failure = (response.status === 404 && switchedOffNotice(model)) || (own ? ownKeyErrorMessage(response.status) : data.error?.message || failure); throw new Error(failure); }
       const output = data.choices?.[0]?.message?.content || "";
       await convex.mutation(api.experiments.recordResult, { projectId: body.projectId as never, experimentId: body.experimentId as never, datasetItemId: item._id, output, latencyMs: Date.now() - startedAt, costUsd: 0 });
       results.push({ itemId: item._id, ok: true });

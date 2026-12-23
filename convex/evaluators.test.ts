@@ -258,3 +258,29 @@ test("the looks-wrong check grades only runs that finished without an error, wit
     process.env.OPENAI_API_KEY = env.key;
   }
 });
+
+test("a project with its own model connection is never graded on Uncoil's key, even when that connection can't be used", async () => {
+  const env = { secret: process.env.EVALUATION_INTERNAL_SECRET, key: process.env.OPENAI_API_KEY };
+  process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
+  process.env.OPENAI_API_KEY = "test-key";
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => { calls.push(url); return Response.json({}); });
+  try {
+    const { t, projectId } = await onlineJudgeProject("pro", 0);
+    await t.run((ctx) => ctx.db.insert("llmConnections", { projectId, label: "main", provider: "custom", baseUrl: "https://models.example.com/v1", ciphertext: "sealed", keyLast4: "1234", isDefault: true, createdBy: "owner", createdAt: 1 }));
+    const send = (spanId: string, extra: object) => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "own-trace", spanId, input: "Hi", output: "Thanks!", ...extra }) });
+    // The web server did not know about the connection: nothing is graded or saved, so it can send the step again.
+    expect((await send("a", {})).status).toBe(409);
+    expect(await t.run((ctx) => ctx.db.query("evaluationResults").withIndex("by_dedupeKey").collect().then((rows) => rows.filter((row) => row.traceId === "own-trace").length))).toBe(0);
+    for (const extra of [{ judgeUnusable: true }, { judge: { apiKey: "k", baseUrl: "https://10.0.0.5/v1", model: null, provider: "custom" } }]) {
+      const body = await (await send(`b-${Object.keys(extra)[0]}`, extra)).json() as { results: Array<{ status: string }> };
+      expect(body.results.map((row) => row.status)).toEqual(["skipped"]);
+    }
+    expect(calls).toEqual([]);
+    expect(await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0))).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+    process.env.EVALUATION_INTERNAL_SECRET = env.secret;
+    process.env.OPENAI_API_KEY = env.key;
+  }
+});

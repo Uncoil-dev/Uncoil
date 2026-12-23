@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalQuery, mutation, query } from "./_generated/server";
 import { isJobAuthorized } from "./retention";
 import { readProject, recordAudit, requireAdmin } from "./settingsAccess";
 
@@ -23,13 +23,20 @@ export const list = query({
 export const getDefaultSecret = query({
   args: { projectId: v.id("projects"), jobSecret: v.string() },
   handler: async (ctx, { projectId, jobSecret }) => {
-    if (!isJobAuthorized(jobSecret)) return null;
     const found = await readProject(ctx, projectId);
     if (!found) return null;
     const rows = await ctx.db.query("llmConnections").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_CONNECTIONS);
     const chosen = rows.find((row) => row.isDefault) ?? rows[0];
+    // Null means "no connection", so a server that may not read this one gets an error instead.
+    if (chosen && !isJobAuthorized(jobSecret)) throw new Error("This server may not read the model connection");
     return chosen ? { id: chosen._id, ciphertext: chosen.ciphertext, baseUrl: chosen.baseUrl, defaultModel: chosen.defaultModel ?? null, provider: chosen.provider } : null;
   },
+});
+
+/** Whether the project chose its own model connection, usable or not. */
+export const hasConnection = internalQuery({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => (await ctx.db.query("llmConnections").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first()) !== null,
 });
 
 export const getSecret = query({

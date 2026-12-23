@@ -15,7 +15,7 @@ const stubs: Record<string, string> = {
   "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};
     export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}" });`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
-  "@/lib/project-llm": `export const getProjectLlm = async (_convex, projectId) => projectId === "own-key-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null;`,
+  "@/lib/project-llm": `export const getProjectLlm = async (_convex, projectId) => { if (projectId === "broken-key-project") throw new Error("can't open"); return projectId === "own-key-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null; };`,
   "@/lib/span-pipeline": `
     const calls = (globalThis.__spanWrites ??= { rows: 0, runs: 0, sessions: 0, failRunOnce: false });
     export const storeSpanRow = async () => { calls.rows++; };
@@ -139,6 +139,9 @@ test("a failed online evaluation is logged with the run id and retried only when
   assert.equal(serverError.threw, true);
   assert.match(JSON.stringify(serverError.logged), /run-503/);
 
+  // 409: a connection was added while the project was remembered as having none, so the step is sent again with it.
+  assert.equal((await runEvaluation(409, "run-409")).threw, true);
+
   const clientError = await runEvaluation(400, "run-400");
   assert.equal(clientError.threw, false);
   assert.match(JSON.stringify(clientError.logged), /run-400/);
@@ -149,16 +152,19 @@ test("a project's own model connection is sent with the online evaluation call, 
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
   const realFetch = globalThis.fetch;
   const judges: unknown[] = [];
-  globalThis.fetch = (async (_url: string, init?: RequestInit) => { judges.push(JSON.parse(String(init?.body)).judge); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  const unusable: unknown[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { const body = JSON.parse(String(init?.body)); judges.push(body.judge); unusable.push(body.judgeUnusable); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
   try {
-    for (const projectDocId of ["own-key-project", "plain-project"]) {
+    for (const projectDocId of ["own-key-project", "plain-project", "broken-key-project", "broken-key-project"]) {
       await processSpan.handler({ event: { data: { spanId: "s1", runId: "run-own", projectDocId, spanType: "llm_call", persisted: true } }, step });
     }
   } finally {
     globalThis.fetch = realFetch;
     process.env = env;
   }
-  assert.deepEqual(judges, [{ apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" }, undefined]);
+  assert.deepEqual(judges, [{ apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" }, undefined, undefined, undefined]);
+  // Reported on every step: a connection that can't be opened is never remembered as "no connection".
+  assert.deepEqual(unusable, [undefined, undefined, true, true]);
 });
 
 test("the online evaluation call goes to the Convex HTTP actions host, not the client host", async () => {

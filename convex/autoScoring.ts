@@ -121,9 +121,17 @@ export class JudgeKeyMissingError extends Error {
   }
 }
 
+/** The project has its own model connection and it can't be used, so the step's text goes nowhere. */
+export class OwnConnectionUnusableError extends Error {
+  constructor() {
+    super("This project's own AI connection can't be used, so this AI check was skipped and nothing was sent. Remove the connection and add it again in Project settings, under LLM Connections.");
+    this.name = "OwnConnectionUnusableError";
+  }
+}
+
 /** A grade that never ran for lack of a key is recorded as skipped; any other failure is an error. */
 export function gradeFailureStatus(error: unknown): "skipped" | "error" {
-  return error instanceof JudgeKeyMissingError ? "skipped" : "error";
+  return error instanceof JudgeKeyMissingError || error instanceof OwnConnectionUnusableError ? "skipped" : "error";
 }
 
 /** The judge instructions for a built-in check template. */

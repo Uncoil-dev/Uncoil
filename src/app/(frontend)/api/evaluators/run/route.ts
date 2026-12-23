@@ -3,7 +3,8 @@ import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { runCodeRule } from "@/lib/evaluator-rules";
 import { DEFAULT_SMALL_MODEL, jsonAnswer, ownChatBody, ownKeyErrorMessage } from "@/lib/llm-providers";
-import { chatUrl, getProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
+import { chatUrl } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 
@@ -33,7 +34,8 @@ export async function POST(request: NextRequest) {
   if (evaluator.type === "code") {
     try { value = runCodeRule(evaluator.criteria, body.output, body.expectedOutput); } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Code evaluator failed" }, { status: 422 }); }
   } else {
-    const own = await getProjectLlm(convex, body.projectId);
+    const { own, stop } = await openOwnConnection(convex, body.projectId);
+    if (stop) return stop;
     const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
     if (!key) return Response.json({ error: "Add a model connection in Project settings, or ask the owner to set OPENAI_API_KEY, to use AI judges" }, { status: 503 });
     if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) {

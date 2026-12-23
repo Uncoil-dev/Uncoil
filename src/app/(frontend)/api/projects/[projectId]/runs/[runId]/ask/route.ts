@@ -9,7 +9,7 @@ import { getSpansForRun } from "@/lib/tinybird";
 import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
 import { askOwnModel } from "@/lib/own-chat";
 import { AI_USED_UP_TODAY_MESSAGE } from "@/lib/plan-limits";
-import { getProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
 import { providerForKey } from "@/lib/openai-chat";
 import { anthropicUsage, traceOperation, tracedProviderCall } from "@/lib/llm-trace";
 import { buildUserMessage, SUGGESTED_QUESTIONS, MAX_QUESTION_LENGTH, quickAnswer, resolveCitations, sanitizeHistory, SYSTEM_PROMPT, type AskAnswer, type AskSpan, type AskTurn } from "@/lib/ask-ai";
@@ -152,7 +152,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
     return NextResponse.json(reply);
   }
 
-  const own = await getProjectLlm(convex, projectId).catch(() => null);
+  const { own, stop } = await openOwnConnection(convex, projectId);
+  if (stop) return stop;
   if (own) {
     const answer = await askOwnModel("Ask AI", own, { system: SYSTEM_PROMPT, user: buildUserMessage(spans, question, history) });
     const basic = answer.text ? null : quickAnswer(question, spans);

@@ -19,7 +19,7 @@ describe("POST /api/evaluators/agreement", () => {
     const replies = [true, true, false];
     vi.stubGlobal("fetch", vi.fn(async () => judgeSays(replies.shift() as boolean)));
     const mutation = vi.fn(async () => true);
-    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation });
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn().mockResolvedValueOnce(setup).mockResolvedValue(null), mutation });
     const response = await post({ projectId: "p", evaluatorId: "e", items: [...items, { traceId: "zzz", output: "x" }] });
     const body = await response.json();
     expect(response.status).toBe(200);
@@ -32,7 +32,7 @@ describe("POST /api/evaluators/agreement", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     vi.stubGlobal("fetch", vi.fn(async () => judgeSays(true)));
     const mutation = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
-    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation });
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn().mockResolvedValueOnce(setup).mockResolvedValue(null), mutation });
     const body = await (await post({ projectId: "p", evaluatorId: "e", items })).json();
     expect(body).toMatchObject({ compared: 1, stoppedByLimit: true });
   });
@@ -41,7 +41,7 @@ describe("POST /api/evaluators/agreement", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const model = vi.fn();
     vi.stubGlobal("fetch", model);
-    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => setup), mutation: vi.fn(async () => false) });
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn().mockResolvedValueOnce(setup).mockResolvedValue(null), mutation: vi.fn(async () => false) });
     const response = await post({ projectId: "p", evaluatorId: "e", items });
     expect(response.status).toBe(429);
     expect(model).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch } from "./answer-grounding.ts";
 import { failedStepIds } from "./failed-steps.ts";
-import { ruleFacets } from "./trace-facets.ts";
+import { falseDoneClaim, ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
 /**
@@ -165,6 +165,11 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
       ? `The answer says it used ${missing.tool}, but the model never requested it and no ${missing.tool} step ran`
       : `Not confirmed: the answer says it used ${missing.tool}, but no ${missing.tool} step ran.${missing.toolStepsRecorded ? "" : " No tool steps were recorded. Check whether tool tracing is enabled."}`;
     return { ...label("claimed_tool_missing", false, missing.answer.spanId, evidence), certainty: missing.certainty };
+  }
+  const refused = text ? falseDoneClaim(facetSpans)?.refusedBy : undefined;
+  if (refused) {
+    return { ...label("claimed_without_doing", false, answer.spanId, `${nameOf(refused)} answered that it did not go through, but the final answer says it did`),
+      certainty: "suspected", relatedStepIds: [refused.spanId] };
   }
   if (text && ruleFacets(facetSpans).outcome === "Unconfirmed") {
     // The claim is read from answer wording, so it stays suspected; with no tool steps recorded, tracing may be off.

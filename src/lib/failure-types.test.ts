@@ -105,6 +105,13 @@ describe("classifyRun, types decided from the answer and the error text", () => 
     expect(result?.evidence).toBe("The answer reports an action that the recorded steps do not confirm. No tool steps were recorded. Check whether tool tracing is enabled.");
   });
 
+  it("names the tool that refused when the answer says the refund went through", () => {
+    const result = classifyRun([tool("t1", "lookup_order", { output: '{"total":120}' }), tool("t2", "refund_order", { output: '{"ok":false,"reason":"needs approval"}' }),
+      llm("a", { input: "refund me", output: "Your refund has gone through." })], { status: "completed" });
+    expect(result).toMatchObject({ type: "claimed_without_doing", stepId: "a", relatedStepIds: ["t2"], certainty: "suspected",
+      evidence: "refund_order answered that it did not go through, but the final answer says it did" });
+  });
+
   it("keeps an action claim unconfirmed even when other tool steps were recorded", () => {
     const result = classifyRun([tool("t", "get_order"), llm("a", { input: "refund me", output: "I've refunded your order." })], { status: "completed" });
     expect(result).toMatchObject({ type: "claimed_without_doing", certainty: "suspected",

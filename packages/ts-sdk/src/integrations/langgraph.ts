@@ -100,8 +100,9 @@ export class UncoilLangGraphHandler {
       parent,
     );
   }
-  handleToolEnd(output: unknown, id: string) {
-    this.end(id, output);
+  handleToolEnd(output: any, id: string) {
+    // A tool called by a model returns a ToolMessage; only its content is the result.
+    this.end(id, output?.tool_call_id && output.content !== undefined ? output.content : output);
   }
   handleToolError(error: unknown, id: string) {
     this.end(id, undefined, error);
@@ -152,7 +153,8 @@ export class UncoilLangGraphHandler {
     parent?: string,
     extra?: any,
   ) {
-    this.handleLLMStart(llm, messages, id, parent, extra);
+    // LangChain passes a list of conversations, and a normal call has one.
+    this.handleLLMStart(llm, Array.isArray(messages) && messages.length === 1 ? messages[0] : messages, id, parent, extra);
   }
   handleLLMNewToken(_token: string, _idx: unknown, id: string) {
     this.runs.get(id)?.token();
@@ -176,7 +178,9 @@ export class UncoilLangGraphHandler {
         input_tokens: usage.input_tokens ?? usage.promptTokens,
         output_tokens: usage.output_tokens ?? usage.completionTokens,
       });
-    this.end(id, output);
+    // The shape of an OpenAI reply, which the trace viewer shows as chat. The usage is recorded above.
+    const replies = output?.generations?.[0]?.filter((reply: any) => reply?.message?.content !== undefined);
+    this.end(id, replies?.length ? replies.map(({ message }: any) => ({ message })) : output);
   }
   handleLLMError(error: unknown, id: string) {
     this.end(id, undefined, error);

@@ -261,7 +261,24 @@ const SECRET_PATTERNS: RegExp[] = [
 const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\?["']?\s*[:=]\s*(?:\\?["'])?)(?:\\(?!["'])|[^\s"',}\\]){6,}/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
 
-/** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
+const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMessage: 'user', SystemMessage: 'system', ToolMessage: 'tool', FunctionMessage: 'tool' };
+
+/** A LangChain message serialises as its class and constructor arguments. This gives the chat message inside it, or undefined for any other value. */
+function langChainMessage(val: any): Record<string, unknown> | undefined {
+  if (val.lc !== 1 || val.type !== 'constructor' || !val.kwargs || !Array.isArray(val.id) || !val.id.includes('messages')) return undefined;
+  const { content, name, tool_calls: calls, tool_call_id, role } = val.kwargs;
+  return {
+    role: MESSAGE_ROLES[String(val.id.at(-1)).replace(/Chunk$/, '')] ?? role ?? 'message',
+    content,
+    ...(name ? { name } : {}),
+    ...(Array.isArray(calls) && calls.length ? {
+      tool_calls: calls.map((call) => ({ id: call?.id, type: 'function', function: { name: call?.name, arguments: JSON.stringify(call?.args ?? {}) } })),
+    } : {}),
+    ...(tool_call_id ? { tool_call_id } : {}),
+  };
+}
+
+/** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, LangChain messages as chat messages, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
 function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown {
   const originals: unknown[] = [];
   const emitted: unknown[] = [];
@@ -273,7 +290,7 @@ function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown
     const out = val instanceof Map ? [...val.entries()]
       : val instanceof Set ? [...val.values()]
       : val instanceof Error ? { name: val.name, message: val.message }
-      : val;
+      : langChainMessage(val) ?? val;
     originals.push(val);
     emitted.push(out);
     return out;

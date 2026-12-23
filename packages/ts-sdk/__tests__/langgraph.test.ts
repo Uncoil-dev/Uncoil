@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
 import { UncoilClient, UncoilLangGraphHandler } from "../src/index";
 
 const records: any[] = [];
@@ -10,6 +11,34 @@ beforeEach(() => records.splice(0));
 const make = () => new UncoilLangGraphHandler({ client: telemetry });
 
 describe("UncoilLangGraphHandler", () => {
+  it("records LangChain messages as chat messages, not as serialised classes", async () => {
+    const sent: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return new Response("{}"); }));
+    try {
+      const h = new UncoilLangGraphHandler({ client: new UncoilClient({ apiKey: "test-key" }) });
+      const question = new HumanMessage("Where is A1?");
+      const reply = new AIMessage({ content: "", tool_calls: [{ id: "call_1", name: "get_order", args: { id: "A1" } }] });
+      const found = new ToolMessage({ content: "shipped", tool_call_id: "call_1", name: "get_order" });
+      h.handleChainStart({ name: "graph" }, { messages: [question] }, "c1");
+      h.handleChatModelStart({}, [[new SystemMessage("Use tools"), question]], "l1", "c1");
+      h.handleLLMEnd({ generations: [[{ text: "", message: reply }]] }, "l1");
+      h.handleToolStart({ name: "get_order" }, "{}", "t1", "c1");
+      h.handleToolEnd(found, "t1");
+      h.handleChainEnd({ messages: [question, reply, found, new AIMessage("It shipped.")] }, "c1");
+      await vi.waitFor(() => expect(sent).toHaveLength(3));
+    } finally { vi.unstubAllGlobals(); }
+    const step = (id: string) => sent.find((s) => s.spanId === id);
+    const asks = { role: "assistant", content: "", tool_calls: [{ id: "call_1", type: "function", function: { name: "get_order", arguments: '{"id":"A1"}' } }] };
+    const user = { role: "user", content: "Where is A1?" };
+    expect(JSON.parse(step("l1").input)).toEqual([{ role: "system", content: "Use tools" }, user]);
+    expect(JSON.parse(step("l1").output)).toEqual([{ message: asks }]);
+    expect(step("t1").output).toBe("shipped");
+    expect(JSON.parse(step("c1").input)).toEqual({ messages: [user] });
+    expect(JSON.parse(step("c1").output)).toEqual({
+      messages: [user, asks, { role: "tool", content: "shipped", name: "get_order", tool_call_id: "call_1" }, { role: "assistant", content: "It shipped." }],
+    });
+  });
+
   it("links nested chain, tool and llm runs under one run id", () => {
     const h = make();
     h.handleChainStart({ name: "graph" }, { q: 1 }, "c1");

@@ -26,6 +26,7 @@ import { TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
 import { type CallReport, countCallsOnce, forgetSteps } from "@/lib/otel-repeated-calls";
 import { getStoredUsage } from "@/lib/tinybird";
 import { withoutHealthChecks } from "@/lib/otel-health-checks";
+import { liveKitTraces, readLiveKitCalls } from "@/lib/otel-livekit";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -598,7 +599,7 @@ async function handlePost(request: NextRequest) {
   const denied = keyAccessError(project, "send");
   if (denied) return denied;
 
-  body.resourceSpans = withoutHealthChecks(body.resourceSpans);
+  body.resourceSpans = readLiveKitCalls(withoutHealthChecks(body.resourceSpans));
   const requestedSpanCount = body.resourceSpans.reduce(
     (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
     0,
@@ -656,6 +657,7 @@ async function handlePost(request: NextRequest) {
   let everyStepHasTime = true;
   const traceBySpan = new Map<unknown, string>();
   const modelCalls = new Map<SpanEvent, { traceId: string; report: CallReport }>();
+  const voiceCalls = liveKitTraces(body.resourceSpans);
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
@@ -698,7 +700,8 @@ async function handlePost(request: NextRequest) {
         const repeatsChildUsage = !input && !output && !isRootSpan && attrs.spanType === "internal";
         const inputTokens = repeatsChildUsage ? 0 : attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
-        const modelId = attrs.modelId ?? defaultServiceName;
+        // In a voice call only a model request may look like one, so the turns and checks around it go by their own names.
+        const modelId = attrs.modelId ?? (voiceCalls.has(otelSpan.traceId) && mappedSpanType !== "llm_call" ? "" : defaultServiceName);
         const reportedCost = repeatsChildUsage ? 0 : attrs.costUsd;
         const cost = resolveCost(reportedCost, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall({ spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } }));
         // Token totals on a span that names no model (an agent or wrapper span) usually repeat its child calls, so

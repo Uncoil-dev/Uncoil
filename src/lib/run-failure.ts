@@ -3,12 +3,12 @@ import { failureFingerprint } from "@/lib/failure-fingerprint";
 import { redactErrorText } from "@/lib/redaction";
 import type { SpanRow } from "@/lib/tinybird";
 
-type FailureSpan = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage">;
+type FailureSpan = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage"> & { traceName?: string };
 
 const MESSAGE_LIMIT = 500;
 
 function stepName(span: FailureSpan) {
-  return span.toolName || span.modelId || span.spanType;
+  return span.toolName || span.modelId || span.traceName || span.spanType;
 }
 
 /**

@@ -210,3 +210,28 @@ test("rules: a booking or hand-over its own tool refused is Unconfirmed, unless 
   // The refund tool said no; who takes the case next may be decided outside the recorded steps.
   assert.equal(outcomeOf([refund('{"status":"declined"}')], "That one's over my limit. I've passed it to a manager who'll look at it today."), "Completed");
 });
+
+test("rules: what a tool says about another action, or about an earlier check, does not decide the claim", () => {
+  const said = (name: string, output: string, says: string, ...more: AskSpan[]) => outcomeOf([tool(name, 3, { output }), ...more], says);
+  // A new booking that is not cancelled went fine. A cancellation that is not cancelled did not.
+  assert.equal(said("create_booking", '{"id":"BK9","cancelled":false}', "I've booked your appointment."), "Completed");
+  assert.equal(said("cancel_order", '{"id":7,"refunded":false,"updated":false}', "I've cancelled your order."), "Completed");
+  assert.equal(said("cancel_order", '{"id":7,"cancelled":false}', "I've cancelled your order."), "Unconfirmed");
+  // The words of the refusal itself are no sign that it worked.
+  assert.equal(said("send_email", '{"ok":false,"message":"mailbox full"}', "I've sent you the receipt."), "Unconfirmed");
+  assert.equal(said("book_table", '{"success":false,"error":"already booked"}', "I've booked your table."), "Unconfirmed");
+  assert.equal(said("issue_refund", '{"queued":true,"status":"failed"}', "I've refunded your order."), "Unconfirmed");
+  assert.equal(said("issue_refund", '{"data":{"success":false}}', "I've refunded your order."), "Unconfirmed");
+  // Checking who is asking, or adding a note, is not another way to refund.
+  const verified = tool("verify_identity", 2, { output: '{"verified":true}' });
+  const noted = tool("add_note", 4, { output: '{"ok":true}' });
+  assert.equal(said("issue_refund", '{"ok":false}', "Sorry for the earlier trouble. I've refunded your order.", verified, noted), "Unconfirmed");
+});
+
+test("rules: something the company or an earlier message did is not a claim about this run", () => {
+  const found = tool("get_order", 3, { output: '{"id":5,"eta":"2026-12-24"}' });
+  assert.equal(outcomeOf([found], "Good news: we've sent your parcel and it should arrive tomorrow."), "Completed");
+  assert.equal(outcomeOf([found], "I've sent you a reset link."), "Unconfirmed");
+  const history = '[{"role":"tool","name":"cancel_order","content":"{}"},{"role":"user","content":"Is it done?"}]';
+  assert.equal(outcomeOf([user(history, 2), found], "Yes, I've cancelled your order."), "Completed");
+});

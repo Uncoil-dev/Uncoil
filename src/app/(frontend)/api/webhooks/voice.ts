@@ -20,7 +20,8 @@ async function firstReceived(call: VoiceCall, key: string) {
   try {
     if (await claimOnce(claim, UNTIMED_SECONDS, String(call.startMs))) return call;
     const ms = Number((await getStrings([claim]))[0]);
-    return ms ? { ...call, startMs: ms, endMs: ms } : call;
+    const shift = ms - call.startMs;
+    return ms ? { ...call, startMs: ms, endMs: ms, steps: call.steps.map((step) => ({ ...step, startMs: step.startMs + shift, endMs: step.endMs + shift })) } : call;
   } catch {
     return call;
   }
@@ -28,22 +29,23 @@ async function firstReceived(call: VoiceCall, key: string) {
 
 /**
  * The key a voice platform sends: the Authorization header, or `?key=` for platforms that can only be given a web
- * address. Web addresses end up in logs and settings pages, so a key in one may only be able to send data.
+ * address. Web addresses end up in logs and settings pages, so a key in one may only be able to send data. The key is
+ * checked before the call is read, so a wrong one shows on the first event and costs no work.
  */
 async function keyFrom(request: Request, url: URL): Promise<string | Response> {
   const header = request.headers.get("authorization");
-  if (header) {
-    const key = header.replace(/^Bearer\s+/i, "").trim();
-    return isUncoilApiKey(key) ? key : Response.json({ error: "Invalid API key" }, { status: 401 });
-  }
-  const key = url.searchParams.get("key")?.trim() ?? "";
-  if (!isUncoilApiKey(key)) return Response.json({ error: "Add a send-only Uncoil API key to the web address: ?key=YOUR_KEY" }, { status: 401 });
+  const key = (header ? header.replace(/^Bearer\s+/i, "") : url.searchParams.get("key") ?? "").trim();
+  if (!isUncoilApiKey(key)) return Response.json({ error: header ? "Invalid API key" : "Add a send-only Uncoil API key to the web address: ?key=YOUR_KEY" }, { status: 401 });
   const project = await lookupProjectByKeyHash(hashApiKey(key));
-  // An unknown, paused or wrong-region key gets its own answer from the ingest route.
-  if (project && !keyAccessError(project, "read")) {
+  if (!project) {
+    // Says whether the key is unknown, paused or from another region. That check has a limit per minute, so known keys skip it.
+    const found = await projectFor(url, key);
+    return "error" in found ? found.error : key;
+  }
+  if (!header && !keyAccessError(project, "read")) {
     return Response.json({ error: "This key can read your runs, so it can't go in a web address. Make a key with \"Send data only\" on the API keys page and use that.", code: "key_scope" }, { status: 403 });
   }
-  return key;
+  return keyAccessError(project, "send") ?? key;
 }
 
 const projectFor = (url: URL, key: string) => projectForApiKeyRequest(new Request(url, { headers: { authorization: `Bearer ${key}` } }), "runtime");
@@ -70,12 +72,7 @@ export async function receiveCall(request: NextRequest, read: (body: Record<stri
   } catch {
     return Response.json({ error: "The body is not a call this address understands. Forward the webhook unchanged, as JSON." }, { status: 422 });
   }
-  if (!spans) {
-    // A wrong key should show on the first event, not when the first call has ended.
-    // Only a key that isn't found goes through the full check: platforms send many events, and that check has a limit per minute.
-    const found = await lookupProjectByKeyHash(hashApiKey(key)) ? undefined : await projectFor(url, key);
-    return found && "error" in found ? found.error : Response.json({ ok: true, ignored: true });
-  }
+  if (!spans) return Response.json({ ok: true, ignored: true });
 
   return storeSpans(new Request(new URL("/api/otel", url), {
     method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: spans,

@@ -30,6 +30,10 @@ describe("a tool result", () => {
     ["No available slots", "No available slots"],
     ["This slot has already been taken.", "This slot has already been taken."],
     ["There was an error booking the appointment", "There was an error booking the appointment"],
+    ["That time isn’t available", "That time isn’t available"],
+    ["No appointment was created", "No appointment was created"],
+    ["The booking didn't go through", "The booking didn't go through"],
+    ['{"error":"Слот уже занят"}', "Слот уже занят"],
     ["Appointment not created", "Appointment not created"],
     ["404 Not Found", "404 Not Found"],
     ['{"status":"not_booked"}', '{"status":"not_booked"}'],
@@ -44,7 +48,7 @@ describe("a tool result", () => {
     "Appointment booked for Tuesday at 11. 10:00 was not available.", "Your appointment is confirmed. Online rescheduling is not available within 24 hours.",
     "Message saved. Dr. Olsen is not available until Monday.", '{"success":true,"data":{"confirmed":false,"status":"pending"}}', '{"success":true,"error":"none"}',
     '{"success":true,"errors":{"email":null}}', '{"id":"b1","error":""}', "No appointment needed, walk in any time.",
-    "The table is booked for 4 at 19:00", "Reservation made for 4. Outdoor seating is not available.", '{"id":"b1","confirmed":false,"status":"pending"}',
+    "The table is booked for 4 at 19:00", '{"id":"b1","error":" - "}', "No bookings conflict. Event id 55", "Reservation made for 4. Outdoor seating is not available.", '{"id":"b1","confirmed":false,"status":"pending"}',
     '{"id":"evt_1","code":512,"status":"created"}', '{"error":{"code":0,"message":"success"}}', '{"id":"1","message":"Lead captured, no appointment requested"}',
   ])("%s is not a failure", (output) => {
     expect(toolFailure(tool(output))).toBeUndefined();
@@ -99,6 +103,7 @@ describe("what the caller was left with", () => {
   test.each([
     "You're booked for Tuesday at 10.", "I've just scheduled that for you.", "You’re booked for Tuesday.", "Your appointment on Tuesday at 10 a.m. is confirmed.", "I have successfully booked your appointment.",
     "I've got you booked for Tuesday.", "Booked! See you Tuesday.", "Before you go, you're all set.", "You're booked for Tuesday, anything else?", "Ten was not free, but you're booked for 11.",
+    "No problem, you're all set for Tuesday.",
   ])("%s is a claim", (text) => {
     expect(doneClaim(text)).toBeDefined();
   });
@@ -111,8 +116,12 @@ describe("what the caller was left with", () => {
     expect(doneClaim(text)).toBeUndefined();
   });
 
-  test("a very long turn is read quickly", () => {
+  test("a very long turn or tool result is read quickly", () => {
     const start = performance.now();
+    const long = " ".repeat(200_000);
+    expect(toolFailure(tool(JSON.stringify({ error: `${long}Closed` })))).toBeDefined();
+    expect(toolFailure(tool(JSON.stringify({ error: `-${"-".repeat(200_000)}z`, message: `${long}z` })))).toBeUndefined();
+    toolFailure(tool(`-${long}z`));
     expect(doneClaim(`a${" ".repeat(200_000)}a`)).toBeUndefined();
     expect(performance.now() - start).toBeLessThan(500);
   });

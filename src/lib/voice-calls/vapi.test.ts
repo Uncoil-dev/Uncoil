@@ -27,7 +27,7 @@ test("a booking Vapi got no result for fails the call and keeps the time the too
   expect(spans.map((span) => span.name)).toEqual(["agent reply", "bookAppointment", "agent reply", "Nord Clinic"]);
   expect(spans[1].status).toEqual({ code: 2, message: "No result returned. The agent told the caller it was done." });
   expect(Number(spans[1].endTimeUnixNano) - Number(spans[1].startTimeUnixNano)).toBe(2e9);
-  expect(spans[3].status?.message).toBe("The agent told the caller it was done, but bookAppointment failed: No result returned.");
+  expect(spans[3].status?.message).toBe("bookAppointment failed: No result returned. The agent told the caller it was done.");
   expect(JSON.stringify(spans)).not.toContain("You are a booking agent");
 });
 

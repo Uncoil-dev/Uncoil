@@ -28,7 +28,7 @@ const { hashApiKey } = await import("@/lib/api-keys");
 let t: ReturnType<typeof convexTest>;
 let key = "";
 let count = 0;
-async function project(scope?: "full" | "ingest") {
+async function project(scope?: "full" | "ingest" | "read") {
   key = `uncoil_sk_live_eu_voice_${++count}`;
   await t.run((ctx) => ctx.db.insert("projects", { name: "Calls", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: hashApiKey(key), apiKeyStatus: "active", apiKeyScope: scope }));
 }
@@ -63,7 +63,7 @@ test("a booking that failed behind a 200 fails the call, although the agent and 
   expect(response.status).toBe(202);
   expect(services.stored).toHaveLength(4);
   expect(run()).toMatchObject({ runId: "retell_call_a1b2", spanType: "error", errorType: "SaidDoneButFailed", costUsd: 0.075, latencyMs: 30_000, tags: ["retell", "client:Fjord Dental"] });
-  expect(run().errorMessage).toBe("The agent told the caller it was done, but book_slot failed: Slot already taken");
+  expect(run().errorMessage).toBe("book_slot failed: Slot already taken. The agent told the caller it was done.");
   expect(services.stored.find((row) => row.toolName === "book_slot")).toMatchObject({ spanType: "error", errorMessage: "Slot already taken. The agent told the caller it was done.", createdAt: new Date(START + 5000).toISOString() });
   expect(services.stored.find((row) => row.output.startsWith("You're booked"))).toMatchObject({ input: "Can I come in Tuesday at 10?", spanType: "internal" });
   // The caller's number is not kept.
@@ -106,11 +106,12 @@ test("a client's name never loses a call, and opening the address shows the name
 });
 
 test("a call that never connected has no time, and is stored once when it is sent again", async () => {
-  const failed = { event: "call_analyzed", call: { call_id: "nodial", agent_name: "Nord", disconnection_reason: "dial_failed", start_timestamp: null } };
+  const failed = { event: "call_analyzed", call: { call_id: "nodial", agent_name: "Nord", disconnection_reason: "dial_failed", start_timestamp: null, transcript_with_tool_calls: [{ role: "agent", content: "Hello?" }] } };
   await send(failed);
   await new Promise((resolve) => setTimeout(resolve, 5));
   await send(failed);
-  expect(services.stored).toMatchObject([{ errorType: "CallFailed", runId: "retell_nodial" }]);
+  expect(services.stored).toHaveLength(2);
+  expect(services.stored.find((row) => row.traceName === "Nord")).toMatchObject({ errorType: "CallFailed", runId: "retell_nodial" });
 });
 
 test("a tool result sent as an object is read like text", async () => {
@@ -120,6 +121,9 @@ test("a tool result sent as an object is read like text", async () => {
 
 test("a wrong key shows on the first event, and an oversized body is refused before it is read", async () => {
   expect((await send({ event: "call_started" }, "", { authorization: "Bearer uncoil_sk_live_eu_wrong" })).status).toBe(401);
+  await project("read");
+  expect((await send({ event: "call_started" }, "", { authorization: `Bearer ${key}` })).status).toBe(403);
+  await project("ingest");
   expect((await send({ event: "call_started" }, undefined, { "content-length": "60000000" })).status).toBe(413);
 });
 

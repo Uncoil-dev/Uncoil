@@ -32,7 +32,7 @@ describe("what the caller was left with", () => {
   });
 
   test("a failed booking counts without an English claim, and a failed lookup does not count", () => {
-    expect(callOutcome([tool("opptatt", "book_time", false), says("Da er du booket.")]).failed).toEqual({ name: "book_time", reason: "opptatt", claimed: false });
+    expect(callOutcome([tool("opptatt", "book_time", false), says("Da er du booket.")]).failed).toMatchObject({ name: "book_time", reason: "opptatt", claimed: false });
     expect(callOutcome([tool("boom", "get_customer", false)]).failed).toBeUndefined();
   });
 

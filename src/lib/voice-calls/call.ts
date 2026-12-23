@@ -91,7 +91,7 @@ export function claimsDone(text: string) {
   return Boolean(match) && !NOT_DONE.test(text.slice(0, match!.index));
 }
 
-type Outcome = { failed?: { name: string; reason: string; claimed: boolean }; claimedWithoutTool: boolean };
+type Outcome = { failed?: { name: string; reason: string; claimed: boolean; index: number }; claimedWithoutTool: boolean };
 
 /**
  * What the caller was left with. An action whose last attempt failed fails the call, whatever the agent said and in
@@ -105,7 +105,7 @@ export function callOutcome(steps: VoiceStep[]): Outcome {
     const tool = steps[index] as VoiceTool;
     const claimed = claimedAfter(index);
     const reason = toolFailure(tool) ?? (tool.output === undefined && claimed ? "no result came back before the call ended" : undefined);
-    return reason ? [{ name: tool.name, reason, claimed }] : [];
+    return reason ? [{ name: tool.name, reason, claimed, index }] : [];
   });
   return { failed: failures.find((failure) => failure.claimed) ?? failures[0], claimedWithoutTool: lastTry.size === 0 && claimedAfter(-1) };
 }
@@ -139,9 +139,12 @@ export function callToOtlp(call: VoiceCall, client?: string) {
   let heard: VoiceTurn[] = [];
   const said = () => heard.map((turn) => turn.text).join("\n");
 
-  for (const step of call.steps) {
+  for (const [index, step] of call.steps.entries()) {
     if (step.kind === "tool") {
-      const reason = toolFailure(step);
+      const claimed = outcome.failed?.index === index && outcome.failed.claimed;
+      const cause = toolFailure(step) ?? (claimed ? outcome.failed?.reason : undefined);
+      // The step's message is what error lists and alerts show, so it says when the caller was told otherwise.
+      const reason = claimed ? `${cause?.replace(/\.$/, "")}. The agent told the caller it was done.` : cause;
       add(step.name, step.startMs, step.endMs, [attribute("openinference.span.kind", "TOOL"), attribute("tool.name", step.name), attribute("input.value", step.input),
         ...(step.output === undefined ? [attribute("tool.result", "none before the call ended")] : [attribute("output.value", step.output)])], reason ? failure("ToolFailed", reason) : {});
     } else if (step.speaker === "caller") {

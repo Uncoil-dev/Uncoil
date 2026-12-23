@@ -25,7 +25,7 @@ const spansOf = (message: object) => callToOtlp(vapiCall(message)!).resourceSpan
 test("a booking Vapi got no result for fails the call and keeps the time the tool took", () => {
   const spans = spansOf(report("No result returned."));
   expect(spans.map((span) => span.name)).toEqual(["agent reply", "bookAppointment", "agent reply", "Nord Clinic"]);
-  expect(spans[1].status).toEqual({ code: 2, message: "No result returned." });
+  expect(spans[1].status).toEqual({ code: 2, message: "No result returned. The agent told the caller it was done." });
   expect(Number(spans[1].endTimeUnixNano) - Number(spans[1].startTimeUnixNano)).toBe(2e9);
   expect(spans[3].status?.message).toBe("The agent told the caller it was done, but bookAppointment failed: No result returned.");
   expect(JSON.stringify(spans)).not.toContain("You are a booking agent");

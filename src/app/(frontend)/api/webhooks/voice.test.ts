@@ -64,7 +64,7 @@ test("a booking that failed behind a 200 fails the call, although the agent and 
   expect(services.stored).toHaveLength(4);
   expect(run()).toMatchObject({ runId: "retell_call_a1b2", spanType: "error", errorType: "SaidDoneButFailed", costUsd: 0.075, latencyMs: 30_000, tags: ["retell", "client:Fjord Dental"] });
   expect(run().errorMessage).toBe("The agent told the caller it was done, but book_slot failed: Slot already taken");
-  expect(services.stored.find((row) => row.toolName === "book_slot")).toMatchObject({ spanType: "error", errorMessage: "Slot already taken", createdAt: new Date(START + 5000).toISOString() });
+  expect(services.stored.find((row) => row.toolName === "book_slot")).toMatchObject({ spanType: "error", errorMessage: "Slot already taken. The agent told the caller it was done.", createdAt: new Date(START + 5000).toISOString() });
   expect(services.stored.find((row) => row.output.startsWith("You're booked"))).toMatchObject({ input: "Can I come in Tuesday at 10?", spanType: "internal" });
   // The caller's number is not kept.
   expect(JSON.stringify(services.stored)).not.toContain("12345678");

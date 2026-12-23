@@ -182,6 +182,15 @@ test("rules: an answer that reports truthfully is not accused for a word it uses
     [[tool("flight_status", 2, { output: '{"sts":"XLD"}' })], "VL220 has been cancelled because of the weather."],
     [[tool("track", 2, { output: '{"code":"SIGNED"}' })], "Your parcel was delivered this morning."],
     [[{ ...user("Did it work?", 2), input: '[{"role":"assistant","content":"I\'ve refunded your order."},{"role":"user","content":"Did it work?"}]' }], "Yes, I've refunded your order."],
+    // A record's own state is not a refusal: a blocked card, an unpaid invoice, a task that is still open.
+    [[tool("block_card", 2, { output: '{"status":"blocked"}' })], "Your card has been cancelled."],
+    [[tool("send_invoice", 2, { output: '{"status":"open","paid":false}' })], "I've sent you the invoice."],
+    [[tool("update_name", 2, { output: '{"name":"Sam","errors":{"name":[]}}' })], "I've updated your name."],
+    [[tool("run_sql", 2, { output: "500 Rows affected" })], "I've updated your table."],
+    [[tool("change_plan", 2, { output: '{"ok":false}' })], "The parcel has been dispatched and the seat map is updated every hour."],
+    [[tool("get_booking", 2, { output: '{"code":"CANX"}' })], "Your booking has been cancelled."],
+    [[tool("cancel_booking", 2, { output: '{"success":false,"code":"E_STATE_X"}' })], "Your booking has been cancelled previously."],
+    [[], "I've sent you the steps above."],
   ];
   for (const [steps, says] of cases) assert.equal(outcomeOf(steps, says), "Completed", says);
 });

@@ -1,8 +1,6 @@
 """Step budget for one traced run: stops a runaway loop instead of letting it run up a bill."""
-import threading
-from typing import Any, Optional
-
-from ._collecting import Var
+import contextvars
+from typing import Optional
 
 
 class StepLimitError(RuntimeError):
@@ -21,16 +19,19 @@ class StepLimit:
     def __init__(self, max_steps: int):
         self.max = max_steps
         self.started = 0
-        self.lock = threading.RLock()  # steps of one run can start in several threads at once
 
 
-_limit: "Var[Optional[StepLimit]]" = Var("uncoil_step_limit", default=None)
+_limit: "contextvars.ContextVar[Optional[StepLimit]]" = contextvars.ContextVar("uncoil_step_limit", default=None)
 
 
-def open_limit(max_steps: Optional[int]) -> Any:
+def open_limit(max_steps: Optional[int]) -> "contextvars.Token":
     """Start the budget for a run's root step. Anything but a positive whole number leaves the guard off."""
     valid = isinstance(max_steps, int) and not isinstance(max_steps, bool) and max_steps > 0
     return _limit.set(StepLimit(max_steps) if valid else None)  # type: ignore[arg-type]
+
+
+def close_limit(token: "contextvars.Token") -> None:
+    _limit.reset(token)
 
 
 def count_step() -> Optional[StepLimit]:
@@ -38,9 +39,7 @@ def count_step() -> Optional[StepLimit]:
     limit = _limit.get()
     if limit is None:
         return None
-    with limit.lock:
-        limit.started += 1
-        over = limit.started > limit.max
-    if over:
+    limit.started += 1
+    if limit.started > limit.max:
         raise StepLimitError(limit.max)
     return limit

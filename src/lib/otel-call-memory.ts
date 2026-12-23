@@ -34,8 +34,8 @@ type ResourceSpans = { scopeSpans?: { scope?: { name?: string }; spans?: Span[] 
 /**
  * `tools` has the request that first reported each tool call, and `asked` is set after the first request. `answered` and
  * `failed` are when the latest answer and the latest failed model request started, and `words` when the caller spoke
- * after that answer. `empty` is the latest request that came back with nothing, `spoke`
- * when the agent last spoke, and `turnEnd` when the last turn ended.
+ * after that answer. `empty` is the latest request that came back with nothing. `spoke` is when the agent last spoke, and
+ * `turnEnd` when the last turn ended.
  */
 type State = { tools: Record<string, string>; asked?: boolean; answered?: number; failed?: number; words: number[]; empty?: { at: number; end: number }; spoke?: number; turnEnd?: number };
 type Steps = Record<Kind, Span[]>;
@@ -45,6 +45,8 @@ const MAX_WORDS = 200;
  * before it. The call itself can end much later, once the agent has saved its notes.
  */
 const LEFT_WAITING = 5e8;
+/** In nanoseconds. A short goodbye cancels the request too, and the call can end before its words are written down. */
+const TIME_FOR_A_GOODBYE = 4e9;
 
 export type CallMemory = {
   toolOwner: (traceId: string, toolCallId: string) => string | undefined;
@@ -98,7 +100,8 @@ function unanswered({ answered, failed, words, empty, spoke, turnEnd }: State): 
   const wasLast = empty && !words.some((at) => at > empty.at) && (spoke ?? 0) <= empty.at;
   // An agent that greeted someone who never spoke owes no answer.
   const wasOwed = words.length > 0 || spoke === undefined;
-  return wasLast && wasOwed && leftOpen(empty.at) && (turnEnd ?? 0) - empty.end >= LEFT_WAITING ? "The call ended on a model request that brought no answer." : undefined;
+  const wasWaitedFor = empty && turnEnd !== undefined && turnEnd - empty.end >= LEFT_WAITING && turnEnd - empty.at >= TIME_FOR_A_GOODBYE;
+  return wasLast && wasOwed && wasWaitedFor && leftOpen(empty.at) ? "The call ended on a model request that brought no answer." : undefined;
 }
 
 /**

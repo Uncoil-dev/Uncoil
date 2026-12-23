@@ -1100,6 +1100,7 @@ test("a Pipecat call left without an answer by a service that hides its errors i
     "hung up while the model was asked": [heard(1), answered(2), heard(4), empty(5), ...endedAt(6)],
     "hung up, and the agent saved its notes for a while": [heard(1), answered(2), heard(4), empty(5), ...endedAt(20, 6)],
     "nobody spoke after the greeting": [step("voice", "turn", "tts", { text: "Hi, this is Anna." }, at(1)), empty(5), ...endedAt(20)],
+    "said goodbye over the request, and hung up": [heard(1), answered(2), heard(4), empty(5), ...endedAt(8)],
     "talked on, and was answered": [heard(1), empty(2), heard(3), answered(4), ...endedAt(20)],
     "talked on, and hung up": [heard(1), answered(2), heard(4), empty(5), heard(6), ...endedAt(20)],
     "side model beside the answer": [heard(1), answered(2), empty(3), ...endedAt(20)],

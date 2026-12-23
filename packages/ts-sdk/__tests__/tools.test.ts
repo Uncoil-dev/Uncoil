@@ -35,6 +35,15 @@ describe("traceTools", () => {
     expect(spans()[0]).toMatchObject({ toolName: "search", output: "d:a" });
   });
 
+  it("records only the input of a tool object, not the conversation the framework passes along", async () => {
+    const execute = vi.fn(async (input: { q: string }, _context?: unknown) => input.q);
+    const { search } = traceTools({ search: { execute } }, { client: telemetry });
+    const context = { toolCallId: "c1", messages: [{ role: "user", content: "a long conversation" }] };
+    await search.execute({ q: "a" }, context);
+    expect(execute).toHaveBeenCalledWith({ q: "a" }, context);
+    expect(spans()[0].input).toEqual({ q: "a" });
+  });
+
   it("passes through values that are not tools", () => {
     const value = { name: "config" };
     expect(traceTools({ value, n: 1 }, { client: telemetry })).toEqual({ value, n: 1 });

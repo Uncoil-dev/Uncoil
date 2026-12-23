@@ -16,7 +16,7 @@ export function traceTools<T extends Record<string, any>>(tools: T, options: Int
     if (typeof tool === "function") traced[name] = wrapTool(name, tool as AnyFunction, options);
     else if (tool && typeof tool.execute === "function") {
       const copy = Object.create(Object.getPrototypeOf(tool), Object.getOwnPropertyDescriptors(tool));
-      copy.execute = wrapTool(name, tool.execute.bind(tool), options);
+      copy.execute = wrapTool(name, tool.execute.bind(tool), options, true);
       traced[name] = copy;
     } else traced[name] = tool;
   }
@@ -37,9 +37,16 @@ function finishTool(obs: ReturnType<typeof observation>, value: unknown) {
   obs.finish(value, mcpToolError(value));
 }
 
-function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions): AnyFunction {
+/**
+ * Frameworks call `execute(input, context)`. The context (call id, abort signal, the whole conversation so far) is not
+ * what the model asked the tool to do, and would be stored again with every call.
+ */
+const isCallContext = (value: unknown) => value === undefined || (typeof value === "object" && value !== null && !Array.isArray(value));
+
+function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions, framework = false): AnyFunction {
   return function (this: unknown, ...args: any[]) {
-    const obs = observation("tool", name, args.length > 1 ? args : args[0], options);
+    const inputOnly = args.length < 2 || (framework && args.slice(1).every(isCallContext));
+    const obs = observation("tool", name, inputOnly ? args[0] : args, options);
     obs.data.spanType = "tool_call";
     obs.data.toolName = name;
     obs.data.modelId = undefined;

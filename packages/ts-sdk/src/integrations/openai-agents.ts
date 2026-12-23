@@ -1,3 +1,4 @@
+import { currentTraceContext } from "../index";
 import { observation, type Observation, type IntegrationOptions } from "./observation";
 
 type Value = Record<string, any>;
@@ -16,12 +17,15 @@ type LiveSpan = {
 /** An agent run that failed, with the spans it ran inside. */
 type Failure = { error: Error; at: number; inside: Set<string> };
 type TraceState = {
-  /** The session and user every step of the run carries. */
-  identity: { sessionId?: string; endUserId?: string };
+  /** The session, user and name every step of the run carries. */
+  identity: { sessionId?: string; endUserId?: string; traceName?: string };
   failures: Failure[];
   /** Error texts already sent for this run. */
   sentErrors: Set<string>;
 };
+
+/** What the Agents SDK calls a trace when the app gives no workflow name. */
+const UNNAMED_WORKFLOW = "Agent workflow";
 
 /** Without its real cause, every failure of every tool reads the same, so the text cannot show a repeat. */
 function hidesCause(failure: Value, shown: string): boolean {
@@ -47,6 +51,15 @@ export class UncoilTracingProcessor {
   private traces = new Map<string, TraceState>();
   private clock = 0;
   constructor(private options: IntegrationOptions = {}) {}
+
+  /** The run goes by its workflow name, or by its first agent when the workflow has none. A name from the app wins. */
+  private nameRun(runId: string, name: unknown) {
+    const identity = this.traces.get(runId)?.identity;
+    if (!identity || identity.traceName || !name || name === UNNAMED_WORKFLOW || this.options.name || currentTraceContext()?.traceName) return;
+    identity.traceName = String(name);
+    const root = this.steps.get(runId);
+    if (root) root.data.traceName = identity.traceName;
+  }
 
   private begin(runId: string, id: string, parent: string | undefined, type: string, name: string, model: string, input?: unknown) {
     const step = observation("openai-agents", model, input, this.options, { runId, spanId: id, parentSpanId: parent, root: parent === undefined, type, name, reportOnly: true, lateInput: true });
@@ -145,6 +158,7 @@ export class UncoilTracingProcessor {
       failures: [],
       sentErrors: new Set(),
     });
+    this.nameRun(trace.traceId, trace.name);
     this.begin(trace.traceId, trace.traceId, undefined, "agent", trace.name ?? "agent", "");
   }
 
@@ -160,6 +174,7 @@ export class UncoilTracingProcessor {
     const data: Value = span.spanData ?? {};
     const parent = this.aliases.has(span.parentId) ? this.aliases.get(span.parentId) : span.parentId ?? span.traceId;
     const kind = data.type;
+    if (kind === "agent") this.nameRun(span.traceId, data.name);
     this.live.set(span.spanId, { type: kind, parentId: span.parentId ?? undefined, startedAt: ++this.clock });
     if (!["agent", "function", "generation", "response", "handoff"].includes(kind)) {
       this.aliases.set(span.spanId, parent);

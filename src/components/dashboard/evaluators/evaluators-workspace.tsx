@@ -404,7 +404,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
           </fieldset>
         ) : null}
       </div>
-      <TryOnRuns projectId={projectId} type={type} criteria={criteria} model={type === "llm_judge" ? model : undefined} trigger={online ? { when, modelContains: modelContains.trim() || undefined, dailyLimit: dailyLimit.trim() ? Number(dailyLimit) : undefined } : { when: "every" }} sampleRate={online ? sample / 100 : 1} />
+      <TryOnRuns projectId={projectId} type={type} criteria={criteria} model={type === "llm_judge" ? model : undefined} trigger={online ? { when, modelContains: modelContains.trim() || undefined, dailyLimit: dailyLimit.trim() ? Number(dailyLimit) : undefined } : { when: "every" }} sampleRate={online ? sample / 100 : 1} template={type === "llm_judge" && template ? template : undefined} />
       {error ? <p role="alert" className="rounded border border-[#5B2B2B] bg-[#1A1010] px-3 py-2 text-xs text-[#FF8A8A]">{error}</p> : null}
       <div className="flex gap-2"><button type="submit" disabled={saving} className="h-8 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{saving ? "Saving…" : editing ? "Save changes" : "Create evaluator"}</button><button type="button" onClick={onCancel} disabled={saving} className="h-8 rounded border border-[#262C35] px-3 text-xs text-[#C9CED6] hover:text-white">Cancel</button></div>
     </form>

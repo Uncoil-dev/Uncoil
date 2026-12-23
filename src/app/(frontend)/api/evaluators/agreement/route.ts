@@ -10,6 +10,7 @@ import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
 import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply, readGrade } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 import { hostedKey } from "@/lib/hosted-keys";
+import { readJudgeRun } from "@/lib/judge-run";
 import { MAX_AGREEMENT_RUNS, summariseAgreement, type AgreementPair } from "@/lib/judge-agreement";
 
 type Item = { traceId?: unknown; input?: unknown; output?: unknown };
@@ -51,7 +52,8 @@ export async function POST(request: NextRequest) {
   let stopped: { error: string; status: number } | null = null;
   for (const item of items) {
     const traceId = item.traceId as string;
-    const messages: ChatMessage[] = [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }];
+    const run = setup.config?.template === "looks_wrong" ? (await readJudgeRun(body.projectId, traceId))?.run : undefined;
+    const messages: ChatMessage[] = [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), ...run, output: clip(item.output) }) }];
     const ai = await startAi({ convex, projectId: body.projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) { stopped = ai; break; }
     const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), hasVerdict).catch(noReply(own));

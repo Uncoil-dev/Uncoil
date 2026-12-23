@@ -11,10 +11,12 @@ import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply, readGrade } from "
 import { startAi } from "@/lib/free-ai";
 import { hostedKey } from "@/lib/hosted-keys";
 import { denyProjectAccess } from "@/lib/project-route-access";
+import { redactJudgeText } from "@/lib/judge-redaction";
+import { readJudgeRun } from "@/lib/judge-run";
 import { listTraces, traceStats } from "@/lib/tinybird";
 import { checkTrigger, judgeModel, MAX_CRITERIA_LENGTH, DEFAULT_JUDGE_MODEL, type RuleTrigger } from "@/../convex/autoScoring";
 
-type Body = { type?: string; criteria?: string; model?: string; trigger?: RuleTrigger; sampleRate?: number };
+type Body = { type?: string; criteria?: string; model?: string; trigger?: RuleTrigger; sampleRate?: number; template?: string };
 type Result = { runId: string; input: string; output: string; passed: boolean | null; reason: string };
 
 /** Tries an AI judge (code rules are checked in the browser on the returned outputs) that is not saved yet on the project's five newest matching runs, and estimates its weekly volume and cost. Nothing is stored. */
@@ -51,9 +53,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!judge) { results.push({ ...base, passed: null, reason: "" }); continue; }
     const key = own?.apiKey ?? hostedKey("OPENAI_API_KEY");
     if (!key) { note = AI_DOWN_MESSAGE; break; }
+    const whole = body.template === "looks_wrong" ? await readJudgeRun(projectId, run.runId) : null;
+    // This check reads finished runs only, live as well as here.
+    if (body.template === "looks_wrong" && !whole) continue;
     const configured = liveModel(judgeModel(body.model)?.id ?? DEFAULT_JUDGE_MODEL);
     const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
-    const messages: ChatMessage[] = [{ role: "system", content: `${criteria}\nReturn only JSON: {"passed": boolean, "explanation": string}.` }, { role: "user", content: JSON.stringify({ input: run.inputPreview, output: run.outputPreview }) }];
+    const messages: ChatMessage[] = [{ role: "system", content: `${criteria}\nReturn only JSON: {"passed": boolean, "explanation": string}.` }, { role: "user", content: JSON.stringify(whole ? { input: redactJudgeText(whole.input), ...whole.run, output: redactJudgeText(whole.output) } : { input: run.inputPreview, output: run.outputPreview }) }];
     const ai = await startAi({ convex, projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) { note = ai.error; break; }
     const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Evaluator test", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), hasVerdict).catch(noReply(own));

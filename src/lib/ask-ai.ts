@@ -54,6 +54,11 @@ const BIRTH_WORD = String.raw`(?:birth[a-z]*|(?<![a-z])(?:born|dob)(?![a-z]))`;
 const BIRTH_THEN_DATE = new RegExp(`(${BIRTH_WORD}[^\\d\\n,;{}]{0,30})${ANY_DATE}`, "gi");
 const DATE_THEN_BIRTH = new RegExp(`${ANY_DATE}([ a-z()]{0,20}${BIRTH_WORD})`, "gi");
 
+/** Hides dates that stand beside a word about birth. */
+export function maskBirthDates(value: string) {
+  return value.replace(BIRTH_THEN_DATE, "$1[redacted-date]").replace(DATE_THEN_BIRTH, "[redacted-date]$1");
+}
+
 /** Masks digits that may be a card or phone number. Dates such as 2024-12-06 stay, because a wrong date is often why a run failed. Any other digit beside them masks the whole match. */
 function maskUnlessDates(match: string) {
   const rest = match.replace(CALENDAR_DATE, "d");
@@ -61,16 +66,14 @@ function maskUnlessDates(match: string) {
 }
 
 function redactKnownShapes(value: string) {
-  return value
+  return maskBirthDates(value
     .replace(/uncoil_sk_[a-z0-9_]+/gi, "[redacted-key]")
     .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted-key]")
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, "[redacted-token]")
     .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[redacted-key]")
     .replace(/\b(?:gh[pousr]_|xox[abprs]-|sk_live_|rk_live_|pk_live_)[A-Za-z0-9_-]{10,}/g, "[redacted-key]")
-    .replace(/(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth(?:orization)?|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi, "$1[redacted]")
-    .replace(BIRTH_THEN_DATE, "$1[redacted-date]")
-    .replace(DATE_THEN_BIRTH, "[redacted-date]$1")
+    .replace(/(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth(?:orization)?|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi, "$1[redacted]"))
     .replace(/\b(?:\d[ -]?){13,19}\b/g, maskUnlessDates)
     .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, maskUnlessDates)
     .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");

@@ -52,6 +52,9 @@ export const processSpan = inngest.createFunction(
       });
     }
 
+    // A check of the whole run needs its last steps, which can arrive just after its end.
+    if (span.spanType === "run_end" && !noEvaluatorsCache.get(span.projectDocId)) await step.sleep("wait-for-last-steps", "15s");
+
     // Convex saves the scores and sends any monitor alert they cause in the same transaction, so there is nothing to send from here.
     await step.run("online-evaluation", async () => {
       const convexSite = convexSiteUrl();
@@ -75,6 +78,7 @@ export const processSpan = inngest.createFunction(
           : { input: span.input, output: span.output, metadata: JSON.stringify(span.metadata ?? {}), tags: span.tags };
         // A span that is no longer stored (deleted or past retention) is not graded on empty text.
         if (!text) return { skipped: true, reason: "span-not-stored" };
+        const run = span.spanType === "run_end" ? (await (await import("@/lib/judge-run")).readJudgeRun(span.projectId ?? span.projectDocId, span.runId, span.spanId))?.run : undefined;
         const response = await fetch(`${convexSite}/evaluation/online`, {
           method: "POST",
           // A stalled evaluation call must not hold the span's background run open until the platform kills it.
@@ -91,6 +95,7 @@ export const processSpan = inngest.createFunction(
             environment: span.environment || undefined,
             tags: text.tags,
             metadata: text.metadata || "{}",
+            run,
             judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined,
             judgeUnusable: judgeUnusable || undefined,
           }),
@@ -106,9 +111,11 @@ export const processSpan = inngest.createFunction(
           if (response.status >= 500) throw new Error(`Online evaluation returned ${response.status}`);
         }
         if (response.ok) {
-          const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string }> } | null;
+          const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string; looksWrong?: string }> } | null;
           if (body?.noEvaluators) noEvaluatorsCache.set(span.projectDocId, true);
           const tinybird = await import("@/lib/tinybird");
+          const wrong = body?.results?.find((result) => result.looksWrong !== undefined);
+          if (wrong) await (await import("@/lib/judge-run")).reportWrongAnswer(span.projectId ?? span.projectDocId, span.runId, wrong.looksWrong!);
           for (const result of body?.results ?? []) {
             if (!result.resultId || !result.evaluatorId || !result.scoreName || result.value === undefined) continue;
             const dataType = typeof result.value === "number" ? "numeric" : typeof result.value === "boolean" ? "boolean" : "categorical";

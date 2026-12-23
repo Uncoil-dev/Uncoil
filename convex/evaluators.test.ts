@@ -232,7 +232,7 @@ test("the looks-wrong check grades only runs that finished without an error, wit
   process.env.OPENAI_API_KEY = "test-key";
   const prompts: string[] = [];
   vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
-    prompts.push(JSON.parse(String(init?.body)).messages[0].content);
+    prompts.push(JSON.parse(String(init?.body)).messages.map((message: { content: string }) => message.content).join("\n"));
     return Response.json({ choices: [{ message: { content: JSON.stringify({ score: 0, passed: false, explanation: "Says it booked the flight but no booking step ran." }) } }] });
   });
   try {
@@ -245,13 +245,17 @@ test("the looks-wrong check grades only runs that finished without an error, wit
       await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 1, config: { target: "trace", scoreType: "boolean", sampleRate: 1, enabledOnline: true, template: "looks_wrong", trigger: { when: "every" } }, createdBy: "owner", createdAt: now });
       return projectId;
     });
-    const send = (spanId: string, spanType: string) => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: `trace-${spanId}`, spanId, spanType, input: "Book me a flight", output: "Done, your flight is booked!" }) });
+    const send = (spanId: string, spanType: string, extra = {}) => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: `trace-${spanId}`, spanId, spanType, input: "Book me a flight", output: "Done, your flight is booked!", ...extra }) });
+    const run = { conversation: "", steps: [{ tool: "book_flight", input: "{}", output: "{\"status\":\"refused\"}" }] };
+    // A web server from before the steps were sent: no grade rather than a wrong one.
+    expect(await (await send("old", "run_end")).json()).toMatchObject({ evaluated: 0 });
     await send("tool", "tool_call");
     await send("failed", "error");
-    const green = await (await send("end", "run_end")).json() as { results: Array<{ status: string }> };
+    const green = await (await send("end", "run_end", { run })).json() as { results: Array<{ status: string }> };
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toMatch(/finished without an error/);
-    expect(green.results).toEqual([expect.objectContaining({ status: "failed" })]);
+    expect(prompts[0]).toMatch(/An honest no/);
+    expect(prompts[0]).toContain("refused");
+    expect(green.results).toEqual([expect.objectContaining({ status: "failed", looksWrong: expect.stringContaining("no booking step ran") })]);
     expect(await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0))).toBe(1);
   } finally {
     vi.unstubAllGlobals();

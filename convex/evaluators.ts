@@ -138,7 +138,7 @@ export const agreementSetup = query({
     }
     return {
       evaluator: { name: evaluator.name, type: evaluator.type, criteria: evaluator.criteria },
-      config: version ? { prompt: version.config.prompt, model: version.config.model } : null,
+      config: version ? { prompt: version.config.prompt, model: version.config.model, template: version.config.template } : null,
       runs: [...runs].slice(0, cap).map(([traceId, good]) => ({ traceId, good })),
     };
   },

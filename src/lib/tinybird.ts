@@ -125,6 +125,12 @@ export async function insertRunLabels(rows: readonly RunLabelRow[]) {
   if (!res.ok) throw new Error(`Could not save run labels: ${res.status}`);
 }
 
+/** Stored rows of one run, counted the way the labelling job counts them. */
+export async function storedStepCount(projectId: string, runId: string) {
+  const [row] = await tinybirdRows<{ steps: string | number }>(`SELECT count() AS steps FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}'`);
+  return Number(row?.steps ?? 0);
+}
+
 export async function checkTinybirdHealth() {
   const response = await analyticsSql("SELECT 1 AS healthy", { signal: AbortSignal.timeout(4_000) });
   if (!response.ok) throw new Error(`ClickHouse returned ${response.status}`);

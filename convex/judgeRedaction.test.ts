@@ -11,4 +11,9 @@ describe("judge diagnostic redaction", () => {
     expect(output.includes(key)).toBe(false);
     expect(redactJudgeText(output)).toBe(output);
   });
+
+  it("keeps dates and booking times in any common form, so a judge can see a wrong one", () => {
+    for (const text of ["21.11.2026", "Termin 16.07.2026 13:00", "2026-11-05 08:30", "05-11-2026"]) expect(redactJudgeText(text)).toBe(text);
+    expect(redactJudgeText("ring 21.11.2026 0113 496 0077")).not.toContain("496 0077");
+  });
 });

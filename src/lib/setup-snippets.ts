@@ -28,7 +28,7 @@ def run_agent(question):
 # Does it answer your customers? Drop the line above run_agent and use this
 # where you call it, to see runs, cost and failures per customer and per chat:
 # client = uncoil.UncoilClient()  # once, at the top
-# uncoil.trace_agent(client=client, name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)
+# answer = uncoil.trace_agent(client=client, name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)
 
 # LangChain or LangGraph: init() is enough on its own.
 # Others: https://www.uncoil.dev/docs/provider-integrations`,
@@ -52,7 +52,7 @@ const runAgent = traceAgent(async (question: string) => {
 
 // Does it answer your customers? Leave traceAgent out above and use this
 // where you call it, to see runs, cost and failures per customer and per chat:
-// await traceAgent(runAgent, { name: "my-agent", endUserId: customerId, sessionId: chatId })(question);
+// const answer = await traceAgent(runAgent, { name: "my-agent", endUserId: customerId, sessionId: chatId })(question);
 
 // Vercel AI SDK: https://www.uncoil.dev/integrations/vercel-ai-sdk
 // LangGraph: use its handler alone. Leave out init(), or each call counts twice.

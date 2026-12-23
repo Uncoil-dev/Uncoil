@@ -15,7 +15,6 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - Connecting a second computer no longer cuts off the first. Each terminal sign-in now gets a key of its own, and the keys a project already has keep working. You can name the key while you connect, the project owner gets an email about each new one, and the API keys page lists them so you can rename or revoke one. A project can have 10 extra keys.
-- Grading AI checks on your own Claude, ChatGPT, Grok or OpenCode plan now works from start to finish. The two steps in project settings, under LLM Connections, connect your agent to that project only and ask it to grade there. Uncoil refuses the checks and the grades when the agent is connected to another project, and `list_runs` can look back up to 30 days.
 - Choose "Explain with AI" on an error group to get a cause and suggested fix from an example run. The project shares the saved answer.
 - The onboarding setup guide now offers "Change one line" first, with copy-paste OpenAI and Anthropic snippets (TypeScript and Python) that point your client at the AI gateway. Every call then shows up as a trace with its model, tokens and cost.
 - The failure email now shows why the run failed and what to change, when the error matches a common cause such as a rate limit, a timeout or a missing key.
@@ -106,6 +105,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - "Answered after an empty search" flags a run where every lookup said it found nothing (an empty list or "0 results"), yet the answer still gives two or more figures that appear nowhere in the run. Answers that say nothing was found are left alone.
 
 ### Fixes
+- Grading AI checks on your own Claude, ChatGPT, Grok or OpenCode plan now works from start to finish. The two steps in project settings, under LLM Connections, connect your agent to that project only and ask it to grade there. Uncoil refuses the checks and the grades when the agent is connected to another project, and `list_runs` can look back up to 30 days.
 - One very busy run no longer switches off a Free project's API key. A key is paused only after about ten minutes of nonstop overload, the API keys page says so and has a button to turn the same key back on, and the owner gets one email. Plan limits are unchanged.
 - A run that finished without errors but failed a quality check now opens a "Check failed" panel in the trace view, instead of looking fine. When a run is recorded as failed and its step errors were followed by a successful retry, the panel says those errors do not explain the failed status and lists what is missing.
 - Billing and quota advice now depends on the kind of step. A tool call such as `charge_card` or `gpt4_invoice` no longer gets "top up your model provider" advice just because it carries a model id or has gpt or gemini in its name. The step box and the copied prompt now give the same advice, and rate limit, server error and timeout advice follows the same rule.

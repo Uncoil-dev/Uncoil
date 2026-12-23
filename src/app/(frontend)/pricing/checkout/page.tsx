@@ -100,7 +100,7 @@ function PricingCheckout() {
           ? "Nothing was charged. Open Stripe again when you're ready."
           : error
             ? error
-            : `${trialDays ? `${trialDays} days free, then ${total} ${per}. ` : ""}Stripe adds any VAT or sales tax and shows the full amount. The plan goes on your account and covers all your projects. You land on your Projects page when you're done.`}
+            : `${trialDays ? `${trialDays} days free, then ${total} ${per}. ` : ""}The plan goes on your account and covers all your projects. You land on your Projects page when you're done.`}
       busy={busy}
       action={alreadyPaid
         ? { kind: "link", href: projectId ? `/dashboard/${encodeURIComponent(projectId)}/billing` : "/dashboard/projects", label: "Open billing" }

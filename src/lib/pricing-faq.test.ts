@@ -35,8 +35,8 @@ describe("pricing FAQ structured data", () => {
   it("says in every language that tax comes on top and that invoices come by email", () => {
     for (const locale of ["en", "no", "de"] as const) {
       const answer = getCopy(locale).pricing.faqs.find(([, text]) => text.includes("LINK.COM"))?.[1] ?? "";
-      expect(answer).toMatch(/VAT|mva|MwSt/);
-      expect(answer).toContain("PDF");
+      expect(answer).toMatch(/without tax|uten mva|ohne MwSt/);
+      expect(answer).toMatch(/Link \(.*PDF/);
     }
   });
 

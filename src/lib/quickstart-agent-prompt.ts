@@ -32,7 +32,7 @@ export function buildAgentPrompt({ lang, region, projectId, projectName }: { lan
       ];
   // The options are fixed when the function is wrapped, so an id that changes per request needs a wrap per request.
   const perRequest = python
-    ? 'uncoil.trace_agent(name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)'
+    ? 'uncoil.trace_agent(client=client, name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question), with one client = uncoil.UncoilClient() made at startup'
     : 'traceAgent(runAgent, { name: "my-agent", endUserId: customerId, sessionId: chatId })(question)';
   const traceUrl = `${getUncoilRegion(region).origin}/dashboard/${projectId}/tracing`;
 
@@ -54,7 +54,7 @@ This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hos
 6. Make one agent run show up as one run with its tool calls. Use the line that fits this project:
    ${routes.join("\n   ")}
    - Another model library, such as LiteLLM, or plain ${python ? "requests" : "fetch"}: init() does not see those calls. Do the same as for my own loop, and run each model call inside a span with type "llm" too. Set its model and tokens from the reply, or the cost is missing: ${python ? "step.set(model=..., input_tokens=..., output_tokens=...)" : "step.set({ model, inputTokens, outputTokens })"}
-   - If the app serves many customers or chats and you traced the agent function yourself, wrap it at each call instead of once, with ids the app already has (never an email or a name): ${perRequest}
+   - If the app serves many customers or chats and you traced the agent function yourself, remove that ${python ? "decorator" : "wrap"} and wrap the function at each call instead, with ids the app already has (never an email or a name): ${perRequest}
    - Another agent framework: follow https://www.uncoil.dev/docs/provider-integrations
 7. Run the agent once for real, on a task that uses a tool. Ask me first if that could send a message, spend money or change live data.
 8. Check the key and connection. Run: ${doctor}

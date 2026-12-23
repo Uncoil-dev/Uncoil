@@ -27,7 +27,8 @@ def run_agent(question):
 
 # Does it answer your customers? Drop the line above run_agent and use this
 # where you call it, to see runs, cost and failures per customer and per chat:
-# uncoil.trace_agent(name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)
+# client = uncoil.UncoilClient()  # once, at the top
+# uncoil.trace_agent(client=client, name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)
 
 # LangChain or LangGraph: init() is enough on its own.
 # Others: https://www.uncoil.dev/docs/provider-integrations`,

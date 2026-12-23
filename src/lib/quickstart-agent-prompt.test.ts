@@ -68,7 +68,7 @@ describe("buildAgentPrompt", () => {
 
   it.each([
     ["typescript", 'traceAgent(runAgent, { name: "my-agent", endUserId: customerId, sessionId: chatId })(question)'],
-    ["python", 'uncoil.trace_agent(name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)'],
+    ["python", 'uncoil.trace_agent(client=client, name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)'],
   ] as const)("shows a %s app with many customers how to say who each run is for", (lang, call) => {
     expect(buildAgentPrompt({ lang, region: "eu", projectId: "p1" })).toContain(call);
     expect(SETUP_SNIPPETS[lang].code).toContain(call);

@@ -134,14 +134,14 @@ export function UsersView({ view }: { view: GroupView }) {
         ) : null}
         {!data && !error ? <div className="p-6 text-[#8B93A1]" role="status">Loading users…</div> : null}
         {data && !rows.length && !error && !view.filters.length ? (
-          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: CUSTOMER_IDS_GUIDE }} />
+          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: CUSTOMER_IDS_GUIDE }} secondary={{ label: "No runs yet? Set up tracing", href: `${view.basePath}/quickstart` }} />
         ) : null}
         {data && !rows.length && !error && view.filters.length ? (
           <div className="mx-auto max-w-sm p-10 text-center">
             <p className={`${PAGE_FONT} text-xl`}>{view.filters.length ? "Nobody matches" : "No users yet"}</p>
             <p className="mt-2 leading-5 text-[#8B93A1]">{view.filters.length ? "Clear a filter or widen the time range." : "Users appear once your agent sends an end user id with its steps. Add endUserId to your SDK calls."}</p>
             {view.filters.length ? <button type="button" className="mt-4 rounded bg-[#F4D44D] px-4 py-2 text-xs font-medium text-[#0B0D10]" onClick={() => { view.setDraft(""); update({ q: "", environment: "", status: "", range: "90d", from: "", to: "" }); }}>Clear filters, show 90 days</button>
-              : <a className="mt-4 inline-block rounded bg-[#F4D44D] px-4 py-2 text-xs font-medium text-[#0B0D10]" href={CUSTOMER_IDS_GUIDE}>See how</a>}
+              : <a className="mt-4 inline-block rounded bg-[#F4D44D] px-4 py-2 text-xs font-medium text-[#0B0D10]" href={`${view.basePath}/quickstart`}>Open quickstart</a>}
           </div>
         ) : null}
 

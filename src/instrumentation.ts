@@ -1,4 +1,4 @@
-import { isSelfHosted } from "@/lib/self-hosted";
+import { isSelfHosted, isUncoilAddress, selfHostedProblem } from "@/lib/self-hosted";
 import { parseUncoilRegion, UNCOIL_REGIONS } from "@/lib/regions";
 
 export async function register() {
@@ -55,6 +55,8 @@ export async function register() {
   const isUncoilOrigin = publicRegion === "eu" && siteUrl === "https://eu.cloud.uncoil.dev";
   // A self-hosted copy runs on its own address.
   if (siteUrl !== expectedOrigin && !isLocalOrigin && !isStagingOrigin && !isUncoilOrigin && !isSelfHosted()) {
+    // Another address means someone's own copy, so say what stops it from running as one.
+    if (isUncoilAddress(siteUrl) === false || process.env.UNCOIL_SELF_HOSTED?.trim()) throw new Error(selfHostedProblem() ?? "This copy is not set up to run on its own address.");
     throw new Error(`NEXT_PUBLIC_SITE_URL must be ${expectedOrigin} for the ${publicRegion.toUpperCase()} deployment`);
   }
 

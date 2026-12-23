@@ -31,6 +31,33 @@ export function isSelfHosted(): boolean {
   return addresses.length > 0 && addresses.every((address) => isUncoilAddress(address) === false);
 }
 
+/** Why a copy on its own address does not count as self-hosted, in words its owner can act on, or null when it does count. */
+export function selfHostedProblem(): string | null {
+  if (isSelfHosted()) return null;
+  const value = process.env.UNCOIL_SELF_HOSTED;
+  if (value !== "true") return `UNCOIL_SELF_HOSTED must be exactly "true" to run on your own address. It is ${value ? JSON.stringify(value) : "not set"}.`;
+  const stripe = (["STRIPE_SECRET_KEY", "STRIPE_SYNC_SECRET", "STRIPE_WEBHOOK_SECRET"] as const).filter((name) => process.env[name]);
+  if (stripe.length) return `UNCOIL_SELF_HOSTED does not count while a Stripe secret is set. Remove ${stripe.join(" and ")}.`;
+  for (const name of ["NEXT_PUBLIC_SITE_URL", "SITE_URL"] as const) {
+    const address = process.env[name];
+    if (!address?.trim()) continue;
+    if (isUncoilAddress(address) === null) return `${name} must be a full address such as https://traces.example.com. It is ${JSON.stringify(address)}.`;
+    if (isUncoilAddress(address)) return `${name} is one of Uncoil's own addresses (${address}). Set it to the address of your copy.`;
+  }
+  return "NEXT_PUBLIC_SITE_URL must be the full public address of your copy, such as https://traces.example.com.";
+}
+
+/**
+ * Whether the daily clean-up may delete history because of a plan. Always on Uncoil's cloud. Never on a copy at another address, or on one
+ * that has the switch but no usable address: a mistyped or lost setting there must not cost anyone their history. The window a project
+ * chose itself still applies.
+ */
+export function planDeletesHistory(): boolean {
+  const addresses = [process.env.SITE_URL, process.env.NEXT_PUBLIC_SITE_URL].map(isUncoilAddress);
+  if (addresses.includes(true)) return true;
+  return !addresses.includes(false) && !process.env.UNCOIL_SELF_HOSTED?.trim();
+}
+
 /** True only when this copy knows its public address and every address it knows is Uncoil's. A missing or invalid address is never Uncoil's cloud. */
 export function isUncoilCloud(): boolean {
   const addresses = [process.env.SITE_URL, process.env.NEXT_PUBLIC_SITE_URL].filter((address) => address?.trim());

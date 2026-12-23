@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { planDeletesHistory, SELF_HOSTED_TIER } from "../src/lib/self-hosted";
 import { canAdminProject } from "./projects";
 
 /** Purges cached Convex records older than the requested cutoff.
@@ -16,7 +17,7 @@ export function isJobAuthorized(jobSecret: string | undefined) {
   return diff === 0;
 }
 
-/** One page of projects with the plan and own retention setting; the job works out the days (src/lib/retention.ts). */
+/** One page of projects with the plan and own retention setting; the job works out the days (src/lib/retention.ts). Only Uncoil's cloud deletes by plan. */
 export const listProjectsForRetention = query({
   args: { jobSecret: v.string(), cursor: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, { jobSecret, cursor }) => {
@@ -26,7 +27,7 @@ export const listProjectsForRetention = query({
     const projects = [];
     for (const project of page.page) {
       const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
-      projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null });
+      projects.push({ projectId: project._id, planTier: planDeletesHistory() ? projectPlanTier(project, now) : SELF_HOSTED_TIER, retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null });
     }
     return { projects, continueCursor: page.isDone ? null : page.continueCursor };
   },

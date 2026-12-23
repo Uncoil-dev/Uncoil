@@ -30,6 +30,8 @@ async function newAccount() {
   while (projects < 12 && !projectRefusal) {
     try { projectId = await make(); projects += 1; } catch (error) { projectRefusal = (error as { data?: { code?: string } }).data?.code ?? String(error); }
   }
+  // A stored billing row is read with the same rule as a project.
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: userId, planTier: "free", updatedAt: now }));
   const apiKeyHash = (await t.run((ctx) => ctx.db.get(projectId!)))!.apiKeyHash!;
   const alert = await owner
     .mutation(api.alertRules.create, { projectId: projectId!, name: "Failed runs", metric: "failed_runs", threshold: 1, windowMinutes: 60, emailTo: ["boss@acme.com"] })
@@ -47,6 +49,7 @@ async function newAccount() {
     costCap: cap && "upgradeRequired" in cap ? "refused" : "set",
     memberLimit: await t.query(internal.billing.memberLimitForOrg, { organizationId: orgId }),
     ingestTier: (await t.query(api.projects.getProjectByApiKey, { apiKeyHash }))?.planTier,
+    ownPlan: await owner.query(api.billing.getMyUsage, {}).then((usage) => [usage?.planTier, usage?.maxProjects]),
     checksADay: (await owner.query(api.aiChecks.summary, { projectId: projectId! })).dailyLimit,
     storedTiers: await t.run(async (ctx) => [...new Set((await ctx.db.query("projects").collect()).map((project) => project.planTier ?? "free"))]),
     saml,
@@ -55,7 +58,7 @@ async function newAccount() {
 
 const FREE = {
   projects: 2, projectRefusal: "project_limit", alert: "Alerts are part of Pro. Upgrade to create alert rules.", killSwitch: "refused", costCap: "refused",
-  memberLimit: 2, ingestTier: "free", checksADay: 50, storedTiers: ["free"], saml: "plan",
+  memberLimit: 2, ingestTier: "free", ownPlan: ["free", 2], checksADay: 50, storedTiers: ["free"], saml: "plan",
 };
 
 describe("a new account keeps every Free limit", () => {
@@ -78,6 +81,18 @@ test("a self-hosted copy has no plan limits, stores no paid plan, and keeps comp
   use(COPY);
   expect(await newAccount()).toEqual({
     projects: 12, projectRefusal: null, alert: "created", killSwitch: "set", costCap: "set",
-    memberLimit: null, ingestTier: "self-hosted", checksADay: null, storedTiers: ["free"], saml: "plan",
+    memberLimit: null, ingestTier: "self-hosted", ownPlan: ["self-hosted", null], checksADay: null, storedTiers: ["free"], saml: "plan",
   });
+});
+
+test.each([
+  ["the cloud deletes by plan", { ...COPY, UNCOIL_SELF_HOSTED: undefined, SITE_URL: "https://eu.cloud.uncoil.dev" }, "free"],
+  ["a copy that lost its switch keeps all history", { ...COPY, UNCOIL_SELF_HOSTED: undefined }, "self-hosted"],
+  ["a copy with a mistyped switch keeps all history", { ...COPY, UNCOIL_SELF_HOSTED: "True" }, "self-hosted"],
+])("daily clean-up: %s, and a project's own window stays", async (_name, env, planTier) => {
+  use({ ...env, UNCOIL_RETENTION_SECRET: "job" });
+  const t = convexTest(schema, modules);
+  await t.run((ctx) => ctx.db.insert("projects", { name: "P", clerkOrgId: "o", clerkUserId: "u", retentionDays: 14 }));
+  const { projects } = await t.query(api.retention.listProjectsForRetention, { jobSecret: "job" });
+  expect(projects).toMatchObject([{ planTier, retentionDays: 14 }]);
 });

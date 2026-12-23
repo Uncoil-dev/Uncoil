@@ -2,32 +2,27 @@
 
 import { usePathname } from "next/navigation";
 import Script from "next/script";
-import { useEffect, useLayoutEffect } from "react";
-import { analyticsScope } from "@/lib/analytics-scope";
+import { useEffect } from "react";
 import { CONSENT_EVENT, type ConsentEvent } from "@/lib/consent";
 import { applyAnalyticsConsent, googleConsentBootstrap } from "@/lib/google-consent";
-import { leaveLooserTagManager, scheduleTagManager } from "@/lib/tag-manager";
+import { followPage } from "@/lib/tag-manager";
 
 const containerId = process.env.NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID || "GTM-ML988J2S";
-
-// Runs before the browser paints the new page, and stays quiet on the server.
-const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * Loads the Uncoil GTM container. GA4 is configured inside GTM so the site
  * has one analytics delivery path and cannot double-count page views.
  * Consent mode defaults are set before the container, so Google tags store
  * nothing until the visitor accepts in the consent banner.
- * The page decides how much of the container may run (see analytics-scope).
+ * The page's address decides how much of the container may run (see tag-manager).
  * The container itself loads once the browser is idle so it never competes
  * with first render and input handling.
  */
 export function GoogleTagManager() {
-  const scope = analyticsScope(usePathname() ?? "/dashboard");
+  const pathname = usePathname();
 
-  useBrowserLayoutEffect(() => leaveLooserTagManager(window, scope), [scope]);
-  // The consent script below is a child, so its effect runs before this one and the defaults are always set first.
-  useEffect(() => scheduleTagManager(window, containerId, scope), [scope]);
+  // The consent script below is a child, so its effect runs first and the defaults are always set.
+  useEffect(() => followPage(window, containerId), [pathname]);
 
   useEffect(() => {
     const onConsent = (event: Event) => {

@@ -1,10 +1,16 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CaptureResult } from "posthog-js";
-import { analyticsScope, type AnalyticsScope } from "./analytics-scope";
-import { posthogPrivacyConfig } from "./posthog-privacy";
-import { BLOCKED_TAG_TYPES, leaveLooserTagManager, scheduleTagManager } from "./tag-manager";
+import { analyticsScope, cleanAddress } from "./analytics-scope";
+import { posthogOptions } from "./posthog-privacy";
+import { BLOCKED_TAG_TYPES } from "./tag-manager";
+import { GoogleTagManager } from "@/components/analytics/google-tag-manager";
+
+// The real component runs against a small stand-in for the browser: its effects run at once.
+vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useEffect: (effect: () => void) => { effect(); } }));
+vi.mock("next/navigation", () => ({ usePathname: () => null }));
+vi.mock("next/script", () => ({ default: () => null }));
 
 const root = process.cwd();
 const files = (dir: string): string[] => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" })
@@ -39,83 +45,141 @@ describe("which pages run analytics", () => {
     expect(using(/googletagmanager\.com|clarity\.ms/)).toEqual(["src/components/analytics/google-analytics.tsx", "src/lib/tag-manager.ts"]);
     expect(using(/from ["'].*\/google-analytics["']/).filter((file) => file !== "src/components/analytics/google-analytics.tsx")).toEqual([]);
     expect(using(/posthog\.init\(/)).toEqual(["instrumentation-client.ts"]);
-    expect(readFileSync(join(root, "instrumentation-client.ts"), "utf8")).toContain("...posthogPrivacyConfig(");
+    expect(readFileSync(join(root, "instrumentation-client.ts"), "utf8")).toContain("posthog.init(projectToken, posthogOptions(host, () => window.location))");
     expect(using(/startSessionRecording/)).toEqual([]);
   });
 });
 
-function fakeWindow() {
+const ORIGIN = "https://eu.cloud.uncoil.dev";
+
+function browser(start: string, referrer = "") {
+  let url = new URL(start, ORIGIN);
   const scripts: { src: string }[] = [];
   const idle: (() => void)[] = [];
+  const history = {
+    pushState: vi.fn((_state: unknown, _unused: string, next?: string) => { url = new URL(next!, url); }),
+    replaceState: vi.fn((_state: unknown, _unused: string, next?: string) => { url = new URL(next!, url); }),
+  };
+  const location = {
+    get href() { return url.href; }, get pathname() { return url.pathname; }, get hostname() { return url.hostname; }, get origin() { return url.origin; },
+    reload: vi.fn(), assign: vi.fn(), replace: vi.fn(),
+  };
   const win = {
-    document: { readyState: "complete", createElement: () => ({}), head: { appendChild: (script: { src: string }) => scripts.push(script) } },
+    document: { readyState: "complete", referrer, createElement: () => ({}), head: { appendChild: (script: { src: string }) => scripts.push(script) } },
     requestIdleCallback: (run: () => void) => idle.push(run),
-    location: { reload: vi.fn() },
+    addEventListener: () => {},
+    location, history,
     clarity: vi.fn(),
     dataLayer: [] as Record<string, unknown>[],
+    gtag: vi.fn(),
   };
-  const visit = (scope: AnalyticsScope) => {
-    leaveLooserTagManager(win as never, scope);
-    return scheduleTagManager(win as never, "GTM-TEST", scope);
-  };
-  return { win, scripts, visit, runIdle: () => idle.splice(0).forEach((run) => run()) };
+  vi.stubGlobal("window", win);
+  const render = () => { GoogleTagManager(); };
+  const runIdle = () => idle.splice(0).forEach((run) => run());
+  const blocked = () => win.dataLayer.findIndex((entry) => entry["gtm.blocklist"] === BLOCKED_TAG_TYPES);
+  render();
+  return { win, scripts, render, runIdle, blocked, back: (path: string) => { url = new URL(path, url); render(); } };
 }
 
 describe("tag manager", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("never loads on a customer page", () => {
-    const { scripts, visit, runIdle } = fakeWindow();
-    visit("none");
+    const { scripts, runIdle } = browser("/dashboard/p1/runs/r1");
     runIdle();
     expect(scripts).toEqual([]);
   });
 
-  it("blocks every tag that is not Google's before the container starts on a counts page", () => {
-    const { win, scripts, visit, runIdle } = fakeWindow();
-    visit("counts");
+  it("blocks every tag that is not Google's on a counts page, ahead of events already waiting", () => {
+    const { win, scripts, runIdle, blocked } = browser("/sign-up");
+    win.dataLayer.push({ event: "analytics_consent_granted" });
     runIdle();
     expect(scripts).toHaveLength(1);
-    expect(win.dataLayer[0]).toEqual({ "gtm.blocklist": BLOCKED_TAG_TYPES });
-    expect(win.dataLayer[1].event).toBe("gtm.js");
+    expect(blocked()).toBe(0);
+    expect(win.dataLayer.at(-1)?.event).toBe("gtm.js");
   });
 
   it("loads the whole container on a public page", () => {
-    const { win, visit, runIdle } = fakeWindow();
-    visit("full");
+    const { scripts, runIdle, blocked } = browser("/pricing?utm_source=x", "https://www.google.com/");
     runIdle();
-    expect(win.dataLayer.some((entry) => "gtm.blocklist" in entry)).toBe(false);
+    expect(scripts).toHaveLength(1);
+    expect(blocked()).toBe(-1);
+  });
+
+  it.each([
+    ["/cloud?next=%2Fdashboard%2Fp1%2Fruns%2Fr1%3Fq%3Dtext", ""],
+    ["/demo/project", `${ORIGIN}/dashboard/p1/runs/r1?q=text`],
+  ])("keeps app addresses from the tags on %s", (path, referrer) => {
+    const { win, runIdle, blocked } = browser(path, referrer);
+    runIdle();
+    expect(blocked()).toBe(0);
+    const [command, values] = win.gtag.mock.calls[0];
+    expect(command).toBe("set");
+    expect(JSON.stringify(values)).not.toMatch(/p1|r1|text/);
   });
 
   it("drops a load that was waiting when the visitor moves to a customer page", () => {
-    const { win, scripts, visit, runIdle } = fakeWindow();
-    visit("counts")();
-    visit("none");
+    const { win, scripts, render, runIdle } = browser("/onboarding/install");
+    win.history.pushState(null, "", "/dashboard/p1");
+    render();
     runIdle();
     expect(scripts).toEqual([]);
-    expect(win.location.reload).not.toHaveBeenCalled();
   });
 
-  it.each([["full", "none"], ["full", "counts"], ["counts", "none"]] as const)("stops recording and reloads when moving from %s to %s", async (from, to) => {
-    const { win, visit, runIdle } = fakeWindow();
-    visit(from);
+  it("turns a move to a stricter page into a full page load the loaded tags never see", () => {
+    for (const [from, to] of [["/demo/project", "/dashboard/p1/runs/r1"], ["/pricing", "/tools/log-scrubber"], ["/onboarding/install", "/dashboard/p1/runs/r1"]]) {
+      const { win, runIdle } = browser(from);
+      const { pushState, replaceState } = win.history;
+      runIdle();
+      win.history.pushState(null, "", to);
+      win.history.replaceState(null, "", to);
+      expect(pushState).not.toHaveBeenCalled();
+      expect(replaceState).not.toHaveBeenCalled();
+      expect(win.clarity).toHaveBeenCalledWith("stop");
+      expect(win.location.assign).toHaveBeenCalledWith(`${ORIGIN}${to}`);
+      expect(win.location.replace).toHaveBeenCalledWith(`${ORIGIN}${to}`);
+      win.history.pushState(null, "", `${from}?tab=2`);
+      expect(pushState).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("records nothing after a customer page was open, and reloads when the back button returns to it", () => {
+    const { win, render, runIdle, blocked, back } = browser("/dashboard/p1");
+    win.history.pushState(null, "", "/demo/project");
+    render();
     runIdle();
-    visit(to);
-    expect(win.clarity).toHaveBeenCalledWith("stop");
-    await Promise.resolve();
+    expect(blocked()).toBe(0);
+    back("/dashboard/p1");
     expect(win.location.reload).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("addresses", () => {
+  const page = { hostname: "eu.cloud.uncoil.dev", origin: ORIGIN };
+  it.each([
+    ["/dashboard/p1/runs/r1?q=text#x", "/dashboard"],
+    ["https://www.uncoil.dev/share/token", "https://www.uncoil.dev/share"],
+    ["/sign-in?redirect_url=%2Fdashboard%2Fp1%3Fq%3Dtext", "/sign-in"],
+    ["/sign-up?utm_source=news&redirect_url=%2Fdashboard", "/sign-up?utm_source=news"],
+    ["https://www.uncoil.dev/cloud?next=%2Fshare%2Ftoken&utm_source=x", "https://www.uncoil.dev/cloud?utm_source=x"],
+    ["/pricing?plan=pro#faq", "/pricing?plan=pro#faq"],
+    ["https://example.com/dashboard/p1", "https://example.com/dashboard/p1"],
+    ["email", "email"],
+  ])("cleans %s", (from, to) => expect(cleanAddress(from, page)).toBe(to));
 });
 
 describe("PostHog events", () => {
   const run = "/dashboard/proj_1/users/ada@example.com";
   const page = (pathname: string) => ({ pathname, hostname: "eu.cloud.uncoil.dev", origin: "https://eu.cloud.uncoil.dev" });
   const send = (pathname: string, event: Partial<CaptureResult>) => {
-    const hook = posthogPrivacyConfig(() => page(pathname)).before_send as (event: CaptureResult) => CaptureResult | null;
+    const hook = posthogOptions("https://eu.i.posthog.com", () => page(pathname)).before_send as (event: CaptureResult) => CaptureResult | null;
     return hook({ uuid: "1", properties: {}, ...event } as CaptureResult);
   };
 
   it("keeps screen recording and console capture off", () => {
-    const config = posthogPrivacyConfig(() => page("/"));
+    const config = posthogOptions("https://eu.i.posthog.com", () => page("/"));
     expect(config.disable_session_recording).toBe(true);
+    expect(config.advanced_disable_flags).toBe(true);
     const prepare = config.prepare_external_dependency_script!;
     for (const name of ["logs", "recorder", "posthog-recorder", "lazy-recorder"]) expect(prepare({ src: `https://eu-assets.i.posthog.com/static/${name}.js?v=1` } as HTMLScriptElement)).toBeNull();
     const errors = { src: "https://eu-assets.i.posthog.com/static/exception-autocapture.js?v=1" } as HTMLScriptElement;
@@ -147,7 +211,7 @@ describe("PostHog events", () => {
 
   it("leaves public pages alone, and stays limited after a visit to the app", () => {
     let current = "/pricing";
-    const hook = posthogPrivacyConfig(() => page(current)).before_send as (event: CaptureResult) => CaptureResult | null;
+    const hook = posthogOptions("https://eu.i.posthog.com", () => page(current)).before_send as (event: CaptureResult) => CaptureResult | null;
     const click = { uuid: "1", event: "$autocapture", properties: { $el_text: "Start free", title: "Pricing" } } as CaptureResult;
     expect(hook(click)?.properties).toEqual(click.properties);
     current = run;

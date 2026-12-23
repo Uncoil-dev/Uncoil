@@ -1,5 +1,5 @@
 import { CONSENT_EVENT, readConsent } from "./src/lib/consent";
-import { posthogPrivacyConfig } from "./src/lib/posthog-privacy";
+import { posthogOptions } from "./src/lib/posthog-privacy";
 import { createLazyAnalyticsLifecycle } from "./src/lib/analytics-lifecycle";
 
 const projectToken = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN;
@@ -23,7 +23,7 @@ if (typeof window !== "undefined" && projectToken && host) {
   const lifecycle = createLazyAnalyticsLifecycle(async () => {
     const posthog = (await import("posthog-js")).default;
     return {
-      initialize: () => posthog.init(projectToken, { ...posthogPrivacyConfig(() => window.location), api_host: host, defaults: "2026-01-30", capture_exceptions: true, debug: process.env.NODE_ENV === "development" }),
+      initialize: () => posthog.init(projectToken, posthogOptions(host, () => window.location)),
       optIn: () => posthog.opt_in_capturing(),
       optOut: () => posthog.opt_out_capturing(),
     };

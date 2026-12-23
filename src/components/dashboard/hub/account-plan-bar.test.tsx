@@ -24,6 +24,12 @@ describe("the plan bar without a project", () => {
     expect(withProject).not.toMatch(/stays on|<button/);
   });
 
+  it("never says money was taken, because most checkouts start with a free trial", () => {
+    const waiting = bar({ planTier: "free", hasSubscription: false }, true);
+    expect(waiting).toContain("Checkout complete.");
+    expect(waiting).not.toContain("Payment received");
+  });
+
   it("offers an upgrade once the plan has ended, and not while Stripe still runs it", () => {
     expect(bar({ planTier: "free", hasSubscription: false })).toContain('href="/pricing"');
     const overdue = bar({ planTier: "free", status: "unpaid" });

@@ -268,6 +268,14 @@ test("a rule sends no error text anywhere until someone chooses it", async () =>
   }
 });
 
+test("with error emails kept in the EU, an alert email that has to go through Resend leaves the error out", async () => {
+  vi.stubEnv("ERROR_EMAILS_VIA_BREVO", "1");
+  vi.stubEnv("BREVO_API_KEY", "");
+  const { email } = await fireWith(["ToolError: lookup broke", "ToolError: lookup broke", "ToolError: lookup broke"]);
+  expect(email.text).toContain("run-0");
+  expect(email.text + email.html).not.toContain("lookup broke");
+});
+
 test("only people who can change the project choose whether a saved rule sends error text", async () => {
   const { projectId, owner, outsider } = await setup();
   const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });

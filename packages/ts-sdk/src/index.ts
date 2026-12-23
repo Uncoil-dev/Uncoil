@@ -430,8 +430,13 @@ export const MAX_IN_FLIGHT_SPANS = 1_000;
 /** Requests one client has open at once, and how many of them for the same run. Uncoil adds up a run one span at a time, so more of them only get in each other's way. */
 const MAX_OPEN_REQUESTS = 100;
 const MAX_OPEN_REQUESTS_PER_RUN = 16;
-/** Open requests per client from a "too many requests" answer until a minute passes without one. Everything open when the limit is reached is refused, and many refusals pause the key. */
+/**
+ * Open requests per client after a "too many requests" answer, and how many spans Uncoil takes before one more is opened.
+ * Everything open when the limit is reached is refused, and many refusals pause a Free key, so a small limit starts at one.
+ */
 const MAX_OPEN_REQUESTS_NEAR_LIMIT = 16;
+const SPANS_TAKEN_PER_EXTRA_REQUEST = 100;
+const SMALL_LIMIT_PER_MINUTE = 1_000;
 /** How often one span is offered again after "too many requests". After that it stays on disk for the next start. */
 const MAX_RATE_LIMIT_RETRIES = 10;
 /** The rate limit is counted per minute, so no pause for it needs to be longer. */
@@ -732,8 +737,9 @@ export class UncoilClient {
   private planUsedUpUntil = 0;
   /** Spans wait until this time, after a 429 that said too many arrived this minute. */
   private pausedUntil = 0;
-  /** Fewer requests are open at once until this time, a minute after the last such pause. */
-  private nearLimitUntil = 0;
+  /** Requests that may be open at once: fewer after such a pause, growing again while spans are taken. */
+  private maxOpen = MAX_OPEN_REQUESTS;
+  private takenSinceGrowth = 0;
   private wakeTimer: ReturnType<typeof setTimeout> | undefined;
   private waiting: WaitingSpan[] = [];
   private openRequests = 0;
@@ -741,7 +747,13 @@ export class UncoilClient {
 
   /** Reports what went wrong. Resolves to true when the span was refused only because too many arrived this minute, so it should be sent again. */
   private async checkIngestResponse(response: Response): Promise<boolean> {
-    if (response.ok) return false;
+    if (response.ok) {
+      if (this.maxOpen < MAX_OPEN_REQUESTS && ++this.takenSinceGrowth >= SPANS_TAKEN_PER_EXTRA_REQUEST) {
+        this.maxOpen++;
+        this.takenSinceGrowth = 0;
+      }
+      return false;
+    }
     const status = response.status;
     if (status === 429) {
       // Every rejected request counts toward pausing the key, so wait out Retry-After instead of sending more.
@@ -754,7 +766,9 @@ export class UncoilClient {
         return false;
       }
       this.pausedUntil = Date.now() + Math.min(pauseMs || 1000, MAX_RATE_LIMIT_PAUSE_MS);
-      this.nearLimitUntil = this.pausedUntil + MAX_RATE_LIMIT_PAUSE_MS;
+      const limit = Number(response.headers.get("X-RateLimit-Limit") || NaN);
+      this.maxOpen = limit < SMALL_LIMIT_PER_MINUTE ? 1 : MAX_OPEN_REQUESTS_NEAR_LIMIT;
+      this.takenSinceGrowth = 0;
     }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.
     // Read a clone so later handlers can still read the body.
@@ -890,8 +904,7 @@ export class UncoilClient {
       (this.wakeTimer as { unref?: () => void }).unref?.();
       return;
     }
-    const maxOpen = now < this.nearLimitUntil ? MAX_OPEN_REQUESTS_NEAR_LIMIT : MAX_OPEN_REQUESTS;
-    for (let i = 0; i < this.waiting.length && this.openRequests < maxOpen;) {
+    for (let i = 0; i < this.waiting.length && this.openRequests < this.maxOpen;) {
       const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
       if (open >= MAX_OPEN_REQUESTS_PER_RUN) { i++; continue; }
       const [span] = this.waiting.splice(i, 1);
@@ -939,7 +952,7 @@ export class UncoilClient {
       span.accepted = response.ok;
       return await this.checkIngestResponse(response);
     } catch (err) {
-      this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."));
+      this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, `Check your internet connection and the host setting. Your app keeps running; ${this.spool ? "these spans are sent the next time it starts" : "these spans are dropped"}.`));
       return false;
     }
   }
@@ -1085,7 +1098,9 @@ export class UncoilClient {
       const currentCost = this.ownSpend.get(period) ?? 0;
       if (currentCost >= ceiling - ROUNDING_USD) return { allowed: false, reason, currentCost, ceiling };
     }
-    return this.postCost({ phase: "check", runId, incrementUsd: 0, endUserId, ...Object.fromEntries(caps.map(({ reason, ceiling }) => [reason, ceiling])) });
+    // Current servers read the counters and ignore the amount. Older ones add it and only refuse what goes past the cap,
+    // so a zero would still pass there once the cap is reached.
+    return this.postCost({ phase: "check", runId, incrementUsd: ROUNDING_USD, endUserId, ...Object.fromEntries(caps.map(({ reason, ceiling }) => [reason, ceiling])) });
   }
 
   /** Adds what a finished call cost to this client's own totals and to the counters every server shares. */
@@ -1096,7 +1111,17 @@ export class UncoilClient {
       this.ownSpend.set(period, total);
       if (this.ownSpend.size > MAX_OWN_SPEND_PERIODS) this.ownSpend.delete(this.ownSpend.keys().next().value as string);
     }
-    await this.postCost({ phase: "record", runId, incrementUsd: costUsd, endUserId });
+    const decision = await this.postCost({ phase: "record", runId, incrementUsd: costUsd, endUserId });
+    if (decision.allowed !== false) return;
+    // Only older servers refuse a record: they leave out the call that goes past the project's cap. Filling the
+    // counter up to that cap makes the next check stop, on every server that shares it.
+    // They add to the user, run and day counters in that order and stop at the first refusal, so the ones before it
+    // already have the full cost and are left out here.
+    const left = Number(decision.ceiling ?? 0) - Number(decision.currentCost ?? 0) - ROUNDING_USD / 2;
+    if (left > 0) await this.postCost({
+      phase: "record", runId: decision.reason === "maxCostPerDay" ? createId() : runId, incrementUsd: left,
+      endUserId: decision.reason === "maxCostPerUserPerDay" ? endUserId : undefined,
+    });
   }
 
   private async postCost(body: Record<string, unknown>): Promise<CostDecision> {

@@ -18,8 +18,9 @@ crons.interval("usage notices", { hours: 6 }, internal.usageNotices.checkAll, {}
 // Emails people whose plan payment failed, once per failure.
 crons.interval("late payment emails", { minutes: 15 }, internal.latePayment.emailAll, {});
 
-// One setup reminder to owners whose project got no trace in its first day. Daily, 10:00 UTC.
+// One setup reminder to owners whose project got no trace in its first day, and one to people who made no project. Daily, 10:00 UTC.
 crons.daily("setup nudges", { hourUTC: 10, minuteUTC: 0 }, internal.setupNudge.sendAll, {});
+crons.daily("no project nudges", { hourUTC: 10, minuteUTC: 15 }, internal.accountNudge.sendAll, {});
 
 // Opens and closes "your setup broke" notices, and emails the project's alert addresses once per new one.
 crons.interval("check setup health", { hours: 1 }, internal.setupHealth.checkAll, {});

@@ -31,7 +31,11 @@ const answers: Record<string, unknown> = {
   "batchActions:preview": { matched: 1, scanned: 1, capped: false, problem: null, sample: [] },
 };
 vi.mock("convex/react", () => ({
-  useQuery: (ref: FunctionReference<"query">) => (getFunctionName(ref) === "projects:myAccess" ? state.access : answers[getFunctionName(ref)]),
+  useQuery: (ref: FunctionReference<"query">, args: "skip" | { projectId?: string }) => {
+    // The server refuses an id that is not a project's, and the page then breaks.
+    if (args !== "skip" && args.projectId === "demo") throw new Error("ArgumentValidationError");
+    return getFunctionName(ref) === "projects:myAccess" ? state.access : answers[getFunctionName(ref)];
+  },
   useMutation: () => async () => null,
   useAction: () => async () => null,
 }));
@@ -59,7 +63,7 @@ import { PromptsWorkspace } from "./prompts/prompts-workspace";
 import { SpendGuardSettings } from "./spend-guard-settings";
 import { UpgradeLink } from "./tracing/ask-ai-panel";
 import { BatchBar } from "./tracing/batch-bar";
-import { ShareChoice } from "./tracing/saved-views";
+import { SavedViews, ShareChoice } from "./tracing/saved-views";
 import { LockedRange } from "./tracing/time-range-picker";
 import { UncoilBatchActions } from "./uncoil-batch-actions";
 import { UncoilIntegrations } from "./uncoil-integrations";
@@ -179,6 +183,10 @@ describe("pages leave out what the person may not do", () => {
     const page = show(<Demo />, undefined);
     expect(page).toContain("New board");
     expect(page).toContain("Edit board");
+  });
+
+  it("opens in the public demo, which is not a project the server knows", () => {
+    expect(() => show(<SavedViews projectId="demo" target="traces" query={{}} columns={[]} onApply={() => {}} />, undefined)).not.toThrow();
   });
 
   it("links a longer time range to checkout only for the person who can pay", () => {

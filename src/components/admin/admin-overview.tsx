@@ -213,6 +213,7 @@ function FollowUp({ data, q, openUser }: { data: AdminData; q: string; openUser:
   const f = data.followUp;
   const hit = (s: string) => !q || s.toLowerCase().includes(q);
   const mail = (email: string | null) => (email ? <button type="button" onClick={() => openUser(email)} className="text-left hover:underline">{email}</button> : dim("—"));
+  const write = (reason: string | null) => (reason ? pill(reason, "warn") : pill("ok to write", "ok"));
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -221,14 +222,14 @@ function FollowUp({ data, q, openUser }: { data: AdminData; q: string; openUser:
         <Tile label="Stopped sending" value={f.stopped.length} sub="no data for 3 to 60 days" delay={120} />
       </div>
       <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/80">Project made, nothing sent yet</h2>
-      <Table head={["Project", "Owner", "API key", "Created"]} empty="Everyone who made a project has sent a trace."
-        rows={f.noFirstTrace.filter((p) => hit(`${p.name} ${p.ownerEmail ?? ""}`)).map((p) => [p.name, mail(p.ownerEmail), p.hasApiKey ? pill("made a key", "ok") : pill("no key", "warn"), <span key="t" title={abs(p.createdAt)}>{dim(ago(p.createdAt))}</span>])} />
+      <Table head={["Project", "Owner", "API key", "Write to them?", "Created"]} empty="Everyone who made a project has sent a trace."
+        rows={f.noFirstTrace.filter((p) => hit(`${p.name} ${p.ownerEmail ?? ""}`)).map((p) => [p.name, mail(p.ownerEmail), p.hasApiKey ? pill("made a key", "ok") : pill("no key", "warn"), write(p.noContact), <span key="t" title={abs(p.createdAt)}>{dim(ago(p.createdAt))}</span>])} />
       <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/80">Used to send data, went quiet</h2>
-      <Table head={["Project", "Owner", "Plan", "Last data"]} empty="No project has gone quiet."
-        rows={f.stopped.filter((p) => hit(`${p.name} ${p.ownerEmail ?? ""}`)).map((p) => [p.name, mail(p.ownerEmail), pill(p.plan, p.plan === "free" ? "mute" : "ok"), <span key="t" title={abs(p.lastDataAt)}>{dim(ago(p.lastDataAt))}</span>])} />
+      <Table head={["Project", "Owner", "Plan", "Write to them?", "Last data"]} empty="No project has gone quiet."
+        rows={f.stopped.filter((p) => hit(`${p.name} ${p.ownerEmail ?? ""}`)).map((p) => [p.name, mail(p.ownerEmail), pill(p.plan, p.plan === "free" ? "mute" : "ok"), write(p.noContact), <span key="t" title={abs(p.lastDataAt)}>{dim(ago(p.lastDataAt))}</span>])} />
       <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/80">Verified, never made a project</h2>
-      <Table head={["Name", "Email", "Signed up"]} empty="No one is stuck before their first project."
-        rows={f.noProject.filter((u) => hit(`${u.name} ${u.email}`)).map((u) => [u.name || "—", mail(u.email), <span key="t" title={abs(u.signedUpAt)}>{dim(ago(u.signedUpAt))}</span>])} />
+      <Table head={["Name", "Email", "Write to them?", "Signed up"]} empty="No one is stuck before their first project."
+        rows={f.noProject.filter((u) => hit(`${u.name} ${u.email}`)).map((u) => [u.name || "—", mail(u.email), write(u.noContact), <span key="t" title={abs(u.signedUpAt)}>{dim(ago(u.signedUpAt))}</span>])} />
     </>
   );
 }

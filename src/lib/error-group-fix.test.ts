@@ -553,3 +553,14 @@ test("failsByItself tells a refused or broken service from an error an earlier s
     assert.equal(failsByItself({ errorType: "ValidationError", errorMessage }), false, errorMessage);
   }
 });
+
+test("a tool that failed while the agent confirmed it says so, and keeps the advice for the failure itself", () => {
+  const step = (reason: string) => suggestStepFix({ toolName: "book_slot", errorType: "ToolFailed", errorMessage: `${reason}. The agent told the caller it was done.` })!;
+  assert.equal(step("Slot already taken").cause, "book_slot failed, and the agent still told the caller it had worked.");
+  assert.doesNotMatch(step("Slot already taken").fix, /For the failure itself/);
+  for (const [reason, advice] of [["Request timed out", /original request status/], ["401 Unauthorized", /API key/]] as const) {
+    assert.match(step(reason).fix, /confirm only after the tool returns success/);
+    assert.match(step(reason).fix, advice);
+  }
+  assert.equal(suggestStepFix({ toolName: "book_slot", errorType: "ToolFailed", errorMessage: "Slot already taken" }), null);
+});

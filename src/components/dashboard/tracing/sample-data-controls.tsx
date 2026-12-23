@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useMutation } from "convex/react";
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
 
 async function call(projectId: string, method: "POST" | "DELETE") {
   const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sample-data`, { method });
@@ -25,7 +28,12 @@ function useSampleAction(projectId: string, method: "POST" | "DELETE", onDone: (
 
 /** Fills an empty project with clearly labelled sample runs so the dashboard shows something before the first real trace. */
 export function LoadSampleDataButton({ projectId, onDone }: { projectId: string; onDone: () => void }) {
-  const { busy, error, run } = useSampleAction(projectId, "POST", onDone);
+  const updateProgress = useMutation(api.projects.updateOnboardingProgress);
+  const { busy, error, run } = useSampleAction(projectId, "POST", () => {
+    // They chose to look around first, so the dashboard opens on the sample runs and not on the setup guide.
+    void updateProgress({ projectId: projectId as Id<"projects">, dismissed: true }).catch(() => undefined);
+    onDone();
+  });
   return (
     <div className="mt-4 flex flex-wrap items-center gap-3">
       <button type="button" onClick={run} disabled={busy} className="inline-flex h-10 items-center border border-[#262C35] px-5 font-mono text-[11px] uppercase tracking-[0.1em] text-[#E6E9EE] transition-colors hover:border-[#f4d44d] disabled:opacity-50">

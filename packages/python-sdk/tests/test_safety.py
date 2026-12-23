@@ -1,9 +1,11 @@
 import asyncio
+import codecs
 import os
 import subprocess
 import sys
 import threading
 import tracemalloc
+import httpx
 import pytest
 import uncoil
 from uncoil import UncoilClient, UncoilError, build_redactor, sample_bucket, trace_tools
@@ -70,6 +72,41 @@ def test_quoted_env_file_values_drop_trailing_comments(monkeypatch, tmp_path):
     assert os.environ["UNCOIL_HOST"] == "https://eu.uncoil.dev"
     assert os.environ["UNCOIL_PROJECT"] == "demo"
     assert os.environ["UNCOIL_NAME"] == "a # b"
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-be", "cp1252"])
+def test_env_file_saved_by_windows_is_read(monkeypatch, tmp_path, encoding):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_API_KEY", "")
+    text = f"UNCOIL_API_KEY={FILE_KEY}\r\n# \u00e9t\u00e9\r\n"
+    (tmp_path / ".env").write_bytes((codecs.BOM_UTF16_BE if encoding == "utf-16-be" else b"") + text.encode(encoding))
+    assert UncoilClient(on_error=pytest.fail).api_key == FILE_KEY
+
+
+def test_odd_bytes_in_an_env_file_never_start_a_line_or_raise(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_API_KEY", "")
+    (tmp_path / ".env").write_bytes(b"# old\x85UNCOIL_API_KEY=commented\nUNCOIL_API_KEY=" + FILE_KEY.encode() + b"\0\n")
+    assert UncoilClient(on_error=pytest.fail).api_key == FILE_KEY
+
+
+def test_missing_key_names_the_folder_and_a_misnamed_file(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_API_KEY", "")
+    seen = []
+    UncoilClient(on_error=seen.append)
+    assert f"Looked for .env.local and .env in {tmp_path}." in str(seen[0]) and "rename" not in str(seen[0])
+    (tmp_path / ".env.txt").write_text(f"UNCOIL_API_KEY={FILE_KEY}\n")
+    UncoilClient(on_error=seen.append)
+    assert "Found .env.txt there: rename it to .env." in str(seen[1])
+
+
+@pytest.mark.parametrize("middle", ["\u2022" * 8, "*" * 12, "...", "\u2026"])
+def test_a_shortened_key_is_named_as_one_and_never_sent(middle):
+    seen = []
+    client = UncoilClient(api_key=f"uncoil_sk_live_eu_{middle}82ce", on_error=seen.append)
+    assert [e.code for e in seen] == ["masked_key"]
+    assert client.api_key == "" and "82ce" not in str(seen[0])
 
 
 def test_environment_key_wins_over_env_files(monkeypatch, tmp_path):
@@ -185,7 +222,13 @@ def bad_setup(monkeypatch, request):
 @pytest.mark.parametrize("bad_setup", BAD_SETUPS, indirect=True)
 def test_a_wrong_address_or_region_never_stops_the_agent(bad_setup, monkeypatch, capsys):
     requests = []
-    monkeypatch.setattr("httpx.Client.request", lambda self, *args, **kwargs: requests.append(args))
+
+    # Only clients made here are watched: one from an earlier test may still be sending in the background.
+    class Watched(httpx.Client):
+        def request(self, *args, **kwargs):
+            requests.append(args)
+
+    monkeypatch.setattr("httpx.Client", Watched)
 
     @uncoil.trace_agent(name="support")
     def agent(question):
@@ -390,7 +433,11 @@ def test_trace_tools_sync_async_and_failures():
         traced["broken"]()
     names = [(s["toolName"], s.get("errorMessage")) for s in client.sent]
     assert ("add", None) in names and ("fetch", None) in names and ("broken", "nope") in names
-    assert all(s["spanType"] == "tool_call" for s in client.sent)
+    # Outside a run every call is a run of its own, closed right after it.
+    calls, endings = client.sent[::2], client.sent[1::2]
+    assert [s["spanType"] for s in calls] == ["tool_call"] * 3
+    assert [s["spanType"] for s in endings] == ["run_end", "run_end", "error"]
+    assert [s["runId"] for s in calls] == [s["runId"] for s in endings] and len({s["runId"] for s in calls}) == 3
 
 
 def test_templates_are_valid_python():
@@ -534,9 +581,9 @@ def test_429_retry_after_can_be_an_http_date(monkeypatch):
 def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
     seen = []
     client = Recorder(on_error=seen.append)
-    client.ingest(name="a", latencyMs=-5, costUsd=float("nan"))
-    client.ingest(name="b", latencyMs=float("inf"), costUsd=-1)
-    client.ingest(name="c", latencyMs=120, costUsd=0.5)
+    client.ingest(runId="r1", name="a", latencyMs=-5, costUsd=float("nan"))
+    client.ingest(runId="r1", name="b", latencyMs=float("inf"), costUsd=-1)
+    client.ingest(runId="r1", name="c", latencyMs=120, costUsd=0.5)
     a, b, c = client.sent
     assert a["latencyMs"] == 0 and "costUsd" not in a and a["metadata"]["costUnknown"] is True
     assert b["latencyMs"] == 0 and "costUsd" not in b
@@ -547,7 +594,7 @@ def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
 def test_negative_token_and_timing_counts_are_dropped_before_sending():
     seen = []
     client = Recorder(on_error=seen.append)
-    client.ingest(name="a", latencyMs=10, inputTokens=-3, outputTokens=float("nan"), ttftMs=-1, retryCount=2)
+    client.ingest(runId="r1", name="a", latencyMs=10, inputTokens=-3, outputTokens=float("nan"), ttftMs=-1, retryCount=2)
     a = client.sent[0]
     assert "inputTokens" not in a and "outputTokens" not in a and "ttftMs" not in a
     assert a["retryCount"] == 2 and a["latencyMs"] == 10

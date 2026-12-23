@@ -43,6 +43,22 @@ describe("UncoilTracingProcessor", () => {
     expect(JSON.stringify(by("trace_1"))).not.toContain("undefined");
   });
 
+  it.each([
+    ["support", {}, "support"],
+    ["Agent workflow", {}, "triage"],
+    ["support", { name: "mine" }, "mine"],
+  ])("names a run after its workflow (%s), or else its first agent, unless the app names it", async (workflow, options, expected) => {
+    const p = new UncoilTracingProcessor({ client: telemetry, ...options });
+    await p.onTraceStart({ traceId: "trace_1", name: workflow });
+    for (const name of ["triage", "billing"]) {
+      const agent = span(name, null, { type: "agent", name });
+      await p.onSpanStart(agent);
+      await p.onSpanEnd(agent);
+    }
+    await p.onTraceEnd({ traceId: "trace_1", name: workflow });
+    expect(records.map((r) => r.traceName)).toEqual([expected, expected, expected]);
+  });
+
   it("records a failed span's error and still ends the run", async () => {
     const p = new UncoilTracingProcessor({ client: telemetry, captureInput: false });
     await p.onTraceStart({ traceId: "trace_1", name: "flow" });

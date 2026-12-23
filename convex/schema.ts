@@ -689,6 +689,12 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
 
+  // People who got the one reminder that their account has no project. A row means "never again"; the id is the Better Auth user id.
+  accountNudges: defineTable({
+    ownerId: v.string(),
+    sentAt: v.number(),
+  }).index("by_ownerId", ["ownerId"]),
+
   // Month (UTC, "2026-11") in which a Free account was last emailed that it hit the daily span limit. One row per account, so deleting a project never brings a second email.
   dayLimitEmails: defineTable({
     ownerId: v.string(),
@@ -1012,6 +1018,8 @@ export default defineSchema({
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    // Where the graded step belongs, saved while a monitor measures by it. Tags can be several.
+    groups: v.optional(v.object({ environment: v.optional(v.string()), model: v.optional(v.string()), prompt_version: v.optional(v.string()), tag: v.optional(v.array(v.string())) })),
     runAt: v.optional(v.number()), // last step of the graded run; monitors leave out grades given to runs from before their window
     createdAt: v.number(),
   })
@@ -1171,6 +1179,7 @@ export default defineSchema({
   evaluationMonitorState: defineTable({
     projectId: v.id("projects"),
     monitorId: v.id("evaluationMonitors"),
+    group: v.optional(v.string()), // the environment, model, prompt version or tag this row is about; unset for scores without one
     breached: v.boolean(),
     measured: v.number(),
     sampleCount: v.number(),
@@ -1178,7 +1187,8 @@ export default defineSchema({
     alertedAt: v.optional(v.number()), // last crossing message, for the cooldown
     updatedAt: v.number(),
   })
-    .index("by_monitorId", ["monitorId"])
+    .index("by_monitorId_and_group", ["monitorId", "group"])
+    .index("by_monitorId_and_told", ["monitorId", "told"])
     .index("by_projectId", ["projectId"]),
 
   evaluationFeedback: defineTable({

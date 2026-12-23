@@ -61,6 +61,26 @@ def test_trace_with_agent_tool_model_and_handoff_forms_one_run(run):
     assert agent["metadata"]["tools"] == ["lookup"] and processor.steps == {}
 
 
+@pytest.mark.parametrize("workflow, expected", [("support", "support"), ("Agent workflow", "triage")])
+def test_a_run_goes_by_its_workflow_or_else_its_first_agent(run, workflow, expected):
+    recorder, _ = run
+    with agents_tracing.trace(workflow):
+        with agents_tracing.agent_span("triage"):
+            with agents_tracing.function_span("lookup", input="{}"): pass
+        with agents_tracing.agent_span("billing"): pass
+    assert len(recorder.sent) == 4 and {s["traceName"] for s in recorder.sent} == {expected}
+
+
+def test_a_name_from_the_app_wins_over_the_workflow_name():
+    recorder = Recorder()
+    agents_tracing.set_trace_processors([uncoil.openai_agents_processor(client=recorder, name="mine")])
+    try:
+        with agents_tracing.trace("support"): pass
+    finally:
+        agents_tracing.set_trace_processors([])
+    assert [s["traceName"] for s in recorder.sent] == ["mine"]
+
+
 def test_failed_span_records_its_error_and_the_run_still_ends(run):
     recorder, processor = run
     with agents_tracing.trace("flow"):

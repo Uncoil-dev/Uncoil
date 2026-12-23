@@ -27,7 +27,7 @@ export type IntegrationOptions = {
   }) => number;
 };
 /** Read `name` or `message` from an Error or a plain error-shaped object, so serialized provider errors do not become "[object Object]". */
-function errorField(error: unknown, key: "name" | "message"): string | undefined {
+export function errorField(error: unknown, key: "name" | "message"): string | undefined {
   if (error === null || typeof error !== "object") return undefined;
   const value = (error as Record<string, unknown>)[key];
   return typeof value === "string" && value ? value : undefined;

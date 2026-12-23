@@ -58,7 +58,7 @@ export function setupNudgeEmail(projects: readonly { name: string; projectId: st
   ];
   const detail = steps.join("\n");
   const htmlDetail = steps.map((step) => `<p>${escapeHtml(step).replace(/`([^`]+)`/g, "<code>$1</code>")}</p>`).join("");
-  const tail = "This is the only reminder we send. Reply to this email if you are stuck.";
+  const tail = `This is the only reminder we send about ${one ? "this project" : "these projects"}. Reply to this email if you are stuck.`;
   const stop = unsubscribeLink ? `Stop setup reminders: ${unsubscribeLink}` : "";
   const textProjects = one ? `Your project: ${lines[0].url}` : lines.map((l) => `- ${l.name}: ${l.url}`).join("\n");
   const htmlProjects = one

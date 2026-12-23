@@ -487,14 +487,15 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     if (scrolledToFailure.current || !spans?.length) return;
     scrolledToFailure.current = true;
     if (!openingFailure || selectedId !== openingFailure) return;
-    setReveal({ id: openingFailure });
+    // Only as far as needed: on phones the error text sits above the steps and should stay in view.
+    setReveal({ id: openingFailure, block: "nearest" });
   }, [spans, openingFailure, selectedId, view]);
 
   // Scrolls a step into the middle of the view after the render that shows it. A long step tree draws only
   // the rows near the view, so there the target is found by its position rather than by its element.
   const treeBox = useRef<HTMLDivElement>(null);
   const stepWindow = useStepWindow(treeBox, view === "tree" ? visibleRows.length : 0);
-  const [reveal, setReveal] = useState<{ id: string } | null>(null);
+  const [reveal, setReveal] = useState<{ id: string; block?: "nearest" } | null>(null);
   useEffect(() => {
     if (!reveal) return;
     const index = view === "tree" && visibleRows.length > WINDOW_FROM ? visibleRows.findIndex((node) => node.id === reveal.id) : -1;
@@ -506,7 +507,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       return;
     }
     const frame = requestAnimationFrame(() => {
-      document.getElementById(`${view === "tree" ? "step" : view}-${reveal.id}`)?.scrollIntoView({ block: "center", inline: "center" });
+      document.getElementById(`${view === "tree" ? "step" : view}-${reveal.id}`)?.scrollIntoView({ block: reveal.block ?? "center", inline: "center" });
       setReveal(null);
     });
     return () => cancelAnimationFrame(frame);
@@ -579,6 +580,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <h2 title={name} className="min-w-0 flex-1 truncate text-sm font-semibold max-sm:order-4 max-sm:w-full max-sm:flex-none max-sm:whitespace-normal max-sm:break-words max-sm:line-clamp-3">{name}</h2>
         <div ref={actionsBox} className="sm:contents max-sm:order-5 max-sm:flex max-sm:w-full max-sm:flex-wrap max-sm:items-center max-sm:gap-1">
           {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={secondaryButton} onFilter={onFilter} />}
+          {/* In the bar that never scrolls, so someone who opens a shared demo link sees it on a phone too. */}
+          {isDemo ? <span className="rounded border border-[#F4D44D] px-1.5 py-0.5 font-mono text-[11px] text-[#F4D44D]">Made-up demo data</span> : null}
           <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant(undefined, assistantRun.current))} className="h-7 max-sm:h-10 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
           {/* Scores and share links live in the database, which the public demo project is not part of. */}
           {projectId === DEMO_PROJECT_ID ? null : (

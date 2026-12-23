@@ -10,11 +10,24 @@ const group = (extra: Partial<FeedGroup>): FeedGroup => ({
 const feed = (input: Partial<Parameters<typeof buildFeed>[0]>) => buildFeed({ projectId: "p1", since, groups: [], versions: [], alerts: [], ...input });
 
 describe("buildFeed", () => {
+  it("names a problem outside any tool by its error type alone", () => {
+    expect(feed({ groups: [group({ tool: "", errorType: "CallFailed" })] })[0].title).toBe("New problem: CallFailed");
+  });
+
   it("turns an error group first seen since the last visit into a new problem that opens its runs", () => {
     const [item] = feed({ groups: [group({})] });
     expect(item).toMatchObject({ tone: "bad", title: "New problem: search_orders · TimeoutError", at: Date.parse("2026-12-12T11:00:00Z") });
     expect(item.detail).toBe("Tool took longer than 30s. 14 runs failed this way, 9 users hit.");
     expect(item.actions[0]).toEqual({ label: "Open the 14 runs", href: "/dashboard/p1/tracing?errorGroup=g1&environment=all&range=7d" });
+  });
+
+  it("opens the run itself when only one failed, and the list when there are more", () => {
+    const one = group({ traces: 1, sampleRunId: "r/1" });
+    const href = "/dashboard/p1/tracing?errorGroup=g1&trace=r%2F1&environment=all&range=7d";
+    expect(feed({ groups: [one] })[0].actions[0]).toEqual({ label: "Open the run", href });
+    expect(feed({ groups: [{ ...one, firstSeen: "2026-12-10 09:00:00" }] })[0].actions[0]).toEqual({ label: "Open the run", href });
+    expect(feed({ groups: [group({ sampleRunId: "r1" })] })[0].actions[0].href).not.toContain("trace=");
+    expect(feed({ groups: [group({ traces: 1 })] })[0].actions[0]).toEqual({ label: "Open the run", href: "/dashboard/p1/tracing?errorGroup=g1&environment=all&range=7d" });
   });
 
   it("keeps a field name as written and does not double the full stop", () => {

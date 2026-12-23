@@ -37,7 +37,9 @@ export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedR
   const endedRun = !root.parentSpanId && !spans.some((span) => !span.parentSpanId && !failedOrTimedOut(span) && byTime(span, root) > 0);
   const recovered = recoveredFailures(spans);
   const raised = spans.filter((span) => !isRoot(span) && failedOrTimedOut(span) && !recovered.has(span.spanId) && sameError(span, root));
-  // The error passes up through each parent; the step furthest down raised it.
+  // The error passes up through each parent; the step furthest down raised it. When several steps failed with much the
+  // same text, the one that shares the most of it is meant.
+  const shared = (span: T) => span.errorMessage?.length ?? 0;
   const parents = new Set(raised.map((span) => span.parentSpanId));
-  return { step: raised.filter((span) => !parents.has(span.spanId)).sort(byTime).at(-1) ?? root, endedRun };
+  return { step: raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1) ?? root, endedRun };
 }

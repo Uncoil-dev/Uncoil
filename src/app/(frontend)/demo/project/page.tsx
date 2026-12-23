@@ -128,7 +128,7 @@ export default async function DemoOverviewPage({ searchParams }: { searchParams:
                     <span className="font-mono text-xs text-[#E6E9EE]">{run.traceName}</span>
                     <span className="font-mono text-xs text-[#FF8A8A]">{run.errorType}</span>
                     <span className="min-w-0 flex-1 truncate text-xs text-[#8B93A1]">{run.message}</span>
-                    <span className="font-mono text-[11px] text-[#6B7380]">{run.release} · {formatDuration(run.durationMs)}</span>
+                    <span className="font-mono text-[11px] text-[#6B7380]">{run.release ? `${run.release} · ` : ""}{formatDuration(run.durationMs)}</span>
                   </Link>
                 </li>
               ))}

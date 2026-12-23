@@ -176,6 +176,11 @@ describe("TracePanel navigation", () => {
     expect(panel({ projectId: "demo" })).not.toContain("Find similar runs");
   });
 
+  it("labels a demo trace as made up, since a link can open it without the rest of the demo in view", () => {
+    expect(panel({ projectId: "demo" })).toContain("Made-up demo data");
+    expect(panel({})).not.toContain("Made-up demo data");
+  });
+
   it("names the JSON Lines download button", () => {
     expect(panel({})).toContain('aria-label="Download trace as JSON Lines"');
   });

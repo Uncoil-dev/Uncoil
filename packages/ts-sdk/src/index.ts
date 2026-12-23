@@ -1,9 +1,10 @@
+import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages } from "./images";
 import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
-import { loadUncoilEnv } from "./env-file";
+import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
@@ -229,11 +230,22 @@ export interface OrchestrateOptions<T> {
   endUserId?: string;
 }
 
+/** Shared by all steps of a run: the error of its last streamed model call, until a later model call works. */
+type BrokenStream = { error?: Error };
+
+/** True when the agent gave no answer of its own: nothing at all, or a chat response that only carries the stream's error. */
+function hasNoAnswer(output: unknown): boolean {
+  if (output === undefined || output === null) return true;
+  if (Array.isArray(output)) return output.every(hasNoAnswer); // the items of an agent that streams its answer
+  if (typeof output !== 'string') return false;
+  return !output.trim() || (/^data: ?\{"type":"error"/m.test(output) && !/^data: ?\{"type":"text-delta"/m.test(output));
+}
+
 /**
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream }>();
 
 export function currentRunId() {
   return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
@@ -261,7 +273,31 @@ const SECRET_PATTERNS: RegExp[] = [
 const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\?["']?\s*[:=]\s*(?:\\?["'])?)(?:\\(?!["'])|[^\s"',}\\]){6,}/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
 
-/** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
+const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMessage: 'user', SystemMessage: 'system', ToolMessage: 'tool', FunctionMessage: 'tool' };
+
+/** A LangChain message serialises as its class and constructor arguments. This gives the chat message inside it, or undefined for any other value. */
+function langChainMessage(val: any): Record<string, unknown> | undefined {
+  if (val.lc !== 1 || val.type !== 'constructor' || !val.kwargs || !Array.isArray(val.id) || !val.id.includes('messages')) return undefined;
+  const { content, name, tool_calls: calls, tool_call_id, invalid_tool_calls: invalid, status, artifact } = val.kwargs;
+  const role = MESSAGE_ROLES[String(val.id.at(-1)).replace(/Chunk$/, '')] ?? val.kwargs.role;
+  if (!role) return undefined;
+  return {
+    role,
+    content,
+    // What the provider sent beside the text, such as a refusal, the reasoning or tool calls in its own format.
+    ...val.kwargs.additional_kwargs,
+    ...(name ? { name } : {}),
+    ...(Array.isArray(calls) && calls.length ? {
+      tool_calls: calls.map((call) => ({ id: call?.id, type: 'function', function: { name: call?.name, arguments: JSON.stringify(call?.args ?? {}, safeReplacer()) } })),
+    } : {}),
+    ...(Array.isArray(invalid) && invalid.length ? { invalid_tool_calls: invalid } : {}),
+    ...(tool_call_id ? { tool_call_id } : {}),
+    ...(status === 'error' ? { status } : {}),
+    ...(artifact !== undefined ? { artifact } : {}),
+  };
+}
+
+/** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, LangChain messages as chat messages, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
 function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown {
   const originals: unknown[] = [];
   const emitted: unknown[] = [];
@@ -273,7 +309,7 @@ function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown
     const out = val instanceof Map ? [...val.entries()]
       : val instanceof Set ? [...val.values()]
       : val instanceof Error ? { name: val.name, message: val.message }
-      : val;
+      : langChainMessage(val) ?? val;
     originals.push(val);
     emitted.push(out);
     return out;
@@ -564,7 +600,7 @@ export class UncoilClient {
     this.keepErrors = config.keepErrors ?? true;
     this.redactor = buildRedactor(config.redact);
     if (enabled && !this.apiKey) {
-      this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard."));
+      this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}`));
     } else if (enabled && !/^(uncoil|tracify)_sk_live_/.test(this.apiKey)) {
       const stray = /^(["'`]|Bearer\s)/i.test(this.apiKey) ? " The value starts with a quote or \"Bearer \"; paste only the key itself." : "";
       this.report(new UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_live_).", `Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.${stray}`));
@@ -573,9 +609,12 @@ export class UncoilClient {
     const keyRegion = apiKeyRegion(this.apiKey);
     // A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
     let problem: UncoilError | undefined;
+    if (keyRegion && isMaskedKey(this.apiKey)) {
+      problem = new UncoilError("masked_key", "That is a shortened copy of an Uncoil API key, so nothing will be recorded.", MASKED_KEY_FIX);
+    }
     const requestedRegion = config.region ?? (readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'));
     if (requestedRegion !== undefined && requestedRegion !== "" && parseRegion(requestedRegion) === undefined) {
-      problem = new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers, so nothing will be recorded.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them).');
+      problem ??= new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers, so nothing will be recorded.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them).');
     }
     const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
     const rawHost = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]);
@@ -735,8 +774,13 @@ export class UncoilClient {
     return status === 429;
   }
 
-  async ingest(data: SpanData) {
+  /**
+   * Sends one step. Outside any run, and without a `runId`, it becomes a run of its own that is closed right away, like a wrapped
+   * provider call. Otherwise all such steps would pile up in one run that never ends.
+   */
+  async ingest(data: SpanData): Promise<void> {
     if (!this.apiKey) return;
+    if (!data.runId && currentRunId() === 'unknown') return this.ingestAlone(data);
     if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
 
     const context = stepContext.getStore();
@@ -771,6 +815,25 @@ export class UncoilClient {
     };
     const span = this.captureContent ? built : stripSpanContent(built);
     this.send(span);
+  }
+
+  private async ingestAlone(data: SpanData) {
+    // The pieces of one stream share their step id, so that id keeps them in one run. The final piece closes it.
+    const streamId = data.isStreamChunk ? data.spanId : undefined;
+    const own = { ...data, runId: streamId || createId() };
+    // This step ends its run itself.
+    if (!streamId && !data.parentSpanId && (data.spanType === 'run_end' || data.spanType === 'error')) return this.ingest(own);
+    const rootId = data.parentSpanId || (streamId ? `root-${streamId}`.slice(0, 200) : createId());
+    const name = data.traceName ?? data.toolName ?? data.modelId ?? data.spanType;
+    if (streamId && !data.streamFinal) return this.ingest({ ...own, parentSpanId: rootId, traceName: name });
+    // Started together, so a flush() right after an unawaited call waits for both.
+    await Promise.all([
+      this.ingest({ ...own, parentSpanId: rootId, traceName: name }),
+      this.ingest({
+        ...own, spanId: rootId, parentSpanId: undefined, spanType: data.errorType || data.errorMessage ? 'error' : 'run_end', toolName: name, traceName: name,
+        costUsd: 0, inputTokens: 0, outputTokens: 0, promptVersionId: undefined, isStreamChunk: undefined, streamSequence: undefined, streamFinal: undefined, metadata: { implicitRoot: true },
+      }),
+    ]);
   }
 
   private send(span: SpanData & { spanId: string }) {
@@ -1333,6 +1396,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
   const guard = options.root ? (guardPolicy ? startGuard(guardPolicy, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
   const guardStep = { name, type: step.type, input: options.input };
+  const brokenStream: BrokenStream | undefined = options.root ? {} : parent?.runId === runId ? parent.brokenStream : undefined;
   let reserved = 0;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
@@ -1360,7 +1424,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       } : {}),
     });
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream }, async () => {
     if (!options.root) {
       try { countStep(stepLimit); } catch (limitError) {
         // Record why the run stopped before the error unwinds, so the trace shows the cause.
@@ -1390,7 +1454,10 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped. The
       // exception is a framework that never saw the stop and finished the run: its answer is not thrown away.
       if (guard?.stopped && options.root && !guard.ranPastStop(result)) throw new GuardStopError(guard.stopped);
-      finish();
+      // `streamText` reports a model error through onError and ends its text normally, so the run would look fine.
+      const broken = options.root && !step.metadata.cancelled && hasNoAnswer(step.output) ? brokenStream?.error : undefined;
+      if (broken) finish(broken);
+      else finish();
       return result;
     } catch (caught) {
       // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
@@ -1525,11 +1592,6 @@ function isStreamedResponse(value: unknown): value is Response {
   }
 }
 
-/** Whether a signal was aborted by someone leaving. A timeout, or an abort with the app's own error, is a failure. */
-function wasAborted(value: unknown) {
-  return typeof AbortSignal === 'function' && value instanceof AbortSignal && value.aborted && /abort/i.test(String(value.reason?.name));
-}
-
 /** The same response around another body. A framework's own class (NextResponse) is kept if its constructor takes a body. */
 function withBody(response: Response, body: ReadableStream): Response {
   const init = { status: response.status, statusText: response.statusText, headers: response.headers };
@@ -1657,36 +1719,16 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */
 const currentClient = () => currentTraceContext()?.client ?? defaultClient();
 
-/**
- * Sends a finished step. Outside any run it becomes a run of its own that is closed right away, like a wrapped provider
- * call. Otherwise all such steps would pile up in one run that never ends.
- */
-async function recordFinished(data: SpanData): Promise<void> {
-  const client = currentClient();
-  if (data.runId || currentRunId() !== 'unknown') return client.ingest(data);
-  const own = { ...data, runId: createId() };
-  const rootId = data.parentSpanId || createId();
-  const name = data.traceName ?? data.toolName ?? data.modelId ?? data.spanType;
-  // Started together, so a flush() right after an unawaited call waits for both.
-  await Promise.all([
-    client.ingest({ ...own, parentSpanId: rootId, traceName: name }),
-    client.ingest({
-      ...own, spanId: rootId, parentSpanId: undefined, spanType: data.errorType || data.errorMessage ? 'error' : 'run_end', toolName: name, traceName: name,
-      costUsd: 0, inputTokens: 0, outputTokens: 0, promptVersionId: undefined, metadata: { implicitRoot: true },
-    }),
-  ]);
-}
-
 /** Record a finished model call. It is attached to the step it was made in, or is a run of its own outside a run. */
 export const llmCall = (data: Omit<SpanData, 'spanType'>) =>
-  recordFinished({ ...data, spanType: 'llm_call' });
+  currentClient().ingest({ ...data, spanType: 'llm_call' });
 
 /** Record a finished tool call. It is attached to the step it was made in, or is a run of its own outside a run. */
 export const toolCall = (data: Omit<SpanData, 'spanType'>) =>
-  recordFinished({ ...data, spanType: 'tool_call' });
+  currentClient().ingest({ ...data, spanType: 'tool_call' });
 
 export const decision = (data: Omit<SpanData, 'spanType'>) =>
-  recordFinished({ ...data, spanType: 'decision' });
+  currentClient().ingest({ ...data, spanType: 'decision' });
 
 export { wrapOpenAI, wrapAnthropic, type IntegrationOptions } from "./integrations/providers";
 export { wrapGoogleGenAI } from "./integrations/google-genai";

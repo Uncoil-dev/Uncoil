@@ -550,6 +550,8 @@ export async function rotateProjectKey(
     apiKeyStatus: "active",
     apiKeyCreatedAt: now,
     apiKeyLastUsedAt: undefined,
+    // The new key starts unused. A project that already received data has finished setup, so it is not asked to set up again.
+    ...(lastKeyUse(project) ? { onboardingDismissedAt: project.onboardingDismissedAt ?? now } : {}),
     apiKeyPausedAt: undefined,
     apiKeyPauseReason: undefined,
     apiKeyPausedKey: undefined,

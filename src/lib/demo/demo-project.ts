@@ -3,10 +3,12 @@
  *
  * Nothing here touches a database. Every run is derived from a seed that depends only on a five minute slot of
  * the clock, so the same slot always produces the same runs on any server, and new runs keep appearing as time
- * passes. Spans are rebuilt from the same seed whenever a single trace is opened.
+ * passes. Spans are rebuilt from the same seed whenever a single trace is opened. One phone call with a fixed id
+ * (`voice-call.ts`) is always among the newest runs, so it can be linked to.
  */
 
 import { DEMO_PROJECT_ID } from "./demo-config";
+import { DEMO_VOICE_AGENT, DEMO_VOICE_RUN_ID, demoVoiceSpans } from "./voice-call";
 
 export { DEMO_PROJECT_ID };
 
@@ -396,7 +398,7 @@ const messageKey = (message: string) => message
   .replace(/request [0-9a-f]{8}/g, "request <id>").replace(/ORD-\d+/g, "ORD-<n>").replace(/cust_\w+/g, "cust_<id>")
   .replace(/[0-9]+(\.[0-9]+)?/g, "<n>").replace(/\s+/g, " ").trim().slice(0, 120);
 
-function summarise(plan: RunPlan, spans: DemoSpan[]): DemoRun {
+function summarise(plan: Pick<RunPlan, "runId" | "seed" | "traceName" | "startMs" | "user" | "session" | "environment" | "release">, spans: DemoSpan[]): DemoRun {
   const root = spans[0]!;
   const children = spans.slice(1);
   const failedSpans = spans.filter((span) => span.errorType || span.spanType === "error");
@@ -418,8 +420,8 @@ function summarise(plan: RunPlan, spans: DemoSpan[]): DemoRun {
     runId: plan.runId, seed: plan.seed, traceName: plan.traceName, startMs: plan.startMs, durationMs: root.latencyMs, spanCount: spans.length, errorCount: failedSpans.length,
     totalCostUsd: spans.reduce((sum, span) => sum + span.costUsd, 0), inputTokens: spans.reduce((sum, span) => sum + span.inputTokens, 0), outputTokens: spans.reduce((sum, span) => sum + span.outputTokens, 0),
     modelId: costliest, endUserId: plan.user, sessionId: plan.session, environment: plan.environment, release: plan.release, tags: root.tags, input: root.input, output: root.output,
-    llmCalls: children.filter((span) => span.spanType === "llm").length, toolCalls: children.filter((span) => span.spanType === "tool" || span.spanType === "retrieval").length,
-    slowestStepMs: Math.max(0, ...latencies), slowestStepName: slowest ? slowest.toolName || slowest.modelId || slowest.spanType : "", avgStepMs: latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0,
+    llmCalls: children.filter((span) => span.spanType === "llm").length, toolCalls: children.filter((span) => span.toolName).length,
+    slowestStepMs: Math.max(0, ...latencies), slowestStepName: slowest ? slowest.toolName || slowest.modelId || slowest.traceName : "", avgStepMs: latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0,
     ttftMs: Math.min(...children.map((span) => span.ttftMs).filter((value) => value > 0), Infinity) === Infinity ? 0 : Math.min(...children.map((span) => span.ttftMs).filter((value) => value > 0)),
     retries: spans.reduce((sum, span) => sum + span.retryCount, 0), timeouts: spans.filter((span) => span.timedOut).length,
     firstErrorType: first?.errorType ?? "", firstErrorMessage: first?.errorMessage.slice(0, 200) ?? "",
@@ -446,6 +448,18 @@ function ratePerSlot(startMs: number, nowMs: number) {
 
 let cache: { runs: DemoRun[]; lastSlot: number; firstSlot: number } | null = null;
 
+let voiceRun: DemoRun | null = null;
+
+/** The linkable phone call, dated a minute before the current five minute slot so it sits near the top of the list. */
+function demoVoiceRun(nowMs: number): DemoRun {
+  const startMs = Math.floor(nowMs / SLOT_MS) * SLOT_MS - 60_000;
+  if (voiceRun?.startMs === startMs) return voiceRun;
+  const spans = demoVoiceSpans(startMs);
+  const run = summarise({ runId: DEMO_VOICE_RUN_ID, seed: 0, traceName: DEMO_VOICE_AGENT, startMs, user: "", session: "", environment: "production", release: "" }, spans);
+  // The call and its booking step report one failure: counted once, like stored runs, and listed under the step.
+  return (voiceRun = { ...run, errorCount: 1, errors: run.errors.filter((error) => error.tool) });
+}
+
 /** Every run in the last 90 days, oldest first. Extended in place as the clock moves on. */
 export function demoRuns(nowMs = Date.now()): DemoRun[] {
   const currentSlot = Math.floor(nowMs / SLOT_MS);
@@ -464,13 +478,17 @@ export function demoRuns(nowMs = Date.now()): DemoRun[] {
     cache.lastSlot = slot;
   }
   cache.runs.sort((a, b) => a.startMs - b.startMs);
-  return cache.runs.filter((run) => run.startMs <= nowMs);
+  const runs = cache.runs.filter((run) => run.startMs <= nowMs);
+  const voice = demoVoiceRun(nowMs);
+  runs.splice(runs.findLastIndex((run) => run.startMs <= voice.startMs) + 1, 0, voice);
+  return runs;
 }
 
 /** Rebuilds a run's steps, with payloads, from its seed. Returns null for an unknown id. */
 export function demoSpans(runId: string, nowMs = Date.now()): { run: DemoRun; spans: DemoSpan[] } | null {
   const run = demoRuns(nowMs).find((item) => item.runId === runId);
   if (!run) return null;
+  if (runId === DEMO_VOICE_RUN_ID) return { run, spans: demoVoiceSpans(run.startMs) };
   const startMs = run.startMs;
   const plan: RunPlan = {
     runId, seed: run.seed, traceName: run.traceName, scenario: scenarioOf(run), startMs, environment: run.environment, release: run.release,
@@ -489,6 +507,7 @@ function scenarioOf(run: DemoRun) {
 
 /** Steps (without payloads) for many runs at once, used by the map and arrow filters. */
 export function demoSteps(run: DemoRun) {
+  if (run.runId === DEMO_VOICE_RUN_ID) return demoVoiceSpans(run.startMs);
   const plan: RunPlan = {
     runId: run.runId, seed: run.seed, traceName: run.traceName, scenario: scenarioOf(run), startMs: run.startMs, environment: run.environment, release: run.release,
     user: run.endUserId, session: run.sessionId, tier: run.meta.customer_tier ?? "pro", region: run.meta.region ?? "eu-west", channel: run.meta.channel ?? "chat", ageDays: 0, promptVersion: demoPromptVersion(run),

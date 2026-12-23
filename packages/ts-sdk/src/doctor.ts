@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
+import { MASKED_KEY_FIX, isMaskedKey, whereEnvWasLookedFor } from "./env-file";
 import { regionOfHost } from "./region";
 
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
@@ -151,11 +152,15 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     : { id: "libraries", title: "Model libraries", status: "warn", message: `None found (looked for ${MODEL_LIBRARIES.join(", ")}).`, hint: "Run the check from your project folder, or install the library your agent calls (for example `npm install openai`)." });
 
   if (!apiKey) {
-    add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: "Run `npx @uncoil.dev/sdk login` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard." });
+    add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: `Run \`npx @uncoil.dev/sdk login\` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(process.cwd())}` });
     return report();
   }
   if (!/^(uncoil|tracify)_sk_/.test(apiKey)) {
     add({ id: "key", title: "API key", status: "fail", message: `${maskKey(apiKey)} does not look like an Uncoil key (they start with uncoil_sk_).`, hint: "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake." });
+    return report();
+  }
+  if (isMaskedKey(apiKey)) {
+    add({ id: "key", title: "API key", status: "fail", message: "That is a shortened copy of an Uncoil API key.", hint: MASKED_KEY_FIX });
     return report();
   }
   add({ id: "key", title: "API key", status: "ok", message: `Found ${maskKey(apiKey)}` });

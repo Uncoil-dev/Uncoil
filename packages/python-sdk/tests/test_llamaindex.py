@@ -212,6 +212,65 @@ def test_only_openai_itself_is_asked_for_the_tokens_of_a_stream(recorder, sync_a
     assert ("stream_options" in bodies[0], step.get("inputTokens")) == ((True, 5) if asked else (False, None))
 
 
+def test_an_agent_run_shows_the_question_the_tool_and_the_call_that_asked_for_it(recorder):
+    from llama_index.core.agent.workflow import FunctionAgent
+
+    def get_order(order_id: str) -> str:
+        """Look up an order."""
+        return "shipped"
+
+    def answer(request):
+        asked = any(message["role"] == "tool" for message in json.loads(request.content)["messages"])
+        call = {"id": "call_1", "type": "function", "function": {"name": "get_order", "arguments": '{"order_id": "A1"}'}}
+        message = {"role": "assistant", "content": "It shipped."} if asked else {"role": "assistant", "content": None, "tool_calls": [call]}
+        return httpx.Response(200, json={"id": "1", "object": "chat.completion", "created": 1, "model": "gpt-4o-mini",
+                                         "choices": [{"index": 0, "finish_reason": "stop", "message": message}], "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}})
+
+    async def ask():
+        llm = RealOpenAI(model="gpt-4o-mini", api_key="k", async_http_client=httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+        return str(await FunctionAgent(tools=[get_order], llm=llm, streaming=False).run("Where is order A1?"))
+
+    assert asyncio.run(ask()) == "It shipped."
+    tool, = [step for step in recorder.sent if step["spanType"] == "tool_call"]
+    assert tool["toolName"] == "get_order" and "A1" in tool["input"] and "shipped" in tool["output"]
+    root, = [step for step in recorder.sent if step["spanType"] == "run_end"]
+    assert json.loads(root["input"])["user_msg"] == "Where is order A1?" and "init_state" not in root["input"]
+    first, last = [step for step in recorder.sent if step["spanType"] == "llm_call"]
+    assert "get_order" in first["output"] and "order_id" in first["output"]
+    assert "It shipped." in last["output"]
+
+
+def test_a_workflow_run_shows_what_it_was_started_with(recorder):
+    from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
+
+    class Unreadable(StartEvent):
+        def model_dump(self, **kwargs): raise ValueError("no")
+
+    class Plain(Workflow):
+        @step
+        async def go(self, ev: StartEvent) -> StopEvent: return StopEvent(result="done")
+
+    class Odd(Workflow):
+        @step
+        async def go(self, ev: Unreadable) -> StopEvent: return StopEvent(result="done")
+
+    async def main():
+        await Plain().run(topic="cats", limit=None)
+        await Odd().run()
+
+    asyncio.run(main())
+    plain, odd = [span for span in recorder.sent if span["spanType"] == "run_end"]
+    assert json.loads(plain["input"]) == {"topic": "cats"}
+    assert odd["toolName"] == "Odd.run"
+
+
+def test_a_tool_stays_a_tool_whatever_its_name_or_model_calls(recorder):
+    from llama_index.core.tools import FunctionTool
+    tool = FunctionTool.from_defaults(lambda: str(UsageLLM().complete("q")), name="docs.complete", description="d")
+    with uncoil.span("run", type="agent", client=recorder): tool.call()
+    assert [span["spanType"] for span in recorder.sent if span["toolName"] == "docs.complete"] == ["tool_call"]
+
+
 def test_a_dropped_stream_cannot_hang_the_sdk(recorder):
     sent = []
 

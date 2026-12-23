@@ -16,7 +16,7 @@ import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
 import { limitFeed } from "./feed-limit";
-import { buildFeed, calmLine, failingGroups, FEED_DAYS, feedSince, groupFilters, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem } from "./home-feed";
+import { buildFeed, calmLine, failingGroups, FEED_DAYS, feedSince, groupFilters, groupName, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem } from "./home-feed";
 import { DayChart, LatestRuns, versionPins, type LatestRun } from "./day-chart";
 import { buildTiles, feedTag, latestVersions, topFailures, type DayStats, type Previous } from "./home-strip";
 
@@ -241,7 +241,7 @@ function Rail({ data, failed, projectId }: { data: Loaded | null; failed: boolea
         {failures.length ? <ul>{failures.map((g) => (
           <li key={g.id} className="border-t border-[#161A20] first:border-t-0">
             <Link href={homeTracingHref(projectId, FEED_DAYS, groupFilters(g))} className="flex justify-between gap-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none">
-              <span className="min-w-0 truncate">{g.tool} · {g.errorType}</span><span className="font-mono text-[#FF6B5E]">{g.traces.toLocaleString()}</span>
+              <span className="min-w-0 truncate">{groupName(g)}</span><span className="font-mono text-[#FF6B5E]">{g.traces.toLocaleString()}</span>
             </Link>
           </li>))}</ul> : empty}
       </RailPanel>

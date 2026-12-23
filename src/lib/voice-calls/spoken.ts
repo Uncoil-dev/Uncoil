@@ -1,8 +1,8 @@
 type Step = { traceName?: string; toolName?: string; modelId?: string; input?: string; output?: string };
 
 /** The step names a finished phone call is stored with, see `callToOtlp`. */
-const AGENT_REPLY = "agent reply";
-const CALLER = "caller";
+export const AGENT_REPLY = "agent reply";
+export const CALLER = "caller";
 const PREVIEW = 280;
 
 export type SpokenLine = { who: "Caller" | "Agent"; text: string };

@@ -104,7 +104,7 @@ function inCommonTerms<S extends Span>(span: S, cutOff: Set<string>): S {
 }
 
 /** A turn LiveKit opened for a sound that held no words. With the words left out on purpose, the speech events still say how long they were. */
-function isSilentTurn(span: Span) {
+export function isSilentTurn(span: Span) {
   if (span.name !== "user_turn") return false;
   return !textOf(span, "user_transcript") && !/"transcript_length":\s*[1-9]/.test(valueOf(span, "lk.stt.events")?.stringValue ?? "");
 }

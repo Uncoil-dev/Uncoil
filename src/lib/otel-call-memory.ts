@@ -1,20 +1,36 @@
+import { isSilentTurn } from "./otel-livekit.ts";
 import { toolsToldTo } from "./otel-pipecat.ts";
 
-/** The steps that hold what the caller said, and one try at a model request. */
-const STEPS: Record<string, { words: string; request: string }> = {
-  pipecat: { words: "stt", request: "llm" },
-  "livekit-agents": { words: "user_turn", request: "llm_request_run" },
-};
+type Kind = "requests" | "answers" | "words";
+
+/**
+ * What a step says about the call: one try at a model request, an answer that came another way (a speech-to-speech model,
+ * or an agent's own code in place of the model), or words of the caller.
+ */
+function kindOf(scope: string, span: Span): Kind | undefined {
+  const has = (key: string) => span.attributes?.some((item) => item.key === key && item.value?.stringValue);
+  if (scope === "pipecat") {
+    if (span.name === "llm") return "requests";
+    if (span.name === "llm_response") return "answers";
+    return span.name === "stt" && has("transcript") ? "words" : undefined;
+  }
+  if (scope !== "livekit-agents") return undefined;
+  if (span.name === "llm_request_run") return "requests";
+  if (span.name === "realtime_inference" || (span.name === "llm_node" && has("gen_ai.operation.name"))) return "answers";
+  return span.name === "user_turn" && !isSilentTurn(span) ? "words" : undefined;
+}
+
+const VOICE_SCOPES = new Set<unknown>(["pipecat", "pipecat.turn", "livekit-agents"]);
 const ERROR_STATUS = 2;
 
 type Span = Parameters<typeof toolsToldTo>[0];
 type ResourceSpans = { scopeSpans?: { scope?: { name?: string }; spans?: Span[] }[] };
 /**
- * `tools` has the request that first reported each tool call. `answered` and `failed` are when the latest working and the
- * latest failed model request started, and `words` when the caller spoke after the working one.
+ * `tools` has the request that first reported each tool call. `answered` and `failed` are when the latest answer and the
+ * latest failed model request started, and `words` when the caller spoke after that answer.
  */
 type State = { tools: Record<string, string>; answered?: number; failed?: number; words: number[] };
-type Steps = { requests: Span[]; words: Span[] };
+type Steps = Record<Kind, Span[]>;
 const MAX_WORDS = 200;
 
 export type CallMemory = {
@@ -36,7 +52,7 @@ const startOf = (span: Span) => Number(span.startTimeUnixNano ?? 0) || 0;
 const later = (a: number | undefined, b: number) => Math.max(a ?? b, b);
 
 /** Adds the steps of one export to what earlier exports of the call left behind. The same export again changes nothing. */
-function withSteps(known: State | undefined, { requests, words }: Steps): State {
+function withSteps(known: State | undefined, { requests, answers, words }: Steps): State {
   const state: State = { ...known, tools: { ...known?.tools }, words: [...(known?.words ?? []), ...words.map(startOf)] };
   for (const span of requests) {
     // A model has to ask for a tool first, so what the first request already holds comes from before this call.
@@ -45,6 +61,7 @@ function withSteps(known: State | undefined, { requests, words }: Steps): State 
     const outcome = span.status?.code === ERROR_STATUS ? "failed" : "answered";
     state[outcome] = later(state[outcome], startOf(span));
   }
+  for (const span of answers) if (span.status?.code !== ERROR_STATUS) state.answered = later(state.answered, startOf(span));
   state.words = [...new Set(state.words)].filter((at) => at > (state.answered ?? -1)).sort((a, b) => a - b).slice(0, MAX_WORDS);
   return state;
 }
@@ -63,13 +80,12 @@ const endedUnanswered = ({ answered, failed, words }: State) =>
 export async function rememberCalls(resourceSpans: ResourceSpans[], update: (traceId: string, change: (state: string | null) => string) => Promise<void>): Promise<CallMemory> {
   const traces = new Map<string, Steps>();
   for (const { scope, spans } of resourceSpans.flatMap((resource) => resource.scopeSpans ?? [])) {
-    // Pipecat's call and turns are in a scope of their own.
-    const names = STEPS[String(scope?.name).replace(/^pipecat\.turn$/, "pipecat")];
-    if (!names) continue;
+    if (!VOICE_SCOPES.has(scope?.name)) continue;
     for (const span of spans ?? []) {
-      const kind = span.name === names.request ? "requests" : span.name === names.words ? "words" : undefined;
-      if (!kind && span.parentSpanId) continue;
-      const steps = traces.get(span.traceId) ?? { requests: [], words: [] };
+      const kind = kindOf(scope?.name ?? "", span);
+      // The step that ends a call needs what is known of it. LiveKit Cloud puts a step only LiveKit gets around that one.
+      if (!kind && span.parentSpanId && span.name !== "agent_session") continue;
+      const steps = traces.get(span.traceId) ?? { requests: [], answers: [], words: [] };
       traces.set(span.traceId, steps);
       if (kind) steps[kind].push(span);
     }

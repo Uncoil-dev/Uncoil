@@ -980,6 +980,23 @@ test("a voice call that got an answer is not failed by a model that broke beside
   assert.deepEqual(await endOf(retried, testedAgainWhileTheBackupAnswered, [speaks(8)]), ["run_end", ""]);
   const atOnce = [speaks(9), tries(10), { ...tries(10, down), spanId: "side-model" }];
   assert.deepEqual(await endOf(atOnce), ["run_end", ""]);
+  const cough = step("cough", "session", "user_turn", { "lk.stt.events": "[]" }, at(12));
+  assert.deepEqual(await endOf([cough, { ...tries(13, down), spanId: "summary" }]), ["run_end", ""]);
+});
+
+test("an answer from a speech-to-speech model or the agent's own code counts, and a side model that failed doesn't", async () => {
+  for (const [name, attributes] of Object.entries({ realtime_inference: {}, llm_node: { "gen_ai.operation.name": "chat" } })) {
+    assert.deepEqual(await endOf([speaks(1), step(name, "turn", name, attributes, at(2)), tries(3, down)]), ["run_end", ""]);
+    g.__strings.clear(); g.__claims.clear();
+  }
+  const pipecat = await exportPipecat([step("spoken", "turn", "llm_response", {}, at(1)), ask("side", 2, asked, "", down), step("call", undefined, "conversation")]);
+  assert.equal(pipecat.call.spanType, "run_end");
+});
+
+test("a LiveKit Cloud call that ends in a later export than its failed request is failed", async () => {
+  await exportCall([speaks(1), tries(2, down)]);
+  const { session } = await exportCall([step("session", "job-only-livekit-gets", "agent_session")]);
+  assert.deepEqual([session.spanType, session.output], unanswered);
 });
 
 test("an export with too many steps is refused before anything of it is remembered", async () => {
@@ -1029,7 +1046,7 @@ test("a Pipecat call reads as one conversation: who said what, the tool with its
 test("a session and a name the developer set on a Pipecat call are kept", async () => {
   const sent = await exportPipecat([
     step("turn", "call", "turn", { "conversation.id": "random" }),
-    step("call", undefined, "conversation", { "conversation.id": "random", "session.id": "caller-7", "uncoil.trace.name": "Bookings" }),
+    step("call", undefined, "conversation", { "conversation.id": "random", "session.id": "caller-7", "ai.trace.name": "Bookings" }),
   ]);
   assert.deepEqual([sent.turn.sessionId, sent.call.sessionId, sent.call.traceName], ["", "caller-7", "Bookings"]);
 });
@@ -1090,6 +1107,7 @@ test("odd Pipecat steps are stored, never refused", async () => {
     step("deep", "turn", "llm", { input: `[{"role":"user","tool_calls":[{"id":"a","function":{"name":"x","arguments":${"[".repeat(6000)}${"]".repeat(6000)}}}]}]`, output: "Hi" }),
     { ...step("bare", "turn", "llm"), attributes: undefined }, { ...step("valueless", "turn", "tts"), attributes: [{ key: "text" }, {}] },
     step("call", undefined, "conversation", {}, { startTimeUnixNano: undefined }),
+    step("turn", "call", "turn", { "turn.user_bot_latency_seconds": { doubleValue: "NaN" } }),
   ], "unknown_service");
   assert.deepEqual([sent.plain.input, sent.empty.input, sent.call.traceName], ["not json", "[null, 5]", "conversation"]);
   assert.deepEqual([sent["no-roles"].input, "deep" in sent], ['[{"type":"model_output","content":"Hi"}]', true]);

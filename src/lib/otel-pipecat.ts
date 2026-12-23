@@ -23,8 +23,9 @@ type ResourceSpans<S> = { resource?: { attributes?: Attribute[] }; scopeSpans?: 
 type Json = Record<string, unknown>;
 type ToolCall = { id: string; name: string; input: string; output?: string };
 
-/** What a developer can set on the call to name its session. Pipecat's own id is random unless they pass one. */
+/** What a developer can set to name a call's session or its run. Pipecat's own call id is random unless they pass one. */
 const SESSION_KEYS = ["session.id", "ai.session.id", "gen_ai.conversation.id"];
+const RUN_NAME_KEYS = ["uncoil.trace.name", "ai.trace.name"];
 
 const valueOf = (attributes: Attribute[] | undefined, key: string) => attributes?.find((attribute) => attribute.key === key)?.value;
 const textOf = (span: Span, key: string) => valueOf(span.attributes, key)?.stringValue ?? "";
@@ -108,9 +109,9 @@ function readKnownMessages(parsed: unknown): Conversation | undefined {
 
 /** What the agent did in a turn, as far as Pipecat says it on the turn itself. */
 function turnSummary(span: Span): string {
-  const seconds = valueOf(span.attributes, "turn.user_bot_latency_seconds")?.doubleValue;
+  const seconds = Number(valueOf(span.attributes, "turn.user_bot_latency_seconds")?.doubleValue ?? NaN);
   return [
-    seconds === undefined ? "" : `The agent answered after ${seconds.toFixed(1)} s.`,
+    !Number.isFinite(seconds) ? "" : `The agent answered after ${seconds.toFixed(1)} s.`,
     // Pipecat marks a turn that was still open when the call ended as interrupted too.
     valueOf(span.attributes, "turn.was_interrupted")?.boolValue ? "The turn was cut short by the caller or by the end of the call." : "",
   ].filter(Boolean).join(" ");
@@ -120,14 +121,15 @@ function turnSummary(span: Span): string {
 const MOVED: Record<string, string[]> = { stt: ["transcript"], tts: ["text"], llm: ["input", "output"], llm_response: ["input", "output"] };
 
 /** Rewrites what only Pipecat's own names say into attributes every OpenTelemetry step is read by. */
-function inCommonTerms<S extends Span>(span: S, service: string): S {
+function inCommonTerms<S extends Span>(span: S, resource: Attribute[] | undefined): S {
+  const service = valueOf(resource, "service.name")?.stringValue ?? "";
   const moved = MOVED[span.name] ?? [];
   const isSpeech = span.name === "stt" || span.name === "tts";
   const attributes = (span.attributes ?? []).filter(({ key, value }) => !(moved.includes(key) && value?.stringValue)).flatMap((item) => {
     // The speech model writes no answer, so it is not the model of that step.
     if (isSpeech && item.key === "gen_ai.request.model") return [{ ...item, key: "pipecat.speech_model" }];
     if (item.key === "metrics.ttfb" && !isSpeech) return [{ key: "ai.ttft_ms", value: { doubleValue: Math.round(Number(item.value?.doubleValue ?? 0) * 1000) } }];
-    if (item.key === "conversation.id" && span.name === "conversation" && !SESSION_KEYS.some((key) => valueOf(span.attributes, key))) return [{ ...item, key: "session.id" }];
+    if (item.key === "conversation.id" && span.name === "conversation" && !valueOf(resource, "session.id") && !SESSION_KEYS.some((key) => valueOf(span.attributes, key))) return [{ ...item, key: "session.id" }];
     return [item];
   });
   const add = (key: string, value: string) => value && attributes.push(attribute(key, value));
@@ -143,7 +145,7 @@ function inCommonTerms<S extends Span>(span: S, service: string): S {
     add("output.value", turnSummary(span));
   }
   // The run is named after the service, so several agents do not all read "conversation".
-  if (span.name === "conversation" && !textOf(span, "uncoil.trace.name") && service && service !== "pipecat" && !service.startsWith("unknown_service")) add("uncoil.trace.name", service);
+  if (span.name === "conversation" && !RUN_NAME_KEYS.some((key) => textOf(span, key)) && service && service !== "pipecat" && !service.startsWith("unknown_service")) add("uncoil.trace.name", service);
   return { ...span, attributes };
 }
 
@@ -180,14 +182,13 @@ export const toolsToldTo = (span: Span): ToolCall[] =>
 export function readPipecatCalls<S extends Span, T extends ResourceSpans<S>>(resourceSpans: T[], memory: CallMemory): T[] {
   return resourceSpans.map((resource) => {
     if (!resource.scopeSpans?.some(({ scope }) => isPipecat(scope))) return resource;
-    const service = valueOf(resource.resource?.attributes, "service.name")?.stringValue ?? "";
     return {
       ...resource,
       scopeSpans: resource.scopeSpans.map((scope) => !isPipecat(scope.scope) ? scope : {
         ...scope,
         spans: scope.spans?.flatMap((span) => [
           ...toolsToldTo(span).filter(({ id }) => memory.toolOwner(span.traceId, id) === span.spanId).map((tool) => toolStep(span, tool) as S),
-          inCommonTerms(span, service),
+          inCommonTerms(span, resource.resource?.attributes),
         ]),
       }),
     };

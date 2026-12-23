@@ -7,7 +7,7 @@ import authSchema from "./betterAuth/schema";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { isAllowedAdminEmail } from "./adminAccess";
-import { ADMIN_TABS, attentionItems, followUpLists } from "./adminAttention";
+import { ADMIN_TABS, attentionItems, followUpLists, noContactReason } from "./adminAttention";
 import { CAP, loadCustomerData } from "./adminCustomers";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -155,7 +155,7 @@ test("follow-up lists pick real people who are stuck, with the right time cut-of
   const now = Date.UTC(2026, 11, 20);
   const day = 86_400_000;
   const user = (id: string, o = {}) => ({ id, email: `${id}@x.test`, name: id, verified: true, signedUpAt: now - 3 * day, projectCount: 0, ...o });
-  const project = (id: string, o = {}) => ({ id, name: id, ownerEmail: `${id}@x.test`, hasApiKey: true, plan: "free", createdAt: now - 2 * day, minutesToFirstTrace: null as number | null, ...o });
+  const project = (id: string, o = {}) => ({ id, name: id, owner: `u-${id}`, ownerEmail: `${id}@x.test`, hasApiKey: true, plan: "free", createdAt: now - 2 * day, minutesToFirstTrace: null as number | null, ...o });
   const lists = followUpLists({
     now,
     users: [user("stuck"), user("fresh", { signedUpAt: now - 3600_000 }), user("unverified", { verified: false }), user("hasProject", { projectCount: 1 }), user("old", { signedUpAt: now - 90 * day })],
@@ -165,6 +165,14 @@ test("follow-up lists pick real people who are stuck, with the right time cut-of
   expect(lists.noProject.map((u) => u.id)).toEqual(["stuck"]);
   expect(lists.noFirstTrace.map((p) => p.id)).toEqual(["nothing"]);
   expect(lists.stopped.map((p) => p.id)).toEqual(["quiet"]);
+});
+
+test("the follow-up lists say who must not be written to", () => {
+  const person = { verified: true, refused: false, sendsElsewhere: false };
+  expect(noContactReason(person)).toBeNull();
+  expect(noContactReason({ ...person, sendsElsewhere: true })).toBe("another project works");
+  expect(noContactReason({ ...person, verified: false })).toBe("email not confirmed");
+  expect(noContactReason({ verified: false, refused: true, sendsElsewhere: true })).toBe("asked for no emails");
 });
 
 test("the admin people and project lists include test accounts, tagged", async () => {

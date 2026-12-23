@@ -3,7 +3,8 @@ import { inboxRows } from "../src/lib/browser-lead";
 import { query } from "./functions";
 import { components } from "./_generated/api";
 import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
-import { attentionItems, followUpLists } from "./adminAttention";
+import { hasTeamProject, refusesSetupEmail } from "./accountNudge";
+import { attentionItems, followUpLists, noContactReason } from "./adminAttention";
 import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { CAP, loadCustomerData } from "./adminCustomers";
@@ -126,7 +127,18 @@ export const overview = query({
     ].sort((x, y) => y.createdAt - x.createdAt).slice(0, 200);
 
     // Real customers worth a message: signed up but never made a project, made one but sent nothing, or went quiet.
-    const followUp = followUpLists({ now, users: usersWithProjects, projects, latestRunAt });
+    const lists = followUpLists({ now, users: usersWithProjects, projects, latestRunAt });
+    const sending = new Set(projects.filter((p) => p.minutesToFirstTrace != null).map((p) => p.owner));
+    const reasonFor = async (owner: string | null, sendsElsewhere: boolean) =>
+      owner ? noContactReason({ verified: userById.get(owner)?.verified === true, refused: await refusesSetupEmail(ctx, owner), sendsElsewhere }) : null;
+    const noProject = [];
+    // An invited teammate works in the team's project, so having none of their own is not being stuck.
+    for (const u of lists.noProject) if (!(await hasTeamProject(ctx, u.id))) noProject.push({ ...u, noContact: await reasonFor(u.id, false) });
+    const followUp = {
+      noProject,
+      noFirstTrace: await Promise.all(lists.noFirstTrace.map(async (p) => ({ ...p, noContact: await reasonFor(p.owner, sending.has(p.owner)) }))),
+      stopped: await Promise.all(lists.stopped.map(async (p) => ({ ...p, noContact: await reasonFor(p.owner, false) }))),
+    };
 
     const planCounts: Record<string, number> = { free: 0, pro: 0, team: 0, enterprise: 0 };
     for (const p of projects) planCounts[p.plan] = (planCounts[p.plan] ?? 0) + 1;

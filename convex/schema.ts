@@ -689,6 +689,12 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
 
+  // People who got the one reminder that their account has no project. A row means "never again"; the id is the Better Auth user id.
+  accountNudges: defineTable({
+    ownerId: v.string(),
+    sentAt: v.number(),
+  }).index("by_ownerId", ["ownerId"]),
+
   // Month (UTC, "2026-11") in which a Free account was last emailed that it hit the daily span limit. One row per account, so deleting a project never brings a second email.
   dayLimitEmails: defineTable({
     ownerId: v.string(),

@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as accountNudge from "../accountNudge.js";
 import type * as admin from "../admin.js";
 import type * as adminTwoStep from "../adminTwoStep.js";
 import type * as agentGrades from "../agentGrades.js";
@@ -107,6 +108,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  accountNudge: typeof accountNudge;
   admin: typeof admin;
   adminTwoStep: typeof adminTwoStep;
   agentGrades: typeof agentGrades;

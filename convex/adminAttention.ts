@@ -18,11 +18,18 @@ export function attentionItems(counts: { newLeads: number; pastDue: number; acti
 
 const HOUR = 3600 * 1000;
 
+/** Why someone on the follow-up lists should not get a message, or null when they can. Refusing setup emails comes first. */
+export function noContactReason(person: { verified: boolean; refused: boolean; sendsElsewhere: boolean }): string | null {
+  if (person.refused) return "asked for no emails";
+  if (!person.verified) return "email not confirmed";
+  return person.sendsElsewhere ? "another project works" : null;
+}
+
 /** Real customers worth a message. Pure so a test can check the cut-offs: callers pass customers only. */
 export function followUpLists(input: {
   now: number;
   users: { id: string; email: string; name: string; verified: boolean; signedUpAt: number; projectCount: number }[];
-  projects: { id: string; name: string; ownerEmail: string | null; hasApiKey: boolean; plan: string; createdAt: number; minutesToFirstTrace: number | null }[];
+  projects: { id: string; name: string; owner: string | null; ownerEmail: string | null; hasApiKey: boolean; plan: string; createdAt: number; minutesToFirstTrace: number | null }[];
   latestRunAt: Map<string, string>;
 }) {
   const { now, users, projects, latestRunAt } = input;
@@ -32,11 +39,11 @@ export function followUpLists(input: {
       .slice(0, 50).map((u) => ({ id: u.id, email: u.email, name: u.name, signedUpAt: u.signedUpAt })),
     noFirstTrace: projects.filter((p) => p.minutesToFirstTrace == null && age(p.createdAt) > HOUR && age(p.createdAt) < 30 * 24 * HOUR)
       .sort((a, b) => b.createdAt - a.createdAt).slice(0, 50)
-      .map((p) => ({ id: p.id, name: p.name, ownerEmail: p.ownerEmail, hasApiKey: p.hasApiKey, createdAt: p.createdAt })),
+      .map((p) => ({ id: p.id, name: p.name, owner: p.owner, ownerEmail: p.ownerEmail, hasApiKey: p.hasApiKey, createdAt: p.createdAt })),
     stopped: projects.flatMap((p) => {
       const last = latestRunAt.get(p.id);
       const at = last ? Date.parse(last) : 0;
-      return at > 0 && age(at) > 3 * 24 * HOUR && age(at) < 60 * 24 * HOUR ? [{ id: p.id, name: p.name, ownerEmail: p.ownerEmail, plan: p.plan, lastDataAt: at }] : [];
+      return at > 0 && age(at) > 3 * 24 * HOUR && age(at) < 60 * 24 * HOUR ? [{ id: p.id, name: p.name, owner: p.owner, ownerEmail: p.ownerEmail, plan: p.plan, lastDataAt: at }] : [];
     }).sort((a, b) => b.lastDataAt - a.lastDataAt).slice(0, 50),
   };
 }

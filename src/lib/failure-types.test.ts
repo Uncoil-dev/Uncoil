@@ -164,9 +164,9 @@ describe("classifyRun, answers that contradict a tool result", () => {
     const result = run("lookup_order", '{"id":"A1","eta":"Tue 29 Dec"}', "Order A1 arrives on Friday 20 December.");
     expect(result).toMatchObject({ type: "possible_wrong_answer", stepId: "a", relatedStepIds: ["t"], certainty: "suspected" });
     expect(result?.evidence).toBe("Not confirmed: lookup_order returned one delivery date and the final answer states a different one");
-    expect(run("track", '{"shipment":{"estimatedDelivery":"2026-12-29T10:00:00Z"}}', "Your parcel should arrive December 20th, 2026.")?.type).toBe("possible_wrong_answer");
+    expect(run("track_parcel", '{"shipment":{"estimatedDelivery":"2026-12-29T10:00:00Z"}}', "Your parcel should arrive December 20th, 2026.")?.type).toBe("possible_wrong_answer");
     expect(run("lookup_order", '{"eta":"2026-12-29"}', "No need to worry, it won't be late: it arrives on 20 December.")?.type).toBe("possible_wrong_answer");
-    expect(run("track", '{"delivery_date":"2 Jan 2027"}', "It will be delivered on 20 Jan.")?.type).toBe("possible_wrong_answer");
+    expect(run("track_parcel", '{"delivery_date":"2 Jan 2027"}', "It will be delivered on 20 Jan.")?.type).toBe("possible_wrong_answer");
   });
 
   it("leaves a delivery date alone when it matches, is safe or is not the same date", () => {
@@ -192,6 +192,9 @@ describe("classifyRun, answers that contradict a tool result", () => {
       ['{"delivery_cutoff":"2026-12-18"}', "Your parcel arrives on 23 December."],
       ['{"eta":"2026-12-29","delivery_note":"Gate code changes 1 Jan"}', "It arrives on 20 December."],
       ['{"eta":"2026-12-29","options":["2026-12-24"]}', "With express it arrives on 24 December."],
+      ['{"eta":"2026-12-29"}', "The engineer will arrive on 5 January to install it."],
+      ['{"eta":"2026-12-29"}', "Your gift card will arrive on 24 December."],
+      ['{"eta":"2026-12-29"}', "Earlier I said it would arrive on 20 December. The carrier now shows 29 December."],
       ["The parcel arrives 29 Dec", "It arrives on 20 Dec."],
     ]) expect(run("lookup_order", output!, answer!), `${output} ${answer}`).toBeNull();
   });

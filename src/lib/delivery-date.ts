@@ -24,12 +24,13 @@ function daysApart(a: Day, b: Day) {
   return years ? days : Math.min(days, 366 - days);
 }
 
-/** "arrives on Friday 20 December": the date has to belong to the arrival itself. */
-const PROMISED = new RegExp(`\\b(?:arriv(?:e|es|ing)|be delivered|(?:delivery|arrival) (?:date )?is|eta(?: is|:)?|be with you)(?: (?:now|currently|expected|scheduled|estimated|planned|for|on|the|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,?))* ${DATE}(?!\\s*(?:-|\\u2013|\\/|to\\b|and\\b|or\\b|until\\b)\\s*(?:\\w+ )?\\d)`, "gi");
-const HEDGED = /\b(?:if|unless|not|instead|originally|supposed|should have|except|return|refund|replacement)\b|n't\b/i;
+/** "Your order arrives on Friday 20 December": the order itself is what arrives, and the date belongs to that. */
+const ORDER = "(?:order|parcel|package|shipment|delivery)";
+const PROMISED = new RegExp(`(?:^|[.!?:;\\n"]\\s*|\\b(?:and|so|but) )(?:it|(?:your |the )?${ORDER}(?: #?[a-z]*-?\\d+)?|#?[a-z]+-?\\d+)(?:'s| is| will| should| date)*(?: now| currently| still)? (?:arriv(?:e|es|ing)|be delivered|be with you|is|due|scheduled|expected)(?: (?:to arrive|for|on|the|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,?))* ${DATE}`, "gi");
+const HEDGED = /\b(?:if|unless|not|instead|originally|supposed|should have|except|return|refund|replacement|would|could|previous|earlier|last)\b|n't\b/i;
 const DATE_FIELD = /^(?:eta|(?:estimated|expected|scheduled)_?(?:delivery|arrival)(?:_?(?:date|at|time))?|(?:delivery|arrival)_?date)$/i;
 const NEAR_DATE_FIELD = /eta(?:_|$)|deliver|arriv/i;
-const READ_TOOL = /^(?:get|list|look|search|find|check|fetch|read|query|view|track)|status|details?$/i;
+const READ_TOOL = /^(?!.*(?:update|set_|change|edit|modify|resched))(?:(?:get|list|look|search|find|check|fetch|read|query|view|track)|.*(?:status|details?)$)/i;
 
 /** Every delivery date in a tool's JSON result, by field name. Another delivery field with a date makes it unclear which one counts. */
 function deliveryDates(value: unknown, key = "", found: { days: Day[]; unclear: boolean } = { days: [], unclear: false }) {
@@ -45,22 +46,26 @@ function deliveryDates(value: unknown, key = "", found: { days: Day[]; unclear: 
 
 /**
  * Does the final answer promise a delivery date more than a day away from the only one the tools returned? One day is
- * allowed for time zones. Null when either side has no date or several, when the answer has a condition, when a tool
- * mentions the promised date, or when a tool that can change the delivery ran: a wrong accusation is worse than a miss.
+ * allowed for time zones. Null unless the answer holds a single date and says plainly that the order arrives then, and
+ * when that date comes from anywhere else in the run or a tool that can change the delivery ran: a wrong accusation is
+ * worse than a miss.
  */
 export function findDeliveryDateMismatch<S extends GroundingSpan>(spans: S[]): { tool: S; answer: S } | null {
   const found = answerAndTools(spans);
   if (!found || found.tools.some((tool) => !READ_TOOL.test(tool.toolName ?? ""))) return null;
-  const answer = found.answer.output!.replace(/\\n/g, "\n");
-  const promises = [...answer.matchAll(PROMISED)];
-  const said = promises.length === 1 ? dayOf(promises[0]!) : null;
-  if (!said) return null;
-  const at = promises[0]!.index;
-  const sentence = answer.slice(Math.max(...["\n", ". ", "! ", "? ", ": "].map((end) => answer.lastIndexOf(end, at))) + 1).split(/[!?\n]|\.\s/)[0]!;
-  if (HEDGED.test(sentence)) return null;
+  const answer = found.answer.output!.replace(/\\n/g, "\n").replace(/[\u2018\u2019]/g, "'");
+  const promise = [...answer.matchAll(PROMISED)][0];
+  const said = promise && daysIn(answer).length === 1 ? dayOf(promise) : null;
+  if (!said || !new RegExp(`\\b${ORDER}`, "i").test(answer + found.tools.map((tool) => tool.toolName).join(" ").replace(/_/g, " "))) return null;
+  const after = answer.slice(promise!.index + promise![0].length);
+  // A second number makes it a range or a choice: "27 December to 2", "20 December or 3 days later".
+  if (/^\s*(?:-|\u2013|\/|to\b|and\b|or\b|until\b)\s*(?:\w+ )?\d/i.test(after) || /^[^.!\n]*\?/.test(after)) return null;
+  const start = Math.max(...["\n", ". ", "! ", "? ", ": "].map((end) => answer.lastIndexOf(end, promise!.index)));
+  if (HEDGED.test(answer.slice(start + 1).split(/[!?\n]|\.\s+(?=[A-Z])/)[0]! + promise![0])) return null;
+  if (spans.some((span) => daysIn(span.input ?? "").some((day) => daysApart(day, said) === 0))) return null;
   const returned: { tool: S; day: Day }[] = [];
   for (const tool of found.tools) {
-    if (daysIn(`${tool.input ?? ""} ${tool.output}`).some((day) => daysApart(day, said) === 0)) return null;
+    if (daysIn(tool.output!).some((day) => daysApart(day, said) === 0)) return null;
     let value: unknown;
     try { value = JSON.parse(tool.output!); } catch { continue; }
     const { days, unclear } = deliveryDates(value);

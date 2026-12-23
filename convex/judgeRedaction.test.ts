@@ -21,6 +21,11 @@ describe("judge diagnostic redaction", () => {
     for (const text of ["dob: 03.02.1990", '{"date_of_birth":"03-02-1990"}', "Born 1990-02-03", "Date of birth:\n03.02.1990", "Geburtsdatum: 03.02.1990", "geb. 03.02.1990", "d.o.b. 03/02/1990", "Né le 03/02/1990", '"dob":\n  "1990-02-03"', "fødselsdato 03.02.1990", "Fecha de nacimiento: 03-02-1990"]) expect(redactJudgeText(text)).not.toContain("1990");
   });
 
+  it("hides an old date without a label, and a number that only looks like a date", () => {
+    for (const text of ["name,dob\nAnna,03.02.1990", '{"dob":{"value":"03.02.1990"}}', "data urodzenia: 03.02.1990", "03/02/1990"]) expect(redactJudgeText(text)).toMatch(/\[REDACTED_DATE\]/);
+    for (const text of ["2012-34-56", "55.12.2034"]) expect(redactJudgeText(text)).toBe("[REDACTED_PHONE]");
+  });
+
   it("reads a long hostile text quickly", () => {
     const started = Date.now();
     for (const word of ["birth", "geburt", "fødsels", "1990-02-03 birth"]) redactJudgeText(word.repeat(20_000));

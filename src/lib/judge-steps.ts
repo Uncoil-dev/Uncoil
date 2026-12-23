@@ -23,9 +23,9 @@ function clip(text: string, max: number) {
   return `${text.slice(0, start)} [... ${text.length - max} characters left out ...] ${text.slice(text.length - (max - start))}`;
 }
 
-/** Text as the judge may see it: credentials and personal data hidden, then cut. Cut roughly first, so a huge output costs no time; that cut lies outside the part that is kept. */
+/** Text as the judge may see it: credentials and personal data hidden, then cut. In that order, because a cut can take away the words that give a secret away. */
 function clean(text: string, max: number) {
-  return clip(redactJudgeText(redactCredentials(clip(text, max * 3))), max);
+  return clip(redactJudgeText(redactCredentials(text)), max);
 }
 
 /** The tool steps of a run in order, and what its model was given. `endSpanId` is the step that holds the final answer. */

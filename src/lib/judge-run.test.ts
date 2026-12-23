@@ -25,6 +25,11 @@ describe("judgeRun", () => {
     expect(given.steps[0]!.output).toContain("21.11.2026");
   });
 
+  it("hides a secret that a cut would have split", () => {
+    const key = `-----BEGIN PRIVATE KEY-----\n${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n".repeat(120)}-----END PRIVATE KEY-----`;
+    expect(JSON.stringify(judgeRun(run("log line\n".repeat(600) + key), "end"))).not.toContain("MIIEvQ");
+  });
+
   it("reads the last model call when the tools were not recorded as steps", () => {
     expect(judgeRun(run("ok").filter((item) => item.spanType !== "tool"), "end")).toEqual({ conversation: "the same again with the tool result", steps: [] });
   });

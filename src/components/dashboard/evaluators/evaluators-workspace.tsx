@@ -10,6 +10,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, judgeModelNotice, judgeRubric, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
 import { HostedAiNotice } from "../hosted-ai-switch";
+import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
 import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
@@ -400,7 +401,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
               <label className="grid gap-1 text-[11px] text-[#8B93A1]">Only steps using a model (optional)<input value={modelContains} onChange={(event) => setModelContains(event.target.value)} maxLength={80} placeholder="gpt-4o" className={`${field} h-8 font-mono`} /></label>
               <label className="grid gap-1 text-[11px] text-[#8B93A1]">Most grades per day (optional)<input value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value.replace(/\D/g, ""))} inputMode="numeric" maxLength={6} placeholder={`No cap · up to ${MAX_DAILY_LIMIT.toLocaleString("en-US")}`} className={`${field} h-8 font-mono`} /></label>
             </div>
-            <p className="text-[11px] leading-4 text-[#6B7380]">{type === "llm_judge" ? `Each grade is one model call, about ${formatCost(estimatedGradeCost(model, template === "looks_wrong"))} on your judge account. ${dailyLimit ? `With the cap, at most about ${formatCost(estimatedGradeCost(model, template === "looks_wrong") * Number(dailyLimit))} a day.` : "Set a daily cap to keep a busy day from running up the bill."}` : "Code rules are free and instant, so no cap is needed."}</p>
+            <p className="text-[11px] leading-4 text-[#6B7380]">{type === "llm_judge" ? `Each grade is one model call, about ${formatCost(estimatedGradeCost(model, template === "looks_wrong"))} on your judge account. ${dailyLimit ? `With the cap, at most about ${formatCost(estimatedGradeCost(model, template === "looks_wrong") * Number(dailyLimit))} a day.` : "Set a daily cap to keep a busy day from running up the bill."} On Uncoil's AI, each grade also uses one of the project's AI checks: Free has ${FREE_AI_CHECKS_PER_DAY} a day, Pro ${INCLUDED_AI_CHECKS_PER_MONTH.pro.toLocaleString("en-US")} a month.` : "Code rules are free and instant, so no cap is needed."}</p>
           </fieldset>
         ) : null}
       </div>

@@ -95,7 +95,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "OpenAI, or the AI key you add",
     place: "United States (OpenAI)",
     eu: "no",
-    note: "Only the run text a check or question needs, and only when you run one.",
+    note: "The run text a check or question needs, when you run one or switch on automatic checks. Ask AI, the dashboard assistant, error explanations and plain-words search can go through OpenCode, which can be outside the EU. Search by meaning sends the first message of the runs it searches, always to OpenAI.",
   },
   {
     what: "Sign-in protection",

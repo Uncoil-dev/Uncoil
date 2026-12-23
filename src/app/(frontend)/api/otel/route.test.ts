@@ -792,8 +792,11 @@ test("LiveKit steps that are not repeats stay: a failed try, and a model node an
     step("failed-try", "llm", "llm_request_run", {}, { status: { code: 2, message: "overloaded" } }),
     step("own-node", "turn", "llm_node", { "gen_ai.request.model": "local" }),
     step("hidden-words", "session", "user_turn", { "gen_ai.request.model": "nova-3", "lk.stt.events": '[{"type": "final_transcript", "transcript_length": 12}]' }),
+    step("failed-check", "session", "voicemail_check", {}, { status: { code: 2, message: "timed out" } }),
+    step("failed-tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price" }, { status: { code: 2, message: "down" } }),
   ]);
-  assert.deepEqual(Object.keys(sent), ["llm", "failed-try", "own-node", "hidden-words"]);
+  assert.deepEqual(Object.keys(sent), ["llm", "failed-try", "own-node", "hidden-words", "failed-check", "failed-tool"]);
+  assert.deepEqual([sent["failed-check"].modelId, sent["failed-tool"].modelId], ["voicemail_check", ""]);
 });
 
 test("a model request LiveKit dropped does not make a healthy call read as one that gave up", async () => {

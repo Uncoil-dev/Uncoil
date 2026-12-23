@@ -175,7 +175,7 @@ test("steps are deleted by the plan and window a project has right before the de
     { projectId: "longer", planTier: "enterprise", retentionDays: 60 },
     { projectId: "shorter", planTier: "free", retentionDays: 7 },
     { projectId: "same", planTier: "free" },
-  ];
+  ].map((project) => ({ ...project, hasKeptRuns: true }));
   await runRetention("secret", NOW);
   // A window that got shorter still uses the 30 days the job started with.
   assert.deepEqual(callsOf("analytics"), [["analytics", ["shorter", "same"], 30, [{ projectId: "shorter", runId: "kept-shorter" }, { projectId: "same", runId: "kept-same" }]]]);
@@ -192,4 +192,18 @@ test("one analytics delete covers at most 200 projects, so their settings fit in
   g.__pages = { start: { projects: Array.from({ length: 450 }, (_, i) => ({ projectId: `p${i}`, planTier: "free" })), continueCursor: null } };
   await runRetention("secret", NOW);
   assert.deepEqual(callsOf("analytics").map((call) => (call[1] as string[]).length), [200, 200, 50]);
+});
+
+test("a run kept after the job listed its project is named in the delete", async () => {
+  g.__pages = { start: { projects: [{ projectId: "a", planTier: "free", hasKeptRuns: false }, { projectId: "b", planTier: "free", hasKeptRuns: true }], continueCursor: null } };
+  // Both people press Keep between the list and the delete.
+  const kept: Record<string, string[]> = { a: [], b: ["earlier"] };
+  g.__current = () => {
+    kept.a.push("just kept");
+    kept.b.push("also just kept");
+    return [{ projectId: "a", planTier: "free", hasKeptRuns: true }, { projectId: "b", planTier: "free", hasKeptRuns: true }];
+  };
+  g.__kept = ({ projectId }) => ({ runIds: kept[projectId], continueCursor: null });
+  await runRetention("secret", NOW);
+  assert.deepEqual(callsOf("analytics"), [["analytics", ["a", "b"], 30, [{ projectId: "a", runId: "just kept" }, { projectId: "b", runId: "earlier" }, { projectId: "b", runId: "also just kept" }]]]);
 });

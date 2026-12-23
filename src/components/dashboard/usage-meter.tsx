@@ -5,10 +5,11 @@ import { ArrowRight } from "lucide-react";
 
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
-import { pricingCheckoutHref } from "@/lib/billing-links";
+import { pricingCheckoutHref, type PaidPlan } from "@/lib/billing-links";
 import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, enforcedSpanLimit, hasNoSpanCap, usageLevel, usageSentence, type DayUsage, type UsageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useDayUsage } from "@/hooks/use-day-usage";
+import { useUpgradePlan } from "@/hooks/use-upgrade-plan";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 const STATUS: Record<UsageLevel, string> = {
@@ -35,13 +36,14 @@ export function UsageMeter({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
   const usage = useMonthlyUsage(projectId, isAuthenticated);
   const day = useDayUsage(projectId, usage?.planTier);
+  const next = useUpgradePlan(projectId, usage?.planTier);
   const { canPay, known } = useProjectAccess(projectId);
 
   if (!usage || !known) return <div className="h-44 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
-  return <UsageMeterView refused={!canPay} usage={usage} day={day} projectId={projectId} />;
+  return <UsageMeterView refused={!canPay} usage={usage} day={day} projectId={projectId} next={usage.paidByOwner ? null : next} />;
 }
 
-export function UsageMeterView({ usage, day, projectId, refused = false }: { refused?: boolean; usage: { spans: number; planTier: string; truncated?: boolean; paidByOwner?: boolean }; day?: DayUsage | null; projectId?: string }) {
+export function UsageMeterView({ usage, day, projectId, next, refused = false }: { refused?: boolean; usage: { spans: number; planTier: string; truncated?: boolean }; next?: PaidPlan | null; day?: DayUsage | null; projectId?: string }) {
   const tier = usage.planTier;
   const plan = planById(tier as PlanId);
   if (hasNoSpanCap(tier)) {
@@ -64,7 +66,6 @@ export function UsageMeterView({ usage, day, projectId, refused = false }: { ref
   const fill = Math.min(100, (usage.spans / hard) * 100);
   const includedAt = (included / hard) * 100;
   const warnAt = includedAt * 0.8;
-  const next = usage.paidByOwner ? null : tier === "free" ? "pro" : tier === "pro" ? "team" : null;
   const left = Math.max(0, hard - usage.spans);
 
   return (

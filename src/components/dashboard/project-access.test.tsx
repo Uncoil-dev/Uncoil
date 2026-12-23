@@ -7,6 +7,7 @@ type Access = { canChange: boolean; canAdmin: boolean; canPay: boolean };
 const state = vi.hoisted(() => ({ access: undefined as Access | null | undefined, usage: undefined as { spans: number; planTier: string; projects: number; trialAvailable: boolean } | undefined }));
 const answers: Record<string, unknown> = {
   "projects:getProjectManagementSummary": { project: { planTier: "free" }, totals: { totalCostUsd: 0, totalRuns: 0, totalSpans: 0, failedRuns: 0 } },
+  "projects:onlyTeamCovers": false,
   "projects:getProjectById": { name: "Bot", planTier: "free", apiKeyStatus: "paused" },
   "billing:getMyPlan": { hasCustomer: true, hasSubscription: false, trialAvailable: true },
   "aiChecks:summary": { planTier: "pro", monthlyLimit: 100, dailyLimit: null, usedThisMonth: 1, usedToday: 1, topupChecksLeft: 0, level: 5_000, alerts: true, aiOn: true, aiPaused: false, returnsPaused: false, days: [], topups: [] },
@@ -56,7 +57,7 @@ import { PromptManagement } from "./prompt-management";
 import { PlaygroundWorkspace } from "./prompts/playground-workspace";
 import { PromptsWorkspace } from "./prompts/prompts-workspace";
 import { SpendGuardSettings } from "./spend-guard-settings";
-import { UpgradeToPro } from "./tracing/ask-ai-panel";
+import { UpgradeLink } from "./tracing/ask-ai-panel";
 import { BatchBar } from "./tracing/batch-bar";
 import { ShareChoice } from "./tracing/saved-views";
 import { LockedRange } from "./tracing/time-range-picker";
@@ -136,7 +137,7 @@ describe("pages leave out what the person may not do", () => {
     ["banner", <UpgradeBanner key="p" projectId="p" />],
     ["usage meter", <UsageMeter key="p" projectId="p" />],
     ["account usage tab", <ProjectUsage key="p" projectId="p" name="Bot" tier="free" />],
-    ["Ask AI answer", <UpgradeToPro key="p" projectId="p" />],
+    ["Ask AI answer", <UpgradeLink key="p" projectId="p" />],
   ] as const)("tells people who can't pay who can, instead of the checkout link in the %s", (_name, page) => {
     state.usage = { spans: 50_000, planTier: "free", projects: 1, trialAvailable: true };
     const refused = show(page, admin);

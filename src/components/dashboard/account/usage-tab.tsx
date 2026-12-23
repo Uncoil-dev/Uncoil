@@ -13,6 +13,7 @@ import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, h
 import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useDayUsage } from "@/hooks/use-day-usage";
+import { useUpgradePlan } from "@/hooks/use-upgrade-plan";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 const LABEL = { ok: "On track", warn: "Getting close", over: "Over your plan", blocked: "New data paused" } as const;
@@ -27,7 +28,7 @@ export function ProjectUsage({ projectId, name, tier }: { projectId: string; nam
   const { canPay, known } = useProjectAccess(projectId);
   const day = useDayUsage(projectId, usage ? tier : undefined);
   const plan = planById(tier as PlanId);
-  const next = tier === "free" ? "pro" : tier === "pro" ? "team" : null;
+  const next = useUpgradePlan(projectId, tier);
   const monthLevel = usage ? usageLevel(usage.spans, tier) : "ok";
   const dayFirst = dayLimitComesFirst(monthLevel, day);
   const level = dayFirst ? dayUsageLevel(day) : monthLevel;

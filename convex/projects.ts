@@ -942,6 +942,21 @@ export const myAccess = query({
   },
 });
 
+/**
+ * True for a workspace's creator on a project a teammate made there: Pro covers only what its payer made, so checkout
+ * takes nothing below Team from them. Upgrade buttons read this to offer a plan that works.
+ */
+export const onlyTeamCovers = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return false;
+    const owner = projectOwner(project);
+    return Boolean(owner && owner !== identity.subject && project.clerkOrgId) && (await workspaceCreator(ctx, project.clerkOrgId!)) === identity.subject;
+  },
+});
+
 /** The project as an admin's settings page shows it. Null for anyone who is not an admin. */
 export const getProjectSettings = query({
   args: { projectId: v.id("projects") },

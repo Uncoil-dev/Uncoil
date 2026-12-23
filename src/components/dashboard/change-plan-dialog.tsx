@@ -66,6 +66,8 @@ type Props = {
   usedSpans?: number;
   trialDays: number;
   hasSubscription: boolean;
+  /** A teammate made this project, so Pro would not cover it and is not on offer. */
+  byTeammate: boolean;
   onPortal: () => void;
 };
 
@@ -74,7 +76,10 @@ const PICKS: { id: PickablePlan; name: string; line: string }[] = [
   { id: "enterprise", name: "Enterprise", line: "Volume, retention and self-hosting." },
 ];
 
-export function ChangePlanDialog({ open, onOpenChange, current, initial, initialInterval, projectId, usedSpans, trialDays, hasSubscription, onPortal }: Props) {
+/** The plans to pick from. Pro is left out where checkout would refuse it. */
+export const planPicks = (current: PickablePlan, byTeammate: boolean) => PICKS.filter((plan) => plan.id !== "pro" || !byTeammate || current === "pro");
+
+export function ChangePlanDialog({ open, onOpenChange, current, initial, initialInterval, projectId, usedSpans, trialDays, hasSubscription, byTeammate, onPortal }: Props) {
   const [picked, setPicked] = useState<PickablePlan>(initial);
   const [interval, setBilling] = useState<BillingInterval>(initialInterval);
   const [pending, setPending] = useState(false);
@@ -120,7 +125,7 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
               ))}
             </div>
             <div role="radiogroup" aria-label="Plans" className="flex flex-col gap-2">
-              {PICKS.map((plan) => {
+              {planPicks(current, byTeammate).map((plan) => {
                 const on = plan.id === picked;
                 const price = plan.id === "enterprise" ? "Custom" : plan.id === "free" ? "Free" : `${formatPrice(monthlyPrice(planById(plan.id), interval))} / month`;
                 return (

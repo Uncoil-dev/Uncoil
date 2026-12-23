@@ -186,6 +186,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           usedSpans={usage?.spans}
           trialDays={account && !account.trialAvailable ? 0 : TRIAL_DAYS}
           hasSubscription={account?.hasSubscription ?? false}
+          byTeammate={byTeammate}
           onPortal={() => void openBillingPortal(projectId)}
         />
       ) : null}

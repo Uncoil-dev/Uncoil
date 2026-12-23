@@ -121,7 +121,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
   const free = (project?.planTier ?? "free") === "free";
   const suggested = (SUGGESTED_QUESTIONS as readonly string[]).includes(question);
   if (project && free && !suggested) {
-    return NextResponse.json({ error: "Asking your own questions is part of Pro. The four ready-made questions stay free.", upgrade: true }, { status: 402 });
+    return NextResponse.json({ error: "Asking your own questions is part of Pro and Team. The four ready-made questions stay free.", upgrade: true }, { status: 402 });
   }
   const run = await convex.query(api.agentRuns.getByRunIdForViewer, { projectId: projectId as Id<"projects">, runId }).catch(() => null);
   if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 });

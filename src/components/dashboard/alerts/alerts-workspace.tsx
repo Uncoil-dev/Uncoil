@@ -265,7 +265,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
           </div>
         </>
       )}
-      {needsPlan ? <UpgradePrompt feature="Alerts" plan="pro" trial={trialAvailable} projectId={projectId} onClose={() => setCreating(false)}>Get told by email or Slack the moment your agent fails, slows down or costs too much.</UpgradePrompt> : null}
+      {needsPlan ? <UpgradePrompt feature="Alerts" trial={trialAvailable} projectId={projectId} onClose={() => setCreating(false)}>Get told by email or Slack the moment your agent fails, slows down or costs too much.</UpgradePrompt> : null}
       {creating && canChange && data && data.planTier !== "free" ? <AlertRuleForm projectId={projectId} defaultEmail={session?.user?.email ?? ""} onClose={() => setCreating(false)} /> : null}
     </div>
   );

@@ -12,6 +12,7 @@ import { dayLimitComesFirst, dayUsageLevel, dayUsageSentence, hasNoSpanCap, usag
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useLatePayment } from "@/components/dashboard/late-payment-notice";
 import { useDayUsage } from "@/hooks/use-day-usage";
+import { useUpgradePlan } from "@/hooks/use-upgrade-plan";
 import { useMonthlyUsage, type MonthlyUsage } from "@/hooks/use-monthly-usage";
 
 type HeldHistory = NonNullable<NonNullable<MonthlyUsage>["heldHistory"]>;
@@ -52,7 +53,8 @@ function SpanLimitBanner({ projectId, usage }: { projectId: string; usage: NonNu
   const day = useDayUsage(projectId, usage.planTier);
   // Someone with an open payment already has a plan, so an upgrade would be refused. The payment notice says what to do.
   const late = useLatePayment();
-  if (late || hasNoSpanCap(usage.planTier)) return null;
+  const next = useUpgradePlan(projectId, usage.planTier);
+  if (late || hasNoSpanCap(usage.planTier) || next === undefined) return null;
   const plan = planById(usage.planTier as PlanId);
   const monthLevel = usageLevel(usage.spans, usage.planTier);
   const daySentence = dayLimitComesFirst(monthLevel, day) ? dayUsageSentence(day, new Date()) : null;
@@ -60,7 +62,6 @@ function SpanLimitBanner({ projectId, usage }: { projectId: string; usage: NonNu
   if (level === "ok") return null;
   const ratio = usage.spans / plan.spanLimit;
 
-  const next = usage.planTier === "free" ? "pro" : usage.planTier === "pro" ? "team" : null;
   // Checkout only takes the person who pays, so the upgrade link waits until we know it is them.
   const hideUpgrade = next !== null && !canPay;
   const over = level !== "warn";

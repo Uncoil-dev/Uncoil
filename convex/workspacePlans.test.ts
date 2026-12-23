@@ -282,6 +282,18 @@ test("only the person who made the project or the workspace can pay for a projec
   expect([await buttons(s.mate, "member"), await buttons(s.boss, "owner"), await buttons(s.second, "owner")]).toEqual([false, true, false]);
 });
 
+test("only the workspace's creator is offered Team instead of Pro, and only on a teammate's project", async () => {
+  const s = await setup();
+  const onlyTeam = (id: string, role: string, projectId: Id<"projects">) => s.inAcme(id, role).query(api.projects.onlyTeamCovers, { projectId });
+  expect(await onlyTeam(s.boss, "owner", s.ids.mate)).toBe(true);
+  expect(await onlyTeam(s.boss, "owner", s.ids.boss)).toBe(false);
+  expect(await onlyTeam(s.mate, "member", s.ids.mate)).toBe(false);
+  expect(await onlyTeam(s.second, "admin", s.ids.mate)).toBe(false);
+  expect(await s.alone(s.boss).query(api.projects.onlyTeamCovers, { projectId: s.ids.bossOwn })).toBe(false);
+  // Someone who cannot open the project learns nothing about it.
+  expect(await s.alone(s.boss).query(api.projects.onlyTeamCovers, { projectId: s.ids.mateOwn })).toBe(false);
+});
+
 test("the delete box says a plan is left only when it covers nothing else, teammates' projects included", async () => {
   const s = await setup();
   await s.pay(s.boss, "team");

@@ -168,7 +168,7 @@ export function AiChecksBillingView({ canAdmin = true, summary, projectId, forSa
               {levels.map((level) => <option key={level} value={level}>{level === 0 ? "None, plan only" : `+${n(level)} a month · ${dollars(AI_CHECK_LEVEL_PRICES[level])}/mo`}</option>)}
             </select>
           ) : (
-            <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">Monthly levels come with Pro or Team. <Link href="/pricing" className="text-[#E6E9EE] underline">See plans</Link></p>
+            <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">Monthly levels come with Pro or Team. <Link href={`/dashboard/${projectId}/billing`} className="text-[#E6E9EE] underline">See plans</Link></p>
           )}
           <p className="mt-2 font-mono text-[11px] leading-relaxed text-[#8B93A1]">Paid up front each month. {shop ? "A higher level is charged in full and starts once paid; a lower one" : "A lower level"} applies right away with no refund.</p>
         </div>

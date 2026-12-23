@@ -5,7 +5,7 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 const overview = { rules: [] as unknown[], planTier: "pro", now: 0, history: [] as unknown[], quietHours: null, canChange: true };
 
 vi.mock("convex/react", () => ({
-  useQuery: (fn: FunctionReference<"query">) => (getFunctionName(fn) === "alertRules:overview" ? overview : undefined),
+  useQuery: (fn: FunctionReference<"query">) => ({ "alertRules:overview": overview, "projects:onlyTeamCovers": false })[getFunctionName(fn)],
   useMutation: () => async () => null,
   useAction: () => async () => null,
 }));

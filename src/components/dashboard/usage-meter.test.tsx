@@ -13,9 +13,9 @@ vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: ()
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => usage.month }));
 vi.mock("@/hooks/use-day-usage", () => ({ useDayUsage: () => usage.day }));
 
-const refusedMeter = () => renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans: 49_999, planTier: "free" }, projectId: "p1", refused: true }));
+const refusedMeter = () => renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans: 49_999, planTier: "free" }, next: "pro", projectId: "p1", refused: true }));
 const render = (spans: number, planTier: string) =>
-  renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans, planTier }, projectId: "p1" }));
+  renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans, planTier }, next: planTier === "free" ? "pro" : "team", projectId: "p1" }));
 
 describe("UsageMeterView remaining spans", () => {
   it("uses the singular when one span is left", () => {
@@ -39,7 +39,7 @@ describe("UsageMeterView remaining spans", () => {
 
 describe("Free daily cap", () => {
   const day = (used: number, refused = false): DayUsage => ({ used, limit: 10_000, refused });
-  const meter = (used: number, refused = false) => renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans: 10_008, planTier: "free" }, day: day(used, refused), projectId: "p1" }));
+  const meter = (used: number, refused = false) => renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans: 10_008, planTier: "free" }, next: "pro", day: day(used, refused), projectId: "p1" }));
   const banner = (spans: number, used: number) => {
     usage.month = { ...usage.month, spans };
     usage.day = day(used);

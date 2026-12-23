@@ -1,0 +1,102 @@
+import { convexTest } from "convex-test";
+import { beforeEach, expect, test, vi } from "vitest";
+import schema from "../../../../../convex/schema";
+
+type Row = { spanId: string; runId: string; spanType: string; toolName: string; traceName: string; input: string; output: string; costUsd: number; latencyMs: number; errorType: string; errorMessage: string; tags: string[]; createdAt: string };
+const services = vi.hoisted(() => ({ convex: null as unknown, stored: [] as Row[], claims: new Map<string, string>() }));
+vi.mock("next/server", () => ({ after: () => undefined }));
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
+vi.mock("@/lib/tinybird", () => ({ ingestSpanRows: async (rows: Row[]) => void services.stored.push(...rows), getStoredUsage: async () => [] }));
+vi.mock("@/lib/inngest", () => ({ inngest: { send: async () => undefined } }));
+vi.mock("@/lib/transactional-email", () => ({ sendTransactionalEmail: async () => undefined }));
+vi.mock("@/lib/redis-cache", () => {
+  const allowed = async () => ({ allowed: true, used: 0, remaining: 100, retryAfterSeconds: 0 });
+  return {
+    consumeBatchLimit: allowed, consumeRateLimit: allowed, reserveQuota: allowed, returnRateLimit: async () => undefined, setStrings: async () => undefined,
+    getStrings: async (keys: string[]) => keys.map((key) => services.claims.get(key) ?? null),
+    claimOnce: async (key: string, _ttl: number, value = "1") => !services.claims.has(key) && Boolean(services.claims.set(key, value)),
+    updateString: async (_key: string, _ttl: number, change: (current: null) => string) => void change(null),
+    extendClaim: async (key: string) => Boolean(services.claims.set(key, "1")), releaseClaim: async (key: string) => void services.claims.delete(key),
+  };
+});
+process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
+process.env.EVALUATION_INTERNAL_SECRET = "server-secret-for-tests";
+const { GET, POST } = await import("./retell/route");
+const { hashApiKey } = await import("@/lib/api-keys");
+
+let t: ReturnType<typeof convexTest>;
+let key = "";
+let count = 0;
+async function project(scope?: "full" | "ingest") {
+  key = `uncoil_sk_live_eu_voice_${++count}`;
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Calls", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: hashApiKey(key), apiKeyStatus: "active", apiKeyScope: scope }));
+}
+beforeEach(async () => {
+  t = convexTest(schema, import.meta.glob("../../../../../convex/**/*.ts"));
+  Object.assign(services, { convex: t, stored: [], claims: new Map() });
+  await project("ingest");
+});
+
+const START = Date.UTC(2026, 11, 1, 9);
+const spoken = (role: string, content: string, start: number, end: number) => ({ role, content, words: [{ word: content, start, end }] });
+/** Shaped like the call object in Retell's webhook and get-call reference. */
+const analyzed = (result: { content: string; successful: boolean }, last = "You're booked for Tuesday at 10.") => ({
+  event: "call_analyzed",
+  call: {
+    call_id: "call_a1b2", call_type: "phone_call", agent_id: "agent_1", agent_name: "Fjord Dental booking line", agent_version: 3, direction: "inbound", call_status: "ended",
+    from_number: "+4712345678", to_number: "+4787654321", start_timestamp: START, end_timestamp: START + 30_000, disconnection_reason: "user_hangup",
+    transcript_with_tool_calls: [
+      spoken("agent", "Hi, how can I help?", 0.2, 2), spoken("user", "Can I come in Tuesday at 10?", 3, 5),
+      { role: "tool_call_invocation", tool_call_id: "t1", name: "book_slot", type: "custom", arguments: '{"day":"Tuesday","time":"10:00"}' },
+      { role: "tool_call_result", tool_call_id: "t1", ...result }, spoken("agent", last, 9, 12),
+    ],
+    call_analysis: { call_summary: "The caller booked Tuesday at 10.", call_successful: true, user_sentiment: "Positive" }, call_cost: { combined_cost: 7.5 }, latency: { e2e: { p50: 900 } },
+  },
+});
+const send = (body: unknown, query = `?key=${key}`, headers = {}) => POST(new Request(`https://uncoil.test/api/webhooks/retell${query}`, { method: "POST", headers, body: JSON.stringify(body) }) as never);
+const run = () => services.stored.find((row) => row.traceName === "Fjord Dental booking line")!;
+
+test("a booking that failed behind a 200 fails the call, although the agent and Retell both say it worked", async () => {
+  const response = await send(analyzed({ content: '{"success":false,"message":"Slot already taken"}', successful: true }), `?key=${key}&client=Fjord%20Dental`);
+
+  expect(response.status).toBe(202);
+  expect(services.stored).toHaveLength(4);
+  expect(run()).toMatchObject({ runId: "retell_call_a1b2", spanType: "error", errorType: "SaidDoneButFailed", costUsd: 0.075, latencyMs: 30_000, tags: ["retell", "client:Fjord Dental"] });
+  expect(run().errorMessage).toBe("The agent told the caller it was done, but book_slot failed: Slot already taken");
+  expect(services.stored.find((row) => row.toolName === "book_slot")).toMatchObject({ spanType: "error", errorMessage: "Slot already taken", createdAt: new Date(START + 5000).toISOString() });
+  expect(services.stored.find((row) => row.output.startsWith("You're booked"))).toMatchObject({ input: "Can I come in Tuesday at 10?", spanType: "internal" });
+  // The caller's number is not kept.
+  expect(JSON.stringify(services.stored)).not.toContain("12345678");
+});
+
+test("a booking that worked is a finished call", async () => {
+  await send(analyzed({ content: '{"success":true}', successful: true }));
+  expect(run()).toMatchObject({ spanType: "run_end", errorType: "", output: "The caller booked Tuesday at 10." });
+});
+
+test("a repeated webhook and the other events store nothing new", async () => {
+  const body = analyzed({ content: "ok", successful: true });
+  await send(body);
+  expect((await send(body)).status).toBe(202);
+  expect(await (await send({ ...body, event: "call_ended" })).json()).toEqual({ ok: true, ignored: true });
+  expect(services.stored).toHaveLength(4);
+});
+
+test("only a send-only key works in the address, any sending key works in the header", async () => {
+  await project("full");
+  const body = analyzed({ content: "ok", successful: true });
+  expect((await send(body)).status).toBe(403);
+  expect((await send(body, "")).status).toBe(401);
+  expect(services.stored).toHaveLength(0);
+  expect((await send(body, "", { authorization: `Bearer ${key}` })).status).toBe(202);
+});
+
+test("opening the address says which project it belongs to", async () => {
+  const open = (query: string) => GET(new Request(`https://uncoil.test/api/webhooks/retell${query}`) as never);
+  expect(await (await open(`?key=${key}`)).json()).toMatchObject({ ok: true, project: "Calls" });
+  expect((await open("?key=uncoil_sk_live_eu_wrong")).status).toBe(401);
+});
+
+test("a body that is no call is refused", async () => {
+  expect((await send("hello")).status).toBe(422);
+});

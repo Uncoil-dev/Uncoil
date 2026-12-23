@@ -263,6 +263,8 @@ export default defineSchema({
     failureCheck: v.optional(v.number()),
     // Epoch ms at which the run became failed; cleared when it recovers. Failed-run alerts count by this time.
     failedAt: v.optional(v.number()),
+    // Epoch ms at which the Failures page first marked the run's answer as possibly wrong. Alerts count by this time.
+    flaggedAt: v.optional(v.number()),
     // When the step that ended last ended. Tells whether a failed step was followed by a good one.
     lastStepEndedAt: v.optional(v.string()),
     // When that same step started and its exact end in nanoseconds, to order steps that end in the same millisecond.
@@ -305,9 +307,9 @@ export default defineSchema({
     projectId: v.id("projects"),
     environment: v.string(),
     start: v.number(),
-    minutes: v.array(v.object({ m: v.number(), runs: v.number(), failedRuns: v.number(), failedSteps: v.number(), costUsd: v.number(), maxSteps: v.number() })),
+    minutes: v.array(v.object({ m: v.number(), runs: v.number(), failedRuns: v.number(), failedSteps: v.number(), costUsd: v.number(), maxSteps: v.number(), flaggedRuns: v.optional(v.number()) })),
     // Up to three runs behind each kind of alert, highest first.
-    top: v.object({ failedRuns: topRunsValidator, failedSteps: topRunsValidator, cost: topRunsValidator, steps: topRunsValidator }),
+    top: v.object({ failedRuns: topRunsValidator, failedSteps: topRunsValidator, cost: topRunsValidator, steps: topRunsValidator, flaggedRuns: v.optional(topRunsValidator) }),
   })
     .index("by_projectId_and_start_and_environment", ["projectId", "start", "environment"])
     .index("by_start", ["start"]),
@@ -334,6 +336,7 @@ export default defineSchema({
       at: v.number(),
       runs: v.optional(v.number()),
       failedRuns: v.optional(v.number()),
+      flaggedRuns: v.optional(v.number()),
       failedSteps: v.optional(v.number()),
       costUsd: v.optional(v.number()),
       unknownSteps: v.optional(v.number()),
@@ -341,7 +344,7 @@ export default defineSchema({
       durationMs: v.optional(v.number()),
       durations: v.optional(v.number()),
       // The run's place in the lists of worst runs, and whether to take it out of the failed ones.
-      top: v.optional(v.object({ failedRuns: v.optional(v.number()), failedSteps: v.optional(v.number()), cost: v.optional(v.number()), steps: v.optional(v.number()) })),
+      top: v.optional(v.object({ failedRuns: v.optional(v.number()), failedSteps: v.optional(v.number()), cost: v.optional(v.number()), steps: v.optional(v.number()), flaggedRuns: v.optional(v.number()) })),
       dropFailed: v.optional(v.boolean()),
     })),
   }).index("by_projectId", ["projectId"]),
@@ -436,6 +439,7 @@ export default defineSchema({
       v.literal("max_steps_per_run"),
       v.literal("failed_runs_change_pct"),
       v.literal("cost_change_pct"),
+      v.literal("flagged_runs"),
     ),
     threshold: v.number(),
     windowMinutes: v.number(),

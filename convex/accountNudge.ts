@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
-import { internalAction, internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, type QueryCtx } from "./functions";
 import { siteBase } from "./alertMessages";
 import { ownedProjects } from "./billingAccounts";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";

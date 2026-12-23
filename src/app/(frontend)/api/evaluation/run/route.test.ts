@@ -60,16 +60,28 @@ describe("POST /api/evaluation/run", () => {
     expect((await response.json()).error).toBe(freeDayMessage("tests"));
   });
 
-  it("leaves the job queued and calls no model when the project's own connection can't be read", async () => {
+  it("marks the job failed with the reason and calls no model when the project's own connection can't be read", async () => {
     const model = vi.fn();
     vi.stubGlobal("fetch", model);
-    const mutation = vi.fn();
+    const mutation = vi.fn(async () => null);
     const query = vi.fn().mockResolvedValueOnce({ job: { prompt: "Answer" }, items: [{ _id: "i1", input: "hi" }], evaluators: [] }).mockRejectedValue(new Error("offline"));
     getAuthedConvexClient.mockResolvedValue({ query, mutation });
     const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
     vi.unstubAllGlobals();
     expect(response.status).toBe(409);
-    expect(mutation).not.toHaveBeenCalled();
+    const { error } = await response.json();
+    expect(mutation.mock.calls).toEqual([[expect.anything(), { projectId: "p1", jobId: "j1", status: "failed", error }]]);
+    expect(error).toBeTruthy();
     expect(model).not.toHaveBeenCalled();
+  });
+
+  it("marks the job failed when there is no model key to run it with", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "");
+    const mutation = vi.fn(async () => null);
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async (_name: unknown, args: object) => ("jobId" in args ? { job: { prompt: "Say hi" }, items: [], evaluators: [] } : null)), mutation });
+    const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(503);
+    expect(mutation.mock.calls).toEqual([[expect.anything(), expect.objectContaining({ status: "failed" })]]);
   });
 });

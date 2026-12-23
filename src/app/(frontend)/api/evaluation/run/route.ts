@@ -41,13 +41,18 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Offline evaluation job not found" }, { status: 404 });
   }
   if (!setup) return Response.json({ error: "Offline evaluation job not found" }, { status: 404 });
-  if (!setup.job.prompt) return Response.json({ error: "This job has no candidate prompt" }, { status: 422 });
+  /** Refuses to run the job and marks it failed with the reason. Nothing starts a queued job again, so it would look queued for good. */
+  const refuse = async (error: string, status: number) => {
+    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error }).catch(() => {});
+    return Response.json({ error }, { status });
+  };
+  if (!setup.job.prompt) return refuse("This job has no candidate prompt", 422);
   const prompt = setup.job.prompt;
   // The project's own model connection runs the answers and AI grades on its own key, outside the Free daily AI check limit.
   const { own, stop } = await openOwnConnection(convex, body.projectId as string);
-  if (stop) return stop;
+  if (stop) return refuse((await stop.json() as { error: string }).error, stop.status);
   const key = own?.apiKey ?? hostedKey("OPENAI_API_KEY");
-  if (!key) return Response.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
+  if (!key) return refuse(AI_DOWN_MESSAGE, 503);
   await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
   let failed = 0;
   try {

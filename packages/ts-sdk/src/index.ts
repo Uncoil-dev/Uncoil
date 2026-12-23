@@ -431,10 +431,12 @@ export const MAX_IN_FLIGHT_SPANS = 1_000;
 const MAX_OPEN_REQUESTS = 100;
 const MAX_OPEN_REQUESTS_PER_RUN = 16;
 /**
- * After a "too many requests" answer one request is open at a time, and one more for every this many spans Uncoil takes.
- * Everything open when the limit is reached is refused, and many refusals pause the key.
+ * Open requests per client after a "too many requests" answer, and how many spans Uncoil takes before one more is opened.
+ * Everything open when the limit is reached is refused, and many refusals pause a Free key, so a small limit starts at one.
  */
+const MAX_OPEN_REQUESTS_NEAR_LIMIT = 16;
 const SPANS_TAKEN_PER_EXTRA_REQUEST = 100;
+const SMALL_LIMIT_PER_MINUTE = 1_000;
 /** How often one span is offered again after "too many requests". After that it stays on disk for the next start. */
 const MAX_RATE_LIMIT_RETRIES = 10;
 /** The rate limit is counted per minute, so no pause for it needs to be longer. */
@@ -764,7 +766,8 @@ export class UncoilClient {
         return false;
       }
       this.pausedUntil = Date.now() + Math.min(pauseMs || 1000, MAX_RATE_LIMIT_PAUSE_MS);
-      this.maxOpen = 1;
+      const limit = Number(response.headers.get("X-RateLimit-Limit") || NaN);
+      this.maxOpen = limit < SMALL_LIMIT_PER_MINUTE ? 1 : MAX_OPEN_REQUESTS_NEAR_LIMIT;
       this.takenSinceGrowth = 0;
     }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.

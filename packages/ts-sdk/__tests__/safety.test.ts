@@ -331,7 +331,7 @@ describe("spans over the per-minute limit", () => {
       if (now - opened >= windowMs) { opened = now; used = 0; }
       if (++used <= limit) { host.ids.push(JSON.parse(init.body).spanId); return Response.json({ ok: true }, { status: 202 }); }
       host.refused++;
-      return Response.json({ code }, { status: 429, headers: { "Retry-After": String((opened + windowMs - now) / 1000) } });
+      return Response.json({ code }, { status: 429, headers: { "Retry-After": String((opened + windowMs - now) / 1000), "X-RateLimit-Limit": String(limit) } });
     }));
     return host;
   }
@@ -366,7 +366,10 @@ describe("spans over the per-minute limit", () => {
     limitedHost(100, 1500);
     expect(await client.flush()).toBe(true);
   });
-  it("open one request at a time after a refusal, and one more for every 100 spans taken", async () => {
+  it.each([
+    { limit: 300, afterRefusal: 2, laterOn: 4 }, // one request at a time, and one more for every 100 spans taken
+    { limit: 6_000, afterRefusal: 17, laterOn: 19 }, // a large limit is not paused for refusals, and needs more to keep up
+  ])("open fewer requests after a refusal from a limit of $limit", async ({ limit, afterRefusal, laterOn }) => {
     vi.useFakeTimers();
     try {
       let open = 0, most = 0, refuse = true;
@@ -375,7 +378,7 @@ describe("spans over the per-minute limit", () => {
         const status = refuse ? 429 : 202;
         await new Promise((resolve) => setTimeout(resolve, 10));
         open--;
-        return Response.json(status === 429 ? { code: "rate_limit_exceeded" } : { ok: true }, { status, headers: { "Retry-After": "30" } });
+        return Response.json(status === 429 ? { code: "rate_limit_exceeded" } : { ok: true }, { status, headers: { "Retry-After": "30", "X-RateLimit-Limit": String(limit) } });
       }));
       const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
       // One span in each of many runs, so the limit per run plays no part.
@@ -386,11 +389,11 @@ describe("spans over the per-minute limit", () => {
       refuse = false;
       most = 0;
       await vi.advanceTimersByTimeAsync(33_000);
-      expect(most).toBe(2);
+      expect(most).toBe(afterRefusal);
       expect(await client.flush(0)).toBe(true);
       await burst();
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(most).toBe(4);
+      expect(most).toBe(laterOn);
     } finally { vi.useRealTimers(); }
   });
   it("are given up on when the plan is used up", async () => {

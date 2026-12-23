@@ -26,6 +26,14 @@ describe("a tool result", () => {
     ["That slot is booked", "That slot is booked"],
     ["Internal Server Error", "Internal Server Error"],
     ["No available slots", "No available slots"],
+    ["This slot has already been taken.", "This slot has already been taken."],
+    ["There was an error booking the appointment", "There was an error booking the appointment"],
+    ["Appointment not created", "Appointment not created"],
+    ["404 Not Found", "404 Not Found"],
+    ['{"status":"not_booked"}', '{"status":"not_booked"}'],
+    ['{"errorMessage":"Bad date"}', "Bad date"],
+    ['{"message":"An error occurred while booking"}', "An error occurred while booking"],
+    ['{"statusCode":200,"body":"{\\"success\\":false,\\"message\\":\\"Closed\\"}"}', "Closed"],
   ])("%s is a failure although the platform saw status 200", (output, reason) => {
     expect(toolFailure(tool(output, "book_slot", true))).toBe(reason);
   });
@@ -34,6 +42,8 @@ describe("a tool result", () => {
     "Appointment booked for Tuesday at 11. 10:00 was not available.", "Your appointment is confirmed. Online rescheduling is not available within 24 hours.",
     "Message saved. Dr. Olsen is not available until Monday.", '{"success":true,"data":{"confirmed":false,"status":"pending"}}', '{"success":true,"error":"none"}',
     '{"success":true,"errors":{"email":null}}', '{"id":"b1","error":""}', "No appointment needed, walk in any time.",
+    "The table is booked for 4 at 19:00", "Reservation made for 4. Outdoor seating is not available.", '{"id":"b1","confirmed":false,"status":"pending"}',
+    '{"id":"evt_1","code":512,"status":"created"}', '{"error":{"code":0,"message":"success"}}', '{"id":"1","message":"Lead captured, no appointment requested"}',
   ])("%s is not a failure", (output) => {
     expect(toolFailure(tool(output))).toBeUndefined();
   });
@@ -63,6 +73,10 @@ describe("what the caller was left with", () => {
     expect(callOutcome([tool("Error: not available", name, false), says("Is there anything else?")]).failed).toBeUndefined();
   });
 
+  test("a tool that checks and books in one counts as a booking", () => {
+    expect(callOutcome([tool('{"success":false}', "check_and_book")]).failed).toBeDefined();
+  });
+
   test("a tool with a name that says nothing counts when the agent says it is done", () => {
     expect(callOutcome([tool('{"success":false}', "n8n_webhook"), says("You're booked for Tuesday.")]).failed?.claimed).toBe(true);
     expect(callOutcome([tool(undefined, "handoff_to_booker"), tool("ok"), says("You're booked for Tuesday.")]).failed).toBeUndefined();
@@ -76,6 +90,8 @@ describe("what the caller was left with", () => {
   test("a claim with no booking tool in the call is noted", () => {
     expect(callOutcome([says("Great, your appointment is confirmed.")]).claimedWithoutTool).toBe(true);
     expect(callOutcome([tool("ok"), says("Great, your appointment is confirmed.")]).claimedWithoutTool).toBe(false);
+    // Reading out an appointment that was looked up is no claim.
+    expect(callOutcome([tool('{"day":"Friday"}', "get_customer"), says("Your appointment is scheduled for Friday at 3.")]).claimedWithoutTool).toBe(false);
   });
 
   test.each([
@@ -88,7 +104,14 @@ describe("what the caller was left with", () => {
   test.each([
     "Once you're booked you get a text.", "You're not booked yet.", "Tuesday is fully booked.", "I'll book that now.", "I see you're scheduled for Friday, want to move it?",
     "I am unable to say you're booked.", "Your appointment will be confirmed by email.", "If that works, you're booked.",
+    "No appointment has been made.", "Sorry, the 10 o'clock appointment is booked. How about 11?", "I'll make sure your appointment is confirmed by a colleague.",
   ])("%s is not a claim", (text) => {
     expect(doneClaim(text)).toBeUndefined();
+  });
+
+  test("a very long turn is read quickly", () => {
+    const start = performance.now();
+    expect(doneClaim(`a${" ".repeat(200_000)}a`)).toBeUndefined();
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });

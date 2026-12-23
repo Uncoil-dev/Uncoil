@@ -15,6 +15,9 @@ type VapiReport = {
 /** Endings where Vapi, a provider or the phone line broke the call. A busy line, silence or voicemail is a normal ending. */
 const BROKEN = /error|fault|failed|assistant-not-|assistant-request-returned-(?:un|in|no-)|worker-shutdown|closed-websocket|call\.start\./;
 
+/** Vapi's own tools that only steer the call. */
+const CALL_CONTROL = /^(?:end_?call|dtmf|voicemail)/i;
+
 function vapiSteps(messages: VapiMessage[], startMs: number): VoiceStep[] {
   const steps: VoiceStep[] = [];
   const open = new Map<string, VoiceTool>();
@@ -23,7 +26,8 @@ function vapiSteps(messages: VapiMessage[], startMs: number): VoiceStep[] {
     const from = message.time ?? nowMs;
     if (message.role === "tool_calls") {
       for (const call of message.toolCalls ?? []) {
-        const tool: VoiceTool = { kind: "tool", name: asText(call.function?.name || call.name || call.type) || "tool", input: asText(call.function?.arguments), startMs: from, endMs: from };
+        const name = asText(call.function?.name || call.name || call.type) || "tool";
+        const tool: VoiceTool = { kind: "tool", name, input: asText(call.function?.arguments), startMs: from, endMs: from, readOnly: CALL_CONTROL.test(name) || undefined };
         steps.push(tool);
         if (call.id) open.set(call.id, tool);
       }
@@ -46,11 +50,12 @@ export function vapiCall(report: VapiReport): VoiceCall | null {
   const call = report.call;
   if (report.type !== "end-of-call-report" || !call?.id) return null;
   // The report's own timestamp stays the same when it is sent again, so a call without times is still stored once.
-  const endMs = ms(report.endedAt) ?? ms(call.endedAt) ?? report.timestamp ?? ms(call.createdAt) ?? Date.now();
+  const known = ms(report.endedAt) ?? ms(call.endedAt) ?? (report.timestamp || ms(call.createdAt));
+  const endMs = known ?? Date.now();
   const startMs = ms(report.startedAt) ?? ms(call.startedAt) ?? endMs;
   const reason = report.endedReason ?? "";
   return {
-    platform: "vapi", id: asText(call.id), agentName: asText(report.assistant?.name || call.assistant?.name || call.assistantId) || "Vapi assistant", startMs, endMs, endedReason: reason,
+    platform: "vapi", id: asText(call.id), agentName: asText(report.assistant?.name || call.assistant?.name || call.assistantId) || "Vapi assistant", startMs, endMs, untimed: known === undefined, endedReason: reason,
     platformError: BROKEN.test(reason) ? `Vapi ended the call: ${reason}` : undefined,
     costUsd: report.cost, summary: asText(report.analysis?.summary),
     steps: vapiSteps(report.artifact?.messages ?? [], startMs),

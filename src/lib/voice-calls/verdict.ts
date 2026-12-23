@@ -17,7 +17,9 @@ const wordsOf = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").toL
 export function toolKind(tool: VoiceTool): "read" | "action" | "unknown" {
   const words = wordsOf(tool.name);
   if (tool.readOnly || words.some((word) => READ_ANYWHERE.has(word))) return "read";
-  const first = words.find((word) => READ_WORDS.has(word) || ACTION_WORDS.has(word));
+  // "check_and_book" does both, so what follows "and" decides.
+  const after = words.slice(words.lastIndexOf("and") + 1);
+  const first = after.find((word) => READ_WORDS.has(word) || ACTION_WORDS.has(word));
   return first === undefined ? "unknown" : READ_WORDS.has(first) ? "read" : "action";
 }
 
@@ -36,37 +38,41 @@ function actionKind(name: string): Kind {
 
 // ─── Whether a tool worked, judged by its result ──────────────────
 
-const FAILED_STATUS = /^(?:error|failed|failure)$/i;
-const REFUSED_STATUS = /^(?:unavailable|rejected|declined|conflict|not[_ ]available)$/i;
-const EMPTY_ERROR = /^\W*(?:none|null|no|no errors?|false|n\/a|ok|0)?\W*$/i;
-const FAILED_TEXT = /^\W*(?:error|failed|failure|request failed|internal server error|bad gateway|service unavailable)\b|\bno result returned\b|\bHTTP(?: status)?(?: code)? [45]\d\d\b|\bstatus code:? [45]\d\d\b/i;
+const FAILED_STATUS = /^(?:error|fail|failed|failure)$/i;
+const REFUSED_STATUS = /^(?:unavailable|rejected|declined|conflict|not[_ ]\w+)$/i;
+const EMPTY_ERROR = /^\W*(?:none|null|no|no errors?|false|n\/a|ok|success|0)?\W*$/i;
+const FAILED_TEXT = /^\W*(?:error|failed|failure|request failed|internal server error|bad gateway|service unavailable|request timed out|(?:an |there was an )error (?:occurred|\w+ing)|[45]\d\d (?:not found|bad request|unauthorized|forbidden|conflict|internal))\b|\bno result returned\b|\bHTTP(?: status)?(?: code)? [45]\d\d\b|\bstatus code:? [45]\d\d\b/i;
 const REFUSED_TEXT = new RegExp([
   String.raw`^\W*(?:sorry\W+)?(?:(?:I|we)\s+)?(?:could not|couldn['’]t|cannot|can['’]t|unable to)\b`,
-  String.raw`\b(?:already (?:taken|booked)|no longer available|not available|unavailable)\b`,
-  String.raw`\b(?:slot|time|table|spot)(?: (?:is|was|has been))? (?:taken|booked)\b`,
-  String.raw`\bno (?:available |free |open )?(?:slots?|times?|tables?|appointments?)\b(?! (?:needed|required))`,
-  String.raw`\b(?:booking|appointment|reservation|request|transfer|message|sms|email|payment|cancellation)\b[^.!?]{0,40}\b(?:failed|could not be|couldn['’]t be|was not|wasn['’]t)\b`,
+  String.raw`\b(?:(?:already|already been) (?:taken|booked)|fully booked|no longer available|not available|unavailable)\b`,
+  String.raw`\b(?:slot|time|table|spot)(?: (?:is|was|has been))? (?:taken|booked(?! (?:for|under|in)\b))\b`,
+  String.raw`\bno (?:available |free |open )?(?:slots?|times?|tables?|appointments?|bookings?)\b(?! (?:needed|required|requested))|^\W*not (?:found|booked|created|possible|available)\b`,
+  String.raw`\b(?:booking|appointment|reservation|request|transfer|message|sms|email|payment|cancellation)\b[^.!?]{0,40}\b(?:failed|could not be|couldn['’]t be|was not|wasn['’]t|not (?:created|booked|made|sent|found))\b`,
 ].join("|"), "i");
 /** "Not booked", "already booked" and "that slot is booked" hold a success word without meaning success. */
-const NO_SUCCESS = /\b(?:not|n['’]t|never|cannot|unable to|already|fully|double|without)(?: be| been)?(?: successfully)? \w+|\b(?:that|this|the|requested) (?:slot|time|table|spot)(?: (?:is|was|has been))? booked|\bbooked by\b/gi;
-const WORKED_TEXT = /\b(?:ok|success|successful|successfully|booked|rebooked|scheduled|rescheduled|reserved|confirmed|saved|created|sent|updated|cancelled|canceled|done)\b/i;
+const NO_SUCCESS = /\b(?:not|n['’]t|never|cannot|unable to|already|fully|double|without)(?: be| been)?(?: successfully)? \w+|\b(?:that|this|the|requested) (?:slot|time|table|spot)(?: (?:is|was|has been))? booked(?! (?:for|under|in)\b)|\bbooked by\b/gi;
+const WORKED_TEXT = /\b(?:ok|success|successful|successfully|booked|rebooked|scheduled|rescheduled|reserved|confirmed|saved|created|sent|updated|cancelled|canceled|made|added|placed|captured|accepted|done)\b/i;
 
-const isFalse = (value: unknown) => value === false || typeof value === "string" && /^false$/i.test(value.trim());
-const isTrue = (value: unknown) => value === true || typeof value === "string" && /^true$/i.test(value.trim());
+const isFalse = (value: unknown) => value === false || value === 0 || typeof value === "string" && /^(?:false|no)$/i.test(value.trim());
+const isTrue = (value: unknown) => value === true || value === 1 || typeof value === "string" && /^(?:true|yes)$/i.test(value.trim());
 
+/** An error field that holds an error, and not "none", an empty list or a message that says success. */
 function filled(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(filled);
+  if (value !== null && typeof value === "object" && "message" in value) return filled(value.message);
   if (value !== null && typeof value === "object") return Object.values(value).some(filled);
   return typeof value === "string" ? !EMPTY_ERROR.test(value) : Boolean(value);
 }
 
 /** The result's own objects: the body, one level inside it, and each entry of a list. */
 function partsOf(text: string): Record<string, unknown>[] | undefined {
-  let value: unknown;
-  try { value = JSON.parse(text); } catch { return undefined; }
-  const objects = (item: unknown) => (Array.isArray(item) ? item : [item]).filter((part): part is Record<string, unknown> => part !== null && typeof part === "object" && !Array.isArray(part));
+  const parse = (json: string): unknown => { try { return JSON.parse(json); } catch { return undefined; } };
+  const value = parse(text);
+  // Some servers put the real answer inside as text that is JSON again.
+  const read = (item: unknown) => (typeof item === "string" && /^\s*[{[]/.test(item) ? parse(item) : item);
+  const objects = (item: unknown) => [read(item)].flat().filter((part): part is Record<string, unknown> => part !== null && typeof part === "object" && !Array.isArray(part));
   const top = objects(value);
-  return value !== null && typeof value === "object" ? [...top, ...top.flatMap((part) => [part.result, part.data, part.body].flatMap(objects))] : undefined;
+  return value !== null && typeof value === "object" ? [...top, ...top.flatMap((part) => [part.result, part.data, part.body, part.output].flatMap(objects))] : undefined;
 }
 
 function textFailed(text: string, action: boolean) {
@@ -79,9 +85,11 @@ function partFailed(part: Record<string, unknown>, action: boolean): boolean | u
   if ([part.success, part.ok, part.booked].some(isTrue)) return false;
   const status = typeof part.status === "string" ? part.status : "";
   const code = Number(part.statusCode ?? part.status_code ?? part.code ?? part.status);
-  if (code >= 400 && code < 600 || filled(part.error) || filled(part.errors) || FAILED_STATUS.test(status) || action && (isFalse(part.confirmed) || REFUSED_STATUS.test(status))) return true;
+  if (filled(part.error) || filled(part.errors) || filled(part.errorMessage) || isTrue(part.isError) || FAILED_STATUS.test(status) || action && REFUSED_STATUS.test(status)) return true;
+  if (WORKED_TEXT.test(status) || /^pending/i.test(status)) return false;
+  if (code >= 400 && code < 600 || action && isFalse(part.confirmed)) return true;
   const texts = [part.message, part.result, part.output, part.detail].filter((value): value is string => typeof value === "string");
-  return texts.some((value) => textFailed(value, action)) || (WORKED_TEXT.test(status) ? false : undefined);
+  return texts.some((value) => textFailed(value, action)) || undefined;
 }
 
 /**
@@ -99,7 +107,7 @@ export function toolFailure(tool: VoiceTool): string | undefined {
   if (tool.succeeded !== false && !failedPart && (parts || !textFailed(text, action))) return undefined;
   const part = failedPart ?? parts?.[0];
   const error = part?.error;
-  const detail = [error && typeof error === "object" ? (error as { message?: unknown }).message : error, part?.message, part?.reason, part?.result, part?.detail]
+  const detail = [error && typeof error === "object" ? (error as { message?: unknown }).message : error, part?.errorMessage, part?.message, part?.reason, part?.result, part?.detail]
     .find((value) => typeof value === "string" && !EMPTY_ERROR.test(value));
   return (typeof detail === "string" ? detail : text || "The tool failed without a message").slice(0, ERROR_LIMIT);
 }
@@ -116,12 +124,16 @@ const DONE_CLAIM = new RegExp([
   String.raw`^\W*(?:(?:great|perfect|okay|ok|alright|awesome|all)\W+)?${DONE}\W*$`,
 ].join("|"), "i");
 /** Before a claim, these turn it into a condition, a denial, or something the agent looked up. */
-const NOT_DONE = /\b(?:if|once|when|before|until|unless|after|not|unable|can(?:['’]t|not)|isn['’]t|haven['’]t|couldn['’]t|see|says?|looks like|shows?)\b/i;
+const NOT_DONE = /\b(?:if|once|when|before|until|unless|after|no|not|nothing|only|sorry|unfortunately|existing|make sure|unable|can(?:['’]t|not)|isn['’]t|haven['’]t|couldn['’]t|see|says?|looks like|shows?)\b/i;
+
+/** An agent's turn is a few sentences; anything longer is cut before it is searched. */
+const CLAIM_LIMIT = 5000;
 
 /** What an agent turn says is done ("any" for "you're all set"), or undefined when it claims nothing. English only. */
 export function doneClaim(text: string): Kind | undefined {
+  const flat = text.slice(0, CLAIM_LIMIT).replace(/\s+/g, " ");
   // "10 a.m. is" is one sentence, so a full stop ends one only before a capital letter.
-  for (const sentence of text.replace(/\bbefore (?:you go|I let you go|we hang up)\b/gi, "").split(/(?<=[!?]|\.(?=\s+\p{Lu}))\s+/u)) {
+  for (const sentence of flat.replace(/\bbefore (?:you go|I let you go|we hang up)\b/gi, "").split(/(?<=[!?]|\.(?= \p{Lu})) /u)) {
     const match = DONE_CLAIM.exec(sentence);
     if (!match) continue;
     const upTo = sentence.slice(0, match.index + match[0].length).split(/,? \b(?:but|so)\b /i).at(-1)!;
@@ -155,5 +167,9 @@ export function callOutcome(steps: VoiceStep[]): Outcome {
     if (!claimed && !(action && reason) || !action && !reason) return [];
     return [{ name: tool.name, reason: reason ?? "no result came back before the call ended", claimed, index }];
   });
-  return { failed: failures.find((failure) => failure.claimed) ?? failures[0], claimedWithoutTool: tools.length === 0 && claims.some((claim) => claim.kind !== "any") };
+  return {
+    failed: failures.find((failure) => failure.claimed) ?? failures[0],
+    // After a lookup, "your appointment is on Friday" may just be read out, so no claim is noted there.
+    claimedWithoutTool: !steps.some((step) => step.kind === "tool" && !step.readOnly) && claims.some((claim) => claim.kind !== "any"),
+  };
 }

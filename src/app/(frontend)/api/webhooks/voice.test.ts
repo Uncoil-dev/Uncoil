@@ -106,7 +106,7 @@ test("a client's name never loses a call, and opening the address shows the name
 });
 
 test("a call that never connected has no time, and is stored once when it is sent again", async () => {
-  const failed = { event: "call_analyzed", call: { call_id: "nodial", agent_name: "Nord", disconnection_reason: "dial_failed" } };
+  const failed = { event: "call_analyzed", call: { call_id: "nodial", agent_name: "Nord", disconnection_reason: "dial_failed", start_timestamp: null } };
   await send(failed);
   await new Promise((resolve) => setTimeout(resolve, 5));
   await send(failed);

@@ -18,7 +18,7 @@ const clip = (value: string | undefined, max: number) => (value ?? "").slice(0, 
 export function scrub(text: string) {
   return text
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
-    .replace(/(?:uncoil_sk_live_|sk-|Bearer\s+)[A-Za-z0-9_\-.]{8,}/g, "[key]");
+    .replace(/(?:(?:uncoil|tracify)_sk_live_|sk-|Bearer\s+)[A-Za-z0-9_\-.]{8,}/g, "[key]");
 }
 
 // Ids that change on every request (Convex request ids and document ids, uuids, long hex) must not make each repeat look new.

@@ -11,7 +11,7 @@ const UNTIMED_SECONDS = 24 * 60 * 60;
 
 /** The client's name as a tag. Tags are split on commas, so one becomes a space. A call is never refused over its label. */
 function clientName(url: URL) {
-  return (url.searchParams.get("client") ?? "").normalize("NFC").replace(/[,\p{Cc}\s]+/gu, " ").trim().slice(0, 60).trim() || undefined;
+  return (url.searchParams.get("client") ?? "").normalize("NFC").replace(/[,\p{Cc}\s]+/gu, " ").trim().match(/^.{0,60}/u)?.[0].trim() || undefined;
 }
 
 /** The time a call without one was first received, so that sending it again does not make a second run. */
@@ -72,8 +72,9 @@ export async function receiveCall(request: NextRequest, read: (body: Record<stri
   }
   if (!spans) {
     // A wrong key should show on the first event, not when the first call has ended.
-    const found = await projectFor(url, key);
-    return "error" in found ? found.error : Response.json({ ok: true, ignored: true });
+    // Only a key that isn't found goes through the full check: platforms send many events, and that check has a limit per minute.
+    const found = await lookupProjectByKeyHash(hashApiKey(key)) ? undefined : await projectFor(url, key);
+    return found && "error" in found ? found.error : Response.json({ ok: true, ignored: true });
   }
 
   return storeSpans(new Request(new URL("/api/otel", url), {

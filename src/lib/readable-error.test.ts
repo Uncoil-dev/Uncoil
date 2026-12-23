@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dropCutWords, readableError } from "./readable-error.ts";
+import { dropCutWords, readableError, shortError } from "./readable-error.ts";
 
 const cases: Array<[string, string, string]> = [
   ["plain JSON error", '422 Unprocessable Entity: {"error":"order_id is required"}', "order_id is required"],
@@ -88,4 +88,17 @@ test("never shows part of a secret that a very long error was cut through", () =
   }
   const long = `Traceback (most recent call last):\n${"  frame\n".repeat(2000)}RuntimeError: ran out of retries`;
   assert.equal(readableError(dropCutWords(ends(long))), "RuntimeError: ran out of retries");
+});
+
+test("a long error keeps what a caller was told, and never shows half a private value", () => {
+  const claim = "The agent told the caller it was done.";
+  for (const secret of ["john.doe@example.com", "4111 1111 1111 1111"]) {
+    for (let at = 215; at < 275; at++) {
+      const short = shortError(`${"calendar offline ".repeat(20).slice(0, at)} ${secret} was refused by the calendar, try again later. ${claim}`);
+      assert.ok(short.endsWith(claim) && short.length <= 300);
+      assert.ok(!short.includes("john.doe") && !short.includes("4111"), `${at}: ${short}`);
+    }
+  }
+  assert.equal(shortError("x".repeat(400)), "x".repeat(300));
+  assert.equal(shortError(`Slot taken. ${claim}`), `Slot taken. ${claim}`);
 });

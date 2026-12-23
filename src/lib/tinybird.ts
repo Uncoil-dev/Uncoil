@@ -1092,9 +1092,14 @@ export type FailureImpactRow = {
   costUsd: number; wastedAfterFailureUsd: number; avgTimeToFailMs: number; previousRuns: number;
 };
 
+/** One run behind a failure type. `stepId` is the step that shows the failure (empty when no single step does), `evidence` why it got the type. */
+export type FailureRun = { failureType: string; runId: string; startedAt: string; status: string; endUserId: string; stepId: string; evidence: string; costUsd: number };
+/** Newest runs listed for each failure type. */
+export const FAILURE_RUNS_PER_TYPE = 25;
+
 /**
  * Impact of each failure type between `fromMs` and `toMs`, with the run count for the period of the same length
- * just before it, and runs per hour (spans up to two days) or per day for each type. The row with an empty
+ * just before it, runs per hour (spans up to two days) or per day for each type, and its newest runs. The row with an empty
  * failureType holds runs with no failure type (most of them did not fail), so shares can be taken of all runs.
  * `pending` counts the runs these figures do not cover yet.
  */
@@ -1116,7 +1121,7 @@ async function readFailureImpact(projectId: string, fromMs: number, toMs: number
   const cur = `createdAt >= ${at(fromMs)}`;
   const bucket = span <= 2 * 86_400_000 ? "toStartOfHour(createdAt)" : "toStartOfDay(createdAt)";
   const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
-  const [types, series, pending] = await Promise.all([
+  const [types, series, runs, pending] = await Promise.all([
     // Aliases differ from the column names: ClickHouse would otherwise read `replied` inside a later aggregate as the alias.
     tinybirdRows<Record<string, string | number>>(`
       SELECT failureType, countIf(${cur}) AS runCount, countIf(${cur} AND status = 'failed') AS failedRunCount, countIf(${cur} AND status = 'recovered') AS recoveredRuns,
@@ -1128,6 +1133,9 @@ async function readFailureImpact(projectId: string, fromMs: number, toMs: number
     tinybirdRows<{ bucket: string; failureType: string; runs: string | number }>(`
       SELECT ${bucket} AS bucket, failureType, count() AS runs FROM run_labels FINAL
       WHERE ${scope} AND ${cur} AND failureType != '' GROUP BY bucket, failureType ORDER BY bucket, failureType`),
+    tinybirdRows<{ failureType: string; runId: string; startedAt: string; status: string; endUserId: string; evidenceSpanId: string; evidence: string; costUsd: string | number }>(`
+      SELECT failureType, runId, toString(createdAt) AS startedAt, status, endUserId, evidenceSpanId, evidence, costUsd FROM run_labels FINAL
+      WHERE ${scope} AND ${cur} AND failureType != '' ORDER BY createdAt DESC, runId LIMIT ${FAILURE_RUNS_PER_TYPE} BY failureType`),
     readPendingLabels(projectId, fromMs, toMs),
   ]);
   return {
@@ -1138,6 +1146,7 @@ async function readFailureImpact(projectId: string, fromMs: number, toMs: number
       wastedAfterFailureUsd: num(row.wastedCost), avgTimeToFailMs: num(row.meanTimeToFail), previousRuns: num(row.previousRunCount),
     })),
     series: series.map((row) => ({ bucket: String(row.bucket), failureType: row.failureType, runs: num(row.runs) })),
+    runs: runs.map(({ evidenceSpanId, ...row }): FailureRun => ({ ...row, stepId: evidenceSpanId, costUsd: num(row.costUsd) })),
   };
 }
 

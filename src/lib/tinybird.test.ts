@@ -232,7 +232,7 @@ test("failureImpact creates the missing labels table or column and reads again i
     return oldLayout ? new Response("Code: 47. DB::Exception: Unknown expression identifier `steps`. (UNKNOWN_IDENTIFIER)", { status: 404 }) : Response.json({ data: [] });
   };
   calls.length = 0;
-  const empty = { types: [], series: [], pending: { runs: 0, failed: 0, ready: 0 } };
+  const empty = { types: [], series: [], runs: [], pending: { runs: 0, failed: 0, ready: 0 } };
   assert.deepEqual(await failureImpact("p", 0, 86_400_000), empty);
   oldLayout = true;
   assert.deepEqual(await failureImpact("p", 0, 86_400_000), empty);

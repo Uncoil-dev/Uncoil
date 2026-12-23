@@ -46,6 +46,14 @@ export function redactSecrets(value: string) {
   return redactString(redactKnownShapes(safe.replace(SOLID_RUN, "$1…")));
 }
 
+const CALENDAR_DATE = /(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/g;
+
+/** Masks digits that may be a card or phone number. Dates such as 2024-12-06 stay, because a wrong date is often why a run failed. Any other digit beside them masks the whole match. */
+function maskUnlessDates(match: string) {
+  const rest = match.replace(CALENDAR_DATE, "d");
+  return rest !== match && /^d(?:[ -]+d)*[ -]*$/.test(rest) ? match : "[redacted-number]";
+}
+
 function redactKnownShapes(value: string) {
   return value
     .replace(/uncoil_sk_[a-z0-9_]+/gi, "[redacted-key]")
@@ -55,8 +63,8 @@ function redactKnownShapes(value: string) {
     .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[redacted-key]")
     .replace(/\b(?:gh[pousr]_|xox[abprs]-|sk_live_|rk_live_|pk_live_)[A-Za-z0-9_-]{10,}/g, "[redacted-key]")
     .replace(/(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth(?:orization)?|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi, "$1[redacted]")
-    .replace(/\b(?:\d[ -]?){13,19}\b/g, "[redacted-number]")
-    .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, "[redacted-number]")
+    .replace(/\b(?:\d[ -]?){13,19}\b/g, maskUnlessDates)
+    .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, maskUnlessDates)
     .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
 }
 

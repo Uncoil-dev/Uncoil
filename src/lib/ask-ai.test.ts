@@ -248,3 +248,8 @@ test("a wrong-answer question on a clean run names the price the tool returned, 
   assert.match(result.answer, /^No step reported an execution error\..*Possible wrong answer, not confirmed: s1 returned "\{"price":"\$49\.00"\}" and the final answer says "That item costs \$19\."/);
   assert.deepEqual(result.stepIds, ["price", "answer"]);
 });
+
+test("dates stay readable for the model, and digits beside a date are still masked", () => {
+  for (const text of ["due 2024-12-06", "signed_up >= '2026-11-01' AND signed_up < '2026-12-01'", "2024-12-01 2024-12-31"]) assert.equal(redactSecrets(text), text);
+  for (const text of ["2024-12-06 415 555 0132", "2024-12-06 41555501", "2024-12-0699", "2024-13-06", "+2024-12-06", "2012-10-15 4111 1111 1111 1111"]) assert.doesNotMatch(redactSecrets(text), /\d{2}/, text);
+});

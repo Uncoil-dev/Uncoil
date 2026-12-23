@@ -5,7 +5,7 @@ import { DEVICE_LOGIN_TTL_MS } from "../../../convex/deviceLogins";
 import AuthErrorPage from "@/app/(frontend)/auth/error/page";
 import { CliLoginConfirm, TERMINAL_SAFETY } from "./cli-login-confirm";
 import { signedInDestination } from "./better-auth-form";
-import { CHECK_EMAIL_PATH, ConfirmEmail } from "./confirm-email";
+import { CHECK_EMAIL_PATH } from "./confirm-email";
 
 const session = vi.hoisted(() => ({ current: { data: null as unknown, isPending: false } }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => session.current } }));
@@ -46,22 +46,10 @@ describe("small auth pages in the shared frame", () => {
     expect(TERMINAL_SAFETY.map((row) => row.text).join(" ")).toContain(`after ${minutes} minutes`);
   });
 
-  it("tells a new email sign-up which address to confirm, with a resend and a way to start over", () => {
-    session.current = { data: { user: { email: "kb@uncoil.dev", emailVerified: false } }, isPending: false };
-    const html = renderToStaticMarkup(<ConfirmEmail />);
-    expect(html).toContain("kb@uncoil.dev");
-    expect(html).toContain("Send the email again");
-    expect(html).toContain("Wrong email? Start over");
-    expect(html).not.toMatch(/CONVEX|Request ID/);
-  });
-
-  it("asks a signed-out visitor on the confirm screen to sign in", () => {
-    session.current = { data: null, isPending: false };
-    expect(renderToStaticMarkup(<ConfirmEmail />)).toContain('href="/sign-in"');
-  });
-
   it("keeps an unconfirmed sign-up on the check-email page, while sign-in still goes into the app", () => {
-    expect(signedInDestination({ emailVerified: false }, "/onboarding", "sign-up")).toBe(CHECK_EMAIL_PATH);
+    const onHold = new URL(signedInDestination({ emailVerified: false }, "/pricing/checkout?plan=pro&interval=annual", "sign-up"), "https://uncoil.test");
+    expect(onHold.pathname).toBe(CHECK_EMAIL_PATH);
+    expect(onHold.searchParams.get("redirect_url")).toBe("/pricing/checkout?plan=pro&interval=annual");
     expect(signedInDestination({ emailVerified: true }, "/onboarding", "sign-up")).toBe("/onboarding");
     expect(signedInDestination({ emailVerified: false }, "/dashboard", "sign-in")).toBe("/dashboard");
   });

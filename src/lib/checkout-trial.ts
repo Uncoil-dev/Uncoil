@@ -50,7 +50,7 @@ export function checkoutPanelCopy(input: CheckoutPanelInput, base: string): Chec
     return {
       eyebrow: "Payment received",
       heading: "Thank you. You're all set.",
-      detail: "Higher limits are live now. Stripe emailed your receipt; you can also manage your plan below.",
+      detail: "Higher limits are live now. Your receipt comes by email from Link, Stripe's checkout service. You can manage your plan below.",
       steps,
     };
   }

@@ -4,6 +4,7 @@ import type { Doc } from "./_generated/dataModel";
 import { recordAlert } from "./alerts";
 import { isJobAuthorized } from "./retention";
 import { roleCanChange } from "./memberRoles";
+import { isServerAuthorized } from "./serverAuth";
 
 function orgOf(identity: unknown) {
   const id = identity as { orgId?: unknown; org_id?: unknown };
@@ -141,11 +142,15 @@ export const explanation = query({
   },
 });
 
-/** Keeps the first explanation written for a group; later ones return the saved one, so a group costs one AI call. */
+/**
+ * Keeps the first explanation written for a group; later ones return the saved one, so a group costs one AI call.
+ * The whole team reads the stored text, so it is kept only when the web server sends it (any member may be the first to
+ * open a group) or the caller may edit. Anyone else gets their text back unsaved, so the page still shows an answer.
+ */
 export const saveExplanation = mutation({
-  args: { projectId: v.id("projects"), signature: v.string(), cause: v.string(), fix: v.string() },
+  args: { projectId: v.id("projects"), signature: v.string(), cause: v.string(), fix: v.string(), serverSecret: v.optional(v.string()) },
   returns: explanationShape,
-  handler: async (ctx, { projectId, signature, cause, fix }) => {
+  handler: async (ctx, { projectId, signature, cause, fix, serverSecret }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(projectId);
@@ -157,6 +162,7 @@ export const saveExplanation = mutation({
       .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", explanationKey(signature)))
       .first();
     if (existing) return { cause: existing.cause, fix: existing.fix };
+    if (!isServerAuthorized(serverSecret) && !roleCanChange(project, identity)) return { cause, fix };
     await ctx.db.insert("errorGroupExplanations", { projectId, signature: explanationKey(signature), cause, fix, createdAt: Date.now() });
     return { cause, fix };
   },

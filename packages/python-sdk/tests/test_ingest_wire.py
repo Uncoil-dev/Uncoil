@@ -295,8 +295,9 @@ def test_a_long_queue_ends_well_before_a_container_is_killed():
 class LimitedServer:
     """Takes ``limit`` spans per window like the ingest route, then answers 429 until the window is over."""
 
-    def __init__(self, limit, window, code="rate_limit_exceeded"):
+    def __init__(self, limit, window, code="rate_limit_exceeded", latency=0.0):
         import time
+        self.pause, self.latency = time.sleep, latency
         self.now, self.limit, self.window, self.code = time.monotonic, limit, window, code
         self.lock, self.opened, self.used = threading.Lock(), 0.0, 0
         self.ids, self.refused = [], 0
@@ -310,9 +311,14 @@ class LimitedServer:
             self.used += 1
             if self.used <= self.limit:
                 self.ids.append(json["spanId"])
-                return httpx.Response(202)
-            self.refused += 1
-            return httpx.Response(429, headers={"Retry-After": str(self.window - (now - self.opened))}, json={"code": self.code})
+                accepted = True
+            else:
+                accepted, self.refused = False, self.refused + 1
+            wait = self.window - (now - self.opened)
+        if accepted:
+            self.pause(self.latency)
+            return httpx.Response(202)
+        return httpx.Response(429, headers={"Retry-After": str(wait), "X-RateLimit-Limit": str(self.limit)}, json={"code": self.code})
 
 
 def limited_client(server, spool):
@@ -330,9 +336,48 @@ def test_steps_over_the_per_minute_limit_wait_and_each_arrives_once(tmp_path):
         client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
     assert client.flush(20)
     assert sorted(server.ids) == sorted(ids)
-    assert server.refused <= 4 * client.MAX_SENDERS  # waiting spans do not keep knocking, which would pause a Free key
+    # Waiting spans do not keep knocking, which would pause a Free key: one burst, then one request open at a time.
+    assert server.refused <= client.MAX_SENDERS + 4
     assert [e.code for e in seen] == ["rate_limited"]
     assert list(tmp_path.iterdir()) == []
+
+
+def test_no_step_is_held_back_while_newer_ones_go_out_after_a_refusal(tmp_path):
+    server = LimitedServer(limit=60, window=1.0, latency=0.005)
+    client, _ = limited_client(server, str(tmp_path))
+    for i in range(200):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(20)
+    sent = [int(span_id[1:]) for span_id in server.ids]
+    overtaken = max(sum(later > step for later in sent[:place]) for place, step in enumerate(sent))
+    assert overtaken <= 4 * client.MAX_SENDERS
+
+
+def test_a_small_limit_leaves_one_request_open_at_a_time_after_a_refusal(tmp_path):
+    server = LimitedServer(limit=5, window=0.2)
+    client, _ = limited_client(server, str(tmp_path))
+    for i in range(10):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(20) and server.refused
+    assert client._max_open == 1
+
+
+def test_a_large_limit_keeps_all_senders_after_a_refusal(tmp_path):
+    from uncoil import SMALL_LIMIT_PER_MINUTE
+    server = LimitedServer(limit=5, window=0.2)
+    client, _ = limited_client(server, str(tmp_path))
+    post = server.post
+
+    def post_with_large_limit(*args, **kwargs):
+        response = post(*args, **kwargs)
+        if response.status_code == 429:
+            response.headers["X-RateLimit-Limit"] = str(SMALL_LIMIT_PER_MINUTE)
+        return response
+    server.post = post_with_large_limit
+    for i in range(10):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(20) and server.refused
+    assert client._max_open == client.MAX_SENDERS
 
 
 def test_flush_returns_at_once_when_the_pause_is_longer_than_its_timeout(tmp_path):

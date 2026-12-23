@@ -78,9 +78,11 @@ export const send = internalAction({
       if (!(await ctx.runMutation(internal.failureEmail.claim, { projectId, now }))) return;
       const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("alerts", found.ownerId));
       const origin = siteBase(process.env.SITE_URL || "https://eu.cloud.uncoil.dev");
+      const content = { projectName: found.name, projectId, runId, message, cameBack, unsubscribe: link, origin };
       const result = await sendEmail({
         to: [email],
-        ...renderFailureEmail({ projectName: found.name, projectId, runId, message, cameBack, unsubscribe: link, origin }),
+        ...renderFailureEmail(content),
+        withoutRunText: renderFailureEmail({ ...content, hideError: true }),
         idempotencyKey: `failure-${projectId}-${now}`,
         headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
         // Leaves the last of the day's email allowance to sign-in mail: near the cap these go through the backup provider.

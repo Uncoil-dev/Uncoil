@@ -90,6 +90,7 @@ export function FirstRunPanel({
   run,
   failure,
   probeState,
+  voice = false,
 }: {
   projectName: string;
   projectId: string;
@@ -99,6 +100,8 @@ export function FirstRunPanel({
   /** What broke in a failed run: undefined while it is being looked up, null when it could not be found. */
   failure?: FirstFailure | null;
   probeState: ProbeState;
+  /** A phone agent has no code or .env file, so the hints about those stay away. */
+  voice?: boolean;
 }) {
   if (run?.status === "failed") return <FailedRun projectId={projectId} elapsed={elapsed} run={run} failure={failure} />;
   if (run) {
@@ -130,7 +133,7 @@ export function FirstRunPanel({
     );
   }
 
-  const hint = hintFor(elapsed, probeState);
+  const hint = voice ? null : hintFor(elapsed, probeState);
   return (
     <div className="border border-[#1F242C] bg-[#0E1115] px-5 py-4 text-[#E6E9EE]" role="status" aria-live="polite">
       <div className="flex items-center gap-4">

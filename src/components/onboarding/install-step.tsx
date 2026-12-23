@@ -31,7 +31,7 @@ export function InstallStep() {
   const [projectId, setProjectId] = useState("");
   const [fallbackName, setFallbackName] = useState(FALLBACK_PROJECT_NAME);
   const [apiKey, setApiKey] = useState("");
-  const [startOn, setStartOn] = useState<"agent" | "manual">("agent");
+  const [startOn, setStartOn] = useState<ReturnType<typeof startingSetupMethod>>("agent");
   const capturedFirstTrace = useRef(false);
   const { data: session } = authClient.useSession();
   const region = getUncoilRegion(getDeploymentRegion());
@@ -123,16 +123,17 @@ export function InstallStep() {
 
   const projectReady = !projectId || onboardingState === null ? "fail" : onboardingState === undefined ? "checking" : "pass";
 
-  const listening = (
+  // The connection test and the usual causes are about code and .env files. A phone agent has neither, and its first call takes minutes to arrive.
+  const listening = (voice: boolean) => (
     <>
-      <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} />
-      <ConnectionCheck apiKey={liveKey} projectReady={projectReady} elapsed={elapsed} probeState={probeState} onProbeState={setProbeState} />
+      <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} voice={voice} />
+      {voice ? null : <ConnectionCheck apiKey={liveKey} projectReady={projectReady} elapsed={elapsed} probeState={probeState} onProbeState={setProbeState} />}
       {!projectId ? (
         <div className="border border-[#1F242C] bg-[#0E1115] p-4 font-sans text-[13px] leading-5 text-[#8B93A1]">
           Project context is no longer available in this browser session. Create a project again to listen for your first run.
         </div>
       ) : null}
-      <WaitingChecklist elapsed={elapsed} />
+      {voice ? null : <WaitingChecklist elapsed={elapsed} />}
       <WaitingLinks elapsed={elapsed} projectId={projectId} />
     </>
   );
@@ -143,9 +144,9 @@ export function InstallStep() {
   return projectId ? (
     <>
       <EmailSetupCard projectId={projectId} lang={onboardingState?.onboardingSdk === "typescript" ? "typescript" : "python"} />
-      <QuickstartGuide projectId={projectId} apiKey={liveKey} startOn={startOn} aside={listening} />
+      <QuickstartGuide projectId={projectId} apiKey={liveKey} startOn={startOn} aside={(method) => listening(method === "voice")} />
     </>
   ) : (
-    <div className="max-w-xl space-y-4">{listening}</div>
+    <div className="max-w-xl space-y-4">{listening(false)}</div>
   );
 }

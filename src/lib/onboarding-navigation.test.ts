@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearOneTimeApiKey, setOneTimeApiKey } from "@/lib/onboarding-client-state";
-import { CODING_AGENT_SETUP_PATH, continueSetupHref, getOnboardingHref, getStoredOnboardingProjectId, homePathForProject, startingSetupMethod } from "./onboarding-navigation";
+import { CODING_AGENT_SETUP_PATH, VOICE_SETUP_PATH, continueSetupHref, getOnboardingHref, getStoredOnboardingProjectId, homePathForProject, startingSetupMethod } from "./onboarding-navigation";
 
 function createStorage() {
   const data = new Map<string, string>();
@@ -99,6 +99,8 @@ describe("getOnboardingHref", () => {
     expect(startingSetupMethod()).toBe("manual");
     open(CODING_AGENT_SETUP_PATH);
     expect(startingSetupMethod()).toBe("agent");
+    open(VOICE_SETUP_PATH);
+    expect(startingSetupMethod()).toBe("voice");
     // A terminal sign-in or a first run makes the page forget the key.
     open("/onboarding/install");
     clearOneTimeApiKey();

@@ -781,14 +781,14 @@ test("a JSON text cut off at any point is still read as JSON", () => {
 
 test("a text with encoded words past the limit is hidden whole", () => {
   for (const text of [`postgres://u:Vk3%2520${HIDDEN}@db/x`, `token%3D api_key%253a%2520${HIDDEN}`, `curl -u%20bob:Vk3%20${HIDDEN}`, `call 4155550143 my%20phone`, `a+b%2Bc ${HIDDEN}`]) {
-    for (const clean of [redactString, redactErrorText]) assert.equal(clean(text, undefined, { words: 0 }), "[REDACTED_SECRET]");
-    assert.deepEqual(redactRecord({ url: text, id: "order 7" }, undefined, 0, { words: 0 }), { url: "[REDACTED_SECRET]", id: "order 7" });
-    assert.equal(redactPayload({ url: text, id: "order 7" }, undefined, { words: 0 }), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
+    for (const clean of [redactString, redactErrorText]) assert.equal(clean(text, undefined, { ...encodedLimit(), words: 0 }), "[REDACTED_SECRET]");
+    assert.deepEqual(redactRecord({ url: text, id: "order 7" }, undefined, 0, { ...encodedLimit(), words: 0 }), { url: "[REDACTED_SECRET]", id: "order 7" });
+    assert.equal(redactPayload({ url: text, id: "order 7" }, undefined, { ...encodedLimit(), words: 0 }), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
   }
   // Nothing here is encoded, so it is cleaned as usual.
-  assert.equal(redactString("100% of order-7 is 1+2", undefined, { words: 0 }), "100% of order-7 is 1+2");
-  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { words: 1 }), "[REDACTED_SECRET]");
-  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { words: 2 }), "a%20bc.example d%20ef.example");
+  assert.equal(redactString("100% of order-7 is 1+2", undefined, { ...encodedLimit(), words: 0 }), "100% of order-7 is 1+2");
+  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 1 }), "[REDACTED_SECRET]");
+  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 2 }), "a%20bc.example d%20ef.example");
   const limit = encodedLimit();
   const before = limit.words;
   redactPayload({ rows: ["a%40b.example", "c%20d.example"] }, undefined, limit);
@@ -866,6 +866,20 @@ test("an error's type, message and stack trace follow the project's rules", () =
     errorType: "http_401", errorMessage: "[REDACTED_EMAIL] sent password=[REDACTED_SECRET]", stackTrace: "at login (a.ts:120:15)\nAuthorization: Bearer [REDACTED_TOKEN]",
   });
   assert.equal(redactError(error, ["email"]).errorMessage, `[REDACTED_EMAIL] sent password=${HIDDEN}`);
+});
+
+test("one very long encoded word counts by its size", () => {
+  const limit = { ...encodedLimit(), characters: 20 };
+  assert.equal(redactString("a%20bc.example", undefined, limit), "a%20bc.example");
+  assert.equal(redactString("a%20bc.example", undefined, limit), "[REDACTED_SECRET]");
+  // An encoded picture or JSON of ordinary size stays as sent.
+  const picture = `data:image/svg+xml,${encodeURIComponent('<path d="M1 2 L3 4"/>'.repeat(5_000))}`;
+  assert.equal(redactString(picture), picture);
+  for (const part of ["%2D4242424242424242a", "4155550143555%41", "jwt555|%25550e8400-e29b-41d4-a716-446655440000"]) {
+    const start = performance.now();
+    assert.equal(redactString(part.repeat(Math.ceil(4_000_000 / part.length))), "[REDACTED_SECRET]");
+    assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
+  }
 });
 
 test("secret scanning stays fast on hostile log text", () => {

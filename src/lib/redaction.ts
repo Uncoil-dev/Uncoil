@@ -65,10 +65,10 @@ const nothingToHide = (text: string) => text.length < MIN_SECRET || (PLAIN_WORDS
 // Text such as "item-42" or "env:prod" is too short for a number, a key or an email to fit.
 const SHORT_CODE = /^[\w:./ ,#-]{0,8}$/;
 
-/** How many more encoded words are checked one by one. */
-export type EncodedLimit = { words: number };
+/** How many more encoded words, and characters in them, are checked one by one. */
+export type EncodedLimit = { words: number; characters: number };
 /** Pass the same limit to every call for one request, so many short texts cost no more than one long text. */
-export const encodedLimit = (): EncodedLimit => ({ words: 20_000 });
+export const encodedLimit = (): EncodedLimit => ({ words: 20_000, characters: 1_000_000 });
 // `null` and not `undefined`, which would ask for a new limit.
 const NOT_ENCODED = null;
 
@@ -132,11 +132,12 @@ function redactEncoded(value: string, selected: RedactionRule[], reasons: boolea
     }
     if (decoded === word) return plain(word);
     if (decoded.length < MIN_SECRET) return word;
-    if (limit.words <= 0) {
+    if (limit.words <= 0 || limit.characters < word.length) {
       isPastLimit = true;
       return word;
     }
     limit.words--;
+    limit.characters -= word.length;
     // Forms write a space as a plus. In a cookie list or before a quoted value it cannot be part of the secret.
     decoded = decoded.replace(/;\+|[:=,]\+(?=["'`{[(])/g, (match) => `${match[0]} `);
     const once = hideSignature(clean(decoded));

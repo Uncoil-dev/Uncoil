@@ -205,6 +205,13 @@ export class UncoilClaudeAgent {
   private closeTurn() {
     if (!this.open) return;
     this.open.closed = true;
+    // A server that does not know costInRunTotal would price the turn and add it to the run's total. A known zero stops
+    // that; a server that knows the mark prices the turn anyway and takes it off the total.
+    const { data } = this.open.step;
+    if (data.costUsd === undefined) {
+      data.costUsd = 0;
+      data.metadata = { ...data.metadata, costKnown: true };
+    }
     this.open.step.finish(this.open.text, this.open.error, false, { endedAt: this.open.lastAt });
     this.open = undefined;
   }

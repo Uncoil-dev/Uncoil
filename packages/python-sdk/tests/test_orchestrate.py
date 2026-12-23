@@ -452,6 +452,26 @@ class TestUncoilClient:
         assert bodies[1]["incrementUsd"] == 0.2
 
     @patch(MOCK_TARGET)
+    def test_a_shared_cap_holds_on_an_older_server_that_adds_every_amount_it_allows(self, mock_http):
+        spent = [0.0]
+
+        def older_server(url, *args, **kwargs):
+            ok = MagicMock(status_code=200)
+            ok.json.return_value = {"allowed": True}
+            if url.endswith("/check-cost"):
+                total = spent[0] + kwargs["json"]["incrementUsd"]
+                if total > 0.05: ok.json.return_value = {"allowed": False, "reason": "maxCostPerRun", "currentCost": spent[0], "ceiling": 0.05}
+                else: spent[0] = total
+            return ok
+
+        mock_http.side_effect = older_server
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=0.05)
+        def one_call():  # each from a new client, like separate servers
+            UncoilClient(api_key="test-key").orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", calculate_cost=lambda r, m: 0.02, run_id="r1")
+        for _ in range(3): one_call()
+        with pytest.raises(CostCeilingExceeded): one_call()
+
+    @patch(MOCK_TARGET)
     def test_orchestrate_checks_once_without_an_estimate_then_records_the_real_cost(self, mock_http):
         bodies = []
 
@@ -467,7 +487,7 @@ class TestUncoilClient:
         policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=1, max_cost_per_day=1, max_cost_per_user_per_day=1)
         client.orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", calculate_cost=lambda r, m: 0.002, run_id="r1", end_user_id="alice")
         assert bodies == [
-            {"phase": "check", "runId": "r1", "incrementUsd": 0, "endUserId": "alice", "maxCostPerRun": 1, "maxCostPerDay": 1, "maxCostPerUserPerDay": 1},
+            {"phase": "check", "runId": "r1", "incrementUsd": 1e-9, "endUserId": "alice", "maxCostPerRun": 1, "maxCostPerDay": 1, "maxCostPerUserPerDay": 1},
             {"phase": "record", "runId": "r1", "incrementUsd": 0.002, "endUserId": "alice"},
         ]
 

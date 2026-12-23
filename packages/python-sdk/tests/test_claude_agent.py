@@ -65,8 +65,8 @@ def test_the_run_total_is_marked_as_including_its_model_calls():
     run(drain(UncoilClaudeAgent(client=recorder), stream(*two_block_run(), done())))
     calls = kinds(recorder, "llm_call")
     assert [(c["spanId"], c["output"], c["inputTokens"], c["outputTokens"]) for c in calls] == [("msg_1", "reading", 15, 5), ("msg_2", "done", 15, 5)]
-    # Ingest prices these from their tokens and takes that off the total.
-    assert all("costUsd" not in c and c["metadata"]["costInRunTotal"] for c in calls)
+    # A known zero, so a server that does not know the mark counts only the total. Others price the calls from their tokens.
+    assert all((c["costUsd"], c["metadata"]["costKnown"], c["metadata"]["costInRunTotal"]) == (0, True, True) for c in calls)
     root = recorder.sent[-1]
     assert (root["spanType"], root["costUsd"], root["metadata"]["costIncludesSteps"], root["metadata"]["reportedCostUsd"]) == ("run_end", 0.0123, True, 0.0123)
 

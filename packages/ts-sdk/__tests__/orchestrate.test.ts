@@ -472,6 +472,26 @@ describe("orchestrate: cost ceiling enforcement", () => {
     }
   });
 
+    it("holds a shared cap on an older server that adds every amount it allows", async () => {
+      let spent = 0;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        if (!String(url).endsWith("/check-cost")) return new Response("{}", { status: 200 });
+        const total = spent + (JSON.parse(String(init?.body)) as { incrementUsd: number }).incrementUsd;
+        if (total > 0.05) return Response.json({ allowed: false, reason: "maxCostPerRun", currentCost: spent, ceiling: 0.05 });
+        spent = total;
+        return Response.json({ allowed: true });
+      });
+      // Each call from a new client, like separate servers.
+      const oneCall = () => new UncoilClient({ apiKey: "k" }).orchestrate({
+        policy: { enforcementMode: "enforce", maxCostPerRun: 0.05, fallbackChain: [], retryPolicy: { maxAttempts: 1, backoffMs: 1, backoffMultiplier: 1, retryableErrors: [] } },
+        call: async () => "ok", model: "gpt-4o", calculateCost: () => 0.02, runId: "r1",
+      });
+      try {
+        for (let i = 0; i < 3; i++) await oneCall();
+        await expect(oneCall()).rejects.toThrow(CostCeilingError);
+      } finally { fetchSpy.mockRestore(); }
+    });
+
   it("checks without adding an estimate, then records the real cost for the same user", async () => {
     const client = makeClient();
     const restore = mockFetchForCostCheck({ ok: true, body: { allowed: true } });
@@ -486,7 +506,7 @@ describe("orchestrate: cost ceiling enforcement", () => {
       });
       const bodies = vi.mocked(globalThis.fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
       expect(bodies).toEqual([
-        { phase: "check", runId: "r1", incrementUsd: 0, endUserId: "alice", maxCostPerRun: 1, maxCostPerDay: 1, maxCostPerUserPerDay: 1 },
+        { phase: "check", runId: "r1", incrementUsd: 1e-9, endUserId: "alice", maxCostPerRun: 1, maxCostPerDay: 1, maxCostPerUserPerDay: 1 },
         { phase: "record", runId: "r1", incrementUsd: 0.002, endUserId: "alice" },
       ]);
     } finally {

@@ -1163,7 +1163,9 @@ class UncoilClient:
                 spent = self._own_spend.get(period, 0.0)
             if reason in limits and spent >= limits[reason] - ROUNDING_USD:
                 return {"allowed": False, "reason": reason, "currentCost": spent, "ceiling": limits[reason]}
-        return self._post_cost("check", run_id, 0, end_user_id, limits)
+        # Current servers read the counters and ignore the amount. Older ones add it and only refuse what goes past the cap,
+        # so a zero would still pass there once the cap is reached.
+        return self._post_cost("check", run_id, ROUNDING_USD, end_user_id, limits)
 
     def _record_cost(self, run_id: str, cost_usd: float, end_user_id: Optional[str]) -> None:
         """Add what a finished call cost to this client's own totals and to the counters every server shares."""
@@ -1173,7 +1175,13 @@ class UncoilClient:
                 self._own_spend[period] = self._own_spend.pop(period, 0.0) + cost_usd
                 if len(self._own_spend) > MAX_OWN_SPEND_PERIODS:
                     del self._own_spend[next(iter(self._own_spend))]
-        self._post_cost("record", run_id, cost_usd, end_user_id)
+        decision = self._post_cost("record", run_id, cost_usd, end_user_id)
+        if decision.get("allowed") is False:
+            # Only older servers refuse a record: they leave out the call that goes past the project's cap. Filling the
+            # counter up to that cap makes the next check stop, on every server that shares it.
+            left = float(decision.get("ceiling") or 0) - float(decision.get("currentCost") or 0) - ROUNDING_USD / 2
+            if left > 0:
+                self._post_cost("record", run_id, left, end_user_id)
 
     def _post_cost(self, phase: str, run_id: str, increment_usd: float, end_user_id: Optional[str], limits: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
         self._last_fail_open = False

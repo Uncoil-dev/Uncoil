@@ -46,8 +46,8 @@ describe("UncoilClaudeAgent", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]).toMatchObject({ spanId: "msg_1", output: "reading", inputTokens: 15, metadata: { costInRunTotal: true } });
     expect(calls[1]).toMatchObject({ spanId: "msg_2", output: "done", inputTokens: 15, metadata: { costInRunTotal: true } });
-    // Ingest prices these from their tokens and takes that off the total.
-    for (const call of calls) expect(call.costUsd).toBeUndefined();
+    // A known zero, so a server that does not know the mark counts only the total. Others price the calls from their tokens.
+    for (const call of calls) expect(call).toMatchObject({ costUsd: 0, metadata: { costKnown: true } });
     expect(records.at(-1)).toMatchObject({ spanType: "run_end", costUsd: 0.02, metadata: { costIncludesSteps: true, reportedCostUsd: 0.02 } });
   });
 

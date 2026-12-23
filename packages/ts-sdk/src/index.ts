@@ -1085,7 +1085,9 @@ export class UncoilClient {
       const currentCost = this.ownSpend.get(period) ?? 0;
       if (currentCost >= ceiling - ROUNDING_USD) return { allowed: false, reason, currentCost, ceiling };
     }
-    return this.postCost({ phase: "check", runId, incrementUsd: 0, endUserId, ...Object.fromEntries(caps.map(({ reason, ceiling }) => [reason, ceiling])) });
+    // Current servers read the counters and ignore the amount. Older ones add it and only refuse what goes past the cap,
+    // so a zero would still pass there once the cap is reached.
+    return this.postCost({ phase: "check", runId, incrementUsd: ROUNDING_USD, endUserId, ...Object.fromEntries(caps.map(({ reason, ceiling }) => [reason, ceiling])) });
   }
 
   /** Adds what a finished call cost to this client's own totals and to the counters every server shares. */
@@ -1096,7 +1098,12 @@ export class UncoilClient {
       this.ownSpend.set(period, total);
       if (this.ownSpend.size > MAX_OWN_SPEND_PERIODS) this.ownSpend.delete(this.ownSpend.keys().next().value as string);
     }
-    await this.postCost({ phase: "record", runId, incrementUsd: costUsd, endUserId });
+    const decision = await this.postCost({ phase: "record", runId, incrementUsd: costUsd, endUserId });
+    if (decision.allowed !== false) return;
+    // Only older servers refuse a record: they leave out the call that goes past the project's cap. Filling the
+    // counter up to that cap makes the next check stop, on every server that shares it.
+    const left = Number(decision.ceiling ?? 0) - Number(decision.currentCost ?? 0) - ROUNDING_USD / 2;
+    if (left > 0) await this.postCost({ phase: "record", runId, incrementUsd: left, endUserId });
   }
 
   private async postCost(body: Record<string, unknown>): Promise<CostDecision> {

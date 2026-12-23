@@ -235,6 +235,13 @@ test("rules: a refusal is not held against an answer that explains it, or that w
   assert.equal(after("cancel_order", '{"ok":false,"reason":"already_shipped"}', "Your order has been cancelled."), "Unconfirmed");
   assert.equal(after("book_meeting", '{"ok":false}', "I've booked your meeting.", tool("create_calendar_event", 2, { output: '{"id":"e1"}' })), "Completed");
   assert.equal(after("update_order_status", '{"ok":true}', "I've cancelled your order."), "Completed");
+  assert.equal(after("refund_payment", '{"error":"The capture has already been fully refunded."}', "This payment has been fully refunded. Your refund was processed on 3 May."), "Completed");
+  assert.equal(after("cancel_order", '{"error":"This order cannot be cancelled"}', "Your order has been cancelled."), "Unconfirmed");
+  assert.equal(after("send_email", '{"status":"bounced"}', "I've sent you the code by text instead.", tool("twilio_sms", 4, { output: '{"status":"queued"}' })), "Completed");
+  // Not lookups and not refusals, though parts of them look like it.
+  assert.equal(after("send_order_details", '{"ok":true}', "I've sent the order details to your email."), "Completed");
+  assert.equal(after("refund_charge", '{"amount_refunded":1500,"refunded":false,"status":"succeeded"}', "I've refunded $15.00 to your card."), "Completed");
+  assert.equal(after("cancel_and_refund", '{"cancelled":true,"refunded":false}', "I've cancelled your booking. The rate is non-refundable."), "Completed");
   // A model call's input repeats this run's own steps. That is not an earlier refund.
   const model: AskSpan = { spanId: "m", spanType: "llm", input: '[{"role":"tool","name":"issue_refund","content":"no"}]', output: "{}", createdAt: new Date(4000).toISOString() };
   assert.equal(after("issue_refund", "REFUSED: too old", "I've refunded $30 to your card.", model), "Unconfirmed");

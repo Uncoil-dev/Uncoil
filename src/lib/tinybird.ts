@@ -6,7 +6,7 @@ import { CLOSES_RUN, DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL,
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
-import { START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
+import { RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
@@ -297,13 +297,13 @@ export async function getStoredUsage(projectId: string, runIds: string[]) {
   return rows.map((row) => ({ ...row, inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens), costUsd: Number(row.costUsd) }));
 }
 
-/** Input, output and metadata of one stored span, for background jobs whose event carries only ids. */
+/** Input, output, metadata and tags of one stored span, for background jobs whose event carries only ids. */
 export async function getStoredSpanText(projectId: string, runId: string, spanId: string, streamSequence = 0) {
-  const sql = `SELECT input, output, metadata FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' AND spanId = '${sqlString(spanId)}' AND streamSequence = ${Math.max(0, Math.floor(Number(streamSequence) || 0))} LIMIT 1`;
+  const sql = `SELECT input, output, metadata, tags FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' AND spanId = '${sqlString(spanId)}' AND streamSequence = ${Math.max(0, Math.floor(Number(streamSequence) || 0))} LIMIT 1`;
   const res = await analyticsSql(sql);
   if (!res.ok) throw new Error(`Analytics query failed: ${res.status} ${await res.text()}`);
   const data = await res.json();
-  const row = (data.data as Array<{ input: string; output: string; metadata: string }>)[0];
+  const row = (data.data as Array<{ input: string; output: string; metadata: string; tags: string[] }>)[0];
   if (!row) return null;
   // Storage adds an internal start-time key to metadata; evaluators get the metadata as it was sent.
   if (!row.metadata.includes(START_MS)) return row;
@@ -468,7 +468,7 @@ export async function searchTraces(projectId: string, filters: TraceSearchFilter
       any(endUserId) AS endUserId,
       any(environment) AS environment,
       any(release) AS release,
-      any(traceName) AS traceName,
+      ${RUN_NAME} AS traceName,
       min(createdAt) AS startedAt,
       max(createdAt) AS lastSeenAt,
       count() AS spanCount,
@@ -646,7 +646,7 @@ export const INPUT_PREVIEW_EXPR = `substring(multiIf(countIf(parentSpanId = '' A
 
 const traceAggregate = (closedEarlier?: string) => `
   runId,
-  argMinIf(traceName, createdAt, traceName != '') AS traceName,
+  ${RUN_NAME} AS traceName,
   min(createdAt) AS startedAt,
   max(createdAt) AS lastSeenAt,
   ${DURATION_EXPR} AS durationMs,
@@ -1270,7 +1270,7 @@ function pathRunsSql(where: string, having = "", closedEarlier?: string) {
       SELECT * EXCEPT (ordered), arrayCompact(arrayMap(x -> x.2, arraySort((x, batch) -> (batch, x.2), ordered, ${PATH_BATCHES}))) AS full,
         arraySlice(full, 1, ${PATH_MAX_STEPS}) AS path, length(full) > ${PATH_MAX_STEPS} AS truncated
       FROM (
-        SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${runOutcomeSql(closedEarlier)},
+        SELECT runId, ${RUN_NAME} AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${runOutcomeSql(closedEarlier)},
           sum(costUsd) AS totalCostUsd, ${UNKNOWN_COST_STEPS}, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
           arraySort(groupArrayIf(tuple(toUnixTimestamp(createdAt) * 1000 + startMs, ${NODE_KEY}, parentSpanId = '', cityHash64(parentSpanId), latencyMs), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
           if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw) AS ordered
@@ -1361,10 +1361,10 @@ const PROMPT_ID = `lower(hex(cityHash64(trimBoth(replaceRegexpAll(replaceRegexpA
 
 /** One row per run: its agent, when it started, and the prompts its model steps were given. */
 function promptRunsSql(scope: string) {
-  return `SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt,
+  return `SELECT runId, ${RUN_NAME} AS agent, min(createdAt) AS startedAt,
       groupUniqArrayIf(tuple(promptId, stepName, preview), promptId != '') AS prompts
     FROM (
-      SELECT runId, traceName, createdAt, ${STEP_NAME} AS stepName, promptRaw, ${PROMPT_TEXT} AS promptText,
+      SELECT runId, traceName, spanId, parentSpanId, createdAt, ${STEP_NAME} AS stepName, promptRaw, ${PROMPT_TEXT} AS promptText,
         if(trimBoth(promptText) = '', '', ${PROMPT_ID}) AS promptId, substring(promptText, 1, 240) AS preview
       FROM (SELECT *, if(position(input, '"role"') > 0 OR position(input, '"instructions"') > 0 OR position(input, '"system"') > 0, ${PROMPT_RAW}, '') AS promptRaw FROM spans WHERE ${scope})
     ) GROUP BY runId`;
@@ -1659,7 +1659,7 @@ export async function traceAgentTable(projectId: string, filters: TraceListFilte
   const rows = await tinybirdRows<Record<keyof AgentRow, number | string>>(`
     SELECT name, count() AS runs, countIf(${FAILED_RUN}) AS failedRuns, sum(totalCostUsd) AS costUsd,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.99)(durationMs) AS p99DurationMs
-    FROM (SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS name, ${DURATION_EXPR} AS durationMs, ${runOutcomeSql(closedEarlier)}, sum(costUsd) AS totalCostUsd
+    FROM (SELECT runId, ${RUN_NAME} AS name, ${DURATION_EXPR} AS durationMs, ${runOutcomeSql(closedEarlier)}, sum(costUsd) AS totalCostUsd
       FROM ${uniqueSpans(where)} GROUP BY runId ${having}) AS agentRuns
     WHERE name != ''
     GROUP BY name ORDER BY runs DESC, name LIMIT ${Math.max(1, Math.floor(limit))}`);

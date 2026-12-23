@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
+from ._env_file import MASKED_KEY_FIX, is_masked_key, where_env_was_looked_for
 from ._cli import Parser
 from .region import region_of_host
 from .version import __version__
@@ -103,10 +104,13 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     add("sdk", "SDK", "ok", f"uncoil-sdk {_sdk_version()}")
 
     if not key:
-        add("key", "API key", "fail", "No API key was found.", "Set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard.")
+        add("key", "API key", "fail", "No API key was found.", "Set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard." + where_env_was_looked_for())
         return report()
     if not re.match(r"^(uncoil|tracify)_sk_", key):
         add("key", "API key", "fail", f"{mask_key(key)} does not look like an Uncoil key (they start with uncoil_sk_).", "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake.")
+        return report()
+    if is_masked_key(key):
+        add("key", "API key", "fail", "That is a shortened copy of an Uncoil API key.", MASKED_KEY_FIX)
         return report()
     add("key", "API key", "ok", f"Found {mask_key(key)}")
 

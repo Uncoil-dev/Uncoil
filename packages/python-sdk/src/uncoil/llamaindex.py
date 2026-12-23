@@ -1,6 +1,7 @@
 """Optional LlamaIndex integration built on its instrumentation dispatcher (span and event handlers)."""
 import contextvars
 import inspect
+import json
 import threading
 import uuid
 import weakref
@@ -11,6 +12,7 @@ try:
     from llama_index.core.instrumentation import get_dispatcher
     from llama_index.core.instrumentation.event_handlers import BaseEventHandler
     from llama_index.core.instrumentation.span_handlers import BaseSpanHandler
+    from llama_index.core.tools.types import BaseTool
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[llamaindex] to use LlamaIndex tracing") from error
 from .integrations import Observation, _dict
@@ -35,8 +37,24 @@ def _kind(name, instance=None):
 
 def _inputs(bound):
     given = {key: value for key, value in bound.arguments.items() if key not in ("self", "cls")}
+    if "init_state" in given and hasattr(given.get("start_event"), "model_dump"):
+        # A workflow run, which every agent is. The question is in the start event; the state only describes the workflow.
+        try: fields = given["start_event"].model_dump()
+        except Exception: pass
+        else: return {key: value for key, value in {**fields, **(fields.pop("_data", None) or {})}.items() if value is not None and key != "_data"}
     # Methods taking **kwargs list those arguments under one "kwargs" key; lift them to the top level.
     return {**{k: v for k, v in given.items() if k != "kwargs"}, **(given.get("kwargs") or {})}
+
+
+def _reply(response):
+    """What to record of a chat reply. Its text form leaves out tool calls, so a reply that makes them is written out."""
+    message = _get(response, "message")
+    try:
+        calls = [dict(id=block.tool_call_id, type="function", function=dict(name=block.tool_name, arguments=block.tool_kwargs if isinstance(block.tool_kwargs, str) else json.dumps(block.tool_kwargs, default=str)))
+                 for block in _get(message, "blocks") or [] if _get(block, "block_type") == "tool_call"]
+        calls = calls or [_dict(call) for call in (_get(message, "additional_kwargs") or {}).get("tool_calls") or []]
+    except Exception: return response
+    return [dict(message=dict(role="assistant", content=_get(message, "content"), tool_calls=calls))] if calls else response
 
 
 def _get(value, key):
@@ -105,6 +123,11 @@ class UncoilSpanHandler(BaseSpanHandler):
         if kind == "llm_call" and "stream" in name and self.options.get("stream_usage") is not False:
             try: _ask_for_stream_usage(instance)
             except Exception: pass  # Without it the step has no token counts.
+        method = name
+        if isinstance(instance, BaseTool):
+            # The tool's own name; every plain function would be called `FunctionTool.acall`.
+            try: name = instance.metadata.name or name
+            except Exception: pass
         with self._guard:
             parent = self._steps.get(parent_span_id)
             outer = not parent and current_run_id() != "unknown"
@@ -112,8 +135,9 @@ class UncoilSpanHandler(BaseSpanHandler):
                 run_id=parent.data["runId"] if parent else current_run_id() if outer else str(uuid.uuid4()),
                 span_id=str(uuid.uuid4()), parent_span_id=parent.data["spanId"] if parent else current_span_id() if outer else None,
                 root=parent is None and not outer, type=kind, name=name, report_only=True, how_to_stop=_HOW_TO_STOP))
+            step.method = method
             step.context, step.model_call, step.streaming, step.wraps_call, step.wrapped_by = contextvars.copy_context(), False, False, False, None
-            if parent and kind == "llm_call" and _kind(parent.data["toolName"], instance) == "llm_call":
+            if parent and kind == "llm_call" and _kind(parent.method, instance) == "llm_call":
                 # Some providers build `complete` on `chat`, and both report the same tokens. Count the inner call only.
                 parent.data["spanType"], parent.wraps_call, step.wrapped_by = "agent", True, parent_span_id
             self._steps[id_] = step
@@ -128,7 +152,7 @@ class UncoilSpanHandler(BaseSpanHandler):
                 weakref.finalize(result, self.end, id_, reader_left=True)
                 return step
             self._steps.pop(id_, None)
-        if step: step.finish(result if result is not None else "")
+        if step: step.finish("" if result is None else _reply(result) if step.data["spanType"] == "llm_call" else result)
         return step
 
     def prepare_to_drop_span(self, id_, bound_args, instance=None, err=None, **kwargs):
@@ -164,7 +188,7 @@ class UncoilEventHandler(BaseEventHandler):
                 # Claude's own usage (input_tokens, no prompt_tokens) reports cached tokens beside the input, not inside it.
                 full = None if "prompt_tokens" in counts else sum(counts.get(key) or 0 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 if usage: step.usage(usage, model or None, full)
-            if step.streaming: self.spans.end(event.span_id, response if response is not None else "")
+            if step.streaming: self.spans.end(event.span_id, _reply(response) if response is not None else "")
 
 
 def instrument(**options):

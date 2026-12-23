@@ -21,6 +21,7 @@ import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from ._env_file import MASKED_KEY_FIX as _MASKED_KEY_FIX, is_masked_key as _is_masked_key, read_env_text as _read_env_text, where_env_was_looked_for as _where_env_was_looked_for
 from .region import region_of_host
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, count_step, _limit as _current_limit
@@ -479,9 +480,8 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
     """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read."""
     for name in (".env.local", ".env"):
         try:
-            with open(os.path.join(cwd or os.getcwd(), name), encoding="utf-8") as handle:
-                lines = handle.read().splitlines()
-        except (OSError, UnicodeDecodeError):
+            lines = re.split(r"\r\n|\r|\n", _read_env_text(os.path.join(cwd or os.getcwd(), name))[0].replace("\0", ""))
+        except OSError:
             continue
         for line in lines:
             match = re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
@@ -540,7 +540,7 @@ class UncoilClient:
         self.api_key = (api_key or (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")) or "").strip() if enabled else ""
         if enabled and not self.api_key:
             # Without a key the client records nothing, so tracing never stops the app from running.
-            self._report(UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass api_key=... to UncoilClient, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard."))
+            self._report(UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass api_key=... to UncoilClient, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard." + _where_env_was_looked_for()))
         elif enabled and not re.match(r"^(uncoil|tracify)_sk_", self.api_key):
             stray = ' The value starts with a quote or "Bearer "; paste only the key itself.' if re.match(r"""^(["'`]|Bearer\s)""", self.api_key, re.I) else ""
             self._report(UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_).", f"Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.{stray}"))
@@ -553,9 +553,11 @@ class UncoilClient:
         # With no region set, the key's own region picks the host, so a US key works without extra config.
         # A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
         problem: Optional[UncoilError] = None
+        if key_region and _is_masked_key(self.api_key):
+            problem = UncoilError("masked_key", "That is a shortened copy of an Uncoil API key, so nothing will be recorded.", _MASKED_KEY_FIX)
         selected_region = (region or (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION")) or key_region or "eu").strip().lower()
         if selected_region not in self.REGION_HOSTS:
-            problem = UncoilError("bad_region", f"The region {selected_region!r} is not one Uncoil offers, so nothing will be recorded.", "Use region='eu' or region='us' (or set UNCOIL_REGION to one of them).")
+            problem = problem or UncoilError("bad_region", f"The region {selected_region!r} is not one Uncoil offers, so nothing will be recorded.", "Use region='eu' or region='us' (or set UNCOIL_REGION to one of them).")
             selected_region = key_region or "eu"
         configured_host = (host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip()
         self.host = ((host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip() or self.REGION_HOSTS[selected_region]).rstrip("/")
@@ -949,9 +951,31 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
+    def _ingest_alone(self, span: Dict[str, Any]):
+        # The pieces of one stream share their step id, so that id keeps them in one run. The final piece closes it.
+        stream_id = span.get("spanId") if span.get("isStreamChunk") else None
+        run_id = stream_id or str(uuid.uuid4())
+        # This step ends its run itself.
+        if not stream_id and not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"):
+            return self.ingest(**{**span, "runId": run_id})
+        root_id = span.get("parentSpanId") or (f"root-{stream_id}"[:200] if stream_id else str(uuid.uuid4()))
+        name = span.get("traceName") or span.get("toolName") or span.get("modelId") or span.get("spanType")
+        own = {**span, "runId": run_id, "traceName": name}
+        self.ingest(**{**own, "parentSpanId": root_id})
+        if stream_id and not span.get("streamFinal"):
+            return
+        failed = span.get("errorType") or span.get("errorMessage")
+        for key in ("parentSpanId", "promptVersionId", "isStreamChunk", "streamSequence", "streamFinal"):
+            own.pop(key, None)
+        self.ingest(**{**own, "spanId": root_id, "spanType": "error" if failed else "run_end", "toolName": name, "costUsd": 0, "inputTokens": 0, "outputTokens": 0, "metadata": {"implicitRoot": True}})
+
     def ingest(self, **kwargs):
+        """Send one step. Outside any run, and without a ``runId``, it becomes a run of its own that is closed right away,
+        like a wrapped provider call. Otherwise all such steps would pile up in one run that never ends."""
         if not self.api_key:
             return
+        if not kwargs.get("runId") and current_run_id() == "unknown":
+            return self._ingest_alone(kwargs)
         span = {
             "spanId": str(uuid.uuid4()),
             "createdAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -1791,18 +1815,6 @@ def _overrides(session_id: Optional[str], end_user_id: Optional[str], environmen
     return {key: value for key, value in fields.items() if value is not None}
 
 
-def _record_finished(client: Any, **span: Any) -> None:
-    """Send a finished step. Outside any run it becomes a run of its own that is closed right away, like a wrapped provider
-    call. Otherwise all such steps would pile up in one run that never ends."""
-    if current_run_id() != "unknown":
-        return client.ingest(**span)
-    root_id = str(uuid.uuid4())
-    name = span.get("traceName") or span.get("toolName") or span["modelId"]
-    span.update(runId=str(uuid.uuid4()), traceName=name)
-    client.ingest(**{**span, "parentSpanId": root_id})
-    client.ingest(**{**span, "spanId": root_id, "spanType": "run_end", "toolName": name, "costUsd": 0, "inputTokens": 0, "outputTokens": 0, "metadata": {"implicitRoot": True}})
-
-
 def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
     """Record a finished model call. It is attached to the step it was made in, or is a run of its own outside a run."""
     extra: Dict[str, Any] = {}
@@ -1813,8 +1825,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
             if number is not None: extra[key] = number
     cost = _finite_number(cost_usd, False, resolved)
     if name: extra["toolName"] = name
-    _record_finished(
-        resolved,
+    resolved.ingest(
         spanType="llm_call",
         input=input_data,
         output=output_data,
@@ -1829,8 +1840,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
 
 def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
     """Record a finished tool call. It is attached to the step it was made in, or is a run of its own outside a run."""
-    _record_finished(
-        _client(client),
+    _client(client).ingest(
         spanType="tool_call",
         toolName=tool_name,
         input=input_data,

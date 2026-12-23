@@ -121,8 +121,8 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     process.env.UNCOIL_CAPTURE_CONTENT = "no";
     const dropped = make();
     process.env.UNCOIL_CAPTURE_CONTENT = "true";
-    await kept.ingest({ spanType: "llm_call", input: SECRET, output: "a", latencyMs: 1 });
-    await dropped.ingest({ spanType: "llm_call", input: SECRET, output: "a", latencyMs: 1 });
+    await kept.ingest({ runId: "r1", spanType: "llm_call", input: SECRET, output: "a", latencyMs: 1 });
+    await dropped.ingest({ runId: "r1", spanType: "llm_call", input: SECRET, output: "a", latencyMs: 1 });
     await Promise.all([kept.flush(), dropped.flush()]);
     const [first, second] = spansSent();
     expect(first.input).toContain(SECRET);

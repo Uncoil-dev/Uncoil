@@ -18,7 +18,7 @@ const clip = (value: string | undefined, max: number) => (value ?? "").slice(0, 
 export function scrub(text: string) {
   return text
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
-    .replace(/(?:uncoil_sk_live_|sk-|Bearer\s+)[A-Za-z0-9_\-.]{8,}/g, "[key]");
+    .replace(/(?:(?:uncoil|tracify)_sk_live_|sk-|Bearer\s+)[A-Za-z0-9_\-.]{8,}/g, "[key]");
 }
 
 // Ids that change on every request (Convex request ids and document ids, uuids, long hex) must not make each repeat look new.
@@ -45,7 +45,8 @@ export async function reportCrash(input: CrashReport) {
     source: input.source,
     message: scrub(clip(input.message, 500)),
     stack: scrub(clip(input.stack, 4000)),
-    route: clip(input.route, 200),
+    // A web address can carry a key or a name after the question mark.
+    route: scrub(clip(input.route?.split("?")[0], 200)),
     digest: clip(input.digest, 64),
   };
   const fingerprint = crashFingerprint(report);

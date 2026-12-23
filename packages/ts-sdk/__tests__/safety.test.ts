@@ -658,7 +658,7 @@ describe("flush on exit", () => {
     const added = process.listeners("beforeExit").filter((l) => !before.includes(l));
     try {
       expect(added).toHaveLength(1);
-      void client.ingest({ spanType: "llm_call" });
+      void client.ingest({ runId: "r1", spanType: "llm_call" });
       await new Promise((resolve) => setTimeout(resolve, 5));
       expect(delivered).toBe(0);
       const done = (added[0] as () => Promise<unknown>)();

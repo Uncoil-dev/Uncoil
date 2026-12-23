@@ -8,6 +8,8 @@ export type FeedGroup = {
   id: string; tool: string; errorType: string; message: string; traces: number; users: number; firstSeen: string; lastSeen: string;
   /** Runs that hit the error but got past it, and runs still going. Neither ended failed. */
   recoveredTraces?: number; runningTraces?: number;
+  /** The newest run that ended failed this way, when there is one. */
+  sampleRunId?: string;
   resolved?: boolean; cameBack?: boolean;
   fixCheck?: { status: string; since: string; runsAfter: number; failedAfter: number };
 };
@@ -24,7 +26,8 @@ const ALERT_TITLE: Record<string, string> = { cost_exceeded: "Cost spike", durat
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 const pct = (rate: number) => `${Math.round(rate * 100)}%`;
-const name = (g: FeedGroup) => `${g.tool} · ${g.errorType}`;
+/** A problem outside any tool, such as a call that never connected, has only its error type. */
+export const groupName = (g: Pick<FeedGroup, "tool" | "errorType">) => (g.tool ? `${g.tool} · ${g.errorType}` : g.errorType);
 
 /** An error message as a sentence. Only a plain first word is capitalised, so a field name stays as written. */
 function sentence(message: string) {
@@ -45,6 +48,11 @@ export function failingGroups(groups: FeedGroup[]): FeedGroup[] {
   });
 }
 
+/** The way into a problem: the failed run itself when there is only one, else the list of them. */
+const openRuns = (g: FeedGroup, runs: (filters: Record<string, string>) => string, many: string) => (g.traces === 1 && g.sampleRunId
+  ? { label: "Open the run", href: runs({ ...groupFilters(g), trace: g.sampleRunId }) }
+  : { label: g.traces === 1 ? "Open the run" : many, href: runs(groupFilters(g)) });
+
 /** The runs a problem counts. Failed runs only when others hit the same error, so the list matches the number. */
 export function groupFilters(g: FeedGroup): Record<string, string> {
   return { errorGroup: g.id, ...(!g.resolved && (g.recoveredTraces || g.runningTraces) ? { failedOnly: "1" } : {}) };
@@ -63,19 +71,19 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
   for (const g of groups) {
     const first = parseTime(g.firstSeen), last = parseTime(g.lastSeen);
     if (g.cameBack && last >= since) {
-      items.push({ id: `back:${g.id}`, at: last, tone: "bad", title: `Came back: ${name(g)}`,
+      items.push({ id: `back:${g.id}`, at: last, tone: "bad", title: `Came back: ${groupName(g)}`,
         detail: `You marked it fixed, but it showed up again. ${plural(g.traces, "run")} hit it in the last ${FEED_DAYS} days.`,
-        actions: [{ label: "Open the runs", href: runs(groupFilters(g)) }] });
+        actions: [openRuns(g, runs, "Open the runs")] });
     } else if (g.resolved) {
       const fixedAt = g.fixCheck ? parseTime(g.fixCheck.since) : NaN;
       if (g.fixCheck?.status === "fixed" && fixedAt >= since) {
-        items.push({ id: `fixed:${g.id}`, at: fixedAt, tone: "good", title: `Your fix worked: ${name(g)}`,
+        items.push({ id: `fixed:${g.id}`, at: fixedAt, tone: "good", title: `Your fix worked: ${groupName(g)}`,
           detail: `${plural(g.fixCheck.runsAfter, "run")} since you marked it fixed, none failed this way.`, actions: [] });
       }
     } else if (first >= since) {
-      items.push({ id: `new:${g.id}`, at: first, tone: "bad", title: `New problem: ${name(g)}`,
+      items.push({ id: `new:${g.id}`, at: first, tone: "bad", title: `New problem: ${groupName(g)}`,
         detail: `${sentence(g.message)} ${plural(g.traces, "run")} failed this way${g.users ? `, ${plural(g.users, "user")} hit` : ""}.`,
-        actions: [{ label: g.traces === 1 ? "Open the run" : `Open the ${plural(g.traces, "run")}`, href: runs(groupFilters(g)) }] });
+        actions: [openRuns(g, runs, `Open the ${plural(g.traces, "run")}`)] });
     } else if (last >= since || firstVisit) {
       older.push(g);
     }
@@ -86,9 +94,9 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
     .sort((a, b) => count(b.traces) - count(a.traces) || count(b.users) - count(a.users) || parseTime(b.lastSeen) - parseTime(a.lastSeen));
   for (const g of ranked.slice(0, 3)) {
     const users = count(g.users);
-    items.push({ id: `older:${g.id}`, at: parseTime(g.lastSeen), tone: "warn", title: `Still happening: ${name(g)}`,
+    items.push({ id: `older:${g.id}`, at: parseTime(g.lastSeen), tone: "warn", title: `Still happening: ${groupName(g)}`,
       detail: `${sentence(g.message)} ${plural(count(g.traces), "run")} in the last ${FEED_DAYS} days${users ? `, ${plural(users, "user")} hit` : ""}.`,
-      actions: [{ label: "Open the runs", href: runs(groupFilters(g)) }] });
+      actions: [openRuns(g, runs, "Open the runs")] });
   }
   if (ranked.length > 3) {
     items.push({ id: "older", at: Math.max(...ranked.slice(3).map((g) => parseTime(g.lastSeen))), tone: "warn",

@@ -14,8 +14,11 @@ try:
     _AGENT_ERRORS_ARE_SAFE = True
 except ImportError:
     _AGENT_ERRORS_ARE_SAFE = False
+from . import _current_trace
 from .integrations import Observation, _dict
 
+# What the Agents SDK calls a trace when the app gives no workflow name.
+_UNNAMED_WORKFLOW = "Agent workflow"
 _MODEL_SPANS = ("generation", "response")
 
 
@@ -105,6 +108,15 @@ class UncoilTracingProcessor(TracingProcessor):
             if run: step.data.update(run.identity)
             self.steps[span_id] = step
 
+    def _name_run(self, trace_id, name):
+        """The run goes by its workflow name, or by its first agent when the workflow has none. A name from the app wins."""
+        with self.lock:
+            run = self.runs.get(trace_id)
+            if not run or "traceName" in run.identity or not name or name == _UNNAMED_WORKFLOW or self.options.get("name") or _current_trace.get(): return
+            run.identity["traceName"] = str(name)
+            root = self.steps.get(trace_id)
+            if root: root.data["traceName"] = str(name)
+
     def _tick(self):
         self.clock += 1
         return self.clock
@@ -193,6 +205,7 @@ class UncoilTracingProcessor(TracingProcessor):
         user = meta.get("end_user_id") or meta.get("user_id")
         if user: fields["endUserId"] = str(user)
         with self.lock: self.runs[trace.trace_id] = _Run(fields)
+        self._name_run(trace.trace_id, trace.name)
         self._observe(trace.trace_id, trace.trace_id, None, "agent", trace.name)
 
     def on_trace_end(self, trace):
@@ -222,6 +235,7 @@ class UncoilTracingProcessor(TracingProcessor):
             with self.lock: self.skipped[span.span_id] = span.parent_id
             return
         name = getattr(data, "name", None) or kind
+        if kind == "agent": self._name_run(span.trace_id, name)
         if kind == "handoff": name = "handoff: %s -> %s" % (data.from_agent, data.to_agent)
         model = getattr(data, "model", None) or ""
         step = {"agent": "agent", "function": "tool_call", "handoff": "tool_call"}.get(kind, "llm_call")

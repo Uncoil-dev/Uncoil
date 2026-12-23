@@ -209,6 +209,13 @@ export class UncoilClaudeAgent {
     this.open = undefined;
   }
 
+  /** Why the query failed. A failed API call comes with the subtype "success" and its reason in the result text. */
+  private reason(m: Value): string {
+    if (m.errors?.length) return m.errors.join("; ");
+    if (m.subtype !== "success") return m.subtype;
+    return (this.options.captureOutput !== false && m.result) || "Claude API error";
+  }
+
   private result(m: Value) {
     this.closeTurn();
     const root = this.ensureRoot();
@@ -222,7 +229,7 @@ export class UncoilClaudeAgent {
     // A limit that passed while the last turn was finishing (the time limit) refused nothing, so the answer stands.
     if (guard?.stopped && !this.refused && !m.is_error) guard.noteOutran("llm", null);
     if (guard?.stopped && this.refused) root.finish(undefined, new GuardStopError(guard.stopped));
-    else if (m.is_error) root.finish(undefined, new Error(m.errors?.length ? m.errors.join("; ") : m.subtype));
+    else if (m.is_error) root.finish(undefined, new Error(this.reason(m)));
     else root.finish(m.result ?? "");
   }
 }

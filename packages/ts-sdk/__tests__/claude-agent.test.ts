@@ -107,6 +107,17 @@ describe("UncoilClaudeAgent", () => {
     expect(records.find((r) => r.spanType === "error" && r.parentSpanId === undefined)).toMatchObject({ errorMessage: "too many turns" });
   });
 
+  // The Agent SDK reports a failed API call as subtype "success" with is_error set, and the reason in the result text.
+  it.each([
+    [{}, { subtype: "success", result: "There's an issue with the selected model" }, "There's an issue with the selected model"],
+    [{}, { subtype: "success" }, "Claude API error"],
+    [{ captureOutput: false }, { subtype: "success", result: "There's an issue with the selected model" }, "Claude API error"],
+    [{}, { subtype: "error_max_turns" }, "error_max_turns"],
+  ])("names the cause of a failed API call (%j, %j)", async (options, fields, errorMessage) => {
+    await drain(new UncoilClaudeAgent({ client: telemetry, ...options }).watch(stream([{ type: "result", is_error: true, num_turns: 1, ...fields }])));
+    expect(records.at(-1)).toMatchObject({ spanType: "error", errorMessage });
+  });
+
   it("ends the run with the stream's error and passes it on", async () => {
     const agent = new UncoilClaudeAgent({ client: telemetry });
     await expect(drain(agent.watch(stream([assistant("m", "hi")], new Error("network down"))))).rejects.toThrow("network down");

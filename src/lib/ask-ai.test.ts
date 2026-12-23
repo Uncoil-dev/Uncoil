@@ -263,3 +263,14 @@ test("dates stay readable for the model, and digits beside a date are still mask
   assert.equal(redactSecrets("a stubborn error on 2024-12-06"), "a stubborn error on 2024-12-06");
   for (const text of ["2024-12-06 415 555 0132", "2024-12-06 41555501", "2024-12-0699", "2024-13-06", "+2024-12-06", "2012-10-15 4111 1111 1111 1111"]) assert.doesNotMatch(redactSecrets(text), /\d{2}/, text);
 });
+
+test("what went wrong starts at the failed step, not at the run that wraps it", () => {
+  const wrapped = [
+    { spanId: "run", spanType: "error", errorType: "RunFailed", errorMessage: "book failed", createdAt: "2026-01-01T00:00:00Z" },
+    { spanId: "book", parentSpanId: "run", spanType: "error", toolName: "book", errorType: "ToolFailed", errorMessage: "taken", createdAt: "2026-01-01T00:00:01Z" },
+  ] as AskSpan[];
+  const answer = quickAnswer("What went wrong?", wrapped)!;
+  assert.deepEqual(answer.stepIds, ["book"]);
+  assert.match(answer.answer, /first thing to fail was book/);
+  assert.doesNotMatch(answer.answer, /more step/);
+});

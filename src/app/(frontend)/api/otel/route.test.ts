@@ -35,7 +35,7 @@ const stubs: Record<string, string> = {
       for (const span of spans) globalThis.__sent.push({ data: span });
       return new Map();
     };`,
-  "@/lib/tinybird": `export const getStoredUsage = async () => [];`,
+  "@/lib/tinybird": `export const getStoredUsage = async () => globalThis.__stored ?? [];`,
   "@/lib/crash-report": `
     export const reportHandledError = async (where) => { globalThis.__reported.push(where); };`,
   "@/lib/redis-cache": `
@@ -73,9 +73,10 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
-  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __groups: number[]; __counted: number[];
+  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __groups: number[]; __counted: number[]; __stored?: { runId: string }[];
 };
 const { POST } = await import("./route.ts");
+const { classifyRun } = await import("../../../../lib/failure-types.ts");
 
 function span(overrides: Record<string, unknown> = {}) {
   return {
@@ -744,4 +745,194 @@ test("masks synthetic contact and platform credentials in OTEL metadata", async 
   const metadata = JSON.stringify(g.__sent[0].data.metadata);
   assert.ok(!metadata.includes("fixture" + "@example.com"));
   assert.ok(!metadata.includes("uncoil_sk_" + "eu_abcdefghijk"));
+});
+
+/** One export of LiveKit steps. `sent` lists what was stored, with the step around each one. */
+async function exportCall(livekit: Record<string, unknown>[], own: Record<string, unknown>[] = []): Promise<Record<string, Record<string, unknown>>> {
+  const resource = { attributes: [{ key: "service.name", value: { stringValue: "sales-caller" } }] };
+  const body = { resourceSpans: [{ resource, scopeSpans: [{ scope: { name: "livekit-agents" }, spans: livekit }, { scope: { name: "sales" }, spans: own }] }] };
+  const response = await POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST", headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" }, body: JSON.stringify(body),
+  }) as never);
+  assert.equal(response.status, 202);
+  return Object.fromEntries(g.__sent.map(({ data }) => [data.spanId, data]));
+}
+const step = (spanId: string, parentSpanId: string | undefined, name: string, attributes: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => span({
+  spanId, parentSpanId, name, ...extra,
+  attributes: Object.entries(attributes).map(([key, value]) => ({ key, value: typeof value === "number" ? { intValue: value } : typeof value === "boolean" ? { boolValue: value } : Array.isArray(value) ? { arrayValue: { values: value.map((item) => ({ stringValue: item })) } } : typeof value === "object" ? value : { stringValue: value } })),
+});
+const said = (role: string, content: string) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
+const request = (reply?: string) => ({
+  "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o-mini", "gen_ai.input.messages": said("user", "Hello?"),
+  "gen_ai.usage.input_tokens": reply ? 1000 : 0, "gen_ai.usage.output_tokens": reply ? 20 : 0,
+  ...(reply ? { "gen_ai.output.messages": said("assistant", reply) } : { "gen_ai.response.finish_reasons": ["error"] }),
+});
+
+test("a LiveKit call keeps one step per model and voice request, and what was inside a repeat moves up", async () => {
+  const sent = await exportCall([
+    step("session", undefined, "agent_session"),
+    step("activity", "session", "start_agent_activity", { "gen_ai.operation.name": "create_agent", "gen_ai.request.model": "gpt-4o-mini" }),
+    step("noise", "session", "user_turn", { "gen_ai.request.model": "nova-3", "lk.stt.events": "[]" }),
+    step("turn", "session", "agent_turn", { "gen_ai.operation.name": "invoke_agent" }),
+    step("node", "turn", "llm_node", { "gen_ai.request.model": "gpt-4o-mini" }),
+    step("llm", "node", "llm_request", request("Hi, this is Anna.")),
+    step("attempt", "llm", "llm_request_run", { "gen_ai.request.model": "gpt-4o-mini" }),
+    step("voice-node", "turn", "tts_node", { "gen_ai.request.model": "sonic" }),
+    step("voice", "voice-node", "tts_request", { "gen_ai.request.model": "sonic" }),
+    step("voice-attempt", "voice", "tts_request_run", { "gen_ai.request.model": "sonic" }),
+  ], [step("lookup", "attempt", "crm_lookup", { "input.value": "Anna" })]);
+
+  assert.deepEqual(Object.values(sent).map((data) => [data.spanId, data.parentSpanId]), [["session", ""], ["turn", "session"], ["llm", "turn"], ["voice", "turn"], ["lookup", "llm"]]);
+  assert.deepEqual([sent.lookup.modelId, sent.lookup.traceName, sent.llm.modelId], ["", "crm_lookup", "gpt-4o-mini"]);
+});
+
+test("LiveKit steps that are not repeats stay: a failed try, and a model node an agent replaced with its own code", async () => {
+  const sent = await exportCall([
+    step("llm", "turn", "llm_request", request("Hi")),
+    step("failed-try", "llm", "llm_request_run", {}, { status: { code: 2, message: "overloaded" } }),
+    step("own-node", "turn", "llm_node", { "gen_ai.request.model": "local" }),
+    step("hidden-words", "session", "user_turn", { "gen_ai.request.model": "nova-3", "lk.stt.events": '[{"type": "final_transcript", "transcript_length": 12}]' }),
+    step("failed-check", "session", "voicemail_check", {}, { status: { code: 2, message: "timed out" } }),
+    step("failed-tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price" }, { status: { code: 2, message: "down" } }),
+  ]);
+  assert.deepEqual(Object.keys(sent), ["llm", "failed-try", "own-node", "hidden-words", "failed-check", "failed-tool"]);
+  assert.deepEqual([sent["failed-check"].modelId, sent["failed-tool"].modelId], ["voicemail_check", ""]);
+});
+
+test("a model request LiveKit dropped does not make a healthy call read as one that gave up", async () => {
+  const sent = await exportCall([
+    step("session", undefined, "agent_session"),
+    step("answered", "session", "llm_request", request("It is 39 euro.")),
+    step("dropped", "session", "llm_request", request(), { startTimeUnixNano: "1700000000500000000" }),
+  ]);
+  assert.match(String(sent.dropped.output), /^No reply: /);
+  assert.equal(classifyRun(Object.values(sent) as never, { status: "completed" }), null);
+});
+
+test("a voice call whose model really answered with nothing still reads as one that gave up", async () => {
+  const sent = await exportCall([
+    step("session", undefined, "agent_session"),
+    step("tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price", "output.value": "39 euro" }),
+    step("node", "session", "llm_node", { "lk.pii.response.text": "" }),
+    step("empty", "node", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
+  ]);
+  assert.equal(classifyRun(Object.values(sent) as never, { status: "completed" })?.type, "gave_up");
+});
+
+test("a caller who hangs up before the model's first word does not make the call read as one that gave up", async () => {
+  const sent = await exportCall([
+    step("session", undefined, "agent_session"),
+    step("tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price", "output.value": "39 euro" }),
+    step("node", "session", "llm_node"),
+    step("cut-off", "node", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
+    step("fallback-node", "session", "llm_node"),
+    step("fallback", "fallback-node", "llm_fallback_adapter"),
+    step("cut-off-too", "fallback", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
+  ]);
+  assert.match(`${sent["cut-off"].output} ${sent["cut-off-too"].output}`, /^No reply: .* No reply: /);
+  assert.equal(classifyRun(Object.values(sent) as never, { status: "completed" }), null);
+});
+
+test("a request dropped as the caller hangs up does not hide a last answer that was a refusal", async () => {
+  const sent = await exportCall([
+    step("refused", "session", "llm_request", request("I'm sorry, I can't help with that.")),
+    step("dropped", "session", "llm_request", request(), { startTimeUnixNano: "1700000000500000000" }),
+  ]);
+  const label = classifyRun(Object.values(sent) as never, { status: "completed" });
+  assert.deepEqual([label?.type, label?.stepId], ["gave_up", "refused"]);
+});
+
+test("a call inside a job that only LiveKit Cloud is told about still ends its run", async () => {
+  const call = step("session", "job", "agent_session");
+  assert.equal((await exportCall([call])).session.spanType, "run_end");
+  g.__sent.length = 0;
+  const whole = await exportCall([call, step("job", undefined, "job_entrypoint")]);
+  assert.deepEqual([whole.job.spanType, whole.session?.spanType], ["run_end", undefined]);
+});
+
+test("the shutdown LiveKit reports after a call is no run of its own, unless something happened in it", async () => {
+  const shutdown = (traceId: string) => [
+    step(`${traceId}-root`, undefined, "job_shutdown", {}, { traceId }),
+    step(`${traceId}-callback`, `${traceId}-root`, "shutdown_callback", {}, { traceId }),
+  ];
+  const summary = step("summary", "busy-callback", "summarize_call", { "input.value": "transcript" }, { traceId: "busy" });
+  const failed = step("save", "broken-root", "shutdown_callback", {}, { traceId: "broken", status: { code: 2, message: "CRM down" } });
+  const sent = await exportCall([...shutdown("idle"), ...shutdown("busy"), ...shutdown("broken"), failed], [summary]);
+  assert.deepEqual(Object.keys(sent).sort(), ["broken-root", "busy-root", "save", "summary"]);
+});
+
+test("a LiveKit call shows what was said, what the tool returned and which reply was muted", async () => {
+  const sent = await exportCall([
+    step("session", undefined, "agent_session", { "lk.agent_name": "sales" }),
+    step("caller", "session", "user_turn", { "gen_ai.request.model": "nova-3", "lk.pii.user_transcript": "What does the front light cost?", "lk.transcript_confidence": 1 }),
+    step("turn", "session", "agent_turn", { "gen_ai.operation.name": "invoke_agent", "lk.pii.user_input": "What does the front light cost?", "lk.pii.response.text": "It is 39 euro." }),
+    step("tool", "turn", "function_tool", { "gen_ai.tool.name": "look_up_price", "lk.pii.function_tool.arguments": '{"sku":"front"}', "lk.pii.function_tool.output": "39 euro", "lk.function_tool.is_error": false }),
+    step("voice", "turn", "tts_request", { "gen_ai.request.model": "sonic", "lk.pii.input_text": "It is 39 euro." }),
+    step("muted", "session", "on_user_turn_completed", {}, { events: [{ name: "stop_response", timeUnixNano: "1700000000500000000" }] }),
+    step("not-muted", "session", "on_user_turn_completed"),
+  ]);
+  const words = (id: string) => [sent[id].input, sent[id].output];
+
+  assert.equal(sent.session.traceName, "sales");
+  assert.deepEqual(words("caller"), ["What does the front light cost?", ""]);
+  assert.deepEqual(words("turn"), ["What does the front light cost?", "It is 39 euro."]);
+  assert.deepEqual(words("tool"), ['{"sku":"front"}', "39 euro"]);
+  assert.deepEqual(words("voice"), ["It is 39 euro.", ""]);
+  assert.deepEqual([words("muted")[1], "not-muted" in sent], ["No reply: on_user_turn_completed raised StopResponse.", false]);
+  assert.deepEqual([sent.caller.modelId, sent.voice.modelId, sent.tool.errorType], ["", "", ""]);
+  assert.match(JSON.stringify(sent.caller.metadata), /nova-3/);
+  assert.doesNotMatch(JSON.stringify(sent.turn.metadata), /front light|39 euro/);
+});
+
+test("a LiveKit tool that raised is a failed step, though the call went on", async () => {
+  const sent = await exportCall([
+    step("tool", "turn", "function_tool", { "gen_ai.tool.name": "look_up_price", "lk.pii.function_tool.output": "price db down", "lk.function_tool.is_error": true }),
+  ]);
+  assert.deepEqual([sent.tool.spanType, sent.tool.errorType, sent.tool.toolName, sent.tool.output], ["error", "tool_error", "look_up_price", "price db down"]);
+});
+
+test("words from LiveKit versions before the pii names are read too", async () => {
+  const sent = await exportCall([step("caller", "session", "user_turn", { "lk.user_transcript": "Hello?" })]);
+  assert.deepEqual([sent.caller.input, sent.caller.modelId], ["Hello?", ""]);
+});
+
+test("a LiveKit shutdown ends its run when an earlier export already stored work from it", async () => {
+  g.__stored = [{ runId: "otel_split" }];
+  try {
+    const sent = await exportCall([step("root", undefined, "job_shutdown", {}, { traceId: "split" })]);
+    assert.equal(sent.root.spanType, "run_end");
+  } finally { g.__stored = undefined; }
+});
+
+test("odd LiveKit steps are stored or skipped, never refused", async () => {
+  const sent = await exportCall([
+    step("shared", "turn", "llm_request_run"),
+    step("shared", "turn", "function_tool", { "gen_ai.tool.name": "look_up_price", "input.value": "front" }),
+    step("numbered", "turn", 5 as never), step("nameless", "turn", undefined as never, { "input.value": "Hello?" }),
+    { ...step("odd-lists", "turn", "llm_request"), attributes: [{ key: "gen_ai.response.finish_reasons", value: { arrayValue: { values: {} } } }, { key: "gen_ai.request.model" }, { key: "input.value", value: { stringValue: "Hello?" } }, { key: 5, value: { doubleValue: 1 } }, {}] },
+    step("loop-a", "loop-b", "llm_request_run"), step("loop-b", "loop-a", "llm_request_run"),
+    step("in-loop", "loop-a", "function_tool", { "gen_ai.tool.name": "look_up_price" }),
+  ]);
+  assert.deepEqual([sent.shared.toolName, Object.keys(sent)], ["look_up_price", ["shared", "nameless", "odd-lists", "in-loop"]]);
+});
+
+test("a LiveKit model node adds no second model call when its request was in an earlier export", async () => {
+  const node = { "lk.pii.chat_ctx": said("system", "Sell bike lights."), "lk.pii.response.text": "It is 39 euro." };
+  const sent = await exportCall([
+    step("late", "turn", "llm_node", { ...node, "gen_ai.request.model": "gpt-4o-mini" }),
+    step("late-voice", "turn", "tts_node", { "gen_ai.request.model": "sonic" }),
+    step("own-code", "turn", "llm_node", { ...node, "gen_ai.operation.name": "chat" }),
+  ]);
+  assert.deepEqual([sent.late, sent["late-voice"], sent["own-code"]].map((data) => [data.spanType, data.modelId]), [["internal", ""], ["internal", ""], ["llm_call", "sales-caller"]]);
+  assert.deepEqual([sent.late.input, sent.late.output, sent["own-code"].output], ["", "It is 39 euro.", "It is 39 euro."]);
+});
+
+test("LiveKit text that is not shown as input or output stays in metadata, and small numbers stay exact", async () => {
+  const sent = await exportCall([
+    step("turn", "session", "agent_turn", { "gen_ai.operation.name": "invoke_agent", "lk.pii.user_input": "Hi", "lk.pii.instructions": "Offer 10% off" }),
+    step("llm", "turn", "llm_request", { ...request("Hi"), "gen_ai.usage.cost": { doubleValue: 0.00042 }, "my.score": { doubleValue: 0.00012 }, "lk.delay": { doubleValue: 0.5000123456789012 }, "lk.odds": { doubleValue: 0.00042 } }),
+  ]);
+  const metadata = sent.llm.metadata as Record<string, unknown>;
+  assert.match(JSON.stringify(sent.turn.metadata), /Offer 10% off/);
+  assert.deepEqual([sent.llm.costUsd, Number(metadata["my.score"]), Number(metadata["lk.delay"]), Number(metadata["lk.odds"])], [0.00042, 0.00012, 0.5, 0.00042]);
 });

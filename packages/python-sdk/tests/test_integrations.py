@@ -137,7 +137,7 @@ def test_real_langgraph_nodes_and_tools():
 
 def test_optional_unset_fields_are_omitted_for_ingestion():
     recorder=Recorder()
-    recorder.ingest(spanType="llm_call",input="hi",output="ok",parentSpanId=None,traceName=None)
+    recorder.ingest(runId="r1",spanType="llm_call",input="hi",output="ok",parentSpanId=None,traceName=None)
     assert all(value is not None for value in recorder.sent[0].values())
     assert "parentSpanId" not in recorder.sent[0] and "sessionId" not in recorder.sent[0]
 

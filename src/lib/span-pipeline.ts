@@ -131,12 +131,12 @@ const progressKeyOf = (span: SpanEvent) => `span-progress:${span.projectDocId}:$
 /**
  * Stores a span and adds it to its run and session. The row goes to an append-only table and the run adds up costs, so when a later
  * write fails, the finished ones are remembered and the sender's retry does only the rest.
- * `onRowStored` runs once the row is saved, also when a summary write after it fails.
+ * `onRowStored` runs once the row is saved, also when a summary write after it fails. `rowStored` says the caller already saved it.
  */
-export async function persistSpan(span: SpanEvent, onRowStored?: () => void) {
+export async function persistSpan(span: SpanEvent, onRowStored?: () => void, rowStored = false) {
   const progressKey = progressKeyOf(span);
   let [done] = await getStrings([progressKey]);
-  if (!done) await storeSpanRow(span);
+  if (!done && !rowStored) await storeSpanRow(span);
   onRowStored?.();
   done ??= "row";
   try {
@@ -204,4 +204,78 @@ export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: Span
     throw error;
   }
   return refused;
+}
+
+/** Characters of text one shared write may carry, so a group of long prompts does not become one huge insert. */
+const MAX_TEXT_PER_WRITE = 4 * 1024 * 1024;
+/** Most that may wait per project. More is refused and sent again later, so neither memory nor the wait can grow without end. */
+const MAX_WAITING_SPANS = 800;
+const MAX_WAITING_TEXT = 40 * 1024 * 1024;
+/** After this long a write no longer holds back the next one of its project, so one stuck request does not stop the rest. */
+const WRITE_LANE_MS = 3_000;
+
+type Waiting = { span: SpanEvent; text: number; saved: () => void; failed: (error: unknown) => void };
+/** Spans waiting for the running write of their project. A project has an entry only while a write runs. */
+const lanes = new Map<string, Waiting[]>();
+
+const textOf = (span: SpanEvent) => span.input.length + span.output.length + (span.attachments?.length ?? 0) + span.stackTrace.length + span.errorMessage.length + JSON.stringify(span.metadata ?? {}).length;
+
+function nextGroup(waiting: Waiting[]) {
+  let count = 0;
+  for (let text = 0; count < waiting.length && count < MAX_SPANS_PER_WRITE; count++) {
+    text += waiting[count]!.text;
+    if (count > 0 && text > MAX_TEXT_PER_WRITE) break;
+  }
+  return waiting.splice(0, count);
+}
+
+const saveAlone = ({ span, saved, failed }: Waiting, rowStored = false) => persistSpan(span, undefined, rowStored).then(() => saved(), failed);
+
+async function saveGroup(group: Waiting[]) {
+  if (group.length === 1) return saveAlone(group[0]!);
+  let refused: Map<SpanEvent, unknown>;
+  const stored = new Set<SpanEvent>();
+  try {
+    refused = await persistSpans(group.map(({ span }) => span), (span) => stored.add(span));
+  } catch {
+    // One span the database cannot take must not fail the others. One after another, because they add to the same counters.
+    for (const each of group) await saveAlone(each, stored.has(each.span));
+    return;
+  }
+  for (const { span, saved, failed } of group) {
+    if (refused.has(span)) failed(refused.get(span));
+    else saved();
+  }
+}
+
+async function drainLane(projectId: string, waiting: Waiting[]) {
+  while (waiting.length > 0) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([saveGroup(nextGroup(waiting)), new Promise<void>((resolve) => { timer = setTimeout(resolve, WRITE_LANE_MS); })]);
+    clearTimeout(timer);
+  }
+  lanes.delete(projectId);
+}
+
+/**
+ * Stores one span that arrived in its own request, and settles once it is saved. Every span of a project adds to the same counters, so
+ * parallel writes collide and some never get through. A span that arrives while another of its project is being written waits for that
+ * write and then goes with the others that waited. A span that arrives alone is written at once.
+ */
+export function persistArrivingSpan(span: SpanEvent) {
+  return new Promise<void>((saved, failed) => {
+    const entry = { span, text: textOf(span), saved, failed };
+    const waiting = lanes.get(span.projectDocId);
+    if (waiting) {
+      if (waiting.length >= MAX_WAITING_SPANS || waiting.reduce((text, each) => text + each.text, entry.text) > MAX_WAITING_TEXT) {
+        failed(new Error("Too many spans of this project are waiting to be saved"));
+        return;
+      }
+      waiting.push(entry);
+      return;
+    }
+    const lane = [entry];
+    lanes.set(span.projectDocId, lane);
+    void drainLane(span.projectDocId, lane);
+  });
 }

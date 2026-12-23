@@ -455,9 +455,9 @@ function demoVoiceRun(nowMs: number): DemoRun {
   const startMs = Math.floor(nowMs / SLOT_MS) * SLOT_MS - 60_000;
   if (voiceRun?.startMs === startMs) return voiceRun;
   const spans = demoVoiceSpans(startMs);
-  const run = summarise({ runId: DEMO_VOICE_RUN_ID, seed: 0, traceName: DEMO_VOICE_AGENT, startMs, user: "", session: "", environment: "", release: "" }, spans);
-  // The call and its booking step report one failure, so the error lists name the step only.
-  return (voiceRun = { ...run, errors: run.errors.filter((error) => error.tool) });
+  const run = summarise({ runId: DEMO_VOICE_RUN_ID, seed: 0, traceName: DEMO_VOICE_AGENT, startMs, user: "", session: "", environment: "production", release: "" }, spans);
+  // The call and its booking step report one failure: counted once, like stored runs, and listed under the step.
+  return (voiceRun = { ...run, errorCount: 1, errors: run.errors.filter((error) => error.tool) });
 }
 
 /** Every run in the last 90 days, oldest first. Extended in place as the clock moves on. */

@@ -20,7 +20,7 @@ const SLOT = JSON.stringify({ day: "Tuesday", time: "10:00", service: "haircut" 
 export function demoVoiceSpans(startMs: number): DemoSpan[] {
   const step = (spanId: string, atMs: number, latencyMs: number, values: Partial<DemoSpan>): DemoSpan => ({
     spanId: `demo_voice_${spanId}`, runId: DEMO_VOICE_RUN_ID, projectId: DEMO_PROJECT_ID, spanType: "internal", input: "", output: "", attachments: "[]",
-    latencyMs, costUsd: 0, modelId: "", toolName: "", parentSpanId: "demo_voice_call", metadata: "{}", sessionId: "", endUserId: "", environment: "", release: "",
+    latencyMs, costUsd: 0, modelId: "", toolName: "", parentSpanId: "demo_voice_call", metadata: "{}", sessionId: "", endUserId: "", environment: "production", release: "",
     tags: DEMO_VOICE_TAGS, traceName: "agent reply", inputTokens: 0, outputTokens: 0, ttftMs: 0, retryCount: 0, errorType: "", errorMessage: "",
     isStreamChunk: false, streamSequence: 0, streamFinal: true, payloadFormat: "json", stackTrace: "", timedOut: false, timeoutMs: 0,
     startMs: startMs + atMs, createdAt: new Date(startMs + atMs).toISOString().slice(0, 19).replace("T", " "), ...values,
@@ -29,7 +29,7 @@ export function demoVoiceSpans(startMs: number): DemoSpan[] {
     step("call", 0, 23_000, {
       parentSpanId: "", traceName: DEMO_VOICE_AGENT, spanType: "error", costUsd: 0.054, input: ASKED,
       output: `The caller asked for a haircut on Tuesday at ten. The agent said: "${SAID}"`,
-      errorType: "SaidDoneButFailed", errorMessage: `The agent told the caller it was done, but book_appointment failed: ${REASON}`,
+      errorType: "SaidDoneButFailed", errorMessage: `book_appointment failed: ${REASON}. The agent told the caller it was done.`,
       metadata: JSON.stringify({ "call.ended_reason": "user_hangup", "call.direction": "inbound", "call.platform_says_successful": "true", "call.caller_sentiment": "Positive" }),
     }),
     step("greeting", 1_000, 3_200, { output: "Hi, this is the Example Salon booking line. How can I help?" }),

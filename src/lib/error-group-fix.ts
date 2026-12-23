@@ -121,16 +121,18 @@ const DELIVERY_RULES: Rule[] = [
 ];
 
 // First match wins. Keep narrow causes above generic status codes.
+// Voice calls where the agent confirmed something whose tool failed. The caller was misinformed whatever the error was.
+const TOLD_CALLER = /\bSaidDoneButFailed\b|The agent told the caller it was done\./;
+
+function toldCallerFix(tool: string, known: GroupFix | null): GroupFix {
+  return {
+    cause: `${tool || "A tool"} failed, and the agent still told the caller it had worked.`,
+    fix: `Have the agent confirm only after the tool returns success, and offer another option when it does not. Contact each affected caller, who believes it is done.${known ? ` For the failure itself: ${known.fix}` : ""}`,
+    check: "Repeat the call with the tool failing, and check that the agent says so.",
+  };
+}
+
 const RULES: Rule[] = [
-  {
-    // First, because the caller was misinformed whatever made the tool fail.
-    test: /SaidDoneButFailed|The agent told the caller it was done/,
-    fix: (tool) => ({
-      cause: `${tool || "A tool"} failed, and the agent still told the caller it had worked.`,
-      fix: "Have the agent confirm only after the tool returns success, and offer another option when it does not. Contact this caller, who believes it is done.",
-      check: "Repeat the call with the tool failing, and check that the agent says so.",
-    }),
-  },
   {
     test: /expected (?:an? )?ISO (?:country )?code [a-z]{2,3},? got\b/i,
     fix: (tool) => ({ cause: `${tool || "The tool"} expected an ISO code and rejected the supplied value.`, fix: "Normalize the value to the ISO code required by the tool schema before calling it. Add a test that checks the exact argument sent and the returned result." }),
@@ -273,7 +275,8 @@ export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
   const shell = group.errorType === "tool_error" && group.message ? shellStepFix(group.message) : null;
   if (shell) return shell;
   const rule = delivery ?? RULES.find((candidate) => candidate.test.test(evidence) && (!candidate.when || candidate.when(tool, billing)));
-  return rule ? rule.fix(tool, billing) : null;
+  const known = rule ? rule.fix(tool, billing) : null;
+  return TOLD_CALLER.test(evidence) ? toldCallerFix(tool, known) : known;
 }
 
 /** A recorded step, in the shape the trace views and the fix prompt both hold. */

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { quickAnswer } from "@/lib/ask-ai";
+import { endingFailure } from "@/lib/ending-failure";
+import { failedStepIds } from "@/lib/failed-steps";
 import { suggestStepFix } from "@/lib/error-group-fix";
 import { demoCostStats, demoFilter, demoGroups, demoList, demoStats, demoSummary } from "./demo-queries";
 import { demoRuns, demoSpans } from "./demo-project";
@@ -19,7 +22,7 @@ describe("public demo project", () => {
     const run = demoRuns(NOW).filter((item) => item.errorCount > 0).at(-1)!;
     const { spans } = demoSpans(run.runId, NOW)!;
     expect(spans).toHaveLength(run.spanCount);
-    expect(spans.filter((span) => span.errorType).length).toBe(run.errorCount);
+    expect(failedStepIds(spans).size).toBe(run.errorCount);
     expect(spans[0]!.parentSpanId).toBe("");
     expect(spans[0]!.latencyMs).toBe(run.durationMs);
     expect(spans.every((span) => span.runId === run.runId)).toBe(true);
@@ -61,10 +64,13 @@ describe("public demo project", () => {
   });
 
   it("shows what the caller heard, the step that failed and why", () => {
-    const [call, ...steps] = demoSpans(DEMO_VOICE_RUN_ID, NOW)!.spans;
+    const { spans } = demoSpans(DEMO_VOICE_RUN_ID, NOW)!;
+    const [call, ...steps] = spans;
     const failed = steps.filter((span) => span.errorType);
     expect(failed.map((span) => span.toolName)).toEqual(["book_appointment"]);
     expect(JSON.parse(failed[0]!.output)).toMatchObject({ success: false });
+    expect(endingFailure(spans)!.step.spanId).toBe(failed[0]!.spanId);
+    expect(quickAnswer("What went wrong in this trace?", spans)!.stepIds).toEqual([failed[0]!.spanId]);
     const heard = steps.find((span) => span.startMs > failed[0]!.startMs)!.output;
     expect(heard).toMatch(/^You're booked/);
     expect(call!.output).toContain(heard);
@@ -72,7 +78,7 @@ describe("public demo project", () => {
     for (const span of [call!, failed[0]!]) expect(suggestStepFix(span)?.fix).toContain("confirm only after the tool returns success");
   });
 
-  it("adds no nameless user or session for the phone call, which has neither", () => {
+  it("adds no nameless user, session or release for the phone call, which has none", () => {
     const filters = { fromMs: NOW - 3_600_000, toMs: NOW, page: 0, pageSize: 500 } as Parameters<typeof demoGroups>[1];
     for (const kind of ["session", "user"] as const) {
       const { rows, environments } = demoGroups(kind, filters, NOW);
@@ -81,6 +87,7 @@ describe("public demo project", () => {
       expect(environments.every((item) => item.value)).toBe(true);
     }
     expect(demoSummary(1, NOW).users.every((item) => item.user)).toBe(true);
+    expect(demoSummary(1, NOW).releases.every((item) => item.release)).toBe(true);
     expect(demoCostStats(1, NOW).userCosts.every((item) => item.endUserId)).toBe(true);
   });
 });

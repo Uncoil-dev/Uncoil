@@ -487,14 +487,15 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     if (scrolledToFailure.current || !spans?.length) return;
     scrolledToFailure.current = true;
     if (!openingFailure || selectedId !== openingFailure) return;
-    setReveal({ id: openingFailure });
+    // Only as far as needed: on phones the error text sits above the steps and should stay in view.
+    setReveal({ id: openingFailure, block: "nearest" });
   }, [spans, openingFailure, selectedId, view]);
 
   // Scrolls a step into the middle of the view after the render that shows it. A long step tree draws only
   // the rows near the view, so there the target is found by its position rather than by its element.
   const treeBox = useRef<HTMLDivElement>(null);
   const stepWindow = useStepWindow(treeBox, view === "tree" ? visibleRows.length : 0);
-  const [reveal, setReveal] = useState<{ id: string } | null>(null);
+  const [reveal, setReveal] = useState<{ id: string; block?: "nearest" } | null>(null);
   useEffect(() => {
     if (!reveal) return;
     const index = view === "tree" && visibleRows.length > WINDOW_FROM ? visibleRows.findIndex((node) => node.id === reveal.id) : -1;
@@ -506,7 +507,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       return;
     }
     const frame = requestAnimationFrame(() => {
-      document.getElementById(`${view === "tree" ? "step" : view}-${reveal.id}`)?.scrollIntoView({ block: "center", inline: "center" });
+      document.getElementById(`${view === "tree" ? "step" : view}-${reveal.id}`)?.scrollIntoView({ block: reveal.block ?? "center", inline: "center" });
       setReveal(null);
     });
     return () => cancelAnimationFrame(frame);

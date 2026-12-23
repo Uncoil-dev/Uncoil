@@ -278,7 +278,11 @@ export function quickAnswer(question: string, spans: AskSpan[]): AskAnswer | nul
   }
 
   if (/(wrong|fail|error|broke|bug|crash|why)/.test(q)) {
-    const bad = labeled.filter((item) => failed(item.span)).map((item) => item.span);
+    const failures = labeled.filter((item) => failed(item.span)).map((item) => item.span);
+    // A step that wraps a failed step fails with it, so the answer starts at the step inside.
+    const wrappers = new Set(failures.map((span) => span.parentSpanId));
+    const inner = failures.filter((span) => !wrappers.has(span.spanId));
+    const bad = inner.length ? inner : failures;
     if (!bad.length) {
       const mismatch = possibleLimitMismatch(spans);
       const base = "No step reported an execution error. Check the final answer against the expected result and any recorded scores.";

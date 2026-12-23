@@ -418,7 +418,7 @@ export function demoSummary(days: number, nowMs = Date.now()) {
     }
     const name = names.get(run.traceName) ?? { name: run.traceName, traces: 0, errors: 0, costUsd: 0, p95: [] };
     name.traces++; name.errors += run.errorCount > 0 ? 1 : 0; name.costUsd += run.totalCostUsd; name.p95.push(run.durationMs); names.set(run.traceName, name);
-    if (run.environment === "production") {
+    if (run.environment === "production" && run.release) {
       const release = releases.get(run.release) ?? { release: run.release, traces: 0, errors: 0, costUsd: 0, durations: [], first: run.startMs };
       release.traces++; release.errors += run.errorCount > 0 ? 1 : 0; release.costUsd += run.totalCostUsd; release.durations.push(run.durationMs); release.first = Math.min(release.first, run.startMs); releases.set(run.release, release);
     }

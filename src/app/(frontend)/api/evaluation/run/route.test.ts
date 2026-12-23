@@ -25,4 +25,17 @@ describe("POST /api/evaluation/run", () => {
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: "jobId must be a non-empty string" });
   });
+
+  it("leaves the job queued and calls no model when the project's own connection can't be read", async () => {
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    const mutation = vi.fn();
+    const query = vi.fn().mockResolvedValueOnce({ job: { prompt: "Answer" }, items: [{ _id: "i1", input: "hi" }], evaluators: [] }).mockRejectedValue(new Error("offline"));
+    getAuthedConvexClient.mockResolvedValue({ query, mutation });
+    const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    vi.unstubAllGlobals();
+    expect(response.status).toBe(409);
+    expect(mutation).not.toHaveBeenCalled();
+    expect(model).not.toHaveBeenCalled();
+  });
 });

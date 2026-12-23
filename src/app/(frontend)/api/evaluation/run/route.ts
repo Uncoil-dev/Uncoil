@@ -33,10 +33,10 @@ export async function POST(request: NextRequest) {
   }
   if (!setup) return Response.json({ error: "Offline evaluation job not found" }, { status: 404 });
   if (!setup.job.prompt) return Response.json({ error: "This job has no candidate prompt" }, { status: 422 });
-  await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
   // The project's own model connection runs the answers and AI grades on its own key, outside the Free daily AI check limit.
   const { own, stop } = await openOwnConnection(convex, body.projectId as string);
   if (stop) return stop;
+  await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
   let failed = 0;
   try {
     await traceOperation("Offline evaluation", async () => { for (const item of setup.items) {

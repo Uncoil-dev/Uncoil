@@ -1,5 +1,6 @@
 "use client";
 
+import { InviteScope } from "@/components/dashboard/invite-scope";
 import Link from "next/link";
 import { memberLimitHint } from "@/lib/project-errors";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
@@ -132,6 +133,7 @@ export function ProjectMembers({ decor = true, seatLimit }: { /** People the pla
       })}
       <EmptySeat text={canManage ? (seatLimit === undefined ? "Empty seat" : `Empty seat · ${seatCounterLabel(seatLimit, people + invitations.length)}`) : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
     </div>
+    {canManage ? <InviteScope workspace={organization.name} /> : null}
     {canManage && invitations.length > 0 ? <div className="space-y-2">
       <h4 className={eyebrow}>Waiting to join</h4>
       <div className={dividedCard}>

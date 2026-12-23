@@ -8,12 +8,16 @@ const API_KEY_COPIED_STORAGE_KEY = "uncoil.onboarding.apiKeyCopied";
 /** Step 3 for someone who chose their coding agent on the key page. */
 export const CODING_AGENT_SETUP_PATH = "/onboarding/install?with=agent";
 
+/** Step 3 for someone whose agents run on a voice platform. */
+export const VOICE_SETUP_PATH = "/onboarding/install?with=voice";
+
 /**
  * Which way to connect step 3 opens on. The coding agent prompt signs in and saves a key itself, so
- * someone who copied the key on the page before starts on the steps that use it, unless they chose the agent.
+ * someone who copied the key on the page before starts on the steps that use it, unless they chose another way there.
  */
-export function startingSetupMethod(): "agent" | "manual" {
-  if (new URLSearchParams(window.location.search).get("with") === "agent") return "agent";
+export function startingSetupMethod(): "agent" | "manual" | "voice" {
+  const chosen = new URLSearchParams(window.location.search).get("with");
+  if (chosen === "agent" || chosen === "voice") return chosen;
   return hasOneTimeApiKey() && window.sessionStorage.getItem(API_KEY_COPIED_STORAGE_KEY) === "true" ? "manual" : "agent";
 }
 

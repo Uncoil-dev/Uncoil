@@ -51,6 +51,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
   const [error, setError] = useState("");
   const [expiry, setExpiry] = useState("7");
   const [hideContent, setHideContent] = useState(false);
+  const [hideCost, setHideCost] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
   const publicUrl = link ? `${window.location.origin}/share/${link.token}` : "";
@@ -85,8 +86,9 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
     setBusy(true);
     setError("");
     try {
-      const made = await create({ ...args, ...(expiry ? { expiresInDays: Number(expiry) } : {}), ...(hideContent ? { hideContent: true } : {}) });
-      await copy(`${window.location.origin}/share/${made.token}`);
+      const made = await create({ ...args, ...(expiry ? { expiresInDays: Number(expiry) } : {}), ...(hideContent ? { hideContent: true } : {}), ...(hideCost ? { hideCost: true } : {}) });
+      if (made.showsMore) setError("This run already has a link that shows more than you chose. Turn it off first, then make a new one.");
+      else await copy(`${window.location.origin}/share/${made.token}`);
     } catch (err) { fail(err); }
     setBusy(false);
   }
@@ -107,7 +109,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
         <div role="dialog" aria-label="Share this run" className={`absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 p-4 ${s.pop}`}>
           <div>
             <p className={`font-mono text-[10px] uppercase tracking-widest ${s.label}`}>Share this run</p>
-            <p className={`mt-1 text-[12px] leading-relaxed ${s.body}`}>{canManage === false ? "Your role can't see or create public links. Ask a developer or an admin in your workspace." : <>Anyone with the link can read the steps, inputs and outputs. No account needed. They can&apos;t see your other data or change anything.</>}</p>
+            <p className={`mt-1 text-[12px] leading-relaxed ${s.body}`}>{canManage === false ? "Your role can't see or create public links. Ask a developer or an admin in your workspace." : <>Anyone with the link can read the steps, inputs, outputs and cost, unless you hide them. No account needed. They can&apos;t see your other data or change anything.</>}</p>
           </div>
           {canManage === false ? null : link === undefined || canManage === undefined ? <p className={`font-mono text-[11px] ${s.label}`}>Loading…</p> : link ? (
             <div className="space-y-2">
@@ -119,7 +121,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
               </div>
               <p className={`text-[11px] ${s.body}`}>
                 {link.expiresAt ? `Expires ${new Date(link.expiresAt).toLocaleDateString()}. ` : "Never expires. "}
-                {link.hideContent ? "Inputs and outputs are hidden. " : ""}
+                {link.hideContent ? "Inputs and outputs are hidden. " : ""}{link.hideCost ? "Cost is hidden. " : "Cost is shown. "}
                 Turning it off ends access at once. Sharing again makes a new link.
               </p>
             </div>
@@ -136,7 +138,11 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
               </label>
               <label className={`flex items-center gap-2 text-[12px] ${s.body}`}>
                 <input type="checkbox" checked={hideContent} onChange={(event) => setHideContent(event.target.checked)} />
-                Hide inputs and outputs (show steps, timing and cost only)
+                Hide inputs and outputs (steps and timing stay)
+              </label>
+              <label className={`flex items-center gap-2 text-[12px] ${s.body}`}>
+                <input type="checkbox" checked={hideCost} onChange={(event) => setHideCost(event.target.checked)} />
+                <span>Hide cost and tokens, for example when you share with a client. Figures inside the inputs and outputs still show, such as token counts in a raw model response.</span>
               </label>
             <button type="button" disabled={busy} onClick={() => void createAndCopy()} className={`h-9 w-full font-mono text-[11px] uppercase disabled:opacity-50 max-sm:h-10 ${s.primary}`}>{busy ? "Creating…" : copied ? "Link copied" : "Create link and copy"}</button>
             </div>

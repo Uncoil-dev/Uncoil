@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel, MAX_CRITERIA_LENGTH } from "./autoScoring";
 import { internal } from "./_generated/api";
-import { addToFreeDay, budgetRefusal, countDaily, fitsFreeDay, holdBudget, type AiGrant } from "./freeAiBudget";
+import { addToFreeDay, budgetAccount, budgetRefusal, countDaily, fitsFreeDay, holdBudget, SITE_CHAT, type AiGrant } from "./freeAiBudget";
 import { requireServer } from "./serverAuth";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 import { labelVerdict } from "../src/lib/judge-agreement";
@@ -259,7 +259,7 @@ export const alreadyGraded = internalQuery({
 /** One free check for today on Uncoil's key: inside the project's daily limit and the monthly budget. */
 async function takeFreeCheck(ctx: MutationCtx, project: Doc<"projects">, limit: number, maxMicroUsd: number | null, now: number, use?: FreeDailyUse): Promise<AiGrant> {
   if (!(await fitsFreeDay(ctx, project, "used", 1, limit, now))) return { ok: false, reason: "checks" };
-  const grant = await holdBudget(ctx, maxMicroUsd, now, use && { project, use });
+  const grant = await holdBudget(ctx, budgetAccount(project), maxMicroUsd, now, use && { project, use });
   if (grant.ok) await addToFreeDay(ctx, project, "used", 1, now);
   return grant;
 }
@@ -329,12 +329,12 @@ async function grantCheck(ctx: MutationCtx, projectId: Id<"projects">, maxMicroU
   let refused: AiGrant = { ok: false, reason: "checks" };
   if (!project || project.isInternalTest) return { grant: refused };
   // Asked before any check is taken, so a used-up budget costs nobody a check.
-  const reason = await budgetRefusal(ctx, maxMicroUsd, now);
+  const reason = await budgetRefusal(ctx, budgetAccount(project), maxMicroUsd, now);
   if (reason) return { grant: { ok: false, reason } };
   const tier = projectPlanTier(project, now);
   const daily = aiCheckDailyLimit(tier);
   const monthly = aiCheckMonthlyLimit(tier, project.aiCheckLevel);
-  const paid = async (from: CheckSource) => ({ grant: await holdBudget(ctx, maxMicroUsd, now), from });
+  const paid = async (from: CheckSource) => ({ grant: await holdBudget(ctx, budgetAccount(project), maxMicroUsd, now), from });
   if (daily !== null) {
     const free = await takeFreeCheck(ctx, project, daily, maxMicroUsd, now, use);
     if (free.ok) return { grant: free, from: "free" };
@@ -371,15 +371,20 @@ export const startAi = mutation({
       return takeCheck(ctx, projectId, "tests", args.maxMicroUsd, true, args.daily);
     }
     const now = Date.now();
-    if (!args.daily) return holdBudget(ctx, args.maxMicroUsd, now);
     const project = projectId && await ctx.db.get(projectId);
+    if (!args.daily) {
+      // Counts toward the owner of a project the caller can open, or else toward the caller. Only the public website's chat has no caller.
+      const identity = await ctx.auth.getUserIdentity();
+      const account = !identity ? SITE_CHAT : project && canAccess(project, identity) ? budgetAccount(project) : identity.subject;
+      return holdBudget(ctx, account, args.maxMicroUsd, now);
+    }
     if (!project) throw new Error("Project not found or access denied");
-    return holdBudget(ctx, args.maxMicroUsd, now, aiCheckDailyLimit(projectPlanTier(project, now)) === null ? undefined : { project, use: args.daily });
+    return holdBudget(ctx, budgetAccount(project), args.maxMicroUsd, now, aiCheckDailyLimit(projectPlanTier(project, now)) === null ? undefined : { project, use: args.daily });
   },
 });
 
-/** What a check counts for in the budget when its caller does not say what it can cost. */
-const UNMEASURED_CHECK_MICRO_USD = 20_000;
+/** What a check counts for in the budget when its caller does not say what it can cost: many times what one really costs, because it is never settled. */
+const UNMEASURED_CHECK_MICRO_USD = 10_000;
 
 /** For a web server from before `startAi`, which reports no cost: true when the project may make one more AI call. */
 export const useAiCheck = mutation({

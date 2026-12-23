@@ -100,7 +100,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     let fresh: number[][] = [];
     if (missing.length) {
       const ai = await startAi({ convex, projectId, calls: [embeddingCall(missing)] });
-      if (!ai.ok) return NextResponse.json({ error: ai.reason === "budget" ? "Search by meaning is paused until the 1st: we have reached the most we spend on AI in a month. That's our limit, not yours. Word search still works." : ai.error }, { status: ai.status });
+      if (!ai.ok) return NextResponse.json({ error: ai.reason === "budget" || ai.reason === "account" ? "Search by meaning is paused until the 1st: this month's AI budget on our key is used up. Word search still works." : ai.error }, { status: ai.status });
       const embedded = await ai.run(() => meterRequest(EMBEDDING_MODEL, () => embedTexts(apiKey, missing)), () => true).catch(async (error) => {
         await reportHandledError("GET /api/projects/[projectId]/search/meaning", error);
         return null;

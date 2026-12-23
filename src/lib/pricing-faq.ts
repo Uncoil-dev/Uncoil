@@ -1,7 +1,7 @@
 import { KEEP_DAYS, KEPT_RUN_LIMITS, PLAN_RETENTION_DAYS } from "@/lib/retention";
 import { plans } from "@/lib/pricing-plans";
 import { AI_CHECKS_ON_SALE, AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS } from "@/lib/ai-check-packs";
-import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
+import { AI_ACCOUNT_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
 
 type Entry = readonly [string, string];
 type FaqCopy = { faqs: readonly Entry[]; foundingFaq: Entry };
@@ -27,7 +27,7 @@ const count = (value: number) => value.toLocaleString("en-US");
 /** AI checks answer, with allowances and prices taken from the billing constants. */
 export const aiChecksFaq: Entry = [
   "How do AI checks work, and can they surprise me with a bill?",
-  `AI checks (AI judges and AI test grades) run on our model. Free includes ${FREE_AI_CHECKS_PER_DAY} a day, Pro ${count(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month and Team ${count(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month. On Free, test sets on costlier models or with very long rows can stop sooner. ${AI_CHECKS_ON_SALE ? `On Pro or Team you can add a monthly level: ${Object.entries(AI_CHECK_LEVEL_PRICES).map(([checks, cents]) => `${count(Number(checks))} more for $${cents / 100}`).join(", ")}. Anyone can buy one-time top-ups: ${AI_CHECK_PACKS.map((pack) => `${count(pack.checks)} for $${pack.priceCents / 100}`).join(", ")}, good for 12 months. Everything is paid up front.` : "Extra AI checks aren't for sale right now."} Nothing is billed after use: when your checks run out, AI checks pause. All AI on our model also shares one monthly budget. If that runs out, it pauses until the 1st and uses none of your checks. A call to our AI that gives no answer doesn't use a check. With your own AI key, checks are unlimited and cost nothing from us. See /docs/evaluation.`,
+  `AI checks (AI judges and AI test grades) run on our model. Free includes ${FREE_AI_CHECKS_PER_DAY} a day, Pro ${count(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month and Team ${count(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month. On Free, test sets on costlier models or with very long rows can stop sooner. ${AI_CHECKS_ON_SALE ? `On Pro or Team you can add a monthly level: ${Object.entries(AI_CHECK_LEVEL_PRICES).map(([checks, cents]) => `${count(Number(checks))} more for $${cents / 100}`).join(", ")}. Anyone can buy one-time top-ups: ${AI_CHECK_PACKS.map((pack) => `${count(pack.checks)} for $${pack.priceCents / 100}`).join(", ")}, good for 12 months. Everything is paid up front.` : "Extra AI checks aren't for sale right now."} Nothing is billed after use: when your checks run out, AI checks pause. All AI on our model also shares one monthly budget, and one account can use up to $${AI_ACCOUNT_USD_PER_MONTH} of it. If either runs out, it pauses until the 1st and uses none of your checks. A call to our AI that gives no answer doesn't use a check. With your own AI key, checks are unlimited and cost nothing from us. See /docs/evaluation.`,
 ];
 
 /** Single source for the pricing questions shown on the page and in its FAQ structured data. */

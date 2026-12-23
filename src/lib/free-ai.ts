@@ -6,9 +6,9 @@ import { AI_DOWN_MESSAGE } from "./ai-answer.ts";
 import { withMeter } from "./ai-meter.ts";
 import { getConvexClient } from "./convex.ts";
 import { answerLimit } from "./openai-chat.ts";
-import { AI_CHECK_LIMIT_MESSAGE, AI_BUDGET_MESSAGE, freeDayMessage, freeSizeMessage, UNPRICED_MODEL_MESSAGE, type FreeDailyUse } from "./plan-limits.ts";
+import { AI_CHECK_LIMIT_MESSAGE, AI_ACCOUNT_BUDGET_MESSAGE, AI_BUDGET_MESSAGE, freeDayMessage, freeSizeMessage, UNPRICED_MODEL_MESSAGE, type FreeDailyUse } from "./plan-limits.ts";
 
-const REFUSALS = { checks: AI_CHECK_LIMIT_MESSAGE, budget: AI_BUDGET_MESSAGE, price: UNPRICED_MODEL_MESSAGE } as const;
+const REFUSALS = { checks: AI_CHECK_LIMIT_MESSAGE, budget: AI_BUDGET_MESSAGE, account: AI_ACCOUNT_BUDGET_MESSAGE, down: AI_DOWN_MESSAGE, price: UNPRICED_MODEL_MESSAGE } as const;
 
 export type AiStart = {
   ok: true;
@@ -48,7 +48,7 @@ export async function startAi(input: { convex?: ConvexHttpClient; projectId?: st
   if (!grant.ok) {
     const { reason } = grant;
     if (reason === "day" || reason === "size") return { ok: false, reason, error: (reason === "day" ? freeDayMessage : freeSizeMessage)(input.daily ?? "prompts"), status: reason === "size" ? 422 : 429 };
-    return { ok: false, reason, error: REFUSALS[reason], status: reason === "price" ? 422 : 429 };
+    return { ok: false, reason, error: REFUSALS[reason], status: reason === "down" ? 503 : reason === "price" ? 422 : 429 };
   }
   const { holdId } = grant;
   const meter = new AiMeter(input.calls);

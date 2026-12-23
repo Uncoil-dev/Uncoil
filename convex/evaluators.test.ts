@@ -145,7 +145,7 @@ test("test-set runs and test grades share the Free project's daily AI checks, an
   const t = convexTest(schema, modules);
   const [freeId, proId] = await t.run(async (ctx) => [
     await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
-    await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
+    await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "other", planTier: "pro" as const }),
   ]);
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   const results: boolean[] = [];
@@ -175,7 +175,7 @@ test("a rejected own key is stored as a fixed message, never the provider's text
 test("AI checks pause for every project once the month's budget on Uncoil's key is used, and take nobody's checks", async () => {
   const t = convexTest(schema, modules);
   const [freeId, proId] = await t.run(async (ctx) => {
-    await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), microUsd: AI_BUDGET_USD_PER_MONTH * 1_000_000 - 20_000 });
+    await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), microUsd: AI_BUDGET_USD_PER_MONTH * 1_000_000 - 10_000 });
     return [
       await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
       await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),

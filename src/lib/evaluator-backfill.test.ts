@@ -21,8 +21,8 @@ describe("planBackfill", () => {
 
 describe("aiChecksLeft", () => {
   it("is zero while the month's AI budget is used up, with or without top-ups", () => {
-    expect(aiChecksLeft({ dailyLimit: 50, usedToday: 20, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 5, aiPaused: true })).toBe(0);
-    expect(aiChecksLeft({ dailyLimit: null, usedToday: 0, monthlyLimit: 2000, usedThisMonth: 10, topupChecksLeft: 5, aiPaused: true })).toBe(0);
+    expect(aiChecksLeft({ dailyLimit: 50, usedToday: 20, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 5, aiPaused: "everyone" })).toBe(0);
+    expect(aiChecksLeft({ dailyLimit: null, usedToday: 0, monthlyLimit: 2000, usedThisMonth: 10, topupChecksLeft: 5, aiPaused: "everyone" })).toBe(0);
   });
 
   it("adds top-ups to the Free daily allowance and to the paid monthly one", () => {

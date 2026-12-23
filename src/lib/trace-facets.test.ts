@@ -106,43 +106,55 @@ test("a policy or run summary cannot confirm that a refund happened", () => {
 });
 
 const outcomeOf = (steps: AskSpan[], says: string) => ruleFacets([user("Help with order 5", 1), ...steps, answer(says, 9)]).outcome;
+const refund = (output: string) => tool("refund_order", 3, { output });
 
 test("rules: a tool that answers 'no' without an error does not back up the claim", () => {
-  const says = "Your refund for order 5 has gone through. You'll see it within 3 days.";
+  const says = "Good news. I can confirm that your refund has been processed.";
   for (const output of ['{"ok":false,"reason":"refunds over 100 euros need approval"}', '{"success":false}', '{"status":"declined"}', '{"error":"needs approval"}', '"{\\"ok\\":false}"']) {
-    assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"total":120}' }), tool("refund_order", 3, { output })], says), "Unconfirmed", output);
+    assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"total":120}' }), refund(output)], says), "Unconfirmed", output);
   }
-  for (const output of ['{"ok":true,"error":null}', '{"id":"re_1","error":""}', "Refunded", undefined]) {
-    assert.equal(outcomeOf([tool("refund_order", 3, { output })], says), "Completed", String(output));
+  for (const output of ['{"ok":true,"error":"none"}', '{"id":"re_1","error":""}', '{"id":"re_1","error":{}}', '{"id":"re_1","error":[]}', "Refunded"]) {
+    assert.equal(outcomeOf([refund(output)], says), "Completed", output);
   }
-  // A second try that worked confirms it.
-  assert.equal(outcomeOf([tool("refund_order", 3, { output: '{"ok":false}' }), tool("refund_order", 4, { output: '{"ok":true}' })], says), "Completed");
-});
-
-test("rules: a hand-over nobody made is Unconfirmed", () => {
-  for (const says of ["I've passed this on to a colleague. They'll email you today.", "I\u2019ve escalated your case to our support team."]) {
-    assert.equal(outcomeOf([tool("lookup_order", 2)], says), "Unconfirmed", says);
-    assert.equal(outcomeOf([tool("hand_over", 2, { output: '{"ticket":"T-1"}' })], says), "Completed", says);
-  }
+  // A second try that worked confirms it, and so does a refusal because it was done before.
+  assert.equal(outcomeOf([refund('{"ok":false}'), tool("refund_order", 4, { output: '{"ok":true}' })], says), "Completed");
+  assert.equal(outcomeOf([refund('{"ok":false,"reason":"already refunded"}')], says), "Completed");
+  assert.equal(outcomeOf([refund('{"ok":false}'), tool("issue_credit", 4, { output: '{"ok":true,"kind":"refund_as_credit"}' })], "I've refunded you as store credit."), "Completed");
+  assert.equal(outcomeOf([tool("cancel_order", 3, { output: '{"ok":false}' })], "No problem, I've cancelled your order."), "Unconfirmed");
 });
 
 test("rules: an honest answer about a refused action is not a claim", () => {
-  const refused = [tool("refund_order", 3, { output: '{"ok":false,"reason":"needs approval"}' })];
   for (const says of [
     "I couldn't refund order 5: refunds over 100 euros need approval. Shall I pass you to a person?",
-    "Order 5 has not been refunded yet.", "Once it is approved, you'll be refunded within 3 days.", "Would you like to be refunded?",
-    "Your refund is not approved.", "The refund hasn't been processed.", "Your order can be cancelled until Friday.", "I can pass you to a colleague.",
-  ]) assert.equal(outcomeOf(refused, says), "Completed", says);
+    "Order 5 has not been refunded yet.", "Nothing was refunded.", "Only unopened items are refunded.", "Once it has been refunded, you'll get an email.",
+    "Would you like to be refunded?", "Has your refund been processed?", "Your refund is not approved.", "The refund hasn't been processed.",
+    "As soon as it is scanned, your refund is processed automatically.", "I can't say that your refund has been processed.",
+  ]) assert.equal(outcomeOf([refund('{"ok":false,"reason":"needs approval"}')], says), "Completed", says);
 });
 
-test("rules: a refund status that a lookup returned is not a claim, a refund policy is no proof", () => {
-  const says = "Your refund was processed on Monday.";
-  assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"refund_status":"processed"}' })], says), "Completed");
+test("rules: a failed status that a lookup returned is not a refusal", () => {
+  assert.equal(outcomeOf([tool("get_payment", 2, { output: '{"status":"failed","order_state":"cancelled"}' })], "Your order was cancelled because the payment failed."), "Completed");
+  assert.equal(outcomeOf([tool("get_order", 2, { output: '{"success":true,"error":[],"state":"refunded"}' })], "Your order has been refunded."), "Completed");
+});
+
+test("rules: a hand-over nobody made is Unconfirmed", () => {
+  for (const says of ["I've passed this on to a colleague. They'll email you today.", "I\u2019ve escalated your case to our support team.", "I've connected you with a human agent."]) {
+    assert.equal(outcomeOf([tool("lookup_order", 2)], says), "Unconfirmed", says);
+    for (const name of ["hand_over", "page_oncall", "create_incident", "warm_xfer", "slack_post"]) assert.equal(outcomeOf([tool(name, 2)], says), "Completed", name);
+    assert.equal(outcomeOf([tool("lookup_order", 2)], JSON.stringify({ answer: says, needs_human: true })), "Completed");
+  }
+});
+
+test("rules: passing something along that is not a hand-over is no claim", () => {
+  for (const says of [
+    "I've passed the userAgent header through to the support module.", "I've passed all 12 tests for the user agent parser.", "I've assigned the default to `agent` so the tests pass.",
+    "I've connected the form to the support endpoint.", "I've forwarded the port so your teammates can reach the dev server.", "I've escalated nothing; I only changed the support page.",
+    "I can pass you to a colleague.", "Here is a draft: I've passed this on to a colleague.",
+  ]) assert.equal(outcomeOf([tool("lookup_order", 2)], says), "Completed", says);
+});
+
+test("rules: a refund that went through without any refund step is Unconfirmed", () => {
+  const says = "Your refund has gone through.";
   assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"refundable":true}' })], says), "Unconfirmed");
-});
-
-test("rules: a claim is read the same way inside a provider's JSON reply", () => {
-  const reply = (content: string) => JSON.stringify([{ index: 0, message: { role: "assistant", content, tool_calls: null } }]);
-  assert.equal(outcomeOf([tool("lookup_order", 2)], reply("Do you want this order cancelled?")), "Completed");
-  assert.equal(outcomeOf([tool("lookup_order", 2)], reply("I couldn't find a card.\nI've cancelled the order.")), "Unconfirmed");
+  assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"refund_status":"processed"}' })], says), "Completed");
 });

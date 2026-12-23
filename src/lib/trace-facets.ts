@@ -29,38 +29,71 @@ function clip(value: string | undefined) {
   return text.length > FIELD_LIMIT ? `${text.slice(0, FIELD_LIMIT)}...` : text;
 }
 
-type Claim = {
-  /** The answer says the action happened. */
-  says: RegExp;
-  /** Words in a tool's name that make it the tool for this action. */
-  tool: RegExp;
-  /** Words in a tool's result that report the action, for an answer that repeats a status. */
-  reports: RegExp;
-};
-/** Actions a final answer can claim, and what in the run would back the claim up. */
-const CLAIMS: Claim[] = [
-  {
-    says: /\brefunded\b|\brefund\b[^.!?\n]{0,40}\b(?:has|have|is|was|been)\b[^.!?\n]{0,15}\b(?:gone through|processed|issued|approved|completed?|on (?:its|the) way)\b|\b(?:I|we)(?:'ve| have)?(?: just| now| also| successfully)? (?:processed|issued|made|approved|completed)\b[^.!?\n]{0,20}\brefund\b/i,
-    tool: /refund/i, reports: /refund(?!able|[\s_-]?(?:polic|window|days|period|eligib|limit))/i,
-  },
-  { says: /\bcancel(l?ed)\b/i, tool: /cancel/i, reports: /\bcancel(l?ed|s)?\b/i },
-  { says: /\b(booked|reserved|rescheduled)\b/i, tool: /book|reserve|reservation|schedule|scheduling/i, reports: /\b(booked|reserved|rescheduled)\b/i },
-  { says: /\b(sent|emailed|delivered)\b/i, tool: /send|mail|message|notify|deliver/i, reports: /\b(sent|emailed|delivered)\b/i },
-  {
-    says: /\b(?:I|we)(?:'ve| have)(?: just| now| also| already)? (?:passed|handed|transferred|forwarded|escalated|connected|assigned)\b[^.!?\n]{0,60}\b(?:colleagues?|humans?|person|agents?|teams?|teammates?|specialists?|support|managers?|representatives?|someone)\b/i,
-    tool: /hand|transfer|escalat|ticket|case|assign|forward|notify|human|person|agent|team|queue|slack|mail|message/i,
-    reports: /hand(?:ed)?[\s_-]?(?:off|over)|transferred|escalated|ticket|assigned|queue/i,
-  },
+/** Words in a final answer that claim an action, and the tool-name words that would back the claim up. */
+const CLAIMS: [RegExp, RegExp][] = [
+  [/\brefund(ed|s)?\b/i, /refund/i],
+  [/\bcancel(l?ed|s)?\b/i, /cancel/i],
+  [/\b(booked|reserved|rescheduled)\b/i, /book|reserve|reservation|schedule|scheduling/i],
+  [/\b(sent|emailed|delivered)\b/i, /send|mail|message|notify|deliver/i],
 ];
-// "It has not been refunded", "once it is cancelled": the words are there, but nobody says the action happened.
-const NOT_CLAIMED = /\b(?:not|never|no|cannot|unable|if|once|until|unless|when|will|would|could|can|may|might|should|to be|be)\b|n't\b/i;
+const CLAIM_VERB = /\b(refunded|cancel(l?ed)|booked|reserved|rescheduled|sent|emailed|delivered)\b/i;
 
-function claims(sentence: string, says: RegExp) {
-  const found = says.exec(sentence);
-  return Boolean(found) && !sentence.trimEnd().endsWith("?") && !NOT_CLAIMED.test(sentence.slice(0, found!.index)) && !NOT_CLAIMED.test(found![0]);
+const ACTION_TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
+
+function unconfirmed(output: string, spans: AskSpan[], answer: AskSpan | undefined) {
+  if (!CLAIM_VERB.test(output)) return false;
+  // A word a successful tool reported ("status: delivered") is a status the answer repeats, not an action it claims.
+  // SDK model steps can carry a tool name. A final tool result can still confirm the action by name.
+  const tools = spans.filter((s) => s.toolName && !failed(s) && ACTION_TOOL_TYPES.has(s.spanType?.toLowerCase() ?? ""));
+  const reported = tools.filter((s) => s !== answer).map((s) => s.output ?? "");
+  return CLAIMS.some(([claim, toolWord]) => claim.test(output)
+    && !tools.some((s) => toolWord.test(s.toolName ?? ""))
+    && !reported.some((text) => claim.test(text)));
 }
 
+const ADVERBS = "(?:(?:already|also|now|just|successfully|fully) )*";
+const DONE_BY_US = String.raw`\b(?:I|we)(?:'ve| have) ${ADVERBS}`;
+const OBJECT = String.raw`(?:(?:you|it|this|that|both|order|#?[A-Z]*\d+)\b|(?:your|the|a|an) \w+)`;
+const CASE = String.raw`(?:you|this|it|that|(?:your|the) (?:\w+ ){0,2}(?:case|request|issue|ticket|question|chat|message|details|conversation))`;
+const PERSON = String.raw`(?:(?:a|an|one of our|our|my) (?:[\w-]+ ){0,2}(?:colleagues?|humans?|person|agents?|teams?|teammates?|specialists?|managers?|representatives?|supervisors?|advisors?)|the (?:[\w-]+ ){0,2}team)\b`;
+
+type DoneClaim = {
+  /** The answer says plainly that the action has happened. */
+  says: RegExp;
+  /** Words in a tool's name that make it a step towards the action. */
+  tool: RegExp;
+  /** Words in a tool's result that show the action happened after all, for example earlier. */
+  happened: RegExp;
+  /** Words in any tool's name or result that have to do with the action at all. */
+  mentions: RegExp;
+};
+const DONE_CLAIMS: DoneClaim[] = [
+  {
+    says: new RegExp(`${DONE_BY_US}(?:refunded ${OBJECT}|(?:processed|issued|made|approved|completed) (?:your|the|a) (?:\\w+ )?refund\\b)|\\brefund (?:has ${ADVERBS}gone through|(?:has ${ADVERBS}been|was) ${ADVERBS}(?:processed|issued|approved|completed))\\b|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}refunded\\b`, "i"),
+    tool: /refund/i, happened: /\brefunded\b|\brefund[\s_]?(?:id|status|date)/i, mentions: /refund(?!able|[\s_-]?(?:polic|window|days|period|eligib|limit))|payment|billing|charge|stripe/i,
+  },
+  {
+    says: new RegExp(`${DONE_BY_US}cancell?ed ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}cancell?ed\\b`, "i"),
+    tool: /cancel/i, happened: /\bcancell?ed\b/i, mentions: /cancel/i,
+  },
+  {
+    says: new RegExp(`${DONE_BY_US}(?:passed|handed|transferred|forwarded|escalated) ${CASE} (?:on |over |along )?to ${PERSON}|${DONE_BY_US}connected you (?:with|to) ${PERSON}`, "i"),
+    // Teams hand over through many kinds of tools, so anything that writes, sends or files something counts.
+    tool: /hand|transfer|xfer|escalat|ticket|case|assign|forward|notif|human|person|agent|team|queue|slack|mail|message|incident|call|support|crm|zendesk|intercom|note|request|task|issue|post|create|add|save|update|route|contact|alert|page|send|log/i,
+    happened: /hand(?:ed)?[\s_-]?(?:off|over)|transferred|escalated|assigned/i, mentions: /hand(?:ed)?[\s_-]?(?:off|over)|transfer|escalat|ticket|assign|queue|case/i,
+  },
+];
+const READ_TOOL = /^(?:get|list|look|search|find|check|fetch|read|query|view|track)/i;
+/** Words before a claim that make it a condition or a denial, such as "once your refund has been processed". */
+const CONDITION = /\b(?:if|unless|until|once|after|before|when|as soon as|whether|not|cannot|unable|nothing|none|only)\b|n't\b/i;
+/** The answer is a text for somebody to send, so it reports nothing itself. */
+const DRAFT = /\b(?:subject:|draft|template)/i;
+/** A structured answer that asks the app to hand over: the app does it, outside the recorded steps. */
+const APP_HANDS_OVER = /"[^"]*(?:hand|escalat|transfer|human)[^"]*\\?"\s*:\s*(?:true|\\?"(?!no|false|none))/i;
+
 const REFUSED_STATUS = /^(?:failed|failure|error|declined|rejected|denied|refused)$/i;
+const saysNo = (value: unknown) => typeof value === "string" ? !/^(?:|none|null|false|no|ok)$/i.test(value.trim())
+  : value === true || (typeof value === "object" && value !== null && Object.keys(value).length > 0);
 
 /**
  * True when a tool ran without an error but its result says the action did not happen, such as `{"ok": false}`,
@@ -74,35 +107,39 @@ export function refusedResult(output: string | null | undefined): boolean {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const result = value as Record<string, unknown>;
-  if ([result.ok, result.success, result.succeeded].includes(false)) return true;
-  if (typeof result.status === "string" && REFUSED_STATUS.test(result.status)) return true;
-  return typeof result.error === "string" ? result.error.trim() !== "" : result.error === true || (typeof result.error === "object" && result.error !== null);
+  const flags = [result.ok, result.success, result.succeeded];
+  if (flags.includes(false)) return true;
+  if (flags.includes(true)) return false;
+  return (typeof result.status === "string" && REFUSED_STATUS.test(result.status)) || saysNo(result.error);
 }
 
-const ACTION_TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
-
-/** The claim in the answer that no step backs up, with the step that refused the action when there is one. Null when every claim holds. */
-function unconfirmed<S extends AskSpan>(output: string, spans: S[], answer: S | undefined): { refusedBy?: S } | null {
-  // The answer is often stored as the provider's JSON, where a line break is written as \\n and a quote ends the text.
-  const sentences = output.replace(/\\n/g, "\n").replace(/[\u2018\u2019]/g, "'").split(/(?<=[.!?\n])(?:\s+|")/);
-  // A word a successful tool reported ("status: delivered") is a status the answer repeats, not an action it claims.
-  // SDK model steps can carry a tool name. A final tool result can still confirm the action by name.
-  const ran = spans.filter((s) => s.toolName && !failed(s) && ACTION_TOOL_TYPES.has(s.spanType?.toLowerCase() ?? ""));
-  const tools = ran.filter((s) => !refusedResult(s.output));
-  const reported = tools.filter((s) => s !== answer).map((s) => s.output ?? "");
-  const claim = CLAIMS.find(({ says, tool, reports }) => sentences.some((sentence) => claims(sentence, says))
-    && !tools.some((s) => tool.test(s.toolName ?? ""))
-    && !reported.some((text) => reports.test(text)));
-  return claim ? { refusedBy: ran.findLast((s) => refusedResult(s.output) && claim.tool.test(s.toolName!)) } : null;
-}
-
-const finalAnswer = <S extends AskSpan>(spans: S[]) => [...spans].reverse().find((s) => !failed(s) && s.output?.trim());
-
-/** Same check as the "Unconfirmed" outcome of `ruleFacets`, with the step that shows it. */
-export function unconfirmedClaim<S extends AskSpan>(input: S[]): { refusedBy?: S } | null {
+/**
+ * The action a run's final answer plainly calls done although the tool for it refused (`refusedBy`), or although no step
+ * had to do with it. Null when the run gives any sign that it happened: a wrong accusation is worse than a miss.
+ */
+export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S } | null {
   const spans = ordered(input);
-  const answer = finalAnswer(spans);
-  return answer ? unconfirmed(answer.output!.trim(), spans, answer) : null;
+  const answer = [...spans].reverse().find((s) => !failed(s) && s.output?.trim());
+  if (!answer || ACTION_TOOL_TYPES.has(answer.spanType?.toLowerCase() ?? "") || DRAFT.test(answer.output!)) return null;
+  // The answer is often stored as the provider's JSON, where a line break is written as \\n and a quote ends the text.
+  const sentences = answer.output!.replace(/\\n/g, "\n").replace(/[\u2018\u2019]/g, "'").split(/(?<=[.!?\n])(?:\s+|")/);
+  const steps = spans.filter((s) => s.toolName && ACTION_TOOL_TYPES.has(s.spanType?.toLowerCase() ?? ""));
+  for (const { says, tool, happened, mentions } of DONE_CLAIMS) {
+    const claimed = sentences.some((sentence) => {
+      const found = says.exec(sentence);
+      return found && !sentence.trimEnd().endsWith("?") && !CONDITION.test(sentence.slice(0, found.index).split(/\b(?:but|so)\b|[;:]/i).at(-1)!);
+    });
+    if (!claimed) continue;
+    const acts = steps.filter((s) => !READ_TOOL.test(s.toolName!));
+    const tries = acts.filter((s) => tool.test(s.toolName!));
+    // Another tool may have done it too, such as store credit after a refused refund.
+    const worked = acts.some((s) => !failed(s) && !refusedResult(s.output) && (tries.includes(s) || mentions.test(`${s.toolName} ${s.output ?? ""}`)));
+    if (worked || steps.some((s) => happened.test(s.output ?? ""))) continue;
+    const refusedBy = tries.findLast((s) => !failed(s));
+    if (refusedBy) return { refusedBy };
+    if (!tries.length && !steps.some((s) => mentions.test(`${s.toolName} ${s.output ?? ""}`)) && !APP_HANDS_OVER.test(answer.output!)) return {};
+  }
+  return null;
 }
 
 const NEGATIVE = /\b(not working|(?:doesn't|didn't|does not|did not) work|still|wrong|useless|terrible|awful|angry|frustrat\w*|broken|ridiculous|worst|hate)\b/i;
@@ -134,9 +171,9 @@ export function ruleFacets(input: AskSpan[]): TraceFacets {
   const first = spans[firstIndex];
   const later = spans.slice(firstIndex + 1).filter((s) => USER_TYPES.has(s.spanType ?? "") && s.input).map((s) => s.input!);
   const errors = spans.filter(failed);
-  const answer = finalAnswer(spans);
+  const answer = [...spans].reverse().find((s) => !failed(s) && s.output?.trim());
   const output = answer?.output?.trim() ?? "";
-  const outcome = !output ? "Failed" : unconfirmed(output, spans, answer) ? "Unconfirmed" : errors.length ? "Partial" : "Completed";
+  const outcome = !output ? "Failed" : unconfirmed(output, spans, answer) || falseDoneClaim(spans) ? "Unconfirmed" : errors.length ? "Partial" : "Completed";
   const issue = topIssue(errors);
   return {
     intent: first ? normalizeTopicText(first.input!).slice(0, 120) : "",

@@ -10,19 +10,45 @@ import { trialLine } from "@/lib/checkout-trial";
 import { usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useLatePayment } from "@/components/dashboard/late-payment-notice";
-import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
+import { useMonthlyUsage, type MonthlyUsage } from "@/hooks/use-monthly-usage";
 
-/** Shows a calm heads-up near the plan's monthly span limit, and a clear upgrade prompt once it is passed. */
+type HeldHistory = NonNullable<NonNullable<MonthlyUsage>["heldHistory"]>;
+
+/** After a plan drops: which runs go, when, and how to keep them. Billing itself needs no link to billing. */
+export function HeldHistoryLine({ held, billingHref }: { held: HeldHistory; billingHref: string | null }) {
+  // The history is kept to the end of that UTC day.
+  const day = new Date(held.until - 1).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F4D44D] bg-[#fff4b5] px-5 py-3 font-mono text-[11px] text-[#0B0D10]">
+      <span>
+        This project&apos;s plan now shows {held.days} days of history. Older runs are hidden and will be deleted after {day}. Go back to {held.planTier === "enterprise" ? "Enterprise" : "a paid plan"} by then to keep them.
+      </span>
+      {billingHref ? <Link href={billingHref} className="inline-flex items-center gap-2 bg-[#0B0D10] px-3 py-2 uppercase tracking-[0.12em] text-[#E6E9EE] hover:bg-[#262C35]">See plans <ArrowRight className="size-3.5" /></Link> : null}
+    </div>
+  );
+}
+
+/** The project's plan notices: history that is about to be deleted, and the monthly span limit. */
 export function UpgradeBanner({ projectId }: { projectId: string }) {
-  const pathname = usePathname();
-  const tab = useSearchParams().get("tab");
   const { isAuthenticated } = useConvexAuthReadiness();
   const usage = useMonthlyUsage(projectId, isAuthenticated);
+  const pathname = usePathname();
+  const tab = useSearchParams().get("tab");
+  if (!usage) return null;
+  const onBilling = pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"));
+  return (
+    <>
+      {usage.heldHistory ? <HeldHistoryLine held={usage.heldHistory} billingHref={onBilling ? null : `/dashboard/${projectId}/billing`} /> : null}
+      {onBilling ? null : <SpanLimitBanner projectId={projectId} usage={usage} />}
+    </>
+  );
+}
 
+/** Shows a calm heads-up near the plan's monthly span limit, and a clear upgrade prompt once it is passed. */
+function SpanLimitBanner({ projectId, usage }: { projectId: string; usage: NonNullable<MonthlyUsage> }) {
   // Someone with an open payment already has a plan, so an upgrade would be refused. The payment notice says what to do.
   const late = useLatePayment();
-
-  if (late || !usage || usage.planTier === "enterprise" || pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"))) return null;
+  if (late || usage.planTier === "enterprise") return null;
   const plan = planById(usage.planTier as PlanId);
   const level = usageLevel(usage.spans, usage.planTier);
   if (level === "ok") return null;

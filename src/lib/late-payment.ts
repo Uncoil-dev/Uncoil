@@ -1,3 +1,4 @@
+import { HELD_HISTORY_DAYS } from "./held-history.ts";
 import { PAST_DUE_GRACE_DAYS } from "./past-due-grace.ts";
 import { planById } from "./pricing-plans.ts";
 import { PLAN_RETENTION_DAYS } from "./retention.ts";
@@ -26,9 +27,6 @@ export function latePayment(state: PaymentState | null | undefined, now: number)
 export function freeDay(freeAt: number) {
   return new Date(freeAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
-
-/** Days that runs past the Free history are still kept once the plan no longer counts. */
-const HELD_HISTORY_DAYS = 30;
 
 /** What the move to Free means for old runs, without the full stop so the email can add to it. */
 export function oldRunsDeleted() {

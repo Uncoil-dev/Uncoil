@@ -569,6 +569,11 @@ test("the delete box says what happens to the plans around a project", async () 
   expect(await notice(first)).toEqual(nothing);
   const accountId = await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: "owner", planTier: "pro", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", updatedAt: 1 }));
   expect(await notice(first)).toEqual({ ...nothing, planLeft: "pro" });
+  // Nothing is charged on a plan whose first payment never finished, or once Stripe gave up on a payment.
+  for (const status of ["incomplete", "unpaid", "past_due", "active"]) {
+    await t.run((ctx) => ctx.db.patch(accountId, { stripeSubscriptionStatus: status }));
+    expect((await notice(first))?.planLeft, status).toBe(["incomplete", "unpaid"].includes(status) ? null : "pro");
+  }
   // Another admin is not told about the owner's plan, and people who cannot delete the project get nothing.
   expect(await notice(first, "colleague", "org:admin")).toEqual(nothing);
   expect(await notice(first, "colleague", "member")).toBeNull();

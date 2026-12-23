@@ -178,6 +178,20 @@ export const processAlert = inngest.createFunction(
   },
 );
 
+/** Every day at 03:47 UTC, after the workspace plans are refreshed: stop monthly AI check levels that add nothing because their project is on Free. */
+export const stopAiCheckLevels = inngest.createFunction(
+  { id: "stop-unused-ai-check-levels", name: "Stop AI check levels on Free projects", retries: 2, triggers: [{ cron: "47 3 * * *" }] },
+  async ({ step }) => {
+    const syncSecret = process.env.STRIPE_SYNC_SECRET;
+    if (!process.env.STRIPE_SECRET_KEY || !syncSecret) return { skipped: true, reason: "Stripe is not set up" };
+    return await step.run("stop", async () => {
+      // Loaded here, so the other jobs do not pull in Stripe.
+      const [{ getStripe }, { stopUnusedAiCheckLevels }] = await Promise.all([import("@/lib/stripe"), import("@/lib/stripe-sync")]);
+      return stopUnusedAiCheckLevels({ stripe: getStripe(), client: getConvexClient(), syncSecret });
+    });
+  },
+);
+
 /** Every day at 03:17 UTC: delete data older than each plan keeps (7 / 30 / 90 days). Needs UNCOIL_RETENTION_SECRET. */
 export const dailyRetention = inngest.createFunction(
   { id: "daily-retention", name: "Remove data past plan retention", retries: 2, triggers: [{ cron: "17 3 * * *" }] },

@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "convex/_generated/api";
 import { BillingPortalButton } from "@/components/dashboard/billing-portal-button";
+import { planCharges } from "@/lib/plan-status";
 import { planById, plans, type PlanId } from "@/lib/pricing-plans";
 
 /**
@@ -27,7 +28,7 @@ export function AccountPlanBarView({ usage, justPaid }: { usage: NonNullable<Fun
   const portal = !usage.billingProjectId && usage.hasCustomer;
   const upgrade = tier === "free" && !(portal && usage.hasSubscription);
   const billing = usage.billingProjectId ? `/dashboard/${usage.billingProjectId}/billing` : "/pricing";
-  const leftOn = !justPaid && usage.projects === 0 && usage.hasSubscription && !usage.cancelAtPeriodEnd;
+  const leftOn = !justPaid && usage.projects === 0 && planCharges(usage.status) && !usage.cancelAtPeriodEnd;
   const link = "font-mono text-[11px] text-[#F4D44D] hover:underline";
   const paidOn = justPaid && tier !== "free";
 

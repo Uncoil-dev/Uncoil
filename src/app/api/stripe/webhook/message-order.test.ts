@@ -232,6 +232,25 @@ describe("AI check level messages in any order", () => {
     expect(await project()).toMatchObject({ aiCheckLevel: 20_000, aiCheckLevelSubscriptionId: "lvl_new" });
   });
 
+  test("the nightly job stops a level on a Free project, and one already gone at Stripe does not stop the rest", async () => {
+    const { stopUnusedAiCheckLevels } = await import("@/lib/stripe-sync");
+    const { getStripe } = await import("@/lib/stripe");
+    await t.run((ctx) => ctx.db.insert("projects", { name: "Gone", clerkUserId: "other", aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: "lvl_gone" }));
+    await t.run((ctx) => ctx.db.insert("projects", { name: "Paid", clerkUserId: "third", planTier: "pro", aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: "lvl_paid" }));
+    create("lvl", "active", await metadata(), LEVEL);
+    create("lvl_paid", "active", {}, LEVEL);
+    await deliver(messages[0]);
+    const stripe = getStripe();
+    const cancel = stripe.subscriptions.cancel.bind(stripe.subscriptions);
+    stripe.subscriptions.cancel = (async (id: string) => {
+      if (id === "lvl_gone") throw new Stripe.errors.StripeInvalidRequestError({ type: "invalid_request_error", code: "resource_missing", message: "No such subscription" });
+      return cancel(id);
+    }) as never;
+    const client = { query: (reference: never, args: never) => t.query(reference, ...([args] as never)) } as never;
+    expect(await stopUnusedAiCheckLevels({ stripe, client, syncSecret: "sync_xxxxxxxxxxxx" })).toEqual({ stopped: 2 });
+    expect(["lvl", "lvl_paid"].map((id) => held.get(id)!.status)).toEqual(["canceled", "active"]);
+  });
+
   test("a real second level is still cancelled", async () => {
     create("lvl_a", "active", await metadata(), LEVEL);
     create("lvl_b", "active", await metadata(), LEVEL);

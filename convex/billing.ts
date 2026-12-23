@@ -5,8 +5,10 @@ import { adoptProjectSubscription, billingAccountFor, canAdoptPlan, copyPlanToPr
 import { components } from "./_generated/api";
 import { canAccessProject, canAdminProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
-import { planEnded } from "../src/lib/plan-status";
+import { planCharges, planEnded } from "../src/lib/plan-status";
+import { heldHistory } from "../src/lib/held-history";
 import { TIER_RANK, coveringPlan, effectivePlanTier, nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
+import { effectiveRetentionDays } from "../src/lib/retention";
 import { AI_CHECK_LEVELS, AI_CHECK_TOPUP_DAYS, memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
 import { aiCheckPack } from "../src/lib/ai-check-packs";
 import { maxProjects } from "../src/lib/free-plan-limits";
@@ -175,13 +177,28 @@ export const syncSubscription = mutation({
     await copyPlanToProjects(ctx, (await ctx.db.get(account._id))!);
     // A monthly AI check level only works on a paid plan, so it must stop billing once no plan covers the project any more.
     const cancelAiCheckLevels: string[] = [];
-    if (args.status === "canceled") {
-      for (const { _id } of new Map([...(await ownedProjects(ctx, account.ownerId)), ...covered].map((project) => [project._id, project])).values()) {
-        const project = await ctx.db.get(_id);
-        if (project?.aiCheckLevelSubscriptionId && projectPlanTier(project, Date.now()) === "free") cancelAiCheckLevels.push(project.aiCheckLevelSubscriptionId);
-      }
+    for (const { _id } of new Map([...(await ownedProjects(ctx, account.ownerId)), ...covered].map((project) => [project._id, project])).values()) {
+      const unused = unusedAiCheckLevel(await ctx.db.get(_id), Date.now());
+      if (unused) cancelAiCheckLevels.push(unused);
     }
     return { synced: true as const, cancelAiCheckLevels };
+  },
+});
+
+/** The subscription of a monthly AI check level that is paid for but adds nothing, because its project is on Free. */
+function unusedAiCheckLevel(project: Doc<"projects"> | null, now: number) {
+  return project?.aiCheckLevelSubscriptionId && (project.aiCheckLevel ?? 0) > 0 && projectPlanTier(project, now) === "free" ? project.aiCheckLevelSubscriptionId : null;
+}
+
+/** One page of the AI check level subscriptions to stop, for the web app's nightly job. */
+export const aiCheckLevelsOnFree = query({
+  args: { syncSecret: v.string(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { syncSecret, cursor }) => {
+    requireSyncSecret(syncSecret);
+    const page = await ctx.db.query("projects").paginate({ numItems: 200, cursor });
+    const now = Date.now();
+    const subscriptionIds = page.page.map((project) => unusedAiCheckLevel(project, now)).filter((id) => id !== null);
+    return { subscriptionIds, continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
 
@@ -282,6 +299,16 @@ async function sharedProjects(ctx: QueryCtx, project: Doc<"projects">, now: numb
   return payer ? planProjects(ctx, payer, now) : [project];
 }
 
+/** After a plan drop: the date until which runs older than the new plan's history are kept, or null when there are none to lose. */
+async function historyToBeDeleted(ctx: QueryCtx, project: Doc<"projects">, now: number) {
+  const held = heldHistory(project, now);
+  const days = effectiveRetentionDays(projectPlanTier(project, now), project.retentionDays);
+  if (!held || days === null || effectiveRetentionDays(held.planTier, project.retentionDays) === days) return null;
+  const older = await ctx.db.query("agentRuns")
+    .withIndex("by_projectId_keepUntil_createdAt", (q) => q.eq("projectId", project._id).eq("keepUntil", undefined).lt("createdAt", new Date(now - days * 86_400_000).toISOString())).first();
+  return older ? { ...held, days } : null;
+}
+
 /** Spans saved this calendar month (UTC) across all projects on the same plan as this one, since they share its spans. */
 export const getMonthlyUsage = query({
   args: { projectId: v.id("projects") },
@@ -295,7 +322,7 @@ export const getMonthlyUsage = query({
     const projects = await sharedProjects(ctx, project, now);
     const usage = await monthSpans(ctx, projects);
     const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
-    return { spans: usage.spans, projectSpans: usage.perProject.get(projectId) ?? 0, projects: projects.length, truncated: usage.truncated, planTier: projectPlanTier(project, now), trialAvailable: trialDaysFor(account ?? project) > 0,
+    return { heldHistory: await historyToBeDeleted(ctx, project, now), spans: usage.spans, projectSpans: usage.perProject.get(projectId) ?? 0, projects: projects.length, truncated: usage.truncated, planTier: projectPlanTier(project, now), trialAvailable: trialDaysFor(account ?? project) > 0,
       // Someone else, an owner of the workspace, pays for the plan this project is on.
       paidByOwner: ![undefined, identity.subject].includes(coveringPlan(project, now)?.ownerId) };
   },
@@ -338,8 +365,8 @@ export const getDeleteNotice = query({
     const onPlan = ownerId === identity.subject ? [...(await ownedProjects(ctx, ownerId)), ...(await planProjects(ctx, ownerId, Date.now()))] : [];
     const last = ownerId === identity.subject && onPlan.every((other) => other._id === projectId);
     return {
-      // The person's own plan that goes on charging with no project left.
-      planLeft: last && kept && !kept.cancelAtPeriodEnd ? effectivePlanTier(kept.planTier, kept.pastDueSince, Date.now()) : null,
+      // The person's own plan that goes on charging with no project left. An unpaid or unfinished one charges nothing.
+      planLeft: last && kept && planCharges(kept.stripeSubscriptionStatus) && !kept.cancelAtPeriodEnd ? effectivePlanTier(kept.planTier, kept.pastDueSince, Date.now()) : null,
       endsOldPlan: oldPlan && !moves,
       endsAiChecks: Boolean(project.aiCheckLevelSubscriptionId) && (project.aiCheckLevel ?? 0) > 0,
     };

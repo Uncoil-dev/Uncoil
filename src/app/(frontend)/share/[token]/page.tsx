@@ -18,7 +18,7 @@ const MAX_SPANS = 500;
 /** Our SDKs write the amounts into the error when a spend limit stops a run, so a link without cost drops them there. */
 function withoutAmounts(text: string) {
   if (!/Uncoil guard stopped the run|cost ceiling[^:.]{0,20} reached/i.test(text)) return text;
-  return text.replace(/\$\s?\d[\d.,]*(?:e[+-]?\d+)?/gi, "[hidden]").replace(/\b\d[\d.,]*(?:e[+-]?\d+)?(?= tokens\b)/gi, "[hidden]");
+  return text.replace(/\$\s?\d(?:[\d.,]*\d)?(?:e[+-]?\d+)?/gi, "[hidden]").replace(/\b\d(?:[\d.,]*\d)?(?:e[+-]?\d+)?(?= tokens\b)/gi, "[hidden]");
 }
 
 /** A step's own name is the customer's text, so it is cleaned, and left out of links that hide text unless it is one of ours. */

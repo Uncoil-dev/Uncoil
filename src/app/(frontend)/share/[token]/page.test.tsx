@@ -34,7 +34,7 @@ test("a link that hides cost sends no cost or token figure, also not in the erro
   services.shared = { ...services.shared, totalCostUsd: null };
   const hidden = await sent();
   expect(hidden).not.toMatch(/0\.05|1665|1600|1e\+|1\.23|12345|\$/);
-  expect(hidden).toContain("Uncoil guard stopped the run");
+  expect(hidden).toContain("spent [hidden], [hidden] tokens, 3 steps]");
 });
 
 test("prices the agent talked about stay on a link that hides cost", async () => {

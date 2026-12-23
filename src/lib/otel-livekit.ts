@@ -45,7 +45,9 @@ function wasDropped(span: Span, cutOff: Set<string>) {
 /** Rewrites what only LiveKit's own names say into attributes every OpenTelemetry step is read by. */
 function inCommonTerms<S extends Span>(span: S, cutOff: Set<string>): S {
   if (!wasDropped(span, cutOff)) return span;
-  return { ...span, attributes: [...(span.attributes ?? []), attribute("output.value", "No reply: LiveKit dropped this request before the model answered.")] };
+  // It holds no answer, so it is not a model call either. The run's last answer is then still the one the caller heard.
+  const attributes = (span.attributes ?? []).map((item) => (item?.key === "gen_ai.request.model" ? { ...item, key: "lk.request_model" } : item));
+  return { ...span, attributes: [...attributes, attribute("ai.span.type", "internal"), attribute("output.value", "No reply: LiveKit dropped this request before the model answered.")] };
 }
 
 /** A turn LiveKit opened for a sound that held no words. With the words left out on purpose, the speech events still say how long they were. */
@@ -96,6 +98,12 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
   // A model node notes its reply, even an empty one, only when it ran to the end.
   const cutOff = new Set(spans.filter((span) => span.name === "llm_node" && !valueOf(span, "lk.pii.response.text") && !valueOf(span, "lk.response.text"))
     .map((span) => keyOf(span.traceId, span.spanId)));
+  for (const span of spans) {
+    if (span.name === "llm_fallback_adapter" && cutOff.has(keyOf(span.traceId, span.parentSpanId ?? ""))) cutOff.add(keyOf(span.traceId, span.spanId));
+  }
+  const sent = new Set(resourceSpans.flatMap((resource) => resource.scopeSpans ?? []).flatMap((scope) => scope.spans ?? []).map((span) => keyOf(span.traceId, span.spanId)));
+  // On LiveKit Cloud the job around the call is reported to LiveKit alone, so the call itself has to end its run.
+  const isCall = (span: Span) => span.name === "agent_session" && !sent.has(keyOf(span.traceId, span.parentSpanId ?? ""));
   /** The step around each removed step, shortened as it is read so a long chain is walked once. */
   const around = new Map([...removed].map((span) => [keyOf(span.traceId, span.spanId), span.parentSpanId]));
   const keptParent = (span: S) => {
@@ -113,7 +121,8 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
     scopeSpans: resource.scopeSpans?.map((scope) => ({
       ...scope,
       spans: scope.spans?.filter((span) => !removed.has(span)).map((span) => ({
-        ...(scope.scope?.name === LIVEKIT_SCOPE ? inCommonTerms(span, cutOff) : span), parentSpanId: keptParent(span),
+        ...(scope.scope?.name === LIVEKIT_SCOPE ? inCommonTerms(span, cutOff) : span),
+        parentSpanId: scope.scope?.name === LIVEKIT_SCOPE && isCall(span) ? undefined : keptParent(span),
       })),
     })),
   }));

@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { beforeEach, expect, test, vi } from "vitest";
 import schema from "../../../../../convex/schema";
+import { endingFailure } from "@/lib/ending-failure";
 
 type Row = { spanId: string; runId: string; spanType: string; toolName: string; traceName: string; input: string; output: string; costUsd: number; latencyMs: number; errorType: string; errorMessage: string; tags: string[]; createdAt: string };
 const services = vi.hoisted(() => ({ convex: null as unknown, stored: [] as Row[], claims: new Map<string, string>() }));
@@ -68,6 +69,11 @@ test("a booking that failed behind a 200 fails the call, although the agent and 
   expect(services.stored.find((row) => row.output.startsWith("You're booked"))).toMatchObject({ input: "Can I come in Tuesday at 10?", spanType: "internal" });
   // The caller's number is not kept.
   expect(JSON.stringify(services.stored)).not.toContain("12345678");
+});
+
+test.each(["You're booked for Tuesday at 10.", "Sorry, I could not do that."])("the run opens on the failed booking, also with a very short reason: %s", async (last) => {
+  await send(analyzed({ content: '{"success":false,"message":"Full"}', successful: true }, last));
+  expect(endingFailure(services.stored as never[])?.step).toMatchObject({ toolName: "book_slot" });
 });
 
 test("a booking that worked is a finished call", async () => {

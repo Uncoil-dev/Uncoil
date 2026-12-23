@@ -48,7 +48,7 @@ describe("a tool result", () => {
     "Appointment booked for Tuesday at 11. 10:00 was not available.", "Your appointment is confirmed. Online rescheduling is not available within 24 hours.",
     "Message saved. Dr. Olsen is not available until Monday.", '{"success":true,"data":{"confirmed":false,"status":"pending"}}', '{"success":true,"error":"none"}',
     '{"success":true,"errors":{"email":null}}', '{"id":"b1","error":""}', "No appointment needed, walk in any time.",
-    "The table is booked for 4 at 19:00", '{"id":"b1","error":" - "}', "No bookings conflict. Event id 55", "Reservation made for 4. Outdoor seating is not available.", '{"id":"b1","confirmed":false,"status":"pending"}',
+    "The table is booked for 4 at 19:00", '{"id":"b1","error":" - "}', "No bookings conflict. Event id 55", "Booking id 4411. No email was sent", "Your appointment is Tuesday at 10. No deposit was made.", "Reservation made for 4. Outdoor seating is not available.", '{"id":"b1","confirmed":false,"status":"pending"}',
     '{"id":"evt_1","code":512,"status":"created"}', '{"error":{"code":0,"message":"success"}}', '{"id":"1","message":"Lead captured, no appointment requested"}',
   ])("%s is not a failure", (output) => {
     expect(toolFailure(tool(output))).toBeUndefined();
@@ -110,7 +110,7 @@ describe("what the caller was left with", () => {
 
   test.each([
     "Once you're booked you get a text.", "You're not booked yet.", "Tuesday is fully booked.", "I'll book that now.", "I see you're scheduled for Friday, want to move it?",
-    "I am unable to say you're booked.", "Your appointment will be confirmed by email.", "If that works, you're booked.",
+    "I am unable to say you're booked.", "Your appointment will be confirmed by email.", "If that works, you're booked.", "No problem, let me check whether you're booked.",
     "No appointment has been made.", "Sorry, the 10 o'clock appointment is booked. How about 11?", "I'll make sure your appointment is confirmed by a colleague.",
   ])("%s is not a claim", (text) => {
     expect(doneClaim(text)).toBeUndefined();

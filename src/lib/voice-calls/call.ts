@@ -36,7 +36,7 @@ export type VoiceStep = VoiceTurn | VoiceTool;
 export const asText = (value: unknown) => (typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value));
 
 /** On the step and on the call the same words, so the run page opens on the step that failed. */
-const claimedReason = (reason: string) => `${reason.replace(/\.$/, "")}. The agent told the caller it was done.`;
+const callReason = (reason: string, claimed: boolean) => `${reason.replace(/\.$/, "")}. ${claimed ? "The agent told the caller it was done." : "It never went through."}`;
 
 const hash = (value: string, length: number) => createHash("sha256").update(value).digest("hex").slice(0, length);
 const nano = (ms: number) => `${Math.round(ms)}000000`;
@@ -73,9 +73,7 @@ export function callToOtlp(call: VoiceCall, client?: string) {
 
   for (const [index, step] of call.steps.entries()) {
     if (step.kind === "tool") {
-      const claimed = outcome.failed?.index === index && outcome.failed.claimed;
-      const cause = toolFailure(step) ?? (claimed ? outcome.failed?.reason : undefined);
-      const reason = claimed ? claimedReason(cause ?? "") : cause;
+      const reason = outcome.failed?.index === index ? callReason(outcome.failed.reason, outcome.failed.claimed) : toolFailure(step);
       add(step.name, step.startMs, step.endMs, [attribute("openinference.span.kind", "TOOL"), attribute("tool.name", step.name), attribute("input.value", step.input),
         ...(step.output === undefined ? [attribute("tool.result", "none before the call ended")] : [attribute("output.value", step.output)])], reason ? failure("ToolFailed", reason) : {});
     } else if (step.speaker === "caller") {
@@ -90,7 +88,7 @@ export function callToOtlp(call: VoiceCall, client?: string) {
   const failed = outcome.failed;
   const error = call.platformError ? failure("CallFailed", call.platformError)
     : failed ? failure(failed.claimed ? "SaidDoneButFailed" : "ActionFailed",
-      failed.claimed ? `${failed.name} failed: ${claimedReason(failed.reason)}` : `${failed.name} failed and never went through: ${failed.reason}`) : {};
+      `${failed.name} failed: ${callReason(failed.reason, failed.claimed)}`) : {};
   const turns = call.steps.filter((step): step is VoiceTurn => step.kind === "turn");
   const tags = [call.platform, ...(client ? [`client:${client}`] : []), ...(outcome.claimedWithoutTool ? ["said-done-no-tool"] : [])];
   const details = Object.entries({ call_id: call.id, ended_reason: call.endedReason, ...call.details }).flatMap(([name, value]) => value === undefined || value === "" ? [] : [attribute(`call.${name}`, value)]);

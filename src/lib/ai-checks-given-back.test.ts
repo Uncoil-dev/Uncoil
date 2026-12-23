@@ -333,7 +333,7 @@ describe("giving a check back", () => {
   });
 });
 
-test("with Uncoil's AI off, Ask AI on a run sends nothing: suggested questions get their answer, a typed one is told why", async () => {
+test("with Uncoil's AI off, the run question route sends nothing: suggested questions get their answer, a typed one is told why", async () => {
   const { projectId } = await setup("pro");
   await t.run((ctx) => ctx.db.patch(projectId, { hostedAi: undefined }));
   const service = vi.fn(says("Hello"));

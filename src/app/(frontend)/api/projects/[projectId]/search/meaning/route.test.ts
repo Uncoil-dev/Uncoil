@@ -10,6 +10,7 @@ const stubs: Record<string, string> = {
   "@/lib/auth-server": `export const isAuthenticated = async () => true;`,
   "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({ query: async () => globalThis.__meaning.project, mutation: async () => globalThis.__meaning.grant });`,
   "./convex.ts": `export const getConvexClient = () => ({ mutation: async (_name, args) => { globalThis.__meaning.settled.push(args); } });`,
+  "@/lib/hosted-ai": `export let MEANING_SEARCH_ON = true; export const setMeaningSearch = (on) => { MEANING_SEARCH_ON = on; };`,
   "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "@/lib/tinybird": `
     export const FACET_KEYS = ["traceName"];
@@ -145,4 +146,16 @@ test("when the shared counter cannot be reached the search is refused, not run u
   const { status } = await call("refund request");
   assert.equal(status, 503);
   assert.equal(g.__meaning.embedded.length, 0);
+});
+
+test("while it is switched off nothing is counted or sent", async () => {
+  const stub: string = "@/lib/hosted-ai";
+  const { setMeaningSearch } = await import(stub) as unknown as { setMeaningSearch: (on: boolean) => void };
+  setMeaningSearch(false);
+  try {
+    const { status, body } = await call("angry customer asking for a human");
+    assert.equal(status, 404);
+    assert.match(String(body.error), /Word search still works/);
+    assert.deepEqual([g.__meaning.embedded.length, g.__meaning.counters.size], [0, 0]);
+  } finally { setMeaningSearch(true); }
 });

@@ -1,3 +1,4 @@
+import { HOSTED_AI } from "../src/lib/hosted-ai";
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
@@ -9,8 +10,8 @@ const modules = import.meta.glob("./**/*.ts");
 async function setup() {
   const t = convexTest(schema, modules);
   const [projectId, otherProjectId] = await t.run(async (ctx) => [
-    await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
-    await ctx.db.insert("projects", { name: "Other", clerkOrgId: "org-two", clerkUserId: "someone" }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Other", clerkOrgId: "org-two", clerkUserId: "someone" }),
   ]);
   return {
     t,
@@ -78,7 +79,7 @@ test("callers outside the project cannot read or change an evaluator", async () 
 async function onlineJudgeProject(planTier: "free" | "pro", gradedToday: number) {
   const t = convexTest(schema, modules);
   const projectId = await t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "Judged", clerkOrgId: "org", clerkUserId: "owner", planTier });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Judged", clerkOrgId: "org", clerkUserId: "owner", planTier });
     const now = Date.now();
     const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Polite", type: "llm_judge", criteria: "Answer is polite", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
     await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 1, config: { target: "span", scoreType: "numeric", sampleRate: 1, enabledOnline: true }, createdBy: "owner", createdAt: now });
@@ -144,8 +145,8 @@ test("sending the same step again does not call the AI judge a second time", asy
 test("test-set runs and test grades share the Free project's daily AI checks, and paid projects are not limited", async () => {
   const t = convexTest(schema, modules);
   const [freeId, proId] = await t.run(async (ctx) => [
-    await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
-    await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
   ]);
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   const results: boolean[] = [];
@@ -177,8 +178,8 @@ test("AI checks pause for every project once the month's budget on Uncoil's key 
   const [freeId, proId] = await t.run(async (ctx) => {
     await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), microUsd: AI_BUDGET_USD_PER_MONTH * 1_000_000 - 20_000 });
     return [
-      await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
-      await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
+      await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
+      await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
     ];
   });
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
@@ -193,7 +194,7 @@ test("paid projects stop at their monthly AI checks plus chosen level, then spen
   const now = Date.now();
   const month = monthKey(new Date(now));
   const { projectId, laterTopup, expiredTopup } = await t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, aiCheckLevel: 5_000 });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, aiCheckLevel: 5_000 });
     await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month, used: INCLUDED_AI_CHECKS_PER_MONTH.pro + 5_000 - 1 });
     const expiredTopup = await ctx.db.insert("aiCheckTopups", { projectId, checks: 10, remaining: 10, createdAt: now - 400 * 86_400_000, expiresAt: now - 1 });
     const laterTopup = await ctx.db.insert("aiCheckTopups", { projectId, checks: 10, remaining: 10, createdAt: now, expiresAt: now + 300 * 86_400_000 });
@@ -215,7 +216,7 @@ test("Free projects spend top-ups once the daily free AI checks are used", async
   const t = convexTest(schema, modules);
   const now = Date.now();
   const projectId = await t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Free", clerkOrgId: "org", clerkUserId: "owner" });
     await ctx.db.insert("aiCheckUsage", { projectId, day: utcDay(now), used: FREE_AI_CHECKS_PER_DAY });
     await ctx.db.insert("aiCheckTopups", { projectId, checks: 1, remaining: 1, createdAt: now, expiresAt: now + 86_400_000 });
     return projectId;
@@ -237,7 +238,7 @@ test("the looks-wrong check grades only runs that finished without an error, wit
   try {
     const t = convexTest(schema, modules);
     const projectId = await t.run(async (ctx) => {
-      const projectId = await ctx.db.insert("projects", { name: "Green", clerkOrgId: "org", clerkUserId: "owner" });
+      const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Green", clerkOrgId: "org", clerkUserId: "owner" });
       const now = Date.now();
       const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Looks wrong", type: "llm_judge", criteria: "looks wrong", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
       // Saved with "every step", the check still only reads finished, green runs.

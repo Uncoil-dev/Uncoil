@@ -3,6 +3,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
+import { AI_OFF_MESSAGE } from "@/lib/hosted-ai";
 import { reportHandledError } from "@/lib/crash-report";
 import { aiChecksLeft, BACKFILL_MAX_DAYS, BACKFILL_SCAN_RUNS, backfillKey, planBackfill } from "@/lib/evaluator-backfill";
 import { getProjectLlm } from "@/lib/project-llm";
@@ -37,6 +38,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const alreadyGraded = scan.rows.length - pending.length;
     const own = isJudge ? await getProjectLlm(convex, projectId) : null;
     const summary = isJudge && !own ? await convex.query(api.aiChecks.summary, { projectId: projectId as Id<"projects"> }) : null;
+    if (summary && !summary.aiOn) return NextResponse.json({ error: AI_OFF_MESSAGE }, { status: 403 });
     const plan = planBackfill({ matching: scan.total, alreadyGraded, isJudge, ownKey: Boolean(own), checksLeft: summary ? aiChecksLeft(summary) : null });
     if (body.confirm !== true) return NextResponse.json({ days, plan });
 

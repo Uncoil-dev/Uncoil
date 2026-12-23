@@ -9,7 +9,7 @@ const BUDGET_MICRO_USD = AI_BUDGET_USD_PER_MONTH * 1_000_000;
 const dayMicroUsd = (use: FreeDailyUse) => Math.round(FREE_DAILY_AI_USD[use] * 1_000_000);
 
 /** Whether an AI call on Uncoil's key may run. The hold must be settled when the call ends. An old web server gets no hold to settle for a check. */
-export type AiGrant = { ok: true; holdId: Id<"aiBudgetHolds"> } | { ok: false; reason: "checks" | "budget" | "price" | "day" | "size" };
+export type AiGrant = { ok: true; holdId: Id<"aiBudgetHolds"> } | { ok: false; reason: "off" | "checks" | "budget" | "price" | "day" | "size" };
 
 function monthBudget(ctx: QueryCtx, month: string) {
   return ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();

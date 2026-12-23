@@ -23,6 +23,7 @@ export default defineSchema({
     aiCheckLevel: v.optional(v.number()), // extra AI checks per month bought on top of a paid plan (one of AI_CHECK_LEVELS)
     aiCheckLevelSubscriptionId: v.optional(v.string()), // the Stripe subscription that pays for aiCheckLevel, separate from the plan's
     aiCheckLevelEventAt: v.optional(v.number()), // Stripe event time of the last level change applied, so late events are dropped
+    hostedAi: v.optional(v.object({ provider: v.string(), by: v.string(), at: v.number() })), // who agreed to AI on Uncoil's key, when, and for which AI (HOSTED_AI.id); unset means off
     aiCheckAlertsOff: v.optional(v.boolean()), // owner turned off the AI check emails at 80% and at zero
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),

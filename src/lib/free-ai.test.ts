@@ -1,3 +1,4 @@
+import { HOSTED_AI } from "./hosted-ai";
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../convex/_generated/api";
@@ -30,16 +31,64 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-const project = (fields: { planTier?: "free" | "pro" | "enterprise"; isInternalTest?: boolean } = {}) => t.run((ctx) => ctx.db.insert("projects", { name: "P", clerkOrgId: "org", clerkUserId: "owner", ...fields }));
+const project = (fields: { planTier?: "free" | "pro" | "enterprise"; isInternalTest?: boolean } = {}) => t.run((ctx) => ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "P", clerkOrgId: "org", clerkUserId: "owner", ...fields }));
 const spent = () => t.run(async (ctx) => (await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month())).unique())?.microUsd ?? 0);
 const holds = () => t.run(async (ctx) => (await ctx.db.query("aiBudgetHolds").collect()).length);
 const spend = (microUsd: number) => t.run(async (ctx) => { await ctx.db.insert("aiCheckBudget", { month: month(), microUsd }); });
 const hasText = (reply: { text: string }) => reply.text.length > 0;
-const start = (input: Partial<Parameters<typeof startAi>[0]> = {}) => startAi({ convex: owner as never, calls: chainCalls(keys, models, prompt), ...input });
+const start = (input: Partial<Parameters<typeof startAi>[0]> = {}) => startAi({ convex: owner as never, site: !input.projectId, calls: chainCalls(keys, models, prompt), ...input });
 async function ask(input: Partial<Parameters<typeof startAi>[0]> = {}) {
   const ai = await start(input);
   return ai.ok ? { ok: true as const, ...(await ai.run(() => completeWithFallback("Test", keys, models, prompt), hasText)) } : ai;
 }
+
+describe("AI on our key is off until an owner or admin turns it on", () => {
+  const fresh = (fields: object = {}) => t.run((ctx) => ctx.db.insert("projects", { name: "New", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro", ...fields }));
+  const kinds: Array<Partial<Parameters<typeof startAi>[0]>> = [{}, { check: true }, { daily: "prompts" }, { check: true, daily: "tests" }];
+  const turn = (on: boolean, projectId: Awaited<ReturnType<typeof fresh>>, provider: string = HOSTED_AI.id) => owner.mutation(api.aiChecks.setHostedAi, { projectId, on, provider });
+
+  test("every kind of call is refused before anything is booked, then works, then is refused again", async () => {
+    const projectId = await fresh();
+    for (const kind of kinds) expect(await start({ projectId, ...kind })).toMatchObject({ ok: false, reason: "off", status: 403 });
+    expect([await spent(), await holds()]).toEqual([0, 0]);
+    await turn(true, projectId);
+    for (const kind of kinds) expect((await start({ projectId, ...kind })).ok).toBe(true);
+    await turn(false, projectId);
+    for (const kind of kinds) expect(await start({ projectId, ...kind })).toMatchObject({ ok: false, reason: "off" });
+    expect((await start({ projectId, own: {} })).ok).toBe(true);
+  });
+
+  test("another project being on does not open one that is off, and nobody can use a project they can't see", async () => {
+    const [on, off] = [await project(), await fresh()];
+    expect((await start({ projectId: off })).ok).toBe(false);
+    expect(await start({ convex: t.withIdentity({ subject: "stranger", orgId: "org-two" }) as never, projectId: on })).toMatchObject({ ok: false, reason: "off" });
+    expect(await start({ projectId: "not-a-project" })).toMatchObject({ ok: false, reason: "off" });
+  });
+
+  test("a chat with no project open needs one project that is on, and only learns the names of those", async () => {
+    const off = await fresh();
+    expect(await start({ site: false })).toMatchObject({ ok: false, reason: "off" });
+    await turn(true, off);
+    await fresh();
+    expect((await start({ site: false })).ok).toBe(true);
+    expect(await owner.query(api.aiChecks.hostedAiProjects, {})).toEqual([off]);
+  });
+
+  test("only an owner or admin can turn it on, for the AI they were shown, and it is written in the audit log", async () => {
+    const projectId = await fresh();
+    const member = t.withIdentity({ subject: "member", orgId: "org", orgRole: "member" });
+    await expect(member.mutation(api.aiChecks.setHostedAi, { projectId, on: true, provider: HOSTED_AI.id })).rejects.toThrow();
+    expect(await member.query(api.aiChecks.hostedAi, { projectId })).toEqual({ on: false, canChange: false, ownCompany: null });
+    await expect(turn(true, projectId, "someone-else")).rejects.toThrow(/changed/);
+    await turn(true, projectId);
+    expect(await owner.query(api.aiChecks.hostedAi, { projectId })).toMatchObject({ on: true, canChange: true });
+    expect((await t.run((ctx) => ctx.db.query("auditLogs").collect())).map((row) => row.action)).toEqual(["hosted_ai.on"]);
+  });
+
+  test("agreeing to one AI does not count for another", async () => {
+    expect(await start({ projectId: await fresh({ hostedAi: { provider: "an-earlier-ai", by: "owner", at: 0 } }) })).toMatchObject({ ok: false, reason: "off" });
+  });
+});
 
 describe("a project's daily limit for its own prompts", () => {
   const DAY = FREE_DAILY_AI_USD.prompts * 1_000_000;
@@ -145,6 +194,7 @@ describe("a project's daily limit for its own prompts", () => {
       let granted = 0;
       for (let round = 0; round < 5; round += 1) {
         const { projectId } = await owner.mutation(api.projects.createProject, { name: "Again" });
+        await owner.mutation(api.aiChecks.setHostedAi, { projectId, on: true, provider: HOSTED_AI.id });
         while ((await attempt(projectId)).ok) granted += 1;
         await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Again", confirmationWord: "DELETE" });
       }
@@ -157,7 +207,7 @@ describe("a project's daily limit for its own prompts", () => {
     // The four test-set rows took four of the 100 checks two projects have.
     expect(await remade((projectId) => start({ projectId, check: true, calls: judge("x") }))).toBe(2 * FREE_AI_CHECKS_PER_DAY - 4);
     // Someone else is not affected.
-    const other = await t.run((ctx) => ctx.db.insert("projects", { name: "Q", clerkUserId: "someone" }));
+    const other = await t.run((ctx) => ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Q", clerkUserId: "someone" }));
     expect((await start({ convex: t.withIdentity({ subject: "someone" }) as never, projectId: other, check: true, daily: "tests", calls: judge("x") })).ok).toBe(true);
   });
 

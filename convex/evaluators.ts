@@ -9,6 +9,8 @@ import { requireServer } from "./serverAuth";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 import { labelVerdict } from "../src/lib/judge-agreement";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { hostedAiOn } from "../src/lib/hosted-ai";
+import { projectsWithHostedAi } from "./aiChecks";
 
 function orgId(identity: unknown) {
   const value = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id;
@@ -328,6 +330,7 @@ async function grantCheck(ctx: MutationCtx, projectId: Id<"projects">, maxMicroU
   const project = await ctx.db.get(projectId);
   let refused: AiGrant = { ok: false, reason: "checks" };
   if (!project || project.isInternalTest) return { grant: refused };
+  if (!hostedAiOn(project)) return { grant: { ok: false, reason: "off" } };
   // Asked before any check is taken, so a used-up budget costs nobody a check.
   const reason = await budgetRefusal(ctx, maxMicroUsd, now);
   if (reason) return { grant: { ok: false, reason } };
@@ -356,12 +359,26 @@ export const takeAiCheck = internalMutation({
 });
 
 /**
- * Used by the web server before every AI call on Uncoil's model key. With `check` the call takes one of the project's
- * AI checks. Every call has to fit in the month's budget, on every plan.
+ * Whether the signed-in person may use AI on Uncoil's key: in the open project when it is on there, and with no project
+ * open when it is on in at least one of theirs.
+ */
+async function hostedAiAllowed(ctx: QueryCtx, open: string | undefined) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return false;
+  if (!open) return (await projectsWithHostedAi(ctx, identity)).length > 0;
+  const projectId = ctx.db.normalizeId("projects", open);
+  const project = projectId && await ctx.db.get(projectId);
+  return Boolean(project && canAccess(project, identity) && hostedAiOn(project));
+}
+
+/**
+ * Used by the web server before every AI call on Uncoil's model key. The project must have turned that AI on. Only the
+ * public website's assistant (`site`) reads no customer data and skips that.
+ * With `check` the call takes one of the project's AI checks. Every call has to fit in the month's budget, on every plan.
  * With `daily` a Free project's call also has to fit in its daily cost limit for that use; the web server checks access to the project first.
  */
 export const startAi = mutation({
-  args: { serverSecret: v.string(), projectId: v.optional(v.string()), check: v.boolean(), daily: v.optional(v.union(v.literal("prompts"), v.literal("tests"))), maxMicroUsd },
+  args: { serverSecret: v.string(), projectId: v.optional(v.string()), site: v.optional(v.boolean()), check: v.boolean(), daily: v.optional(v.union(v.literal("prompts"), v.literal("tests"))), maxMicroUsd },
   handler: async (ctx, args): Promise<AiGrant> => {
     requireServer(args.serverSecret);
     const projectId = args.projectId ? ctx.db.normalizeId("projects", args.projectId) : null;
@@ -370,6 +387,7 @@ export const startAi = mutation({
       await requireProject(ctx, projectId);
       return takeCheck(ctx, projectId, "tests", args.maxMicroUsd, true, args.daily);
     }
+    if (!args.site && !(await hostedAiAllowed(ctx, args.projectId))) return { ok: false, reason: "off" };
     const now = Date.now();
     if (!args.daily) return holdBudget(ctx, args.maxMicroUsd, now);
     const project = projectId && await ctx.db.get(projectId);

@@ -1,3 +1,4 @@
+import { HOSTED_AI } from "@/lib/hosted-ai";
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { convexTest } from "convex-test";
@@ -54,7 +55,7 @@ describe("POST /api/experiments/run", () => {
     const owner = t.withIdentity({ subject: "owner" });
     const { projectId, experimentId } = await t.run(async (ctx) => {
       const stamps = { createdBy: "owner", createdAt: 1 };
-      const projectId = await ctx.db.insert("projects", { name: "P", clerkUserId: "owner" });
+      const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "P", clerkUserId: "owner" });
       const datasetId = await ctx.db.insert("datasets", { projectId, name: "D", ...stamps, updatedAt: 1 });
       for (const input of ["one", "two", "three"]) await ctx.db.insert("datasetItems", { projectId, datasetId, input, createdAt: 1 });
       const promptId = await ctx.db.insert("prompts", { projectId, name: "Q", type: "text", ...stamps, updatedAt: 1 });

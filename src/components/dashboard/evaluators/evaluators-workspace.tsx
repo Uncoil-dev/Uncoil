@@ -9,6 +9,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
+import { HostedAiNotice } from "../hosted-ai-switch";
 import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
@@ -131,6 +132,7 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
         <button type="button" onClick={() => { setCreating(true); setEditing(false); update({ id: "" }); }} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New evaluator</button>
       </header>
       {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-3 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
+      {(rows ?? []).some((row) => row.evaluator.type === "llm_judge" && row.evaluator.active) ? <div className="mx-4 mt-3 empty:hidden"><HostedAiNotice projectId={projectId} /></div> : null}
       <div className="relative flex min-h-0 flex-1">
         <main className="min-w-0 flex-1 overflow-auto">
           {rows === undefined ? (

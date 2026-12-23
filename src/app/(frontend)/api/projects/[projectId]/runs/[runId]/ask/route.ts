@@ -156,6 +156,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
 
   const prompt = askPrompt(spans, question, history);
   const ai = await startAi({ convex, projectId, calls: plannedCalls(prompt) });
+  // The ready-made questions have an answer that needs no AI.
+  const plain = !ai.ok && ai.reason === "off" ? quickAnswer(question, spans) : null;
+  if (plain) {
+    const reply = { ...plain, source: "basic" as const };
+    return body?.stream === true
+      ? new Response(`${JSON.stringify({ done: reply })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } })
+      : NextResponse.json(reply);
+  }
   if (!ai.ok) return NextResponse.json({ error: ai.error }, { status: ai.status });
 
   // The panel asks for a stream: pieces of the answer arrive as they are written, then one final message with the step links.

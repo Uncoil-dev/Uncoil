@@ -8,6 +8,7 @@ import { ArrowUp, Bell, Check, ChevronDown, ChevronRight, Copy, Globe2, KeyRound
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
+import { HostedAiNotice } from "../hosted-ai-switch";
 import { projectCreateError } from "@/lib/project-errors";
 import { ASK_EVENT } from "@/lib/assistant-ask";
 import { describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
@@ -591,6 +592,7 @@ export function DashboardAssistant() {
                   <button type="button" onClick={() => setShowReasoning((value) => !value)} role="switch" aria-checked={showReasoning} className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-white/80 transition hover:bg-white/10">Show reasoning<span className={`h-4 w-7 p-0.5 transition-colors ${showReasoning ? "bg-[#f4d44d]" : "bg-white/20"}`}><span className={`block size-3 transition-transform duration-150 ${showReasoning ? "translate-x-3 bg-[#090909]" : "bg-white"}`} /></span></button>
                 </div>
               ) : null}
+              {open && currentId ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={currentId} /></div> : null}
               <div className="border border-white/15 bg-[#121212] transition-colors duration-200 focus-within:border-[#f4d44d]/70">
                 <label htmlFor="assistant-input" className="sr-only">Message the assistant</label>
                 <input ref={input} id="assistant-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1000} placeholder="Tell me what to do, or ask anything" autoComplete="off" className="h-11 w-full bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-white/35" />

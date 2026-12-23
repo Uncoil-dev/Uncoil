@@ -1,3 +1,4 @@
+import { HOSTED_AI } from "@/lib/hosted-ai";
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { convexTest } from "convex-test";
@@ -73,7 +74,7 @@ describe("playground on Uncoil's key", () => {
     vi.stubEnv("OPENAI_API_KEY", "server-key");
     vi.stubEnv("EVALUATION_INTERNAL_SECRET", "test-secret");
     const t = convexTest(schema, import.meta.glob("../../../../../convex/**/*.ts"));
-    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "P", clerkUserId: "owner" }));
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "P", clerkUserId: "owner" }));
     const owner = t.withIdentity({ subject: "owner" });
     vi.mocked(getAuthedConvexClient).mockResolvedValue(owner as never);
     backend.client = t;

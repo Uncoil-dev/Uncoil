@@ -1,3 +1,4 @@
+import { HOSTED_AI } from "../src/lib/hosted-ai";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api, internal as internalApi } from "./_generated/api";
@@ -10,7 +11,7 @@ test("the Billing summary shows what is left this month, live top-ups and usage 
   const t = convexTest(schema, modules);
   const now = Date.now();
   const projectId = await t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, aiCheckLevel: 5_000 });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, aiCheckLevel: 5_000 });
     await ctx.db.insert("aiCheckTopups", { projectId, checks: 10_000, remaining: 9_000, createdAt: now, expiresAt: now + 86_400_000 });
     await ctx.db.insert("aiCheckTopups", { projectId, checks: 10_000, remaining: 10_000, createdAt: now - 400 * 86_400_000, expiresAt: now - 1 });
     return projectId;
@@ -29,7 +30,7 @@ test("a paid project's owner is emailed once at 80% of the month's AI checks and
   const t = convexTest(schema, modules);
   const limit = INCLUDED_AI_CHECKS_PER_MONTH.pro;
   const projectId = await t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const });
     await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month: monthKey(new Date()), used: Math.ceil(limit * 0.8) - 2 });
     return projectId;
   });
@@ -55,8 +56,8 @@ test("a paid project's owner is emailed once at 80% of the month's AI checks and
 test("an internal test project never gets AI checks on Uncoil's key, even on the Enterprise plan", async () => {
   const t = convexTest(schema, modules);
   const [normal, internal] = await t.run(async (ctx) => [
-    await ctx.db.insert("projects", { name: "Enterprise", clerkOrgId: "org", clerkUserId: "owner", planTier: "enterprise" as const }),
-    await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "enterprise" as const, isInternalTest: true }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Enterprise", clerkOrgId: "org", clerkUserId: "owner", planTier: "enterprise" as const }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "enterprise" as const, isInternalTest: true }),
   ]);
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: normal })).toBe(true);
@@ -66,8 +67,8 @@ test("an internal test project never gets AI checks on Uncoil's key, even on the
 test("an internal test project gets no AI-check emails and no top-up checks", async () => {
   const t = convexTest(schema, modules);
   const { internal, normal } = await t.run(async (ctx) => {
-    const internal = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, isInternalTest: true });
-    const normal = await ctx.db.insert("projects", { name: "Real", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const });
+    const internal = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, isInternalTest: true });
+    const normal = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Real", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const });
     await ctx.db.insert("aiCheckTopups", { projectId: internal, checks: 100, remaining: 100, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 });
     return { internal, normal };
   });

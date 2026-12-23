@@ -6,7 +6,7 @@ vi.mock("@/lib/ai-check-packs", async (original) => Object.defineProperty({ ...a
 import { AiChecksBillingView, aiCheckStatus, requestAiChecks, type AiCheckSummary } from "./ai-checks-billing";
 
 const days = Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, judge: i, tests: 1 }));
-const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, aiPaused: false, returnsPaused: false, topupChecksLeft, topups: [], days, alerts: true });
+const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, aiOn: true, aiPaused: false, returnsPaused: false, topupChecksLeft, topups: [], days, alerts: true });
 
 describe("aiCheckStatus", () => {
   it.each([

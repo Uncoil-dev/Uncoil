@@ -6,6 +6,7 @@ import { reportHandledError } from "@/lib/crash-report";
 import { meterRequest } from "@/lib/ai-meter";
 import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
+import { MEANING_SEARCH_ON } from "@/lib/hosted-ai";
 import {
   candidateText, decodeVector, embeddingCall, embeddingCostUsd, embedTexts, EMBEDDING_MODEL, encodeVector, estimateTokens,
   MEANING_CANDIDATES, meaningSearchesPerDay, rankByMeaning, textKey,
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { projectId } = await params;
   const denied = await denyProjectAccess(request, projectId);
   if (denied) return denied;
+  if (!MEANING_SEARCH_ON) return NextResponse.json({ error: "Search by meaning isn't available right now. Word search still works." }, { status: 404 });
 
   const query = (request.nextUrl.searchParams.get("meaning") ?? "").replace(/\s+/g, " ").trim();
   if (!query || query.length > MAX_QUERY) return NextResponse.json({ error: `Describe what you are looking for in 1 to ${MAX_QUERY} characters.` }, { status: 422 });

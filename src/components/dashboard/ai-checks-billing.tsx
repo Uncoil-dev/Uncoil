@@ -45,7 +45,7 @@ export function aiCheckStatus(summary: AiCheckSummary) {
   const used = summary.monthlyLimit !== null ? summary.usedThisMonth : summary.usedToday;
   const ownLeft = limit === null ? null : Math.max(0, limit - used);
   const fill = limit ? Math.min(100, (used / limit) * 100) : 0;
-  const status = summary.aiPaused ? "Paused" : ownLeft === null ? "No limit" : ownLeft + summary.topupChecksLeft === 0 ? "Paused" : ownLeft === 0 ? "Using top-ups" : fill >= 80 ? "Getting close" : "On track";
+  const status = !summary.aiOn ? "Off" : summary.aiPaused ? "Paused" : ownLeft === null ? "No limit" : ownLeft + summary.topupChecksLeft === 0 ? "Paused" : ownLeft === 0 ? "Using top-ups" : fill >= 80 ? "Getting close" : "On track";
   return { limit, used, ownLeft, fill, status };
 }
 
@@ -114,6 +114,12 @@ export function AiChecksBillingView({ summary, projectId, forSale, onAlertsChang
           <div className={`absolute inset-y-0 left-0 ${fill >= 80 ? "bg-[#F4D44D]" : "bg-[#E6E9EE]"}`} style={{ width: `${fill}%` }} />
           <div className="absolute -inset-y-1 left-[80%] w-px bg-[#6B7380]" />
         </div>
+      ) : null}
+
+      {!summary.aiOn ? (
+        <p className="mt-4 text-sm text-[#E6E9EE]">
+          Uncoil&apos;s AI is off for this project, so no checks are used. An owner or admin can <Link href={`/dashboard/${projectId}/settings/llm-connections`} className="underline">turn it on in Project settings</Link>.
+        </p>
       ) : null}
 
       {summary.aiPaused ? (

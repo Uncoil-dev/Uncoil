@@ -1,3 +1,4 @@
+import { HOSTED_AI } from "./hosted-ai";
 import { convexTest, type TestConvex } from "convex-test";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -53,7 +54,7 @@ type Plan = "free" | "pro" | "topup";
 async function setup(plan: Plan) {
   const now = Date.now();
   return t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "P", clerkOrgId: "org", clerkUserId: "owner", planTier: plan === "free" ? "free" : "pro" });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "P", clerkOrgId: "org", clerkUserId: "owner", planTier: plan === "free" ? "free" : "pro" });
     const month = new Date(now).toISOString().slice(0, 7);
     if (plan === "topup") {
       await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month, used: 2_000 });
@@ -197,6 +198,18 @@ describe("a judge on live runs", () => {
       expect((await mine()).map((row) => row.status)).toEqual(["skipped", "passed"]);
       expect(await used(ids.projectId), plan).toEqual({ checks: 1, chart: 1 });
     }
+  });
+});
+
+describe("while AI on our key is off for the project", () => {
+  test.each([...Object.keys(FEATURES), "a judge on live runs"])("%s sends nothing and uses no check", async (feature) => {
+    const ids = await setup("pro");
+    await t.run((ctx) => ctx.db.patch(ids.projectId, { hostedAi: undefined }));
+    vi.stubGlobal("fetch", vi.fn(says("Hello")));
+    const response = await (FEATURES[feature] ?? judgeLive)(ids);
+    if (FEATURES[feature]) expect(await response.text()).toContain("Uncoil's AI is off for this project");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(await used(ids.projectId)).toEqual({ checks: 0, chart: 0 });
   });
 });
 

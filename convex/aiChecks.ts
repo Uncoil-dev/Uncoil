@@ -1,5 +1,5 @@
-import { v } from "convex/values";
-import { action, internalAction, internalQuery, mutation, query } from "./_generated/server";
+import { ConvexError, v } from "convex/values";
+import { action, internalAction, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ownerEmail } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
@@ -8,6 +8,10 @@ import { siteBase } from "./alertMessages";
 import { budgetUsedUp, canGiveBack } from "./freeAiBudget";
 import { DEFAULT_JUDGE_MODEL } from "./autoScoring";
 import { requireServer } from "./serverAuth";
+import { roleCanChange } from "./memberRoles";
+import { readProject, recordAudit, requireAdmin } from "./settingsAccess";
+import { HOSTED_AI, hostedAiOn } from "../src/lib/hosted-ai";
+import { presetFor } from "../src/lib/llm-providers";
 import { givesAnswers } from "../src/lib/ai-probe";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { AI_CHECKS_ON_SALE } from "../src/lib/ai-check-packs";
@@ -46,6 +50,7 @@ export const summary = query({
       usedThisMonth: monthly?.used ?? 0,
       dailyLimit: aiCheckDailyLimit(planTier),
       usedToday: freeToday?.used ?? 0,
+      aiOn: hostedAiOn(project),
       aiPaused: await budgetUsedUp(ctx, now),
       // Set while calls that time out or come back empty use a check, because no more can be given back.
       returnsPaused: !(await canGiveBack(ctx, project, now)),
@@ -53,6 +58,52 @@ export const summary = query({
       topups: topups.map(({ checks, remaining, createdAt, expiresAt }) => ({ checks, remaining, createdAt, expiresAt, expired: expiresAt <= now })),
       days,
     };
+  },
+});
+
+/** The signed-in person's projects that have AI on Uncoil's key turned on: those of the open workspace, or else their own. */
+export async function projectsWithHostedAi(ctx: QueryCtx, identity: { subject: string }) {
+  const { orgId, org_id: oldOrgId } = identity as { orgId?: unknown; org_id?: unknown };
+  const workspace = orgId ?? oldOrgId;
+  const projects = typeof workspace === "string" && workspace
+    ? await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", workspace)).order("desc").take(50)
+    : await ctx.db.query("projects").withIndex("by_clerkUserId", (q) => q.eq("clerkUserId", identity.subject)).order("desc").take(50);
+  return projects.filter(hostedAiOn);
+}
+
+/** Ids of the caller's projects whose names the Assistant may send to the AI on Uncoil's key. */
+export const hostedAiProjects = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    return identity ? (await projectsWithHostedAi(ctx, identity)).map((project) => project._id) : [];
+  },
+});
+
+/** Whether AI on Uncoil's key is on for a project, whether the caller may change that, and the company behind the project's own key. Null without access. */
+export const hostedAi = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const found = await readProject(ctx, projectId);
+    if (!found) return null;
+    const connections = await ctx.db.query("llmConnections").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(20);
+    const own = connections.find((connection) => connection.isDefault) ?? connections[0];
+    return {
+      on: hostedAiOn(found.project),
+      canChange: roleCanChange(found.project, found.identity) && canAdminProject(found.project, found.identity),
+      ownCompany: own ? (own.provider === "custom" ? own.label : presetFor(own.provider)?.label ?? own.label) : null,
+    };
+  },
+});
+
+/** Turns AI on Uncoil's key on or off for a project. `provider` is the AI the person was shown, so nobody agrees to another one. */
+export const setHostedAi = mutation({
+  args: { projectId: v.id("projects"), on: v.boolean(), provider: v.string() },
+  handler: async (ctx, { projectId, on, provider }) => {
+    const { identity } = await requireAdmin(ctx, projectId);
+    if (on && provider !== HOSTED_AI.id) throw new ConvexError("The AI behind this has changed. Reload the page and read who gets the text before you turn it on.");
+    await ctx.db.patch(projectId, { hostedAi: on ? { provider, by: identity.subject, at: Date.now() } : undefined });
+    await recordAudit(ctx, projectId, identity, on ? "hosted_ai.on" : "hosted_ai.off", "project", on ? `Turned on Uncoil's AI (${HOSTED_AI.name}, ${HOSTED_AI.place})` : "Turned off Uncoil's AI");
   },
 });
 

@@ -1,6 +1,7 @@
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import type { ConvexHttpClient } from "convex/browser";
+import { AI_OFF_MESSAGE } from "./hosted-ai.ts";
 import { AiMeter, isWriteConflict, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "./ai-cost.ts";
 import { AI_DOWN_MESSAGE } from "./ai-answer.ts";
 import { withMeter } from "./ai-meter.ts";
@@ -8,7 +9,7 @@ import { getConvexClient } from "./convex.ts";
 import { answerLimit } from "./openai-chat.ts";
 import { AI_CHECK_LIMIT_MESSAGE, AI_BUDGET_MESSAGE, freeDayMessage, freeSizeMessage, UNPRICED_MODEL_MESSAGE, type FreeDailyUse } from "./plan-limits.ts";
 
-const REFUSALS = { checks: AI_CHECK_LIMIT_MESSAGE, budget: AI_BUDGET_MESSAGE, price: UNPRICED_MODEL_MESSAGE } as const;
+const REFUSALS = { off: AI_OFF_MESSAGE, checks: AI_CHECK_LIMIT_MESSAGE, budget: AI_BUDGET_MESSAGE, price: UNPRICED_MODEL_MESSAGE } as const;
 
 export type AiStart = {
   ok: true;
@@ -25,10 +26,11 @@ const UNLIMITED: Extract<AiStart, { ok: true }> = { ok: true, run: (fn) => fn(),
 /**
  * Must come before every model call on Uncoil's key. It sets the most the calls can cost aside in the month's budget and
  * refuses when that does not fit, on every plan. Only a project's own key (`own`) is not held to it.
+ * The project must have turned AI on Uncoil's key on; only the public website's assistant (`site`) has no project to ask.
  * `check` also takes one of the project's AI checks.
  * `daily` names the daily cost limit a Free project has for this use. It is needed wherever a person picks the model and writes the prompt.
  */
-export async function startAi(input: { convex?: ConvexHttpClient; projectId?: string | null; own?: unknown; check?: boolean; daily?: FreeDailyUse; calls: AiCall[] }): Promise<AiStart> {
+export async function startAi(input: { convex?: ConvexHttpClient; projectId?: string | null; own?: unknown; site?: boolean; check?: boolean; daily?: FreeDailyUse; calls: AiCall[] }): Promise<AiStart> {
   if (input.own) return UNLIMITED;
   let grant;
   try {
@@ -36,6 +38,7 @@ export async function startAi(input: { convex?: ConvexHttpClient; projectId?: st
     grant = await retryBudgetWrite(() => client.mutation(api.evaluators.startAi, {
       serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
       projectId: input.projectId ?? undefined,
+      site: input.site,
       check: input.check ?? false,
       daily: input.daily,
       maxMicroUsd: totalMaxCostMicroUsd(input.calls),
@@ -48,7 +51,7 @@ export async function startAi(input: { convex?: ConvexHttpClient; projectId?: st
   if (!grant.ok) {
     const { reason } = grant;
     if (reason === "day" || reason === "size") return { ok: false, reason, error: (reason === "day" ? freeDayMessage : freeSizeMessage)(input.daily ?? "prompts"), status: reason === "size" ? 422 : 429 };
-    return { ok: false, reason, error: REFUSALS[reason], status: reason === "price" ? 422 : 429 };
+    return { ok: false, reason, error: REFUSALS[reason], status: reason === "off" ? 403 : reason === "price" ? 422 : 429 };
   }
   const { holdId } = grant;
   const meter = new AiMeter(input.calls);

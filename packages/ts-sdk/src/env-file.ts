@@ -47,7 +47,7 @@ export function readUncoilEnvFiles(cwd: string, files = [".env.local", ".env"]):
   for (const file of files) {
     let text: string;
     try { text = decodeEnvFile(fs.readFileSync(path.resolve(cwd, file))).text.replace(/\0/g, ""); } catch { continue; }
-    for (const line of text.split(/\r?\n/)) {
+    for (const line of text.split(/\r\n|\r|\n/)) {
       const match = /^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
       if (!match || found[match[1]]) continue;
       const value = match[2];

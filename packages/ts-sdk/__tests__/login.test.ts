@@ -22,6 +22,10 @@ describe("env file helpers", () => {
   });
   it("keeps every line of a file that ends its lines with a bare CR", () => {
     expect(upsertEnv("UNCOIL_API_KEY=old\rA=1\r", { UNCOIL_API_KEY: "new" })).toBe("UNCOIL_API_KEY=new\rA=1\r");
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, ".env"), upsertEnv("A=1\r", { UNCOIL_PROJECT_ID: "abc" }));
+    loadUncoilEnv(dir);
+    expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
   });
   it("recognises ignore rules", () => {
     expect(gitignoreCovers("node_modules\n.env.local\n", ".env.local")).toBe(true);

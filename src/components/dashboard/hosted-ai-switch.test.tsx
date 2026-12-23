@@ -21,7 +21,13 @@ describe("the notice about Uncoil's AI", () => {
   it("does not stop a project with its own key, but says where the text goes", () => {
     const own = view({ on: false, canChange: true, ownCompany: "Mistral" });
     expect(own).toContain("the text goes to Mistral, the company you picked");
+    expect(own).toContain("Ask AI on a run doesn't work with your own key yet".replace("'", "&#x27;"));
+    expect(own).not.toContain(HOSTED_AI.name);
     expect(own).not.toContain("<button");
+  });
+
+  it("names Uncoil's AI too when a project has its own key and the switch on", () => {
+    expect(view({ on: true, canChange: true, ownCompany: "Mistral" })).toMatch(new RegExp(`goes to Mistral.*Ask AI on a run goes to ${HOSTED_AI.name}, which ${HOSTED_AI.place}, and so does all other text while your key`));
   });
 
   it("says nothing once it is on", () => expect(view({ on: true, canChange: true, ownCompany: null })).toBe(""));

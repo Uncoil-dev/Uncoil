@@ -27,7 +27,7 @@ function useHostedAi(projectId: string) {
 
 /** Says that Uncoil's AI is off, who gets the text once it is on, and lets an owner or admin turn it on. With the project's own key it is one line on where the text goes. */
 export function HostedAiNoticeView({ projectId, state, busy = false, error = "", onTurnOn }: { projectId: string; state: HostedAiState; busy?: boolean; error?: string; onTurnOn?: () => void }) {
-  if (state.ownCompany) return <p className="text-[11px] leading-5 text-[#8B93A1]">{ownAiLine(state.ownCompany)}</p>;
+  if (state.ownCompany) return <p className="text-[11px] leading-5 text-[#8B93A1]">{ownAiLine(state.ownCompany, state.on)}</p>;
   if (state.on) return null;
   const settings = `/dashboard/${projectId}/settings/llm-connections`;
   return (
@@ -56,7 +56,7 @@ export function HostedAiSettingsView({ state, busy = false, error = "", onChange
         <div className="max-w-2xl">
           <p className={eyebrow}>Uncoil&apos;s AI · {state.on ? "On" : "Off"}</p>
           <p className="mt-3 text-[13px] leading-6 text-[#E6E9EE]">{HOSTED_AI_LINE}</p>
-          <p className="text-[13px] leading-6 text-[#8B93A1]">While it&apos;s off, nothing is sent and AI checks don&apos;t run on our key.{state.ownCompany ? ` ${ownAiLine(state.ownCompany)}` : ""}</p>
+          <p className="text-[13px] leading-6 text-[#8B93A1]">While it&apos;s off, nothing is sent and AI checks don&apos;t run on our key.{state.ownCompany ? ` ${ownAiLine(state.ownCompany, state.on)}` : ""}</p>
         </div>
         {state.canChange ? <Button tone={state.on ? "plain" : "primary"} disabled={busy} onClick={() => onChange?.(!state.on)}>{state.on ? "Turn off" : "Turn on"}</Button> : <p className="text-[12px] text-[#8B93A1]">Only an owner or admin can change this.</p>}
       </div>

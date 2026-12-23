@@ -9,6 +9,7 @@ import { getSpansForRun } from "@/lib/tinybird";
 import { listPrice, HIGHEST_LIST_PRICE, type AiCall } from "@/lib/ai-cost";
 import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
 import { startAi, type AiStart } from "@/lib/free-ai";
+import { ASK_AI_OFF_MESSAGE } from "@/lib/hosted-ai";
 import { chainCalls, completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
 import { providerForKey } from "@/lib/openai-chat";
 import { anthropicUsage, traceOperation, tracedProviderCall } from "@/lib/llm-trace";
@@ -157,14 +158,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
   const prompt = askPrompt(spans, question, history);
   const ai = await startAi({ convex, projectId, calls: plannedCalls(prompt) });
   // The ready-made questions have an answer that needs no AI.
-  const plain = !ai.ok && ai.reason === "off" ? quickAnswer(question, spans) : null;
+  const off = !ai.ok && ai.reason === "off";
+  const plain = off && suggested ? quickAnswer(question, spans) : null;
   if (plain) {
     const reply = { ...plain, source: "basic" as const };
     return body?.stream === true
       ? new Response(`${JSON.stringify({ done: reply })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } })
       : NextResponse.json(reply);
   }
-  if (!ai.ok) return NextResponse.json({ error: ai.error }, { status: ai.status });
+  if (!ai.ok) return NextResponse.json({ error: off ? ASK_AI_OFF_MESSAGE : ai.error }, { status: ai.status });
 
   // The panel asks for a stream: pieces of the answer arrive as they are written, then one final message with the step links.
   if (body?.stream === true) {

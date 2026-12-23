@@ -1,4 +1,4 @@
-import { HOSTED_AI } from "./hosted-ai";
+import { ASK_AI_OFF_MESSAGE, HOSTED_AI } from "./hosted-ai";
 import { convexTest, type TestConvex } from "convex-test";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -331,4 +331,18 @@ describe("giving a check back", () => {
     expect((await used(projectId)).checks).toBe(5);
     expect(await paused()).toBe(true);
   });
+});
+
+test("with Uncoil's AI off, Ask AI on a run sends nothing: suggested questions get their answer, a typed one is told why", async () => {
+  const { projectId } = await setup("pro");
+  await t.run((ctx) => ctx.db.patch(projectId, { hostedAi: undefined }));
+  const service = vi.fn(says("Hello"));
+  vi.stubGlobal("fetch", service);
+  const { POST } = await import("@/app/(frontend)/api/projects/[projectId]/runs/[runId]/ask/route");
+  const suggested = await POST(post({ question: "What went wrong in this trace?" }), at(projectId));
+  expect(await suggested.json()).toMatchObject({ source: "basic", answer: expect.stringContaining("charge") });
+  const typed = await POST(post({ question: "Why does the customer get no reply?" }), at(projectId));
+  expect(typed.status).toBe(403);
+  expect((await typed.json()).error).toBe(ASK_AI_OFF_MESSAGE);
+  expect(service).not.toHaveBeenCalled();
 });

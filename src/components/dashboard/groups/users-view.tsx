@@ -10,6 +10,7 @@ import type { GroupView } from "./group-view";
 import { PixelId } from "./pixel";
 import { UserProfile } from "./user-profile";
 import { EmptyState } from "../empty/empty-state";
+import { CUSTOMER_IDS_GUIDE } from "@/lib/setup-snippets";
 import { SampleUsers } from "../empty/samples";
 
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
@@ -53,7 +54,7 @@ export function NoUserHint({ untagged }: { untagged: UntaggedRuns }) {
   return (
     <p className="border-b border-[#1F242C] px-5 py-2 font-mono text-[11px] text-[#8B93A1]">
       <span className="font-semibold text-[#E6E9EE]">(no user)</span> · {compactNumber(untagged.runs)} {untagged.runs === 1 ? "run" : "runs"} · {costText(untagged.totalCostUsd, untagged.unknownCostSteps)} · Runs sent without a user id.{" "}
-      <Link href="/docs/tags-and-metadata" className="underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#E6E9EE]">Set user ids</Link>
+      <Link href={CUSTOMER_IDS_GUIDE} className="underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#E6E9EE]">Set user ids</Link>
     </p>
   );
 }
@@ -133,14 +134,14 @@ export function UsersView({ view }: { view: GroupView }) {
         ) : null}
         {!data && !error ? <div className="p-6 text-[#8B93A1]" role="status">Loading users…</div> : null}
         {data && !rows.length && !error && !view.filters.length ? (
-          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: `${view.basePath}/quickstart` }} />
+          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: CUSTOMER_IDS_GUIDE }} />
         ) : null}
         {data && !rows.length && !error && view.filters.length ? (
           <div className="mx-auto max-w-sm p-10 text-center">
             <p className={`${PAGE_FONT} text-xl`}>{view.filters.length ? "Nobody matches" : "No users yet"}</p>
             <p className="mt-2 leading-5 text-[#8B93A1]">{view.filters.length ? "Clear a filter or widen the time range." : "Users appear once your agent sends an end user id with its steps. Add endUserId to your SDK calls."}</p>
             {view.filters.length ? <button type="button" className="mt-4 rounded bg-[#F4D44D] px-4 py-2 text-xs font-medium text-[#0B0D10]" onClick={() => { view.setDraft(""); update({ q: "", environment: "", status: "", range: "90d", from: "", to: "" }); }}>Clear filters, show 90 days</button>
-              : <a className="mt-4 inline-block rounded bg-[#F4D44D] px-4 py-2 text-xs font-medium text-[#0B0D10]" href={`${view.basePath}/quickstart`}>Open quickstart</a>}
+              : <a className="mt-4 inline-block rounded bg-[#F4D44D] px-4 py-2 text-xs font-medium text-[#0B0D10]" href={CUSTOMER_IDS_GUIDE}>See how</a>}
           </div>
         ) : null}
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { agentLinks, agentPromptMarkdown, buildAgentPrompt } from "./quickstart-agent-prompt";
+import { SETUP_SNIPPETS } from "./setup-snippets";
 
 describe("buildAgentPrompt", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -63,6 +64,14 @@ describe("buildAgentPrompt", () => {
     const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p".repeat(32), projectName: "n".repeat(100) });
     for (const name of [...names, "run it in the background", "where this app is hosted"]) expect(prompt).toContain(name);
     expect(agentLinks(prompt).map((link) => link.id)).toEqual(["claude-code", "cursor"]);
+  });
+
+  it.each([
+    ["typescript", 'traceAgent(runAgent, { name: "my-agent", endUserId: customerId, sessionId: chatId })(question)'],
+    ["python", 'uncoil.trace_agent(name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)'],
+  ] as const)("shows a %s app with many customers how to say who each run is for", (lang, call) => {
+    expect(buildAgentPrompt({ lang, region: "eu", projectId: "p1" })).toContain(call);
+    expect(SETUP_SNIPPETS[lang].code).toContain(call);
   });
 
   it("ends with the project's tracing link in its region and drops stale claims", () => {

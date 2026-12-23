@@ -9,6 +9,7 @@ import { RunCells } from "./pixel";
 import { SessionEmptyDetail } from "./session-empty-detail";
 import { SessionReader } from "./session-reader";
 import { EmptyState } from "../empty/empty-state";
+import { CUSTOMER_IDS_GUIDE } from "@/lib/setup-snippets";
 import { SampleSessions } from "../empty/samples";
 
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
@@ -52,14 +53,14 @@ export function SessionsView({ view }: { view: GroupView }) {
           ) : null}
           {!data && !error ? <div className="p-6 text-[#a9a693]" role="status">Loading sessions…</div> : null}
           {data && !rows.length && !error && !view.filters.length ? (
-            <EmptyState eyebrow="Sessions" title="Follow one user through a whole conversation" why="A session groups every run that shares an id, so you see the full journey and where it went wrong." sample={<SampleSessions />} action={{ label: "Add a session id", href: `${view.basePath}/quickstart` }} />
+            <EmptyState eyebrow="Sessions" title="Follow one user through a whole conversation" why="A session groups every run that shares an id, so you see the full journey and where it went wrong." sample={<SampleSessions />} action={{ label: "Add a session id", href: CUSTOMER_IDS_GUIDE }} />
           ) : null}
           {data && !rows.length && !error && view.filters.length ? (
             <div className="mx-auto max-w-sm p-10 text-center">
               <p className={`${PAGE_FONT} text-xl`}>{view.filters.length ? "Nothing matches" : "No sessions yet"}</p>
               <p className="mt-2 leading-5 text-[#a9a693]">{view.filters.length ? "Clear a filter or widen the time range." : "Sessions appear once your agent sends a session id with its steps. Add sessionId to your SDK calls."}</p>
               {view.filters.length ? <button type="button" className="mt-4 bg-[#f4d44d] px-4 py-2 font-mono text-[11px] uppercase text-[#090909]" onClick={() => { view.clearFilters(); update({ range: "90d", from: "", to: "" }); }}>Clear filters, show 90 days</button>
-                : <a className="mt-4 inline-block bg-[#f4d44d] px-4 py-2 font-mono text-[11px] uppercase text-[#090909]" href={`${view.basePath}/quickstart`}>Open quickstart</a>}
+                : <a className="mt-4 inline-block bg-[#f4d44d] px-4 py-2 font-mono text-[11px] uppercase text-[#090909]" href={CUSTOMER_IDS_GUIDE}>See how</a>}
             </div>
           ) : null}
           {rows.length ? (

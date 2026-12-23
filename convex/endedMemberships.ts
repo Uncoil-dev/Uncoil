@@ -1,16 +1,8 @@
-import type { RegisteredMutation } from "convex/server";
 import { v } from "convex/values";
 import { components } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
-import { authComponent } from "./betterAuth/auth";
 import { refreshWorkspacePlan } from "./billingAccounts";
 import { membershipEnded } from "./membership";
-
-/** Better Auth's database calls these after a row changes. Only memberships are acted on, see `triggers` in betterAuth/auth.ts. */
-const triggers = authComponent.triggersApi();
-export const onCreate: RegisteredMutation<"internal", { doc: unknown; model: string }, Promise<void>> = triggers.onCreate;
-export const onUpdate: RegisteredMutation<"internal", { oldDoc: unknown; newDoc: unknown; model: string }, Promise<void>> = triggers.onUpdate;
-export const onDelete: RegisteredMutation<"internal", { doc: unknown; model: string }, Promise<void>> = triggers.onDelete;
 
 /** Runs when someone becomes or stops being an owner of a workspace, since an owner's plan covers its projects. */
 export const ownersChanged = internalMutation({

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderLatePaymentEmail, renderKeyPausedEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderLatePaymentEmail, renderKeyPausedEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -95,13 +95,23 @@ test("failure email carries the likely cause and fix when the error matches a kn
 });
 
 test("key paused email says why, links the API keys page and escapes the project name", () => {
-  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", origin });
+  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", pausedKey: 'the extra key "<b>Laptop" (ending ab12)', origin });
   const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
   assert.ok(email.html.includes(keys) && email.text.includes(keys));
   assert.ok(!email.html.includes("<b>Bot</b>"));
+  assert.match(email.text, /came from the extra key "<b>Laptop" \(ending ab12\)/);
+  assert.ok(!email.html.includes("<b>Laptop"));
   assert.match(email.text, /300 calls a minute/);
   assert.match(email.text, /turn the same key back on/);
   assert.match(email.text, /gateway are refused/);
+});
+
+test("new-key email names the key and who approved it, links the keys page and escapes", () => {
+  const email = renderKeyAddedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", keyName: "<i>Laptop</i>", last4: "ab12", addedBy: "sam@example.com", origin });
+  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  assert.ok(email.html.includes(keys) && email.text.includes(keys));
+  assert.ok(!/<b>Bot|<i>/.test(email.html));
+  for (const part of ["<i>Laptop</i>", "ending ab12", "sam@example.com approved it", "revoke the key"]) assert.ok(email.text.includes(part), part);
 });
 
 const alertEmail = (runs: Parameters<typeof renderAlertEmail>[0]["runs"]) => renderAlertEmail({

@@ -13,12 +13,16 @@ vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: ()
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => usage.month }));
 vi.mock("@/hooks/use-day-usage", () => ({ useDayUsage: () => usage.day }));
 
+const refusedMeter = () => renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans: 49_999, planTier: "free" }, projectId: "p1", refused: true }));
 const render = (spans: number, planTier: string) =>
   renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans, planTier }, projectId: "p1" }));
 
 describe("UsageMeterView remaining spans", () => {
   it("uses the singular when one span is left", () => {
     const html = render(49_999, "free");
+    expect(html).toContain("Upgrade to Pro");
+    expect(refusedMeter()).not.toContain("Upgrade to Pro");
+    expect(refusedMeter()).toContain("Only the person who created this project");
     expect(html).toContain("1 span left before new data pauses");
     expect(html).not.toContain("1 spans");
   });

@@ -146,14 +146,27 @@ export function renderFailureEmail(args: { projectName: string; projectId: strin
   return { subject: args.cameBack ? `Uncoil: an error came back in ${project}` : `Uncoil: a run failed in ${project}`, html, text };
 }
 
-/** Tells the project owner their Free key was paused for sending too much. Sent once per pause. */
-export function renderKeyPausedEmail(args: { projectName: string; projectId: string; origin: string; assets?: string }): RenderedEmail {
+/** Tells the project owner a terminal sign-in made one more key, so one they did not expect can be revoked. */
+export function renderKeyAddedEmail(args: { projectName: string; projectId: string; keyName: string; last4: string; addedBy?: string; origin: string; assets?: string }): RenderedEmail {
   const project = args.projectName.trim().slice(0, 80) || "your project";
   const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
-  const why = "It kept sending far more than the Free plan's 300 calls a minute, so new runs are not saved while it is paused. The runs you already have are safe. Agents that use the SDK keep running, but model calls sent through the Uncoil gateway are refused until the key is back on.";
-  const next = "Look for a loop, or lower the sample rate. Then turn the same key back on from the API keys page. If the traffic was not yours, make a new key there instead.";
+  const by = args.addedBy ? ` ${args.addedBy} approved it.` : "";
+  const what = `, "${args.keyName}" (ending ${args.last4}), made by a terminal sign-in.${by} It can send and read this project's data. The keys you already use keep working.`;
+  const next = "If you or a teammate just connected a computer, there is nothing to do. If not, revoke the key on the API keys page, then change the password of the account that approved it.";
+  const content = `${button("See the project's keys", keys)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${next}</p>${signoff()}`;
+  const html = shell({ tag: "New key", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `A new API key ${mark("was made.")}`, intro: `<strong>${escapeHtml(project)}</strong> has a new API key${escapeHtml(what)}`, content, footer: `You get this each time a terminal sign-in adds a key to a project you own. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `"${project}" has a new API key${what}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil: a new API key was made for ${project}`, html, text };
+}
+
+/** Tells the project owner their Free key was paused for sending too much. Sent once per pause. */
+export function renderKeyPausedEmail(args: { projectName: string; projectId: string; pausedKey: string; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
+  const why = `The calls came from ${args.pausedKey}. It kept sending far more than the Free plan's 300 calls a minute, so every key of the project is paused and new runs are not saved. The runs you already have are safe. Agents that use the SDK keep running, but model calls sent through the Uncoil gateway are refused until the key is back on.`;
+  const next = "Look for a loop, or lower the sample rate. Then turn the same key back on from the API keys page. If the traffic was not yours, replace or revoke the key that sent it there first.";
   const content = `${button("Open the API keys page", keys)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${next}</p>${signoff()}`;
-  const html = shell({ tag: "Key paused", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your API key ${mark("is paused.")}`, intro: `We paused the API key of <strong>${escapeHtml(project)}</strong>. ${why}`, content, footer: `You get this once each time a key is paused. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const html = shell({ tag: "Key paused", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your API key ${mark("is paused.")}`, intro: `We paused the API key of <strong>${escapeHtml(project)}</strong>. ${escapeHtml(why)}`, content, footer: `You get this once each time a key is paused. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
   const text = `We paused the API key of "${project}". ${why}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: `Uncoil: the API key of ${project} is paused`, html, text };
 }

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/../convex/_generated/api";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { EmptyState } from "./empty/empty-state";
 import { SampleFlow } from "./empty/samples";
 
@@ -97,6 +98,7 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
   const update = useMutation(api.automations.update);
   const setActive = useMutation(api.automations.setActive);
   const remove = useMutation(api.automations.remove);
+  const { canChange, known } = useProjectAccess(projectId);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
@@ -109,11 +111,12 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-6 text-[#E8EAED]">
-      <section id="new-automation" className="scroll-mt-24 border border-[#262C35] bg-[#0E1115] p-5">
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 text-[#E8EAED]">
+      {known && !canChange ? <RoleNote need="change" /> : null}
+      {canChange ? <section id="new-automation" className="scroll-mt-24 border border-[#262C35] bg-[#0E1115] p-5">
         <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#7C8591]">New rule</p>
         <Sentence initial={{ name: "", eventSource: "run.failed", actionType: "webhook", destination: "" }} submitLabel="Turn on" onSubmit={async (v) => { await create({ projectId: pid, ...v }); }} />
-      </section>
+      </section> : null}
 
       <div className="flex items-baseline justify-between">
         <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#9AA3AE]">Your rules</h2>
@@ -124,9 +127,9 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
       {rows === undefined ? (
         <div className="grid gap-3">{[0, 1].map((i) => <div key={i} className="h-24 animate-pulse border border-[#1F242C] bg-[#0E1115]" />)}</div>
       ) : rows.length === 0 ? (
-        <EmptyState eyebrow="Automations" title="Let Uncoil act when something happens" why="Pick an event, say where it should go, and it runs on its own: post to Slack, call a webhook, queue a review." sample={<SampleFlow />} action={{ label: "Write your first rule", onClick: () => { const form = document.getElementById("new-automation"); form?.scrollIntoView({ behavior: "smooth", block: "center" }); form?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true }); } }} />
+        <EmptyState eyebrow="Automations" title="Let Uncoil act when something happens" why="Pick an event, say where it should go, and it runs on its own: post to Slack, call a webhook, queue a review." sample={<SampleFlow />} action={!canChange ? undefined : { label: "Write your first rule", onClick: () => { const form = document.getElementById("new-automation"); form?.scrollIntoView({ behavior: "smooth", block: "center" }); form?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true }); } }} />
       ) : (
-        <ul className="grid gap-3">
+        <ul className="grid grid-cols-1 gap-3">
           {rows.map((row) => {
             const t = triggerOf(row.eventSource);
             const a = actionOf(row.actionType);
@@ -138,7 +141,7 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
                   <>
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <p className="truncate text-sm font-medium">{row.name}</p>
-                      <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em]">
+                      {!canChange ? <span className="font-mono text-[11px] text-[#7C8591]">{row.active ? "On" : "Paused"}</span> : <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em]">
                         <button type="button" role="switch" aria-checked={row.active} aria-label={`Run rule ${row.name}`} onClick={() => act(() => setActive({ projectId: pid, automationId: row._id as never, active: !row.active }))} className={`flex h-6 w-11 items-center border px-0.5 ${row.active ? "justify-end border-[#F4D44D] bg-[#F4D44D]/20" : "justify-start border-[#262C35]"}`}>
                           <span className={`size-4 ${row.active ? "bg-[#F4D44D]" : "bg-[#59616B]"}`} />
                         </button>
@@ -151,7 +154,7 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
                         ) : (
                           <button type="button" aria-label={`Delete ${row.name}`} onClick={() => setConfirming(row._id)} className="px-2 py-1 text-[#9AA3AE] hover:text-[#FF8A8A]">Delete</button>
                         )}
-                      </div>
+                      </div>}
                     </div>
                     <div className="flex items-center gap-0">
                       <Node tone="in" title={t?.label ?? row.eventSource} sub={t?.hint ?? "Custom trigger"} />
@@ -183,8 +186,10 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
 export function NewAutomationForm({ projectId }: { projectId: string }) {
   const create = useMutation(api.automations.create);
   const router = useRouter();
+  const { canChange, known } = useProjectAccess(projectId);
+  if (!canChange) return known ? <RoleNote need="change" className="mx-auto max-w-5xl" /> : null;
   return (
-    <div className="mx-auto grid max-w-5xl gap-6 text-[#E8EAED]">
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 text-[#E8EAED]">
       <section className="border border-[#262C35] bg-[#0E1115] p-5">
         <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#7C8591]">New rule</p>
         <Sentence

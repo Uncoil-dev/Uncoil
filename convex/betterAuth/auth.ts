@@ -5,7 +5,7 @@ import { convex } from "@convex-dev/better-auth/plugins";
 import { isActionCtx, type GenericCtx } from "@convex-dev/better-auth/utils";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { organization } from "better-auth/plugins";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { components, internal } from "../_generated/api";
 import type { DataModel } from "../_generated/dataModel";
 import type { GenericActionCtx } from "convex/server";
@@ -18,7 +18,7 @@ import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templ
 import { deliverEmail } from "../emailProviders";
 import { isWorkspaceOwner } from "../membership";
 
-const authFunctions: AuthFunctions = internal.endedMemberships;
+const authFunctions: AuthFunctions = internal.memberAudit;
 
 export const authComponent = createClient<DataModel, typeof schema>(
   components.betterAuth,
@@ -29,18 +29,31 @@ export const authComponent = createClient<DataModel, typeof schema>(
     triggers: {
       member: {
         onCreate: async (ctx, member) => {
-          if (isWorkspaceOwner(member)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId: member.organizationId });
+          const { _id, organizationId, userId, role } = member;
+          if (isWorkspaceOwner(member)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId });
+          await ctx.runMutation(internal.memberAudit.record, { change: "added", memberId: _id, organizationId, userId, role });
         },
         onUpdate: async (ctx, member, before) => {
-          if (isWorkspaceOwner(member) !== isWorkspaceOwner(before)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId: member.organizationId });
+          const { _id, organizationId, userId, role } = member;
+          if (isWorkspaceOwner(member) !== isWorkspaceOwner(before)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId });
+          if (role !== before.role) await ctx.runMutation(internal.memberAudit.record, { change: "role_changed", memberId: _id, organizationId, userId, role, previousRole: before.role });
         },
-        onDelete: async (ctx, { organizationId, userId }) => {
+        onDelete: async (ctx, { _id, organizationId, userId, role }) => {
           await ctx.runMutation(internal.endedMemberships.record, { organizationId, userId });
+          await ctx.runMutation(internal.memberAudit.record, { change: "removed", memberId: _id, organizationId, userId, role });
         },
       },
     },
   },
 );
+
+type ChangedMember = { id: string; organizationId: string; role: string };
+/** The member each endpoint answers with after a removal or a role change. */
+const CHANGED_MEMBER: Record<string, (returned: unknown) => ChangedMember> = {
+  "/organization/remove-member": (returned) => (returned as { member: ChangedMember }).member,
+  "/organization/leave": (returned) => returned as ChangedMember,
+  "/organization/update-member-role": (returned) => returned as ChangedMember,
+};
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 
@@ -74,9 +87,30 @@ function nativePasswordHashing(ctx: GenericActionCtx<DataModel>) {
   };
 }
 
+/** The workspace a new session starts in, or null for the personal space. A failed lookup never stops a sign-in. */
+async function startingWorkspace(ctx: GenericCtx<DataModel>, userId: string) {
+  try {
+    return await ctx.runQuery(internal.lastWorkspace.forNewSession, { userId });
+  } catch (error) {
+    console.error("[auth] could not look up the last workspace", error);
+    return null;
+  }
+}
+
+async function rememberWorkspace(ctx: GenericCtx<DataModel>, userId: string, organizationId: unknown, pickedPersonal = false) {
+  if (!("runMutation" in ctx)) return;
+  try {
+    await ctx.runMutation(internal.lastWorkspace.remember, { userId, organizationId: typeof organizationId === "string" ? organizationId : undefined, pickedPersonal });
+  } catch (error) {
+    console.error("[auth] could not save the last workspace", error);
+  }
+}
+
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
   const database = authComponent.adapter(ctx);
   const siteUrl = process.env.SITE_URL ?? "https://eu.cloud.uncoil.dev";
+  // These options are built anew for each request, so this is when the current one started.
+  let requestStartedAt: number | undefined;
   return {
   appName: "uncoil",
   // Auth requests are proxied through the regional Next.js deployment. Resolve
@@ -200,6 +234,48 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
             clientSecret: process.env.GITHUB_CLIENT_SECRET,
           } }
       : {}),
+  },
+  // A new session has no workspace of its own. It starts in the one the person was last in.
+  databaseHooks: {
+    session: {
+      create: {
+        before: async (session) => {
+          if (session.activeOrganizationId) return;
+          return { data: { ...session, activeOrganizationId: await startingWorkspace(ctx, session.userId) } };
+        },
+        after: async (session) => {
+          if (typeof session.activeOrganizationId === "string") await rememberWorkspace(ctx, session.userId, session.activeOrganizationId);
+        },
+      },
+      update: {
+        // Only a change of workspace names one. The daily renewal of a session does not.
+        before: async (change, request) => {
+          const userId = request?.context.session?.user.id;
+          if (!userId || !("activeOrganizationId" in change)) return;
+          // Leaving or being refused a workspace also clears it. Only picking Personal asks for no workspace.
+          const pickedPersonal = request.path === "/organization/set-active" && request.body?.organizationId === null;
+          await rememberWorkspace(ctx, userId, change.activeOrganizationId, pickedPersonal);
+        },
+      },
+    },
+  },
+  hooks: {
+    before: createAuthMiddleware(async () => { requestStartedAt = Date.now(); }),
+    // Puts the name of the person who made a member change on its audit entries. The change is already saved, so a
+    // problem here is logged and leaves the entry without a name.
+    after: createAuthMiddleware(async (request) => {
+      const changed = CHANGED_MEMBER[request.path];
+      const { returned } = request.context;
+      if (!changed || !returned || isAPIError(returned) || !("runMutation" in ctx) || requestStartedAt === undefined) return;
+      try {
+        const session = await getSessionFromCtx(request);
+        if (!session) return;
+        const { id, organizationId, role } = changed(returned);
+        await ctx.runMutation(internal.memberAudit.nameActor, { memberId: id, organizationId, role, startedAt: requestStartedAt, actorId: session.user.id, actorEmail: session.user.email });
+      } catch (error) {
+        console.error("[audit] could not name who changed a member", error);
+      }
+    }),
   },
   plugins: [
     organization({

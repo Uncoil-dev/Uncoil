@@ -8,14 +8,17 @@ import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
 import { INTERNAL_TEST_SENDS_NOTHING, isInternalProject } from "../src/lib/internal-test";
 import { action, mutation, query } from "./functions";
+import { membership } from "./membership";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { roleCanChange } from "./memberRoles";
 import { historyPlanTier } from "../src/lib/held-history";
 import { TIER_RANK, coveringPlan, effectivePlanTier, projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns, unknownCostSteps } from "../src/lib/hub-summary";
 import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 import { projectContact } from "./ownerEmail";
+import { cleanKeyName, keyLabel, lastKeyUse, MAX_EXTRA_KEYS, projectForKeyHash, recordKeyUse } from "./projectApiKeys";
 
 type DeploymentRegion = "eu" | "us";
 
@@ -395,8 +398,11 @@ function publicProject(project: Doc<"projects">) {
     apiKeyLast4: project.apiKeyLast4,
     apiKeyStatus: project.apiKeyStatus,
     apiKeyPausedAt: project.apiKeyStatus === "paused" ? project.apiKeyPausedAt ?? null : null,
+    apiKeyPausedKey: project.apiKeyStatus === "paused" ? project.apiKeyPausedKey ?? null : null,
     apiKeyCreatedAt: project.apiKeyCreatedAt,
-    apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
+    // Any key of the project, so pages can tell whether it has data. The main key's own time is separate.
+    apiKeyLastUsedAt: lastKeyUse(project),
+    mainKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
     apiKeyScope: project.apiKeyScope ?? "full",
     apiKeyExpiresAt: project.apiKeyExpiresAt ?? null,
     onboardingStep: project.onboardingStep ?? null,
@@ -495,6 +501,34 @@ export async function insertProjectWithKey(
   return { projectId, slug, plaintextApiKey, apiKeyPrefix: prefix, apiKeyLast4: plaintextApiKey.slice(-4) };
 }
 
+/**
+ * Gives a project one more full-access key beside those it has, or returns false when it has as many as it may.
+ * The owner gets an email, since a new key changes nothing else they would notice. The caller must already have checked admin access.
+ */
+export async function addProjectKey(ctx: MutationCtx, project: Doc<"projects">, identity: KeyIdentity, keyName: string, plaintextApiKey: string) {
+  const existing = await ctx.db.query("projectApiKeys").withIndex("by_projectId", (q) => q.eq("projectId", project._id)).take(MAX_EXTRA_KEYS);
+  if (existing.length >= MAX_EXTRA_KEYS) return false;
+  const now = Date.now();
+  const name = cleanKeyName(keyName) || `Terminal, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+  const last4 = plaintextApiKey.slice(-4);
+  const keyId = await ctx.db.insert("projectApiKeys", {
+    projectId: project._id,
+    name,
+    hash: await hmacSha256(plaintextApiKey),
+    prefix: apiKeyPrefix(),
+    last4,
+    createdAt: now,
+    createdBy: identity.subject,
+    createdByEmail: identity.email,
+  });
+  await ctx.db.insert("auditLogs", { projectId: project._id, actorId: identity.subject, actorEmail: identity.email, action: "api_key.added", resource: "apiKey", summary: `API key "${name}" (ending ${last4}) added by terminal sign-in`, createdAt: now });
+  const ownerId = await projectContact(ctx, project);
+  if (ownerId && !isInternalProject(project)) {
+    await ctx.scheduler.runAfter(0, internal.keyAddedEmail.send, { projectId: project._id, projectName: project.name, ownerId, keyId, keyName: name, last4, addedBy: identity.email });
+  }
+  return true;
+}
+
 /** Replaces a project's API key and writes the audit entry. The caller must already have checked admin access. */
 export async function rotateProjectKey(
   ctx: MutationCtx,
@@ -518,6 +552,7 @@ export async function rotateProjectKey(
     apiKeyLastUsedAt: undefined,
     apiKeyPausedAt: undefined,
     apiKeyPauseReason: undefined,
+    apiKeyPausedKey: undefined,
     // A new key starts with only what was asked for; terminal sign-in passes nothing and gets a full key that never expires.
     apiKeyScope: options.scope && options.scope !== "full" ? options.scope : undefined,
     apiKeyExpiresAt: options.expiresInDays ? now + options.expiresInDays * 86_400_000 : undefined,
@@ -670,10 +705,7 @@ async function hasOnlineEvaluators(ctx: QueryCtx, projectId: Id<"projects">) {
 export const getProjectByApiKey = query({
   args: { apiKeyHash: v.string() },
   handler: async (ctx, { apiKeyHash }) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash))
-      .unique();
+    const project = await projectForKeyHash(ctx, apiKeyHash);
 
     // Expired keys resolve to nothing; scope is returned so each route checks what the key may do.
     if (!project || !keyAllows(project, "runtime", Date.now())) {
@@ -711,7 +743,7 @@ export const getProjectByApiKey = query({
 export const isApiKeyPaused = query({
   args: { apiKeyHash: v.string() },
   handler: async (ctx, { apiKeyHash }) => {
-    const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+    const project = await projectForKeyHash(ctx, apiKeyHash);
     return project?.apiKeyStatus === "paused";
   },
 });
@@ -723,20 +755,21 @@ export const isApiKeyPaused = query({
 export const pauseApiKeyForAbuse = mutation({
   args: { projectId: v.id("projects"), apiKeyHash: v.string(), reason: v.string() },
   handler: async (ctx, args) => {
-    const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash)).unique();
+    const project = await projectForKeyHash(ctx, args.apiKeyHash);
     if (!project || project._id !== args.projectId || project.apiKeyStatus !== "active" || projectPlanTier(project, Date.now()) !== "free") return null;
     const now = Date.now();
-    await ctx.db.patch(project._id, { apiKeyStatus: "paused", apiKeyPausedAt: now, apiKeyPauseReason: args.reason, updatedAt: now });
+    const pausedKey = await keyLabel(ctx, project);
+    await ctx.db.patch(project._id, { apiKeyStatus: "paused", apiKeyPausedAt: now, apiKeyPauseReason: args.reason, apiKeyPausedKey: pausedKey, updatedAt: now });
     await ctx.db.insert("auditLogs", {
       projectId: project._id,
       actorId: "system",
       action: "api_key.paused",
       resource: "apiKey",
-      summary: `API key paused automatically: ${args.reason}`,
+      summary: `API keys paused automatically, set off by ${pausedKey}: ${args.reason}`,
       createdAt: now,
     });
     const ownerId = await projectContact(ctx, project);
-    if (ownerId && !isInternalProject(project)) await ctx.scheduler.runAfter(0, internal.keyPausedEmail.send, { projectId: project._id, projectName: project.name, ownerId, pausedAt: now });
+    if (ownerId && !isInternalProject(project)) await ctx.scheduler.runAfter(0, internal.keyPausedEmail.send, { projectId: project._id, projectName: project.name, ownerId, pausedKey, pausedAt: now });
     return null;
   },
 });
@@ -752,7 +785,7 @@ export const resumeApiKey = mutation({
     if (!canAdminProject(project, identity)) throw new Error("Admin access required");
     if (project.apiKeyStatus !== "paused") return null;
     const now = Date.now();
-    await ctx.db.patch(projectId, { apiKeyStatus: "active", apiKeyPausedAt: undefined, apiKeyPauseReason: undefined, updatedAt: now });
+    await ctx.db.patch(projectId, { apiKeyStatus: "active", apiKeyPausedAt: undefined, apiKeyPauseReason: undefined, apiKeyPausedKey: undefined, updatedAt: now });
     await ctx.db.insert("auditLogs", {
       projectId,
       actorId: identity.subject,
@@ -769,16 +802,11 @@ export const resumeApiKey = mutation({
 export const markApiKeyUsed = mutation({
   args: { projectId: v.id("projects"), apiKeyHash: v.string(), lastUsedAt: v.number() },
   handler: async (ctx, args) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash))
-      .unique();
+    const project = await projectForKeyHash(ctx, args.apiKeyHash);
     if (!project || project._id !== args.projectId || !keyAllows(project, "runtime", Date.now())) {
       throw new Error("Invalid API key");
     }
-    // Skip the write when a recent one is stored, and leave updatedAt alone: it tracks edits to the project, not key traffic.
-    if (project.apiKeyLastUsedAt && args.lastUsedAt - project.apiKeyLastUsedAt < 10 * 60_000) return null;
-    await ctx.db.patch(args.projectId, { apiKeyLastUsedAt: args.lastUsedAt });
+    await recordKeyUse(ctx, project, args.lastUsedAt);
     return null;
   },
 });
@@ -878,17 +906,39 @@ export const getProjectForAdmin = query({
     if (!found) return null;
     const { identity, project, shown } = found;
     const plan = projectOwner(project) === identity.subject ? project : null;
-    // A plan covers what its payer made, and a Team plan also the workspace they created, so only they can buy one for this project.
-    const canPayForPlan = !projectOwner(project) || plan !== null || (project.clerkOrgId ? (await workspaceCreator(ctx, project.clerkOrgId)) === identity.subject : false);
     return {
       ...shown,
-      canPayForPlan,
+      canPayForPlan: await canPayForPlan(ctx, project, identity.subject),
       stripeCustomerId: plan?.stripeCustomerId ?? null,
       stripeSubscriptionId: plan?.stripeSubscriptionId ?? null,
       stripePriceId: plan?.stripePriceId ?? null,
       // Any admin can change or stop the project's AI check level, and deleting the project ends it.
       aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
     };
+  },
+});
+
+/** A plan covers what its payer made, and a Team plan also the workspace they created, so only they can buy one for a project. */
+async function canPayForPlan(ctx: QueryCtx, project: Doc<"projects">, userId: string) {
+  const owner = projectOwner(project);
+  return !owner || owner === userId || (project.clerkOrgId ? (await workspaceCreator(ctx, project.clerkOrgId)) === userId : false);
+}
+
+/** What checkout accepts: as above, and nobody pays for a project that someone else's plan already covers. */
+async function canBuyPlan(ctx: QueryCtx, project: Doc<"projects">, userId: string) {
+  const covering = coveringPlan(project, Date.now())?.ownerId;
+  return (!covering || covering === userId) && canPayForPlan(ctx, project, userId);
+}
+
+/** What the signed-in person may do here, so pages can leave out buttons the server would refuse. Every change still does its own check. */
+export const myAccess = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return null;
+    const canAdmin = canAdminProject(project, identity);
+    return { canChange: roleCanChange(project, identity), canAdmin, canPay: canAdmin && (await canBuyPlan(ctx, project, identity.subject)) };
   },
 });
 
@@ -943,12 +993,16 @@ export const getProjectRouteState = query({
     }
 
     const project = await ctx.db.get(normalizedProjectId);
+    // The page then switches to the project's workspace. Only a current member is told which one it is.
+    const workspaceId = project?.clerkOrgId && project.clerkOrgId !== getOrgId(identity)
+      && (await membership(ctx, project.clerkOrgId, identity.subject)) ? project.clerkOrgId : undefined;
     if (!project || !canAccessProject(project, identity)) {
       return {
         status: existingProjects.length
           ? ("not_found" as const)
           : ("no_projects" as const),
         projectId: null,
+        workspaceId,
       };
     }
 
@@ -956,6 +1010,7 @@ export const getProjectRouteState = query({
       status: "ready" as const,
       projectId: project._id,
       projectName: project.name,
+      workspaceId,
     };
   },
 });
@@ -1290,6 +1345,97 @@ export const rotateApiKey = mutation({
   },
 });
 
+/** The project's extra keys, newest first, for its admins. Never includes a hash. Null for anyone else. */
+export const listExtraKeys = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && (await ctx.db.get(projectId));
+    if (!project || !canAccessProject(project, identity) || !canAdminProject(project, identity)) return null;
+    const keys = await ctx.db.query("projectApiKeys").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(MAX_EXTRA_KEYS);
+    return keys.map((key) => ({
+      _id: key._id,
+      name: key.name,
+      apiKeyPrefix: key.prefix,
+      apiKeyLast4: key.last4,
+      scope: key.scope ?? ("full" as const),
+      expiresAt: key.expiresAt ?? null,
+      createdAt: key.createdAt,
+      createdByEmail: key.createdByEmail ?? null,
+      lastUsedAt: key.lastUsedAt ?? null,
+    }));
+  },
+});
+
+/** The extra key and its project, for someone who may manage them. */
+async function extraKeyForAdmin(ctx: MutationCtx, keyId: Id<"projectApiKeys">) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new Error("Not authenticated");
+  const key = await ctx.db.get(keyId);
+  const project = key && (await ctx.db.get(key.projectId));
+  if (!key || !project || !canAccessProject(project, identity)) throw new Error("Key not found or access denied");
+  if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+  return { key, identity };
+}
+
+export const renameExtraKey = mutation({
+  args: { keyId: v.id("projectApiKeys"), name: v.string() },
+  handler: async (ctx, args) => {
+    const { key, identity } = await extraKeyForAdmin(ctx, args.keyId);
+    const name = cleanKeyName(args.name);
+    if (!name) throw new ConvexError({ code: "name_required", message: "Give the key a name." });
+    if (name === key.name) return null;
+    await ctx.db.patch(key._id, { name });
+    await ctx.db.insert("auditLogs", { projectId: key.projectId, actorId: identity.subject, actorEmail: identity.email, action: "api_key.renamed", resource: "apiKey", summary: `API key "${key.name}" (ending ${key.last4}) renamed to "${name}"`, createdAt: Date.now() });
+    return null;
+  },
+});
+
+/** Stops one extra key. The main key and the other extra keys keep working. */
+export const revokeExtraKey = mutation({
+  args: { keyId: v.id("projectApiKeys") },
+  handler: async (ctx, args) => {
+    const { key, identity } = await extraKeyForAdmin(ctx, args.keyId);
+    await revokeKey(ctx, key, identity, "revoked");
+    return null;
+  },
+});
+
+async function revokeKey(ctx: MutationCtx, key: Doc<"projectApiKeys">, identity: KeyIdentity, how: string) {
+  await ctx.db.delete(key._id);
+  await ctx.db.insert("auditLogs", { projectId: key.projectId, actorId: identity.subject, actorEmail: identity.email, action: "api_key.revoked", resource: "apiKey", summary: `API key "${key.name}" (ending ${key.last4}) ${how}`, createdAt: Date.now() });
+}
+
+/** The extra keys someone made in a workspace's projects, whether or not they are still in it. Null unless the caller is an owner or admin there. */
+async function keysMadeBy(ctx: QueryCtx, organizationId: string, userId: string) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity || getOrgId(identity) !== organizationId || !["owner", "admin", "org:admin"].includes(getOrgRole(identity) ?? "")) return null;
+  const keys = await ctx.db.query("projectApiKeys").withIndex("by_createdBy", (q) => q.eq("createdBy", userId)).collect();
+  const withProject = await Promise.all(keys.map(async (key) => ({ key, project: await ctx.db.get(key.projectId) })));
+  return { identity, made: withProject.flatMap(({ key, project }) => (project?.clerkOrgId === organizationId ? [{ key, project }] : [])) };
+}
+
+/** What a teammate's extra keys are, for an owner or admin about to remove them. */
+export const listMemberKeys = query({
+  args: { organizationId: v.string(), userId: v.string() },
+  handler: async (ctx, args) => {
+    const found = await keysMadeBy(ctx, args.organizationId, args.userId);
+    return found && found.made.map(({ key, project }) => ({ _id: key._id, name: key.name, last4: key.last4, projectId: project._id, projectName: project.name, lastUsedAt: key.lastUsedAt ?? null }));
+  },
+});
+
+/** Revokes the picked keys of a teammate who is being removed. Keys that are already gone are skipped. */
+export const revokeMemberKeys = mutation({
+  args: { organizationId: v.string(), userId: v.string(), keyIds: v.array(v.id("projectApiKeys")) },
+  handler: async (ctx, args) => {
+    const found = await keysMadeBy(ctx, args.organizationId, args.userId);
+    if (!found) throw new Error("Admin access required");
+    const picked = found.made.filter(({ key }) => args.keyIds.includes(key._id));
+    for (const { key } of picked) await revokeKey(ctx, key, found.identity, `made by ${key.createdByEmail ?? "a teammate"} revoked when they were removed from the workspace`);
+    return picked.length;
+  },
+});
+
 export const getRuntimePolicy = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -1306,10 +1452,7 @@ export const getRuntimePolicy = query({
 export const getRuntimePolicyByApiKey = query({
   args: { apiKeyHash: v.string() },
   handler: async (ctx, { apiKeyHash }) => {
-    const project = await ctx.db
-      .query("projects")
-      .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash))
-      .unique();
+    const project = await projectForKeyHash(ctx, apiKeyHash);
 
     if (!project || !keyAllows(project, "runtime", Date.now())) return null;
 

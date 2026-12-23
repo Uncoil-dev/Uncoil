@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { trialLine } from "@/lib/checkout-trial";
@@ -47,6 +48,7 @@ export function UpgradeBanner({ projectId }: { projectId: string }) {
 
 /** Shows a calm heads-up near the plan's monthly span limit or the Free daily one, and a clear upgrade prompt once it is passed. */
 function SpanLimitBanner({ projectId, usage }: { projectId: string; usage: NonNullable<MonthlyUsage> }) {
+  const { canPay, known } = useProjectAccess(projectId);
   const day = useDayUsage(projectId, usage.planTier);
   // Someone with an open payment already has a plan, so an upgrade would be refused. The payment notice says what to do.
   const late = useLatePayment();
@@ -59,6 +61,8 @@ function SpanLimitBanner({ projectId, usage }: { projectId: string; usage: NonNu
   const ratio = usage.spans / plan.spanLimit;
 
   const next = usage.planTier === "free" ? "pro" : usage.planTier === "pro" ? "team" : null;
+  // Checkout only takes the person who pays, so the upgrade link waits until we know it is them.
+  const hideUpgrade = next !== null && !canPay;
   const over = level !== "warn";
   const percent = Math.min(999, Math.round(ratio * 100));
   const message = `You've used ${percent}% of this month's ${plan.spans} spans on the ${plan.name} plan.`;
@@ -78,12 +82,12 @@ function SpanLimitBanner({ projectId, usage }: { projectId: string; usage: NonNu
           : level === "blocked"
           ? "New data is paused until next month or an upgrade."
           : over
-            ? "New data will pause soon. Upgrade to keep everything coming in."
-            : "Upgrade before you run out."}
+            ? `New data will pause soon.${hideUpgrade ? "" : " Upgrade to keep everything coming in."}`
+            : hideUpgrade ? null : "Upgrade before you run out."}
         {usage.paidByOwner ? " Only the workspace owner can upgrade it." : ""}
-        {usage.planTier === "free" && usage.trialAvailable ? ` ${trialLine()}.` : ""}
+        {usage.planTier === "free" && usage.trialAvailable && !hideUpgrade ? ` ${trialLine()}.` : ""}
       </span>
-      {usage.paidByOwner ? null : <Link
+      {usage.paidByOwner ? null : hideUpgrade ? (known ? <RoleNote need="pay" className="!text-[#090909]" /> : null) : <Link
         href={next ? pricingCheckoutHref(next, "monthly", projectId) : "/contact"}
         className="inline-flex items-center gap-2 bg-black px-3 py-2 uppercase tracking-[0.12em] text-white hover:bg-black/85"
       >

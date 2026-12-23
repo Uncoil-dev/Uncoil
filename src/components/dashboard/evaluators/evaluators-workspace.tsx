@@ -14,6 +14,7 @@ import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
 import { SampleEvaluators } from "../empty/samples";
+import { RoleNote, useProjectAccess } from "../project-access";
 import { TryOnRuns } from "./try-on-runs";
 import { AgreementCheck } from "./agreement-check";
 
@@ -49,9 +50,9 @@ function readUrl(initial: Query): Query {
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 const friendly = (reason: unknown, fallback: string) => ((reason instanceof Error ? reason.message : "").match(/Uncaught Error: ([^\n]+)/)?.[1] ?? fallback);
 const LANES = [
-  { id: "live", title: "Live", dot: "bg-[#5BE3A0]", hint: "Checking a share of new traces as they arrive.", empty: "Nothing is checking traces automatically. Edit an evaluator and turn on “Grade new steps automatically”." },
-  { id: "manual", title: "Manual only", dot: "bg-[#F4D44D]", hint: "On, but only runs by hand or inside an experiment.", empty: "Nothing here. Every switched-on evaluator is live." },
-  { id: "off", title: "Off", dot: "bg-[#6B7380]", hint: "Paused. Nothing runs and nothing is lost.", empty: "Nothing is switched off." },
+  { id: "live", title: "Live", dot: "bg-[#5BE3A0]", hint: "Checking a share of new traces as they arrive.", empty: "Nothing is checking traces automatically.", next: " Edit an evaluator and turn on “Grade new steps automatically”." },
+  { id: "manual", title: "Manual only", dot: "bg-[#F4D44D]", hint: "On, but only runs by hand or inside an experiment.", empty: "Nothing here. Every switched-on evaluator is live.", next: "" },
+  { id: "off", title: "Off", dot: "bg-[#6B7380]", hint: "Paused. Nothing runs and nothing is lost.", empty: "Nothing is switched off.", next: "" },
 ] as const;
 const laneOf = (row: Row) => (!row.evaluator.active ? "off" : row.config?.enabledOnline ? "live" : "manual");
 function Ring({ rate }: { rate: number | null }) {
@@ -72,6 +73,7 @@ const typeText = (type: string) => (type === "code" ? "Code rule" : "AI judge");
 
 export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: string; initialQuery: Query }) {
   const typedProjectId = projectId as Id<"projects">;
+  const { canChange, known } = useProjectAccess(projectId);
   const rows = useQuery(api.evaluators.overview, { projectId: typedProjectId });
   const setActive = useMutation(api.evaluators.setActive);
   const create = useMutation(api.evaluationEngine.createEvaluator);
@@ -129,8 +131,9 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
         <select id="eval-status" className={control} value={query.status ?? ""} onChange={(event) => update({ status: event.target.value })}><option value="">On and off</option><option value="on">On</option><option value="off">Off</option></select>
         <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#8B93A1]"><span className="size-1.5 animate-pulse rounded-full bg-[#5BE3A0]" />Live</span>
         <Link href={`/dashboard/${projectId}/scores`} className={`${control} inline-flex items-center`}>Scores</Link>
-        <button type="button" onClick={() => { setCreating(true); setEditing(false); update({ id: "" }); }} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New evaluator</button>
+        {canChange ? <button type="button" onClick={() => { setCreating(true); setEditing(false); update({ id: "" }); }} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New evaluator</button> : null}
       </header>
+      {known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
       {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-3 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
       {(rows ?? []).some((row) => row.evaluator.type === "llm_judge" && row.evaluator.active) ? <div className="mx-4 mt-3 empty:hidden"><HostedAiNotice projectId={projectId} /></div> : null}
       <div className="relative flex min-h-0 flex-1">
@@ -138,7 +141,7 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
           {rows === undefined ? (
             <div className="grid gap-3 p-4 lg:grid-cols-3" role="status" aria-label="Loading evaluators">{Array.from({ length: 3 }, (_, index) => <div key={index} className="h-64 animate-pulse rounded bg-[#11151A]" />)}</div>
           ) : !rows.length ? (
-            <div className="p-4"><EmptyState eyebrow="Evaluators" title="Grade your agent automatically" why="A code rule or an AI judge checks every trace and gives it a score, so you see regressions without reading logs." sample={<SampleEvaluators />} action={{ label: "Create your first evaluator", onClick: () => setCreating(true) }} /></div>
+            <div className="p-4"><EmptyState eyebrow="Evaluators" title="Grade your agent automatically" why="A code rule or an AI judge checks every trace and gives it a score, so you see regressions without reading logs." sample={<SampleEvaluators />} action={canChange ? { label: "Create your first evaluator", onClick: () => setCreating(true) } : undefined} /></div>
           ) : !shown.length ? (
             <div className="p-10 text-center text-xs text-[#8B93A1]">No evaluators match these filters. <button type="button" onClick={() => { setDraft(""); update({ q: "", type: "", status: "" }); }} className="text-[#8AB4FF] underline">Clear filters</button></div>
           ) : (
@@ -169,11 +172,11 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
                               <span className="text-[#6B7380]">{row.stats.runs ? `${row.stats.passed + row.stats.failed} judged${row.stats.windowFull ? "+" : ""}` : "No runs yet"}</span>
                               {row.stats.failed ? <span className="font-mono text-[#FF8A8A]">{row.stats.failed} failing</span> : null}
                               {row.stats.errored ? <span className="font-mono text-[#F4D44D]">{row.stats.errored} errors</span> : null}
-                              <button type="button" onClick={() => void toggle(row)} className="ml-auto text-[#8AB4FF] underline">{row.evaluator.active ? "Switch off" : "Switch on"}</button>
+                              {canChange ? <button type="button" onClick={() => void toggle(row)} className="ml-auto text-[#8AB4FF] underline">{row.evaluator.active ? "Switch off" : "Switch on"}</button> : null}
                             </div>
                           </li>
                         );
-                      }) : <li className="rounded border border-dashed border-[#262C35] p-4 text-center text-[11px] text-[#6B7380]">{lane.empty}</li>}
+                      }) : <li className="rounded border border-dashed border-[#262C35] p-4 text-center text-[11px] text-[#6B7380]">{lane.empty}{canChange ? lane.next : ""}</li>}
                     </ul>
                   </section>
                 );
@@ -192,22 +195,24 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
               setEditing(false); setNotice({ tone: "ok", text: `${input.name} saved. New traces use the new settings; earlier runs keep their results.` });
             }} />
           </aside>
-        ) : selected ? <EvaluatorPanel key={selected.evaluator._id} projectId={projectId} row={selected} now={now} onClose={() => update({ id: "" })} onToggle={() => void toggle(selected)} onEdit={() => setEditing(true)} /> : null}
+        ) : selected ? <EvaluatorPanel key={selected.evaluator._id} projectId={projectId} canChange={canChange} row={selected} now={now} onClose={() => update({ id: "" })} onToggle={() => void toggle(selected)} onEdit={() => setEditing(true)} /> : null}
       </div>
       {query.id && rows && !selected && !creating ? <p role="alert" className="border-t border-[#5B2B2B] bg-[#1A1010] px-4 py-2 text-xs text-[#FF8A8A]">That evaluator was not found. <button type="button" onClick={() => update({ id: "" })} className="underline">Back to all evaluators</button></p> : null}
     </div>
   );
 }
 
-function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { projectId: string; row: Row; now: number; onClose: () => void; onToggle: () => void; onEdit: () => void }) {
+function EvaluatorPanel({ projectId, canChange, row, now, onClose, onToggle, onEdit }: { projectId: string; canChange: boolean; row: Row; now: number; onClose: () => void; onToggle: () => void; onEdit: () => void }) {
   const results = useQuery(api.evaluators.recentResults, { projectId: projectId as Id<"projects">, evaluatorId: row.evaluator._id });
   const { evaluator, config, stats } = row;
   return (
     <aside className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[460px] min-h-0 flex-col border-l border-[#1F242C] bg-[#0B0D10] shadow-[-24px_0_48px_rgba(0,0,0,0.5)]" aria-label={`Evaluator ${evaluator.name}`}>
       <div className="flex items-start gap-2 border-b border-[#1F242C] px-4 py-3">
         <div className="min-w-0 flex-1"><h2 className="truncate font-mono text-sm font-semibold" title={evaluator.name}>{evaluator.name}</h2><p className="mt-0.5 text-[11px] text-[#8B93A1]">{typeText(evaluator.type)} · {evaluator.active ? "on" : "off"} · created {ago(evaluator.createdAt, now)}</p></div>
-        <button type="button" onClick={onEdit} className={control}>Edit</button>
-        <button type="button" onClick={onToggle} className={control}>{evaluator.active ? "Switch off" : "Switch on"}</button>
+        {canChange ? <>
+          <button type="button" onClick={onEdit} className={control}>Edit</button>
+          <button type="button" onClick={onToggle} className={control}>{evaluator.active ? "Switch off" : "Switch on"}</button>
+        </> : null}
         <button type="button" onClick={onClose} className={control}>Close</button>
       </div>
       <div className="grid min-h-0 flex-1 content-start gap-4 overflow-auto p-4">
@@ -225,8 +230,8 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
           {[["Runs", stats.runs + (stats.windowFull ? "+" : "")], ["Passed", String(stats.passed)], ["Failed", String(stats.failed)], ["Errors", String(stats.errored)]].map(([label, value]) => <div key={label} className="bg-[#0E1115] px-2 py-2"><div className="font-mono text-base">{value}</div><div className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</div></div>)}
         </div>
         {evaluator.type === "code" ? <TryRule criteria={evaluator.criteria} /> : null}
-        {evaluator.active ? <PastRuns projectId={projectId} evaluatorId={evaluator._id} /> : null}
-        {evaluator.type === "llm_judge" ? <AgreementCheck projectId={projectId} evaluatorId={evaluator._id} /> : null}
+        {evaluator.active ? <PastRuns projectId={projectId} canChange={canChange} evaluatorId={evaluator._id} /> : null}
+        {canChange && evaluator.type === "llm_judge" ? <AgreementCheck projectId={projectId} evaluatorId={evaluator._id} /> : null}
         {results?.some((result) => result.status === "failed") ? (
           <div>
             <h3 className="mb-1.5 text-[10px] uppercase tracking-wider text-[#FF8A8A]">Failing examples</h3>
@@ -237,7 +242,7 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
         ) : null}
         <div>
           <h3 className="mb-1.5 text-[10px] uppercase tracking-wider text-[#6B7380]">Recent runs</h3>
-          {results === undefined ? <p className="text-xs text-[#8B93A1]" role="status">Loading…</p> : !results.length ? <p className="rounded border border-dashed border-[#262C35] p-4 text-center text-xs text-[#8B93A1]">No runs yet. {evaluator.active ? (config?.enabledOnline ? "New traces will be checked as they arrive." : "This evaluator only runs when called by hand.") : "Switch it on to start."}</p> : (
+          {results === undefined ? <p className="text-xs text-[#8B93A1]" role="status">Loading…</p> : !results.length ? <p className="rounded border border-dashed border-[#262C35] p-4 text-center text-xs text-[#8B93A1]">No runs yet. {evaluator.active ? (config?.enabledOnline ? "New traces will be checked as they arrive." : "This evaluator only runs when called by hand.") : canChange ? "Switch it on to start." : "It is switched off."}</p> : (
             <ul className="grid gap-1">
               {results.map((result) => (
                 <li key={result._id} className="rounded border border-[#1F242C] bg-[#0E1115] px-2.5 py-1.5">
@@ -257,9 +262,9 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
 const DAY_CHOICES = [1, 7, 30] as const;
 
 /** Runs the evaluator on runs that already happened: counts them and shows the cost first, and grades only after a second click. */
-function PastRuns({ projectId, evaluatorId }: { projectId: string; evaluatorId: string }) {
+export function PastRuns({ projectId, canChange, evaluatorId, initialPlan = null }: { projectId: string; canChange: boolean; evaluatorId: string; initialPlan?: BackfillPlan | null }) {
   const [days, setDays] = useState<number>(7);
-  const [plan, setPlan] = useState<BackfillPlan | null>(null);
+  const [plan, setPlan] = useState<BackfillPlan | null>(initialPlan);
   const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number; note?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -283,10 +288,10 @@ function PastRuns({ projectId, evaluatorId }: { projectId: string; evaluatorId: 
       </div>
       {plan ? (
         <div className="mt-3 grid gap-2 text-xs" role="status">
-          <p>{plan.matching.toLocaleString("en-US")} finished {plan.matching === 1 ? "run" : "runs"} in that time, {plan.alreadyGraded.toLocaleString("en-US")} already graded by this version. {plan.toGrade ? <>This will grade <strong>{plan.toGrade.toLocaleString("en-US")}</strong>{plan.limitedBy === "batch" ? " (the newest; run it again for more)" : ""}.</> : "Nothing left to grade."}</p>
-          {plan.estimatedCostUsd > 0 ? <p className="text-[#8B93A1]">About {formatCost(plan.estimatedCostUsd)} of model use{plan.ownKey ? ", billed to your own AI key." : <>; it uses {plan.aiChecks.toLocaleString("en-US")} of your AI checks.</>}</p> : null}
-          {plan.limitedBy === "ai_checks" ? <p className="text-[#F4D44D]">Your plan has only {plan.toGrade.toLocaleString("en-US")} AI checks left, so the rest is skipped. Add your own AI key in Project settings to grade them all.</p> : null}
-          {plan.toGrade > 0 && !outcome ? <button type="button" disabled={busy} onClick={() => void call(true)} className={`${control} justify-self-start border-[#F4D44D] text-white`}>{busy ? "Grading…" : `Grade ${plan.toGrade.toLocaleString("en-US")} ${plan.toGrade === 1 ? "run" : "runs"}`}</button> : null}
+          <p>{plan.matching.toLocaleString("en-US")} finished {plan.matching === 1 ? "run" : "runs"} in that time, {plan.alreadyGraded.toLocaleString("en-US")} already graded by this version. {plan.toGrade && !canChange ? `${plan.toGrade.toLocaleString("en-US")} not graded yet.` : plan.toGrade ? <>This will grade <strong>{plan.toGrade.toLocaleString("en-US")}</strong>{plan.limitedBy === "batch" ? " (the newest; run it again for more)" : ""}.</> : "Nothing left to grade."}</p>
+          {canChange && plan.estimatedCostUsd > 0 ? <p className="text-[#8B93A1]">About {formatCost(plan.estimatedCostUsd)} of model use{plan.ownKey ? ", billed to your own AI key." : <>; it uses {plan.aiChecks.toLocaleString("en-US")} of your AI checks.</>}</p> : null}
+          {canChange && plan.limitedBy === "ai_checks" ? <p className="text-[#F4D44D]">Your plan has only {plan.toGrade.toLocaleString("en-US")} AI checks left, so the rest is skipped. Add your own AI key in Project settings to grade them all.</p> : null}
+          {canChange && plan.toGrade > 0 && !outcome ? <button type="button" disabled={busy} onClick={() => void call(true)} className={`${control} justify-self-start border-[#F4D44D] text-white`}>{busy ? "Grading…" : `Grade ${plan.toGrade.toLocaleString("en-US")} ${plan.toGrade === 1 ? "run" : "runs"}`}</button> : null}
         </div>
       ) : null}
       {outcome ? <p className="mt-2 text-xs text-[#5BE3A0]" role="status">Graded {outcome.graded}{outcome.failed ? `, ${outcome.failed} could not be graded` : ""}{outcome.skipped ? `, ${outcome.skipped} skipped` : ""}. Results show in Recent runs and on each trace.</p> : null}

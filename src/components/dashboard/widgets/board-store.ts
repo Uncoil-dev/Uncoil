@@ -16,6 +16,9 @@ export type Board = { id: string; name: string; isDefault: boolean; updatedAt: n
 export type BoardStore = {
   boards: Board[] | undefined;
   scores: Scores;
+  /** May this person change boards? False until the answer arrives; `readOnly` is a certain no. */
+  canEdit: boolean;
+  readOnly: boolean;
   /** How many days of runs the project keeps, when limited. Charts draw no zeros for anything older. */
   historyDays?: number | null;
   create: (name: string, isDefault: boolean) => Promise<string>;
@@ -29,7 +32,7 @@ export type BoardStore = {
   reset: (boardId: string) => Promise<void>;
 };
 
-export function useConvexBoards(projectId: string): BoardStore {
+export function useConvexBoards(projectId: string, { canChange, known }: { canChange: boolean; known: boolean }): BoardStore {
   const typed = projectId as Id<"projects">;
   const dashboards = useQuery(api.dashboards.list, { projectId: typed });
   const scores = useQuery(api.evaluation.scoreMetrics, { projectId: typed });
@@ -49,6 +52,7 @@ export function useConvexBoards(projectId: string): BoardStore {
       widgets: dashboard.widgets.map((widget) => ({ id: widget._id, widgetType: widget.widgetType, position: widget.position, layout: widget.layout, config: widget.config as WidgetConfig | undefined })),
     })),
     scores,
+    canEdit: canChange, readOnly: known && !canChange,
     historyDays: project ? effectiveRetentionDays(project.planTier, project.retentionDays) : null,
     create: (name, isDefault) => create({ projectId: typed, name, isDefault }),
     addWidget: async (boardId, widgetType, layout, config) => { await addWidget({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetType, layout, config }); },
@@ -73,7 +77,7 @@ export function useDemoBoards(): BoardStore {
   const [boards, setBoards] = useState<Board[]>(SEED);
   const patch = useCallback((boardId: string, change: (board: Board) => Board) => setBoards((current) => current.map((board) => (board.id === boardId ? { ...change(board), updatedAt: Date.now() } : board))), []);
   return {
-    boards, scores: [],
+    boards, scores: [], canEdit: true, readOnly: false,
     create: async (name, isDefault) => { const id = `board-${Date.now()}`; setBoards((current) => [...current, { id, name, isDefault, updatedAt: Date.now(), widgets: [] }]); return id; },
     addWidget: async (boardId, widgetType, layout, config) => patch(boardId, (board) => ({ ...board, widgets: [...board.widgets, { id: `w-${widgetType}-${Date.now()}`, widgetType, position: board.widgets.length, layout, config }] })),
     updateWidget: async (boardId, widgetId, config) => patch(boardId, (board) => ({ ...board, widgets: board.widgets.map((widget) => (widget.id === widgetId ? { ...widget, config } : widget)) })),

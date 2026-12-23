@@ -13,7 +13,7 @@ describe("CheckoutButton", () => {
 });
 
 describe("PlanCard", () => {
-  const card = (paidByOwner: boolean, byTeammate = false, index = 2) => renderToStaticMarkup(createElement(PlanCard, { plan: buildPlanCards("monthly")[index], current: false, interval: "monthly", hasSubscription: false, paidByOwner, byTeammate, onChoose: () => {} }));
+  const card = (paidByOwner: boolean, byTeammate = false, index = 2) => renderToStaticMarkup(createElement(PlanCard, { plan: buildPlanCards("monthly")[index], current: false, interval: "monthly", canPay: true, hasSubscription: false, paidByOwner, byTeammate, onChoose: () => {} }));
 
   it("sells nothing on a project the workspace owner pays for", () => {
     expect(card(false)).toContain("Choose Team");

@@ -275,6 +275,11 @@ test("only the person who made the project or the workspace can pay for a projec
   expect(await canPay(s.second, "owner")).toBe(false);
   await s.setRole(s.seat.second, "owner");
   expect(await canPay(s.second, "owner")).toBe(false);
+  // The buttons follow the same rule, and go away for the creator once the workspace's Team plan covers the project.
+  const buttons = async (id: string, role: string) => (await s.inAcme(id, role).query(api.projects.myAccess, { projectId: s.ids.mate }))?.canPay;
+  expect([await buttons(s.mate, "member"), await buttons(s.boss, "owner"), await buttons(s.second, "owner")]).toEqual([true, true, false]);
+  await s.pay(s.boss, "team");
+  expect([await buttons(s.mate, "member"), await buttons(s.boss, "owner"), await buttons(s.second, "owner")]).toEqual([false, true, false]);
 });
 
 test("the delete box says a plan is left only when it covers nothing else, teammates' projects included", async () => {

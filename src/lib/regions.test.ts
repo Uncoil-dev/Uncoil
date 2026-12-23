@@ -76,8 +76,12 @@ test("describes the key step region from the shared region data", () => {
     const text = getRegionKeyNote(region);
     assert.ok(text.includes(region.name));
     assert.ok(text.includes(region.location));
-    assert.ok(text.includes(region.infrastructure));
   }
+});
+
+test("names the country that stores traces, not the one that stores accounts", () => {
+  assert.equal(UNCOIL_REGIONS.eu.location, "Lauterbourg, France");
+  assert.equal(getRegionKeyNote(UNCOIL_REGIONS.eu), "Your key is bound to Uncoil Europe. Traces are stored in Lauterbourg, France.");
 });
 
 test("status summary reflects the regions that are actually probed", () => {

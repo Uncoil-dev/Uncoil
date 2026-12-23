@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 const usage = vi.hoisted(() => ({ spans: 50_000, planTier: "free", trialAvailable: true }));
-const project = vi.hoisted((): { planTier: string; stripeSubscriptionStatus?: string } => ({ planTier: "pro", stripeSubscriptionStatus: "trialing" }));
+const project = vi.hoisted((): { planTier: string; stripeSubscriptionStatus?: string; canPay: boolean } => ({ canPay: true, planTier: "pro", stripeSubscriptionStatus: "trialing" }));
 vi.mock("convex/react", () => ({ useQuery: () => project }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard/p1", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ isAuthenticated: true }) }));
@@ -43,6 +43,18 @@ describe("upgrade screens inside the dashboard", () => {
     expect(banner({ spans: 10_000_000, planTier: "team" })).toContain("Talk to us");
   });
 
+  it("tells people who can't pay for this project who can, instead of a checkout link that would be refused", () => {
+    const prompt = () => renderToStaticMarkup(<UpgradePrompt feature="Alerts" projectId="p1">Why</UpgradePrompt>);
+    for (const screen of [prompt, banner]) {
+      expect(screen()).toContain("plan=pro");
+      project.canPay = false;
+      const html = screen();
+      project.canPay = true;
+      expect(html).not.toContain("plan=pro");
+      expect(html).toContain("Only the person who created this project or its workspace can change its plan.");
+    }
+  });
+
   it("shows the founding code only to people who can still use it at checkout", () => {
     const card = (planTier: string, stripeSubscriptionStatus?: string) => {
       Object.assign(project, { planTier, stripeSubscriptionStatus });
@@ -53,5 +65,8 @@ describe("upgrade screens inside the dashboard", () => {
     expect(card("free", "past_due")).toBe("");
     expect(card("pro", "trialing")).toBe("");
     expect(card("team")).toBe("");
+    project.canPay = false;
+    expect(card("free")).toBe("");
+    project.canPay = true;
   });
 });

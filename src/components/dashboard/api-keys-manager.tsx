@@ -3,17 +3,19 @@
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Panel, adminButton, adminButtonPrimary } from "@/components/dashboard/project-admin-shell";
 import { Copy, Check, RefreshCw, AlertTriangle, KeyRound } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils";
 import { captureAnalytics } from "@/lib/analytics";
 import { copyFeedbackLabel } from "@/components/dashboard/scores/copy-feedback";
+import { ExtraKeys } from "@/components/dashboard/extra-keys";
 import { PageScene } from "@/components/dashboard/page-scenes";
-import { maskApiKey } from "@/lib/api-key-display";
+import { SCOPE_LABEL, expiryText, maskApiKey } from "@/lib/api-key-display";
 import { ingestLimitPerMinute } from "@/lib/plan-limits";
 import type { ApiKeyScope } from "../../../convex/apiKeyAccess";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 export type NewKeyOptions = { scope: ApiKeyScope; expiresInDays?: number };
 
@@ -25,14 +27,6 @@ const SCOPE_CHOICES: { value: ApiKeyScope; label: string; hint: string }[] = [
 const EXPIRY_CHOICES: { value?: number; label: string }[] = [
   { label: "Never" }, { value: 30, label: "30 days" }, { value: 90, label: "90 days" }, { value: 365, label: "1 year" },
 ];
-const SCOPE_LABEL: Record<ApiKeyScope, string> = { full: "Full access", ingest: "Send data only", read: "Read only" };
-
-/** How the key's expiry reads on the page: never, a date ahead, or expired. */
-export function expiryText(expiresAt: number | null | undefined, now = Date.now()) {
-  if (!expiresAt) return "Never";
-  const date = new Date(expiresAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-  return expiresAt <= now ? `Expired ${date}` : date;
-}
 
 const isPostHogConfigured = Boolean(
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN &&
@@ -52,6 +46,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
   const rotateApiKey = useMutation(api.projects.rotateApiKey);
   const resumeApiKey = useMutation(api.projects.resumeApiKey);
 
+  const { canAdmin, known } = useProjectAccess(projectId);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
@@ -96,7 +91,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
     setTimeout(() => setCopyStatus(null), 4000);
   }
 
-  if (project === undefined) {
+  if (project === undefined || (project && !known)) {
     return <Skeleton className="h-52 w-full rounded-none bg-[#111418]" />;
   }
 
@@ -110,13 +105,15 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
 
   return (
     <ApiKeysView
+      canAdmin={canAdmin}
       masked={maskApiKey(project)}
       createdAt={project.apiKeyCreatedAt}
-      lastUsedAt={project.apiKeyLastUsedAt}
+      lastUsedAt={project.mainKeyLastUsedAt}
       scope={project.apiKeyScope}
       expiresAt={project.apiKeyExpiresAt}
       paused={project.apiKeyStatus === "paused"}
       pausedAt={project.apiKeyPausedAt}
+      pausedKey={project.apiKeyPausedKey}
       resuming={resuming}
       onResume={() => void handleResume()}
       choosing={choosing}
@@ -127,11 +124,14 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
       copyStatus={copyStatus}
       onRotate={handleRotate}
       onCopy={() => newKey && void copyKey(newKey)}
+      extraKeys={<ExtraKeys projectId={project._id} />}
     />
   );
 }
 
 interface ApiKeysViewProps {
+  /** False hides making and resuming keys, which the server allows admins only. */
+  canAdmin?: boolean;
   masked: string;
   createdAt?: string | number | null;
   lastUsedAt?: string | number | null;
@@ -139,6 +139,7 @@ interface ApiKeysViewProps {
   expiresAt?: number | null;
   paused?: boolean;
   pausedAt?: number | null;
+  pausedKey?: string | null;
   resuming?: boolean;
   onResume?: () => void;
   choosing?: boolean;
@@ -149,17 +150,18 @@ interface ApiKeysViewProps {
   copyStatus: string | null;
   onRotate: (options: NewKeyOptions) => void;
   onCopy: () => void;
+  extraKeys?: ReactNode;
 }
 
 const SAFETY_STEPS = [
   ["Keep it out of git", "Store the key in an environment variable, never in version control."],
-  ["Give it less", "Use a send-only key in production apps and a read-only key for scripts, with an expiry."],
-  ["A new key is instant", "The old key stops at once. Agents using it fail to send data until you update them."],
-  ["Leaked? Replace it", "If a key leaks, make a new key right away."],
+  ["Give it less", "An app in production only needs to send. Give it its own project with a send-only key."],
+  ["A new key is instant", "The old project key stops within half a minute. Agents using it fail to send data until you update them."],
+  ["Leaked? Replace it", "If the project key leaks, make a new one right away. If an extra key leaks, revoke it."],
 ] as const;
 
 /** The API keys page body: the key and its status beside a labelled scene, how to use it, and safe handling. */
-export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", expiresAt, paused = false, pausedAt, resuming = false, onResume, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy }: ApiKeysViewProps) {
+export function ApiKeysView({ canAdmin = true, masked, createdAt, lastUsedAt, scope = "full", expiresAt, paused = false, pausedAt, pausedKey, resuming = false, onResume, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy, extraKeys }: ApiKeysViewProps) {
   const status = [
     ["Created", createdAt ? formatRelativeTime(createdAt) : "Unknown"],
     ["Last used", lastUsedAt ? formatRelativeTime(lastUsedAt) : "Never"],
@@ -170,14 +172,15 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
     <div className="space-y-6">
       <Panel
         title="Project key"
-        hint="Lets your agents send runs to this project, or your scripts read them."
-        action={
+        hint="Lets your agents send runs to this project, or your scripts read them. Each terminal sign-in adds a key of its own."
+        action={!canAdmin ? undefined :
           <button type="button" onClick={() => onChoose?.(!choosing)} disabled={rotating} aria-expanded={choosing} className={adminButton}>
             <RefreshCw className="size-3" aria-hidden /> {rotating ? "Rotating..." : "New key"}
           </button>
         }
       >
-        {paused && !newKey ? <PausedKeyNotice pausedAt={pausedAt} resuming={resuming} onResume={onResume} /> : null}
+        {!canAdmin ? <RoleNote need="admin" className="mb-4" /> : null}
+        {paused && !newKey ? <PausedKeyNotice canResume={canAdmin} pausedAt={pausedAt} pausedKey={pausedKey} resuming={resuming} onResume={onResume} /> : null}
         {choosing && !newKey ? <NewKeyForm rotating={rotating} onCancel={() => onChoose?.(false)} onCreate={onRotate} /> : null}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-center">
           <div className="min-w-0">
@@ -205,6 +208,8 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
         </div>
       </Panel>
 
+      {extraKeys}
+
       <Panel title="Use it" hint="The SDK reads the key from the environment, so your code never holds it.">
         <pre className="overflow-x-auto border border-[#262C35] bg-[#0B0D10] p-4 font-mono text-[12px] leading-6 text-[#E6E9EE]"><span className="text-[#6B7380]">$ </span>export UNCOIL_API_KEY=uncoil_sk_live_...</pre>
       </Panel>
@@ -225,16 +230,16 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
 }
 
 /** Says the key is paused, why, and how to get it back. */
-function PausedKeyNotice({ pausedAt, resuming, onResume }: { pausedAt?: number | null; resuming: boolean; onResume?: () => void }) {
+function PausedKeyNotice({ canResume, pausedAt, pausedKey, resuming, onResume }: { canResume: boolean; pausedAt?: number | null; pausedKey?: string | null; resuming: boolean; onResume?: () => void }) {
   return (
     <div role="status" className="mb-6 space-y-3 border border-[#FF6B6B]/50 bg-[#0B0D10] p-4">
       <p className="flex items-center gap-2 font-mono text-[11px] uppercase text-[#E6E9EE]">
         <AlertTriangle className="size-3.5 text-[#FF8A8A]" aria-hidden /> {pausedAt ? `This key was paused ${formatRelativeTime(pausedAt)}` : "This key is paused"}
       </p>
       <p className="max-w-2xl text-[13px] leading-6 text-[#8B93A1]">
-        It kept sending far more than the Free plan&apos;s {ingestLimitPerMinute("free", Infinity)} calls a minute. New runs are not saved, and model calls through the Uncoil gateway are refused, until you turn it back on. Look for a loop first, or lower the sample rate. If the traffic was not yours, make a new key instead. Turning it on can take half a minute.
+        {pausedKey ? `The calls came from ${pausedKey}. ` : ""}It kept sending far more than the Free plan&apos;s {ingestLimitPerMinute("free", Infinity)} calls a minute. New runs are not saved, and model calls through the Uncoil gateway are refused, until you turn it back on. Look for a loop first, or lower the sample rate. This pauses every key of the project. If the traffic was not yours, replace or revoke the key that sent it first. Turning it on can take half a minute.
       </p>
-      <button type="button" onClick={onResume} disabled={resuming} className={adminButtonPrimary}>{resuming ? "Turning on..." : "Turn it back on"}</button>
+      {canResume ? <button type="button" onClick={onResume} disabled={resuming} className={adminButtonPrimary}>{resuming ? "Turning on..." : "Turn it back on"}</button> : null}
     </div>
   );
 }
@@ -290,7 +295,7 @@ export function NewKeyForm({ rotating, onCancel, onCreate }: { rotating: boolean
         </div>
       </fieldset>
       <p className="flex items-center gap-2 text-[13px] text-[#8B93A1]">
-        <AlertTriangle className="size-3.5 shrink-0 text-[#F4D44D]" aria-hidden /> Your current key stops working as soon as the new one is made.
+        <AlertTriangle className="size-3.5 shrink-0 text-[#F4D44D]" aria-hidden /> The current project key stops working as soon as the new one is made. Extra keys keep working.
       </p>
       <div className="flex gap-2">
         <button type="submit" disabled={rotating} className={adminButtonPrimary}>{rotating ? "Making key..." : "Make new key"}</button>

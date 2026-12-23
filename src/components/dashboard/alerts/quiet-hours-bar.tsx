@@ -13,7 +13,7 @@ const toMinute = (time: string) => { const [h, m] = time.split(":").map(Number);
 const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
 
 /** One line under the header: when alert messages are held back each day, with a small editor. */
-export function QuietHoursBar({ projectId, quiet }: { projectId: string; quiet: Quiet }) {
+export function QuietHoursBar({ projectId, quiet, canChange }: { projectId: string; quiet: Quiet; canChange: boolean }) {
   const save = useMutation(api.alertRules.setQuietHours);
   const [editing, setEditing] = useState(false);
   const [start, setStart] = useState(toTime(quiet?.startMinute ?? 22 * 60));
@@ -47,12 +47,12 @@ export function QuietHoursBar({ projectId, quiet }: { projectId: string; quiet: 
         <>
           <span className={quiet.activeNow ? "text-[#F4D44D]" : "text-[#E6E9EE]"}>{toTime(quiet.startMinute)} to {toTime(quiet.endMinute)} <span className="text-[#6B7380]">{quiet.timezone}</span>{quiet.activeNow ? " · quiet right now" : ""}</span>
           <span className="text-[#6B7380]">Alerts are still recorded in History, but no email, Slack or webhook goes out.</span>
-          <button type="button" onClick={() => setEditing(true)} className="h-6 border border-[#262C35] px-2 text-[#8B93A1] hover:text-[#E6E9EE]">Edit</button>
+          {canChange ? <button type="button" onClick={() => setEditing(true)} className="h-6 border border-[#262C35] px-2 text-[#8B93A1] hover:text-[#E6E9EE]">Edit</button> : null}
         </>
       ) : (
         <>
           <span className="text-[#6B7380]">Off. Alerts go out any time of day.</span>
-          <button type="button" onClick={() => setEditing(true)} className="h-6 border border-[#262C35] px-2 text-[#8B93A1] hover:text-[#E6E9EE]">Set quiet hours</button>
+          {canChange ? <button type="button" onClick={() => setEditing(true)} className="h-6 border border-[#262C35] px-2 text-[#8B93A1] hover:text-[#E6E9EE]">Set quiet hours</button> : null}
         </>
       )}
       {error ? <span role="alert" className="text-[#FF8A8A]">{error}</span> : null}

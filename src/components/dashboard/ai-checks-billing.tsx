@@ -8,6 +8,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS, AI_CHECKS_ON_SALE } from "@/lib/ai-check-packs";
 import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
@@ -55,6 +56,7 @@ export function AiChecksBilling({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
   const summary = useQuery(api.aiChecks.summary, isAuthenticated ? { projectId: projectId as Id<"projects"> } : "skip");
   const setAlerts = useMutation(api.aiChecks.setAlerts);
+  const { canAdmin, known } = useProjectAccess(projectId);
   const [forSale, setForSale] = useState<boolean | null>(AI_CHECKS_ON_SALE ? null : false);
   useEffect(() => {
     if (!AI_CHECKS_ON_SALE) return;
@@ -69,13 +71,13 @@ export function AiChecksBilling({ projectId }: { projectId: string }) {
     ask();
     return () => { shown = false; clearTimeout(timer); };
   }, []);
-  if (!summary) return <div className="h-96 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
+  if (!summary || !known) return <div className="h-96 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
   // Checks are sold only on the cloud. A self-hosted copy runs them on its own model key.
   if (summary.planTier === SELF_HOSTED_TIER) return null;
-  return <AiChecksBillingView summary={summary} projectId={projectId} forSale={forSale} onAlertsChange={(alerts) => setAlerts({ projectId: projectId as Id<"projects">, alerts })} />;
+  return <AiChecksBillingView canAdmin={canAdmin} summary={summary} projectId={projectId} forSale={forSale} onAlertsChange={(alerts) => setAlerts({ projectId: projectId as Id<"projects">, alerts })} />;
 }
 
-export function AiChecksBillingView({ summary, projectId, forSale, onAlertsChange }: { summary: AiCheckSummary; projectId: string; /** Null while it is being checked. */ forSale: boolean | null; onAlertsChange?: (alerts: boolean) => Promise<unknown> }) {
+export function AiChecksBillingView({ canAdmin = true, summary, projectId, forSale, onAlertsChange }: { canAdmin?: boolean; summary: AiCheckSummary; projectId: string; /** Null while it is being checked. */ forSale: boolean | null; onAlertsChange?: (alerts: boolean) => Promise<unknown> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const paid = summary.planTier === "pro" || summary.planTier === "team";
@@ -156,7 +158,7 @@ export function AiChecksBillingView({ summary, projectId, forSale, onAlertsChang
         </p>
       ) : null}
 
-      {shop || summary.level > 0 ? <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      {!canAdmin ? <RoleNote need="admin" className="mt-6" /> : shop || summary.level > 0 ? <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
           <label htmlFor="ai-check-level" className={label}>Monthly AI check level</label>
           {paid && levels.length < 2 ? (
@@ -216,7 +218,7 @@ export function AiChecksBillingView({ summary, projectId, forSale, onAlertsChang
         )}
       </div> : null}
 
-      {paid ? (
+      {paid && canAdmin ? (
         <label className="mt-6 flex items-center gap-2 font-mono text-[11px] text-[#E6E9EE]">
           <input type="checkbox" defaultChecked={summary.alerts} disabled={!onAlertsChange} onChange={(event) => onAlertsChange?.(event.target.checked).catch(() => setError("Could not save the email setting."))} className="size-3.5 accent-[#F4D44D]" />
           Email the project owner at 80% of this month&apos;s AI checks and when they run out

@@ -11,7 +11,7 @@ describe("reference page scenes", () => {
     const vault = render(VaultScene);
     for (const l of ["Isolation", "EU region", "Key hashing", "Encryption"]) expect(vault).toContain(l);
     const towers = render(RegionTowerScene);
-    for (const l of ["Region checks", "Ireland", "Ingestion", "Alerts + policies"]) expect(towers).toContain(l);
+    for (const l of ["Region checks", "Lauterbourg, France", "Ingestion", "Alerts + policies"]) expect(towers).toContain(l);
     const plugs = render(PlugBoardScene);
     for (const l of ["OpenTelemetry (OTLP)", "LangChain", "Slack", "CrewAI"]) expect(plugs).toContain(l);
     const stones = render(SteppingStonesScene);

@@ -7,6 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { spendText } from "../../../../convex/spendMetrics";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { authClient } from "@/lib/auth-client";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -23,6 +24,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
   const data = useQuery(api.weeklySummary.get, { projectId: id });
   const save = useMutation(api.weeklySummary.save);
   const sendTest = useMutation(api.weeklySummary.sendTest);
+  const { canChange, known } = useProjectAccess(projectId);
   const { data: session } = authClient.useSession();
   const [emails, setEmails] = useState<string | null>(null);
   const [slackUrl, setSlackUrl] = useState("");
@@ -39,7 +41,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
     finally { setBusy(false); }
   }
 
-  const emailText = emails ?? (data?.emailTo.length ? data.emailTo.join(", ") : session?.user?.email ?? "");
+  const emailText = emails ?? (data?.emailTo.length ? data.emailTo.join(", ") : canChange ? session?.user?.email ?? "" : "");
   const list = emailText.split(/[,\s]+/).filter(Boolean);
   const persist = (enabled: boolean, clearSlack?: boolean) => save({ projectId: id, enabled, emailTo: list, slackUrl: slackUrl.trim() || undefined, clearSlack, sendDay: day, sendHour: hour });
   const day = when?.day ?? data?.sendDay ?? 0;
@@ -60,6 +62,8 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
       ) : (
         <div className="grid gap-4 p-4 lg:grid-cols-2">
           <section className="border border-[#1F242C] bg-[#0E1115] p-4" aria-label="Settings">
+            {known && !canChange ? <RoleNote need="change" className="mb-3" /> : null}
+            <fieldset disabled={!canChange} className="contents">
             <div className="mb-2 text-[10px] tracking-[0.12em] text-[#6B7380]">SEND TO</div>
             <label className="block text-[12px] text-[#8B93A1]">Email addresses
               <input aria-label="Email addresses" value={emailText} onChange={(event) => setEmails(event.target.value)} placeholder="you@company.com, teammate@company.com" className={`${input} mt-1`} />
@@ -67,7 +71,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
             <label className="mt-3 block text-[12px] text-[#8B93A1]">Slack link (optional){data.hasSlack ? " · one is saved" : ""}
               <input aria-label="Slack webhook link" type="password" autoComplete="off" value={slackUrl} onChange={(event) => setSlackUrl(event.target.value)} placeholder={data.hasSlack ? "Paste a new link to replace it" : "https://hooks.slack.com/services/…"} className={`${input} mt-1`} />
             </label>
-            {data.hasSlack ? <button type="button" disabled={busy} onClick={() => void run(() => persist(data.enabled, true), "Slack link removed.")} className="mt-1.5 text-[11px] text-[#8B93A1] underline hover:text-[#E6E9EE]">Remove saved Slack link</button> : null}
+            {canChange && data.hasSlack ? <button type="button" disabled={busy} onClick={() => void run(() => persist(data.enabled, true), "Slack link removed.")} className="mt-1.5 text-[11px] text-[#8B93A1] underline hover:text-[#E6E9EE]">Remove saved Slack link</button> : null}
             {!data.emailConfigured && list.length > 0 ? <p className="mt-3 border border-[#F4D44D]/40 bg-[#17150a] p-2 text-[12px] text-[#F4D44D]">Email sending isn’t switched on for this Uncoil yet, so emails won’t go out until it is. Slack works either way.</p> : null}
             <div className="mt-3 flex flex-wrap items-end gap-2 text-[12px] text-[#8B93A1]">
               <label>Day
@@ -82,7 +86,8 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
               </label>
               <span className="pb-2 text-[11px] text-[#6B7380]">{localTime(day, hour)}</span>
             </div>
-            <div className="mt-4 flex flex-wrap items-center gap-2">
+            </fieldset>
+            {canChange ? <div className="mt-4 flex flex-wrap items-center gap-2">
               {data.enabled ? (
                 <>
                   <button type="button" disabled={busy} onClick={() => void run(() => persist(true), "Saved.")} className="h-8 bg-[#F4D44D] px-4 font-bold text-[#090909] disabled:opacity-50">Save changes</button>
@@ -92,7 +97,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
                 <button type="button" disabled={busy} onClick={() => void run(() => persist(true), `Weekly summary turned on. The first one arrives next ${DAYS[day]}.`)} className="h-8 bg-[#F4D44D] px-4 font-bold text-[#090909] disabled:opacity-50">Turn on</button>
               )}
               <button type="button" disabled={busy} onClick={() => void run(async () => { await persist(data.enabled); await sendTest({ projectId: id }); }, "Test sent. It can take a minute to arrive.")} className="h-8 border border-[#262C35] px-3 text-[#E6E9EE] hover:border-[#4A5260] disabled:opacity-50">Send me a test now</button>
-            </div>
+            </div> : null}
             {message ? <p role={message.kind === "error" ? "alert" : "status"} className={`mt-3 text-[12px] ${message.kind === "error" ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>{message.text}</p> : null}
             <p className="mt-4 text-[11px] text-[#6B7380]">Sent {DAYS[day]}s at {String(hour).padStart(2, "0")}:00 UTC. Covers the last 7 days against the 7 before.{data.lastSentWeek ? ` Last sent for the week of ${data.lastSentWeek}.` : ""}</p>
           </section>

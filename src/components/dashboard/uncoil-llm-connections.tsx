@@ -1,14 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Copy, KeyRound, LogIn, Plus, ShieldCheck, Star, Terminal, Trash2, Zap } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { PROVIDER_PRESETS, presetFor } from "@/lib/llm-providers";
-import { CONNECT_PROMPT, NO_PLAN_SIGN_IN, claudeCodeLink, gradePrompt } from "@/lib/own-plan-grading";
+import { NO_PLAN_SIGN_IN, claudeCodeLink, connectPrompt, gradePrompt } from "@/lib/own-plan-grading";
+import { UNCOIL_REGIONS } from "@/lib/regions";
 import { HostedAiSettings } from "./hosted-ai-switch";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label } from "./settings-kit";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
   connected: { text: "Signed in with OpenRouter. AI checks in this project now run on your OpenRouter account." },
@@ -22,6 +25,7 @@ const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
 /** The project's own model keys. AI judges and experiments use the default one instead of the shared platform key. */
 export function UncoilLlmConnections({ projectId }: { projectId: string }) {
   const id = projectId as Id<"projects">;
+  const { canAdmin, known } = useProjectAccess(projectId);
   const connections = useQuery(api.llmConnections.list, { projectId: id });
   const setDefault = useMutation(api.llmConnections.setDefault);
   const remove = useMutation(api.llmConnections.remove);
@@ -88,6 +92,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <PanelHeading kicker="Project settings / Providers" title="Bring your own model key.">
           Sign in with OpenRouter, or paste a key from OpenAI, Anthropic, Google, xAI Grok, OpenCode or any OpenAI-compatible service. AI judges and experiments in this project then run on your key and your bill, not ours. The default connection is the one used.
         </PanelHeading>
+        {known && !canAdmin ? <RoleNote need="admin" className="mb-4" /> : null}
 
         {ready === false ? (
           <div className="mb-5 border border-[#F4D44D]/40 p-4 text-[12px] leading-5 text-[#F4D44D]">
@@ -96,7 +101,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
           </div>
         ) : null}
 
-        {connections.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] leading-6 text-[#8B93A1]">No connections yet. Add one below.</p> : (
+        {connections.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] leading-6 text-[#8B93A1]">No connections yet.{canAdmin ? " Add one below." : ""}</p> : (
           <ul className="grid gap-3">
             {connections.map((connection) => (
               <li key={connection._id} className="grid gap-4 border border-[#262C35] bg-[#0B0D10] p-4 md:grid-cols-[1fr_auto] md:items-center">
@@ -110,11 +115,11 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
                     {connection.lastTestOk === undefined ? "Not tested yet" : `${connection.lastTestMessage ?? (connection.lastTestOk ? "Works" : "Failed")} · ${new Date(connection.lastTestedAt ?? 0).toLocaleString()}`}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                {canAdmin ? <div className="flex flex-wrap gap-2">
                   <Button disabled={busy === connection._id || ready === false} onClick={() => void test(connection._id)}><Zap className="size-3.5" />{busy === connection._id ? "Testing…" : "Test"}</Button>
                   {!connection.isDefault ? <Button onClick={() => void setDefault({ projectId: id, connectionId: connection._id }).catch((error) => setNotice({ text: cleanError(error, "Could not change the default."), bad: true }))}><Star className="size-3.5" />Make default</Button> : null}
                   <Button tone="danger" aria-label={`Remove ${connection.label}`} onClick={() => { if (window.confirm(`Remove "${connection.label}"? Judges fall back to the next connection or the shared key.`)) void remove({ projectId: id, connectionId: connection._id }).catch((error) => setNotice({ text: cleanError(error, "Could not remove it."), bad: true })); }}><Trash2 className="size-3.5" /></Button>
-                </div>
+                </div> : null}
               </li>
             ))}
           </ul>
@@ -122,9 +127,9 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <div className="mt-4"><Notice text={notice.text} bad={notice.bad} /></div>
       </section>
 
-      <OwnPlanGrading />
+      <OwnPlanGrading projectId={projectId} />
 
-      <section className={`${card} p-6`}>
+      {canAdmin ? <><section className={`${card} p-6`}>
         <p className={eyebrow}>Use your own AI account</p>
         <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">Sign in on OpenRouter and approve. You get a key on your own OpenRouter account, with your own credit and spend limit, and it works with Claude, GPT, Gemini, Grok and hundreds of other models. You can delete it on OpenRouter at any time.</p>
         <div className="mt-4">
@@ -147,37 +152,48 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         </div>
         <p className="mt-4 max-w-2xl text-[12px] leading-5 text-[#8B93A1]">The key is locked on our server before it is stored. It is never shown again, only its last four characters. Only project administrators can add or remove connections.</p>
         <div className="mt-4"><Button tone="primary" disabled={!form.apiKey.trim() || ready === false || busy === "add"} onClick={() => void add()}><Plus className="size-3.5" />{busy === "add" ? "Saving…" : "Save connection"}</Button></div>
-      </section>
+      </section></> : null}
     </div>
   );
 }
 
+const noChanges = () => () => {};
+
 /** Grading AI checks with the person's own coding agent, on the Claude, ChatGPT, Grok or OpenCode plan they pay for. */
-function OwnPlanGrading() {
+function OwnPlanGrading({ projectId }: { projectId: string }) {
+  const project = useQuery(api.projects.getProjectById, { projectId: projectId as Id<"projects"> });
+  const origin = useSyncExternalStore(noChanges, () => window.location.origin, () => UNCOIL_REGIONS.eu.origin);
   const [copied, setCopied] = useState("");
-  const prompt = gradePrompt();
   const copy = async (text: string, which: string) => {
     try { await navigator.clipboard.writeText(text); setCopied(which); window.setTimeout(() => setCopied(""), 1600); } catch { /* the text stays visible to select by hand */ }
   };
+  const target = project ? { id: projectId, name: project.name, origin } : null;
+  const steps = target ? [
+    { id: "connect", title: "1 · Connect your agent once", prompt: connectPrompt(target), text: `Gives your agent the grading tools for ${target.name}. It asks you to approve in the browser: choose ${target.name} there. It does not turn on tracing.` },
+    { id: "grade", title: "2 · Ask it to grade", prompt: gradePrompt(target), text: <>Grades the 20 newest runs of {target.name}, and the grades show up under Scores. You need at least one AI judge first: <Link href={`/dashboard/${projectId}/evaluators`} className="underline underline-offset-4 hover:text-[#F4D44D]">add one under Evaluators</Link>. If you copy the prompt, close your agent and start it again first, so it loads the new tools.</> },
+  ] : [];
   return (
     <section className={`${card} p-6`}>
       <p className={eyebrow}>Use your Claude, ChatGPT, Grok or OpenCode plan</p>
       <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">Let your coding agent (Claude Code, Codex, OpenCode or any agent with MCP) grade your AI checks on the plan you already pay for. Nothing is billed here, and it does not use your daily AI checks.</p>
-      <ol className="mt-4 grid gap-3 text-[13px] leading-6 text-[#E6E9EE]">
-        <li className="grid gap-2 border border-[#262C35] bg-[#0B0D10] p-4">
-          <span className="font-mono text-[10px] uppercase tracking-widest text-[#8B93A1]">1 · Connect your agent once</span>
-          <code className="font-mono text-[12px]">{CONNECT_PROMPT}</code>
-          <div><Button onClick={() => void copy(CONNECT_PROMPT, "connect")}><Copy className="size-3.5" />{copied === "connect" ? "Copied" : "Copy"}</Button></div>
-        </li>
-        <li className="grid gap-2 border border-[#262C35] bg-[#0B0D10] p-4">
-          <span className="font-mono text-[10px] uppercase tracking-widest text-[#8B93A1]">2 · Ask it to grade</span>
-          <p className="font-mono text-[12px] leading-5 text-[#E6E9EE]">{prompt}</p>
-          <div className="flex flex-wrap gap-2">
-            <a href={claudeCodeLink(prompt)} className="inline-flex items-center gap-2 border border-[#F4D44D] bg-[#F4D44D] px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-[#0B0D10] transition-colors hover:bg-[#fff4b5]"><Terminal className="size-3.5" />Open in Claude Code</a>
-            <Button onClick={() => void copy(prompt, "grade")}><Copy className="size-3.5" />{copied === "grade" ? "Copied" : "Copy for Codex, OpenCode or others"}</Button>
-          </div>
-        </li>
-      </ol>
+      {project ? (
+        <ol className="mt-4 grid gap-3 text-[13px] leading-6 text-[#E6E9EE]">
+          {steps.map((step) => (
+            <li key={step.id} className="grid min-w-0 gap-2 border border-[#262C35] bg-[#0B0D10] p-4">
+              <span className="font-mono text-[10px] uppercase tracking-widest text-[#8B93A1]">{step.title}</span>
+              <p className="max-w-2xl">{step.text}</p>
+              <div className="flex flex-wrap gap-2">
+                <a href={claudeCodeLink(step.prompt)} className="inline-flex items-center gap-2 border border-[#F4D44D] bg-[#F4D44D] px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-[#0B0D10] transition-colors hover:bg-[#fff4b5]"><Terminal className="size-3.5" />Open in Claude Code</a>
+                <Button onClick={() => void copy(step.prompt, step.id)}><Copy className="size-3.5" />{copied === step.id ? "Copied" : "Copy for Codex, OpenCode or others"}</Button>
+              </div>
+              <details>
+                <summary className="cursor-pointer text-[12px] text-[#8B93A1] hover:text-[#E6E9EE]">Read the prompt</summary>
+                <pre className="mt-2 whitespace-pre-wrap font-mono text-[11px] leading-5 text-[#E6E9EE] [overflow-wrap:anywhere]">{step.prompt}</pre>
+              </details>
+            </li>
+          ))}
+        </ol>
+      ) : <p className="mt-4 text-[13px] leading-6 text-[#8B93A1]">{project === undefined ? "Loading…" : "Could not load this project. Reload the page."}</p>}
       <p className="mt-4 max-w-2xl text-[12px] leading-5 text-[#566070]">{NO_PLAN_SIGN_IN}</p>
     </section>
   );

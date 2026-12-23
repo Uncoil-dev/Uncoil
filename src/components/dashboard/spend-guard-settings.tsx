@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { Switch } from "@/components/dashboard/project-notifications";
 
 const eyebrow = "font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]";
@@ -18,6 +19,7 @@ export function SpendGuardSettings({ projectId }: { projectId: string }) {
   const stop = useMutation(api.guardHalts.stopProject);
   const clear = useMutation(api.guardHalts.clearHalt);
   const setCap = useMutation(api.guardHalts.setProjectCap);
+  const { canChange, known } = useProjectAccess(projectId);
   const [cap, setCapText] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   if (!state) return <div className={`${box} ${eyebrow}`}>Loading spend guard…</div>;
@@ -51,13 +53,14 @@ export function SpendGuardSettings({ projectId }: { projectId: string }) {
       <p className="max-w-xl text-[14px] leading-6 text-[#8B93A1]">
         These reach guarded runs that turn on <code>remoteKillSwitch</code> (<code>remote_kill_switch</code> in Python). They check at the start and every 2 seconds by default. <Link href="/docs/spend-guard" className="!text-[#E6E9EE] underline underline-offset-4">How the guard works</Link>
       </p>
+      {known && !canChange ? <RoleNote need="change" /> : null}
 
       <div className={`${box} flex items-center justify-between gap-4`}>
         <span>
           <span className="block font-mono text-sm text-[#E6E9EE]">{stopped ? "Stop switch is on" : "Agents may run"}</span>
-          <span className="block text-[13px] text-[#8B93A1]">{stopped ? "Guarded runs with remoteKillSwitch on refuse new steps until you turn this off." : "Turn on to stop guarded runs that have remoteKillSwitch on. Each one refuses its next step once it sees the switch."}</span>
+          <span className="block text-[13px] text-[#8B93A1]">{stopped ? "Guarded runs with remoteKillSwitch on refuse new steps until this is turned off." : canChange ? "Turn on to stop guarded runs that have remoteKillSwitch on. Each one refuses its next step once it sees the switch." : "The stop switch is off."}</span>
         </span>
-        <Switch on={stopped} label="Stop every agent" onToggle={() => void (stopped ? run(() => clear({ projectId: id, scope: "project" }), "Agents may run again") : run(() => stop({ projectId: id }), "Stop switch is on"))} />
+        {canChange ? <Switch on={stopped} label="Stop every agent" onToggle={() => void (stopped ? run(() => clear({ projectId: id, scope: "project" }), "Agents may run again") : run(() => stop({ projectId: id }), "Stop switch is on"))} /> : null}
       </div>
 
       <div className={box}>
@@ -65,8 +68,8 @@ export function SpendGuardSettings({ projectId }: { projectId: string }) {
         <p className="mt-2 text-[13px] text-[#8B93A1]">Applies to guarded runs with remoteKillSwitch on. Once a run reaches this, its next step is refused, so the last call can go past it. If the run has its own limit, the lower one wins.</p>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <span className="font-mono text-sm text-[#8B93A1]">$</span>
-          <input aria-label="Cost cap per run in dollars" inputMode="decimal" placeholder="No cap" value={capText} onChange={(event) => setCapText(event.target.value)} className="h-9 w-32 border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-[12px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]" />
-          <button type="button" className={button} onClick={() => void saveCap()}>Save cap</button>
+          <input aria-label="Cost cap per run in dollars" inputMode="decimal" placeholder="No cap" value={capText} disabled={!canChange} onChange={(event) => setCapText(event.target.value)} className="h-9 w-32 border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-[12px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]" />
+          {canChange ? <button type="button" className={button} onClick={() => void saveCap()}>Save cap</button> : null}
         </div>
       </div>
 
@@ -80,7 +83,7 @@ export function SpendGuardSettings({ projectId }: { projectId: string }) {
                   <span className="block truncate font-mono text-[12px] text-[#E6E9EE]">{halt.scope === "agent" ? "Agent" : "Run"} {halt.target}</span>
                   <span className="block truncate text-[12px] text-[#8B93A1]">{halt.reason}</span>
                 </span>
-                <button type="button" className={button} onClick={() => void run(() => clear({ projectId: id, scope: halt.scope, target: halt.target }), "Halt lifted")}>Let it run</button>
+                {canChange ? <button type="button" className={button} onClick={() => void run(() => clear({ projectId: id, scope: halt.scope, target: halt.target }), "Halt lifted")}>Let it run</button> : null}
               </li>
             ))}
           </ul>

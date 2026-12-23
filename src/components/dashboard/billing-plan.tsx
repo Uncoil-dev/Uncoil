@@ -15,6 +15,7 @@ import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
 import { keptRunsLine } from "@/lib/retention";
 import { TRIAL_DAYS } from "@/lib/checkout-trial";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { BillingPortalButton, openBillingPortal } from "./billing-portal-button";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
@@ -83,6 +84,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   } : "skip");
 
   const usage = useMonthlyUsage(projectId);
+  const { canPay, known } = useProjectAccess(projectId);
 
   // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
   const account = useQuery(api.billing.getMyPlan, {});
@@ -146,7 +148,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           : "One plan covers every project you create, and they share its spans. Team also covers the projects teammates make in workspaces you created. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."}
         action={
           <div className="flex items-center gap-2">
-            {paidByOwner ? null : <button type="button" onClick={() => setDialogPlan(currentPlan === "free" && !byTeammate ? "pro" : currentPlan === "enterprise" ? currentPlan : "team")} className={adminButtonPrimary}>Change plan</button>}
+            {paidByOwner || !canPay ? null : <button type="button" onClick={() => setDialogPlan(currentPlan === "free" && !byTeammate ? "pro" : currentPlan === "enterprise" ? currentPlan : "team")} className={adminButtonPrimary}>Change plan</button>}
             {account?.hasCustomer ? <BillingPortalButton projectId={projectId} className={adminButton} /> : null}
             <div className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
               <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
@@ -155,6 +157,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           </div>
         }
       >
+        {known && !canPay && !paidByOwner ? <RoleNote need="pay" className="mb-4" /> : null}
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-4">
           {buildPlanCards(annual ? "annual" : "monthly").map((plan) => (
             <PlanCard
@@ -162,6 +165,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
               plan={plan}
               current={plan.id === currentPlan}
               interval={annual ? "annual" : "monthly"}
+              canPay={canPay}
               hasSubscription={account?.hasSubscription ?? false}
               paidByOwner={paidByOwner}
               byTeammate={byTeammate}
@@ -193,6 +197,7 @@ export function PlanCard({
   plan,
   current,
   interval,
+  canPay,
   hasSubscription,
   paidByOwner,
   byTeammate,
@@ -201,6 +206,7 @@ export function PlanCard({
   plan: PlanCardData;
   current: boolean;
   interval: "monthly" | "annual";
+  canPay: boolean;
   hasSubscription: boolean;
   paidByOwner: boolean;
   byTeammate: boolean;
@@ -248,7 +254,7 @@ export function PlanCard({
         <div className={footer}>Ask the workspace owner</div>
       ) : byTeammate && plan.id === "pro" ? (
         <div className={footer}>Covers only projects you created</div>
-      ) : hasSubscription && (plan.id === "pro" || plan.id === "team") ? (
+      ) : !canPay && plan.id !== "enterprise" ? null : hasSubscription && (plan.id === "pro" || plan.id === "team") ? (
         <div className={footer}>Change in billing portal</div>
       ) : plan.id === "pro" || plan.id === "team" ? (
         <button type="button" onClick={onChoose} className={`${adminButtonPrimary} mt-6`}>Choose {plan.name}</button>

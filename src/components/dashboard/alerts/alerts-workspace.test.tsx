@@ -2,11 +2,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 
-const overview = { rules: [] as unknown[], planTier: "pro", now: 0, history: [] as unknown[], quietHours: null };
+const overview = { rules: [] as unknown[], planTier: "pro", now: 0, history: [] as unknown[], quietHours: null, canChange: true };
 
 vi.mock("convex/react", () => ({
   useQuery: (fn: FunctionReference<"query">) => (getFunctionName(fn) === "alertRules:overview" ? overview : undefined),
   useMutation: () => async () => null,
+  useAction: () => async () => null,
 }));
 const usage = { trialAvailable: true };
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: (_id: string, enabled: boolean) => (enabled ? usage : undefined) }));
@@ -38,6 +39,26 @@ describe("alerts page", () => {
     expect(html).toContain('messages from Old"');
     expect(html).not.toMatch(/messages from Old"[^>]*checked/);
     expect(html).not.toContain("messages from Spend");
+  });
+
+  it("shows a viewer the rules without the buttons the server would refuse, and says who can change them", async () => {
+    const buttons = /New rule|Create your first rule|Set quiet hours|Pause Old|Delete Old|Snooze Old|Send a test|Add a tag|Remove tag|Include error text|New alert rule/g;
+    const rule = { _id: "a", name: "Old", metric: "failed_runs", threshold: 5, windowMinutes: 60, emailTo: [], hasSlack: true, tags: ["api"], value: 1, series: [1, 2], enabled: true, state: "ok" };
+    overview.planTier = "pro";
+    overview.rules = [rule];
+    const editor = await renderAlerts({ view: "create" });
+    overview.canChange = false;
+    const viewer = await renderAlerts({ view: "create" });
+    overview.rules = [];
+    const emptyForViewer = await renderAlerts({ view: "create" });
+    overview.canChange = true;
+    expect(new Set(editor.match(buttons)).size).toBe(10);
+    expect(editor).not.toContain("Your role can look");
+    expect(viewer).toContain("Old");
+    for (const html of [viewer, emptyForViewer]) {
+      expect(html.match(buttons)).toBeNull();
+      expect(html).toContain("Ask a developer or an admin in your workspace.");
+    }
   });
 
   it("shows the upgrade prompt instead of the form on the Free plan", async () => {

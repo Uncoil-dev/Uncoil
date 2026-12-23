@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { getFunctionName } from "convex/server";
 const useQuery = vi.hoisted(() => vi.fn());
 vi.mock("convex/react", () => ({ useMutation: () => async () => {}, useQuery }));
 import { AddToTestSetButton, runInputForTestSet } from "./add-to-test-set-button";
@@ -23,7 +24,7 @@ describe("AddToTestSetButton", () => {
     expect(render("hi")).toBe("");
   });
   it("is one button when there are no sets or one set, and cannot be pressed without an input", () => {
-    useQuery.mockReturnValue([]);
+    useQuery.mockImplementation((ref) => (getFunctionName(ref) === "projects:myAccess" ? { canChange: true, canAdmin: false, canPay: false } : []));
     expect(render("hi")).toContain("Add to test set");
     expect(render("hi")).not.toContain('disabled=""');
     expect(render("")).toContain('disabled=""');

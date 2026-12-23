@@ -12,15 +12,21 @@ export const UNKNOWN_COST = `JSONExtractString(metadata, 'costSource') = 'none'`
 /** Added next to every summed cost, so the page can say when the sum is only the known part. */
 export const UNKNOWN_COST_STEPS = `countIf(${UNKNOWN_COST}) AS unknownCostSteps`;
 
+/** Where a chat's message list sits in a stored input: the input itself, a field of it, or the first argument of the traced function. */
+const MESSAGE_LISTS = ["", ", 'messages'", ", 'contents'", ", 'input'", ", 1", ", 1, 'messages'", ", 'args', 1", ", 'args', 1, 'messages'", ", 'kwargs', 'messages'"];
+/** The text of one message, from `content` or `parts`: a string, or its text parts joined. Images, files and tool results have no text. */
+const MESSAGE_TEXT = `if(JSONType(m, 'content') = 'String', JSONExtractString(m, 'content'), arrayStringConcat(arrayFilter(t -> t != '', arrayMap(p -> if(JSONType(p) = 'String', JSONExtractString(p), JSONExtractString(p, 'text')), arrayConcat(JSONExtractArrayRaw(m, 'content'), JSONExtractArrayRaw(m, 'parts')))), '\\n'))`;
+const TOOL_RESULTS_ONLY = `(notEmpty(JSONExtractArrayRaw(m, 'content')) AND arrayAll(p -> JSONExtractString(p, 'type') = 'tool_result', JSONExtractArrayRaw(m, 'content')))`;
 /**
- * The newest text a user wrote in a stored chat, wherever the message list sits in the payload (alone, under `messages`,
- * or next to other arguments), and the payload itself when it holds no such message. The text is read from the stored
- * string because the list can sit at any depth. A payload the SDK cut short has lost its newest messages, so it stays
- * as it is: an older message would pass for the latest one.
+ * The newest message a user wrote in a stored chat, or the payload itself when it is no chat or that message has no text
+ * to show (only an image, or a payload the SDK cut short). An older message is never shown in its place.
  */
 export function latestUserTextSql(payload: string) {
-  const messages = String.raw`extractAll(${payload}, '"role":\\s*"user",\\s*"(?:content|parts)":\\s*(?:\\[\\s*\\{\\s*"type":\\s*"(?:input_)?text",\\s*"text":\\s*)?"((?:[^"\\\\]|\\\\.)+)"')`;
-  return `if(match(${payload}, '^\\\\s*[\\\\[{]') AND length(${messages}) > 0 AND isValidJSON(${payload}), JSONExtractString(concat('["', ${messages}[-1], '"]'), 1), ${payload})`;
+  const lists = MESSAGE_LISTS.map((path) => `JSONExtractArrayRaw(j${path})`).join(", ");
+  const chat = `arrayFirst(l -> notEmpty(l) AND arrayAll(m -> JSONExtractString(m, 'role') != '' OR JSONExtractString(m, 'type') IN ('human', 'ai', 'system', 'tool'), l), [${lists}])`;
+  const newest = `arrayLast(m -> (JSONExtractString(m, 'role') = 'user' OR JSONExtractString(m, 'type') = 'human') AND NOT ${TOOL_RESULTS_ONLY}, ${chat})`;
+  const text = `arrayMap(m -> ${MESSAGE_TEXT}, [${newest}])[1]`;
+  return `arrayMap(j -> if(NOT match(j, '^\\\\s*[\\\\[{]') OR trimBoth(${text} AS found) = '', j, found), [${payload}])[1]`;
 }
 
 /** A step that failed; the same rule as a trace's errorCount. */

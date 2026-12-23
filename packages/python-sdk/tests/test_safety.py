@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import tracemalloc
+import httpx
 import pytest
 import uncoil
 from uncoil import UncoilClient, UncoilError, build_redactor, sample_bucket, trace_tools
@@ -221,7 +222,13 @@ def bad_setup(monkeypatch, request):
 @pytest.mark.parametrize("bad_setup", BAD_SETUPS, indirect=True)
 def test_a_wrong_address_or_region_never_stops_the_agent(bad_setup, monkeypatch, capsys):
     requests = []
-    monkeypatch.setattr("httpx.Client.request", lambda self, *args, **kwargs: requests.append(args))
+
+    # Only clients made here are watched: one from an earlier test may still be sending in the background.
+    class Watched(httpx.Client):
+        def request(self, *args, **kwargs):
+            requests.append(args)
+
+    monkeypatch.setattr("httpx.Client", Watched)
 
     @uncoil.trace_agent(name="support")
     def agent(question):

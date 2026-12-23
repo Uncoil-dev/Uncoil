@@ -95,5 +95,6 @@ describe("AI checks question", () => {
     expect(answer).not.toContain("$5 ");
     expect(answer).not.toContain("10,000 for $10");
     expect(pricingFaqEntries(getCopy("en").pricing, false)).toContainEqual(aiChecksFaq);
+    expect(JSON.stringify(getCopy("en").pricing)).not.toMatch(/prepa(y|id)|top.?up/i);
   });
 });

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
-import { AI_CHECK_LIMIT_MESSAGE, UNANSWERED_CHECKS_PER_DAY } from "./plan-limits";
+import { AI_CHECK_LIMIT_MESSAGE, UNANSWERED_CHECKS_PER_DAY, UNANSWERED_USD_PER_MONTH } from "./plan-limits";
 
 /**
  * Every feature that takes an AI check, run through its real route and the real Convex functions.
@@ -117,6 +117,51 @@ describe("a check that got an answer", () => {
     }
   });
 
+  const SECRET = "the hidden answer";
+  test.each([
+    ["trying a judge on real runs", { explanation: SECRET, reason: SECRET }],
+    ["an AI judge run by hand", { explanation: SECRET, reason: SECRET }],
+    ["an AI judge run by hand", { score: null, explanation: SECRET, reason: SECRET }],
+    ["comparing a judge with your labels", { explanation: SECRET, reason: SECRET }],
+  ])("%s shows no text of a reply without a verdict, and gives the check back", async (feature, reply) => {
+    const ids = await setup("pro");
+    vi.stubGlobal("fetch", says(JSON.stringify(reply)));
+    expect(await (await FEATURES[feature]!(ids)).text()).not.toContain(SECRET);
+    expect(await used(ids.projectId)).toEqual({ checks: 0, chart: 0 });
+  });
+
+  test("a live judge keeps no text of a reply without a score", async () => {
+    const ids = await setup("pro");
+    for (const [spanId, reply] of [["a", { explanation: SECRET }], ["b", { score: null, passed: true, explanation: SECRET }]] as const) {
+      vi.stubGlobal("fetch", says(JSON.stringify(reply)));
+      await judgeLive(ids, spanId);
+    }
+    expect(JSON.stringify(await t.run((ctx) => ctx.db.query("evaluationResults").collect()))).not.toContain(SECRET);
+    expect(await used(ids.projectId)).toEqual({ checks: 0, chart: 0 });
+  });
+
+  test("judges have a length limit on paid plans too, and an unsaved rubric is as short as a saved one", async () => {
+    const ids = await setup("pro");
+    const bodies: Array<{ max_tokens?: number }> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { bodies.push(JSON.parse(init.body)); return says(VERDICT)(); });
+    for (const feature of ["an AI judge run by hand", "comparing a judge with your labels", "trying a judge on real runs"]) await FEATURES[feature]!(ids);
+    await judgeLive(ids);
+    expect(bodies.map((body) => body.max_tokens)).toEqual([1000, 1000, 1000, 1000]);
+    const { POST } = await import("@/app/(frontend)/api/projects/[projectId]/evaluators/preview/route");
+    expect((await POST(post({ type: "llm_judge", criteria: "x".repeat(20_001) }), at(ids.projectId))).status).toBe(422);
+    expect(bodies).toHaveLength(4);
+  });
+
+  test("a chat that breaks off after its first words counts", async () => {
+    const ids = await setup("pro");
+    vi.stubGlobal("fetch", async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "The order" } }] })}\n\n`)); },
+      pull(controller) { controller.error(new Error("cut")); },
+    }, { highWaterMark: 0 })));
+    expect(await (await FEATURES["a chat about a run, streamed"]!(ids)).text()).toContain("The order");
+    expect(await used(ids.projectId)).toEqual({ checks: 1, chart: 1 });
+  });
+
   test("a chat that is closed while it is answered still counts", async () => {
     const ids = await setup("pro");
     const piece = (text: string) => new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
@@ -182,7 +227,7 @@ describe("a test-set run", () => {
 
 describe("giving a check back", () => {
   const take = (projectId: Id<"projects">) => t.mutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: 10 });
-  const settle = (holdId: Id<"aiBudgetHolds">, noAnswer: "refused" | "unanswered") => t.mutation(api.freeAiBudget.settle, { serverSecret: "test-secret", holdId, microUsd: 0, noAnswer });
+  const settle = (holdId: Id<"aiBudgetHolds">, noAnswer: "refused" | "unanswered", microUsd = 0) => t.mutation(api.freeAiBudget.settle, { serverSecret: "test-secret", holdId, microUsd, noAnswer });
   const taken = async (projectId: Id<"projects">) => {
     const grant = await take(projectId);
     if (!grant.ok || !grant.holdId) throw new Error("No check was taken");
@@ -232,11 +277,42 @@ describe("giving a check back", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  test("has a daily limit on Free for calls we may have paid for, and none for refused ones", async () => {
-    const { projectId } = await setup("free");
-    for (let i = 0; i < UNANSWERED_CHECKS_PER_DAY.free + 5; i += 1) await settle(await taken(projectId), "refused");
+  test("counts what was running when half of a top-up was refunded", async () => {
+    vi.stubEnv("STRIPE_SYNC_SECRET", "sync");
+    const { projectId } = await setup("topup");
+    const topup = async () => (await t.run((ctx) => ctx.db.query("aiCheckTopups").first()))!;
+    const row = await topup();
+    await t.run((ctx) => ctx.db.patch(row._id, { stripePaymentIntentId: "pi_1", remaining: 50 }));
+    const holds = [];
+    for (let i = 0; i < 5; i += 1) holds.push(await taken(projectId));
+    const refund = (refundedShare: number) => t.mutation(api.billing.refundAiCheckTopup, { syncSecret: "sync", stripePaymentIntentId: "pi_1", refundedShare });
+    // 50 used and 5 running of 100, and the kept half pays for exactly those 50.
+    await refund(0.5);
+    await refund(0.5);
+    for (const hold of holds) await settle(hold, "refused");
+    expect(await topup()).toMatchObject({ remaining: 0, owed: 0 });
+  });
+
+  test.each(["free", "pro", "topup"] as const)("has a daily limit on %s for calls we may have paid for, says so, and has none for refused ones", async (plan) => {
+    const { projectId } = await setup(plan);
+    const paused = async () => (await t.withIdentity({ subject: "owner", orgId: "org" }).query(api.aiChecks.summary, { projectId })).returnsPaused;
+    for (let i = 0; i < UNANSWERED_CHECKS_PER_DAY + 5; i += 1) await settle(await taken(projectId), "refused");
     expect((await used(projectId)).checks).toBe(0);
-    for (let i = 0; i < UNANSWERED_CHECKS_PER_DAY.free + 5; i += 1) await settle(await taken(projectId), "unanswered");
+    expect(await paused()).toBeNull();
+    for (let i = 0; i < UNANSWERED_CHECKS_PER_DAY + 5; i += 1) await settle(await taken(projectId), "unanswered");
     expect((await used(projectId)).checks).toBe(5);
+    expect(await paused()).toBe("day");
+  });
+
+  test("has a monthly money limit for paid checks, all projects together", async () => {
+    const [first, second] = [await setup("pro"), await setup("pro")];
+    const limit = UNANSWERED_USD_PER_MONTH * 1_000_000;
+    await settle(await taken(first.projectId), "unanswered", limit - 10);
+    expect((await used(first.projectId)).checks).toBe(0);
+    await settle(await taken(second.projectId), "unanswered", 11);
+    expect((await used(second.projectId)).checks).toBe(1);
+    expect((await t.withIdentity({ subject: "owner", orgId: "org" }).query(api.aiChecks.summary, { projectId: second.projectId })).returnsPaused).toBe("month");
+    await settle(await taken(second.projectId), "refused");
+    expect((await used(second.projectId)).checks).toBe(1);
   });
 });

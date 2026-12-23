@@ -183,7 +183,8 @@ export const refundAiCheckTopup = mutation({
     const topup = await ctx.db.query("aiCheckTopups").withIndex("by_stripePaymentIntentId", (q) => q.eq("stripePaymentIntentId", args.stripePaymentIntentId)).first();
     if (!topup) return;
     const kept = Math.floor(topup.checks * (1 - Math.min(1, Math.max(0, args.refundedShare))));
-    await ctx.db.patch(topup._id, { kept, remaining: Math.max(0, Math.min(topup.remaining, kept - (topup.checks - topup.remaining))) });
+    const used = (topup.kept ?? topup.checks) + (topup.owed ?? 0) - topup.remaining;
+    await ctx.db.patch(topup._id, { kept, remaining: Math.max(0, kept - used), owed: Math.max(0, used - kept) });
   },
 });
 

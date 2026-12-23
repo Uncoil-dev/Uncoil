@@ -138,7 +138,8 @@ describe("POST /api/stripe/ai-checks", () => {
         const refuses = aiRefuses();
         vi.stubGlobal("fetch", refuses);
         await Promise.all([GET(), GET(), GET()]);
-        expect(refuses).toHaveBeenCalledTimes(1);
+        // Twice, because one failed question can be bad luck.
+        expect(refuses).toHaveBeenCalledTimes(2);
         const answers = aiAnswers();
         vi.stubGlobal("fetch", answers);
         expect(await (await GET()).json()).toEqual({ forSale: false });
@@ -150,6 +151,12 @@ describe("POST /api/stripe/ai-checks", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("keeps selling after a single failed question", async () => {
+      const replies = [aiRefuses(), aiAnswers()];
+      vi.stubGlobal("fetch", async () => replies.shift()!());
+      expect(await (await GET()).json()).toEqual({ forSale: true });
     });
 
     it("answers signed-in people only", async () => {

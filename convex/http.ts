@@ -7,7 +7,7 @@ import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import { AiMeter, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "../src/lib/ai-cost";
-import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply } from "../src/lib/ai-answer";
+import { AI_DOWN_MESSAGE, hostedProblem, noReply, readGrade } from "../src/lib/ai-answer";
 import { answerLimit } from "../src/lib/openai-chat";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
@@ -215,7 +215,6 @@ http.route({
       const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
       const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
       let holdId: Id<"aiBudgetHolds"> | null = null;
-      let free = false;
       let answered = false;
       let messages: Array<{ role: "system" | "user"; content: string }> = [];
       let meter = new AiMeter([]);
@@ -230,7 +229,6 @@ http.route({
           const grant = await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: totalMaxCostMicroUsd(calls) });
           if (!grant.ok) continue;
           holdId = grant.holdId;
-          free = grant.free;
           meter = new AiMeter(calls);
         }
       }
@@ -246,16 +244,16 @@ http.route({
           value = result.value; status = result.status; explanation = result.explanation;
         } else {
           if (!judgeKey) throw new JudgeKeyMissingError();
-          const reply = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...(free ? answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS) : {}), messages }) }, model, meter).catch(noReply(ownJudge));
+          const reply = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...(ownJudge ? {} : answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS)), messages }) }, model, meter).catch(noReply(ownJudge));
           const chat = reply && { response: reply, data: reply.data };
           const problem = ownJudge ? null : hostedProblem(chat);
           if (problem || !reply || !chat) throw new JudgeNoAnswerError(problem ?? AI_DOWN_MESSAGE);
           const data = reply.data;
           if (!reply.ok) throw new Error(ownKeyErrorMessage(reply.status));
-          answered = hasVerdict(chat, true);
-          const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}");
-          const score = Number(parsed.score);
-          if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error("Judge returned an invalid score");
+          const parsed = readGrade(chat, true);
+          const score = parsed?.score;
+          answered = parsed !== null;
+          if (!parsed || score === undefined || score < 0 || score > 1) throw new Error("Judge returned an invalid score");
           value = config.scoreType === "boolean" ? Boolean(parsed.passed) : config.scoreType === "categorical" ? String(parsed.label || parsed.score) : config.scoreType === "text" ? String(parsed.explanation || "") : score;
           dataType = config.scoreType;
           status = Boolean(parsed.passed ?? score >= (config.minScore ?? 0.5)) ? "passed" : "failed";

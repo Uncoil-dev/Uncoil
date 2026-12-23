@@ -20,16 +20,28 @@ export function hasText(reply: ChatReply) {
   return reply.response.ok && content(reply).trim().length > 0;
 }
 
-/** Whether a judge's reply holds a verdict that can be read: a score, or passed or not. */
-export function hasVerdict(reply: ChatReply, scoreOnly = false) {
-  if (!reply.response.ok) return false;
+type Grade = { score?: number; passed?: boolean; label?: unknown; reason?: unknown; explanation?: unknown };
+
+/**
+ * The verdict in a judge's reply, or null when it holds none: a score, or (unless `scoreOnly`) passed or not.
+ * Only text from a verdict may be shown: without one the check is given back, so showing the text would be free AI use.
+ */
+export function readGrade(reply: ChatReply, scoreOnly = false): Grade | null {
+  if (!reply.response.ok) return null;
   try {
-    const grade = JSON.parse(content(reply)) as { score?: unknown; passed?: unknown } | null;
-    return Boolean(grade) && ((grade!.score !== null && grade!.score !== undefined && Number.isFinite(Number(grade!.score))) || (!scoreOnly && typeof grade!.passed === "boolean"));
+    const grade = JSON.parse(content(reply)) as Record<string, unknown> | null;
+    if (!grade || typeof grade !== "object") return null;
+    const score = grade.score === null || grade.score === undefined ? Number.NaN : Number(grade.score);
+    const passed = typeof grade.passed === "boolean" ? grade.passed : undefined;
+    if (!Number.isFinite(score) && (scoreOnly || passed === undefined)) return null;
+    return { ...grade, score: Number.isFinite(score) ? score : undefined, passed };
   } catch {
-    return false;
+    return null;
   }
 }
+
+/** Whether a judge's reply holds a verdict that can be read. */
+export const hasVerdict = (reply: ChatReply, scoreOnly = false) => readGrade(reply, scoreOnly) !== null;
 
 /** For a call that may throw (a timeout, no connection): no reply on Uncoil's key, while errors of a project's own connection (`own`) stay as they are. */
 export const noReply = (own: unknown) => (error: unknown) => {

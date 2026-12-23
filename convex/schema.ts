@@ -889,6 +889,7 @@ export default defineSchema({
     checks: v.number(),
     remaining: v.number(),
     kept: v.optional(v.number()), // set by a refund: how many of the checks the kept part of the payment covers
+    owed: v.optional(v.number()), // checks used beyond `kept` at the refund; a check given back pays this off before it can be used again
     createdAt: v.number(),
     expiresAt: v.number(),
     stripeCheckoutSessionId: v.optional(v.string()),
@@ -902,6 +903,7 @@ export default defineSchema({
   aiCheckBudget: defineTable({
     month: v.string(),
     microUsd: v.optional(v.number()),
+    returnedMicroUsd: v.optional(v.number()), // what calls without an answer cost whose paid checks were given back; see UNANSWERED_USD_PER_MONTH
     used: v.optional(v.number()), // a count of checks, on months from before the budget was kept in money
   }).index("by_month", ["month"]),
 

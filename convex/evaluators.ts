@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { checkTrigger, judgeModel } from "./autoScoring";
+import { checkTrigger, judgeModel, MAX_CRITERIA_LENGTH } from "./autoScoring";
 import { internal } from "./_generated/api";
 import { addToFreeDay, countDaily, fitsFreeDay, holdFreeBudget, type AiGrant } from "./freeAiBudget";
 import { requireServer } from "./serverAuth";
@@ -181,7 +181,7 @@ export const update = mutation({
     const criteria = args.criteria.trim();
     if (!name || !criteria) throw new Error("Evaluator name and criteria are required");
     if (name.length > 100) throw new Error("A name can be at most 100 characters");
-    if (criteria.length > 20_000) throw new Error("The rule or rubric is too long");
+    if (criteria.length > MAX_CRITERIA_LENGTH) throw new Error("The rule or rubric is too long");
     if (!Number.isFinite(args.sampleRate) || args.sampleRate < 0 || args.sampleRate > 1) throw new Error("Sample rate must be between 0 and 1");
     if (name !== evaluator.name) {
       const duplicate = await ctx.db.query("evaluators").withIndex("by_projectId_and_name", (q) => q.eq("projectId", args.projectId).eq("name", name)).first();

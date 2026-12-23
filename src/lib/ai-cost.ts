@@ -17,8 +17,8 @@ const OVERHEAD_TOKENS = 100;
 /** Some models charge up to five times their list price for very long prompts. */
 const LONG_PROMPT_TOKENS = 100_000;
 const LONG_PROMPT_FACTOR = 5;
-/** Refused before any work was done, so nothing is billed. A 400 or a 5xx can come after the model ran, so those count in full. */
-const NOT_BILLED = new Set([401, 402, 403, 404, 429]);
+/** Refused before any work was done, so nothing is billed. A 503 means too busy to start. A 400 or another 5xx can come after the model ran, so those count in full. */
+const NOT_BILLED = new Set([401, 402, 403, 404, 429, 503]);
 
 /** Stands in for a model that Uncoil's own settings chose but the price list does not know. */
 export const HIGHEST_LIST_PRICE: TokenPrice = {

@@ -1,11 +1,11 @@
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import type { ConvexHttpClient } from "convex/browser";
-import { AiMeter, isWriteConflict, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "./ai-cost.ts";
+import { AiMeter, isWriteConflict, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "./ai-cost.ts";
 import { AI_DOWN_MESSAGE } from "./ai-answer.ts";
 import { withMeter } from "./ai-meter.ts";
 import { getConvexClient } from "./convex.ts";
-import { answerLimit } from "./openai-chat.ts";
+import { answerLimit, isReasoningModel } from "./openai-chat.ts";
 import { AI_CHECK_LIMIT_MESSAGE, FREE_AI_BUDGET_MESSAGE, freeDayMessage, freeSizeMessage, UNPRICED_MODEL_MESSAGE, type FreeDailyUse } from "./plan-limits.ts";
 
 const REFUSALS = { checks: AI_CHECK_LIMIT_MESSAGE, budget: FREE_AI_BUDGET_MESSAGE, price: UNPRICED_MODEL_MESSAGE } as const;
@@ -16,9 +16,11 @@ export type AiStart = {
   run<T>(fn: () => Promise<T>, answered: (result: T) => boolean): Promise<T>;
   /** Request fields that keep the answer within the planned length. Empty when nobody but the customer or a paid plan pays. */
   limit(model: string, maxOutputTokens: number): Record<string, number>;
+  /** The same for a judge, whose verdict is short: on every plan, except paid use of a reasoning model, which may need more to think. */
+  judgeLimit(model: string): Record<string, number>;
 } | { ok: false; reason: keyof typeof REFUSALS | "day" | "size" | "unavailable"; error: string; status: number };
 
-const UNLIMITED: Extract<AiStart, { ok: true }> = { ok: true, run: (fn) => fn(), limit: () => ({}) };
+const UNLIMITED: Extract<AiStart, { ok: true }> = { ok: true, run: (fn) => fn(), limit: () => ({}), judgeLimit: () => ({}) };
 
 /**
  * Must come before every model call on Uncoil's key. For free use it sets the most the calls can cost aside in the
@@ -54,6 +56,7 @@ export async function startAi(input: { convex?: ConvexHttpClient; projectId?: st
   return {
     ok: true,
     limit: free ? answerLimit : UNLIMITED.limit,
+    judgeLimit: (model) => (free || !isReasoningModel(model) ? answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS) : {}),
     async run(fn, answered) {
       let ok = false;
       try {

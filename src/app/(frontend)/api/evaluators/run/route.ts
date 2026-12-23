@@ -5,7 +5,7 @@ import { runCodeRule } from "@/lib/evaluator-rules";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
-import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply } from "@/lib/ai-answer";
+import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply, readGrade } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 
 type Body = { projectId: string; evaluatorId: string; traceId: string; output: string; expectedOutput?: string };
@@ -41,12 +41,17 @@ export async function POST(request: NextRequest) {
     const messages = [{ role: "system", content: "Evaluate the response against the criteria. Return only JSON: {\"score\": number between 0 and 1, \"reason\": string}." }, { role: "user", content: JSON.stringify({ criteria: evaluator.criteria, output: body.output, expectedOutput: body.expectedOutput }) }];
     const ai = await startAi({ convex, projectId: body.projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) return Response.json({ error: ai.error }, { status: ai.status });
-    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...ai.limit(model, JUDGE_MAX_OUTPUT_TOKENS), messages }) })), (result) => hasVerdict(result, true)).catch(noReply(own));
+    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, ...ai.judgeLimit(model), messages }) })), (result) => hasVerdict(result, true)).catch(noReply(own));
     const problem = own ? null : hostedProblem(reply);
     if (problem || !reply) return Response.json({ error: problem }, { status: 503 });
     const { response, data } = reply;
     if (!response.ok) return Response.json({ error: data.error?.message || "Judge request failed" }, { status: response.status });
-    try { const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}") as { score?: number; reason?: string }; value = Math.max(0, Math.min(1, Number(parsed.score))); await convex.mutation(api.evaluation.createScore, { projectId: body.projectId as never, traceId: body.traceId, name: evaluator.name, value, dataType: "numeric", source: "llm", comment: parsed.reason }); return Response.json({ value, reason: parsed.reason }); } catch { return Response.json({ error: "Judge returned invalid JSON" }, { status: 502 }); }
+    const grade = readGrade(reply, true);
+    if (!grade) return Response.json({ error: "The judge's answer had no score that could be read." }, { status: 502 });
+    const reason = typeof grade.reason === "string" ? grade.reason : undefined;
+    value = Math.max(0, Math.min(1, grade.score!));
+    await convex.mutation(api.evaluation.createScore, { projectId: body.projectId as never, traceId: body.traceId, name: evaluator.name, value, dataType: "numeric", source: "llm", comment: reason });
+    return Response.json({ value, reason });
   }
   await convex.mutation(api.evaluation.createScore, { projectId: body.projectId as never, traceId: body.traceId, name: evaluator.name, value, dataType: "numeric", source: "code", comment: evaluator.criteria });
   return Response.json({ value });

@@ -3,7 +3,7 @@ import { internalMutation, mutation, type MutationCtx, type QueryCtx } from "./_
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownedProjects, projectOwner } from "./billingAccounts";
 import { requireServer } from "./serverAuth";
-import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_DAILY_AI_USD, FREE_MAX_PROJECTS, monthKey, UNANSWERED_CHECKS_PER_DAY, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
+import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_DAILY_AI_USD, FREE_MAX_PROJECTS, monthKey, UNANSWERED_CHECKS_PER_DAY, UNANSWERED_USD_PER_MONTH, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 
 const BUDGET_MICRO_USD = FREE_AI_BUDGET_USD_PER_MONTH * 1_000_000;
 const dayMicroUsd = (use: FreeDailyUse) => Math.round(FREE_DAILY_AI_USD[use] * 1_000_000);
@@ -66,7 +66,7 @@ export async function addToFreeDay(ctx: MutationCtx, project: Doc<"projects">, c
 }
 
 /** Less than this left counts as used up on the Billing page: about one long AI check. */
-const NEARLY_EMPTY_MICRO_USD = 20_000;
+export const NEARLY_EMPTY_MICRO_USD = 20_000;
 
 export async function freeBudgetUsedUp(ctx: QueryCtx, now: number) {
   const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", monthKey(new Date(now)))).unique();
@@ -87,14 +87,27 @@ export async function countDaily(ctx: MutationCtx, projectId: Id<"projects">, ki
 export type NoAnswer = "refused" | "unanswered";
 type Hold = Doc<"aiBudgetHolds">;
 
+/** What stops checks from being given back after calls Uncoil may have paid for: the project's day, or the month's money for paid checks. Null while there is room. */
+export async function giveBackLimit(ctx: QueryCtx, project: Doc<"projects">, paid: boolean, month: string, microUsd: number, now: number): Promise<"day" | "month" | null> {
+  if (!(await fitsFreeDay(ctx, project, "returned", 1, UNANSWERED_CHECKS_PER_DAY, now))) return "day";
+  if (!paid) return null;
+  const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
+  return (budget?.returnedMicroUsd ?? 0) + microUsd > UNANSWERED_USD_PER_MONTH * 1_000_000 ? "month" : null;
+}
+
 /** Puts a check back where it was taken from: the free day, the plan's month or the top-up. */
-async function giveBackCheck(ctx: MutationCtx, check: NonNullable<Hold["check"]>, month: string, why: NoAnswer, now: number) {
+async function giveBackCheck(ctx: MutationCtx, check: NonNullable<Hold["check"]>, month: string, why: NoAnswer, microUsd: number, now: number) {
   const project = await ctx.db.get(check.projectId);
   if (!project) return;
-  if (why === "unanswered") {
-    const limit = UNANSWERED_CHECKS_PER_DAY[check.from === "free" ? "free" : "paid"];
-    if (!(await fitsFreeDay(ctx, project, "returned", 1, limit, now))) return;
+  if (why === "unanswered" && check.from !== "unlimited") {
+    const paid = check.from !== "free";
+    if (await giveBackLimit(ctx, project, paid, month, microUsd, now)) return;
     await addToFreeDay(ctx, project, "returned", 1, now);
+    if (paid) {
+      const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
+      if (budget) await ctx.db.patch(budget._id, { returnedMicroUsd: (budget.returnedMicroUsd ?? 0) + microUsd });
+      else await ctx.db.insert("aiCheckBudget", { month, microUsd: 0, returnedMicroUsd: microUsd });
+    }
   }
   await countDaily(ctx, check.projectId, check.kind, -1, check.day);
   if (check.from === "unlimited") return;
@@ -106,8 +119,8 @@ async function giveBackCheck(ctx: MutationCtx, check: NonNullable<Hold["check"]>
     if (usage) await ctx.db.patch(usage._id, { used: Math.max(0, usage.used - 1) });
   } else {
     const topup = await ctx.db.get(check.from);
-    // A top-up refunded while the call ran never gets back more than its kept payment covers.
-    if (topup) await ctx.db.patch(topup._id, { remaining: Math.min(topup.remaining + 1, topup.kept ?? topup.checks) });
+    // After a refund that took more than was left, the check first makes up for the ones used beyond the kept payment.
+    if (topup) await ctx.db.patch(topup._id, topup.owed ? { owed: topup.owed - 1 } : { remaining: topup.remaining + 1 });
   }
 }
 
@@ -122,7 +135,7 @@ async function settleHold(ctx: MutationCtx, holdId: Id<"aiBudgetHolds">, microUs
   if (budget) await ctx.db.patch(budget._id, { microUsd: Math.max(0, (budget.microUsd ?? 0) - hold.microUsd + microUsd) });
   const usage = hold.daily && await projectDay(ctx, hold.daily.projectId, hold.daily.day);
   if (hold.daily && usage) await ctx.db.patch(usage._id, { [`${hold.daily.use}MicroUsd`]: Math.max(0, (usage[`${hold.daily.use}MicroUsd`] ?? 0) - hold.microUsd + microUsd) });
-  if (hold.check && noAnswer) await giveBackCheck(ctx, hold.check, hold.month, noAnswer, Date.now());
+  if (hold.check && noAnswer) await giveBackCheck(ctx, hold.check, hold.month, noAnswer, microUsd, Date.now());
   await ctx.db.delete(holdId);
 }
 

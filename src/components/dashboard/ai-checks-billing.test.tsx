@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiChecksBillingView, aiCheckStatus, requestAiChecks, type AiCheckSummary } from "./ai-checks-billing";
 
 const days = Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, judge: i, tests: 1 }));
-const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, freePaused: false, topupChecksLeft, topups: [], days, alerts: true });
+const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, freePaused: false, returnsPaused: null, topupChecksLeft, topups: [], days, alerts: true });
 
 describe("aiCheckStatus", () => {
   it.each([
@@ -53,9 +53,16 @@ describe("when our AI isn't answering", () => {
     expect(view({ ...pro(0, 0), level: 0 }, false)).not.toContain('id="ai-check-level"');
   });
 
-  it("keeps the buttons off until it knows", () => {
-    expect(view(pro(0, 0), null)).toMatch(/<select[^>]*disabled/);
-    expect(view(pro(0, 0), true)).not.toMatch(/<select[^>]*disabled/);
+  it("keeps the packs off until it knows, but never the level, so one can always be stopped", () => {
+    expect(view(pro(0, 0), null)).toMatch(/<button[^>]*disabled=""/);
+    expect(view(pro(0, 0), true)).not.toMatch(/<button[^>]*disabled=""/);
+    expect(view(pro(0, 0), null)).not.toMatch(/<select[^>]*disabled/);
+  });
+
+  it("says when failed calls use a check", () => {
+    expect(view(pro(0, 0), true)).not.toContain("comes back empty");
+    expect(view({ ...pro(0, 0), returnsPaused: "day" }, true)).toContain("Until midnight UTC, a call that times out or comes back empty uses a check.");
+    expect(view({ ...pro(0, 0), returnsPaused: "month" }, true)).toContain("Until the 1st, a call");
   });
 });
 

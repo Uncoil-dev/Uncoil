@@ -5,7 +5,7 @@ import { ownerEmail } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
-import { freeBudgetUsedUp } from "./freeAiBudget";
+import { freeBudgetUsedUp, giveBackLimit, NEARLY_EMPTY_MICRO_USD } from "./freeAiBudget";
 import { DEFAULT_JUDGE_MODEL } from "./autoScoring";
 import { requireServer } from "./serverAuth";
 import { givesAnswers } from "../src/lib/ai-probe";
@@ -46,6 +46,8 @@ export const summary = query({
       dailyLimit: aiCheckDailyLimit(planTier),
       usedToday: freeToday?.used ?? 0,
       freePaused: aiCheckDailyLimit(planTier) !== null && await freeBudgetUsedUp(ctx, now),
+      // Set while calls that time out or come back empty use a check, because no more can be given back.
+      returnsPaused: await giveBackLimit(ctx, project, aiCheckDailyLimit(planTier) === null, month, NEARLY_EMPTY_MICRO_USD, now),
       topupChecksLeft: topups.filter((topup) => topup.expiresAt > now).reduce((sum, topup) => sum + topup.remaining, 0),
       topups: topups.map(({ checks, remaining, createdAt, expiresAt }) => ({ checks, remaining, createdAt, expiresAt, expired: expiresAt <= now })),
       days,

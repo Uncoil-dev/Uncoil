@@ -216,7 +216,10 @@ export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used
  * a timeout. A prompt can be written to time out every time, so without a limit it would be free AI use without end.
  * Calls the AI service refuses cost nothing and are always given back.
  */
-export const UNANSWERED_CHECKS_PER_DAY = { free: FREE_AI_CHECKS_PER_DAY, paid: 1_000 } as const;
+export const UNANSWERED_CHECKS_PER_DAY = 50;
+
+/** Most that such calls may cost Uncoil per UTC month on paid checks, all projects together. Past it they use a check. Free checks have their own budget above. */
+export const UNANSWERED_USD_PER_MONTH = 5;
 
 /** AI checks on Uncoil's model key included each UTC month with a paid plan. */
 export const INCLUDED_AI_CHECKS_PER_MONTH = { pro: 2_000, team: 5_000 } as const;

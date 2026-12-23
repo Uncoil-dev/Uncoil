@@ -115,12 +115,14 @@ export async function POST(req: NextRequest) {
       async start(controller) {
         // Someone who closes the chat must not break off the call: a chat that was read and closed would look like a failed one and get its check back.
         let open = true;
+        // An answer that breaks off counts, because its first part was read.
+        let shown = false;
         const send = (line: unknown) => {
           if (!open) return;
           try { controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`)); } catch { open = false; }
         };
         try {
-          const result = await ai.run(() => streamWithFallback("Assistant", keys, models, prompt, (piece) => send({ delta: piece })), (answer) => answer.text.length > 0);
+          const result = await ai.run(() => streamWithFallback("Assistant", keys, models, prompt, (piece) => { shown = true; send({ delta: piece }); }), (answer) => shown || answer.text.length > 0);
           send({ done: result.text ? parseAssistantReply(result.text) : { reply: failureReply(false), action: null } });
         } catch {
           send({ done: { reply: failureReply(false), action: null } });

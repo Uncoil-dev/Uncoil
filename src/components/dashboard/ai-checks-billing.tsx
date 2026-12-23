@@ -26,6 +26,9 @@ export async function requestAiChecks(projectId: string, body: { pack: string } 
   return data.url ?? null;
 }
 
+/** A little longer than the server keeps a no, so each try gets a fresh answer. */
+const ASK_AGAIN_MS = 65_000;
+
 /** Whether checks can be bought now. When this can't be read the buttons stay, because the checkout asks again before it takes money. */
 async function readForSale() {
   try {
@@ -54,8 +57,15 @@ export function AiChecksBilling({ projectId }: { projectId: string }) {
   const [forSale, setForSale] = useState<boolean | null>(null);
   useEffect(() => {
     let shown = true;
-    void readForSale().then((value) => { if (shown) setForSale(value); });
-    return () => { shown = false; };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // After a no the page asks again, so the buttons come back without a reload.
+    const ask = () => void readForSale().then((value) => {
+      if (!shown) return;
+      setForSale(value);
+      if (!value) timer = setTimeout(ask, ASK_AGAIN_MS);
+    });
+    ask();
+    return () => { shown = false; clearTimeout(timer); };
   }, []);
   if (!summary) return <div className="h-96 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
   return <AiChecksBillingView summary={summary} projectId={projectId} forSale={forSale} onAlertsChange={(alerts) => setAlerts({ projectId: projectId as Id<"projects">, alerts })} />;
@@ -109,6 +119,12 @@ export function AiChecksBillingView({ summary, projectId, forSale, onAlertsChang
         </p>
       ) : null}
 
+      {summary.returnsPaused ? (
+        <p className="mt-4 text-sm text-[#E6E9EE]">
+          We have given back as many failed AI calls as we can {summary.returnsPaused === "day" ? "today. Until midnight UTC" : "this month. Until the 1st"}, a call that times out or comes back empty uses a check.
+        </p>
+      ) : null}
+
       <dl className="mt-6 grid gap-px border border-[#262C35] bg-[#262C35] sm:grid-cols-3">
         {[
           ["Left on your plan", ownLeft === null ? "No limit" : n(ownLeft)],
@@ -134,7 +150,7 @@ export function AiChecksBillingView({ summary, projectId, forSale, onAlertsChang
           {paid && levels.length < 2 ? (
             <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">None, plan only</p>
           ) : paid ? (
-            <select id="ai-check-level" value={summary.level} disabled={busy !== null || forSale === null} onChange={(event) => buy("level", { level: Number(event.target.value) })} className="mt-2 block w-full border border-[#262C35] bg-[#0B0D10] p-2.5 font-mono text-[12px] text-[#E6E9EE]">
+            <select id="ai-check-level" value={summary.level} disabled={busy !== null} onChange={(event) => buy("level", { level: Number(event.target.value) })} className="mt-2 block w-full border border-[#262C35] bg-[#0B0D10] p-2.5 font-mono text-[12px] text-[#E6E9EE]">
               {levels.map((level) => <option key={level} value={level}>{level === 0 ? "None, plan only" : `+${n(level)} a month · ${dollars(AI_CHECK_LEVEL_PRICES[level])}/mo`}</option>)}
             </select>
           ) : (

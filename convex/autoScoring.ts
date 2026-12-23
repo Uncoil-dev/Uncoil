@@ -36,6 +36,9 @@ export const WHEN_LABELS: Record<RuleWhen, string> = {
   run_end: "Only the end of a run",
 };
 
+/** Longest rule or rubric. It is sent with every call, so its length is part of what a check costs. */
+export const MAX_CRITERIA_LENGTH = 20_000;
+
 export function judgeModel(id: string | undefined) {
   return JUDGE_MODELS.find((model) => model.id === id?.trim());
 }

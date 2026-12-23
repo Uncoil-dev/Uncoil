@@ -10,13 +10,13 @@ Issues labelled [good first issue](https://github.com/Uncoil-dev/Uncoil/issues?q
 
 Most open tasks are here. You don't need the web app, an account or a model key, because the tests use fake models.
 
-- TypeScript SDK, in `packages/ts-sdk` (Node 22 or newer): `npm ci`, then `npm run build`, then `npm test`. Some tests load the built package, so they fail without the build.
+- TypeScript SDK, in `packages/ts-sdk` (Node 22.12 or newer, CI uses 24): `npm ci`, then `npm run build`, then `npm test`. Some tests load the built package, so they fail without the build.
 - Python SDK, in `packages/python-sdk` (Python 3.12 matches CI): make a virtual environment with `python -m venv .venv` and activate it. Then run `pip install -e '.[test]'`, `python -m pytest tests -q` and `python -m mypy`. The full test run takes about two minutes, so use `python -m pytest tests -q -k <word>` while you work.
 - Starter templates are single files in `packages/ts-sdk/templates` and `packages/python-sdk/templates`. Add a row to the `README.md` next to them. The tests check it.
 
 ## Setup
 
-This part is for changes to the website or the dashboard. Use Node 22 or newer (CI uses 24).
+This part is for changes to the website or the dashboard. Use Node 22.12 or newer (CI uses 24).
 
 - Fork the repository, clone your fork with `git clone --recurse-submodules` (or run `git submodule update --init`), then run `npm ci`.
 - Copy `.env.local.example` to `.env.local`. The values in it are placeholders, and the app returns an error on every page without them.

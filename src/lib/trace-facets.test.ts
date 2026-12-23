@@ -228,6 +228,19 @@ test("rules: what a tool says about another action, or about an earlier check, d
   assert.equal(said("issue_refund", '{"ok":false}', "Sorry for the earlier trouble. I've refunded your order.", verified, noted), "Unconfirmed");
 });
 
+test("rules: a refusal is not held against an answer that explains it, or that was done another way", () => {
+  const after = (name: string, output: string, says: string, ...more: AskSpan[]) => outcomeOf([tool(name, 3, { output }), ...more], says);
+  assert.equal(after("book_table", '{"error":"slot taken"}', "Unfortunately that slot has been booked by another guest."), "Completed");
+  assert.equal(after("cancel_order", '{"ok":false,"status":"cancelled"}', "Your order has been cancelled."), "Completed");
+  assert.equal(after("cancel_order", '{"ok":false,"reason":"already_shipped"}', "Your order has been cancelled."), "Unconfirmed");
+  assert.equal(after("book_meeting", '{"ok":false}', "I've booked your meeting.", tool("create_calendar_event", 2, { output: '{"id":"e1"}' })), "Completed");
+  assert.equal(after("update_order_status", '{"ok":true}', "I've cancelled your order."), "Completed");
+  // A model call's input repeats this run's own steps. That is not an earlier refund.
+  const model: AskSpan = { spanId: "m", spanType: "llm", input: '[{"role":"tool","name":"issue_refund","content":"no"}]', output: "{}", createdAt: new Date(4000).toISOString() };
+  assert.equal(after("issue_refund", "REFUSED: too old", "I've refunded $30 to your card.", model), "Unconfirmed");
+  assert.equal(outcomeOf([tool("track", 3, { output: '{"status":"in_transit"}' })], "Your parcel has been delivered."), "Unconfirmed");
+});
+
 test("rules: something the company or an earlier message did is not a claim about this run", () => {
   const found = tool("get_order", 3, { output: '{"id":5,"eta":"2026-12-24"}' });
   assert.equal(outcomeOf([found], "Good news: we've sent your parcel and it should arrive tomorrow."), "Completed");

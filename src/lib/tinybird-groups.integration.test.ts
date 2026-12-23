@@ -55,23 +55,23 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     await insert([
       { run: "a1", session: "s1", user: "anna", cost: 0, at: 5 },
       { run: "a1", session: "", user: "", cost: 0, at: 5 },
-      { run: "a2", session: "s1", user: "bo", cost: 0.25, at: 5, tags: ["b"] },
-      { run: "a3", session: "s2", user: "anna", cost: 0, at: 5, err: "x" },
+      { run: "a2", session: "s1", user: "bo", cost: 0.25, at: 5, tags: ["b"], name: "Booking" },
+      { run: "a3", session: "s2", user: "anna", cost: 0, at: 15, err: "x" },
       { run: "a4", session: "", user: "anna", cost: 0, at: 5 },
       { run: "a5", session: "s3", user: "cy", cost: 0, at: 5 },
     ], project);
     const ids = async (kind: "session" | "endUser", values: string[]) => {
       const found = await findSubjectRuns(project, { kind, values });
-      return { runs: found.runs.map((r) => `${r.runId}:${r.steps}:${r.subjects.sort().join("+")}`), empty: found.sessionIds.sort(), shared: found.sharedSessions };
+      return { runs: found.runs.map((r) => `${r.runId}:${r.steps}:${r.subjects.sort().join("+")}`), recent: found.runs.map((r) => r.recent), empty: found.sessionIds.sort(), shared: found.sharedSessions };
     };
-    expect(await ids("session", ["s1"])).toEqual({ runs: ["a1:2:s1", "a2:1:s1"], empty: ["s1"], shared: [] });
+    expect(await ids("session", ["s1"])).toEqual({ runs: ["a1:2:s1", "a2:1:s1"], recent: [true, true], empty: ["s1"], shared: [] });
     // Bo's run is in the same session as one of Anna's, so the session stays with only Bo's run in it.
     expect(await ids("endUser", ["anna"])).toEqual({
-      runs: ["a1:2:anna", "a3:1:anna", "a4:1:anna"], empty: ["s2"],
-      shared: [{ sessionId: "s1", endUserId: "bo", tags: ["b"], traceCount: 1, spanCount: 1, totalCostUsd: 0.25 }],
+      runs: ["a1:2:anna", "a3:1:anna", "a4:1:anna"], recent: [true, false, true], empty: ["s2"],
+      shared: [{ sessionId: "s1", endUserId: "bo", traceName: "Booking", tags: ["b"], traceCount: 1, spanCount: 1, totalCostUsd: 0.25 }],
     });
     expect((await ids("endUser", ["anna", "cy"])).runs).toEqual(["a1:2:anna", "a3:1:anna", "a4:1:anna", "a5:1:cy"]);
-    expect(await ids("session", ["nobody"])).toEqual({ runs: [], empty: [], shared: [] });
+    expect(await ids("session", ["nobody"])).toEqual({ runs: [], recent: [], empty: [], shared: [] });
 
     const errors = await findSubjectErrors(project, { kind: "endUser", values: ["anna"] });
     expect(errors.map((step) => step.runId)).toEqual(["a3"]);

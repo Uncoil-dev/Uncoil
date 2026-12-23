@@ -9,6 +9,8 @@ import { deleteKeys } from "@/lib/redis-cache";
 import { runCauseKey, spansKey, STATS_DAYS, statsKey } from "@/lib/run-cache-keys";
 import { deleteRunAnalytics, findSubjectErrors, findSubjectRuns, type ErasureSubject } from "@/lib/tinybird";
 
+// A person with thousands of runs is deleted a few runs at a time.
+export const maxDuration = 300;
 const BATCH = 10;
 const GROUP_BATCH = 100;
 const MAX_IDS = 100;
@@ -47,17 +49,21 @@ type Client = Awaited<ReturnType<typeof getAuthedConvexClient>>;
 
 /** What a deletion would remove. Feedback counts only when it sits on a run that is not deleted anyway. */
 async function look(convex: Client, projectId: Id<"projects">, subject: ErasureSubject) {
-  const [found, feedback] = await Promise.all([
-    findSubjectRuns(projectId, subject),
-    subject.kind === "endUser" ? convex.query(api.projectData.feedbackRuns, { projectId, endUserIds: [...subject.values] }) : [],
-  ]);
+  const found = await findSubjectRuns(projectId, subject);
+  const records: { feedback: string[]; more: boolean; other: number }[] = [];
+  for (let i = 0; subject.kind === "endUser" && i < subject.values.length; i += BATCH) {
+    records.push(...await Promise.all(subject.values.slice(i, i + BATCH).map((endUserId) => convex.query(api.projectData.personRecords, { projectId, endUserId }))));
+  }
   const going = new Set(found.runs.map((run) => run.runId));
-  const elsewhere = feedback.filter((row) => !going.has(row.runId));
-  const people = subject.values.map((value) => {
+  const people = subject.values.map((value, i) => {
     const runs = found.runs.filter((run) => run.subjects.includes(value));
-    return { value, runs: runs.length, steps: runs.reduce((sum, run) => sum + run.steps, 0), feedback: elsewhere.filter((row) => row.endUserId === value).length };
+    return { value, runs: runs.length, steps: runs.reduce((sum, run) => sum + run.steps, 0), feedback: records[i]?.feedback.filter((runId) => !going.has(runId)).length ?? 0, other: records[i]?.other ?? 0 };
   });
-  return { ...found, people, steps: found.runs.reduce((sum, run) => sum + run.steps, 0), feedback: elsewhere.length };
+  const total = (field: "feedback" | "other") => people.reduce((sum, person) => sum + person[field], 0);
+  return {
+    ...found, people, steps: found.runs.reduce((sum, run) => sum + run.steps, 0), recent: found.runs.filter((run) => run.recent).length,
+    feedback: total("feedback"), moreFeedback: records.some((record) => record.more), other: total("other"),
+  };
 }
 
 type Body = { kind?: unknown; values?: unknown; preview?: unknown; confirmValue?: unknown; confirmRuns?: unknown; confirmationWord?: unknown };
@@ -82,14 +88,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { convex } = auth;
   const id = projectId as Id<"projects">;
   const found = await look(convex, id, subject);
-  const counts = { runs: found.runs.length, steps: found.steps, sessions: found.sessionIds.length, feedback: found.feedback };
-  if (body.preview === true) return NextResponse.json({ ...counts, people: found.people });
+  const counts = { runs: found.runs.length, steps: found.steps, sessions: found.sessionIds.length, feedback: found.feedback, other: found.other };
+  if (body.preview === true) return NextResponse.json({ ...counts, moreFeedback: found.moreFeedback, recent: found.recent, people: found.people });
 
   if (several && body.confirmRuns !== counts.runs) {
     return NextResponse.json({ error: `These ids now have ${counts.runs} runs, not ${body.confirmRuns}. Nothing was deleted. Find their runs again.` }, { status: 409 });
   }
-  const people = found.people.filter((person) => person.runs || person.feedback).map((person) => ({ ...person, hash: subjectHash(projectId, subject.kind, person.value) }));
-  if (!people.length) return NextResponse.json({ error: "No runs found for this. Nothing was deleted." }, { status: 404 });
+  const people = found.people.filter((person) => person.runs || person.feedback || person.other).map((person) => ({ ...person, hash: subjectHash(projectId, subject.kind, person.value) }));
+  if (!people.length) return NextResponse.json({ error: "Nothing found for this, so nothing was deleted." }, { status: 404 });
   if (people.some((person) => !person.hash)) return NextResponse.json({ error: "Deletion is not set up on this server." }, { status: 500 });
 
   const runIds = found.runs.map((run) => run.runId);
@@ -99,36 +105,45 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       while ((await convex.mutation(api.projectData.eraseRuns, batch)).hasMore);
     }
   };
+  const endUserIds = subject.kind === "endUser" ? [...subject.values] : [];
+  const record = async (started: boolean) => {
+    for (const person of people) {
+      const entry = { projectId: id, kind: subject.kind, subjectHash: person.hash!, runs: person.runs, steps: person.steps };
+      await convex.mutation(api.projectData.recordErasure, started ? { ...entry, started } : { ...entry, proof: sign(erasureProofText(entry)) ?? undefined });
+    }
+  };
+  const references = people.map((person) => person.hash!);
+  let clearSavedCopies: () => Promise<void>;
   // The dashboard copies go first and trace storage last, so a request that fails part way still finds the same
-  // runs in trace storage when it is repeated, and finishes the job.
+  // runs in trace storage when it is repeated, and finishes the job. The first audit entry is there before anything
+  // is deleted, so a request that is cut off leaves a record too.
   try {
     const errors = runIds.length ? await findSubjectErrors(projectId, subject) : [];
     const groups = [...new Set(errors.map((step) => step.errorGroup))];
+    const keys = [...runIds.map((runId) => spansKey(projectId, runId)), ...errors.map((step) => runCauseKey(projectId, step.runId, step.spanId)), ...STATS_DAYS.map((days) => statsKey(projectId, days))];
+    clearSavedCopies = async () => {
+      for (let i = 0; i < groups.length; i += GROUP_BATCH) await convex.mutation(api.projectData.eraseLeftovers, { projectId: id, endUserIds: [], errorGroups: groups.slice(i, i + GROUP_BATCH) });
+      await deleteKeys(keys);
+    };
+    await record(true);
     await eraseRuns(found.sessionIds, found.sharedSessions);
-    const endUserIds = subject.kind === "endUser" ? [...subject.values] : [];
-    for (let i = 0; i < Math.max(groups.length, endUserIds.length); i += GROUP_BATCH) {
-      const batch = { projectId: id, endUserIds: endUserIds.slice(i, i + GROUP_BATCH), errorGroups: groups.slice(i, i + GROUP_BATCH) };
-      while ((await convex.mutation(api.projectData.eraseLeftovers, batch)).hasMore);
-    }
-    await deleteKeys([...runIds.map((runId) => spansKey(projectId, runId)), ...errors.map((step) => runCauseKey(projectId, step.runId, step.spanId)), ...STATS_DAYS.map((days) => statsKey(projectId, days))]);
+    await clearSavedCopies();
     await deleteRunAnalytics(projectId, runIds);
   } catch (error) {
     console.error("Erasure did not finish:", error);
     return NextResponse.json({ error: "The deletion did not finish. Run it again with the same ids to delete the rest." }, { status: 503 });
   }
-  const references = people.map((person) => person.hash!);
   try {
-    // Once more, for what a page or a job that was already going saved while the steps were still there.
+    // Once more, for steps that arrived meanwhile and for what a page or a job saved while the steps were still there.
     await eraseRuns([], []);
-    await deleteKeys(STATS_DAYS.map((days) => statsKey(projectId, days)));
-    for (const person of people) {
-      const record = { projectId: id, kind: subject.kind, subjectHash: person.hash!, runs: person.runs, steps: person.steps };
-      await convex.mutation(api.projectData.recordErasure, { ...record, proof: sign(erasureProofText(record)) ?? undefined });
-    }
+    await deleteRunAnalytics(projectId, runIds);
+    await clearSavedCopies();
+    // What carries a person's id outside their runs goes last: it is how a repeat still finds someone whose runs are gone.
+    if (endUserIds.length) while ((await convex.mutation(api.projectData.eraseLeftovers, { projectId: id, endUserIds, errorGroups: [] })).hasMore);
+    await record(false);
   } catch (error) {
-    // The runs can no longer be found, so repeating the request would not write the missing entries.
-    console.error("Erasure finished without its audit entry:", error);
-    return NextResponse.json({ error: `The data is deleted, but the audit log entry could not be saved. Keep this reference: ${references.join(", ")}.` }, { status: 500 });
+    console.error("Erasure finished without its last clean-up or audit entry:", error);
+    return NextResponse.json({ error: `The runs are deleted, but the last clean-up did not finish. Run it again with the same ids. If nothing is found, it is done: the audit log shows when it started, with reference ${references.join(", ")}.` }, { status: 500 });
   }
   return NextResponse.json({ ok: true, ...counts, references });
 }

@@ -196,6 +196,9 @@ async function writeSummaries(
   summaries: Omit<Doc<"traceSummaries">, "_id" | "_creationTime" | "projectId">[],
 ) {
   for (const summary of summaries.slice(0, MAX_RUNS)) {
+    // The run may have been deleted while the model was reading it.
+    const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", summary.runId)).first();
+    if (!run) continue;
     const existing = await findSummary(ctx, projectId, summary.runId);
     if (existing) await ctx.db.patch(existing._id, summary);
     else await ctx.db.insert("traceSummaries", { projectId, ...summary });

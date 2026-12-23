@@ -165,17 +165,17 @@ test("deleteProjectAnalytics issues one delete per table and surfaces failures",
 
 test("findSubjectRuns lists every listed person's whole runs, and tells empty sessions from shared ones", async () => {
   const answers = [
-    [{ runId: "r1", matched: ["user'7"], runSessions: ["s1"], steps: "3" }, { runId: "r2", matched: ["user'7", "u8"], runSessions: [], steps: "2" }, { runId: "r3", matched: ["u8"], runSessions: ["s1", "s2"], steps: "1" }],
-    [{ session: "s2", person: "bo", allTags: ["vip"], traces: "1", steps: "4", cost: 0.5 }],
+    [{ runId: "r1", matched: ["user'7"], runSessions: ["s1"], steps: "3", recent: 1 }, { runId: "r2", matched: ["user'7", "u8"], runSessions: [], steps: "2" }, { runId: "r3", matched: ["u8"], runSessions: ["s1", "s2"], steps: "1" }],
+    [{ session: "s2", person: "bo", label: "Booking", allTags: ["vip"], traces: "1", steps: "4", cost: 0.5 }],
   ];
   reply = () => Response.json({ data: answers.shift() ?? [] });
   const found = await findSubjectRuns("p'1", { kind: "endUser", values: ["user'7", "u8"] });
   assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId IN \('user''7','u8'\)\)/);
   assert.match(String(calls[1].init.body), /projectId = 'p''1' AND sessionId IN \('s1','s2'\) AND runId NOT IN \(SELECT/);
   assert.deepEqual(found, {
-    runs: [{ runId: "r1", steps: 3, subjects: ["user'7"] }, { runId: "r2", steps: 2, subjects: ["user'7", "u8"] }, { runId: "r3", steps: 1, subjects: ["u8"] }],
+    runs: [{ runId: "r1", steps: 3, subjects: ["user'7"], recent: true }, { runId: "r2", steps: 2, subjects: ["user'7", "u8"], recent: false }, { runId: "r3", steps: 1, subjects: ["u8"], recent: false }],
     sessionIds: ["s1"],
-    sharedSessions: [{ sessionId: "s2", endUserId: "bo", tags: ["vip"], traceCount: 1, spanCount: 4, totalCostUsd: 0.5 }],
+    sharedSessions: [{ sessionId: "s2", endUserId: "bo", traceName: "Booking", tags: ["vip"], traceCount: 1, spanCount: 4, totalCostUsd: 0.5 }],
   });
   await findSubjectRuns("p", { kind: "session", values: ["s1"] });
   assert.match(String(calls[2].init.body), /WHERE projectId = 'p' AND sessionId IN \('s1'\)\)/);

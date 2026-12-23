@@ -8,8 +8,8 @@ const label = "grid gap-1.5 text-[11px] text-[#8B93A1]";
 const field =
   "w-full border border-[#262C35] bg-[#0B0D10] px-3 py-2 font-mono text-[12px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
 type Kind = "endUser" | "session";
-type Person = { value: string; runs: number; feedback: number };
-type Preview = { runs: number; sessions: number; steps: number; feedback: number; people: Person[] };
+type Person = { value: string; runs: number; feedback: number; other: number };
+type Preview = { runs: number; sessions: number; steps: number; feedback: number; moreFeedback: boolean; other: number; recent: number; people: Person[] };
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
@@ -26,7 +26,7 @@ export function EraseSubjectPanel({ projectId }: { projectId: string }) {
   const what = kind === "endUser" ? "end user" : "session";
   const ids = idsIn(value);
   const several = ids.length > 1;
-  const missing = preview?.people.filter((person) => !person.runs && !person.feedback) ?? [];
+  const missing = preview?.people.filter((person) => !person.runs && !person.feedback && !person.other) ?? [];
   const confirmed = several ? again.trim() === String(preview?.runs) : again.trim() === ids[0];
 
   function reset(next: Partial<{ kind: Kind; value: string }>) {
@@ -62,7 +62,7 @@ export function EraseSubjectPanel({ projectId }: { projectId: string }) {
     if (!answer) return;
     reset({ value: "" });
     const references = answer.references ?? [];
-    setMessage(`Deleted ${count(answer.runs, "run")}. ${references.length === 1 ? `Reference ${references[0]} is in the audit log.` : `The audit log has ${references.length} entries, one per id.`}`);
+    setMessage(`${answer.runs ? `Deleted ${count(answer.runs, "run")}.` : "Deleted what was saved about them."} ${references.length === 1 ? `Reference ${references[0]} is in the audit log.` : `The audit log has a reference for each of the ${references.length} ids.`}`);
   }
 
   return (
@@ -89,15 +89,21 @@ export function EraseSubjectPanel({ projectId }: { projectId: string }) {
             <Search className="size-3.5" />
             {busy ? "Looking…" : "Find their runs"}
           </button>
-        ) : !preview.runs && !preview.feedback ? (
-          <p className="text-[12px] text-[#8B93A1]">No runs found for {several ? `these ${what}s` : `this ${what}`}. Nothing to delete.</p>
+        ) : missing.length === preview.people.length ? (
+          <p className="text-[12px] text-[#8B93A1]">Nothing found for {several ? `these ${what}s` : `this ${what}`}.</p>
         ) : (
           <>
             <div className="border border-[#262C35] bg-[#0B0D10] p-3 text-[12px] text-[#E6E9EE]">
               <p>
                 {count(preview.runs, "run")}, {count(preview.steps, "step")} and {count(preview.sessions, "session")} will be deleted
-                {preview.feedback ? `, and ${count(preview.feedback, "piece")} of feedback they left on other runs` : ""}.
+                {preview.feedback ? `, and ${preview.moreFeedback ? "at least " : ""}${count(preview.feedback, "piece")} of feedback they left on other runs` : ""}.
+                {preview.other ? ` Their id is also taken out of ${count(preview.other, "cost count or alert", "cost counts and alerts")}.` : ""}
               </p>
+              {preview.recent ? (
+                <p className="mt-2 text-[#F4D44D]">
+                  {preview.recent === 1 ? "One of these runs" : `${preview.recent.toLocaleString("en-US")} of these runs`} sent a step in the last 10 minutes. Wait until they have finished: steps that arrive after the deletion are saved again.
+                </p>
+              ) : null}
               {several ? (
                 <ul className="mt-3 max-h-48 overflow-y-auto border-t border-[#262C35] pt-2 font-mono text-[11px]">
                   {preview.people.map((person) => (
@@ -121,7 +127,7 @@ export function EraseSubjectPanel({ projectId }: { projectId: string }) {
             </label>
             <button type="button" disabled={!confirmed || word !== "DELETE" || busy} onClick={() => void erase()} className="inline-flex w-fit items-center gap-2 !border-[#FF6B6B] !bg-[#FF6B6B] px-3 py-2 text-[12px] font-semibold !text-[#0B0D10] disabled:cursor-not-allowed disabled:opacity-40">
               <Trash2 className="size-3.5" />
-              {busy ? "Deleting…" : `Delete ${count(preview.runs, "run")} forever`}
+              {busy ? "Deleting…" : preview.runs ? `Delete ${count(preview.runs, "run")} forever` : "Delete forever"}
             </button>
           </>
         )}

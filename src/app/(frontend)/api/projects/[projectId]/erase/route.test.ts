@@ -7,11 +7,11 @@ import { erasureProofText, type ErasureRecord } from "../../../../../../lib/eras
 // The route runs unchanged; only the session, Convex and trace storage are stubbed.
 const stubs: Record<string, string> = {
   "next/server": `export class NextRequest {} export const NextResponse = { json: (body, init) => ({ body, status: init?.status ?? 200 }) };`,
-  "convex/_generated/api": `export const api = { projectData: { exportProject: "exportProject", eraseRuns: "eraseRuns", eraseLeftovers: "eraseLeftovers", feedbackRuns: "feedbackRuns", recordErasure: "recordErasure" } };`,
+  "convex/_generated/api": `export const api = { projectData: { exportProject: "exportProject", eraseRuns: "eraseRuns", eraseLeftovers: "eraseLeftovers", personRecords: "personRecords", recordErasure: "recordErasure" } };`,
   "@/lib/auth-server": `export const isAuthenticated = async () => true;`,
   "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({
-    query: async (fn) => { if (globalThis.__erase.denied) throw new Error("denied"); return fn === "feedbackRuns" ? globalThis.__erase.feedback : {}; },
-    mutation: async (fn, args) => { if (fn === globalThis.__erase.failing) throw new Error("down"); globalThis.__erase.log.push([fn, args]); return { hasMore: false }; },
+    query: async (fn, args) => { if (globalThis.__erase.denied) throw new Error("denied"); return fn === "personRecords" ? { feedback: [], more: false, other: 0, ...globalThis.__erase.people[args.endUserId] } : {}; },
+    mutation: async (fn, args) => { if (fn === globalThis.__erase.failing && !args.started) throw new Error("down"); globalThis.__erase.log.push([fn, args]); return { hasMore: false }; },
   });`,
   "@/lib/redis-cache": `export const deleteKeys = async (keys) => { globalThis.__erase.log.push(["cache", keys]); };`,
   "@/lib/tinybird": `
@@ -29,19 +29,20 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-" + "secret";
 
-type Run = { runId: string; steps: number; subjects: string[] };
-type State = { denied: boolean; storageDown: boolean; failing: string; feedback: { endUserId: string; runId: string }[]; found: { runs: Run[]; sessionIds: string[]; sharedSessions: { sessionId: string }[] }; log: [string, unknown][] };
+type Run = { runId: string; steps: number; subjects: string[]; recent?: boolean };
+type State = { denied: boolean; storageDown: boolean; failing: string; people: Record<string, { feedback?: string[]; other?: number }>; found: { runs: Run[]; sessionIds: string[]; sharedSessions: { sessionId: string }[] }; log: [string, unknown][] };
 const g = globalThis as unknown as { __erase: State };
 const { POST } = await import("./route.ts");
 type Res = { status: number; body: Record<string, unknown> };
 const post = (body: unknown) => POST({ json: async () => body } as never, { params: Promise.resolve({ projectId: "p1" }) }) as unknown as Promise<Res>;
 const ok = { kind: "endUser", values: ["user-7"], confirmValue: "user-7", confirmationWord: "DELETE" };
 const list = { kind: "session", values: ["c1", "c2", "gone"], confirmationWord: "DELETE" };
+const order = () => g.__erase.log.map(([where, args]) => (where === "eraseLeftovers" ? ((args as { endUserIds: string[] }).endUserIds.length ? "people" : "explanations") : where)).filter((where, i, all) => where !== all[i - 1]);
 const logged = (name: string) => g.__erase.log.filter(([where]) => where === name).map(([, args]) => args as Record<string, unknown>);
 
 beforeEach(() => {
   const runs = Array.from({ length: 150 }, (_, i) => ({ runId: `r${i}`, steps: 2, subjects: ["user-7"] }));
-  g.__erase = { denied: false, storageDown: false, failing: "", feedback: [], found: { runs, sessionIds: ["s1"], sharedSessions: [{ sessionId: "s2" }] }, log: [] };
+  g.__erase = { denied: false, storageDown: false, failing: "", people: {}, found: { runs, sessionIds: ["s1"], sharedSessions: [{ sessionId: "s2" }] }, log: [] };
 });
 
 test("refuses a mismatched id, an unusable list or a non-admin before deleting anything", async () => {
@@ -54,19 +55,24 @@ test("refuses a mismatched id, an unusable list or a non-admin before deleting a
   assert.deepEqual(g.__erase.log, []);
 });
 
-test("clears the dashboard in batches, then saved copies, then trace storage, then writes one audit entry that leaves the id out", async () => {
+test("notes the start, clears the dashboard, saved copies and trace storage, sweeps once more, then writes the audit entry without the id", async () => {
   const res = await post(ok);
   assert.equal(res.status, 200);
   assert.equal(res.body.runs, 150);
-  assert.deepEqual(g.__erase.log.map(([where]) => where), [...Array(15).fill("eraseRuns"), "eraseLeftovers", "cache", "storage", ...Array(15).fill("eraseRuns"), "cache", "recordErasure"]);
+  // What finds a person without runs goes last, so a request that failed before that can still be repeated for them.
+  assert.deepEqual(order(), ["recordErasure", "eraseRuns", "explanations", "cache", "storage", "eraseRuns", "storage", "explanations", "cache", "people", "recordErasure"]);
   const batches = logged("eraseRuns");
+  assert.equal(batches.length, 30);
   assert.deepEqual(batches.slice(0, 15).flatMap((batch) => batch.runIds), g.__erase.found.runs.map((run) => run.runId));
   assert.deepEqual([batches[0].sessionIds, batches[0].sharedSessions, batches[1].sessionIds], [["s1"], [{ sessionId: "s2" }], []]);
-  assert.deepEqual(logged("eraseLeftovers"), [{ projectId: "p1", endUserIds: ["user-7"], errorGroups: ["g1"] }]);
+  const saved = { projectId: "p1", endUserIds: [], errorGroups: ["g1"] };
+  assert.deepEqual(logged("eraseLeftovers"), [saved, saved, { projectId: "p1", endUserIds: ["user-7"], errorGroups: [] }]);
+  assert.deepEqual(logged("cache")[0], logged("cache")[1]);
   const keys = logged("cache")[0] as unknown as string[];
   assert.ok(keys.includes("analytics:spans:p1:r149") && keys.includes("analytics:stats:p1:30"));
   assert.equal(keys.filter((key) => key.startsWith("uncoil:run-cause:v1:p1:")).length, 2);
-  const [audit] = logged("recordErasure");
+  const [start, audit] = logged("recordErasure");
+  assert.deepEqual([start.started, start.proof, start.subjectHash], [true, undefined, audit.subjectHash]);
   assert.deepEqual({ ...audit, subjectHash: undefined, proof: undefined }, { projectId: "p1", kind: "endUser", runs: 150, steps: 300, subjectHash: undefined, proof: undefined });
   assert.equal(audit.proof, createHmac("sha256", "test-" + "secret").update(erasureProofText(audit as ErasureRecord)).digest("hex"));
   assert.match(String(audit.subjectHash), /^[0-9a-f]{16}$/);
@@ -74,10 +80,10 @@ test("clears the dashboard in batches, then saved copies, then trace storage, th
 });
 
 test("a list shows what each id has, and is only deleted with the number of runs it showed", async () => {
-  g.__erase.found.runs = [{ runId: "r1", steps: 3, subjects: ["c1"] }, { runId: "r2", steps: 4, subjects: ["c1", "c2"] }];
+  g.__erase.found.runs = [{ runId: "r1", steps: 3, subjects: ["c1"] }, { runId: "r2", steps: 4, subjects: ["c1", "c2"], recent: true }];
   const preview = await post({ ...list, preview: true, confirmationWord: undefined });
-  assert.deepEqual(preview.body, { runs: 2, steps: 7, sessions: 1, feedback: 0, people: [
-    { value: "c1", runs: 2, steps: 7, feedback: 0 }, { value: "c2", runs: 1, steps: 4, feedback: 0 }, { value: "gone", runs: 0, steps: 0, feedback: 0 },
+  assert.deepEqual(preview.body, { runs: 2, steps: 7, sessions: 1, feedback: 0, other: 0, moreFeedback: false, recent: 1, people: [
+    { value: "c1", runs: 2, steps: 7, feedback: 0, other: 0 }, { value: "c2", runs: 1, steps: 4, feedback: 0, other: 0 }, { value: "gone", runs: 0, steps: 0, feedback: 0, other: 0 },
   ] });
   assert.equal((await post(list)).status, 400);
   const changed = await post({ ...list, confirmRuns: 3 });
@@ -86,31 +92,39 @@ test("a list shows what each id has, and is only deleted with the number of runs
   assert.deepEqual(g.__erase.log, []);
   assert.equal((await post({ ...list, confirmRuns: 2 })).status, 200);
   // One entry per id that had something, none for the id that was not found. Session ids are never treated as people.
-  assert.deepEqual(logged("recordErasure").map((entry) => [entry.kind, entry.runs, entry.steps]), [["session", 2, 7], ["session", 1, 4]]);
-  assert.deepEqual(logged("eraseLeftovers").map((args) => args.endUserIds), [[]]);
+  assert.deepEqual(logged("recordErasure").filter((entry) => !entry.started).map((entry) => [entry.kind, entry.runs, entry.steps]), [["session", 2, 7], ["session", 1, 4]]);
+  assert.ok(logged("eraseLeftovers").every((args) => !(args.endUserIds as string[]).length));
 });
 
 test("feedback someone left on another run is counted and deleted even when no run is theirs", async () => {
   g.__erase.found = { runs: [], sessionIds: [], sharedSessions: [] };
   assert.equal((await post(ok)).status, 404);
-  g.__erase.feedback = [{ endUserId: "user-7", runId: "r1" }];
+  g.__erase.people = { "user-7": { feedback: ["r1"] } };
   assert.equal((await post({ ...ok, preview: true })).body.feedback, 1);
   assert.equal((await post(ok)).status, 200);
   assert.deepEqual(logged("eraseLeftovers")[0].endUserIds, ["user-7"]);
   assert.deepEqual(logged("eraseRuns"), []);
+  // Someone whose runs have expired can still have cost counters.
+  g.__erase.people = { "user-7": { other: 2 } };
+  assert.equal((await post(ok)).status, 200);
+  // Feedback on a run that is deleted anyway is not counted twice.
+  g.__erase.people = { "user-7": { feedback: ["r1", "r2"] } };
+  g.__erase.found.runs = [{ runId: "r1", steps: 1, subjects: ["user-7"] }];
+  assert.equal((await post({ ...ok, preview: true })).body.feedback, 1);
 });
 
-test("a failure in trace storage writes no audit entry and asks for a repeat", async () => {
+test("a failure in trace storage leaves only the start in the audit log, and what a repeat needs to find the person", async () => {
   g.__erase.storageDown = true;
   const res = await post(ok);
   assert.equal(res.status, 503);
   assert.match(String(res.body.error), /Run it again/);
-  assert.deepEqual(logged("recordErasure"), []);
+  assert.deepEqual(logged("recordErasure").map((entry) => entry.started), [true]);
+  assert.ok(!order().includes("people"));
 });
 
-test("a failed audit entry says the data is gone and gives the reference, since a repeat would find nothing", async () => {
+test("a failed last step says the runs are gone and gives the reference, since a repeat may find nothing", async () => {
   g.__erase.failing = "recordErasure";
   const res = await post(ok);
   assert.equal(res.status, 500);
-  assert.match(String(res.body.error), /The data is deleted, but .* Keep this reference: [0-9a-f]{16}\./);
+  assert.match(String(res.body.error), /The runs are deleted, but .* with reference [0-9a-f]{16}\./);
 });

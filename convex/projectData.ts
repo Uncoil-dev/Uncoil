@@ -245,15 +245,15 @@ async function clearTopicsOf(ctx: MutationCtx, projectId: Id<"projects">, runIds
 
 /** A session that also holds runs of someone else, counted again from only those runs. */
 const sharedSession = v.object({
-  sessionId: v.string(), endUserId: v.optional(v.string()), tags: v.array(v.string()),
+  sessionId: v.string(), endUserId: v.optional(v.string()), traceName: v.optional(v.string()), tags: v.array(v.string()),
   traceCount: v.number(), spanCount: v.number(), totalCostUsd: v.number(),
 });
 
 /**
  * Deletes what the dashboard stores for a few runs and sessions after a deletion request for one end user or one
  * session. Kept runs go too: a deletion request outranks keeping a run. Each call stays within a read budget and
- * returns hasMore until nothing is left, so the caller repeats it with the same ids. `sharedSessions` stay, without
- * what the deleted runs added to them.
+ * returns hasMore until nothing is left, so the caller repeats it with the same ids. `sharedSessions` stay, with
+ * their person, name, tags and totals taken from the runs that are left. Their dates and last status are not worked out again.
  */
 export const eraseRuns = mutation({
   args: { projectId: v.id("projects"), runIds: v.array(v.string()), sessionIds: v.array(v.string()), sharedSessions: v.optional(v.array(sharedSession)) },
@@ -302,9 +302,9 @@ export const eraseRuns = mutation({
       const session = await sessionRow(sessionId);
       if (session) { await ctx.db.delete(session._id); deleted++; }
     }
-    for (const { sessionId, endUserId, ...left } of sharedSessions) {
+    for (const { sessionId, endUserId, traceName, ...left } of sharedSessions) {
       const session = await sessionRow(sessionId);
-      if (session) await ctx.db.patch(session._id, { ...left, endUserId });
+      if (session) await ctx.db.patch(session._id, { ...left, endUserId, traceName });
     }
     return { deleted, hasMore: budget <= 0 };
   },
@@ -312,20 +312,39 @@ export const eraseRuns = mutation({
 
 const MAX_PEOPLE = 100;
 const MAX_ERROR_GROUPS = 100;
+// A comment and a reason can hold 10,000 characters each, so feedback is read a few rows at a time.
+const FEEDBACK_BATCH = 50;
+const FEEDBACK_SHOWN = 100;
 
 /** Feedback the listed end users gave, wherever it was given: it can sit on a run that carries no user id. */
 const feedbackFrom = (ctx: { db: DatabaseReader }, projectId: Id<"projects">, endUserId: string) =>
   ctx.db.query("evaluationFeedback").withIndex("by_projectId_and_endUserId", (q) => q.eq("projectId", projectId).eq("endUserId", endUserId));
 
-/** How many pieces of feedback each listed end user gave, and on which runs, shown before a deletion is confirmed. Admins only. */
-export const feedbackRuns = query({
-  args: { projectId: v.id("projects"), endUserIds: v.array(v.string()) },
-  handler: async (ctx, { projectId, endUserIds }) => {
+/** One end user's daily cost counters. An id may itself contain ":day:", so only a plain date right after this id counts. */
+async function countersOf(ctx: { db: DatabaseReader }, projectId: Id<"projects">, endUserId: string) {
+  const prefix = `user:${endUserId}:day:`;
+  const rows = await ctx.db.query("costCounters").withIndex("by_projectId_and_period", (q) => q.eq("projectId", projectId).gte("period", prefix).lt("period", `user:${endUserId}:day;`)).collect();
+  return rows.filter((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.period.slice(prefix.length)));
+}
+
+const budgetAlerts = (ctx: { db: DatabaseReader }, projectId: Id<"projects">) =>
+  ctx.db.query("alerts").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).gte("runId", "budget:").lt("runId", "budget;")).collect();
+
+/**
+ * What is stored about one end user outside their runs, shown before a deletion is confirmed: the runs they gave
+ * feedback on (the first 100, `more` when there are others) and how many cost counters and budget alerts carry
+ * their id. Admins only.
+ */
+export const personRecords = query({
+  args: { projectId: v.id("projects"), endUserId: v.string() },
+  handler: async (ctx, { projectId, endUserId }) => {
     await requireAdmin(ctx, projectId);
-    if (endUserIds.length > MAX_PEOPLE) throw new Error(`At most ${MAX_PEOPLE} people per call`);
-    const rows = [];
-    for (const endUserId of endUserIds) for (const row of await feedbackFrom(ctx, projectId, endUserId).take(100)) rows.push({ endUserId, runId: row.traceId });
-    return rows;
+    const feedback = await feedbackFrom(ctx, projectId, endUserId).take(FEEDBACK_SHOWN + 1);
+    const alerts = (await budgetAlerts(ctx, projectId)).filter((alert) => withoutSpender(alert.message, endUserId, "") !== alert.message);
+    return {
+      feedback: feedback.slice(0, FEEDBACK_SHOWN).map((row) => row.traceId), more: feedback.length > FEEDBACK_SHOWN,
+      other: (await countersOf(ctx, projectId, endUserId)).length + alerts.length,
+    };
   },
 });
 
@@ -346,24 +365,21 @@ export const eraseLeftovers = mutation({
       for (const row of rows) await ctx.db.delete(row._id);
     }
     if (!endUserIds.length) return { hasMore: false };
-    let budget = ERASE_BUDGET;
+    let budget = FEEDBACK_BATCH;
     for (const endUserId of endUserIds) {
       const feedback = await feedbackFrom(ctx, projectId, endUserId).take(budget);
       for (const row of feedback) {
-        // Each piece of feedback was saved together with a score that carries the same comment, person and time.
-        const scores = await ctx.db.query("scores").withIndex("by_projectId_traceId_createdBy", (q) => q.eq("projectId", projectId).eq("traceId", row.traceId).eq("createdBy", endUserId)).collect();
+        // Each piece of feedback was saved together with a score that carries the same comment, person and time. Only
+        // scores saved at that moment are read, since one person can leave hundreds on one run.
+        const scores = await ctx.db.query("scores").withIndex("by_projectId_traceId_createdBy", (q) => q.eq("projectId", projectId).eq("traceId", row.traceId).eq("createdBy", endUserId).gte("_creationTime", row._creationTime - 1000).lte("_creationTime", row._creationTime + 1000)).collect();
         for (const score of scores) if (score.source === "user" && score.createdAt === row.createdAt) await ctx.db.delete(score._id);
         await ctx.db.delete(row._id);
       }
       budget -= feedback.length;
       if (budget <= 0) return { hasMore: true };
-      // An id may itself contain ":day:", so only a period that ends in a plain date right after this id is theirs.
-      const prefix = `user:${endUserId}:day:`;
-      const counters = await ctx.db.query("costCounters").withIndex("by_projectId_and_period", (q) => q.eq("projectId", projectId).gte("period", prefix).lt("period", `user:${endUserId}:day;`)).collect();
-      for (const counter of counters) if (/^\d{4}-\d{2}-\d{2}$/.test(counter.period.slice(prefix.length))) await ctx.db.delete(counter._id);
+      for (const counter of await countersOf(ctx, projectId, endUserId)) await ctx.db.delete(counter._id);
     }
-    const alerts = await ctx.db.query("alerts").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).gte("runId", "budget:").lt("runId", "budget;")).collect();
-    for (const alert of alerts) {
+    for (const alert of await budgetAlerts(ctx, projectId)) {
       let message = alert.message;
       for (const id of endUserIds) message = withoutSpender(message, id, ERASED_PERSON);
       if (message !== alert.message) await ctx.db.patch(alert._id, { message });
@@ -373,22 +389,22 @@ export const eraseLeftovers = mutation({
 });
 
 /**
- * Writes one audit log entry for a finished deletion request and drops the project's cached stats, which can list
+ * Writes one audit log entry for a deletion request, when it starts (`started`) and when it is done, and drops the project's cached stats, which can list
  * the end user by id. The entry holds a keyed hash of the id, never the id, so the request can be shown done.
  * The web server signs the record once the data is gone. A record without that signature still gets an entry, since
  * a web server from before signing sends real ones too, but the entry says the deletion is not confirmed.
  */
 export const recordErasure = mutation({
-  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number(), proof: v.optional(v.string()) },
-  handler: async (ctx, { projectId, kind, subjectHash, runs, steps, proof }) => {
+  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number(), proof: v.optional(v.string()), started: v.optional(v.boolean()) },
+  handler: async (ctx, { projectId, kind, subjectHash, runs, steps, proof, started }) => {
     const identity = await requireAdmin(ctx, projectId);
     const cached = await ctx.db.query("analyticsStatsCache").withIndex("by_projectId_and_rangeDays", (q) => q.eq("projectId", projectId)).take(100);
     for (const row of cached) await ctx.db.delete(row._id);
-    const confirmed = proof !== undefined && proof === await hmacSha256(erasureProofText({ projectId, kind, subjectHash, runs, steps }));
+    const confirmed = !started && proof !== undefined && proof === await hmacSha256(erasureProofText({ projectId, kind, subjectHash, runs, steps }));
     const what = kind === "endUser" ? "end user" : "session";
     await ctx.db.insert("auditLogs", {
       projectId, actorId: identity.subject, actorEmail: identity.email, action: "data.erase", resource: what,
-      summary: `${confirmed ? "Deleted" : "Not confirmed by the server: deleted"} ${runs} runs and ${steps} steps for one ${what} on request`,
+      summary: `${started ? "Started deleting" : confirmed ? "Deleted" : "Not confirmed by the server: deleted"} ${runs} runs and ${steps} steps for one ${what} on request`,
       metadata: { kind, subjectHash, runs: String(runs), steps: String(steps), confirmed: String(confirmed) },
       createdAt: Date.now(),
     });

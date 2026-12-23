@@ -1750,30 +1750,31 @@ function subjectScope(projectId: string, { kind, values }: ErasureSubject) {
   return { project, isSubject, runs: `SELECT runId FROM spans WHERE ${project} AND ${isSubject}` };
 }
 
-export type SharedSession = { sessionId: string; endUserId?: string; tags: string[]; traceCount: number; spanCount: number; totalCostUsd: number };
+export type SharedSession = { sessionId: string; endUserId?: string; traceName?: string; tags: string[]; traceCount: number; spanCount: number; totalCostUsd: number };
 
 /**
  * Every run the end users or sessions appear in, with how many steps it holds in all, since whole runs are deleted,
  * and which of the ids it belongs to. `sessionIds` are the sessions that are empty once those runs are gone. Sessions
- * that also hold other runs are in `sharedSessions`, counted from only the runs that stay.
+ * that also hold other runs are in `sharedSessions`, counted from only the runs that stay. A run is `recent` when one
+ * of its steps is under ten minutes old, so more may be on the way.
  */
 export async function findSubjectRuns(projectId: string, subject: ErasureSubject) {
   const { project, isSubject, runs } = subjectScope(projectId, subject);
   // No result column may be called sessionId or endUserId: ClickHouse would then read the filter as the result and refuse the query.
-  const rows = await tinybirdRows<{ runId: string; matched: string[]; runSessions: string[]; steps: string | number }>(
-    `SELECT runId, groupUniqArrayIf(${SUBJECT_COLUMNS[subject.kind]}, ${isSubject}) AS matched, groupUniqArrayIf(sessionId, sessionId != '') AS runSessions, count() AS steps FROM spans WHERE ${project} AND runId IN (${runs}) GROUP BY runId ORDER BY runId`,
+  const rows = await tinybirdRows<{ runId: string; matched: string[]; runSessions: string[]; steps: string | number; recent: string | number }>(
+    `SELECT runId, groupUniqArrayIf(${SUBJECT_COLUMNS[subject.kind]}, ${isSubject}) AS matched, groupUniqArrayIf(sessionId, sessionId != '') AS runSessions, count() AS steps, max(createdAt) > now() - INTERVAL 10 MINUTE AS recent FROM spans WHERE ${project} AND runId IN (${runs}) GROUP BY runId ORDER BY runId`,
     LONG_QUERY,
   );
   const sessionIds = [...new Set(rows.flatMap((row) => row.runSessions))];
-  const left = sessionIds.length ? await tinybirdRows<{ session: string; person: string; allTags: string[]; traces: string | number; steps: string | number; cost: number }>(
-    `SELECT sessionId AS session, anyIf(endUserId, endUserId != '') AS person, groupUniqArrayArray(50)(tags) AS allTags, uniqExact(runId) AS traces, count() AS steps, sum(costUsd) AS cost FROM spans WHERE ${project} AND sessionId IN (${sqlList(sessionIds)}) AND runId NOT IN (${runs}) GROUP BY session`,
+  const left = sessionIds.length ? await tinybirdRows<{ session: string; person: string; label: string; allTags: string[]; traces: string | number; steps: string | number; cost: number }>(
+    `SELECT sessionId AS session, anyIf(endUserId, endUserId != '') AS person, argMinIf(traceName, createdAt, traceName != '') AS label, groupUniqArrayArray(50)(tags) AS allTags, uniqExact(runId) AS traces, count() AS steps, sum(costUsd) AS cost FROM spans WHERE ${project} AND sessionId IN (${sqlList(sessionIds)}) AND runId NOT IN (${runs}) GROUP BY session`,
     LONG_QUERY,
   ) : [];
   const shared = new Set(left.map((row) => row.session));
   return {
-    runs: rows.map((row) => ({ runId: row.runId, steps: Number(row.steps), subjects: row.matched })),
+    runs: rows.map((row) => ({ runId: row.runId, steps: Number(row.steps), subjects: row.matched, recent: Number(row.recent) === 1 })),
     sessionIds: sessionIds.filter((id) => !shared.has(id)),
-    sharedSessions: left.map((row): SharedSession => ({ sessionId: row.session, endUserId: row.person || undefined, tags: row.allTags, traceCount: Number(row.traces), spanCount: Number(row.steps), totalCostUsd: Number(row.cost) })),
+    sharedSessions: left.map((row): SharedSession => ({ sessionId: row.session, endUserId: row.person || undefined, traceName: row.label || undefined, tags: row.allTags, traceCount: Number(row.traces), spanCount: Number(row.steps), totalCostUsd: Number(row.cost) })),
   };
 }
 

@@ -6,7 +6,7 @@ import { CLOSES_RUN, DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL,
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
-import { RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
+import { latestUserTextSql, RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
 import { CALL_ENDING, TOLD_IT_WORKED } from "./voice-calls/call-ending.ts";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
@@ -642,8 +642,10 @@ function matchingRunIds(where: string, having: string) {
   return `SELECT runId FROM (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM ${uniqueSpans(where)} GROUP BY runId ${having})`;
 }
 
-/** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. */
-export const INPUT_PREVIEW_EXPR = `substring(multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 280)`;
+/** The input a run is shown by: the root step's when it has one, otherwise the earliest step's that is not a side call. */
+const RUN_INPUT = `multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != ''))`;
+/** What the user asked in this run: the newest user message when the input is a chat, otherwise the start of the input. */
+export const INPUT_PREVIEW_EXPR = `substring(${latestUserTextSql(RUN_INPUT)}, 1, 280)`;
 
 const traceAggregate = (closedEarlier?: string) => `
   runId,

@@ -158,3 +158,10 @@ test("rules: a refund that went through without any refund step is Unconfirmed",
   assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"refundable":true}' })], says), "Unconfirmed");
   assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"refund_status":"processed"}' })], says), "Completed");
 });
+
+test("rules: something that will or can be done is not claimed as done", () => {
+  for (const says of ["Order 5 will be delivered on Friday.", "It should be delivered by Tuesday.", "The order can still be cancelled until noon.", "A label will be sent tomorrow."]) {
+    assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"eta":"Fri"}' })], says), "Completed", says);
+  }
+  assert.equal(outcomeOf([tool("lookup_order", 2)], "I've cancelled it. A receipt will be sent tomorrow."), "Unconfirmed");
+});

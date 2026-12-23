@@ -40,7 +40,11 @@ const CLAIM_VERB = /\b(refunded|cancel(l?ed)|booked|reserved|rescheduled|sent|em
 
 const ACTION_TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
 
-function unconfirmed(output: string, spans: AskSpan[], answer: AskSpan | undefined) {
+/** "It will be delivered on Friday", "it can be cancelled until noon": announced or possible, not claimed as done. */
+const NOT_YET = /\b(?:will|would|can|could|may|might|should|must|to|cannot|can't|won't)(?: \w+)? be(?: \w+)? (?:refunded|cancell?ed|booked|reserved|rescheduled|sent|emailed|delivered)\b/gi;
+
+function unconfirmed(answered: string, spans: AskSpan[], answer: AskSpan | undefined) {
+  const output = answered.replace(/[\u2018\u2019]/g, "'").replace(NOT_YET, "");
   if (!CLAIM_VERB.test(output)) return false;
   // A word a successful tool reported ("status: delivered") is a status the answer repeats, not an action it claims.
   // SDK model steps can carry a tool name. A final tool result can still confirm the action by name.

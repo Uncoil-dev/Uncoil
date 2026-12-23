@@ -29,7 +29,7 @@ export function SkipSetupLink({ projectId }: { projectId: string }) {
   }
 
   return (
-    <button type="button" onClick={skip} className="-my-3 inline-flex min-h-11 items-center font-mono text-[11px] uppercase tracking-[0.12em] !text-[#B8BEC9] underline-offset-4 outline-none hover:!text-[#E6E9EE] hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d]">
+    <button type="button" onClick={skip} className="-my-3 inline-flex min-h-11 items-center !text-[#E6E9EE] underline underline-offset-4 outline-none hover:!text-[#f4d44d] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d]">
       {failed ? "Could not skip. Try again" : "Skip setup"}
     </button>
   );

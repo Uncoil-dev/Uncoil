@@ -17,8 +17,7 @@ export default async function QuickstartPage({
       <SetupPage
         eyebrow="Setup"
         title="Send your first run"
-        purpose="Connect your agent in about two minutes. The page updates the moment Uncoil hears it."
-        actions={<SkipSetupLink projectId={projectId} />}
+        purpose={<>Connect your agent in about two minutes. The page updates the moment Uncoil hears it. <SkipSetupLink projectId={projectId} /></>}
         scene={<SetupScene kind="run" />}
       >
         <QuickstartGuide projectId={projectId} />

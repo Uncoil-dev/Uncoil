@@ -63,7 +63,7 @@ test("notes the start, clears the dashboard, saved copies and trace storage, swe
   assert.deepEqual(order(), ["recordErasure", "eraseRuns", "explanations", "cache", "storage", "eraseRuns", "storage", "explanations", "cache", "people", "recordErasure"]);
   const batches = logged("eraseRuns");
   assert.equal(batches.length, 31);
-  assert.deepEqual(batches[30], { projectId: "p1", runIds: [], sessionIds: ["s1"], sharedSessions: [{ sessionId: "s2" }], emptySessionsOnly: true });
+  assert.deepEqual(batches[30], { projectId: "p1", runIds: [], sessionIds: ["s1"], emptySessionsOnly: true });
   assert.deepEqual(batches.slice(0, 15).flatMap((batch) => batch.runIds), g.__erase.found.runs.map((run) => run.runId));
   assert.deepEqual([batches[0].sessionIds, batches[0].sharedSessions, batches[1].sessionIds], [["s1"], [{ sessionId: "s2" }], []]);
   const saved = { projectId: "p1", endUserIds: [], errorGroups: ["g1"] };

@@ -117,17 +117,19 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       while ((await convex.mutation(api.projectData.eraseRuns, batch)).hasMore);
     }
   };
-  // Late steps make a session's row again. It goes once more, unless someone has started a new run in it since.
+  // Late steps make a session's row again. It goes once more, unless someone has started a new run in it since. Shared
+  // sessions are not set again: the totals read before the deletion would undo steps the other person sent meanwhile.
   const eraseSessionsAgain = async () => {
-    for (let i = 0; i < Math.max(found.sessionIds.length, found.sharedSessions.length); i += BATCH) {
-      await convex.mutation(api.projectData.eraseRuns, { projectId: id, runIds: [], sessionIds: found.sessionIds.slice(i, i + BATCH), sharedSessions: found.sharedSessions.slice(i, i + BATCH), emptySessionsOnly: true });
+    for (let i = 0; i < found.sessionIds.length; i += BATCH) {
+      await convex.mutation(api.projectData.eraseRuns, { projectId: id, runIds: [], sessionIds: found.sessionIds.slice(i, i + BATCH), emptySessionsOnly: true });
     }
   };
   const endUserIds = subject.kind === "endUser" ? [...subject.values] : [];
   const record = async (started: boolean) => {
     for (const person of people) {
       const entry = { projectId: id, kind: subject.kind, subjectHash: person.hash!, runs: person.runs, steps: person.steps };
-      await convex.mutation(api.projectData.recordErasure, started ? { ...entry, started } : { ...entry, proof: sign(erasureProofText(entry)) ?? undefined });
+      const call = started ? { ...entry, started } : { ...entry, proof: sign(erasureProofText(entry)) ?? undefined };
+      await persist(() => convex.mutation(api.projectData.recordErasure, call));
     }
   };
   const references = people.map((person) => person.hash!);

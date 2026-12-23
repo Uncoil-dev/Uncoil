@@ -316,9 +316,18 @@ test("a topic build that read a run before it was deleted cannot save its summar
   const summary = { intent: "i", sentiment: "ok", outcome: "ok", issues: [] };
   await t.mutation(internal.topics.upsertSummaries, { projectId, summaries: [{ runId: "erased", ...summary }, { runId: "kept", ...summary }] });
   expect((await t.run((ctx) => ctx.db.query("traceSummaries").collect())).map((row) => row.runId)).toEqual(["kept"]);
-  const topic = { facet: "intent", description: "d", count: 1, share: 1 };
-  await t.mutation(internal.topics.replaceTopics, { projectId, topics: [{ ...topic, name: "from erased", sampleRunIds: ["kept", "erased"] }, { ...topic, name: "fine", sampleRunIds: ["kept"] }] });
-  expect((await t.run((ctx) => ctx.db.query("topics").collect())).map((row) => row.name)).toEqual(["fine"]);
+  // Topics quote every run they were made from, not only their examples, so a set made with a deleted run is refused.
+  const topics = [{ facet: "intent", name: "n", description: "d", count: 2, share: 1, sampleRunIds: ["kept"] }];
+  const save = (runIds: string[]) => t.mutation(api.topics.jobReplaceTopics, { jobSecret: "job", projectId, topics, runIds });
+  vi.stubEnv("UNCOIL_RETENTION_SECRET", "job");
+  try {
+    await expect(save(["kept", "erased"])).rejects.toThrow("deleted during the topic build");
+    expect(await t.run((ctx) => ctx.db.query("topics").collect())).toEqual([]);
+    await save(["kept"]);
+    expect(await t.run((ctx) => ctx.db.query("topics").collect())).toHaveLength(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 test("erasing one person's leftovers hits exactly their id: not a longer one, not one that contains it, not another project", async () => {

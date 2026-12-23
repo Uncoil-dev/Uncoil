@@ -528,6 +528,16 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
 
 // ─── Route handler ────────────────────────────────────────────────
 
+const countSpans = (resourceSpans: OtlpTracesExportRequest["resourceSpans"]) => resourceSpans.reduce(
+  (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
+  0,
+);
+
+const tooManySpans = () => Response.json(
+  { error: `A request can carry at most ${MAX_SPANS_PER_REQUEST} spans. Send smaller batches.`, code: "too_many_spans" },
+  { status: 413 },
+);
+
 async function handlePost(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
@@ -604,18 +614,11 @@ async function handlePost(request: NextRequest) {
   if (denied) return denied;
 
   body.resourceSpans = withoutHealthChecks(body.resourceSpans);
+  if (countSpans(body.resourceSpans) > MAX_SPANS_PER_REQUEST) return tooManySpans();
   const calls = await rememberCalls(body.resourceSpans, (traceId, change) => updateString(`otel-voice:${project._id}:${traceId}`, VOICE_CALL_TTL_SECONDS, change));
   body.resourceSpans = failUnanswered(readPipecatCalls(readLiveKitCalls(body.resourceSpans), calls), calls);
-  const requestedSpanCount = body.resourceSpans.reduce(
-    (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
-    0,
-  );
-  if (requestedSpanCount > MAX_SPANS_PER_REQUEST) {
-    return Response.json(
-      { error: `A request can carry at most ${MAX_SPANS_PER_REQUEST} spans. Send smaller batches.`, code: "too_many_spans" },
-      { status: 413 },
-    );
-  }
+  // The tool steps made from a call's messages count like any other step.
+  const requestedSpanCount = countSpans(body.resourceSpans);
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
   /** Set when storage failed on this exact export, so only spans that already counted can use it. */
   const paidKey = `ingest-paid:${project._id}:${bodyHash}`;

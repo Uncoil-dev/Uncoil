@@ -9,6 +9,8 @@ const ERROR_STATUS = 2;
 const toolRaised = (name: string) => `The function \`${name}\` failed and returned no result.`;
 /** What stands in for a result while the tool still runs. */
 const UNFINISHED = "IN_PROGRESS";
+/** Every request repeats the tools of the whole call, and only new ones become steps. */
+const MAX_TOOLS = 100;
 
 type Value = { stringValue?: string; intValue?: string | number; doubleValue?: number; boolValue?: boolean };
 type Attribute = { key: string; value: Value };
@@ -21,40 +23,71 @@ type ResourceSpans<S> = { resource?: { attributes?: Attribute[] }; scopeSpans?: 
 type Json = Record<string, unknown>;
 type ToolCall = { id: string; name: string; input: string; output?: string };
 
+/** What a developer can set on the call to name its session. Pipecat's own id is random unless they pass one. */
+const SESSION_KEYS = ["session.id", "ai.session.id", "gen_ai.conversation.id"];
+
 const valueOf = (attributes: Attribute[] | undefined, key: string) => attributes?.find((attribute) => attribute.key === key)?.value;
 const textOf = (span: Span, key: string) => valueOf(span.attributes, key)?.stringValue ?? "";
 const attribute = (key: string, stringValue: string): Attribute => ({ key, value: { stringValue } });
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
+const isObjectList = (value: unknown): value is Json[] => Array.isArray(value) && value.every(isObject);
 const asText = (value: unknown) => (typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value));
 
-/**
- * Reads the messages of a model request. Pipecat reports them in the format of the provider: OpenAI, Anthropic, Gemini
- * or Bedrock. Tool results come back with the call they answer.
- */
-function readMessages(json: string): { messages: { role: string; content: string }[]; tools: ToolCall[] } | undefined {
-  let parsed: unknown;
+/** A tool's own result. Gemini wants it inside `{ value }` and Bedrock in a list of parts. */
+function resultText(result: unknown): string {
+  if (isObject(result) && Object.keys(result).length === 1 && "value" in result) return asText(result.value);
+  if (isObjectList(result) && result.length > 0) return result.map((part) => asText(part.text ?? part.json ?? part)).join("\n");
+  return asText(result);
+}
+
+/** What Pipecat writes for a tool that runs beside the conversation: first that it runs, later its result. */
+function backgroundTool(text: string): { tool_call_id?: unknown; status?: unknown; result?: unknown } | undefined {
+  if (!text.startsWith("{") || !text.includes('"async_tool"')) return undefined;
+  const payload: unknown = JSON.parse(text);
+  return isObject(payload) && payload.type === "async_tool" ? payload : undefined;
+}
+
+type Conversation = { messages: { role: string; content: string }[]; tools: ToolCall[] };
+
+/** The messages of a model request, or undefined when they are in a format this does not know. */
+function readMessages(json: string): Conversation | undefined {
   try {
-    parsed = JSON.parse(json);
+    return readKnownMessages(JSON.parse(json));
   } catch {
     return undefined;
   }
-  if (!Array.isArray(parsed) || !parsed.every(isObject)) return undefined;
+}
+
+/**
+ * Pipecat reports messages in the format of the provider: OpenAI, Anthropic, Gemini or Bedrock. Tool results come back
+ * with the call they answer.
+ */
+function readKnownMessages(parsed: unknown): Conversation | undefined {
+  if (!isObjectList(parsed) || !parsed.every((message) => typeof message.role === "string")) return undefined;
   const tools = new Map<string, ToolCall>();
   const called = (id: unknown, name: unknown, input: unknown) => {
     const call = { id: asText(id), name: asText(name), input: asText(input) };
     tools.set(call.id, call);
     return `${call.name}(${call.input})`;
   };
-  const answered = (id: unknown, output: unknown) => {
+  const answered = (id: unknown, result: unknown): string => {
+    const output = resultText(result);
+    const background = backgroundTool(output);
+    if (background) return background.status === "finished" ? answered(background.tool_call_id, background.result) : UNFINISHED;
     const call = tools.get(asText(id));
-    if (call) call.output = asText(output);
-    return asText(output);
+    if (call && output !== UNFINISHED) call.output = output;
+    return output;
   };
   const messages = parsed.map((message) => {
-    let role = asText(message.role) || "user";
+    let role = asText(message.role);
     const texts: string[] = [];
+    const say = (text: string) => {
+      const background = backgroundTool(text);
+      if (background) role = "tool";
+      texts.push(background ? answered(background.tool_call_id, text) : text);
+    };
     if (role === "tool") texts.push(answered(message.tool_call_id, message.content));
-    else if (typeof message.content === "string") texts.push(message.content);
+    else if (typeof message.content === "string") say(message.content);
     const parts = Array.isArray(message.content) && role !== "tool" ? message.content : Array.isArray(message.parts) ? message.parts : [];
     for (const part of parts.filter(isObject)) {
       const use = part.type === "tool_use" ? part : part.toolUse ?? part.function_call;
@@ -63,7 +96,7 @@ function readMessages(json: string): { messages: { role: string; content: string
       else if (isObject(result)) {
         role = "tool";
         texts.push(answered(result.id ?? result.tool_use_id ?? result.toolUseId, result.content ?? result.response));
-      } else if (typeof part.text === "string") texts.push(part.text);
+      } else if (typeof part.text === "string") say(part.text);
     }
     for (const call of Array.isArray(message.tool_calls) ? message.tool_calls.filter(isObject) : []) {
       if (isObject(call.function)) texts.push(called(call.id, call.function.name, call.function.arguments));
@@ -78,8 +111,8 @@ function turnSummary(span: Span): string {
   const seconds = valueOf(span.attributes, "turn.user_bot_latency_seconds")?.doubleValue;
   return [
     seconds === undefined ? "" : `The agent answered after ${seconds.toFixed(1)} s.`,
-    // A turn that was still open when the call ended is marked as interrupted too.
-    valueOf(span.attributes, "turn.was_interrupted")?.boolValue && !valueOf(span.attributes, "turn.ended_by_conversation_end")?.boolValue ? "The turn was interrupted." : "",
+    // Pipecat marks a turn that was still open when the call ended as interrupted too.
+    valueOf(span.attributes, "turn.was_interrupted")?.boolValue ? "The turn was cut short by the caller or by the end of the call." : "",
   ].filter(Boolean).join(" ");
 }
 
@@ -94,7 +127,7 @@ function inCommonTerms<S extends Span>(span: S, service: string): S {
     // The speech model writes no answer, so it is not the model of that step.
     if (isSpeech && item.key === "gen_ai.request.model") return [{ ...item, key: "pipecat.speech_model" }];
     if (item.key === "metrics.ttfb" && !isSpeech) return [{ key: "ai.ttft_ms", value: { doubleValue: Math.round(Number(item.value?.doubleValue ?? 0) * 1000) } }];
-    if (item.key === "conversation.id") return [{ ...item, key: "gen_ai.conversation.id" }];
+    if (item.key === "conversation.id" && span.name === "conversation" && !SESSION_KEYS.some((key) => valueOf(span.attributes, key))) return [{ ...item, key: "session.id" }];
     return [item];
   });
   const add = (key: string, value: string) => value && attributes.push(attribute(key, value));
@@ -110,7 +143,7 @@ function inCommonTerms<S extends Span>(span: S, service: string): S {
     add("output.value", turnSummary(span));
   }
   // The run is named after the service, so several agents do not all read "conversation".
-  if (span.name === "conversation" && service && service !== "pipecat" && !service.startsWith("unknown_service")) add("uncoil.trace.name", service);
+  if (span.name === "conversation" && !textOf(span, "uncoil.trace.name") && service && service !== "pipecat" && !service.startsWith("unknown_service")) add("uncoil.trace.name", service);
   return { ...span, attributes };
 }
 
@@ -139,9 +172,9 @@ const isPipecat = (scope?: { name?: string }) => PIPECAT_SCOPES.has(scope?.name 
 export const pipecatTraces = (resourceSpans: ResourceSpans<Span>[]) =>
   new Set(resourceSpans.flatMap((resource) => resource.scopeSpans ?? []).filter(({ scope }) => isPipecat(scope)).flatMap(({ spans }) => spans ?? []).map((span) => span.traceId));
 
-/** The finished tool calls a model request of Pipecat was told about, from the whole call so far. */
+/** The newest finished tool calls a model request of Pipecat was told about. */
 export const toolsToldTo = (span: Span): ToolCall[] =>
-  span.name === "llm" ? (readMessages(textOf(span, "input"))?.tools ?? []).filter(({ id, output }) => id && output !== undefined && output !== UNFINISHED) : [];
+  span.name === "llm" ? (readMessages(textOf(span, "input"))?.tools ?? []).filter(({ id, output }) => id && output !== undefined).slice(-MAX_TOOLS) : [];
 
 /** Makes the steps of a Pipecat call readable: what was said, what the model was asked, and the tools it used. */
 export function readPipecatCalls<S extends Span, T extends ResourceSpans<S>>(resourceSpans: T[], memory: CallMemory): T[] {

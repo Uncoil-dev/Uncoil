@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { dismissOnboarding } from "@/lib/onboarding-client-state";
+import { useMutation } from "convex/react";
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
 
 async function call(projectId: string, method: "POST" | "DELETE") {
   const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sample-data`, { method });
@@ -26,9 +28,10 @@ function useSampleAction(projectId: string, method: "POST" | "DELETE", onDone: (
 
 /** Fills an empty project with clearly labelled sample runs so the dashboard shows something before the first real trace. */
 export function LoadSampleDataButton({ projectId, onDone }: { projectId: string; onDone: () => void }) {
+  const updateProgress = useMutation(api.projects.updateOnboardingProgress);
   const { busy, error, run } = useSampleAction(projectId, "POST", () => {
     // They chose to look around first, so the dashboard opens on the sample runs and not on the setup guide.
-    dismissOnboarding();
+    void updateProgress({ projectId: projectId as Id<"projects">, dismissed: true }).catch(() => undefined);
     onDone();
   });
   return (

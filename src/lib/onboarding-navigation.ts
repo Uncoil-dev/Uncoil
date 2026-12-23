@@ -61,9 +61,9 @@ export function needsSetup(project: { apiKeyLastUsedAt: number | null; onboardin
   return project.apiKeyLastUsedAt === null && project.onboardingDismissedAt === null && !dismissedLocally;
 }
 
-/** Where the dashboard opens a project: the setup guide until its key has sent data, then Tracing. */
-export function homePathForProject(project: Parameters<typeof needsSetup>[0] & { _id: string }, dismissedLocally: boolean) {
-  return `/dashboard/${project._id}/${needsSetup(project, dismissedLocally) ? "quickstart" : "tracing"}`;
+/** Where the dashboard opens a project: Tracing, or the setup guide while nothing has arrived and the person is an admin, who can connect it. */
+export function homePathForProject(project: Parameters<typeof needsSetup>[0] & { _id: string }, dismissedLocally: boolean, canAdmin: boolean) {
+  return `/dashboard/${project._id}/${canAdmin && needsSetup(project, dismissedLocally) ? "quickstart" : "tracing"}`;
 }
 
 /** Where "Continue setup" goes for a project's saved onboarding step. The old waiting page folds into the install step. */

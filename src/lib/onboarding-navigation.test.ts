@@ -152,12 +152,16 @@ describe("homePathForProject", () => {
   const project = { _id: "p1", apiKeyLastUsedAt: null, onboardingDismissedAt: null };
 
   it("brings someone who never connected back to the setup guide", () => {
-    expect(homePathForProject(project, false)).toBe("/dashboard/p1/quickstart");
+    expect(homePathForProject(project, false, true)).toBe("/dashboard/p1/quickstart");
   });
 
   it("opens Tracing once the key has sent data, or when setup was skipped here or on another computer", () => {
-    expect(homePathForProject({ ...project, apiKeyLastUsedAt: 1 }, false)).toBe("/dashboard/p1/tracing");
-    expect(homePathForProject(project, true)).toBe("/dashboard/p1/tracing");
-    expect(homePathForProject({ ...project, onboardingDismissedAt: 1 }, false)).toBe("/dashboard/p1/tracing");
+    expect(homePathForProject({ ...project, apiKeyLastUsedAt: 1 }, false, true)).toBe("/dashboard/p1/tracing");
+    expect(homePathForProject(project, true, true)).toBe("/dashboard/p1/tracing");
+    expect(homePathForProject({ ...project, onboardingDismissedAt: 1 }, false, true)).toBe("/dashboard/p1/tracing");
+  });
+
+  it("does not send a teammate who cannot connect the project to the setup guide", () => {
+    expect(homePathForProject(project, false, false)).toBe("/dashboard/p1/tracing");
   });
 });

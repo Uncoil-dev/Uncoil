@@ -9,11 +9,12 @@ import { HubPage } from "@/components/dashboard/hub/hub-page";
 import { DomainJoinOffer } from "@/components/dashboard/domain-join";
 import { LatePaymentNotice } from "@/components/dashboard/late-payment-notice";
 import { NoProjectStart } from "@/components/dashboard/no-project-start";
+import { useProjectAccess } from "@/components/dashboard/project-access";
 import { api } from "convex/_generated/api";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { hasDismissedOnboarding } from "@/lib/onboarding-client-state";
-import { homePathForProject } from "@/lib/onboarding-navigation";
+import { homePathForProject, needsSetup } from "@/lib/onboarding-navigation";
 import { resolveHomeProject } from "@/lib/project-gate-state";
 
 import { readLocalStorage, removeLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
@@ -30,6 +31,11 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
     isAuthenticated ? {} : "skip",
   );
 
+  // Only a project that still needs setup depends on the role, so everyone else goes straight on.
+  const only = projects?.length === 1 && !showHub ? projects[0] : undefined;
+  const waiting = Boolean(only && needsSetup(only, hasDismissedOnboarding()));
+  const access = useProjectAccess(only && waiting ? only._id : "");
+
   useEffect(() => {
     if (auth.status === "unauthenticated") {
       router.replace(`/sign-in?redirect_url=${encodeURIComponent("/dashboard")}`);
@@ -43,11 +49,11 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
     );
     if (forgetStored) removeLocalStorage(LAST_PROJECT_STORAGE_KEY);
     const project = projects.find((candidate) => candidate._id === projectId);
-    if (!project) return;
+    if (!project || (waiting && !access.known)) return;
 
     writeLocalStorage(LAST_PROJECT_STORAGE_KEY, project._id);
-    router.replace(homePathForProject(project, hasDismissedOnboarding()));
-  }, [auth.status, projects, router, showHub]);
+    router.replace(homePathForProject(project, hasDismissedOnboarding(), access.canAdmin));
+  }, [auth.status, projects, router, showHub, waiting, access.known, access.canAdmin]);
 
   if (auth.status === "error") {
     return <ConvexAuthState mode="error" redirectPath="/dashboard" />;

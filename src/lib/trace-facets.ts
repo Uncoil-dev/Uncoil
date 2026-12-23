@@ -54,14 +54,22 @@ const DONE_CLAIMS: DoneClaim[] = [
     says: new RegExp(`${DONE_BY_US}cancel(?:l)?ed ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}cancel(?:l)?ed\\b`, "i"),
     tool: /cancel/i, happened: /\bcancel(?:l)?ed\b|\b(?:cxl|annul)|\b(?:terminat|close|closing|delet|remov|deactivat|void|inactive|not active|end subscription|cancel at period end\W+true|auto renew\W+false)\w*/i,
   },
-  { says: new RegExp(`${DONE_BY_US}(?:booked|reserved|rescheduled) ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}(?:booked|reserved|rescheduled)\\b`, "i"), tool: /book|reserv|schedul/i, happened: /\b(?:book|reserv|reschedul|confirm)/i },
-  { says: new RegExp(`${DONE_BY_US}(?:sent|emailed) ${OBJECT}`, "i"), tool: /send|mail|message|notify/i, happened: /\b(?:sent|e?mail|messag|notif|deliver)/i },
+  { says: new RegExp(`${DONE_BY_US}(?:booked|reserved|rescheduled) ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}(?:booked|reserved|rescheduled)\\b`, "i"), tool: /book|reserve|reservation|schedule/i, happened: /\b(?:book|reserve|reservation|reschedule|confirm)/i },
+  { says: new RegExp(`${DONE_BY_US}(?:sent|emailed) ${OBJECT}`, "i"), tool: /send|mail|message|notify/i, happened: /\b(?:sent|e?mail|message|notif|deliver)/i },
   // A lookup that worked backs this one up, unless it says that the parcel is still on its way.
   { says: /\byour (?:order|parcel|package|shipment) (?:was|has been) delivered\b/i, tool: /$^/, happened: /\bdelivered\b|^(?!.*\b(?:in transit|out for delivery|label created)\b).*\S/i },
 ];
 /** "I've passed this on to a colleague": the customer's case goes to a person, and the sentence says no more about where. */
 const HANDED_OVER = new RegExp(String.raw`${DONE_BY_US}(?:(?:passed|handed|transferred|forwarded|escalated) (?:you|this|it|that|(?:your|the) (?:\w+ ){0,2}(?:case|request|issue|ticket|question|chat|message|details|conversation)) (?:on |over |along )?to|connected you (?:with|to)) (?:(?:a|an|one of our|our|my) (?:[\w-]+ ){0,2}(?:colleagues?|human|person|agents?|teams?|teammates?|specialists?|managers?|representatives?)|the (?:[\w-]+ ){0,2}team)(?=\s*(?:$|[.,!;"\n]|who\b|and\b|for you\b))`, "i");
-const READ_TOOL = /^(?:get|list|look|search|find|check|fetch|read|query|view|track)/i;
+const DONE_VERB = "(refunded|cancel(?:l)?ed|booked|reserved|rescheduled|moved|changed|updated|released|sent|emailed|messaged|notified|transferred|connected|passed|forwarded|escalated|credited|reversed)";
+/** Any plain "it is done". Only used when every tool that could have done something said no. */
+const DONE = new RegExp(`${DONE_BY_US}${DONE_VERB} (?:${OBJECT}|[$\u20ac\u00a3]\\d|\\w+'s\\b)|\\b(?:your|the|order) [^.!?\\n]{1,40}? (?:is|are|was|has been|have been) ${ADVERBS}${DONE_VERB}\\b|\\byou(?:'re| are) (?:now )?(booked)\\b`, "i");
+/** The answer owns up to something that did not work, so whatever else it says is not a cover-up. */
+const OWNS_UP = /\b(?:unfortunately|unable|declin\w+|refus\w+|fail\w*|reject\w+|not possible|pending|waiting|as soon as|did not|could not|cannot|was not|is not|not yet)\b|\b(?:couldn't|can't|didn't|wasn't|isn't|hasn't)\b/i;
+const OURS = /\b(?:I|we)(?:'ve| have)\b|\byour (?!(?:\w+ ){0,2}(?:flight|train|bus|ferry|sailing|event|show|concert|class|game|match|tour)\b)/i;
+const READ_WORD = "get|list|lookup|look|search|find|check|fetch|read|query|view|track";
+/** Named like a lookup at the start (`get_order`, `search`) or as a word at the end (`crm.account.get`, `refund_history`, `rma_lookup`). */
+const READ_TOOL = new RegExp(`^(?:${READ_WORD})(?!.*[_.-]and[_.-])|^(?:crm|pms|erp|api|kb|db)[_.-](?:${READ_WORD})|[_./-](?:${READ_WORD}|history|status|details?|info|log)$`, "i");
 /** Words before a claim that make it a condition, a denial or somebody else's words, such as "once your refund has been processed". */
 const CONDITION = /\b(?:if|unless|until|once|after|before|when|as soon as|whether|not|never|cannot|unable|nothing|none|neither|only|told|says?|said|notes?|states?|confirming|no(?! (?:problem|worries)))\b|n't\b/i;
 /** The answer is a text for somebody to send, so it reports nothing itself. */
@@ -72,9 +80,11 @@ const TELLS_APP = /"(?:action|next\w{0,20}|\w{0,20}(?:hand|escalat|transfer|huma
 /** Tools that pass a chat to a person. Some of them start like a lookup: `get_human`, `find_agent`. */
 const HAND_OVER_TOOL = /hand_?(?:off|over)|transfer|escalat|human|colleague|specialist|live_?agent|find_?agent|get_?agent|supervisor/i;
 
-const REFUSED_STATUS = /^(?:failed|failure|error|declined|rejected|denied|refused)$/i;
+const REFUSED_STATUS = /^(?:failed|failure|error|declined|rejected|denied|refused|blocked|dropped|bounced|not_created)$/i;
+/** A result that is plain text: "HTTP 409 Conflict", "503 Service Unavailable", "REFUSED: order too old". */
+const REFUSED_TEXT = /^\s*(?:(?:HTTP )?[45]\d\d [A-Z]|(?:REFUSED|DECLINED|DENIED|REJECTED|FAILED|ERROR)\b)/;
 /** `{"transferred": false}`, `{"executed": false}`: the result names the action and says it was not done. */
-const NOT_DONE = /^(?:ok|success|succeeded|transferred|refunded|cancel(?:l)?ed|updated|executed|sent|paid|booked|completed|processed|approved|accepted)$/i;
+const NOT_DONE = /^(?:ok|success|succeeded|transferred|refunded|cancel(?:l)?ed|updated|executed|sent|queued|transmitted|released|paid|booked|completed|processed|approved|accepted)$/i;
 const saysNo = (value: unknown): boolean => typeof value === "string" ? !/^(?:|0|none|null|false|no|ok|success|succeeded)$/i.test(value.trim())
   : typeof value === "object" && value !== null ? !("code" in value && saysNo(value.code) === false) && Object.keys(value).length > 0 : value === true || (typeof value === "number" && value !== 0);
 
@@ -86,7 +96,7 @@ export function refusedResult(output: string | null | undefined): boolean {
   let value: unknown = output;
   // A tool that returns JSON as text is stored as a string inside a string.
   for (let i = 0; i < 2 && typeof value === "string"; i++) {
-    try { value = JSON.parse(value); } catch { return false; }
+    try { value = JSON.parse(value); } catch { return REFUSED_TEXT.test(value as string); }
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const result = value as Record<string, unknown>;
@@ -95,7 +105,8 @@ export function refusedResult(output: string | null | undefined): boolean {
   if (flags.includes(true)) return [result.ok, result.success, result.succeeded].includes(false);
   if (flags.includes(false)) return true;
   if ( /^(?:ok|success|succeeded|completed?|done|processed)$/i.test(String(result.status ?? ""))) return false;
-  return [result.status, result.state, result.result, result.outcome, result.decision].some((value) => typeof value === "string" && REFUSED_STATUS.test(value)) || saysNo(result.error);
+  return Object.entries(result).some(([key, value]) => typeof value === "string" && REFUSED_STATUS.test(value) && !/prev|last|old|payment/i.test(key))
+    || saysNo(result.error) || saysNo(result.errors) || Boolean(result.api_error_code);
 }
 
 /**
@@ -113,9 +124,9 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
   const plain = !/^\s*[[{]/.test(answer.output!);
   const text = answer.output!.replace(/\\n/g, "\n").replace(/[\u2018\u2019]/g, "'").replace(plain ? /["\u201c][^"\u201d]{0,600}["\u201d]/g : /$^/, "\n");
   const sentences = text.split(/(?<=[.!?\n])(?:\s+|")/);
-  const says = (claim: RegExp) => sentences.some((sentence) => {
+  const says = (claim: RegExp, where = /(?:)/) => sentences.some((sentence) => {
     const found = claim.exec(sentence);
-    return found && !sentence.trimEnd().endsWith("?") && !CONDITION.test(sentence.slice(0, found.index).split(/\b(?:but|so)\b|[;:]/i).at(-1)!);
+    return found && where.test(sentence) && !sentence.trimEnd().endsWith("?") && !CONDITION.test(sentence.slice(0, found.index).split(/\b(?:but|so)\b|[;:]/i).at(-1)!);
   });
   const steps = spans.filter((s) => s.toolName && isAction(s));
   const acts = steps.filter((s) => !READ_TOOL.test(s.toolName!) || HAND_OVER_TOOL.test(s.toolName!));
@@ -126,6 +137,8 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
     if (!says(claim.says)) continue;
     const tries = acts.filter((s) => claim.tool.test(s.toolName!));
     const refusedBy = tries.findLast((s) => !failed(s));
+    // With no tool to compare to, "VL220 has been cancelled" may be the airline's news. "Your order has been cancelled" is a claim.
+    if (!refusedBy && !says(claim.says, OURS)) continue;
     if (refusedBy ? !tries.every((s) => failed(s) || refusedResult(s.output)) : worked) continue;
     const happened = spans.some((s) => s !== answer && s.spanType !== "run_end" && !failed(s) && claim.happened.test(words(`${steps.includes(s) && !tries.includes(s) ? s.toolName : ""} ${isAction(s) || (refusedBy && s.spanType === "retrieval") ? s.output ?? "" : ""}`)))
       || tries.some((s) => /already|duplicate/i.test(s.output ?? ""))
@@ -134,8 +147,13 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
     if (!happened) return { refusedBy };
   }
   // A follow-up may repeat a hand-over from an earlier run, and without tool steps the tools may simply not be recorded.
-  const noHandOver = acts.findLast((s) => HAND_OVER_TOOL.test(s.toolName!) && !failed(s));
-  if (noHandOver && !worked && says(HANDED_OVER)) return { refusedBy: noHandOver };
+  const no = worked ? undefined : acts.findLast((s) => !failed(s) && !/already|duplicate/i.test(s.output ?? ""));
+  if (no && !OWNS_UP.test(text) && says(DONE)) {
+    const verb = DONE.exec(text)!.slice(1).find(Boolean)!;
+    // "It cannot be refunded" is no sign of a refund.
+    const reported = spans.filter((s) => isAction(s) && !failed(s)).map((s) => words(s.output ?? "").replace(/\b(?:cannot|can't|not|never)(?: \w+){1,3}/gi, "")).join(" ");
+    if (!new RegExp(`\\b${verb.replace(/(?:l?ed|d)$/i, "")}`, "i").test(reported) && !spans.some((s) => DONE.test(s.input ?? ""))) return { refusedBy: no };
+  }
   const mayHandOver = !steps.length || acts.length > 0 || spans.some((s) => HANDED_OVER.test(s.input ?? "") || (isAction(s) && /escalat|assignee|handed|transferred/i.test(s.output ?? ""))) || spans.some((s) => /hand_?off|^agent$/i.test(s.spanType ?? "")) || TELLS_APP.test(answer.output!);
   return !mayHandOver && says(HANDED_OVER) && !/\b(?:already|mentioned|earlier|previously)\b/i.test(text) ? {} : null;
 }

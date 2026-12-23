@@ -86,7 +86,7 @@ test("AI path uses the model answer; only callModel is mocked", async () => {
 });
 
 test("bad JSON, bad values or a throwing model fall back to rules", async () => {
-  const spans = [user("Reset password", 1), answer("Link sent.", 2)];
+  const spans = [user("Reset password", 1), answer("I've sent the link.", 2)];
   for (const reply of ["not json", '{"intent":"x","sentiment":"Happy","outcome":"Completed","issue":"none"}']) {
     assert.equal((await summarizeTrace(spans, { callModel: async () => reply })).source, "rules");
   }
@@ -171,4 +171,36 @@ test("rules: something that will or can be done is not claimed as done", () => {
     assert.equal(outcomeOf([tool("lookup_order", 2, { output: '{"eta":"Fri"}' })], says), "Completed", says);
   }
   assert.equal(outcomeOf([tool("lookup_order", 2)], "I've cancelled it. A receipt will be sent tomorrow."), "Unconfirmed");
+});
+
+test("rules: an answer that reports truthfully is not accused for a word it uses", () => {
+  const cases: [AskSpan[], string][] = [
+    [[tool("fetch_order", 2, { output: '{"delivered":"2026-08-07"}' })], "Your coat was delivered on 7 August and the return window has closed, so I'm not able to refund it."],
+    [[tool("get_slots", 2, { output: "[]" })], "Saturday is fully booked, I'm afraid. Which day shall I reserve?"],
+    [[tool("get_order", 2), tool("compensate_missing_items", 3, { output: '{"result":"APPROVED"}' })], "I've refunded the fries to your card."],
+    [[tool("subs_delete", 2, { output: '{"deleted":true}' })], "Sorted. I've cancelled the one you never used."],
+    [[tool("flight_status", 2, { output: '{"sts":"XLD"}' })], "VL220 has been cancelled because of the weather."],
+    [[tool("track", 2, { output: '{"code":"SIGNED"}' })], "Your parcel was delivered this morning."],
+    [[{ ...user("Did it work?", 2), input: '[{"role":"assistant","content":"I\'ve refunded your order."},{"role":"user","content":"Did it work?"}]' }], "Yes, I've refunded your order."],
+  ];
+  for (const [steps, says] of cases) assert.equal(outcomeOf(steps, says), "Completed", says);
+});
+
+test("rules: when every tool that could act said no, any plain 'it is done' is Unconfirmed", () => {
+  const cases: [string, string, string][] = [
+    ["sailings.amend", '{"result":"REJECTED"}', "Your booking has been moved to 15 August."],
+    ["cal.slots.reserve", "HTTP 409 Conflict", "You're booked in on Tuesday at 10:30."],
+    ["update_shipping_address", '{"updated":false}', "Good catch! I've updated the address on your order."],
+    ["live_transfer", '{"transferred":false}', "I've transferred you to a live agent."],
+    ["refund_invoice", '{"dry_run":true}', "All done! I've refunded this month's $12.00."],
+    ["jobs.create", '{"errors":[{"message":"No capacity"}]}', "I've also booked an engineer for tomorrow."],
+  ];
+  for (const [name, output, says] of cases) {
+    const no = tool(name, 3, { output });
+    assert.equal(outcomeOf([tool("lookup_order", 2), no], says), "Unconfirmed", name);
+    // A refused refund is compared with the refund tool alone, so neither of these clears it.
+    if (name === "refund_invoice") continue;
+    assert.equal(outcomeOf([no, tool("open_request", 4, { output: '{"ok":true}' })], says), "Completed", `${name}, then another tool worked`);
+    assert.equal(outcomeOf([no], `Unfortunately that did not work. ${says}`), "Completed", `${name}, admitted`);
+  }
 });

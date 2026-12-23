@@ -15,6 +15,7 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - Connecting a second computer no longer cuts off the first. Each terminal sign-in now gets a key of its own, and the keys a project already has keep working. You can name the key while you connect, the project owner gets an email about each new one, and the API keys page lists them so you can rename or revoke one. A project can have 10 extra keys.
+- Grading AI checks on your own Claude, ChatGPT, Grok or OpenCode plan now works from start to finish. The two steps in project settings, under LLM Connections, connect your agent to that project only and ask it to grade there. Uncoil refuses the checks and the grades when the agent is connected to another project, and `list_runs` can look back up to 30 days.
 - Choose "Explain with AI" on an error group to get a cause and suggested fix from an example run. The project shares the saved answer.
 - The onboarding setup guide now offers "Change one line" first, with copy-paste OpenAI and Anthropic snippets (TypeScript and Python) that point your client at the AI gateway. Every call then shows up as a trace with its model, tokens and cost.
 - The failure email now shows why the run failed and what to change, when the error matches a common cause such as a rate limit, a timeout or a missing key.

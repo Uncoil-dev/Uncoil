@@ -38,7 +38,7 @@ it("names the problem with the own key and does not switch to Uncoil's", async (
 
 it("says when Uncoil's AI is used up for the day", async () => {
   Object.assign(state, { own: null, status: 429 });
-  expect((await ask("Which order was it?")).body.answer).toMatch(/limit for today.*connect your own model key/);
+  expect((await ask("Which order was it?")).body.answer).toMatch(/Uncoil.s AI has run out for today.*connect your own model key/);
 });
 
 it("keeps typed questions a Pro feature", async () => {

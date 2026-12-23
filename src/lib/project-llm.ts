@@ -21,6 +21,9 @@ const UNREADABLE = `This project has its own AI connection, but we can't open it
 const BAD_ADDRESS = `This project has its own AI connection, but we can't call its address. ${ADD_AGAIN}`;
 const NOT_CHECKED = "We couldn't check whether this project has its own AI connection, so nothing was sent to any AI. Try again in a moment. If it keeps happening, check LLM Connections in Project settings.";
 
+/** The lookup itself failed, so it is not known whether the project has a connection. Worth another try, unlike one that can't be used. */
+export class ConnectionNotCheckedError extends Error {}
+
 /**
  * The project's own default model connection, or null when it has none, so callers use the platform key.
  * Throws a sentence for the person when there is one that can't be used, or when that can't be told: the
@@ -29,7 +32,7 @@ const NOT_CHECKED = "We couldn't check whether this project has its own AI conne
 export async function getProjectLlm(convex: ConvexHttpClient, projectId: string, forJob = false): Promise<ProjectLlm | null> {
   const args = { projectId: projectId as Id<"projects">, jobSecret: connectionJobSecret() };
   // Background jobs have no signed-in user, so they read the connection with the job secret alone.
-  const secret = await (forJob ? convex.query(api.topics.jobGetConnection, args) : convex.query(api.llmConnections.getDefaultSecret, args)).catch((error: unknown) => refuse(NOT_CHECKED, error));
+  const secret = await (forJob ? convex.query(api.topics.jobGetConnection, args) : convex.query(api.llmConnections.getDefaultSecret, args)).catch((error: unknown) => refuse(new ConnectionNotCheckedError(NOT_CHECKED), error));
   if (!secret) return null;
   const key = connectionKey();
   if (!key) return refuse(UNREADABLE, "UNCOIL_CONNECTION_KEY is not set");
@@ -40,9 +43,9 @@ export async function getProjectLlm(convex: ConvexHttpClient, projectId: string,
   return { apiKey, baseUrl: address.url, model: connectionModel(secret.provider, secret.defaultModel), provider: secret.provider };
 }
 
-function refuse(message: string, cause: unknown): never {
+function refuse(problem: string | Error, cause: unknown): never {
   console.warn("Project model connection could not be used:", cause instanceof Error ? cause.message : cause);
-  throw new Error(message);
+  throw typeof problem === "string" ? new Error(problem) : problem;
 }
 
 export { chatUrl } from "./llm-providers.ts";

@@ -25,7 +25,7 @@ register("data:text/javascript," + encodeURIComponent(hooks));
 
 const g = globalThis as unknown as { __decrypts: unknown[][]; __decryptError: unknown };
 g.__decrypts = [];
-const { chatUrl, connectionKey, getProjectLlm } = await import("./project-llm.ts");
+const { ConnectionNotCheckedError, chatUrl, connectionKey, getProjectLlm } = await import("./project-llm.ts");
 
 type Client = Parameters<typeof getProjectLlm>[0];
 const fakeClient = (query: (...args: unknown[]) => Promise<unknown>) => ({ query }) as unknown as Client;
@@ -89,13 +89,13 @@ test("getProjectLlm keeps a null default model", async () => {
 });
 
 test("getProjectLlm stops, without the raw error, when the lookup fails", async () => {
-  await assert.rejects(getProjectLlm(fakeClient(async () => { throw new Error("boom"); }), "p1"), (error: Error) => /couldn't check/.test(error.message) && !error.message.includes("boom"));
+  await assert.rejects(getProjectLlm(fakeClient(async () => { throw new Error("boom"); }), "p1"), (error: Error) => error instanceof ConnectionNotCheckedError && /couldn't check/.test(error.message) && !error.message.includes("boom"));
   assert.deepEqual(warnings[0], ["Project model connection could not be used:", "boom"]);
 });
 
 test("getProjectLlm stops when the saved key can't be opened, including non-Error throws", async () => {
   g.__decryptError = "bad-cipher";
-  await assert.rejects(getProjectLlm(fakeClient(async () => secret), "p1"), /can't open its key/);
+  await assert.rejects(getProjectLlm(fakeClient(async () => secret), "p1"), (error: Error) => !(error instanceof ConnectionNotCheckedError) && /can't open its key/.test(error.message));
   assert.equal(warnings[0][1], "bad-cipher");
 });
 

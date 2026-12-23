@@ -3,7 +3,7 @@ import { spawn } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
-import { loadUncoilEnv } from "./env-file";
+import { decodeEnvFile, loadUncoilEnv } from "./env-file";
 
 export { loadUncoilEnv };
 
@@ -168,7 +168,7 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
         return { ok: false, message: "Could not read the key Uncoil sent. Run the command again." };
       }
       const target = path.resolve(cwd, envFile);
-      const before = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
+      const before = fs.existsSync(target) ? decodeEnvFile(fs.readFileSync(target)) : "";
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, upsertEnv(before, { [KEY_NAME]: apiKey, [PROJECT_ID_NAME]: String(polled.data.projectId), [REGION_NAME]: region === "us" ? "us" : undefined }), { mode: 0o600 });
       const ignored = ensureGitignored(path.dirname(target), envFile);

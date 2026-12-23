@@ -21,6 +21,7 @@ import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from ._env_file import MASKED_KEY_FIX as _MASKED_KEY_FIX, is_masked_key as _is_masked_key, read_env_text as _read_env_text, where_env_was_looked_for as _where_env_was_looked_for
 from .region import region_of_host
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, count_step, _limit as _current_limit
@@ -479,9 +480,8 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
     """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read."""
     for name in (".env.local", ".env"):
         try:
-            with open(os.path.join(cwd or os.getcwd(), name), encoding="utf-8") as handle:
-                lines = handle.read().splitlines()
-        except (OSError, UnicodeDecodeError):
+            lines = _read_env_text(os.path.join(cwd or os.getcwd(), name)).splitlines()
+        except OSError:
             continue
         for line in lines:
             match = re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
@@ -540,7 +540,7 @@ class UncoilClient:
         self.api_key = (api_key or (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")) or "").strip() if enabled else ""
         if enabled and not self.api_key:
             # Without a key the client records nothing, so tracing never stops the app from running.
-            self._report(UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass api_key=... to UncoilClient, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard."))
+            self._report(UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass api_key=... to UncoilClient, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard." + _where_env_was_looked_for()))
         elif enabled and not re.match(r"^(uncoil|tracify)_sk_", self.api_key):
             stray = ' The value starts with a quote or "Bearer "; paste only the key itself.' if re.match(r"""^(["'`]|Bearer\s)""", self.api_key, re.I) else ""
             self._report(UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_).", f"Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.{stray}"))
@@ -553,9 +553,11 @@ class UncoilClient:
         # With no region set, the key's own region picks the host, so a US key works without extra config.
         # A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
         problem: Optional[UncoilError] = None
+        if key_region and _is_masked_key(self.api_key):
+            problem = UncoilError("masked_key", "That is a shortened copy of an Uncoil API key, so nothing will be recorded.", _MASKED_KEY_FIX)
         selected_region = (region or (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION")) or key_region or "eu").strip().lower()
         if selected_region not in self.REGION_HOSTS:
-            problem = UncoilError("bad_region", f"The region {selected_region!r} is not one Uncoil offers, so nothing will be recorded.", "Use region='eu' or region='us' (or set UNCOIL_REGION to one of them).")
+            problem = problem or UncoilError("bad_region", f"The region {selected_region!r} is not one Uncoil offers, so nothing will be recorded.", "Use region='eu' or region='us' (or set UNCOIL_REGION to one of them).")
             selected_region = key_region or "eu"
         configured_host = (host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip()
         self.host = ((host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip() or self.REGION_HOSTS[selected_region]).rstrip("/")

@@ -3,7 +3,7 @@ import { extractImages } from "./images";
 import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
-import { loadUncoilEnv } from "./env-file";
+import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
@@ -564,7 +564,7 @@ export class UncoilClient {
     this.keepErrors = config.keepErrors ?? true;
     this.redactor = buildRedactor(config.redact);
     if (enabled && !this.apiKey) {
-      this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard."));
+      this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}`));
     } else if (enabled && !/^(uncoil|tracify)_sk_live_/.test(this.apiKey)) {
       const stray = /^(["'`]|Bearer\s)/i.test(this.apiKey) ? " The value starts with a quote or \"Bearer \"; paste only the key itself." : "";
       this.report(new UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_live_).", `Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.${stray}`));
@@ -573,9 +573,12 @@ export class UncoilClient {
     const keyRegion = apiKeyRegion(this.apiKey);
     // A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
     let problem: UncoilError | undefined;
+    if (keyRegion && isMaskedKey(this.apiKey)) {
+      problem = new UncoilError("masked_key", "That is a shortened copy of an Uncoil API key, so nothing will be recorded.", MASKED_KEY_FIX);
+    }
     const requestedRegion = config.region ?? (readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'));
     if (requestedRegion !== undefined && requestedRegion !== "" && parseRegion(requestedRegion) === undefined) {
-      problem = new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers, so nothing will be recorded.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them).');
+      problem ??= new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers, so nothing will be recorded.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them).');
     }
     const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
     const rawHost = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]);

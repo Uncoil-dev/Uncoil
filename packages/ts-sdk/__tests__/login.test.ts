@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeEnvFile } from "../src/env-file";
 import { decryptKey, ensureGitignored, gitignoreCovers, loadUncoilEnv, runLogin, upsertEnv } from "../src/login";
 import { runDoctor } from "../src/index";
 
@@ -53,6 +54,19 @@ describe("env file helpers", () => {
     expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
     expect(process.env.UNCOIL_REGION).toBe("eu");
     delete process.env.UNCOIL_REGION;
+  });
+
+  it("reads a file saved by PowerShell or Notepad", () => {
+    const text = "UNCOIL_PROJECT_ID=abc\r\n";
+    const utf16 = Buffer.from(`\ufeff${text}`, "utf16le");
+    for (const bytes of [Buffer.from(`\ufeff${text}`), utf16, Buffer.from(utf16).swap16()]) {
+      const dir = tmp();
+      fs.writeFileSync(path.join(dir, ".env"), bytes);
+      delete process.env.UNCOIL_PROJECT_ID;
+      loadUncoilEnv(dir);
+      expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
+    }
+    expect(decodeEnvFile(Buffer.from("NAME=caf\u00e9\n", "latin1"))).toBe("NAME=caf\u00e9\n");
   });
 
   it("prefers .env.local over .env, falls back to .env, and treats an empty environment value as unset", () => {

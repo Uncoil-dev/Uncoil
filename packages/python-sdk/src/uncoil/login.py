@@ -12,6 +12,7 @@ import time
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional
 
+from ._env_file import read_env_text
 from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS
 
@@ -182,7 +183,7 @@ def run_login(
             except Exception:
                 return {"ok": False, "message": "Could not read the key Uncoil sent. Run the command again."}
             target = os.path.abspath(os.path.join(cwd or os.getcwd(), env_file))
-            before = open(target, encoding="utf-8").read() if os.path.exists(target) else ""
+            before = read_env_text(target) if os.path.exists(target) else ""
             os.makedirs(os.path.dirname(target), exist_ok=True)
             text = upsert_env(before, {"UNCOIL_API_KEY": api_key, "UNCOIL_PROJECT_ID": str(data.get("projectId")), "UNCOIL_REGION": "us" if chosen == "us" else None})
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

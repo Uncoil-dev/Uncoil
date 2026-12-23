@@ -24,7 +24,7 @@ export function FailureRuns({ projectId, name, total, runs, now }: { projectId: 
                 <td className="max-w-40 truncate px-2.5 py-1.5 font-mono" title={run.endUserId || undefined}>
                   {run.endUserId ? <Link href={`${base}/users?${new URLSearchParams({ id: run.endUserId, range: "90d" })}`} className="text-[#8AB4FF] underline underline-offset-2">{run.endUserId}</Link> : <span className="text-[#6B7380]">not sent</span>}
                 </td>
-                <td className="px-2.5 py-1.5 text-[#C9CED6]">{run.evidence}{run.status === "recovered" ? <span className="text-[#8B93A1]"> (recovered)</span> : null}</td>
+                <td className="max-w-80 break-words px-2.5 py-1.5 text-[#C9CED6]">{run.evidence}{run.status === "recovered" ? <span className="text-[#8B93A1]"> (recovered)</span> : null}</td>
                 <td className="px-2.5 py-1.5 text-right font-mono">{formatCost(run.costUsd)}</td>
               </tr>
             ))}

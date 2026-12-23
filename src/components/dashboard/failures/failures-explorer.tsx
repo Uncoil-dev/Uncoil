@@ -220,7 +220,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
                       </div>
                     ))}
                   </dl>
-                  <FailureRuns projectId={projectId} name={focus.name} total={focus.runs} now={body?.to ?? now} runs={(body?.runs ?? []).filter((run) => run.failureType === focus.id)} />
+                  <FailureRuns key={focus.id} projectId={projectId} name={focus.name} total={focus.runs} now={body?.to ?? now} runs={(body?.runs ?? []).filter((run) => run.failureType === focus.id)} />
                   <p className="mt-4 text-[11px] text-[#6B7380]">Counts include classified runs, even when a retry succeeded. Recent traces can take a few minutes to appear.</p>
                 </section>
               ) : null}

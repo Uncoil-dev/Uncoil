@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
-import { UncoilClient, UncoilLangGraphHandler } from "../src/index";
+import { integrationPayload, UncoilClient, UncoilLangGraphHandler } from "../src/index";
 
 const records: any[] = [];
 const telemetry = new UncoilClient({ apiKey: "test-key" });
@@ -37,6 +37,28 @@ describe("UncoilLangGraphHandler", () => {
     expect(JSON.parse(step("c1").output)).toEqual({
       messages: [user, asks, { role: "tool", content: "shipped", name: "get_order", tool_call_id: "call_1" }, { role: "assistant", content: "It shipped." }],
     });
+  });
+
+  it("keeps what explains an odd reply or tool result", () => {
+    const text = (value: unknown) => JSON.parse(integrationPayload(value));
+    const h = make();
+    const reply = new AIMessage({ content: "", response_metadata: { finish_reason: "length" }, additional_kwargs: { refusal: "no" }, invalid_tool_calls: [{ id: "1", name: "f", args: "{bad", error: "not JSON" }] });
+    h.handleLLMStart({}, ["hi"], "l1");
+    h.handleLLMEnd({ generations: [[{ text: "", message: reply }]] }, "l1");
+    expect(records[0]).toMatchObject({ metadata: { finishReason: "length" }, tags: ["truncated"] });
+    expect(text(records[0].output)[0].message).toMatchObject({ refusal: "no", invalid_tool_calls: [{ args: "{bad" }] });
+
+    // Older providers leave the calls as the model sent them.
+    const call = { id: "1", type: "function", function: { name: "f", arguments: "{}" } };
+    expect(text(new AIMessage({ content: "", additional_kwargs: { tool_calls: [call] as any } }))).toEqual({ role: "assistant", content: "", tool_calls: [call] });
+    expect(text(new AIMessage({ content: "", additional_kwargs: { function_call: call.function } })).function_call).toEqual(call.function);
+    expect(text(new AIMessage({ content: "", tool_calls: [{ name: "f", args: { n: 1n } }] })).tool_calls[0].function.arguments).toBe('{"n":"1"}');
+
+    const failed = new ToolMessage({ content: "no such order", tool_call_id: "1", status: "error" });
+    h.handleToolStart({ name: "t" }, "x", "t1");
+    h.handleToolEnd(failed, "t1");
+    expect(text(records[1].output)).toEqual({ role: "tool", content: "no such order", tool_call_id: "1", status: "error" });
+    expect(text(new ToolMessage({ content: "see chart", tool_call_id: "1", artifact: [1, 2] })).artifact).toEqual([1, 2]);
   });
 
   it("links nested chain, tool and llm runs under one run id", () => {

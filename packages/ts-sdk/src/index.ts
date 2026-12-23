@@ -266,15 +266,22 @@ const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMes
 /** A LangChain message serialises as its class and constructor arguments. This gives the chat message inside it, or undefined for any other value. */
 function langChainMessage(val: any): Record<string, unknown> | undefined {
   if (val.lc !== 1 || val.type !== 'constructor' || !val.kwargs || !Array.isArray(val.id) || !val.id.includes('messages')) return undefined;
-  const { content, name, tool_calls: calls, tool_call_id, role } = val.kwargs;
+  const { content, name, tool_calls: calls, tool_call_id, invalid_tool_calls: invalid, status, artifact } = val.kwargs;
+  const role = MESSAGE_ROLES[String(val.id.at(-1)).replace(/Chunk$/, '')] ?? val.kwargs.role;
+  if (!role) return undefined;
   return {
-    role: MESSAGE_ROLES[String(val.id.at(-1)).replace(/Chunk$/, '')] ?? role ?? 'message',
+    role,
     content,
+    // What the provider sent beside the text, such as a refusal, the reasoning or tool calls in its own format.
+    ...val.kwargs.additional_kwargs,
     ...(name ? { name } : {}),
     ...(Array.isArray(calls) && calls.length ? {
-      tool_calls: calls.map((call) => ({ id: call?.id, type: 'function', function: { name: call?.name, arguments: JSON.stringify(call?.args ?? {}) } })),
+      tool_calls: calls.map((call) => ({ id: call?.id, type: 'function', function: { name: call?.name, arguments: JSON.stringify(call?.args ?? {}, safeReplacer()) } })),
     } : {}),
+    ...(Array.isArray(invalid) && invalid.length ? { invalid_tool_calls: invalid } : {}),
     ...(tool_call_id ? { tool_call_id } : {}),
+    ...(status === 'error' ? { status } : {}),
+    ...(artifact !== undefined ? { artifact } : {}),
   };
 }
 

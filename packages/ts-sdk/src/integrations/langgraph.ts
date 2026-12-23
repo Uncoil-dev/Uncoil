@@ -101,8 +101,9 @@ export class UncoilLangGraphHandler {
     );
   }
   handleToolEnd(output: any, id: string) {
-    // A tool called by a model returns a ToolMessage; only its content is the result.
-    this.end(id, output?.tool_call_id && output.content !== undefined ? output.content : output);
+    // A tool called by a model returns a ToolMessage; its content is the result, unless it also carries an error or an artifact.
+    const onlyContent = output?.lc_serializable && output.tool_call_id && output.status !== "error" && output.artifact === undefined;
+    this.end(id, onlyContent ? output.content : output);
   }
   handleToolError(error: unknown, id: string) {
     this.end(id, undefined, error);
@@ -178,6 +179,12 @@ export class UncoilLangGraphHandler {
         input_tokens: usage.input_tokens ?? usage.promptTokens,
         output_tokens: usage.output_tokens ?? usage.completionTokens,
       });
+    const details = generation?.message?.response_metadata;
+    const finishReason = details?.finish_reason ?? details?.stop_reason ?? generation?.generationInfo?.finish_reason;
+    if (run && typeof finishReason === "string") {
+      run.data.metadata = { ...run.data.metadata, finishReason };
+      if (/^(length|max_tokens|max_output_tokens)$/.test(finishReason)) run.data.tags = [...(run.data.tags ?? []), "truncated"];
+    }
     // The shape of an OpenAI reply, which the trace viewer shows as chat. The usage is recorded above.
     const replies = output?.generations?.[0]?.filter((reply: any) => reply?.message?.content !== undefined);
     this.end(id, replies?.length ? replies.map(({ message }: any) => ({ message })) : output);

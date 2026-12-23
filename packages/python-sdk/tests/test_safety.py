@@ -77,7 +77,7 @@ def test_quoted_env_file_values_drop_trailing_comments(monkeypatch, tmp_path):
 def test_env_file_saved_by_windows_is_read(monkeypatch, tmp_path, encoding):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UNCOIL_API_KEY", "")
-    text = f"UNCOIL_API_KEY={FILE_KEY}\r\n# caf\u00e9\r\n"
+    text = f"UNCOIL_API_KEY={FILE_KEY}\r\n# \u00e9t\u00e9\r\n"
     (tmp_path / ".env").write_bytes((codecs.BOM_UTF16_BE if encoding == "utf-16-be" else b"") + text.encode(encoding))
     assert UncoilClient(on_error=pytest.fail).api_key == FILE_KEY
 

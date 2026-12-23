@@ -130,9 +130,9 @@ describe("login flow", () => {
 
   it("rewrites a PowerShell file as UTF-8, and keeps every other byte of a file in an unknown encoding", async () => {
     const saved = "UNCOIL_API_KEY=uncoil_sk_live_eu_secretsecret\n";
-    const odd = Buffer.concat([Buffer.from("A=caf\u00e9 \u65e5\u672c\n"), Buffer.from("# x\u00e9 \u0092 \u0080 \u0085 end\n", "latin1")]);
+    const odd = Buffer.concat([Buffer.from("A=\u00e9t\u00e9 \u65e5\u672c\n"), Buffer.from("# x\u00e9 \u0092 \u0080 \u0085 end\n", "latin1")]);
     for (const [before, after] of [
-      [Buffer.from("\ufeffUNCOIL_API_KEY=old\nA=caf\u00e9\n", "utf16le"), Buffer.from("A=caf\u00e9\n")],
+      [Buffer.from("\ufeffUNCOIL_API_KEY=old\nA=\u00e9t\u00e9\n", "utf16le"), Buffer.from("A=\u00e9t\u00e9\n")],
       [Buffer.concat([Buffer.from("UNCOIL_API_KEY=old\n"), odd]), odd],
     ]) {
       server("approved");

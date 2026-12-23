@@ -39,21 +39,21 @@ def _inputs(bound):
     given = {key: value for key, value in bound.arguments.items() if key not in ("self", "cls")}
     if "init_state" in given and hasattr(given.get("start_event"), "model_dump"):
         # A workflow run, which every agent is. The question is in the start event; the state only describes the workflow.
-        return {key: value for key, value in given["start_event"].model_dump().items() if value is not None}
+        try: fields = given["start_event"].model_dump()
+        except Exception: pass
+        else: return {key: value for key, value in {**fields, **(fields.pop("_data", None) or {})}.items() if value is not None and key != "_data"}
     # Methods taking **kwargs list those arguments under one "kwargs" key; lift them to the top level.
     return {**{k: v for k, v in given.items() if k != "kwargs"}, **(given.get("kwargs") or {})}
-
-
-def _arguments(block):
-    return block.tool_kwargs if isinstance(block.tool_kwargs, str) else json.dumps(block.tool_kwargs, default=str)
 
 
 def _reply(response):
     """What to record of a chat reply. Its text form leaves out tool calls, so a reply that makes them is written out."""
     message = _get(response, "message")
-    calls = [dict(id=block.tool_call_id, type="function", function=dict(name=block.tool_name, arguments=_arguments(block)))
-             for block in _get(message, "blocks") or [] if _get(block, "block_type") == "tool_call"]
-    calls = calls or [_dict(call) for call in (_get(message, "additional_kwargs") or {}).get("tool_calls") or []]
+    try:
+        calls = [dict(id=block.tool_call_id, type="function", function=dict(name=block.tool_name, arguments=block.tool_kwargs if isinstance(block.tool_kwargs, str) else json.dumps(block.tool_kwargs, default=str)))
+                 for block in _get(message, "blocks") or [] if _get(block, "block_type") == "tool_call"]
+        calls = calls or [_dict(call) for call in (_get(message, "additional_kwargs") or {}).get("tool_calls") or []]
+    except Exception: return response
     return [dict(message=dict(role="assistant", content=_get(message, "content"), tool_calls=calls))] if calls else response
 
 
@@ -123,8 +123,11 @@ class UncoilSpanHandler(BaseSpanHandler):
         if kind == "llm_call" and "stream" in name and self.options.get("stream_usage") is not False:
             try: _ask_for_stream_usage(instance)
             except Exception: pass  # Without it the step has no token counts.
-        # The tool's own name; every plain function would be called `FunctionTool.acall`.
-        if isinstance(instance, BaseTool): name = instance.metadata.name or name
+        method = name
+        if isinstance(instance, BaseTool):
+            # The tool's own name; every plain function would be called `FunctionTool.acall`.
+            try: name = instance.metadata.name or name
+            except Exception: pass
         with self._guard:
             parent = self._steps.get(parent_span_id)
             outer = not parent and current_run_id() != "unknown"
@@ -132,8 +135,9 @@ class UncoilSpanHandler(BaseSpanHandler):
                 run_id=parent.data["runId"] if parent else current_run_id() if outer else str(uuid.uuid4()),
                 span_id=str(uuid.uuid4()), parent_span_id=parent.data["spanId"] if parent else current_span_id() if outer else None,
                 root=parent is None and not outer, type=kind, name=name, report_only=True, how_to_stop=_HOW_TO_STOP))
+            step.method = method
             step.context, step.model_call, step.streaming, step.wraps_call, step.wrapped_by = contextvars.copy_context(), False, False, False, None
-            if parent and kind == "llm_call" and _kind(parent.data["toolName"], instance) == "llm_call":
+            if parent and kind == "llm_call" and _kind(parent.method, instance) == "llm_call":
                 # Some providers build `complete` on `chat`, and both report the same tokens. Count the inner call only.
                 parent.data["spanType"], parent.wraps_call, step.wrapped_by = "agent", True, parent_span_id
             self._steps[id_] = step

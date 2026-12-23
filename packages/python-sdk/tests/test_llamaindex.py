@@ -240,6 +240,37 @@ def test_an_agent_run_shows_the_question_the_tool_and_the_call_that_asked_for_it
     assert "It shipped." in last["output"]
 
 
+def test_a_workflow_run_shows_what_it_was_started_with(recorder):
+    from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
+
+    class Unreadable(StartEvent):
+        def model_dump(self, **kwargs): raise ValueError("no")
+
+    class Plain(Workflow):
+        @step
+        async def go(self, ev: StartEvent) -> StopEvent: return StopEvent(result="done")
+
+    class Odd(Workflow):
+        @step
+        async def go(self, ev: Unreadable) -> StopEvent: return StopEvent(result="done")
+
+    async def main():
+        await Plain().run(topic="cats", limit=None)
+        await Odd().run()
+
+    asyncio.run(main())
+    plain, odd = [span for span in recorder.sent if span["spanType"] == "run_end"]
+    assert json.loads(plain["input"]) == {"topic": "cats"}
+    assert odd["toolName"] == "Odd.run"
+
+
+def test_a_tool_stays_a_tool_whatever_its_name_or_model_calls(recorder):
+    from llama_index.core.tools import FunctionTool
+    tool = FunctionTool.from_defaults(lambda: str(UsageLLM().complete("q")), name="docs.complete", description="d")
+    with uncoil.span("run", type="agent", client=recorder): tool.call()
+    assert [span["spanType"] for span in recorder.sent if span["toolName"] == "docs.complete"] == ["tool_call"]
+
+
 def test_a_dropped_stream_cannot_hang_the_sdk(recorder):
     sent = []
 

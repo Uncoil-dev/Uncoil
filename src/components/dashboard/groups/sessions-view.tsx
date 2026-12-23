@@ -9,6 +9,7 @@ import { RunCells } from "./pixel";
 import { SessionEmptyDetail } from "./session-empty-detail";
 import { SessionReader } from "./session-reader";
 import { EmptyState } from "../empty/empty-state";
+import { CUSTOMER_IDS_GUIDE } from "@/lib/setup-snippets";
 import { SampleSessions } from "../empty/samples";
 
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
@@ -52,7 +53,7 @@ export function SessionsView({ view }: { view: GroupView }) {
           ) : null}
           {!data && !error ? <div className="p-6 text-[#a9a693]" role="status">Loading sessions…</div> : null}
           {data && !rows.length && !error && !view.filters.length ? (
-            <EmptyState eyebrow="Sessions" title="Follow one user through a whole conversation" why="A session groups every run that shares an id, so you see the full journey and where it went wrong." sample={<SampleSessions />} action={{ label: "Add a session id", href: `${view.basePath}/quickstart` }} />
+            <EmptyState eyebrow="Sessions" title="Follow one user through a whole conversation" why="A session groups every run that shares an id, so you see the full journey and where it went wrong." sample={<SampleSessions />} action={{ label: "Add a session id", href: CUSTOMER_IDS_GUIDE }} secondary={{ label: "No runs yet? Set up tracing", href: `${view.basePath}/quickstart` }} />
           ) : null}
           {data && !rows.length && !error && view.filters.length ? (
             <div className="mx-auto max-w-sm p-10 text-center">

@@ -10,6 +10,7 @@ import type { GroupView } from "./group-view";
 import { PixelId } from "./pixel";
 import { UserProfile } from "./user-profile";
 import { EmptyState } from "../empty/empty-state";
+import { CUSTOMER_IDS_GUIDE } from "@/lib/setup-snippets";
 import { SampleUsers } from "../empty/samples";
 
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
@@ -53,7 +54,7 @@ export function NoUserHint({ untagged }: { untagged: UntaggedRuns }) {
   return (
     <p className="border-b border-[#1F242C] px-5 py-2 font-mono text-[11px] text-[#8B93A1]">
       <span className="font-semibold text-[#E6E9EE]">(no user)</span> · {compactNumber(untagged.runs)} {untagged.runs === 1 ? "run" : "runs"} · {costText(untagged.totalCostUsd, untagged.unknownCostSteps)} · Runs sent without a user id.{" "}
-      <Link href="/docs/tags-and-metadata" className="underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#E6E9EE]">Set user ids</Link>
+      <Link href={CUSTOMER_IDS_GUIDE} className="underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#E6E9EE]">Set user ids</Link>
     </p>
   );
 }
@@ -133,7 +134,7 @@ export function UsersView({ view }: { view: GroupView }) {
         ) : null}
         {!data && !error ? <div className="p-6 text-[#8B93A1]" role="status">Loading users…</div> : null}
         {data && !rows.length && !error && !view.filters.length ? (
-          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: `${view.basePath}/quickstart` }} />
+          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: CUSTOMER_IDS_GUIDE }} secondary={{ label: "No runs yet? Set up tracing", href: `${view.basePath}/quickstart` }} />
         ) : null}
         {data && !rows.length && !error && view.filters.length ? (
           <div className="mx-auto max-w-sm p-10 text-center">

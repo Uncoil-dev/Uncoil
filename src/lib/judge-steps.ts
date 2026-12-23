@@ -23,8 +23,8 @@ function clip(text: string, max: number) {
   return `${text.slice(0, start)} [... ${text.length - max} characters left out ...] ${text.slice(text.length - (max - start))}`;
 }
 
-/** The usual rules, without the ones for numbers: those hide order numbers and dates a judge needs, and redactJudgeText has its own. */
-const TEXT_RULES = ["email", "api_key"];
+/** The usual rules, without the ones for phone and ID numbers: those hide order numbers and dates a judge needs, and redactJudgeText has its own. */
+const TEXT_RULES = ["email", "api_key", "credit_card"];
 
 /** Text as the judge may see it: credentials and personal data hidden, then cut. In that order, because a cut can take away the words that give a secret away. */
 export function clean(text: string, max: number) {

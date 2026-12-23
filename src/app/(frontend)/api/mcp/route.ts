@@ -68,7 +68,7 @@ const TOOLS = [
   },
   {
     name: "read_run_to_grade",
-    description: "Read one finished run in a single call, for a check that grades the whole run: input (what the person asked, sometimes empty), output (the final answer), conversation (what the model was given, with the question) and steps (each tool with what went in and came back, long texts shortened). error is there when the run failed, and earlierStepsLeftOut says how many older steps are missing. Emails, phone numbers, keys and birth dates written in numbers are masked. get_run and get_span show timings and fuller step texts.",
+    description: "Read one finished run in a single call, for a check that grades the whole run: input (what the person asked, sometimes empty), output (the final answer), conversation (what the model was given, with the question) and steps (each tool with what went in and came back, long texts shortened). error is there when the final step recorded one, and earlierStepsLeftOut says how many older steps are missing. Emails, phone numbers, keys and birth dates written in numbers are masked. get_run and get_span show timings and fuller step texts.",
     inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"] },
   },
   {

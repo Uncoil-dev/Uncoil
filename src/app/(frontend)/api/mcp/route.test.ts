@@ -72,7 +72,7 @@ describe("POST /api/mcp", () => {
     const at = (second: number) => `2026-01-01T00:00:0${second}.000Z`;
     const steps = [
       { spanId: "m", spanType: "llm_call", createdAt: at(0), input: "User: refund me, I am ana@example.com", output: "" },
-      { spanId: "t", spanType: "tool", toolName: "refund", createdAt: at(1), input: "{}", output: '{"status":"refused","dob":"1990-02-03","password":["Zk9qLm2x"],"file":"https://a.example/x?sig=abcdef123&email=ana%40example.com"}' },
+      { spanId: "t", spanType: "tool", toolName: "refund", createdAt: at(1), input: "{}", output: '{"status":"refused","dob":"1990-02-03","password":["Zk9qLm2x"],"file":"https://a.example/x?sig=abcdef123&email=ana%40example.com&card=4242%204242%204242%204242"}' },
     ];
     getSpansForRun.mockResolvedValue([...steps, { spanId: "e", spanType: "run_end", createdAt: at(2), input: "", output: "Done, refunded." }]);
     const read = async () => (await (await tool("read_run_to_grade", { runId: "run_1" })).json()).result;
@@ -81,7 +81,7 @@ describe("POST /api/mcp", () => {
     const run = JSON.parse(output.slice(output.indexOf("{"), output.lastIndexOf("}") + 1));
     expect(run).toMatchObject({ output: "Done, refunded.", steps: [{ tool: "refund", output: expect.stringContaining("refused") }] });
     expect(run.conversation).toContain("refund me");
-    expect(output).not.toMatch(/ana@|1990|ana%40|Zk9q|abcdef123/);
+    expect(output).not.toMatch(/ana@|1990|ana%40|4242|Zk9q|abcdef123/);
     getSpansForRun.mockResolvedValue(steps);
     expect(await read()).toMatchObject({ isError: true });
   });

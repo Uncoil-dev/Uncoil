@@ -29,9 +29,9 @@ export async function runToGrade(projectId: string, runId: string) {
   if (!whole) return null;
   const { conversation, steps, earlierStepsLeftOut = 0 } = whole.run;
   const error = clean(whole.error, MAX_QUESTION);
+  const ends = { input: clean(whole.input ?? "", MAX_QUESTION), output: clean(whole.output ?? "", MAX_ANSWER), ...(error ? { error } : {}), conversation };
   const withStepsFrom = (first: number) => JSON.stringify({
-    input: clean(whole.input ?? "", MAX_QUESTION), output: clean(whole.output ?? "", MAX_ANSWER), ...(error ? { error } : {}), conversation,
-    ...(earlierStepsLeftOut + first ? { earlierStepsLeftOut: earlierStepsLeftOut + first } : {}), steps: steps.slice(first),
+    ...ends, ...(earlierStepsLeftOut + first ? { earlierStepsLeftOut: earlierStepsLeftOut + first } : {}), steps: steps.slice(first),
   });
   let first = 0;
   let text = withStepsFrom(first);

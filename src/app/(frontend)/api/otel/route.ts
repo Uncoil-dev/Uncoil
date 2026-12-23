@@ -128,7 +128,8 @@ function getAttr(attrs: OtlpKeyValue[] | undefined, key: string): string | undef
 
 // OTLP JSON omits unset timestamps, so a missing or unparsable value is 0 instead of an error.
 function nanoToMs(nano: string | number | undefined): number {
-  const ms = Math.floor(Number(nano ?? 0) / 1_000_000);
+  // A number can't hold every nanosecond time, and rounding it moves some steps a millisecond back. Whole digits are cut as text instead.
+  const ms = typeof nano === "string" && /^\d{7,}$/.test(nano) ? Number(nano.slice(0, -6)) : Math.floor(Number(nano ?? 0) / 1_000_000);
   return Number.isFinite(ms) ? ms : 0;
 }
 

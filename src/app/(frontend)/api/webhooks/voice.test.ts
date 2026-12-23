@@ -165,3 +165,15 @@ test("a Vapi report is stored through the header, and its other messages are ans
   expect((await post({ type: "end-of-call-report", endedReason: "silence-timed-out", startedAt: "2026-12-01T09:00:00Z", endedAt: "2026-12-01T09:00:20Z", assistant: { name: "Nord Clinic" }, call: { id: "v1" }, artifact: { messages: [] } })).status).toBe(202);
   expect(services.stored).toMatchObject([{ runId: "vapi_v1", traceName: "Nord Clinic", spanType: "run_end", tags: ["vapi", "client:Nord"], latencyMs: 20_000 }]);
 });
+
+test("steps that follow each other keep their order, whatever millisecond the call started in", async () => {
+  for (let ms = 0; ms < 8; ms++) {
+    const body = analyzed({ content: '{"success":true}', successful: true });
+    Object.assign(body.call, { call_id: `call_${ms}`, start_timestamp: START + ms, end_timestamp: START + ms + 30_000 });
+    services.stored = [];
+    await send(body);
+    const at = (name: string) => new Date(String(services.stored.find((row) => row.traceName === name)!.createdAt)).getTime();
+    expect(at("caller")).toBe(START + ms + 3000);
+    expect(at("book_slot")).toBe(START + ms + 5000);
+  }
+});

@@ -813,9 +813,20 @@ test("a voice call whose model really answered with nothing still reads as one t
   const sent = await exportCall([
     step("session", undefined, "agent_session"),
     step("tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price", "output.value": "39 euro" }),
-    step("empty", "session", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
+    step("node", "session", "llm_node", { "lk.pii.response.text": "" }),
+    step("empty", "node", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
   ]);
   assert.equal(classifyRun(Object.values(sent) as never, { status: "completed" })?.type, "gave_up");
+});
+
+test("a caller who hangs up before the model's first word does not make the call read as one that gave up", async () => {
+  const sent = await exportCall([
+    step("session", undefined, "agent_session"),
+    step("tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price", "output.value": "39 euro" }),
+    step("node", "session", "llm_node"),
+    step("cut-off", "node", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
+  ]);
+  assert.equal(classifyRun(Object.values(sent) as never, { status: "completed" }), null);
 });
 
 test("the shutdown LiveKit reports after a call is no run of its own, unless something happened in it", async () => {
@@ -876,8 +887,8 @@ test("odd LiveKit steps are stored or skipped, never refused", async () => {
   const sent = await exportCall([
     step("shared", "turn", "llm_request_run"),
     step("shared", "turn", "function_tool", { "gen_ai.tool.name": "look_up_price", "input.value": "front" }),
-    step("nameless", "turn", undefined as never, { "input.value": "Hello?" }),
-    { ...step("odd-lists", "turn", "llm_request"), attributes: [{ key: "gen_ai.response.finish_reasons", value: { arrayValue: { values: {} } } }, { key: "gen_ai.request.model" }, { key: "input.value", value: { stringValue: "Hello?" } }] },
+    step("numbered", "turn", 5 as never), step("nameless", "turn", undefined as never, { "input.value": "Hello?" }),
+    { ...step("odd-lists", "turn", "llm_request"), attributes: [{ key: "gen_ai.response.finish_reasons", value: { arrayValue: { values: {} } } }, { key: "gen_ai.request.model" }, { key: "input.value", value: { stringValue: "Hello?" } }, { key: 5, value: { doubleValue: 1 } }, {}] },
     step("loop-a", "loop-b", "llm_request_run"), step("loop-b", "loop-a", "llm_request_run"),
     step("in-loop", "loop-a", "function_tool", { "gen_ai.tool.name": "look_up_price" }),
   ]);
@@ -898,9 +909,9 @@ test("a LiveKit model node adds no second model call when its request was in an 
 test("LiveKit text that is not shown as input or output stays in metadata, and small numbers stay exact", async () => {
   const sent = await exportCall([
     step("turn", "session", "agent_turn", { "gen_ai.operation.name": "invoke_agent", "lk.pii.user_input": "Hi", "lk.pii.instructions": "Offer 10% off" }),
-    step("llm", "turn", "llm_request", { ...request("Hi"), "gen_ai.usage.cost": { doubleValue: 0.00042 }, "my.score": { doubleValue: 0.00012 }, "lk.delay": { doubleValue: 0.5000123456789012 } }),
+    step("llm", "turn", "llm_request", { ...request("Hi"), "gen_ai.usage.cost": { doubleValue: 0.00042 }, "my.score": { doubleValue: 0.00012 }, "lk.delay": { doubleValue: 0.5000123456789012 }, "lk.odds": { doubleValue: 0.00042 } }),
   ]);
   const metadata = sent.llm.metadata as Record<string, unknown>;
   assert.match(JSON.stringify(sent.turn.metadata), /Offer 10% off/);
-  assert.deepEqual([sent.llm.costUsd, Number(metadata["my.score"]), Number(metadata["lk.delay"])], [0.00042, 0.00012, 0.5]);
+  assert.deepEqual([sent.llm.costUsd, Number(metadata["my.score"]), Number(metadata["lk.delay"]), Number(metadata["lk.odds"])], [0.00042, 0.00012, 0.5, 0.00042]);
 });

@@ -4,7 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { runSummaryFromSpans } from "@/inngest/run-labels";
 import { getConvexClient } from "@/lib/convex";
 import { redactJudgeText } from "@/lib/judge-redaction";
-import { judgeRun } from "@/lib/judge-steps";
+import { clean, judgeRun } from "@/lib/judge-steps";
 import { redactCredentials } from "@/lib/redaction";
 import { runLabelRow } from "@/lib/run-labels";
 import { getSpansForRun, insertRunLabels, storedStepCount } from "@/lib/tinybird";
@@ -14,6 +14,16 @@ export async function readJudgeRun(projectId: string, runId: string, endSpanId?:
   const spans = await getSpansForRun(runId, projectId);
   const end = endSpanId ? spans.find((span) => span.spanId === endSpanId) : spans.findLast((span) => span.spanType === "run_end");
   return end ? { input: end.input, output: end.output, run: judgeRun(spans, end.spanId) } : null;
+}
+
+/** The question can be long, and the final answer is what is graded, so it gets the most room. */
+const MAX_QUESTION = 4_000;
+const MAX_ANSWER = 8_000;
+
+/** The same run as an AI judge gets it, for an agent that grades it: one text with the names a rubric uses, the answer first in case the end is cut. */
+export async function runToGrade(projectId: string, runId: string) {
+  const whole = await readJudgeRun(projectId, runId);
+  return whole && JSON.stringify({ input: clean(whole.input ?? "", MAX_QUESTION), output: clean(whole.output ?? "", MAX_ANSWER), ...whole.run });
 }
 
 const MAX_EVIDENCE = 300;

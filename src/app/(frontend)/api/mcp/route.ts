@@ -8,7 +8,7 @@ import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactErrorText, redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { fixCheckFor } from "@/lib/fix-check";
-import { tryReportWrongAnswer } from "@/lib/judge-run";
+import { runToGrade, tryReportWrongAnswer } from "@/lib/judge-run";
 import { listSteps, oneRowPerStep } from "@/lib/run-steps";
 import { isFailed } from "@/lib/trace-diff";
 import { getRunSummary, getSpansForRun, getStepsForRun, listTraces } from "@/lib/tinybird";
@@ -22,6 +22,8 @@ const MAX_TEXT = 300;
 const MAX_PAYLOAD_BYTES = 8192;
 const MAX_BODY_BYTES = 16_384;
 const MAX_OUTPUT_BYTES = 20_480;
+/** A whole run in one answer, so grading 20 runs stays far below the request limit. */
+const MAX_RUN_TO_GRADE_BYTES = 61_440;
 
 type Rpc = { id?: unknown; method?: string; params?: Record<string, unknown> };
 type Rules = string[] | undefined;
@@ -63,8 +65,13 @@ const TOOLS = [
   },
   {
     name: "list_ai_checks",
-    description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read them with get_run and get_span), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
+    description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read each run with read_run_to_grade), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
     inputSchema: { type: "object", properties: { projectId: PROJECT_ID }, required: ["projectId"] },
+  },
+  {
+    name: "read_run_to_grade",
+    description: "Read one finished run in a single call, in the shape the rubrics of the AI checks describe: input (what the person asked, sometimes empty), output (the final answer), conversation (what the model was given, with the question) and steps (each tool with what went in and came back, long texts shortened). Personal data is masked. Use it for grading; get_run and get_span show timings, errors and full step texts.",
+    inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"] },
   },
   {
     name: "save_ai_check_grade",
@@ -84,9 +91,9 @@ function payload(value: unknown, rules: Rules) {
 }
 
 /** Keeps a tool result under the output cap and says so when it cut something. */
-function capOutput(value: string) {
-  if (Buffer.byteLength(value) <= MAX_OUTPUT_BYTES) return value;
-  return `${Buffer.from(value).subarray(0, MAX_OUTPUT_BYTES).toString("utf8").replace(/\uFFFD$/, "")}\n[truncated: output limited to ${MAX_OUTPUT_BYTES / 1024} KB]`;
+function capOutput(value: string, max = MAX_OUTPUT_BYTES) {
+  if (Buffer.byteLength(value) <= max) return value;
+  return `${Buffer.from(value).subarray(0, max).toString("utf8").replace(/\uFFFD$/, "")}\n[truncated: output limited to ${max / 1024} KB]`;
 }
 
 function limitArg(value: unknown) {
@@ -132,6 +139,11 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     const checks = await getConvexClient().query(api.agentGrades.listChecks, { apiKeyHash: keyHash(request) });
     if (!checks?.length) return "This project has no AI checks yet. Add one under Evaluation in the Uncoil dashboard.";
     return JSON.stringify(checks, null, 2);
+  }
+  if (name === "read_run_to_grade") {
+    const runId = String(args.runId ?? "").trim();
+    if (!runId || runId.length > 200) return null;
+    return (await runToGrade(projectId, runId)) ?? { error: "This run was not found, or it has not sent a final answer. If get_run shows it, read it with get_run and get_span instead." };
   }
   if (name === "save_ai_check_grade") {
     try {
@@ -240,7 +252,7 @@ export async function POST(request: Request) {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
         if (args.days !== undefined && !Number.isFinite(Number(args.days))) return rpcError(id, -32602, `days must be a number between 1 and ${MAX_DAYS}`);
-        if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
+        if ((name === "get_run" || name === "get_span" || name === "read_run_to_grade") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         if (name === "get_run" && args.fromStep !== undefined && !(Number.isInteger(args.fromStep) && Number(args.fromStep) >= 1)) return rpcError(id, -32602, "fromStep must be a step number, 1 or higher");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
         for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);
@@ -254,7 +266,7 @@ export async function POST(request: Request) {
         }
         const output = await callTool(request, auth.projectId, auth.redactionRules, name, args);
         if (output && typeof output === "object") return text(id, output.error, true);
-        return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output))));
+        return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output), name === "read_run_to_grade" ? MAX_RUN_TO_GRADE_BYTES : undefined)));
       } catch (error) {
         await reportHandledError("POST /api/mcp", error);
         return text(id, "Run data is temporarily unavailable. Try again in a moment.", true);

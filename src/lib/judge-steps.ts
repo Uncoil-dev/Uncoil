@@ -24,7 +24,7 @@ function clip(text: string, max: number) {
 }
 
 /** Text as the judge may see it: credentials and personal data hidden, then cut. In that order, because a cut can take away the words that give a secret away. */
-function clean(text: string, max: number) {
+export function clean(text: string, max: number) {
   return clip(redactJudgeText(redactCredentials(text)), max);
 }
 

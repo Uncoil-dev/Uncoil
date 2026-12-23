@@ -238,6 +238,12 @@ test("rules: a refusal is not held against an answer that explains it, or that w
   assert.equal(after("refund_payment", '{"error":"The capture has already been fully refunded."}', "This payment has been fully refunded. Your refund was processed on 3 May."), "Completed");
   assert.equal(after("cancel_order", '{"error":"This order cannot be cancelled"}', "Your order has been cancelled."), "Unconfirmed");
   assert.equal(after("send_email", '{"status":"bounced"}', "I've sent you the code by text instead.", tool("twilio_sms", 4, { output: '{"status":"queued"}' })), "Completed");
+  // Somebody else took the slot. "Your table has been booked" is still a claim.
+  assert.equal(after("book_table", '{"error":"slot taken"}', "Unfortunately that slot has just been booked. Would 4pm work?"), "Completed");
+  assert.equal(after("book_table", '{"error":"slot taken"}', "Your table has been booked."), "Unconfirmed");
+  assert.equal(after("book_appointment", '{"id":1,"status":"confirmed","rescheduled":false}', "I've booked your appointment."), "Completed");
+  assert.equal(after("book_table", '{"status":{"toString":1}}', "I've booked your table."), "Completed");
+  assert.equal(after("submit_booking_details", '{"ok":true}', "I've booked your table."), "Completed");
   // Not lookups and not refusals, though parts of them look like it.
   assert.equal(after("send_order_details", '{"ok":true}', "I've sent the order details to your email."), "Completed");
   assert.equal(after("refund_charge", '{"amount_refunded":1500,"refunded":false,"status":"succeeded"}', "I've refunded $15.00 to your card."), "Completed");

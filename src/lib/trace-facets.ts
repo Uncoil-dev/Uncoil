@@ -62,7 +62,7 @@ const DONE_CLAIMS: DoneClaim[] = [
     says: new RegExp(`${DONE_BY_US}cancel(?:l)?ed ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}cancel(?:l)?ed\\b`, "i"),
     tool: /cancel/i, happened: /\bcancel(?:l)?ed\b|\b(?:cxl|annul)|\b(?:terminat|close|closing|delet|remov|deactivat|void|inactive|not active|end subscription|cancel at period end\W+true|auto renew\W+false)\w*/i,
   },
-  { field: /^(?:booked|reserved|rescheduled)$/i, before: /$^/, says: new RegExp(`${DONE_BY_US}(?:booked|reserved|rescheduled) ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}(?:booked|reserved|rescheduled)\\b`, "i"), tool: /^(?!.*cancel).*(?:book|reserve|reservation|schedule)/i, happened: /\b(?:booked|reserved|rescheduled|confirmed|(?:booking|reservation|confirmation|appointment) (?:id|ref\w*|number|code))\b/i },
+  { field: /^(?:booked|reserved|rescheduled)$/i, before: /$^/, says: new RegExp(`${DONE_BY_US}(?:booked|reserved|rescheduled) ${OBJECT}|\\byour (?:\\w+ ){1,3}?(?:has|have) ${ADVERBS}been ${ADVERBS}(?:booked|reserved|rescheduled)\\b`, "i"), tool: /^(?!.*cancel).*(?:book|reserve|reservation|schedule)/i, happened: /\b(?:booked|reserved|rescheduled|confirmed|(?:booking|reservation|confirmation|appointment) (?:id|ref\w*|number|code))\b/i },
   { field: /^(?:sent|queued|dispatched|transmitted)$/i, before: /(?<!\b(?:be|not|never|n't) )\b(?:sent|delivered)\b/i, says: new RegExp(`${DONE_BY_US}(?:sent|emailed) ${OBJECT}(?! nothing)`, "i"), tool: /send|mail|message|notify|sms|whatsapp/i, happened: /\b(?:sent|e?mailed|messaged|notified|delivered)\b|\bmessage id\b/i },
   // A lookup that worked backs this one up, unless it says that the parcel is still on its way.
   { lookup: true, field: /$^/, before: /$^/, says: /\byour (?:order|parcel|package|shipment) (?:was|has been) delivered\b/i, tool: /$^/, happened: /\b(?:delivered|signed|collected|received|picked up)\b|^(?!.*\b(?:in transit|out for delivery|label created)\b).*\S/i },
@@ -80,7 +80,7 @@ const NOT_NOW = /\b(?:previous(?:ly)?|earlier|(?<!renew )automatically|last mess
 const READ_WORD = "get|list|lookup|look|search|find|check|fetch|read|view|track|retrieve|calculate|estimate|preview|validate|verify|authenticate|classify|think";
 /** Named like a lookup at the start (`get_order`, `search`) or as a word at the end (`crm.account.get`, `refund_history`), unless it also has a word for a change, as in `send_order_details`. */
 const READ_TOOL = new RegExp(`^(?:${READ_WORD})(?![a-z]|[_.-](?:in|out)(?![a-z]))(?!.*[_.-](?:and|or)[_.-])|^(?:crm|pms|erp|api|kb|db)[_.-](?:${READ_WORD})`
-  + `|^(?!.*(?:^|[_./-])(?:send|e?mail|sms|update|set|change|edit|modify|create|add|delete|remove)(?![a-z])).*[_./-](?:${READ_WORD}|history|status|details?|info|log)$`, "i");
+  + `|^(?!.*(?:^|[_./-])(?:send|submit|e?mail|sms|update|set|change|edit|modify|create|add|delete|remove)(?![a-z])).*[_./-](?:${READ_WORD}|history|status|details?|info|log)$`, "i");
 /** The customer says that it was done before: "the link you sent". */
 const YOU_DID = /\byou (?:(?:have|had|already|just) )*(?:sent|emailed|refunded|cancel(?:l)?ed|booked|reserved|rescheduled)\b|\bdid you (?:send|email|refund|cancel|book|reserve|reschedule)\b/i;
 /** The run is asked for a text that somebody else will send. */
@@ -129,13 +129,13 @@ export function refusedResult(output: string | null | undefined, own = /$^/): bo
   if (result.dry_run === true || result.dryRun === true) return true;
   const flags = (name: RegExp) => Object.entries(result).filter(([key]) => name.test(key)).map(([, value]) => value);
   if (flags(CALL_WORKED).some((value) => value === false || value === "false") || result.isError === true) return true;
-  const states = flags(/^(?:status|state|result|outcome|decision|statusCode|status_code)$/i).map(String);
+  const states = flags(/^(?:status|state|result|outcome|decision|statusCode|status_code)$/i).filter((value) => typeof value !== "object").map(String);
   const status = states.some((value) => REFUSED_STATUS.test(value));
   if (flags(CALL_WORKED).includes(true)) return status;
   if (flags(own).includes(true) || states.some((value) => own.test(value))) return status;
   // `{"canceled": false, "cancel_at_period_end": true}`: something else in it did go through.
-  if (flags(own).includes(false) && !Object.values(result).includes(true) && !states.some((value) => /^(?:ok|success|succeeded|completed?|done|processed|pending|queued)$/i.test(value))) return true;
-  if (/^(?:ok|success|succeeded|completed?|done|processed)$/i.test(String(result.status ?? ""))) return false;
+  if (flags(own).includes(false) && !Object.values(result).includes(true) && !states.some((value) => /^(?:ok|success|succeeded|completed?|done|processed|pending|queued|confirmed|scheduled)$/i.test(value))) return true;
+  if (typeof result.status === "string" && /^(?:ok|success|succeeded|completed?|done|processed)$/i.test(result.status)) return false;
   return status || saysNo(result.error) || (saysNo(result.errors) && !result.id && !result.sent) || saysNo(result.userErrors) || Boolean(result.api_error_code);
 }
 

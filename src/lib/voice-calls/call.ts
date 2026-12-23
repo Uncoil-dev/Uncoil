@@ -101,5 +101,6 @@ export function callToOtlp(call: VoiceCall, client?: string) {
     ...error,
   };
   // The end of a very long call matters most, and one export has a limit.
-  return { resourceSpans: [{ scopeSpans: [{ scope: { name: `uncoil-${call.platform}` }, spans: [...steps.slice(-(MAX_SPANS_PER_REQUEST - 1)), root] }] }] };
+  // One call is one session, so "Delete one person's data" finds a call by the id the platform shows for it.
+  return { resourceSpans: [{ resource: { attributes: [attribute("session.id", call.id)] }, scopeSpans: [{ scope: { name: `uncoil-${call.platform}` }, spans: [...steps.slice(-(MAX_SPANS_PER_REQUEST - 1)), root] }] }] };
 }

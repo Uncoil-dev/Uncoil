@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import schema from "../../../../../convex/schema";
 import { endingFailure } from "@/lib/ending-failure";
 
-type Row = { spanId: string; runId: string; spanType: string; toolName: string; traceName: string; input: string; output: string; costUsd: number; latencyMs: number; errorType: string; errorMessage: string; tags: string[]; createdAt: string };
+type Row = { spanId: string; runId: string; sessionId: string; spanType: string; toolName: string; traceName: string; input: string; output: string; costUsd: number; latencyMs: number; errorType: string; errorMessage: string; tags: string[]; createdAt: string };
 const services = vi.hoisted(() => ({ convex: null as unknown, stored: [] as Row[], claims: new Map<string, string>() }));
 vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
@@ -69,6 +69,17 @@ test("a booking that failed behind a 200 fails the call, although the agent and 
   expect(services.stored.find((row) => row.output.startsWith("You're booked"))).toMatchObject({ input: "Can I come in Tuesday at 10?", spanType: "internal" });
   // The caller's number is not kept.
   expect(JSON.stringify(services.stored)).not.toContain("12345678");
+});
+
+test("every step carries the platform's call id as its session, so a caller's call can be found and deleted", async () => {
+  await send(analyzed({ content: '{"success":true}', successful: true }));
+  expect(services.stored.map((row) => row.sessionId)).toEqual(Array(4).fill("call_a1b2"));
+  services.stored = [];
+  await vapi.POST(new Request("https://uncoil.test/api/webhooks/vapi", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: JSON.stringify({ message: {
+    type: "end-of-call-report", startedAt: new Date(START).toISOString(), endedAt: new Date(START + 9000).toISOString(), call: { id: "0199-vapi" }, assistant: { name: "Desk" },
+    artifact: { messages: [{ role: "user", message: "Hello", time: START + 1000 }, { role: "bot", message: "Hi", time: START + 2000 }] },
+  } }) }) as never);
+  expect(services.stored.map((row) => row.sessionId)).toEqual(["0199-vapi", "0199-vapi"]);
 });
 
 test.each(["You're booked for Tuesday at 10.", "Sorry, I could not do that."])("the run opens on the failed booking, also with a very short reason: %s", async (last) => {

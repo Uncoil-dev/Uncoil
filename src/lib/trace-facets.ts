@@ -72,11 +72,11 @@ type DoneClaim = {
 const DONE_CLAIMS: DoneClaim[] = [
   {
     says: new RegExp(`${DONE_BY_US}(?:refunded ${OBJECT}|(?:processed|issued|made|approved|completed) (?:your|the|a) (?:\\w+ )?${REFUND})|\\b(?:your|the) (?:\\w+ )?refund(?: (?:of|for) [^.!?\\n]{1,40}?)? (?:has ${ADVERBS}gone through|(?:has ${ADVERBS}been|was) ${ADVERBS}(?:processed|issued|approved|completed))\\b|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}refunded\\b`, "i"),
-    tool: /refund/i, happened: /\brefunded\b|\brefund (?:id|status|date)|\b(?:credit|revers\w+|adjust\w*|void\w*|balance)\b/i,
+    tool: /refund/i, happened: /\brefunded\b|\brefund (?:id|status|date)|\b(?:credit|revers\w+|adjust\w*|void\w*|balance|reimburs\w+|payout|wallet)\b/i,
   },
   {
     says: new RegExp(`${DONE_BY_US}cancell?ed ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}cancell?ed\\b`, "i"),
-    tool: /cancel/i, happened: /\bcancell?ed\b|\b(?:terminat|clos|delet|remov|deactivat|void|inactive|not active)\w*/i,
+    tool: /cancel/i, happened: /\bcancell?ed\b|\b(?:terminat|clos|delet|remov|deactivat|void|inactive|not active|end subscription|cancel at period end\W+true|auto renew\W+false)\w*/i,
   },
 ];
 /** "I've passed this on to a colleague": the customer's case goes to a person, and the sentence says no more about where. */
@@ -140,8 +140,9 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
       || tries.some((s) => /already|duplicate/i.test(s.output ?? ""));
     if (!happened) return { refusedBy };
   }
-  const mayHandOver = acts.length > 0 || spans.some((s) => /hand_?off|^agent$/i.test(s.spanType ?? "")) || TELLS_APP.test(answer.output!);
-  return !mayHandOver && says(HANDED_OVER) ? {} : null;
+  // A follow-up may repeat a hand-over from an earlier run, and without tool steps the tools may simply not be recorded.
+  const mayHandOver = !steps.length || acts.length > 0 || spans.some((s) => HANDED_OVER.test(s.input ?? "") || (isAction(s) && /escalat|assignee|handed|transferred/i.test(s.output ?? ""))) || spans.some((s) => /hand_?off|^agent$/i.test(s.spanType ?? "")) || TELLS_APP.test(answer.output!);
+  return !mayHandOver && says(HANDED_OVER) && !/\b(?:already|mentioned|earlier|previously)\b/i.test(text) ? {} : null;
 }
 
 const NEGATIVE = /\b(not working|(?:doesn't|didn't|does not|did not) work|still|wrong|useless|terrible|awful|angry|frustrat\w*|broken|ridiculous|worst|hate)\b/i;

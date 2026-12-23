@@ -151,6 +151,12 @@ test("rules: a hand-over nobody made is Unconfirmed", () => {
   }
 });
 
+test("rules: a hand-over from an earlier run, or in a run without tool steps, is left alone", () => {
+  assert.equal(outcomeOf([tool("get_ticket", 2, { output: '{"queue":"billing"}' })], "I've already passed this to our billing team."), "Completed");
+  assert.equal(outcomeOf([tool("get_ticket", 2, { output: '{"status":"escalated"}' })], "I've escalated this to our team."), "Completed");
+  assert.equal(outcomeOf([], "I've passed this on to a colleague."), "Completed");
+});
+
 test("rules: passing something along that is not a hand-over is no claim", () => {
   for (const says of [
     "I've passed the userAgent header through to the support module.", "I've passed all 12 tests for the user agent parser.", "I've assigned the default to `agent` so the tests pass.",

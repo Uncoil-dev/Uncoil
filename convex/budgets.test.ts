@@ -215,6 +215,35 @@ test("Home hears about a budget that is over in its current period, until someon
   expect(await firing()).toEqual([]);
 });
 
+test("with the EU route on, a budget email that has to go through Resend does not name the customer's user", async () => {
+  const { t, projectId, owner, stored, check } = await setup();
+  const sent: { url: string; body: string }[] = [];
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    sent.push({ url, body: init.body });
+    return new Response("{}", { status: url.includes("brevo") ? 500 : 200 });
+  });
+  await owner.mutation(api.budgets.create, { projectId, ...budget, name: "Off", limitUsd: 0.5 });
+  const at = new Date(NOW).toISOString();
+  await t.run((ctx) => ctx.db.insert("sessions", { projectId, sessionId: "s-amy", endUserId: "amy@shop.test", tags: [], firstSeenAt: at, lastSeenAt: at, traceCount: 1, spanCount: 2, totalCostUsd: 0, latestStatus: "completed" }));
+  await stored([{ runId: "amy-1", sessionId: "s-amy", totalCostUsd: 0.65 }]);
+  await check();
+  expect(sent.map(({ url }) => url)).toEqual(["https://api.resend.com/emails"]);
+  expect(sent[0].body).toContain("Most of it came from amy@shop.test");
+
+  sent.length = 0;
+  vi.stubEnv("ERROR_EMAILS_VIA_BREVO", "1");
+  await owner.mutation(api.budgets.create, { projectId, ...budget, name: "On", limitUsd: 0.5 });
+  await check();
+  expect(sent.map(({ url }) => url)).toEqual(["https://api.brevo.com/v3/smtp/email", "https://api.resend.com/emails"]);
+  expect(sent[0].body).toContain("Most of it came from amy@shop.test");
+  expect(sent[1].body).not.toMatch(/amy(@|%40)/);
+  expect(sent[1].body).toContain("Most of it came from one of your users ($0.65); their costliest run was $0.65.");
+  expect(sent[1].body).toContain("/runs/amy-1");
+});
+
 test("names the user and the run behind the spend, with links to both", async () => {
   const { t, projectId, owner, stored, check } = await setup();
   const sent: { topUser: unknown; topRun: unknown; unknownCostSteps: unknown }[] = [];

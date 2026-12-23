@@ -177,7 +177,7 @@ const behindValidator = v.object({
   run: v.optional(v.object({ id: v.string(), costUsd: v.number(), url: v.string() })),
 });
 type Behind = Infer<typeof behindValidator>;
-type Notice = { message: string; level: "warning" | "over"; name: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; projectId: string; spent: number; unknownSteps: number; limitUsd: number; period: "week" | "month"; periodKey: string; behind: Behind };
+type Notice = { message: string; messageWithoutUser: string; level: "warning" | "over"; name: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; projectId: string; spent: number; unknownSteps: number; limitUsd: number; period: "week" | "month"; periodKey: string; behind: Behind };
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
 
@@ -296,9 +296,11 @@ export const evaluate = internalMutation({
     // Jumping straight past the limit counts as both, so a late "80% warning" never follows an "over" message.
     await ctx.db.patch(budgetId, level === "over" ? { overPeriod: periodKey, warnedPeriod: periodKey } : { warnedPeriod: periodKey });
     const unknown = describeUnknown(unknownSteps);
-    const message = describeBudget(budget.name, level, spent, budget.limitUsd, budget.period) + (unknown && ` ${unknown}`) + describeBehind(behind, spent);
+    const total = describeBudget(budget.name, level, spent, budget.limitUsd, budget.period) + (unknown && ` ${unknown}`);
+    const message = total + describeBehind(behind, spent);
+    const messageWithoutUser = total + describeBehind({ ...behind, user: behind.user && { ...behind.user, id: "one of your users" } }, spent);
     await ctx.db.insert("alerts", { projectId: budget.projectId, runId: `budget:${budgetId}:${periodKey}:${level}`, type: "cost_budget", message, triggeredAt: new Date(now).toISOString(), state: "active" });
-    return { message, level, name: budget.name, emailTo: budget.emailTo, slackUrl: budget.slackUrl, webhookUrl: budget.webhookUrl, projectId: budget.projectId, spent, unknownSteps, limitUsd: budget.limitUsd, period: budget.period, periodKey, behind };
+    return { message, messageWithoutUser, level, name: budget.name, emailTo: budget.emailTo, slackUrl: budget.slackUrl, webhookUrl: budget.webhookUrl, projectId: budget.projectId, spent, unknownSteps, limitUsd: budget.limitUsd, period: budget.period, periodKey, behind };
   },
 });
 
@@ -329,6 +331,15 @@ export const checkAll = internalAction({
   },
 });
 
+function budgetEmail(heading: string, name: string, message: string, links: { label: string; url: string }[]) {
+  const fallback = "Open your Uncoil dashboard to see where the spend is coming from.";
+  return {
+    subject: `Uncoil ${heading.toLowerCase()}: ${name}`,
+    text: `${message}\n\n${links.map((link) => `${link.label}: ${link.url}`).join("\n") || fallback}`,
+    html: `<p>${escapeHtml(message)}</p><p>${links.map((link) => `<a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a>`).join(" | ") || fallback}</p>`,
+  };
+}
+
 /** Records one reading and sends whatever it calls for. */
 async function act(ctx: ActionCtx, projectId: Id<"projects">, { budgetId, environment, start, end, periodKey, spent, unknownSteps, due }: Reading) {
   try {
@@ -338,17 +349,13 @@ async function act(ctx: ActionCtx, projectId: Id<"projects">, { budgetId, enviro
     if (!notice) return;
     const sends: Promise<unknown>[] = [];
     const heading = notice.level === "over" ? "Budget passed" : "Budget warning";
-    const links = [
-      ...(notice.behind.user ? [{ label: `See ${notice.behind.user.id}'s spend`, url: notice.behind.user.url }] : []),
-      ...(notice.behind.run ? [{ label: "Open the costliest run", url: notice.behind.run.url }] : []),
-    ];
-    const fallback = "Open your Uncoil dashboard to see where the spend is coming from.";
+    const runLinks = notice.behind.run ? [{ label: "Open the costliest run", url: notice.behind.run.url }] : [];
+    const links = [...(notice.behind.user ? [{ label: `See ${notice.behind.user.id}'s spend`, url: notice.behind.user.url }] : []), ...runLinks];
     if (notice.emailTo.length > 0) {
       sends.push(sendEmail({
         to: notice.emailTo,
-        subject: `Uncoil ${heading.toLowerCase()}: ${notice.name}`,
-        text: `${notice.message}\n\n${links.map((link) => `${link.label}: ${link.url}`).join("\n") || fallback}`,
-        html: `<p>${escapeHtml(notice.message)}</p><p>${links.map((link) => `<a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a>`).join(" | ") || fallback}</p>`,
+        ...budgetEmail(heading, notice.name, notice.message, links),
+        ...(notice.behind.user ? { withoutRunText: budgetEmail(heading, notice.name, notice.messageWithoutUser, [{ label: "See spend by user", url: `${SITE}/dashboard/${projectId}/users` }, ...runLinks]) } : {}),
         idempotencyKey: `budget-${budgetId}-${notice.periodKey}-${notice.level}`,
       }));
     }

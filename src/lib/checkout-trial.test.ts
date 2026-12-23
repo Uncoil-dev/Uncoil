@@ -39,7 +39,7 @@ describe("checkoutPanelCopy", () => {
   it("keeps the payment wording for an active paid subscription", () => {
     const copy = checkoutPanelCopy({ status: "active", planTier: "pro", periodEnd: null }, base);
     expect(copy.heading).toBe("Thank you. You're all set.");
-    expect(copy.detail).toContain("receipt");
+    expect(copy.detail).toContain("by email from Link");
   });
   it("shows neutral copy with no receipt or charge claims while the status is unknown", () => {
     for (const status of [undefined, null, "incomplete"]) {

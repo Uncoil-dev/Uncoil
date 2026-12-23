@@ -949,9 +949,30 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
+    def _ingest_alone(self, span: Dict[str, Any]):
+        run_id = str(uuid.uuid4())
+        # The pieces of one stream share their step id, so that id keeps them in one run.
+        if span.get("isStreamChunk"):
+            return self.ingest(**{**span, "runId": span.get("spanId") or run_id})
+        # This step ends its run itself.
+        if not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"):
+            return self.ingest(**{**span, "runId": run_id})
+        root_id = span.get("parentSpanId") or str(uuid.uuid4())
+        name = span.get("traceName") or span.get("toolName") or span.get("modelId") or span.get("spanType")
+        own = {**span, "runId": run_id, "traceName": name}
+        self.ingest(**{**own, "parentSpanId": root_id})
+        failed = span.get("errorType") or span.get("errorMessage")
+        own.pop("parentSpanId", None)
+        own.pop("promptVersionId", None)
+        self.ingest(**{**own, "spanId": root_id, "spanType": "error" if failed else "run_end", "toolName": name, "costUsd": 0, "inputTokens": 0, "outputTokens": 0, "metadata": {"implicitRoot": True}})
+
     def ingest(self, **kwargs):
+        """Send one step. Outside any run, and without a ``runId``, it becomes a run of its own that is closed right away,
+        like a wrapped provider call. Otherwise all such steps would pile up in one run that never ends."""
         if not self.api_key:
             return
+        if not kwargs.get("runId") and current_run_id() == "unknown":
+            return self._ingest_alone(kwargs)
         span = {
             "spanId": str(uuid.uuid4()),
             "createdAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -1791,18 +1812,6 @@ def _overrides(session_id: Optional[str], end_user_id: Optional[str], environmen
     return {key: value for key, value in fields.items() if value is not None}
 
 
-def _record_finished(client: Any, **span: Any) -> None:
-    """Send a finished step. Outside any run it becomes a run of its own that is closed right away, like a wrapped provider
-    call. Otherwise all such steps would pile up in one run that never ends."""
-    if current_run_id() != "unknown":
-        return client.ingest(**span)
-    root_id = str(uuid.uuid4())
-    name = span.get("traceName") or span.get("toolName") or span["modelId"]
-    span.update(runId=str(uuid.uuid4()), traceName=name)
-    client.ingest(**{**span, "parentSpanId": root_id})
-    client.ingest(**{**span, "spanId": root_id, "spanType": "run_end", "toolName": name, "costUsd": 0, "inputTokens": 0, "outputTokens": 0, "metadata": {"implicitRoot": True}})
-
-
 def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
     """Record a finished model call. It is attached to the step it was made in, or is a run of its own outside a run."""
     extra: Dict[str, Any] = {}
@@ -1813,8 +1822,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
             if number is not None: extra[key] = number
     cost = _finite_number(cost_usd, False, resolved)
     if name: extra["toolName"] = name
-    _record_finished(
-        resolved,
+    resolved.ingest(
         spanType="llm_call",
         input=input_data,
         output=output_data,
@@ -1829,8 +1837,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
 
 def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
     """Record a finished tool call. It is attached to the step it was made in, or is a run of its own outside a run."""
-    _record_finished(
-        _client(client),
+    _client(client).ingest(
         spanType="tool_call",
         toolName=tool_name,
         input=input_data,

@@ -115,6 +115,9 @@ Every pull request description has a Changelog section: one ticked category and 
 - "Answered after an empty search" flags a run where every lookup said it found nothing (an empty list or "0 results"), yet the answer still gives two or more figures that appear nowhere in the run. Answers that say nothing was found are left alone.
 
 ### Fixes
+- When many steps of one project arrive at the same moment, all of them now count in the run's steps, tokens and cost. Before, a burst of 300 steps could leave about a third out of the totals, although the steps themselves were saved.
+- A quality monitor with a "group by" choice now measures each environment, model, prompt version or tag apart, and its alert names the one that dropped. Before, the choice was saved but did nothing. A group needs 20 scores before it can alert.
+- A test set that can't start, for example because its model connection stopped working, now shows as failed. Before, it stayed "queued" forever.
 - Python SDK: a generator with a step still open, left behind for Python's garbage collector, can no longer crash Python (3.11 and older) or make a thread hang.
 - Python SDK: `uncoil.flush()` no longer raises an error in apps that run on gevent.
 - A call to Uncoil's AI that gives no answer no longer uses up an AI check, on the plan's checks and on top-ups. When our AI isn't answering, the message says it is a problem on our side, and Billing stops selling AI check levels and top-ups until it answers again.
@@ -195,6 +198,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - The Vercel AI SDK middleware and the Mastra exporter now pass TypeScript's check, so apps that use them build without a cast (AI SDK 5, 6 and 7).
 - LlamaIndex agents and streamed answers now show their model calls with tokens and cost. Streams from OpenAI get one more piece at the end, with an empty `raw.choices`. `llamaindex_instrument(stream_usage=False)` turns that off.
 - A finished call recorded with `llmCall`, `toolCall`, `llm_call` or `tool_call` outside a run is now a run of its own. Before, all of them landed in one run called "unknown" that never ended. Such a call now counts as two steps toward the monthly limit: the call and the end of its run.
+- The same now goes for a step sent with `client.ingest()` without a `runId`, and for tools wrapped with `trace_tools` in Python. Outside a run each one becomes a run of its own and counts as two steps. Inside a run nothing changes, and pieces of one stream stay together.
 - The Playwright reporter now loads by its package name, and a test run that fails shows as failed instead of recovered.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - Python SDK: tools that run in a `ThreadPoolExecutor` can stay in the run that started them. Hand the pool `uncoil.in_current_run(search_docs)`, and every step keeps its run, session and user, also when several runs share one pool.

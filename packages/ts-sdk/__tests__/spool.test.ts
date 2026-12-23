@@ -20,7 +20,7 @@ describe("crash-safe spool", () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     const first = new UncoilClient({ apiKey: KEY, spool: dir, onError: () => {} });
-    await first.ingest({ spanId: "span-lost", spanType: "llm_call", input: "hi" });
+    await first.ingest({ runId: "r1", spanId: "span-lost", spanType: "llm_call", input: "hi" });
     await first.flush(5_000);
     expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toContain("span-lost");
 
@@ -39,18 +39,18 @@ describe("crash-safe spool", () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     const otherKey = new UncoilClient({ apiKey: "uncoil_sk_live_eu_zzzzzzzzzzzzzzzz", spool: dir, onError: () => {} });
-    await otherKey.ingest({ spanId: "other-key", spanType: "tool_call" });
+    await otherKey.ingest({ runId: "r1", spanId: "other-key", spanType: "tool_call" });
     await otherKey.flush(5_000);
     pretendWriterDied(dir);
     const live = new UncoilClient({ apiKey: KEY, spool: dir, onError: () => {} });
-    await live.ingest({ spanId: "still-running", spanType: "tool_call" });
+    await live.ingest({ runId: "r1", spanId: "still-running", spanType: "tool_call" });
     await live.flush(5_000);
 
     const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const client = new UncoilClient({ apiKey: KEY, spool: dir });
     await tick();
-    await client.ingest({ spanId: "ok", spanType: "tool_call" });
+    await client.ingest({ runId: "r1", spanId: "ok", spanType: "tool_call" });
     await client.flush();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);

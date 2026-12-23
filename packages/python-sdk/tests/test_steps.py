@@ -467,6 +467,18 @@ def test_a_finished_call_recorded_outside_a_run_is_its_own_closed_run(client):
     assert (llm["costUsd"], llm_root["costUsd"], llm_root["inputTokens"], llm_root["toolName"]) == (0.01, 0, 0, "claude")
 
 
+def test_steps_sent_by_hand_outside_a_run_never_share_one(client):
+    client.ingest(spanType="llm_call", modelId="m", promptVersionId="p1", spanId="s1", costUsd=0.5)
+    client.ingest(spanType="run_end", toolName="job")
+    client.ingest(spanType="llm_call", spanId="s2", isStreamChunk=True, streamSequence=0)
+    client.ingest(spanType="llm_call", spanId="s2", isStreamChunk=True, streamSequence=1)
+    llm, llm_root, job, *pieces = client.sent
+    assert (llm["spanId"], llm["parentSpanId"], llm["promptVersionId"]) == ("s1", llm_root["spanId"], "p1")
+    assert llm_root["costUsd"] == 0 and "promptVersionId" not in llm_root
+    assert [p["runId"] for p in pieces] == ["s2", "s2"]
+    assert len({llm["runId"], llm_root["runId"], job["runId"], "s2", "unknown"}) == 4
+
+
 def test_a_call_with_a_run_id_from_the_environment_joins_that_run(client, monkeypatch):
     monkeypatch.setenv("UNCOIL_CURRENT_RUN_ID", "run-1")
     uncoil.tool_call("search", "q", "hits", 3, client=client)

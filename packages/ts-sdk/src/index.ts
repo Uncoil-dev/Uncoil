@@ -735,8 +735,13 @@ export class UncoilClient {
     return status === 429;
   }
 
-  async ingest(data: SpanData) {
+  /**
+   * Sends one step. Outside any run, and without a `runId`, it becomes a run of its own that is closed right away, like a wrapped
+   * provider call. Otherwise all such steps would pile up in one run that never ends.
+   */
+  async ingest(data: SpanData): Promise<void> {
     if (!this.apiKey) return;
+    if (!data.runId && currentRunId() === 'unknown') return this.ingestAlone(data);
     if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
 
     const context = stepContext.getStore();
@@ -771,6 +776,24 @@ export class UncoilClient {
     };
     const span = this.captureContent ? built : stripSpanContent(built);
     this.send(span);
+  }
+
+  private async ingestAlone(data: SpanData) {
+    // The pieces of one stream share their step id, so that id keeps them in one run.
+    if (data.isStreamChunk) return this.ingest({ ...data, runId: data.spanId || createId() });
+    const own = { ...data, runId: createId() };
+    // This step ends its run itself.
+    if (!data.parentSpanId && (data.spanType === 'run_end' || data.spanType === 'error')) return this.ingest(own);
+    const rootId = data.parentSpanId || createId();
+    const name = data.traceName ?? data.toolName ?? data.modelId ?? data.spanType;
+    // Started together, so a flush() right after an unawaited call waits for both.
+    await Promise.all([
+      this.ingest({ ...own, parentSpanId: rootId, traceName: name }),
+      this.ingest({
+        ...own, spanId: rootId, parentSpanId: undefined, spanType: data.errorType || data.errorMessage ? 'error' : 'run_end', toolName: name, traceName: name,
+        costUsd: 0, inputTokens: 0, outputTokens: 0, promptVersionId: undefined, metadata: { implicitRoot: true },
+      }),
+    ]);
   }
 
   private send(span: SpanData & { spanId: string }) {
@@ -1657,36 +1680,16 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */
 const currentClient = () => currentTraceContext()?.client ?? defaultClient();
 
-/**
- * Sends a finished step. Outside any run it becomes a run of its own that is closed right away, like a wrapped provider
- * call. Otherwise all such steps would pile up in one run that never ends.
- */
-async function recordFinished(data: SpanData): Promise<void> {
-  const client = currentClient();
-  if (data.runId || currentRunId() !== 'unknown') return client.ingest(data);
-  const own = { ...data, runId: createId() };
-  const rootId = data.parentSpanId || createId();
-  const name = data.traceName ?? data.toolName ?? data.modelId ?? data.spanType;
-  // Started together, so a flush() right after an unawaited call waits for both.
-  await Promise.all([
-    client.ingest({ ...own, parentSpanId: rootId, traceName: name }),
-    client.ingest({
-      ...own, spanId: rootId, parentSpanId: undefined, spanType: data.errorType || data.errorMessage ? 'error' : 'run_end', toolName: name, traceName: name,
-      costUsd: 0, inputTokens: 0, outputTokens: 0, promptVersionId: undefined, metadata: { implicitRoot: true },
-    }),
-  ]);
-}
-
 /** Record a finished model call. It is attached to the step it was made in, or is a run of its own outside a run. */
 export const llmCall = (data: Omit<SpanData, 'spanType'>) =>
-  recordFinished({ ...data, spanType: 'llm_call' });
+  currentClient().ingest({ ...data, spanType: 'llm_call' });
 
 /** Record a finished tool call. It is attached to the step it was made in, or is a run of its own outside a run. */
 export const toolCall = (data: Omit<SpanData, 'spanType'>) =>
-  recordFinished({ ...data, spanType: 'tool_call' });
+  currentClient().ingest({ ...data, spanType: 'tool_call' });
 
 export const decision = (data: Omit<SpanData, 'spanType'>) =>
-  recordFinished({ ...data, spanType: 'decision' });
+  currentClient().ingest({ ...data, spanType: 'decision' });
 
 export { wrapOpenAI, wrapAnthropic, type IntegrationOptions } from "./integrations/providers";
 export { wrapGoogleGenAI } from "./integrations/google-genai";

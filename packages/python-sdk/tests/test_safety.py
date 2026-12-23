@@ -390,7 +390,11 @@ def test_trace_tools_sync_async_and_failures():
         traced["broken"]()
     names = [(s["toolName"], s.get("errorMessage")) for s in client.sent]
     assert ("add", None) in names and ("fetch", None) in names and ("broken", "nope") in names
-    assert all(s["spanType"] == "tool_call" for s in client.sent)
+    # Outside a run every call is a run of its own, closed right after it.
+    calls, endings = client.sent[::2], client.sent[1::2]
+    assert [s["spanType"] for s in calls] == ["tool_call"] * 3
+    assert [s["spanType"] for s in endings] == ["run_end", "run_end", "error"]
+    assert [s["runId"] for s in calls] == [s["runId"] for s in endings] and len({s["runId"] for s in calls}) == 3
 
 
 def test_templates_are_valid_python():
@@ -534,9 +538,9 @@ def test_429_retry_after_can_be_an_http_date(monkeypatch):
 def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
     seen = []
     client = Recorder(on_error=seen.append)
-    client.ingest(name="a", latencyMs=-5, costUsd=float("nan"))
-    client.ingest(name="b", latencyMs=float("inf"), costUsd=-1)
-    client.ingest(name="c", latencyMs=120, costUsd=0.5)
+    client.ingest(runId="r1", name="a", latencyMs=-5, costUsd=float("nan"))
+    client.ingest(runId="r1", name="b", latencyMs=float("inf"), costUsd=-1)
+    client.ingest(runId="r1", name="c", latencyMs=120, costUsd=0.5)
     a, b, c = client.sent
     assert a["latencyMs"] == 0 and "costUsd" not in a and a["metadata"]["costUnknown"] is True
     assert b["latencyMs"] == 0 and "costUsd" not in b
@@ -547,7 +551,7 @@ def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
 def test_negative_token_and_timing_counts_are_dropped_before_sending():
     seen = []
     client = Recorder(on_error=seen.append)
-    client.ingest(name="a", latencyMs=10, inputTokens=-3, outputTokens=float("nan"), ttftMs=-1, retryCount=2)
+    client.ingest(runId="r1", name="a", latencyMs=10, inputTokens=-3, outputTokens=float("nan"), ttftMs=-1, retryCount=2)
     a = client.sent[0]
     assert "inputTokens" not in a and "outputTokens" not in a and "ttftMs" not in a
     assert a["retryCount"] == 2 and a["latencyMs"] == 10

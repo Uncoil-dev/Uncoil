@@ -181,7 +181,7 @@ def test_off_keeps_a_safe_error_code_without_the_message(requests_sent):
     assert SECRET not in json.dumps(sent)
     codes = sorted((s["errorType"], str(s["metadata"].get("errorCode"))) for s in sent if s.get("errorType"))
     # The failed call and the run it opened both keep the status; an error without a code gets none.
-    assert codes == [("ConnectionResetError", errno.errorcode[errno.ECONNRESET]), ("RateLimitError", "429"), ("RateLimitError", "429"), ("ValueError", "None")]
+    assert codes == [("ConnectionResetError", errno.errorcode[errno.ECONNRESET]), ("RateLimitError", "429"), ("RateLimitError", "429"), ("ValueError", "None"), ("ValueError", "None")]
     limited.close()
 
 def test_deterministic_diagnostic_corpus_and_mixed_values():

@@ -16,7 +16,7 @@ import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, shareRunCost } 
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { cacheTokensFrom, isFastMode, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
-import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { persistArrivingSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
 import { validatePayload, withoutFalseRunFailure } from "@/lib/ingest-payload";
@@ -251,7 +251,7 @@ async function handlePost(request: NextRequest) {
     }
   }
   try {
-    await persistSpan(spanEvent);
+    await persistArrivingSpan(spanEvent);
   } catch (error) {
     // The span was not stored, so the SDK's retry must not be taken for a duplicate.
     if (claimed) await releaseClaim(seenKey);

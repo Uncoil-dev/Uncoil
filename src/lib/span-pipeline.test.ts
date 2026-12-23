@@ -20,6 +20,7 @@ const stubs: Record<string, string> = {
           if (failSession) globalThis.__failSession--; else globalThis.__conflicts--;
           throw new Error('{"code":"OptimisticConcurrencyControlFailure","message":"Documents read from or written to the \\"agentRuns\\" table changed while this mutation was being run"}');
         }
+        if (globalThis.__poison && JSON.stringify(args).includes(globalThis.__poison)) throw new Error("Server Error");
         if (name === "agentRuns.upsertRunsFromSpans") return args.steps.map((_, index) => globalThis.__created && index === 0);
         return { created: globalThis.__created };
       },
@@ -42,8 +43,8 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string };
-const { persistSpan, persistSpans } = await import("./span-pipeline.ts");
+const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string; __poison: string };
+const { persistArrivingSpan, persistSpan, persistSpans } = await import("./span-pipeline.ts");
 type Span = Parameters<typeof persistSpan>[0];
 
 function makeSpan(overrides: Partial<Span> = {}): Span {
@@ -271,4 +272,34 @@ test("a group whose server stopped is continued where it was, without a second r
   g.__hangAt = "";
   await persistSpans([span]);
   assert.deepEqual(written().map(([write]) => write), ["rows", "agentRuns", "agentRuns", "sessions", "sessions"]);
+});
+
+test("spans of one project that arrive during a write share the next one, and each caller hears about its own span", async () => {
+  const spans = Array.from({ length: 120 }, (_, index) => makeSpan({ spanId: `burst-${index}` }));
+  const results = await Promise.allSettled([...spans, makeSpan({ spanId: "refused" }), makeSpan({ spanId: "elsewhere", projectDocId: "doc2" })].map(persistArrivingSpan));
+  assert.deepEqual(results.flatMap((result, index) => result.status === "rejected" ? [index] : []), [120]);
+  const runWrites = g.__calls.filter((call) => String(call[1]).startsWith("agentRuns."));
+  assert.deepEqual(runWrites.map((call) => (call[2] as { steps?: unknown[] }).steps?.length ?? 1).sort((a, b) => a - b), [1, 1, 19, 50, 50]);
+});
+
+test("a span its group's run write cannot take does not fail the spans that came with it", async () => {
+  g.__poison = "poison";
+  const results = await Promise.allSettled(["first", "ok-1", "poison", "ok-2"].map((spanId) => persistArrivingSpan(makeSpan({ spanId }))));
+  g.__poison = "";
+  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled", "rejected", "fulfilled"]);
+  const rows = g.__calls.filter((call) => call[0] === "ingest").flatMap((call) => call[1] as { spanId: string }[]).map((row) => row.spanId);
+  assert.deepEqual(rows.sort(), ["first", "ok-1", "ok-2", "poison"]);
+});
+
+test("a write that hangs holds back the next one of its project for three seconds at most", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  g.__hangAt = "agentRuns.";
+  void persistArrivingSpan(makeSpan({ spanId: "stuck" }));
+  const later = persistArrivingSpan(makeSpan({ spanId: "later" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  g.__hangAt = "";
+  t.mock.timers.tick(3_000);
+  await later;
+  // A lone span goes out at once again.
+  await persistArrivingSpan(makeSpan({ spanId: "after" }));
 });

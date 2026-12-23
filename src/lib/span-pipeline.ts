@@ -205,3 +205,69 @@ export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: Span
   }
   return refused;
 }
+
+/** Characters of text one shared write may carry, so a group of long prompts does not become one huge insert. */
+const MAX_TEXT_PER_WRITE = 4 * 1024 * 1024;
+/** After this long a write no longer holds back the next one of its project, so one stuck request does not stop the rest. */
+const WRITE_LANE_MS = 3_000;
+
+type Waiting = { span: SpanEvent; saved: () => void; failed: (error: unknown) => void };
+/** Spans waiting for the running write of their project. A project has an entry only while a write runs. */
+const lanes = new Map<string, Waiting[]>();
+
+const textOf = (span: SpanEvent) => span.input.length + span.output.length + (span.attachments?.length ?? 0) + span.stackTrace.length;
+
+function nextGroup(waiting: Waiting[]) {
+  let count = 0;
+  for (let text = 0; count < waiting.length && count < MAX_SPANS_PER_WRITE; count++) {
+    text += textOf(waiting[count]!.span);
+    if (count > 0 && text > MAX_TEXT_PER_WRITE) break;
+  }
+  return waiting.splice(0, count);
+}
+
+const saveAlone = ({ span, saved, failed }: Waiting) => persistSpan(span).then(saved, failed);
+
+async function saveGroup(group: Waiting[]) {
+  if (group.length === 1) return saveAlone(group[0]!);
+  let refused: Map<SpanEvent, unknown>;
+  try {
+    refused = await persistSpans(group.map(({ span }) => span));
+  } catch {
+    // One span the database cannot take must not fail the others. What the group already saved is remembered, so nothing is saved twice.
+    await Promise.all(group.map(saveAlone));
+    return;
+  }
+  for (const { span, saved, failed } of group) {
+    if (refused.has(span)) failed(refused.get(span));
+    else saved();
+  }
+}
+
+async function drainLane(projectId: string, waiting: Waiting[]) {
+  while (waiting.length > 0) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([saveGroup(nextGroup(waiting)), new Promise<void>((resolve) => { timer = setTimeout(resolve, WRITE_LANE_MS); })]);
+    clearTimeout(timer);
+  }
+  lanes.delete(projectId);
+}
+
+/**
+ * Stores one span that arrived in its own request, and settles once it is saved. Every span of a project adds to the same counters, so
+ * parallel writes collide and some never get through. A span that arrives while another of its project is being written waits for that
+ * write and then goes with the others that waited. A span that arrives alone is written at once.
+ */
+export function persistArrivingSpan(span: SpanEvent) {
+  return new Promise<void>((saved, failed) => {
+    const entry = { span, saved, failed };
+    const waiting = lanes.get(span.projectDocId);
+    if (waiting) {
+      waiting.push(entry);
+      return;
+    }
+    const lane = [entry];
+    lanes.set(span.projectDocId, lane);
+    void drainLane(span.projectDocId, lane);
+  });
+}

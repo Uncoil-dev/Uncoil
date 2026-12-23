@@ -1,4 +1,4 @@
-export type Metric = "failed_runs" | "failed_steps" | "cost_usd" | "slow_p95_seconds" | "minutes_without_runs" | "max_steps_per_run" | "failed_runs_change_pct" | "cost_change_pct";
+export type Metric = "failed_runs" | "failed_steps" | "cost_usd" | "slow_p95_seconds" | "minutes_without_runs" | "max_steps_per_run" | "failed_runs_change_pct" | "cost_change_pct" | "flagged_runs";
 
 type MetricConfig = {
   title: string;
@@ -25,6 +25,12 @@ export const METRICS: Record<Metric, MetricConfig> = {
   failed_steps: {
     title: "Failed steps", hint: "any step errors, even if a retry saved the run", sentence: "failed steps (retried ones too)", unit: "steps", defaultLimit: 0,
     defaultName: (w) => `Failed steps per ${per(w)}`,
+    format: (value) => String(value),
+    condition: (t, w) => `> ${t} / ${per(w)}`,
+  },
+  flagged_runs: {
+    title: "Wrong answers", hint: "finished runs whose answer looks wrong", sentence: "answers that look wrong", unit: "runs", defaultLimit: 0,
+    defaultName: (w) => `Wrong answers per ${per(w)}`,
     format: (value) => String(value),
     condition: (t, w) => `> ${t} / ${per(w)}`,
   },

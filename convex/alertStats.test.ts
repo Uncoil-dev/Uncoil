@@ -288,3 +288,45 @@ test("a five-minute window catches a step that arrives just after a check", asyn
   vi.setSystemTime(Date.parse("2026-01-01T10:05:03.000Z") - FOLD_DELAY_MS - 1_000);
   expect(await check()).toBe(1);
 });
+
+describe("a rule on answers that look wrong", () => {
+  const flag = (t: Awaited<ReturnType<typeof setup>>["t"], projectId: Awaited<ReturnType<typeof setup>>["projectId"], ...runIds: string[]) =>
+    t.mutation(api.agentRuns.markFlagged, { serverSecret: "secret", projectId, runIds });
+
+  test("sends one alert when they start, none for each new one, and another after a quiet spell", async () => {
+    const { t, projectId, step, check, lastValue } = await setup({ metric: "flagged_runs", threshold: 0 });
+    for (const run of ["a", "b", "c", "d"]) await step(run, "run_end", 3);
+    expect(await check()).toBe(0);
+    await flag(t, projectId, "a", "b");
+    expect(await check()).toBe(1);
+    expect(await lastValue()).toBe(2);
+    await flag(t, projectId, "a", "c", "not-stored");
+    expect(await check()).toBe(1);
+    expect(await lastValue()).toBe(3);
+    vi.advanceTimersByTime(3 * 60 * MINUTE);
+    expect(await check()).toBe(1);
+    await step("e", "run_end", 1);
+    await flag(t, projectId, "e");
+    expect(await check()).toBe(2);
+    const alerts = await t.run((ctx) => ctx.db.query("alerts").collect());
+    expect(alerts.map((alert) => alert.message)).toEqual(["Rule: 2 answers look wrong in the last hour (limit 0).", "Rule: 1 answer looks wrong in the last hour (limit 0)."]);
+  });
+
+  test("runs from long ago that are marked now set nothing off, but show in the preview", async () => {
+    const { t, projectId, owner, step, check } = await setup({ metric: "flagged_runs", threshold: 0 });
+    await step("old", "run_end", 5 * 60);
+    await flag(t, projectId, "old");
+    expect(await check()).toBe(0);
+    expect(await owner.query(api.alertRules.preview, { projectId, metric: "flagged_runs", threshold: 0, windowMinutes: 60 })).toMatchObject({ fires: 1, peak: 1 });
+  });
+
+  test("runs marked before the project had a rule are counted when its counters are built, and the caller must be the server", async () => {
+    const { t, projectId, step, stats } = await setup();
+    await t.run(async (ctx) => { for (const row of await ctx.db.query("alertStatsState").collect()) await ctx.db.delete(row._id); });
+    await step("a", "run_end", 2);
+    await flag(t, projectId, "a");
+    while (!(await t.mutation(internal.alertStats.backfillStep, { projectId })).done);
+    expect(metricAt(await stats(), "flagged_runs", 60, Date.now())).toBe(1);
+    await expect(t.mutation(api.agentRuns.markFlagged, { serverSecret: "wrong", projectId, runIds: ["a"] })).rejects.toThrow();
+  });
+});

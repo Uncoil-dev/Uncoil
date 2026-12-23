@@ -90,6 +90,23 @@ describe("labelProjectRuns", () => {
     expect(saved).toEqual([`bad:failed:3:${at(0)}`, `good:completed:1:${at(0)}`]);
   });
 
+  it("reports only runs whose answer looks wrong, and still saves the labels when the report fails", async () => {
+    const saved: string[] = [], reported: string[][] = [];
+    const deps = {
+      runs: async () => [run("lied"), run("fine"), run("broke")],
+      spans: async (runId: string) => runId === "fine" ? okSpans(runId)
+        : runId === "broke" ? [{ spanId: "b", spanType: "tool_call", toolName: "search", errorType: "HTTPError", createdAt: at(0) }]
+        : [{ spanId: "l", spanType: "llm_call", input: "refund me", output: "I've refunded your order.", createdAt: at(0) }],
+      save: async (rows: RunLabelRow[]) => { saved.push(...rows.map((row) => row.runId)); },
+      flag: async (runIds: string[]) => { reported.push(runIds); throw new Error("down"); },
+      check,
+    };
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    await labelProjectRuns("p1", deps);
+    expect(reported).toEqual([["lied"], ["lied"]]);
+    expect(saved).toEqual(["lied", "fine", "broke"]);
+  });
+
   it("stops without writing plain labels while storage is down", async () => {
     const save = vi.fn(async () => {});
     const deps = { runs: async () => [run("r1")], spans: async () => { throw new Error("503"); }, save, check: async () => { throw new Error("ClickHouse returned 503"); } };

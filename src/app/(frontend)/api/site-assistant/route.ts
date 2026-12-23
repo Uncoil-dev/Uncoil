@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
   const keys = { openai: openaiKey };
   const models = { openai: (process.env.UNCOIL_ASSISTANT_MODEL ?? process.env.TRACIFY_ASSISTANT_MODEL) };
   const prompt = { system: ASSISTANT_SYSTEM_PROMPT, user: `Public context:\n${context.map((entry) => `${entry.title}: ${entry.text}`).join("\n")}\n\nVisitor message: ${message}`, temperature: 0.4, maxOutputTokens: maxCompletionTokens, timeoutMs: 15_000 };
-  // When the month's budget for free AI is used up, the visitor gets the built-in answer.
+  // When the month's AI budget is used up, the visitor gets the built-in answer.
   const ai = openaiKey ? await startAi({ calls: chainCalls(keys, models, prompt) }) : null;
 
   if (ai?.ok) {

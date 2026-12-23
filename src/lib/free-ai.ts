@@ -5,27 +5,27 @@ import { AiMeter, isWriteConflict, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, to
 import { AI_DOWN_MESSAGE } from "./ai-answer.ts";
 import { withMeter } from "./ai-meter.ts";
 import { getConvexClient } from "./convex.ts";
-import { answerLimit, isReasoningModel } from "./openai-chat.ts";
-import { AI_CHECK_LIMIT_MESSAGE, FREE_AI_BUDGET_MESSAGE, freeDayMessage, freeSizeMessage, UNPRICED_MODEL_MESSAGE, type FreeDailyUse } from "./plan-limits.ts";
+import { answerLimit } from "./openai-chat.ts";
+import { AI_CHECK_LIMIT_MESSAGE, AI_BUDGET_MESSAGE, freeDayMessage, freeSizeMessage, UNPRICED_MODEL_MESSAGE, type FreeDailyUse } from "./plan-limits.ts";
 
-const REFUSALS = { checks: AI_CHECK_LIMIT_MESSAGE, budget: FREE_AI_BUDGET_MESSAGE, price: UNPRICED_MODEL_MESSAGE } as const;
+const REFUSALS = { checks: AI_CHECK_LIMIT_MESSAGE, budget: AI_BUDGET_MESSAGE, price: UNPRICED_MODEL_MESSAGE } as const;
 
 export type AiStart = {
   ok: true;
   /** Runs the model calls, books what they really cost, and gives the AI check back when `answered` finds no answer in the result or the calls throw. */
   run<T>(fn: () => Promise<T>, answered: (result: T) => boolean): Promise<T>;
-  /** Request fields that keep the answer within the planned length. Empty when nobody but the customer or a paid plan pays. */
+  /** Request fields that keep the answer within the planned length, so it can't cost more than was set aside. Empty on the project's own key. */
   limit(model: string, maxOutputTokens: number): Record<string, number>;
-  /** The same for a judge, whose verdict is short: on every plan, except paid use of a reasoning model, which may need more to think. */
+  /** The same for a judge, whose verdict is short. */
   judgeLimit(model: string): Record<string, number>;
 } | { ok: false; reason: keyof typeof REFUSALS | "day" | "size" | "unavailable"; error: string; status: number };
 
 const UNLIMITED: Extract<AiStart, { ok: true }> = { ok: true, run: (fn) => fn(), limit: () => ({}), judgeLimit: () => ({}) };
 
 /**
- * Must come before every model call on Uncoil's key. For free use it sets the most the calls can cost aside in the
- * month's shared budget, and refuses when that does not fit. Paid plans, prepaid checks and a project's own key
- * (`own`) are not held to that budget. `check` also takes one of the project's AI checks.
+ * Must come before every model call on Uncoil's key. It sets the most the calls can cost aside in the month's budget and
+ * refuses when that does not fit, on every plan. Only a project's own key (`own`) is not held to it.
+ * `check` also takes one of the project's AI checks.
  * `daily` names the daily cost limit a Free project has for this use. It is needed wherever a person picks the model and writes the prompt.
  */
 export async function startAi(input: { convex?: ConvexHttpClient; projectId?: string | null; own?: unknown; check?: boolean; daily?: FreeDailyUse; calls: AiCall[] }): Promise<AiStart> {
@@ -50,13 +50,12 @@ export async function startAi(input: { convex?: ConvexHttpClient; projectId?: st
     if (reason === "day" || reason === "size") return { ok: false, reason, error: (reason === "day" ? freeDayMessage : freeSizeMessage)(input.daily ?? "prompts"), status: reason === "size" ? 422 : 429 };
     return { ok: false, reason, error: REFUSALS[reason], status: reason === "price" ? 422 : 429 };
   }
-  const { holdId, free } = grant;
-  if (!holdId) return UNLIMITED;
+  const { holdId } = grant;
   const meter = new AiMeter(input.calls);
   return {
     ok: true,
-    limit: free ? answerLimit : UNLIMITED.limit,
-    judgeLimit: (model) => (free || !isReasoningModel(model) ? answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS) : {}),
+    limit: answerLimit,
+    judgeLimit: (model) => answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS),
     async run(fn, answered) {
       let ok = false;
       try {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../../convex/_generated/api";
 import schema from "../../convex/schema";
 import type { AiCall } from "./ai-cost";
-import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_AI_USD, monthKey, utcDay } from "./plan-limits";
+import { AI_BUDGET_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_AI_USD, monthKey, utcDay } from "./plan-limits";
 
 // The web server's side and the Convex side run together as written. Only the network is replaced.
 const backend = vi.hoisted(() => ({ client: null as unknown }));
@@ -12,7 +12,7 @@ const { startAi } = await import("./free-ai");
 const { chainCalls, completeWithFallback, streamWithFallback } = await import("./llm-chain");
 
 const modules = import.meta.glob("../../convex/**/*.ts");
-const BUDGET = FREE_AI_BUDGET_USD_PER_MONTH * 1_000_000;
+const BUDGET = AI_BUDGET_USD_PER_MONTH * 1_000_000;
 const month = () => monthKey(new Date());
 const keys = { openai: "sk-test" };
 const models = { openai: "gpt-4o-mini" };
@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-const project = (fields: { planTier?: "free" | "pro"; isInternalTest?: boolean } = {}) => t.run((ctx) => ctx.db.insert("projects", { name: "P", clerkOrgId: "org", clerkUserId: "owner", ...fields }));
+const project = (fields: { planTier?: "free" | "pro" | "enterprise"; isInternalTest?: boolean } = {}) => t.run((ctx) => ctx.db.insert("projects", { name: "P", clerkOrgId: "org", clerkUserId: "owner", ...fields }));
 const spent = () => t.run(async (ctx) => (await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month())).unique())?.microUsd ?? 0);
 const holds = () => t.run(async (ctx) => (await ctx.db.query("aiBudgetHolds").collect()).length);
 const spend = (microUsd: number) => t.run(async (ctx) => { await ctx.db.insert("aiCheckBudget", { month: month(), microUsd }); });
@@ -44,7 +44,7 @@ async function ask(input: Partial<Parameters<typeof startAi>[0]> = {}) {
 describe("a project's daily limit for its own prompts", () => {
   const DAY = FREE_DAILY_AI_USD.prompts * 1_000_000;
   // Two of these reservations fit in a day, a third does not.
-  const large: AiCall[] = [{ model: "gpt-4o-mini", input: ["x".repeat(99_000)], maxOutputTokens: 50_000 }];
+  const large: AiCall[] = [{ model: "gpt-4o-mini", input: ["x".repeat(24_750)], maxOutputTokens: 12_500 }];
   const usage = (projectId: unknown) => t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).find((row) => row.projectId === projectId) ?? null);
   const own = (projectId: string, input: Partial<Parameters<typeof startAi>[0]> = {}) => start({ projectId, daily: "prompts", calls: large, ...input });
   afterEach(() => { vi.useRealTimers(); });
@@ -63,7 +63,7 @@ describe("a project's daily limit for its own prompts", () => {
   });
 
   test("two projects at their limit every day of a month leave room in the shared budget", () => {
-    expect(2 * 31 * (FREE_DAILY_AI_USD.prompts + FREE_DAILY_AI_USD.tests)).toBeLessThan(FREE_AI_BUDGET_USD_PER_MONTH);
+    expect(2 * 31 * (FREE_DAILY_AI_USD.prompts + FREE_DAILY_AI_USD.tests)).toBeLessThan(AI_BUDGET_USD_PER_MONTH);
   });
 
   test("counts the real cost once a call is done, so cheap runs keep going", async () => {
@@ -170,17 +170,19 @@ describe("a project's daily limit for its own prompts", () => {
     }
   });
 
-  test("does not limit a paid plan or a project's own key", async () => {
+  test("has no daily limit on a paid plan, which still draws from the month's budget, and none at all on a project's own key", async () => {
     const [free, pro] = [await project(), await project({ planTier: "pro" })];
     for (let run = 0; run < 4; run += 1) {
       expect((await own(pro)).ok).toBe(true);
+      const before = await spent();
+      expect(before).toBeGreaterThan(0);
       expect((await own(free, { own: { apiKey: "own" } })).ok).toBe(true);
+      expect(await spent()).toBe(before);
     }
-    expect(await spent()).toBe(0);
   });
 });
 
-describe("the monthly budget for free AI", () => {
+describe("the monthly budget for all AI on our key", () => {
   test("books what a call really cost, not the estimate", async () => {
     vi.stubGlobal("fetch", async () => {
       // While the call runs, its most expensive outcome is set aside.
@@ -312,17 +314,40 @@ describe("the monthly budget for free AI", () => {
     expect(refused).toMatchObject({ ok: false, reason: "budget", status: 429 });
     expect(!refused.ok && refused.error).toMatch(/paused until the 1st.*Add your own AI key/);
     expect(await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).toHaveLength(0);
-    expect((await owner.query(api.aiChecks.summary, { projectId })).freePaused).toBe(true);
+    expect((await owner.query(api.aiChecks.summary, { projectId })).aiPaused).toBe(true);
   });
 
-  test("a full budget does not stop paid plans, prepaid checks or a project's own key", async () => {
-    const [free, pro] = [await project(), await project({ planTier: "pro" })];
-    await t.run((ctx) => ctx.db.insert("aiCheckTopups", { projectId: free, checks: 1, remaining: 1, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 }));
+  test("stops every plan and prepaid checks when it is full, takes nobody's checks, and leaves a project's own key alone", async () => {
+    const [free, pro, topup, enterprise] = [await project(), await project({ planTier: "pro" }), await project(), await project({ planTier: "enterprise" })];
+    const topupId = await t.run((ctx) => ctx.db.insert("aiCheckTopups", { projectId: topup, checks: 5, remaining: 5, createdAt: Date.now(), expiresAt: Date.now() + 86_400_000 }));
+    await t.run((ctx) => ctx.db.insert("aiCheckUsage", { projectId: topup, ownerId: "owner", day: utcDay(Date.now()), used: FREE_AI_CHECKS_PER_DAY }));
     await spend(BUDGET);
-    for (const input of [{ projectId: pro, check: true }, { projectId: pro }, { projectId: free, check: true }, { own: { apiKey: "own" } }]) expect((await start(input)).ok).toBe(true);
-    // The prepaid check is gone now, so the next one is refused.
-    expect((await start({ projectId: free, check: true })).ok).toBe(false);
+    for (const projectId of [free, pro, topup, enterprise]) {
+      for (const input of [{ projectId, check: true }, { projectId }, { projectId, daily: "prompts" as const }]) {
+        const refused = await start(input);
+        expect(refused).toMatchObject({ ok: false, reason: "budget" });
+        expect(!refused.ok && refused.error).toMatch(/paused until the 1st.*our limit, not yours.*no AI check was used.*Add your own AI key/);
+      }
+      expect((await start({ projectId, check: true, own: { apiKey: "own" } })).ok).toBe(true);
+    }
+    await t.run(async (ctx) => {
+      expect((await ctx.db.get(topupId))?.remaining).toBe(5);
+      expect((await ctx.db.query("aiCheckUsage").collect()).map((row) => row.used)).toEqual([FREE_AI_CHECKS_PER_DAY]);
+      expect(await ctx.db.query("aiCheckMonthlyUsage").collect()).toEqual([]);
+      expect(await ctx.db.query("aiCheckDaily").collect()).toEqual([]);
+    });
     expect(await spent()).toBe(BUDGET);
+  });
+
+  test("holds paid plans and prepaid checks to it together with free use, also for calls at the same time", async () => {
+    const calls: AiCall[] = [{ model: "gpt-4o-mini", input: ["x"], maxOutputTokens: 1000 }];
+    const { maxCostMicroUsd } = await import("./ai-cost");
+    const each = maxCostMicroUsd(calls[0]!)!;
+    const plans = [await project(), await project({ planTier: "pro" }), await project({ planTier: "enterprise" })];
+    await spend(BUDGET - each * 5 - 1);
+    const started = await Promise.all(Array.from({ length: 21 }, (_, i) => start({ projectId: plans[i % 3], check: i % 2 === 0, calls })));
+    expect(started.filter((ai) => ai.ok)).toHaveLength(5);
+    expect(await spent()).toBeLessThanOrEqual(BUDGET);
   });
 
   test("the daily number of free checks stays the same", async () => {
@@ -330,25 +355,6 @@ describe("the monthly budget for free AI", () => {
     await t.run((ctx) => ctx.db.insert("aiCheckUsage", { projectId, day: utcDay(Date.now()), used: FREE_AI_CHECKS_PER_DAY - 1 }));
     expect((await start({ projectId, check: true })).ok).toBe(true);
     expect(await start({ projectId, check: true })).toMatchObject({ ok: false, reason: "checks" });
-  });
-
-  test("with no project open, a caller with a paid project is not held to the budget", async () => {
-    await spend(BUDGET);
-    await project();
-    expect(await start()).toMatchObject({ ok: false, reason: "budget" });
-    const freeProject = await project();
-    await project({ planTier: "pro" });
-    expect((await start()).ok).toBe(true);
-    expect((await start({ convex: t.withIdentity({ subject: "owner" }) as never })).ok).toBe(true);
-    // An open Free project still counts as free use, and so do visitors and other accounts.
-    for (const input of [{ projectId: freeProject }, { projectId: "not-an-id" }, { convex: t as never }, { convex: t.withIdentity({ subject: "outsider", orgId: "elsewhere" }) as never }]) expect(await start(input)).toMatchObject({ ok: false, reason: "budget" });
-  });
-
-  test("someone else's paid project does not lift the budget", async () => {
-    const pro = await project({ planTier: "pro" });
-    await spend(BUDGET);
-    const outsider = t.withIdentity({ subject: "outsider", orgId: "elsewhere" });
-    for (const client of [outsider, t]) expect(await start({ convex: client as never, projectId: pro })).toMatchObject({ ok: false, reason: "budget" });
   });
 
   test("only the server can reserve or report a cost, and a hold is settled once, in its own month", async () => {

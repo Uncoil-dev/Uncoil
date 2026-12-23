@@ -899,15 +899,14 @@ export default defineSchema({
     .index("by_stripeCheckoutSessionId", ["stripeCheckoutSessionId"])
     .index("by_stripePaymentIntentId", ["stripePaymentIntentId"]),
 
-  // What free AI use on Uncoil's model key has cost per UTC month, in millionths of a dollar, including open reservations.
+  // What all AI use on Uncoil's model key has cost per UTC month, in millionths of a dollar, including open reservations.
   aiCheckBudget: defineTable({
     month: v.string(),
     microUsd: v.optional(v.number()),
-    returnedMicroUsd: v.optional(v.number()), // what calls without an answer cost whose paid checks were given back; see UNANSWERED_USD_PER_MONTH
     used: v.optional(v.number()), // a count of checks, on months from before the budget was kept in money
   }).index("by_month", ["month"]),
 
-  // AI calls that are still running: the money set aside for free ones, and the AI check to give back when no answer comes.
+  // AI calls that are still running: the money set aside for them, and the AI check to give back when no answer comes.
   // The row goes when the call ends, so a call is settled and a check given back only once.
   aiBudgetHolds: defineTable({
     month: v.string(),

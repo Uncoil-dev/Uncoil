@@ -223,7 +223,7 @@ http.route({
         if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
         const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
         messages = [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
-        // Free projects get a daily number of AI checks on our model key, inside the monthly budget for free AI; code checks and the project's own key are not counted.
+        // Every project gets a number of AI checks on our model key, inside the monthly AI budget; code checks and the project's own key are not counted.
         if (!ownJudge && judgeKey) {
           const calls = Array<AiCall>(1 + JUDGE_RETRIES).fill({ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS });
           const grant = await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: totalMaxCostMicroUsd(calls) });

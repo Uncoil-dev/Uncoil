@@ -17,6 +17,8 @@ vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => signedIn }));
 const judgesAnswer = vi.fn(async () => true);
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ action: judgesAnswer }) }));
 let signedIn = true;
+const sales = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/ai-check-packs", async (original) => Object.defineProperty({ ...await original<object>() }, "AI_CHECKS_ON_SALE", { get: () => sales.on, enumerable: true }));
 
 import { forgetAiChecksSale } from "@/lib/ai-checks-sale";
 import { GET, POST } from "./route";
@@ -38,6 +40,7 @@ describe("POST /api/stripe/ai-checks", () => {
     customersCreate.mockResolvedValue({ id: "cus_new" });
   });
   afterEach(() => {
+    sales.on = true;
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
@@ -50,6 +53,28 @@ describe("POST /api/stripe/ai-checks", () => {
     expect((await POST(post({ pack: "10k" }))).status).toBe(400);
     expect((await POST(post({ projectId: "p_other", pack: "10k" }))).status).toBe(403);
     expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("sells no pack, new level or higher level while sales are off, without asking the AI, and still lowers or stops a level", async () => {
+    sales.on = false;
+    expect(await (await GET()).json()).toEqual({ forSale: false });
+    query.mockResolvedValue({ name: "A", planTier: "pro", stripeCustomerId: "cus_1" });
+    for (const body of [{ pack: "30k" }, { level: 5_000 }]) {
+      const refused = await POST(post({ projectId: "p1", ...body }));
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toEqual({ error: "AI checks aren't for sale right now." });
+    }
+    query.mockResolvedValue({ name: "A", planTier: "pro", stripeCustomerId: "cus_1", aiCheckLevelSubscriptionId: "sub_1" });
+    subscriptionsRetrieve.mockResolvedValue({ id: "sub_1", status: "active", items: { data: [{ id: "si_1", price: { product: "prod_1", unit_amount: 1500 } }] } });
+    expect((await POST(post({ projectId: "p1", level: 60_000 }))).status).toBe(503);
+    expect(subscriptionsUpdate).not.toHaveBeenCalled();
+    expect((await POST(post({ projectId: "p1", level: 5_000 }))).status).toBe(200);
+    expect((await POST(post({ projectId: "p1", level: 0 }))).status).toBe(200);
+    expect(subscriptionsUpdate).toHaveBeenCalledTimes(1);
+    expect(subscriptionsCancel).toHaveBeenCalledWith("sub_1");
+    expect(sessionsCreate).not.toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(judgesAnswer).not.toHaveBeenCalled();
   });
 
   it("sells the pack as a one-time payment at the server's price, whatever amount the client sends", async () => {

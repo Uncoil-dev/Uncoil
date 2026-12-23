@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
   const client = convex ?? await getAuthedConvexClient();
   const ai = await startAi({ convex: client, projectId: context.projectId, check: Boolean(runDigest), calls: chainCalls(keys, models, prompt) });
   if (!ai.ok) {
-    // A general chat runs on Uncoil's key. When free AI is paused, the project's own key takes over, as the message promises.
+    // A general chat runs on Uncoil's key. When Uncoil's AI is paused, the project's own key takes over, as the message promises.
     const fallback = ai.reason === "budget" && context.projectId ? await getProjectLlm(client, context.projectId).catch(() => null) : null;
     return fallback ? answerOnOwnKey(fallback) : NextResponse.json({ error: ai.error }, { status: ai.status });
   }

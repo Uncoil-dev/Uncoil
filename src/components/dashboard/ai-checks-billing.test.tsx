@@ -1,10 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+const sales = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/ai-check-packs", async (original) => Object.defineProperty({ ...await original<object>() }, "AI_CHECKS_ON_SALE", { get: () => sales.on, enumerable: true }));
 import { AiChecksBillingView, aiCheckStatus, requestAiChecks, type AiCheckSummary } from "./ai-checks-billing";
 
 const days = Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, judge: i, tests: 1 }));
-const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, freePaused: false, returnsPaused: null, topupChecksLeft, topups: [], days, alerts: true });
+const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, aiPaused: false, returnsPaused: false, topupChecksLeft, topups: [], days, alerts: true });
 
 describe("aiCheckStatus", () => {
   it.each([
@@ -21,9 +23,10 @@ describe("aiCheckStatus", () => {
     expect(aiCheckStatus(free)).toMatchObject({ limit: 50, used: 50, ownLeft: 0, status: "Paused" });
   });
 
-  it("reads Paused, and says why, when the free budget shared by all projects is used up", () => {
-    const paused: AiCheckSummary = { ...pro(0, 0), planTier: "free", level: 0, monthlyLimit: null, dailyLimit: 50, usedToday: 3, freePaused: true };
-    expect(aiCheckStatus(paused)).toMatchObject({ used: 3, ownLeft: 0, status: "Paused" });
+  it("reads Paused on every plan, says why and keeps the balance, when the month's AI budget is used up", () => {
+    const paused: AiCheckSummary = { ...pro(0, 0), planTier: "free", level: 0, monthlyLimit: null, dailyLimit: 50, usedToday: 3, aiPaused: true };
+    expect(aiCheckStatus(paused)).toMatchObject({ used: 3, ownLeft: 47, status: "Paused" });
+    expect(aiCheckStatus({ ...pro(10, 500), aiPaused: true })).toMatchObject({ ownLeft: 6_990, status: "Paused" });
     expect(renderToStaticMarkup(createElement(AiChecksBillingView, { summary: paused, projectId: "p1", forSale: true }))).toMatch(/paused until the 1st[\s\S]*Add your own AI key/);
   });
 });
@@ -61,8 +64,23 @@ describe("when our AI isn't answering", () => {
 
   it("says when failed calls use a check", () => {
     expect(view(pro(0, 0), true)).not.toContain("comes back empty");
-    expect(view({ ...pro(0, 0), returnsPaused: "day" }, true)).toContain("Until midnight UTC, a call that times out or comes back empty uses a check.");
-    expect(view({ ...pro(0, 0), returnsPaused: "month" }, true)).toContain("Until the 1st, a call");
+    expect(view({ ...pro(0, 0), returnsPaused: true }, true)).toContain("Until midnight UTC, a call that times out or comes back empty uses a check.");
+  });
+});
+
+describe("while AI checks are not sold", () => {
+  afterEach(() => { sales.on = true; });
+
+  it("shows nothing to buy, keeps what was bought, and lets a level be lowered or stopped", () => {
+    sales.on = false;
+    const view = (summary: AiCheckSummary) => renderToStaticMarkup(createElement(AiChecksBillingView, { summary, projectId: "p1", forSale: false }));
+    const none = view({ ...pro(0, 0), level: 0 });
+    expect(none).toMatch(/for sale right now/);
+    expect(none).not.toMatch(/Top up, one-time|Monthly AI check level|Top-up checks left|\$\d/);
+    const owned = view(pro(0, 8_420));
+    expect(owned).toContain("8,420");
+    expect(owned).toContain('<option value="0"');
+    expect(owned).not.toContain('<option value="20000"');
   });
 });
 

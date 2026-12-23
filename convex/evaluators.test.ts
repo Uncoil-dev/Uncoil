@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { FREE_AI_CHECKS_PER_DAY, FREE_AI_BUDGET_USD_PER_MONTH, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
+import { FREE_AI_CHECKS_PER_DAY, AI_BUDGET_USD_PER_MONTH, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -172,10 +172,10 @@ test("a rejected own key is stored as a fixed message, never the provider's text
   expect(own.errors.join(" ")).toContain("key was rejected");
 });
 
-test("free AI checks pause for every Free project once the month's shared budget on Uncoil's key is used, and paid projects carry on", async () => {
+test("AI checks pause for every project once the month's budget on Uncoil's key is used, and take nobody's checks", async () => {
   const t = convexTest(schema, modules);
   const [freeId, proId] = await t.run(async (ctx) => {
-    await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), microUsd: FREE_AI_BUDGET_USD_PER_MONTH * 1_000_000 - 20_000 });
+    await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), microUsd: AI_BUDGET_USD_PER_MONTH * 1_000_000 - 20_000 });
     return [
       await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
       await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
@@ -184,7 +184,8 @@ test("free AI checks pause for every Free project once the month's shared budget
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: freeId })).toBe(true);
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: freeId })).toBe(false);
-  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: proId })).toBe(true);
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: proId })).toBe(false);
+  expect(await t.run((ctx) => ctx.db.query("aiCheckMonthlyUsage").collect())).toEqual([]);
 });
 
 test("paid projects stop at their monthly AI checks plus chosen level, then spend unexpired top-ups that expire soonest", async () => {
@@ -210,7 +211,7 @@ test("paid projects stop at their monthly AI checks plus chosen level, then spen
   expect(expired?.remaining).toBe(10);
 });
 
-test("Free projects spend top-ups once the daily free AI checks are used, without touching the shared free budget", async () => {
+test("Free projects spend top-ups once the daily free AI checks are used", async () => {
   const t = convexTest(schema, modules);
   const now = Date.now();
   const projectId = await t.run(async (ctx) => {
@@ -222,7 +223,6 @@ test("Free projects spend top-ups once the daily free AI checks are used, withou
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId })).toBe(true);
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId })).toBe(false);
-  expect(await t.run(async (ctx) => ctx.db.query("aiCheckBudget").collect())).toHaveLength(0);
 });
 
 test("the looks-wrong check grades only runs that finished without an error, with its own prompt, and uses an AI check", async () => {

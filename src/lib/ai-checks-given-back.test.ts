@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
-import { AI_CHECK_LIMIT_MESSAGE, UNANSWERED_CHECKS_PER_DAY, UNANSWERED_USD_PER_MONTH } from "./plan-limits";
+import { AI_CHECK_LIMIT_MESSAGE, UNANSWERED_CHECKS_PER_DAY } from "./plan-limits";
 
 /**
  * Every feature that takes an AI check, run through its real route and the real Convex functions.
@@ -298,21 +298,9 @@ describe("giving a check back", () => {
     const paused = async () => (await t.withIdentity({ subject: "owner", orgId: "org" }).query(api.aiChecks.summary, { projectId })).returnsPaused;
     for (let i = 0; i < UNANSWERED_CHECKS_PER_DAY + 5; i += 1) await settle(await taken(projectId), "refused");
     expect((await used(projectId)).checks).toBe(0);
-    expect(await paused()).toBeNull();
+    expect(await paused()).toBe(false);
     for (let i = 0; i < UNANSWERED_CHECKS_PER_DAY + 5; i += 1) await settle(await taken(projectId), "unanswered");
     expect((await used(projectId)).checks).toBe(5);
-    expect(await paused()).toBe("day");
-  });
-
-  test("has a monthly money limit for paid checks, all projects together", async () => {
-    const [first, second] = [await setup("pro"), await setup("pro")];
-    const limit = UNANSWERED_USD_PER_MONTH * 1_000_000;
-    await settle(await taken(first.projectId), "unanswered", limit - 10);
-    expect((await used(first.projectId)).checks).toBe(0);
-    await settle(await taken(second.projectId), "unanswered", 11);
-    expect((await used(second.projectId)).checks).toBe(1);
-    expect((await t.withIdentity({ subject: "owner", orgId: "org" }).query(api.aiChecks.summary, { projectId: second.projectId })).returnsPaused).toBe("month");
-    await settle(await taken(second.projectId), "refused");
-    expect((await used(second.projectId)).checks).toBe(1);
+    expect(await paused()).toBe(true);
   });
 });

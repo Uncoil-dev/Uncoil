@@ -5,11 +5,12 @@ import { ownerEmail } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
-import { freeBudgetUsedUp, giveBackLimit, NEARLY_EMPTY_MICRO_USD } from "./freeAiBudget";
+import { budgetUsedUp, canGiveBack } from "./freeAiBudget";
 import { DEFAULT_JUDGE_MODEL } from "./autoScoring";
 import { requireServer } from "./serverAuth";
 import { givesAnswers } from "../src/lib/ai-probe";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { AI_CHECKS_ON_SALE } from "../src/lib/ai-check-packs";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay } from "../src/lib/plan-limits";
 import { isInternalProject } from "../src/lib/internal-test";
 
@@ -45,9 +46,9 @@ export const summary = query({
       usedThisMonth: monthly?.used ?? 0,
       dailyLimit: aiCheckDailyLimit(planTier),
       usedToday: freeToday?.used ?? 0,
-      freePaused: aiCheckDailyLimit(planTier) !== null && await freeBudgetUsedUp(ctx, now),
+      aiPaused: await budgetUsedUp(ctx, now),
       // Set while calls that time out or come back empty use a check, because no more can be given back.
-      returnsPaused: await giveBackLimit(ctx, project, aiCheckDailyLimit(planTier) === null, month, NEARLY_EMPTY_MICRO_USD, now),
+      returnsPaused: !(await canGiveBack(ctx, project, now)),
       topupChecksLeft: topups.filter((topup) => topup.expiresAt > now).reduce((sum, topup) => sum + topup.remaining, 0),
       topups: topups.map(({ checks, remaining, createdAt, expiresAt }) => ({ checks, remaining, createdAt, expiresAt, expired: expiresAt <= now })),
       days,
@@ -90,7 +91,7 @@ export function aiCheckNoticeEmail(item: { name: string; projectId: string; kind
   const headline = item.kind === "warn"
     ? `"${item.name}" has used 80% of this month's AI checks on Uncoil's model.`
     : `"${item.name}" has used all of this month's AI checks and top-ups, so AI checks are paused.`;
-  const detail = "Nothing is billed after use. To keep checking, top up or raise the monthly level on the Billing page, or add your own AI key for unlimited checks.";
+  const detail = `Nothing is billed after use. To keep checking, ${AI_CHECKS_ON_SALE ? "top up or raise the monthly level on the Billing page, or " : ""}add your own AI key for unlimited checks.`;
   return {
     subject: item.kind === "warn" ? `AI checks for "${item.name}" are at 80%` : `AI checks for "${item.name}" are paused`,
     text: `${headline}\n\n${detail}\n${url}\n\nYou can turn these emails off on the same page.`,

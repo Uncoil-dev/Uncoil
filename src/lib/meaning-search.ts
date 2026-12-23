@@ -77,7 +77,7 @@ export function rankByMeaning<T extends { vector: number[] }>(query: number[], i
     .slice(0, top);
 }
 
-/** The embedding work for some texts as one planned call, for the free AI budget. */
+/** The embedding work for some texts as one planned call, for the AI budget. */
 export function embeddingCall(texts: string[]): AiCall {
   return { model: EMBEDDING_MODEL, input: texts, maxOutputTokens: 0, price: { inputPerM: EMBEDDING_USD_PER_M_TOKENS, outputPerM: 0 } };
 }

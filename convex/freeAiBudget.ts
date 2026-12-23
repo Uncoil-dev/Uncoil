@@ -3,36 +3,46 @@ import { internalMutation, mutation, type MutationCtx, type QueryCtx } from "./_
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownedProjects, projectOwner } from "./billingAccounts";
 import { requireServer } from "./serverAuth";
-import { FREE_AI_BUDGET_USD_PER_MONTH, FREE_DAILY_AI_USD, FREE_MAX_PROJECTS, monthKey, UNANSWERED_CHECKS_PER_DAY, UNANSWERED_USD_PER_MONTH, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
+import { AI_BUDGET_USD_PER_MONTH, FREE_DAILY_AI_USD, FREE_MAX_PROJECTS, monthKey, UNANSWERED_CHECKS_PER_DAY, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 
-const BUDGET_MICRO_USD = FREE_AI_BUDGET_USD_PER_MONTH * 1_000_000;
+const BUDGET_MICRO_USD = AI_BUDGET_USD_PER_MONTH * 1_000_000;
 const dayMicroUsd = (use: FreeDailyUse) => Math.round(FREE_DAILY_AI_USD[use] * 1_000_000);
 
-/** Whether an AI call on Uncoil's key may run. `free` calls are paid from the free budget, so their answers have a length limit. The hold must be settled when the call ends; null means there is nothing to settle. */
-export type AiGrant = { ok: true; free: boolean; holdId: Id<"aiBudgetHolds"> | null } | { ok: false; reason: "checks" | "budget" | "price" | "day" | "size" };
+/** Whether an AI call on Uncoil's key may run. The hold must be settled when the call ends. An old web server gets no hold to settle for a check. */
+export type AiGrant = { ok: true; holdId: Id<"aiBudgetHolds"> } | { ok: false; reason: "checks" | "budget" | "price" | "day" | "size" };
+
+function monthBudget(ctx: QueryCtx, month: string) {
+  return ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
+}
+
+/** Why a call that costs at most `maxMicroUsd` can't run this month, or null when the budget has room. `null` as a cost means the model has no known price. */
+export async function budgetRefusal(ctx: QueryCtx, maxMicroUsd: number | null, now: number): Promise<"price" | "budget" | null> {
+  if (maxMicroUsd === null) return "price";
+  if (!Number.isFinite(maxMicroUsd) || maxMicroUsd < 0) throw new Error("A cost estimate must be zero or more");
+  const budget = await monthBudget(ctx, monthKey(new Date(now)));
+  return (budget?.microUsd ?? 0) + maxMicroUsd > BUDGET_MICRO_USD ? "budget" : null;
+}
 
 /**
- * Sets the most a call can cost aside in the month's shared budget for free AI, or refuses when it does not fit.
+ * Sets the most a call can cost aside in the month's budget for all AI on Uncoil's key, or refuses when it does not fit.
  * The reservation counts as spent at once, so calls at the same time cannot pass the budget together, and a call
- * that never reports back stays counted. `null` means the model has no known price.
+ * that never reports back stays counted.
  * With `daily` the call must also fit in what is left of that project's and its owner's day for that use.
  */
-export async function holdFreeBudget(ctx: MutationCtx, maxMicroUsd: number | null, now: number, daily?: { project: Doc<"projects">; use: FreeDailyUse }): Promise<AiGrant> {
-  if (maxMicroUsd === null) return { ok: false, reason: "price" };
-  if (!Number.isFinite(maxMicroUsd) || maxMicroUsd < 0) throw new Error("A cost estimate must be zero or more");
-  if (daily && maxMicroUsd > dayMicroUsd(daily.use)) return { ok: false, reason: "size" };
-  const month = monthKey(new Date(now));
-  const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
-  const microUsd = (budget?.microUsd ?? 0) + maxMicroUsd;
-  if (microUsd > BUDGET_MICRO_USD) return { ok: false, reason: "budget" };
+export async function holdBudget(ctx: MutationCtx, maxMicroUsd: number | null, now: number, daily?: { project: Doc<"projects">; use: FreeDailyUse }): Promise<AiGrant> {
+  if (daily && maxMicroUsd !== null && maxMicroUsd > dayMicroUsd(daily.use)) return { ok: false, reason: "size" };
+  const reason = await budgetRefusal(ctx, maxMicroUsd, now);
+  if (reason || maxMicroUsd === null) return { ok: false, reason: reason ?? "price" };
   if (daily) {
     const counter = `${daily.use}MicroUsd` as const;
     if (!(await fitsFreeDay(ctx, daily.project, counter, maxMicroUsd, dayMicroUsd(daily.use), now))) return { ok: false, reason: "day" };
     await addToFreeDay(ctx, daily.project, counter, maxMicroUsd, now);
   }
-  if (budget) await ctx.db.patch(budget._id, { microUsd });
-  else await ctx.db.insert("aiCheckBudget", { month, microUsd });
-  return { ok: true, free: true, holdId: await ctx.db.insert("aiBudgetHolds", { month, microUsd: maxMicroUsd, daily: daily && { projectId: daily.project._id, day: utcDay(now), use: daily.use } }) };
+  const month = monthKey(new Date(now));
+  const budget = await monthBudget(ctx, month);
+  if (budget) await ctx.db.patch(budget._id, { microUsd: (budget.microUsd ?? 0) + maxMicroUsd });
+  else await ctx.db.insert("aiCheckBudget", { month, microUsd: maxMicroUsd });
+  return { ok: true, holdId: await ctx.db.insert("aiBudgetHolds", { month, microUsd: maxMicroUsd, daily: daily && { projectId: daily.project._id, day: utcDay(now), use: daily.use } }) };
 }
 
 function projectDay(ctx: QueryCtx, projectId: Id<"projects">, day: string) {
@@ -66,10 +76,10 @@ export async function addToFreeDay(ctx: MutationCtx, project: Doc<"projects">, c
 }
 
 /** Less than this left counts as used up on the Billing page: about one long AI check. */
-export const NEARLY_EMPTY_MICRO_USD = 20_000;
+const NEARLY_EMPTY_MICRO_USD = 20_000;
 
-export async function freeBudgetUsedUp(ctx: QueryCtx, now: number) {
-  const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", monthKey(new Date(now)))).unique();
+export async function budgetUsedUp(ctx: QueryCtx, now: number) {
+  const budget = await monthBudget(ctx, monthKey(new Date(now)));
   return BUDGET_MICRO_USD - (budget?.microUsd ?? 0) < NEARLY_EMPTY_MICRO_USD;
 }
 
@@ -87,27 +97,16 @@ export async function countDaily(ctx: MutationCtx, projectId: Id<"projects">, ki
 export type NoAnswer = "refused" | "unanswered";
 type Hold = Doc<"aiBudgetHolds">;
 
-/** What stops checks from being given back after calls Uncoil may have paid for: the project's day, or the month's money for paid checks. Null while there is room. */
-export async function giveBackLimit(ctx: QueryCtx, project: Doc<"projects">, paid: boolean, month: string, microUsd: number, now: number): Promise<"day" | "month" | null> {
-  if (!(await fitsFreeDay(ctx, project, "returned", 1, UNANSWERED_CHECKS_PER_DAY, now))) return "day";
-  if (!paid) return null;
-  const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
-  return (budget?.returnedMicroUsd ?? 0) + microUsd > UNANSWERED_USD_PER_MONTH * 1_000_000 ? "month" : null;
-}
+/** Whether a check can still be given back today after a call Uncoil may have paid for. */
+export const canGiveBack = (ctx: QueryCtx, project: Doc<"projects">, now: number) => fitsFreeDay(ctx, project, "returned", 1, UNANSWERED_CHECKS_PER_DAY, now);
 
 /** Puts a check back where it was taken from: the free day, the plan's month or the top-up. */
-async function giveBackCheck(ctx: MutationCtx, check: NonNullable<Hold["check"]>, month: string, why: NoAnswer, microUsd: number, now: number) {
+async function giveBackCheck(ctx: MutationCtx, check: NonNullable<Hold["check"]>, month: string, why: NoAnswer, now: number) {
   const project = await ctx.db.get(check.projectId);
   if (!project) return;
   if (why === "unanswered" && check.from !== "unlimited") {
-    const paid = check.from !== "free";
-    if (await giveBackLimit(ctx, project, paid, month, microUsd, now)) return;
+    if (!(await canGiveBack(ctx, project, now))) return;
     await addToFreeDay(ctx, project, "returned", 1, now);
-    if (paid) {
-      const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
-      if (budget) await ctx.db.patch(budget._id, { returnedMicroUsd: (budget.returnedMicroUsd ?? 0) + microUsd });
-      else await ctx.db.insert("aiCheckBudget", { month, microUsd: 0, returnedMicroUsd: microUsd });
-    }
   }
   await countDaily(ctx, check.projectId, check.kind, -1, check.day);
   if (check.from === "unlimited") return;
@@ -129,13 +128,11 @@ async function settleHold(ctx: MutationCtx, holdId: Id<"aiBudgetHolds">, microUs
   if (!Number.isFinite(microUsd) || microUsd < 0) throw new Error("A cost must be zero or more");
   const hold = await ctx.db.get(holdId);
   if (!hold) return;
-  // Only free calls set money aside. Reading the shared row for paid ones would make them wait for each other.
-  const free = !hold.check || hold.check.from === "free";
-  const budget = free ? await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", hold.month)).unique() : null;
+  const budget = await monthBudget(ctx, hold.month);
   if (budget) await ctx.db.patch(budget._id, { microUsd: Math.max(0, (budget.microUsd ?? 0) - hold.microUsd + microUsd) });
   const usage = hold.daily && await projectDay(ctx, hold.daily.projectId, hold.daily.day);
   if (hold.daily && usage) await ctx.db.patch(usage._id, { [`${hold.daily.use}MicroUsd`]: Math.max(0, (usage[`${hold.daily.use}MicroUsd`] ?? 0) - hold.microUsd + microUsd) });
-  if (hold.check && noAnswer) await giveBackCheck(ctx, hold.check, hold.month, noAnswer, microUsd, Date.now());
+  if (hold.check && noAnswer) await giveBackCheck(ctx, hold.check, hold.month, noAnswer, Date.now());
   await ctx.db.delete(holdId);
 }
 

@@ -121,35 +121,34 @@ describe("public demo project", () => {
     expect(at(3)).toBeLessThan(at(14) * 0.25);
   });
 
-  it("shows an outage and a runaway cost day every month, with alerts that match the runs", () => {
-    for (const now of [NOW, NOW + 40 * 86_400_000, NOW + 75 * 86_400_000]) {
-      const incidents = demoIncidents(56, now);
-      const alerts = demoAlertHistory(now);
-      const failing = (runs: ReturnType<typeof demoRuns>) => runs.filter((run) => run.errorCount > 0).length / runs.length;
-      const { daily } = demoSummary(90, now);
-      const usualCost = [...daily].map((day) => day.costUsd).sort((a, b) => a - b)[Math.floor(daily.length / 2)]!;
-      for (const kind of ["outage", "loop"] as const) expect(incidents.some((item) => item.kind === kind)).toBe(true);
-      for (const { kind, startMs, endMs } of incidents) {
-        if (endMs > now) continue;
-        const runs = demoFilter({ fromMs: startMs, toMs: endMs }, undefined, now);
-        expect(failing(runs)).toBeGreaterThan(0.15);
-        if (kind === "loop") expect(daily.find((day) => day.day === new Date(startMs).toISOString().slice(0, 10))!.costUsd).toBeGreaterThan(usualCost * 1.8);
-      }
-      // Any production hour a visitor can count above 30% has its alert.
-      const rate = alerts.filter((item) => item.rule.startsWith("Error rate"));
-      const hours = Map.groupBy(demoRuns(now).filter((run) => run.environment === "production" && run.startMs > now - 40 * 86_400_000), (run) => (Math.floor(run.startMs / 3_600_000) + 1) * 3_600_000);
-      for (const [to, inHour] of hours) {
-        if (to > now || inHour.length < 30 || failing(inHour) <= 0.3) continue;
-        expect(rate.some((item) => item.firedMs <= to && (item.resolvedMs ?? Infinity) >= to)).toBe(true);
-      }
-      expect(rate.length).toBeGreaterThan(0);
-      // The same alert reads the same an hour later.
-      expect(demoAlertHistory(now + 3_600_000).filter((item) => item.resolvedMs && item.resolvedMs < now)).toEqual(alerts.filter((item) => item.resolvedMs && item.firedMs >= now + 3_600_000 - 45 * 86_400_000));
-      for (const alert of alerts.filter((item) => item.rule.startsWith("Daily spend"))) {
-        const day = daily.find((item) => item.day === new Date(alert.firedMs).toISOString().slice(0, 10))!;
-        expect(day.costUsd).toBeGreaterThan(DEMO_DAILY_BUDGET_USD);
-        expect(alert.detail).toContain(`$${day.costUsd.toFixed(2)}`);
-      }
+  it.each([0, 40, 75])("shows an outage and a runaway cost day every month, with alerts that match the runs (%i days on)", (days) => {
+    const now = NOW + days * 86_400_000;
+    const incidents = demoIncidents(56, now);
+    const alerts = demoAlertHistory(now);
+    const failing = (runs: ReturnType<typeof demoRuns>) => runs.filter((run) => run.errorCount > 0).length / runs.length;
+    const { daily } = demoSummary(90, now);
+    const usualCost = [...daily].map((day) => day.costUsd).sort((a, b) => a - b)[Math.floor(daily.length / 2)]!;
+    for (const kind of ["outage", "loop"] as const) expect(incidents.some((item) => item.kind === kind)).toBe(true);
+    for (const { kind, startMs, endMs } of incidents) {
+      if (endMs > now) continue;
+      const runs = demoFilter({ fromMs: startMs, toMs: endMs }, undefined, now);
+      expect(failing(runs)).toBeGreaterThan(0.15);
+      if (kind === "loop") expect(daily.find((day) => day.day === new Date(startMs).toISOString().slice(0, 10))!.costUsd).toBeGreaterThan(usualCost * 1.8);
+    }
+    // Any production hour a visitor can count above 30% has its alert.
+    const rate = alerts.filter((item) => item.rule.startsWith("Error rate"));
+    const hours = Map.groupBy(demoRuns(now).filter((run) => run.environment === "production" && run.startMs > now - 40 * 86_400_000), (run) => (Math.floor(run.startMs / 3_600_000) + 1) * 3_600_000);
+    for (const [to, inHour] of hours) {
+      if (to > now || inHour.length < 30 || failing(inHour) <= 0.3) continue;
+      expect(rate.some((item) => item.firedMs <= to && (item.resolvedMs ?? Infinity) >= to)).toBe(true);
+    }
+    expect(rate.length).toBeGreaterThan(0);
+    // The same alert reads the same an hour later.
+    expect(demoAlertHistory(now + 3_600_000).filter((item) => item.resolvedMs && item.resolvedMs < now)).toEqual(alerts.filter((item) => item.resolvedMs && item.firedMs >= now + 3_600_000 - 45 * 86_400_000));
+    for (const alert of alerts.filter((item) => item.rule.startsWith("Daily spend"))) {
+      const day = daily.find((item) => item.day === new Date(alert.firedMs).toISOString().slice(0, 10))!;
+      expect(day.costUsd).toBeGreaterThan(DEMO_DAILY_BUDGET_USD);
+      expect(alert.detail).toContain(`$${day.costUsd.toFixed(2)}`);
     }
   });
 

@@ -66,7 +66,11 @@ function weighted<T>(random: Random, entries: ReadonlyArray<readonly [T, number]
   for (const [value, weight] of entries) { roll -= weight; if (roll <= 0) return value; }
   return entries[entries.length - 1]![0];
 }
-const hex = (random: Random, length: number) => Array.from({ length }, () => Math.floor(random() * 16).toString(16)).join("");
+function hex(random: Random, length: number) {
+  let id = "";
+  for (let i = 0; i < length; i++) id += "0123456789abcdef"[Math.floor(random() * 16)];
+  return id;
+}
 
 export function demoGroupId(tool: string, type: string, message: string) {
   const a = hashString(`${tool}|${type}|${message}`).toString(16).padStart(8, "0");
@@ -412,7 +416,7 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
     spans.push({
       ...base, spanId, spanType: step.kind, input, output, latencyMs: latency, costUsd: cost, modelId: step.kind === "llm" ? step.name : "",
       toolName: step.kind === "llm" ? "" : step.name, parentSpanId: rootId, metadata: "{}", tags: [], inputTokens: tokens.input, outputTokens: tokens.output,
-      ttftMs: ttft, retryCount: retry, errorType, errorMessage, stackTrace: stack, timedOut, timeoutMs, startMs: cursor, createdAt: stamp(cursor),
+      ttftMs: ttft, retryCount: retry, errorType, errorMessage, stackTrace: stack, timedOut, timeoutMs, startMs: cursor, createdAt: full ? stamp(cursor) : "",
     });
     cursor += latency + whole(random, 4, 24);
     if (step.name === "create_ticket") tags.add("escalated");
@@ -427,7 +431,7 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
         ...base, spanId: `spn_${hex(random, 10)}`, spanType: "llm", input: full ? JSON.stringify([{ role: "system", content: DEMO_FALLBACK_PROMPT }, { role: "user", content: question }]) : "",
         output: full ? FALLBACK_ANSWER : "", latencyMs: fbLatency, costUsd: priceOf(answerModel, fb), modelId: answerModel, toolName: "", parentSpanId: rootId,
         metadata: "{}", tags: [], inputTokens: fb.input, outputTokens: fb.output, ttftMs: whole(random, 300, 700), retryCount: 0, errorType: "", errorMessage: "", stackTrace: "",
-        timedOut: false, timeoutMs: 0, startMs: cursor, createdAt: stamp(cursor),
+        timedOut: false, timeoutMs: 0, startMs: cursor, createdAt: full ? stamp(cursor) : "",
       });
       cursor += fbLatency;
     }
@@ -439,7 +443,7 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
   spans.unshift({
     ...base, spanId: rootId, spanType: "agent", input: full ? JSON.stringify([{ role: "user", content: question }]) : "", output: full ? finalAnswer : "", latencyMs: end - plan.startMs,
     costUsd: 0, modelId: "", toolName: "", parentSpanId: "", metadata, tags: [...tags], inputTokens: 0, outputTokens: 0, ttftMs: 0, retryCount: 0, errorType: "", errorMessage: "",
-    stackTrace: "", timedOut: false, timeoutMs: 0, startMs: plan.startMs, createdAt: stamp(plan.startMs),
+    stackTrace: "", timedOut: false, timeoutMs: 0, startMs: plan.startMs, createdAt: full ? stamp(plan.startMs) : "",
   });
   // The run summaries show the question and answer even when payloads are not built.
   const root = spans[0]!;

@@ -63,7 +63,7 @@ export async function startAi(input: { convex?: ConvexHttpClient; projectId?: st
         ok = answered(result);
         return result;
       } finally {
-        await settle(holdId, meter.microUsd, ok ? undefined : meter.billable ? "unanswered" : "refused");
+        await settle(holdId, meter.microUsd, ok ? undefined : meter.promptMayBeCause ? "unanswered" : "refused");
       }
     },
   };

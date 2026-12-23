@@ -410,6 +410,8 @@ export const persistExecutionResult = internalMutation({
     }
 
     const monitors = await ctx.db.query("evaluationMonitors").withIndex("by_projectId_and_active", (q) => q.eq("projectId", args.projectId).eq("active", true)).take(100);
+    // Without a monitor nothing needs the other results. Reading them would make grades saved at the same moment collide.
+    if (!monitors.length) return { resultId, alerts: notifications };
     const recentResults = await ctx.db.query("evaluationResults").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).order("desc").take(500);
     const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(100);
     const evaluatorNames = new Map(evaluators.map((item) => [item._id, item.name]));

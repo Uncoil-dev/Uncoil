@@ -226,7 +226,7 @@ http.route({
         // Every project gets a number of AI checks on our model key, inside the monthly AI budget; code checks and the project's own key are not counted.
         if (!ownJudge && judgeKey) {
           const calls = Array<AiCall>(1 + JUDGE_RETRIES).fill({ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS });
-          const grant = await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: totalMaxCostMicroUsd(calls) });
+          const grant = await retryBudgetWrite(() => ctx.runMutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: totalMaxCostMicroUsd(calls) }));
           if (!grant.ok) continue;
           holdId = grant.holdId;
           meter = new AiMeter(calls);
@@ -261,17 +261,18 @@ http.route({
           // Grades on the project's own key cost Uncoil nothing; their provider bills them.
           costUsd = ownJudge ? 0 : judgeCost(model, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
         }
-        const persisted = await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey });
+        // Many grades saved at the same moment can collide. A second try keeps the grade, and the dedupe key keeps it from being saved twice.
+        const persisted = await retryBudgetWrite(() => ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey }));
         const resultId = persisted.resultId;
         monitorAlerts.push(...persisted.alerts);
         outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status });
       } catch (error) {
         const failureStatus = gradeFailureStatus(error);
-        await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: failureStatus, explanation: error instanceof JudgeNoAnswerError ? error.message : failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey: failureStatus === "skipped" ? undefined : dedupeKey });
+        await retryBudgetWrite(() => ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: failureStatus, explanation: error instanceof JudgeNoAnswerError ? error.message : failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey: failureStatus === "skipped" ? undefined : dedupeKey }));
         outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus, noAnswer: error instanceof JudgeNoAnswerError || undefined });
       } finally {
         // If this fails, the reservation and the check stay counted, so the budget never undercounts.
-        if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd, noAnswer: answered ? undefined : meter.billable ? "unanswered" as const : "refused" as const })).catch((error) => console.error("AI budget could not be settled:", error));
+        if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd, noAnswer: answered ? undefined : meter.promptMayBeCause ? "unanswered" as const : "refused" as const })).catch((error) => console.error("AI budget could not be settled:", error));
       }
     }
     return Response.json({ ok: true, evaluated: outputs.length, results: outputs, alerts: monitorAlerts });

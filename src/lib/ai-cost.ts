@@ -86,8 +86,8 @@ export const isWriteConflict = (error: unknown) => /OptimisticConcurrencyControl
 /** Adds up what the provider requests of one AI operation cost. */
 export class AiMeter {
   microUsd = 0;
-  /** Whether the provider may have charged for any request, also when it gave no answer. */
-  billable = false;
+  /** Whether a request ran into something its prompt could cause, such as a timeout or an empty answer. A refusal or a server error is the provider's own doing. */
+  promptMayBeCause = false;
   private readonly calls: AiCall[];
   constructor(calls: AiCall[]) { this.calls = calls; }
 
@@ -104,7 +104,7 @@ export class AiMeter {
       outcome = { status: (error as { status?: number } | null)?.status };
       throw error;
     } finally {
-      if (outcome.status === undefined || !NOT_BILLED.has(outcome.status)) this.billable = true;
+      if (outcome.status === undefined || (outcome.status < 500 && !NOT_BILLED.has(outcome.status))) this.promptMayBeCause = true;
       if (call) this.microUsd += costMicroUsd(call, outcome);
     }
   }

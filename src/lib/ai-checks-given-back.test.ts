@@ -200,6 +200,21 @@ describe("a judge on live runs", () => {
   });
 });
 
+describe("when the AI service itself breaks", () => {
+  test.each([500, 502, 504])("status %i gives every check back, also past the daily limit, and what it may have cost stays booked", async (status) => {
+    const ids = await setup("pro");
+    await t.run((ctx) => ctx.db.insert("aiCheckUsage", { projectId: ids.projectId, day: new Date().toISOString().slice(0, 10), used: 0, returned: UNANSWERED_CHECKS_PER_DAY }));
+    vi.stubGlobal("fetch", refusal(status, "The server had an error"));
+    await judgeLive(ids);
+    await FEATURES["an AI judge run by hand"]!(ids);
+    expect(await used(ids.projectId)).toEqual({ checks: 0, chart: 0 });
+    expect((await t.run((ctx) => ctx.db.query("aiCheckBudget").first()))!.microUsd).toBeGreaterThan(0);
+    vi.stubGlobal("fetch", REFUSALS["a timeout"]);
+    await judgeLive(ids, "later");
+    expect((await used(ids.projectId)).checks).toBe(1);
+  });
+});
+
 describe("a test-set run", () => {
   const run = async (ids: Ids) => {
     const now = Date.now();

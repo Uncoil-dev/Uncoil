@@ -215,9 +215,9 @@ export const UNPRICED_MODEL_MESSAGE = "This model has no known price, so it can'
 export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used up for now (${FREE_AI_CHECKS_PER_DAY} a day per project). Add your own AI key in Project settings to keep checking with no limit, or upgrade: ${UPGRADE_URL}`;
 
 /**
- * Most checks a project gets back per UTC day for calls that Uncoil may have paid for although no answer came, such as
- * a timeout. A prompt can be written to time out every time, so without a limit it would be free AI use without end.
- * Calls the AI service refuses cost nothing and are always given back.
+ * Most checks a project gets back per UTC day for calls that timed out or came back empty. A prompt can be written
+ * to do that every time, so without a limit it would be free AI use without end. After a refusal or a server error of the AI service a
+ * check is always given back, and what such a call may have cost still counts in the monthly budget.
  */
 export const UNANSWERED_CHECKS_PER_DAY = 50;
 

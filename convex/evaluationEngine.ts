@@ -1,4 +1,4 @@
-import { ConvexError, type Infer, v } from "convex/values";
+import { getDocumentSize, ConvexError, type Infer, v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -23,7 +23,7 @@ function canAccessDataset(dataset: Doc<"datasets">, identity: { subject: string 
 }
 
 /** Test set rows can be large, and one query may read 16 MB. */
-const MAX_ROW_CHARACTERS = 4_000_000;
+const MAX_ROW_BYTES = 10_000_000;
 
 /**
  * Leaves out results and scores on test sets the person may not open, because an explanation can quote the row it is
@@ -36,11 +36,11 @@ export async function readableResults<Row extends { projectId: Id<"projects">; d
   const open = new Set(datasets.filter((dataset) => canAccessDataset(dataset, identity)).map((dataset) => dataset._id));
   if (open.size === datasets.length) return rows;
   const readable = new Map<string, boolean>();
-  let characters = JSON.stringify(rows).length;
+  let bytes = rows.reduce((sum, row) => sum + getDocumentSize(row), 0);
   for (const { datasetItemId } of rows) {
-    if (!datasetItemId || readable.has(datasetItemId) || characters > MAX_ROW_CHARACTERS) continue;
+    if (!datasetItemId || readable.has(datasetItemId) || bytes > MAX_ROW_BYTES) continue;
     const item = await ctx.db.get(datasetItemId);
-    characters += JSON.stringify(item).length;
+    if (item) bytes += getDocumentSize(item);
     readable.set(datasetItemId, item !== null && open.has(item.datasetId));
   }
   return rows.filter((row) => !row.datasetItemId || readable.get(row.datasetItemId));
@@ -86,8 +86,13 @@ export const overview = query({
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccess(project, identity)) return null;
     const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(100);
-    const suites = await ctx.db.query("evaluationSuites").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(100);
-    const jobs = await ctx.db.query("evaluationJobs").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).order("desc").take(50);
+    // Suites and runs of a test set the person may not open are left out: a run carries its prompt.
+    const datasets = await ctx.db.query("datasets").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).collect();
+    const closed = new Set(datasets.filter((dataset) => !canAccessDataset(dataset, identity)).map((dataset) => dataset._id));
+    const suites = (await ctx.db.query("evaluationSuites").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(100)).filter((suite) => !closed.has(suite.datasetId));
+    const allJobs = await ctx.db.query("evaluationJobs").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).order("desc").take(50);
+    const jobSuites = await Promise.all(allJobs.map((job) => (closed.size && job.suiteId ? ctx.db.get(job.suiteId) : null)));
+    const jobs = allJobs.filter((_, index) => { const suite = jobSuites[index]; return !suite || !closed.has(suite.datasetId); });
     const monitors = await ctx.db.query("evaluationMonitors").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(100);
     const annotations = await ctx.db.query("annotations").withIndex("by_projectId_and_status", (q) => q.eq("projectId", args.projectId).eq("status", "queued")).take(200);
     const results = await ctx.db.query("evaluationResults").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).order("desc").take(200);
@@ -310,6 +315,7 @@ export const setJobStatus = mutation({
     if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const job = await ctx.db.get(args.jobId);
     if (!job || job.projectId !== args.projectId) throw new Error("Evaluation job not found");
+    if (job.suiteId && !(await mayOpenSuite(ctx, job.suiteId, identity))) throw new Error("Evaluation job not found");
     await ctx.db.patch(args.jobId, { status: args.status, error: args.error?.slice(0, 2000), completedAt: ["completed", "partial", "failed", "cancelled"].includes(args.status) ? Date.now() : undefined });
     if (args.status === "running") await ctx.scheduler.runAfter(JOB_STALL_MS, internal.evaluationEngine.failStalledJob, { jobId: args.jobId, completedCount: job.completedCount });
   },
@@ -325,7 +331,9 @@ export const recordOfflineResult = mutation({
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!job || job.projectId !== args.projectId || !item || item.projectId !== args.projectId || !evaluator || evaluator.projectId !== args.projectId) throw new Error("Offline evaluation reference not found");
     const dataset = await ctx.db.get(item.datasetId);
-    if (!dataset || !canAccessDataset(dataset, identity)) throw new Error("Offline evaluation reference not found");
+    const suite = job.suiteId ? await ctx.db.get(job.suiteId) : null;
+    // A result counts toward its run's release gate, so its row has to come from that run's own test set.
+    if (!dataset || !canAccessDataset(dataset, identity) || (job.suiteId && suite?.datasetId !== item.datasetId)) throw new Error("Offline evaluation reference not found");
     const resultId = await ctx.db.insert("evaluationResults", { projectId: args.projectId, jobId: args.jobId, evaluatorId: args.evaluatorId, evaluatorVersion: args.evaluatorVersion, datasetItemId: args.datasetItemId, value: args.value, dataType: args.dataType, status: args.status, explanation: args.explanation?.slice(0, 4000), latencyMs: args.latencyMs, costUsd: args.costUsd, error: args.error?.slice(0, 2000), createdAt: Date.now() });
     await ctx.db.insert("scores", { projectId: args.projectId, datasetItemId: args.datasetItemId, name: evaluator.name, value: args.value, dataType: args.dataType, source: evaluator.type === "llm_judge" ? "llm" : "code", comment: args.explanation?.slice(0, 4000), createdBy: "system", createdAt: Date.now() });
     await ctx.db.patch(args.jobId, { completedCount: job.completedCount + 1, failedCount: job.failedCount + (args.status === "failed" || args.status === "error" ? 1 : 0) });

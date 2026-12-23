@@ -27,8 +27,9 @@ export const submit = mutation({
     dedupeKey: v.optional(v.string()),
     sourceKey: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
-    // The web route checks this too, but this function can be called without it.
+  handler: async (ctx, input) => {
+    // The web route trims and checks this too, but this function can be called without it. The limits are for trimmed text.
+    const args = Object.fromEntries(Object.entries(input).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value])) as typeof input;
     const problem = leadInputError(args);
     if (problem || (args.dedupeKey ?? "").length > 64 || (args.sourceKey ?? "").length > 64) throw new ConvexError(problem ?? "Invalid request");
     if (args.dedupeKey) {

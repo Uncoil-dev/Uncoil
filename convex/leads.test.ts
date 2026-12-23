@@ -120,6 +120,9 @@ test("a lead sent straight to the backend has the same limits as the form", asyn
   await expect(t.mutation(api.leads.submit, { ...lead, email: "not an address" })).rejects.toThrow("valid email");
   await expect(t.mutation(api.leads.submit, { ...lead, dedupeKey: "a".repeat(65) })).rejects.toThrow("Invalid request");
   expect(await t.run((ctx) => ctx.db.query("leadSubmissions").collect())).toEqual([]);
+  // Blank space around a short text is not stored.
+  await t.mutation(api.leads.submit, { ...lead, message: `hi${" ".repeat(5000)}` });
+  expect((await t.run((ctx) => ctx.db.query("leadSubmissions").collect())).map((row) => row.message)).toEqual(["hi"]);
 });
 
 test("one sender is cut off after five leads in an hour", async () => {

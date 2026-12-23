@@ -43,6 +43,13 @@ test("an experiment only takes and shows a prompt of its own project", async () 
   expect((await owner.query(api.experiments.get, { projectId, experimentId: saved }))?.promptVersion).toBeNull();
 });
 
+test("only people who may open a restricted test set can move its experiment", async () => {
+  const { t, owner, projectId, datasetId } = await setup();
+  const experimentId = await owner.mutation(api.experiments.create, { projectId, datasetId, name: "Run" });
+  await t.run((ctx) => ctx.db.patch(datasetId, { access: "restricted", createdBy: "someone else" }));
+  await expect(owner.mutation(api.experiments.setStatus, { projectId, experimentId, status: "running" })).rejects.toThrow("Experiment not found");
+});
+
 test("setStatus moves an experiment to running and completed", async () => {
   const { owner, projectId, datasetId } = await setup();
   const experimentId = await owner.mutation(api.experiments.create, { projectId, datasetId, name: "Run" });

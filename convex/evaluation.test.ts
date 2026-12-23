@@ -275,7 +275,14 @@ test("a suite uses evaluators of its own project, and its test set stays with th
   expect(await teammate.query(api.evaluationEngine.getOfflineBundle, { projectId, jobId })).toBeNull();
   await expect(teammate.mutation(api.evaluationEngine.createJob, { projectId, suiteId, mode: "offline", itemCount: 1 })).rejects.toThrow("suite not found");
   await expect(teammate.mutation(api.evaluationEngine.recordOfflineResult, { projectId, jobId, evaluatorId: own, evaluatorVersion: 1, datasetItemId, value: true, dataType: "boolean", status: "passed" })).rejects.toThrow("reference not found");
+  // Nor can they move the run or its release gate, also not with a row of a test set they may open.
+  const openSet = await owner.mutation(api.evaluation.createDataset, { projectId, name: "Open" });
+  const openItem = await owner.mutation(api.evaluation.addDatasetItem, { projectId, datasetId: openSet, input: "open row" });
+  await expect(teammate.mutation(api.evaluationEngine.recordOfflineResult, { projectId, jobId, evaluatorId: own, evaluatorVersion: 1, datasetItemId: openItem, value: true, dataType: "boolean", status: "passed" })).rejects.toThrow("reference not found");
+  await expect(teammate.mutation(api.evaluationEngine.setJobStatus, { projectId, jobId, status: "cancelled" })).rejects.toThrow("job not found");
   expect(await owner.query(api.evaluationEngine.suiteGate, { projectId, suiteId, jobId })).toMatchObject({ sampleCount: 1 });
+  expect(await teammate.query(api.evaluationEngine.overview, { projectId })).toMatchObject({ recentJobs: [], recentSuites: [] });
+  expect((await owner.query(api.evaluationEngine.overview, { projectId }))?.recentJobs.map((job) => job._id)).toEqual([jobId]);
   expect(await teammate.query(api.evaluationEngine.suiteGate, { projectId, suiteId, jobId })).toBeNull();
   for (const [person, count] of [[owner, 1], [teammate, 0]] as const) {
     expect(await person.query(api.evaluationEngine.results, { projectId, jobId })).toHaveLength(count);

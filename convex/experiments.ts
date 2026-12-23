@@ -90,9 +90,10 @@ export const create = mutation({
 export const setStatus = mutation({
   args: { projectId: v.id("projects"), experimentId: v.id("experiments"), status: v.union(v.literal("draft"), v.literal("running"), v.literal("completed"), v.literal("failed")) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    const { identity } = await requireProject(ctx, args.projectId);
     const experiment = await ctx.db.get(args.experimentId);
-    if (!experiment || experiment.projectId !== args.projectId) throw new Error("Experiment not found");
+    const dataset = experiment && await ctx.db.get(experiment.datasetId);
+    if (!experiment || experiment.projectId !== args.projectId || (dataset && !canAccessDataset(dataset, identity))) throw new Error("Experiment not found");
     await ctx.db.patch(args.experimentId, { status: args.status, completedAt: args.status === "completed" || args.status === "failed" ? Date.now() : undefined });
   },
 });

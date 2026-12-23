@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
+import authSchema from "./betterAuth/schema";
 import schema from "./schema";
 import { validateDiscordWebhookUrl, validateSlackWebhookUrl, validateTeamsWebhookUrl } from "./projects";
 
@@ -13,6 +14,7 @@ const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner" }));
   return {
     t,
@@ -199,12 +201,16 @@ describe("saved Slack and Teams addresses", () => {
 describe("test alerts", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  test("an internal test project never posts to Discord", async () => {
+  test.each([
+    ["slack", `https://hooks.slack.com/services/${fakePath}`],
+    ["teams", `https://contoso.webhook.office.com/webhookb2/${fakePath}`],
+    ["discord", `https://discord.com/api/webhooks/${fakePath}`],
+  ] as const)("an internal test project never posts to %s", async (channel, address) => {
     const { t, owner, projectId } = await setup();
-    await t.run((ctx) => ctx.db.patch(projectId, { isInternalTest: true, discordWebhookUrl: `https://discord.com/api/webhooks/${fakePath}` }));
+    await t.run((ctx) => ctx.db.patch(projectId, { isInternalTest: true, [`${channel}WebhookUrl`]: address }));
     const fetchMock = vi.fn(async () => new Response("ok"));
     vi.stubGlobal("fetch", fetchMock);
-    await expect(owner.action(api.projects.sendTestAlert, { projectId, channel: "discord" })).rejects.toThrow(/before sending a test alert/);
+    await expect(owner.action(api.projects.sendTestAlert, { projectId, channel })).rejects.toThrow(/internal test project/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

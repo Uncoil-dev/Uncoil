@@ -9,8 +9,10 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { HostedAiNotice } from "../hosted-ai-switch";
+import { deleteProjectCompletely } from "@/lib/delete-project";
 import { projectCreateError } from "@/lib/project-errors";
 import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
+import { splitUpgradeUrl } from "@/lib/plan-limits";
 import { getOpenRun, readSavedRun, runQuestions, sameRun, subscribeOpenRun, type OpenRun } from "@/lib/open-run";
 import { chatContinues, describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
 
@@ -308,7 +310,9 @@ export function DashboardAssistant() {
       setMessages(next);
       if (message.kind === "assistant" && message.action && TOOL_RISK[message.action.tool] === "none") await carryOut(next, next.length - 1, message.action);
     } catch (error) {
-      setMessages([...history, { kind: "result", text: error instanceof Error ? error.message : "Something went wrong. Try again.", ok: false }]);
+      const { text, upgrade } = splitUpgradeUrl(error instanceof Error ? error.message : "Something went wrong. Try again.");
+      const project = about?.projectId ?? currentId;
+      setMessages([...history, { kind: "result", text, ok: false, ...(upgrade ? { href: project ? tracingHref(project, "billing") : "/pricing", linkLabel: "See plans" } : {}) }]);
     } finally {
       setBusy(false);
       setLive("");
@@ -434,7 +438,7 @@ export function DashboardAssistant() {
         case "delete_project": {
           const project = projectFor(action.project);
           if (typeof project === "string") return fail(project);
-          await convex.mutation(api.projects.deleteProject, { projectId: project.id as Id<"projects">, confirmationName: project.name, confirmationWord: "DELETE" });
+          await deleteProjectCompletely(project.id, project.name, "DELETE");
           if (project.id === currentId) router.push("/dashboard");
           return { text: `Project "${project.name}" deleted.`, ok: true };
         }

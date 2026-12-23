@@ -1,11 +1,14 @@
 import { v } from "convex/values";
 import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
-import { adoptProjectSubscription, billingAccountFor, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner, workspaceTiers } from "./billingAccounts";
+import { adoptProjectSubscription, billingAccountFor, canAdoptPlan, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, planProjects, projectOwner, projectPayer, workspacePlanFor, workspaceTiers } from "./billingAccounts";
 import { components } from "./_generated/api";
-import { canAccessProject } from "./projects";
+import { canAccessProject, canAdminProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
-import { nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
+import { planCharges, planEnded } from "../src/lib/plan-status";
+import { heldHistory } from "../src/lib/held-history";
+import { TIER_RANK, coveringPlan, effectivePlanTier, nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
+import { effectiveRetentionDays } from "../src/lib/retention";
 import { AI_CHECK_LEVELS, AI_CHECK_TOPUP_DAYS, memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
 import { aiCheckPack } from "../src/lib/ai-check-packs";
 import { maxProjects } from "../src/lib/free-plan-limits";
@@ -28,26 +31,45 @@ export const attachCustomer = mutation({
   },
 });
 
-/** The signed-in person's plan and Stripe ids, for checkout, the portal and the billing page. */
-export const getMyBillingAccount = query({
+function isRunning(plan: { stripeSubscriptionId?: string; stripeSubscriptionStatus?: string } | null) {
+  return Boolean(plan?.stripeSubscriptionId) && !planEnded(plan?.stripeSubscriptionStatus);
+}
+
+async function myBillingAccount(ctx: QueryCtx) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return null;
+  let account = await billingAccountFor(ctx, identity.subject);
+  // A plan bought for one project before plans moved to the account still counts until its next Stripe event moves it.
+  // A running plan always wins over an ended one, wherever each is stored, so nobody is sold a second plan.
+  const projects = isRunning(account) ? [] : await ownedProjects(ctx, identity.subject);
+  const running = projects.find(isRunning);
+  const legacy = running ?? (account?.stripeSubscriptionId ? undefined : projects.find((project) => project.stripeSubscriptionId));
+  if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy), stripeCustomerId: (running && legacy.stripeCustomerId) ?? account?.stripeCustomerId ?? legacy.stripeCustomerId };
+  return {
+    ownerId: identity.subject,
+    planTier: projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now()),
+    stripeCustomerId: account?.stripeCustomerId ?? null,
+    stripeSubscriptionId: account?.stripeSubscriptionId ?? null,
+    stripeSubscriptionStatus: account?.stripeSubscriptionStatus ?? null,
+    cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false,
+    subscriptionCurrentPeriodEnd: account?.subscriptionCurrentPeriodEnd ?? null,
+    trialAvailable: trialDaysFor(account) > 0,
+  };
+}
+
+/** The signed-in person's plan and Stripe ids, for the web server's checkout, portal and claim routes. Pages use getMyPlan. */
+export const getMyBillingAccount = query({ args: {}, handler: myBillingAccount });
+
+/** The signed-in person's plan as the billing and checkout pages show it, without the Stripe ids. */
+export const getMyPlan = query({
   args: {},
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
-    let account = await billingAccountFor(ctx, identity.subject);
-    // A plan bought for one project before plans moved to the account still counts until its next Stripe event moves it.
-    const legacy = account?.stripeSubscriptionId ? null : (await ownedProjects(ctx, identity.subject)).find((project) => project.stripeSubscriptionId);
-    if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy), stripeCustomerId: account?.stripeCustomerId ?? legacy.stripeCustomerId };
-    return {
-      ownerId: identity.subject,
-      planTier: projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now()),
-      stripeCustomerId: account?.stripeCustomerId ?? null,
-      stripeSubscriptionId: account?.stripeSubscriptionId ?? null,
-      stripeSubscriptionStatus: account?.stripeSubscriptionStatus ?? null,
-      cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false,
-      subscriptionCurrentPeriodEnd: account?.subscriptionCurrentPeriodEnd ?? null,
-      trialAvailable: trialDaysFor(account) > 0,
-    };
+    const account = await myBillingAccount(ctx);
+    if (!account) return null;
+    const { stripeCustomerId, stripeSubscriptionId, ...shown } = account;
+    // An ended subscription cannot be changed in the portal, so those people go through checkout again, as the checkout route allows.
+    const hasSubscription = Boolean(stripeSubscriptionId) && !planEnded(shown.stripeSubscriptionStatus);
+    return { ...shown, hasCustomer: Boolean(stripeCustomerId), hasSubscription };
   },
 });
 
@@ -95,7 +117,8 @@ export const syncSubscription = mutation({
     cancelAtPeriodEnd: v.optional(v.boolean()),
     // Webhook deliveries set this so an event for a deleted account is dropped instead of retried.
     ignoreMissing: v.optional(v.boolean()),
-    // Stripe event.created (seconds). Subscription updates older than the last applied one are ignored.
+    // Stripe event.created (seconds), sent only by callers that pass on what the event says. Those updates are ignored
+    // when older than the last applied one. A caller that just read the subscription from Stripe leaves it out.
     eventCreated: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -107,11 +130,12 @@ export const syncSubscription = mutation({
     }
 
     // A checkout-completed sync carries no subscription status. It only links the
-    // Stripe ids, so it must not overwrite a plan a subscription event already set.
+    // Stripe ids, so it must not overwrite a plan a subscription event already set, or point
+    // the account back at an older subscription when it arrives late.
     if (args.status === undefined) {
       await ctx.db.patch(account._id, {
         stripeCustomerId: args.stripeCustomerId,
-        ...(args.stripeSubscriptionId ? { stripeSubscriptionId: args.stripeSubscriptionId } : {}),
+        ...(account.stripeSubscriptionId ? {} : { stripeSubscriptionId: args.stripeSubscriptionId }),
         updatedAt: Date.now(),
       });
       return { synced: true as const, cancelAiCheckLevels: [] as string[] };
@@ -133,7 +157,8 @@ export const syncSubscription = mutation({
     if (isOtherSubscription && active && accountLive) console.error(JSON.stringify({ event: "billing.second_subscription", ownerId: account.ownerId, subscription: subId }));
     if (isOtherSubscription && (!active || accountLive)) {
       await ctx.db.patch(account._id, { lastStripeEventBySubscription: nextMarkers });
-      return { synced: true as const, cancelAiCheckLevels: [] as string[] };
+      // The caller can check at Stripe whether the plan in the way has ended without us knowing yet.
+      return { synced: true as const, cancelAiCheckLevels: [] as string[], ...(active ? { blockedBy: account.stripeSubscriptionId } : {}) };
     }
     await ctx.db.patch(account._id, {
       stripeCustomerId: args.stripeCustomerId,
@@ -148,10 +173,44 @@ export const syncSubscription = mutation({
       ...(args.eventCreated !== undefined ? { lastStripeEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
-    const projects = await copyPlanToProjects(ctx, (await ctx.db.get(account._id))!);
-    // A monthly AI check level only works on a paid plan, so it must stop billing once the plan has ended.
-    const cancelAiCheckLevels = args.status === "canceled" ? projects.flatMap((project) => project.aiCheckLevelSubscriptionId ? [project.aiCheckLevelSubscriptionId] : []) : [];
-    return { synced: true as const, cancelAiCheckLevels };
+    const covered = await ctx.db.query("projects").withIndex("by_workspacePlanOwner", (q) => q.eq("workspacePlan.ownerId", account.ownerId)).collect();
+    await copyPlanToProjects(ctx, (await ctx.db.get(account._id))!);
+    // A monthly AI check level only works on a paid plan. It stops with a cancelled plan. After any other drop it runs out
+    // at the end of its paid month, so a late payment that still arrives brings it back.
+    const cancelAiCheckLevels: string[] = [];
+    const endAiCheckLevels: string[] = [];
+    const resumeAiCheckLevels: string[] = [];
+    for (const { _id } of new Map([...(await ownedProjects(ctx, account.ownerId)), ...covered].map((project) => [project._id, project])).values()) {
+      const project = await ctx.db.get(_id);
+      if (!project?.aiCheckLevelSubscriptionId) continue;
+      if (args.status === "canceled" && projectPlanTier(project, Date.now()) === "free") cancelAiCheckLevels.push(project.aiCheckLevelSubscriptionId);
+      else if (aiCheckLevelChange(project, Date.now()) === "end") endAiCheckLevels.push(project.aiCheckLevelSubscriptionId);
+      else if (aiCheckLevelChange(project, Date.now()) === "resume") resumeAiCheckLevels.push(project.aiCheckLevelSubscriptionId);
+    }
+    return { synced: true as const, cancelAiCheckLevels, endAiCheckLevels, resumeAiCheckLevels };
+  },
+});
+
+/**
+ * What should happen to a project's paid monthly AI check level. On Free it adds nothing, so it must not renew ("end").
+ * Once a plan covers the project again, a level we stopped that way goes on ("resume"). One the customer stopped does not.
+ */
+function aiCheckLevelChange(project: Doc<"projects">, now: number): "end" | "resume" | null {
+  if (!project.aiCheckLevelSubscriptionId || !project.aiCheckLevel) return null;
+  const free = projectPlanTier(project, now) === "free";
+  if (free === Boolean(project.aiCheckLevelStoppedOnFree)) return null;
+  return free ? "end" : "resume";
+}
+
+/** One page of the AI check level subscriptions to end or resume, for the web app's nightly job. */
+export const aiCheckLevelChanges = query({
+  args: { syncSecret: v.string(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { syncSecret, cursor }) => {
+    requireSyncSecret(syncSecret);
+    const page = await ctx.db.query("projects").paginate({ numItems: 200, cursor });
+    const now = Date.now();
+    const ids = (change: "end" | "resume") => page.page.flatMap((project) => (aiCheckLevelChange(project, now) === change ? [project.aiCheckLevelSubscriptionId!] : []));
+    return { end: ids("end"), resume: ids("resume"), continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
 
@@ -194,27 +253,33 @@ export const refundAiCheckTopup = mutation({
  * dropped, events from a replaced subscription are ignored, and a second paid level is returned so it can be cancelled.
  */
 export const setAiCheckLevel = mutation({
-  args: { syncSecret: v.string(), projectId: v.id("projects"), stripeSubscriptionId: v.string(), status: v.string(), level: v.number(), eventCreated: v.optional(v.number()) },
+  args: { syncSecret: v.string(), projectId: v.id("projects"), stripeSubscriptionId: v.string(), status: v.string(), level: v.number(), stoppedOnFree: v.optional(v.boolean()), eventCreated: v.optional(v.number()) },
   handler: async (ctx, args) => {
     requireSyncSecret(args.syncSecret);
     if (!(AI_CHECK_LEVELS as readonly number[]).includes(args.level)) throw new Error("Unknown AI check level");
     const project = await ctx.db.get(args.projectId);
-    if (!project) return { synced: false };
+    if (!project) {
+      // Paid for just before the project was deleted: the deletion could not know about it, so the caller has to stop it.
+      const deletion = await ctx.db.query("projectDeletions").withIndex("by_deletedProjectId", (q) => q.eq("deletedProjectId", args.projectId)).first();
+      return { synced: false, projectDeleted: deletion !== null };
+    }
     const paid = args.status === "active";
     const current = project.aiCheckLevelSubscriptionId;
     if (current && current !== args.stripeSubscriptionId) {
       if (!paid) return { synced: true };
-      if ((project.aiCheckLevel ?? 0) > 0) return { synced: true, cancelDuplicate: args.stripeSubscriptionId };
+      if ((project.aiCheckLevel ?? 0) > 0) return { synced: true, cancelDuplicate: args.stripeSubscriptionId, blockedBy: current };
     } else if (current && args.eventCreated !== undefined && args.eventCreated < (project.aiCheckLevelEventAt ?? 0)) {
       return { synced: true };
     }
     await ctx.db.patch(project._id, {
       aiCheckLevel: paid ? args.level : 0,
       aiCheckLevelSubscriptionId: args.stripeSubscriptionId,
+      aiCheckLevelStoppedOnFree: args.stoppedOnFree || undefined,
       ...(args.eventCreated !== undefined ? { aiCheckLevelEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
-    return { synced: true };
+    // The plan may have changed while this message was on its way, so the caller is told what the level needs now.
+    return { synced: true, change: aiCheckLevelChange((await ctx.db.get(project._id))!, Date.now()) };
   },
 });
 
@@ -247,7 +312,23 @@ export async function monthSpans(ctx: QueryCtx, projects: Doc<"projects">[], bud
   return { spans: [...perProject.values()].reduce((a, b) => a + b, 0), perProject, truncated };
 }
 
-/** Spans saved this calendar month (UTC) across all projects of the project's owner, since one plan covers them all. */
+/** The projects that share one monthly span count with this one. */
+async function sharedProjects(ctx: QueryCtx, project: Doc<"projects">, now: number) {
+  const payer = projectPayer(project, now);
+  return payer ? planProjects(ctx, payer, now) : [project];
+}
+
+/** After a plan drop: the date until which runs older than the new plan's history are kept, or null when there are none to lose. */
+async function historyToBeDeleted(ctx: QueryCtx, project: Doc<"projects">, now: number) {
+  const held = heldHistory(project, now);
+  const days = effectiveRetentionDays(projectPlanTier(project, now), project.retentionDays);
+  if (!held || days === null || effectiveRetentionDays(held.planTier, project.retentionDays) === days) return null;
+  const older = await ctx.db.query("agentRuns")
+    .withIndex("by_projectId_keepUntil_createdAt", (q) => q.eq("projectId", project._id).eq("keepUntil", undefined).lt("createdAt", new Date(now - days * 86_400_000).toISOString())).first();
+  return older ? { ...held, days } : null;
+}
+
+/** Spans saved this calendar month (UTC) across all projects on the same plan as this one, since they share its spans. */
 export const getMonthlyUsage = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -255,11 +336,14 @@ export const getMonthlyUsage = query({
     if (!identity) return null;
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return null;
+    const now = Date.now();
     const ownerId = projectOwner(project);
-    const projects = ownerId ? await ownedProjects(ctx, ownerId) : [project];
+    const projects = await sharedProjects(ctx, project, now);
     const usage = await monthSpans(ctx, projects);
     const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
-    return { spans: usage.spans, projectSpans: usage.perProject.get(projectId) ?? 0, projects: projects.length, truncated: usage.truncated, planTier: projectPlanTier(project, Date.now()), trialAvailable: trialDaysFor(account ?? project) > 0 };
+    return { heldHistory: await historyToBeDeleted(ctx, project, now), spans: usage.spans, projectSpans: usage.perProject.get(projectId) ?? 0, projects: projects.length, truncated: usage.truncated, planTier: projectPlanTier(project, now), trialAvailable: trialDaysFor(account ?? project) > 0,
+      // Someone else, an owner of the workspace, pays for the plan this project is on.
+      paidByOwner: ![undefined, identity.subject].includes(coveringPlan(project, now)?.ownerId) };
   },
 });
 
@@ -269,17 +353,48 @@ export const getMyUsage = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
-    const projects = await ownedProjects(ctx, identity.subject);
+    const now = Date.now();
+    const projects = await planProjects(ctx, identity.subject, now);
     const account = await billingAccountFor(ctx, identity.subject);
     const usage = await monthSpans(ctx, projects);
-    const planTier = projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now());
-    return { planTier, spans: usage.spans, truncated: usage.truncated, projects: projects.length, maxProjects: maxProjects(planTier), status: account?.stripeSubscriptionStatus ?? null, billingProjectId: projects[0]?._id ?? null };
+    const planTier = effectivePlanTier(account?.planTier, account?.pastDueSince, now);
+    // The plan of the open workspace's owner, when it covers what this person makes there.
+    const shared = typeof identity.org_id === "string" && identity.org_id ? await workspacePlanFor(ctx, identity.org_id, identity.subject, now) : undefined;
+    return { planTier, spans: usage.spans, truncated: usage.truncated, projects: projects.length, maxProjects: maxProjects(planTier), status: account?.stripeSubscriptionStatus ?? null,
+      // The billing page needs a project this person can manage; without one the Projects page opens the portal itself.
+      billingProjectId: projects.find((project) => canAdminProject(project, identity))?._id ?? null,
+      hasCustomer: Boolean(account?.stripeCustomerId), hasSubscription: isRunning(account), cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false,
+      workspaceTier: shared && TIER_RANK[shared.planTier] >= TIER_RANK[planTier] ? shared.planTier : null };
+  },
+});
+
+/** What deleting a project does to the plans around it, for the delete box. Only for people who may delete it. */
+export const getDeleteNotice = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && await ctx.db.get(projectId);
+    if (!identity || !project || !canAccessProject(project, identity) || !canAdminProject(project, identity)) return null;
+    const ownerId = projectOwner(project);
+    const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
+    // A plan bought for this project before plans moved to the account: it moves there if it can and stops if it cannot.
+    const oldPlan = isRunning(project);
+    const moves = oldPlan && ownerId !== undefined && canAdoptPlan(account, project);
+    const kept = moves ? project : isRunning(account) ? account : null;
+    const onPlan = ownerId === identity.subject ? [...(await ownedProjects(ctx, ownerId)), ...(await planProjects(ctx, ownerId, Date.now()))] : [];
+    const last = ownerId === identity.subject && onPlan.every((other) => other._id === projectId);
+    return {
+      // The person's own plan that goes on charging with no project left. An unpaid or unfinished one charges nothing.
+      planLeft: last && kept && planCharges(kept.stripeSubscriptionStatus) && !kept.cancelAtPeriodEnd ? effectivePlanTier(kept.planTier, kept.pastDueSince, Date.now()) : null,
+      endsOldPlan: oldPlan && !moves,
+      endsAiChecks: Boolean(project.aiCheckLevelSubscriptionId) && (project.aiCheckLevel ?? 0) > 0,
+    };
   },
 });
 
 /**
- * Spans and runs saved per UTC day this month, for the usage chart and its CSV download. Counts every project of
- * the owner and skips test traces, the same runs the plan meter (getMonthlyUsage) adds up, so the two always agree.
+ * Spans and runs saved per UTC day this month, for the usage chart and its CSV download. Counts every project on
+ * the same plan and skips test traces, the same runs the plan meter (getMonthlyUsage) adds up, so the two always agree.
  */
 export const getDailyUsage = query({
   args: { projectId: v.id("projects") },
@@ -291,8 +406,7 @@ export const getDailyUsage = query({
 
     const now = new Date();
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-    const ownerId = projectOwner(project);
-    const projects = ownerId ? await ownedProjects(ctx, ownerId) : [project];
+    const projects = await sharedProjects(ctx, project, now.getTime());
     const counted: Doc<"agentRuns">[] = [];
     let truncated = false;
     for (const owned of projects) {
@@ -309,7 +423,8 @@ export const getDailyUsage = query({
 
 /** Member limit for a workspace, from the best plan it can draw on (null = unlimited). Read by the invitation check in auth. */
 async function orgMemberLimit(ctx: QueryCtx, organizationId: string) {
-  return memberLimit(await workspaceTiers(ctx, organizationId));
+  // The extra tier is what a workspace without projects draws on: Free here, no limit on a self-hosted copy.
+  return memberLimit([...(await workspaceTiers(ctx, organizationId)), effectivePlanTier(undefined, undefined, Date.now())]);
 }
 
 /** Member limit of the signed-in person's active workspace, for the seat counter; the same number the invitation check uses. */

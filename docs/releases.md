@@ -16,6 +16,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Free projects get 50 AI checks a day on Uncoil's model key: AI judge grades on new steps, each answer and AI grade in a test-set run, and AI test grades. After 50 in a UTC day, or when the monthly budget for AI on Uncoil's key runs out, AI judges skip new steps, test-set runs stop with a message and test grades are refused until midnight UTC. Code checks keep running. A project with its own model connection (Project settings) runs every AI check, test-set answer and test grade on its own key with no daily limit, and Uncoil records no cost for those grades. Pro includes 2,000 AI checks a month on Uncoil's key and Team 5,000, plus any monthly AI check level added to the project. Once those are used, prepaid AI check top-ups are spent, soonest to expire first; with none left, AI checks pause until the next UTC month. Nothing is ever billed after use.
 
 ### Features
+- When a plan payment fails, the person who pays gets an email and sees a notice at the top of the dashboard, with the day the account moves to Free and a button to update the card. The notice goes away by itself once the payment works. The 7 days before the move to Free stay the same.
 - Choose "Explain with AI" on an error group to get a cause and suggested fix from an example run. The project shares the saved answer.
 - Dates in a run are no longer hidden from AI explanations as if they were phone numbers, and a missing file is no longer explained as a network failure.
 - The onboarding setup guide now offers "Change one line" first, with copy-paste OpenAI and Anthropic snippets (TypeScript and Python) that point your client at the AI gateway. Every call then shows up as a trace with its model, tokens and cost.
@@ -91,6 +92,8 @@ Every pull request description has a Changelog section: one ticked category and 
 - Error groups have a Suggest a fix button. It opens an example trace with Ask AI ready to explain the likely cause and the change to make.
 - RSS feed for the changelog at /changelog/rss.xml.
 - New Pro and Team subscriptions start with a 7-day free trial. A card is added at checkout and is charged when the trial ends; each project gets one trial.
+- When a Free account reaches its daily span limit, the owner gets an email that says what is not saved, when saving starts again and how to upgrade. It comes at most once a month per account, and not to anyone on a paid plan or a trial.
+- The dashboard assistant's limit messages have a button to the plans.
 - Free projects get one email when they reach 80% of the month's spans. Refused requests at the monthly or daily limit now include a link to the plans.
 - Updated plan limits: Free is now 10,000 spans a month, 2,000 a day, 2 projects and 300 requests a minute.
 - Alerts, custom Ask AI questions and date ranges over 7 days are part of Pro.
@@ -122,6 +125,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - On Free, model use on Uncoil's key where you pick the model has a daily cost limit per project, so one project can't use up the monthly budget for everyone: $0.025 a day for the prompt playground and experiments together, and $0.05 a day for test-set runs, next to the 50 free checks. Each answer counts at what it really costs, and the limits start over at midnight UTC. The message says when a limit is reached or when one prompt is too large for it, and an experiment that stops says how many rows it finished. Deleting and remaking a project does not start the day over, for these limits or the 50 checks. Your own key, paid plans and prepaid checks have no such daily limit.
 - One very busy run no longer switches off a Free project's API key. A key is paused only after about ten minutes of nonstop overload, the API keys page says so and has a button to turn the same key back on, and the owner gets one email. Plan limits are unchanged.
 - Steps that start within the same second now keep their real order in Common paths, the agent map, the first error columns and evaluators run on past runs, and project data exports give each step's exact start time. A step that starts in the same millisecond as its parent is listed after it. "Run on past runs" for evaluators no longer fails with an error.
+- After an upgrade, a running agent that had used up its daily or monthly spans sends data again within about a minute, without a restart. Before, the TypeScript SDK waited up to an hour, and the Claude Code and Codex plugins waited until the limit reset.
 - When a project's own AI connection can't be used, AI features stop and say what to fix in Project settings.
 - Experiments show a notice when they name a model that OpenAI switches off on January 14, 2027.
 - Model connections check their address the same way alert webhooks do.

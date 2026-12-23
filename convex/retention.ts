@@ -1,7 +1,13 @@
 import { mutation, query } from "./functions";
+import { internal } from "./_generated/api";
+import type { QueryCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { historyPlanTier } from "../src/lib/held-history";
+import { effectiveExperimentRetentionDays, effectiveRetentionDays } from "../src/lib/retention";
+import { planDeletesHistory, SELF_HOSTED_TIER } from "../src/lib/self-hosted";
 import { canAdminProject } from "./projects";
+import { LINKED_TABLES, clearLinkedToRun, deletesLinkedRecords, spent, sweepOldRows, type LinkedCounts, type LinkedTable } from "./linkedRecords";
 
 /** Purges cached Convex records older than the requested cutoff.
  * Tinybird retention should be configured separately at the datasource level;
@@ -16,6 +22,23 @@ export function isJobAuthorized(jobSecret: string | undefined) {
   return diff === 0;
 }
 
+/** The plan whose history a project keeps, which for 30 days after a drop is the earlier plan. Only Uncoil's cloud deletes by plan. Every read of a plan for the clean-up goes through here. */
+const historyPlan = (project: Doc<"projects">, now: number) => (planDeletesHistory() ? historyPlanTier(project, now) : SELF_HOSTED_TIER);
+
+/** What the job needs to know about a project to work out its days (src/lib/retention.ts). */
+async function retentionSettings(ctx: QueryCtx, project: Doc<"projects">, now: number) {
+  const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
+  return { projectId: project._id, planTier: historyPlan(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null };
+}
+
+/**
+ * The job lists all projects once and can then run for a while, so a plan or window may have changed since. Every batch
+ * works this out again and the earlier cutoff wins. null means the project has no limit now and nothing may be deleted.
+ */
+function currentCutoff(days: number | null, olderThan: number, now: number): number | null {
+  return days === null ? null : Math.min(olderThan, now - days * 24 * 60 * 60 * 1000);
+}
+
 /** One page of projects with the plan and own retention setting; the job works out the days (src/lib/retention.ts). */
 export const listProjectsForRetention = query({
   args: { jobSecret: v.string(), cursor: v.optional(v.union(v.string(), v.null())) },
@@ -24,11 +47,19 @@ export const listProjectsForRetention = query({
     const page = await ctx.db.query("projects").paginate({ numItems: 200, cursor: cursor ?? null });
     const now = Date.now();
     const projects = [];
-    for (const project of page.page) {
-      const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
-      projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null });
-    }
+    for (const project of page.page) projects.push(await retentionSettings(ctx, project, now));
     return { projects, continueCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** The same settings for the named projects as they are now, read right before their analytics are deleted. A project that is gone is left out. */
+export const currentRetentionSettings = query({
+  args: { jobSecret: v.string(), projectIds: v.array(v.id("projects")) },
+  handler: async (ctx, { jobSecret, projectIds }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const now = Date.now();
+    const projects = await Promise.all(projectIds.slice(0, 200).map((id) => ctx.db.get(id)));
+    return await Promise.all(projects.filter((project) => project !== null).map((project) => retentionSettings(ctx, project, now)));
   },
 });
 
@@ -45,9 +76,12 @@ export const listKeptRunIds = query({
   },
 });
 
+/** Runs removed per call. Each one takes about nine small reads for what belongs to it, and a mutation may do 4,096. */
+const RUNS_PER_CALL = 200;
+
 export const purgeProjectData = mutation({
   args: { projectId: v.id("projects"), olderThan: v.number(), jobSecret: v.optional(v.string()) },
-  handler: async (ctx, { projectId, olderThan, jobSecret }) => {
+  handler: async (ctx, { projectId, olderThan: requested, jobSecret }) => {
     const identity = await ctx.auth.getUserIdentity();
     const jobAuthorized = isJobAuthorized(jobSecret);
     if (!identity && !jobAuthorized) throw new Error("Authentication required");
@@ -55,6 +89,11 @@ export const purgeProjectData = mutation({
     if (!project) throw new Error("Project not found");
     // Deleting records is an admin action: a plain org member must not be able to purge the project's history.
     if (!jobAuthorized && !(identity && canAdminProject(project, identity))) throw new Error("Project administrator access required");
+
+    const now = Date.now();
+    const removeLinked = deletesLinkedRecords();
+    const olderThan = jobAuthorized ? currentCutoff(effectiveRetentionDays(historyPlan(project, now), project.retentionDays), requested, now) : requested;
+    if (olderThan === null) return { deleted: 0, hasMore: false, linked: {}, linkedDeleted: removeLinked };
 
     // Each table is read oldest-first through an index on its age field and bounded by the cutoff, so a full
     // page of newer records can never hide older ones. Records are still re-checked individually before deletion.
@@ -64,7 +103,6 @@ export const purgeProjectData = mutation({
     let hasMore = false;
 
     // Keeps that ran out are cleared first, which moves their runs back into the range below.
-    const now = Date.now();
     const lapsed = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).lte("keepUntil", now)).take(BATCH);
     for (const row of lapsed) {
       const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", row.runId)).unique();
@@ -79,17 +117,40 @@ export const purgeProjectData = mutation({
       .query("agentRuns")
       .withIndex("by_projectId_keepUntil_createdAt", (q) => q.eq("projectId", projectId).eq("keepUntil", undefined).lt("createdAt", cutoffIso))
       .take(BATCH);
+    // What belongs to a run goes in the same transaction, so nothing is left without its run. Until the switch is on
+    // those records are only counted.
+    const linked: LinkedCounts = {};
+    const total = { rows: 0, bytes: 0 };
     let runsDeleted = 0;
+    let runsHandled = 0;
+    let stoppedEarly = false;
     for (const run of runs) {
       const timestamp = Date.parse(run.createdAt ?? run.startedAt);
-      if (Number.isFinite(timestamp) && timestamp < olderThan) {
-        await ctx.db.delete(run._id);
-        runsDeleted++;
+      if (!Number.isFinite(timestamp) || timestamp >= olderThan) continue;
+      if (runsHandled >= RUNS_PER_CALL || spent(total)) {
+        stoppedEarly = true;
+        break;
       }
+      runsHandled++;
+      // The list of kept runs decides. A run that lost its own mark gets it back, which also takes it out of this range.
+      const keep = await ctx.db.query("keptRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", run.runId)).first();
+      if (keep && keep.keepUntil > now) {
+        await ctx.db.patch(run._id, { keepUntil: keep.keepUntil });
+        continue;
+      }
+      const complete = await clearLinkedToRun(ctx, projectId, run.runId, removeLinked, total, linked);
+      // More records than one call takes: the run stays until the next round has cleared the rest. While only
+      // counting, the run goes as usual and the count for such a run is a minimum.
+      if (removeLinked && !complete) {
+        stoppedEarly = true;
+        break;
+      }
+      await ctx.db.delete(run._id);
+      runsDeleted++;
     }
     deleted += runsDeleted;
     // Only ask for another round when this one made progress, so undeletable leftovers cannot loop forever.
-    hasMore ||= runs.length === BATCH && runsDeleted > 0;
+    hasMore ||= stoppedEarly || (runs.length === BATCH && runsHandled > 0);
 
     const sessions = await ctx.db.query("sessions").withIndex("by_projectId_and_lastSeenAt", (q) => q.eq("projectId", projectId).lt("lastSeenAt", cutoffIso)).take(BATCH);
     let sessionsDeleted = 0;
@@ -102,13 +163,23 @@ export const purgeProjectData = mutation({
     deleted += sessionsDeleted;
     hasMore ||= sessions.length === BATCH && sessionsDeleted > 0;
 
-    const caches = await ctx.db.query("runSpanCache").withIndex("by_projectId_and_updatedAt", (q) => q.eq("projectId", projectId).lt("updatedAt", olderThan)).take(BATCH);
-    for (const cache of caches) {
-      await ctx.db.delete(cache._id);
-      deleted++;
-    }
-    hasMore ||= caches.length === BATCH;
-    return { deleted, hasMore };
+    return { deleted, hasMore, linked, linkedDeleted: removeLinked };
+  },
+});
+
+/**
+ * One page of one table's records that are past the cutoff while their run is already gone, for the daily job only.
+ * The job repeats it with the returned cursor until that is null. Starting over is safe: what was removed is gone and the rest is judged again.
+ */
+export const sweepLinkedRecords = mutation({
+  args: { projectId: v.id("projects"), olderThan: v.number(), jobSecret: v.string(), table: v.union(...LINKED_TABLES.map((name) => v.literal(name))), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { projectId, olderThan, jobSecret, table, cursor }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const now = Date.now();
+    const project = await ctx.db.get(projectId);
+    const cutoff = project && currentCutoff(effectiveRetentionDays(historyPlan(project, now), project.retentionDays), olderThan, now);
+    if (cutoff === null) return { found: 0, continueCursor: null };
+    return await sweepOldRows(ctx, projectId, table as LinkedTable, olderThan, cutoff, cursor, deletesLinkedRecords(), now);
   },
 });
 
@@ -122,8 +193,12 @@ const RESULTS_PER_ROUND = 500;
  */
 export const purgeExperiments = mutation({
   args: { projectId: v.id("projects"), olderThan: v.number(), jobSecret: v.string() },
-  handler: async (ctx, { projectId, olderThan, jobSecret }) => {
+  handler: async (ctx, { projectId, olderThan: requested, jobSecret }) => {
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const now = Date.now();
+    const project = await ctx.db.get(projectId);
+    const olderThan = project && currentCutoff(effectiveExperimentRetentionDays(historyPlan(project, now), project.experimentRetentionDays), requested, now);
+    if (olderThan === null) return { deleted: 0, hasMore: false };
     const old = await ctx.db
       .query("experiments")
       .withIndex("by_projectId_and_createdAt", (q) => q.eq("projectId", projectId).lt("createdAt", olderThan))
@@ -146,5 +221,42 @@ export const purgeExperiments = mutation({
       deleted++;
     }
     return { deleted, hasMore: old.length === EXPERIMENTS_PER_ROUND };
+  },
+});
+
+/** Projects deleted in the last month, oldest first, finished or not. For the daily job only. */
+export const listProjectDeletions = query({
+  args: { jobSecret: v.string(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { jobSecret, cursor }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const page = await ctx.db.query("projectDeletions").paginate({ numItems: 100, cursor });
+    return { deletions: page.page, continueCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** Whether an account or a project is on this plan now. An old plan of a deleted project can become the account's plan later. */
+export const isPlanInUse = query({
+  args: { jobSecret: v.string(), stripeSubscriptionId: v.string() },
+  handler: async (ctx, { jobSecret, stripeSubscriptionId }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const account = await ctx.db.query("billingAccounts").withIndex("by_stripeSubscriptionId", (q) => q.eq("stripeSubscriptionId", stripeSubscriptionId)).first();
+    return account !== null || (await ctx.db.query("projects").withIndex("by_stripeSubscriptionId", (q) => q.eq("stripeSubscriptionId", stripeSubscriptionId)).first()) !== null;
+  },
+});
+
+/**
+ * Marks a project deletion as finished once its traces and subscriptions are dealt with, or forgets one that was finished long ago.
+ * Both times its records here are cleared once more: a clean-up that failed on an error is not tried again by itself.
+ */
+export const settleProjectDeletion = mutation({
+  args: { jobSecret: v.string(), deletionId: v.id("projectDeletions"), forget: v.boolean() },
+  handler: async (ctx, { jobSecret, deletionId, forget }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const deletion = await ctx.db.get(deletionId);
+    if (!deletion) return;
+    const projectId = ctx.db.normalizeId("projects", deletion.deletedProjectId);
+    if (projectId && !(await ctx.db.get(projectId))) await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
+    if (forget) await ctx.db.delete(deletionId);
+    else await ctx.db.patch(deletionId, { finishedAt: Date.now() });
   },
 });

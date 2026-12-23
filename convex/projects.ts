@@ -1,15 +1,17 @@
 import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
-import { maxProjects, projectLimitMessage } from "../src/lib/free-plan-limits";
-import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, projectOwner } from "./billingAccounts";
+import { maxProjects, projectLimitMessage, workspaceProjectLimitMessage } from "../src/lib/free-plan-limits";
+import { workspaceCreator } from "./membership";
+import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, planProjects, projectOwner, projectPayer, refreshWorkspacePlan, subscriptionsToStop, workspacePlanFor } from "./billingAccounts";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
-import { isInternalProject } from "../src/lib/internal-test";
+import { INTERNAL_TEST_SENDS_NOTHING, isInternalProject } from "../src/lib/internal-test";
 import { action, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { historyPlanTier } from "../src/lib/held-history";
+import { TIER_RANK, coveringPlan, effectivePlanTier, projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns, unknownCostSteps } from "../src/lib/hub-summary";
 import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
@@ -48,7 +50,7 @@ function toHex(buffer: ArrayBuffer) {
     .join("");
 }
 
-async function hmacSha256(value: string) {
+export async function hmacSha256(value: string) {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
@@ -367,24 +369,24 @@ function validateRuntimePolicy(policy: {
   };
 }
 
+/** What every member of the project may see. Stripe ids stay out: see getProjectForAdmin. */
 function publicProject(project: Doc<"projects">) {
   return {
     _id: project._id,
     name: project.name,
     slug: project.slug,
     clerkUserId: project.clerkUserId,
-    // The person whose account plan covers this project.
     ownerId: projectOwner(project) ?? null,
+    // The workspace owner whose plan covers this project, when that is not its creator's own plan.
+    workspacePlanOwnerId: coveringPlan(project, Date.now())?.ownerId ?? null,
     clerkOrgId: project.clerkOrgId ?? null,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
     planTier: projectPlanTier(project, Date.now()),
-    stripeCustomerId: project.stripeCustomerId ?? null,
-    stripeSubscriptionId: project.stripeSubscriptionId ?? null,
+    // The plan whose history the project keeps: for 30 days after a plan drops that is still the earlier one.
+    historyPlanTier: historyPlanTier(project, Date.now()),
     stripeSubscriptionStatus: project.stripeSubscriptionStatus ?? null,
     aiCheckLevel: project.aiCheckLevel ?? 0,
-    aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
-    stripePriceId: project.stripePriceId ?? null,
     subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd ?? null,
     cancelAtPeriodEnd: project.cancelAtPeriodEnd ?? false,
     clientName: project.clientName ?? null,
@@ -450,21 +452,24 @@ export async function insertProjectWithKey(
   }
 
   // The plan belongs to the account and its spans are shared by its projects, so each plan caps how many projects it covers.
+  // In a workspace whose owner has at least as good a plan, the project goes on that plan and counts toward its cap instead.
+  const now = Date.now();
+  const clerkOrgId = getOrgId(identity);
   const account = await billingAccountFor(ctx, identity.subject);
-  const owned = await ownedProjects(ctx, identity.subject);
-  const { tier, fields: plan } = creatorPlan(account, owned, Date.now());
+  const own = creatorPlan(account, await ownedProjects(ctx, identity.subject), now);
+  const workspacePlan = clerkOrgId ? await workspacePlanFor(ctx, clerkOrgId, identity.subject, now) : undefined;
+  const covered = workspacePlan && TIER_RANK[workspacePlan.planTier] >= TIER_RANK[own.tier] ? workspacePlan : null;
+  const tier = covered?.planTier ?? own.tier;
   const limit = maxProjects(tier);
-  if (limit !== null && owned.length >= limit) {
-    throw new ConvexError({ code: "project_limit", message: projectLimitMessage(tier, limit) });
+  if (limit !== null && (await planProjects(ctx, covered?.ownerId ?? identity.subject, now)).length >= limit) {
+    throw new ConvexError({ code: "project_limit", message: covered ? workspaceProjectLimitMessage(tier, limit) : projectLimitMessage(tier, limit) });
   }
 
-  const clerkOrgId = getOrgId(identity);
   await assertProjectNameFree(ctx, { clerkOrgId, clerkUserId: identity.subject }, name);
   const slug = `${projectSlugBase(name)}-${randomHex(3)}`;
   const prefix = apiKeyPrefix();
   const plaintextApiKey = presetApiKey ?? `${prefix}${randomHex(16)}`;
   const apiKeyHash = await hmacSha256(plaintextApiKey);
-  const now = Date.now();
 
   const projectId = await ctx.db.insert("projects", {
     name,
@@ -474,7 +479,8 @@ export async function insertProjectWithKey(
     clerkOrgId,
     createdAt: now,
     updatedAt: now,
-    ...plan,
+    ...own.fields,
+    workspacePlan,
     apiKeyPrefix: prefix,
     apiKeyLast4: plaintextApiKey.slice(-4),
     apiKeyHash,
@@ -636,6 +642,7 @@ export const createProjectForUser = mutation({
       maxDurationSeconds: 300,
       maxStallMinutes: 5,
     });
+    if (args.clerkOrgId) await refreshWorkspacePlan(ctx, args.clerkOrgId);
 
     return {
       projectId,
@@ -672,8 +679,11 @@ export const getProjectByApiKey = query({
     if (!project || !keyAllows(project, "runtime", Date.now())) {
       return null;
     }
-    const owner = projectOwner(project);
-    const account = owner ? await billingAccountFor(ctx, owner) : null;
+    const now = Date.now();
+    const owner = projectPayer(project, now);
+    // On a workspace owner's plan the copy on the project decides, so the plan and the account it counts against always match.
+    const account = owner && !coveringPlan(project, now) ? await billingAccountFor(ctx, owner) : null;
+    const planTier = account ? effectivePlanTier(account.planTier, account.pastDueSince, now) : projectPlanTier(project, now);
 
     return {
       hasOnlineEvaluators: await hasOnlineEvaluators(ctx, project._id),
@@ -686,11 +696,11 @@ export const getProjectByApiKey = query({
       redactionEnabled: project.redactionEnabled ?? true,
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
-      planTier: account ? projectPlanTier({ planTier: account.planTier, pastDueSince: account.pastDueSince }, Date.now()) : projectPlanTier(project, Date.now()),
+      planTier,
       // The account whose shared monthly spans this project draws from. A Free owner who never opened checkout has no account row
       // yet and still shares one count across their Free projects. A paid project without an account row (an older per-project plan)
       // counts alone, so its spans never use up the owner's Free allowance.
-      ownerId: account ? account.ownerId : projectPlanTier(project, Date.now()) === "free" ? owner : undefined,
+      ownerId: account || planTier === "free" || coveringPlan(project, now) ? owner : undefined,
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };
@@ -845,18 +855,47 @@ export const getProjectById = query({
   },
 });
 
+async function projectForAdmin(ctx: QueryCtx, projectId: Id<"projects">) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return null;
+
+  const project = await ctx.db.get(projectId);
+  if (!project || !canAccessProject(project, identity)) return null;
+  if (!canAdminProject(project, identity)) return null;
+
+  return { identity, project, shown: { ...publicProject(project), canLockRetention: canLockRetention(project, identity) } };
+}
+
+/**
+ * For the web server's own routes: also holds the Stripe ids they need. Pages use getProjectSettings instead.
+ * The ids of a plan bought for this project go only to the project's owner, whose plan it is, so another admin can
+ * never open that person's billing portal or pay with their saved card.
+ */
 export const getProjectForAdmin = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
-
-    const project = await ctx.db.get(projectId);
-    if (!project || !canAccessProject(project, identity)) return null;
-    if (!canAdminProject(project, identity)) return null;
-
-    return { ...publicProject(project), canLockRetention: canLockRetention(project, identity) };
+    const found = await projectForAdmin(ctx, projectId);
+    if (!found) return null;
+    const { identity, project, shown } = found;
+    const plan = projectOwner(project) === identity.subject ? project : null;
+    // A plan covers what its payer made, and a Team plan also the workspace they created, so only they can buy one for this project.
+    const canPayForPlan = !projectOwner(project) || plan !== null || (project.clerkOrgId ? (await workspaceCreator(ctx, project.clerkOrgId)) === identity.subject : false);
+    return {
+      ...shown,
+      canPayForPlan,
+      stripeCustomerId: plan?.stripeCustomerId ?? null,
+      stripeSubscriptionId: plan?.stripeSubscriptionId ?? null,
+      stripePriceId: plan?.stripePriceId ?? null,
+      // Any admin can change or stop the project's AI check level, and deleting the project ends it.
+      aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
+    };
   },
+});
+
+/** The project as an admin's settings page shows it. Null for anyone who is not an admin. */
+export const getProjectSettings = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => (await projectForAdmin(ctx, projectId))?.shown ?? null,
 });
 
 /** Locks or unlocks both retention windows. Locked, only an organization admin can change them. */
@@ -1134,7 +1173,8 @@ export const updateProject = mutation({
     if (updates.name !== undefined && updates.name.trim().toLowerCase() !== project.name.trim().toLowerCase()) {
       await assertProjectNameFree(ctx, { clerkOrgId: project.clerkOrgId, clerkUserId: project.clerkUserId }, updates.name, projectId);
     }
-    const tier = projectPlanTier(project, Date.now());
+    // Held history counts here: the forms send the current window back with every save, and a cut to the new plan's days would delete it.
+    const tier = historyPlanTier(project, Date.now());
     const planDays = planRetentionDays(tier);
     if (updates.retentionDays !== undefined && planDays !== null && updates.retentionDays > planDays) {
       throw new Error(`Your plan keeps data for ${planDays} days. Upgrade to keep it longer.`);
@@ -1165,6 +1205,17 @@ export const updateProject = mutation({
   },
 });
 
+/** The subscriptions the server has to stop before it deletes this project. Null for anyone who may not delete it. */
+export const subscriptionsToStopOnDelete = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && (await ctx.db.get(projectId));
+    if (!project || !canAccessProject(project, identity) || !canAdminProject(project, identity)) return null;
+    return subscriptionsToStop(ctx, project);
+  },
+});
+
 export const deleteProject = mutation({
   args: {
     projectId: v.id("projects"),
@@ -1189,6 +1240,7 @@ export const deleteProject = mutation({
 
     // A plan still linked to this project (bought before plans moved to the account) moves to the owner's account
     // instead of ending with the project. Only a second, extra plan that cannot move is returned for cancelling.
+    const subscriptionIds = await subscriptionsToStop(ctx, project);
     const linked = project.stripeSubscriptionId;
     const kept = linked ? await adoptProjectSubscription(ctx, project) : null;
 
@@ -1196,6 +1248,13 @@ export const deleteProject = mutation({
     // The rest of its data is cleared in batches so large projects never hit a transaction limit.
     await ctx.db.delete(projectId);
     await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
+    // Stripe and trace storage are out of reach here, so what they still hold is written down in the same transaction.
+    // The daily job works through it, whichever way this mutation was called.
+    await ctx.db.insert("projectDeletions", {
+      deletedProjectId: projectId,
+      subscriptionIds,
+      deletedAt: Date.now(),
+    });
     return { cancelSubscriptionId: linked && kept?.stripeSubscriptionId !== linked ? linked : null };
   },
 });
@@ -1272,7 +1331,8 @@ export const sendTestAlert = action({
       throw new Error("Project not found or access denied");
     }
 
-    const address = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    const { address, internalTest } = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    if (internalTest) throw new Error(INTERNAL_TEST_SENDS_NOTHING);
     const label = { slack: "Slack", teams: "Teams", discord: "Discord" }[channel];
     if (!address) throw new Error(`Add a ${label} webhook URL before sending a test alert`);
     const connected = `Project ${project.name} is connected to this ${label} channel.`;

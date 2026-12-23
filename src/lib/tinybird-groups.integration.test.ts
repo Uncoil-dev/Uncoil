@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, getCostByUser, getDailyCosts, getRunSummary, listTraces, traceActivity, traceAgentPaths, traceAgentTable, traceGroupComparison, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
+import { costBreakdown, findSubjectRuns, getCostByUser, getDailyCosts, getRunSummary, listTraces, traceActivity, traceAgentPaths, traceAgentTable, traceGroupComparison, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { redactString } from "./redaction";
 import { traceCsv } from "./trace-csv";
@@ -49,6 +49,22 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     ]);
     await insert([{ run: "x1", session: "s1", user: "anna", cost: 100, at: 5 }], "other_project");
   });
+  it("finds every run of one session or one user for a deletion, counting all steps of those runs", async () => {
+    const project = "proj_erase_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "a1", session: "s1", user: "anna", cost: 0, at: 5 },
+      { run: "a1", session: "", user: "", cost: 0, at: 5 },
+      { run: "a2", session: "s1", user: "bo", cost: 0, at: 5 },
+      { run: "a3", session: "s2", user: "anna", cost: 0, at: 5 },
+      { run: "a4", session: "", user: "anna", cost: 0, at: 5 },
+      { run: "a5", session: "s3", user: "cy", cost: 0, at: 5 },
+    ], project);
+    expect(await findSubjectRuns(project, { kind: "session", value: "s1" })).toEqual({ runIds: ["a1", "a2"], sessionIds: ["s1"], steps: 3 });
+    expect(await findSubjectRuns(project, { kind: "endUser", value: "anna" })).toEqual({ runIds: ["a1", "a3", "a4"], sessionIds: ["s1", "s2"], steps: 4 });
+    expect(await findSubjectRuns(project, { kind: "session", value: "nobody" })).toEqual({ runIds: [], sessionIds: [], steps: 0 });
+  });
+
   const filters = (extra: Record<string, string> = {}) => parseGroupFilters(new URLSearchParams({ from: String(NOW - 90 * 86_400_000), to: String(NOW), ...extra }), NOW);
 
   it("groups steps into sessions, ignoring steps with no session id and other projects", async () => {

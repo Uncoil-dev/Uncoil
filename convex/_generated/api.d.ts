@@ -55,6 +55,7 @@ import type * as healthReports from "../healthReports.js";
 import type * as http from "../http.js";
 import type * as keptRuns from "../keptRuns.js";
 import type * as keyPausedEmail from "../keyPausedEmail.js";
+import type * as latePayment from "../latePayment.js";
 import type * as leads from "../leads.js";
 import type * as notificationPreferences from "../notificationPreferences.js";
 import type * as ownerMigration from "../ownerMigration.js";
@@ -77,6 +78,7 @@ import type * as sharedTraces from "../sharedTraces.js";
 import type * as sessions from "../sessions.js";
 import type * as batchActions from "../batchActions.js";
 import type * as batchRules from "../batchRules.js";
+import type * as linkedRecords from "../linkedRecords.js";
 import type * as llmConnections from "../llmConnections.js";
 import type * as modelDefinitions from "../modelDefinitions.js";
 import type * as monthlySpans from "../monthlySpans.js";
@@ -91,6 +93,7 @@ import type * as spendMetrics from "../spendMetrics.js";
 import type * as usageNotices from "../usageNotices.js";
 import type * as userFeedback from "../userFeedback.js";
 import type * as weeklySummary from "../weeklySummary.js";
+import type * as workspacePlans from "../workspacePlans.js";
 import type * as welcomeEmail from "../welcomeEmail.js";
 
 import type {
@@ -147,6 +150,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   keptRuns: typeof keptRuns;
   keyPausedEmail: typeof keyPausedEmail;
+  latePayment: typeof latePayment;
   leads: typeof leads;
   notificationPreferences: typeof notificationPreferences;
   ownerMigration: typeof ownerMigration;
@@ -169,6 +173,7 @@ declare const fullApi: ApiFromModules<{
   sessions: typeof sessions;
   batchActions: typeof batchActions;
   batchRules: typeof batchRules;
+  linkedRecords: typeof linkedRecords;
   llmConnections: typeof llmConnections;
   modelDefinitions: typeof modelDefinitions;
   monthlySpans: typeof monthlySpans;
@@ -183,6 +188,7 @@ declare const fullApi: ApiFromModules<{
   usageNotices: typeof usageNotices;
   userFeedback: typeof userFeedback;
   weeklySummary: typeof weeklySummary;
+  workspacePlans: typeof workspacePlans;
   welcomeEmail: typeof welcomeEmail;
 }>;
 

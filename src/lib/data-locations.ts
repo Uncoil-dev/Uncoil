@@ -96,6 +96,13 @@ export const dataLocations: readonly DataLocation[] = [
     eu: HOSTED_AI.eu ? "yes" : "no",
     note: "Off until an owner or admin of the project turns it on. Then only the text a check or question needs is sent.",
   },
+  {
+    what: "Sign-in protection",
+    where: "Better Auth",
+    place: "Can be in the United States",
+    eu: "no",
+    note: "Browser details when you open a sign-in page. It can also receive sign-in activity with your email and IP address.",
+  },
 ];
 
 export const retentionRows = [

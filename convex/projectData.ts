@@ -3,7 +3,9 @@ import type { PaginationOptions, PaginationResult } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./functions";
 import { internal } from "./_generated/api";
-import { canAccessProject, canAdminProject } from "./projects";
+import { canAccessProject, canAdminProject, hmacSha256 } from "./projects";
+import { erasureProofText } from "../src/lib/erasure-proof";
+import { secondsUntilNextDay, utcDay } from "../src/lib/plan-limits";
 
 /** Every table that stores rows for one project, with the index that starts with projectId. */
 const PROJECT_TABLES = {
@@ -47,7 +49,8 @@ const PROJECT_TABLES = {
 
 /**
  * Tables removed on delete but never exported: they hold share tokens, webhook addresses, or
- * derived model output rather than the customer's own records.
+ * derived model output rather than the customer's own records. Two tables with a projectId stay out on purpose:
+ * aiCheckTopups holds payment records, and deviceLogins rows are cleared within the hour after they expire.
  */
 const PURGE_ONLY_TABLES = {
   sharedTraces: "by_projectId_and_runId",
@@ -72,13 +75,23 @@ const PURGE_ONLY_TABLES = {
   waitingFeedback: "by_projectId_and_shard",
   // When data last arrived, for live dashboard refresh.
   projectActivity: "by_projectId",
+  // AI-written causes, fix notes and setup warnings can quote the project's own text.
+  errorGroupExplanations: "by_projectId_and_signature",
+  fixes: "by_projectId_and_fingerprint",
+  setupNotices: "by_projectId",
+  // Counters and send times, of no use once the project is gone. Today's aiCheckUsage row is the exception, see purgeBatch.
+  failureEmails: "by_projectId",
+  monthlySpans: "by_projectId_and_monthStart",
+  aiCheckUsage: "by_projectId_and_day",
+  aiCheckMonthlyUsage: "by_projectId_and_month",
+  aiCheckDaily: "by_projectId_and_day",
 } as const;
 
 type ExportableTable = keyof typeof PROJECT_TABLES;
 type ProjectTable = ExportableTable | keyof typeof PURGE_ONLY_TABLES;
 const TABLE_INDEXES: Record<ProjectTable, string> = { ...PROJECT_TABLES, ...PURGE_ONLY_TABLES };
 const TABLE_NAMES = Object.keys(PROJECT_TABLES) as ExportableTable[];
-const PURGE_NAMES = Object.keys(TABLE_INDEXES) as ProjectTable[];
+export const PURGE_NAMES = Object.keys(TABLE_INDEXES) as ProjectTable[];
 const NOT_EXPORTED: ExportableTable[] = ["analyticsStatsCache", "runSpanCache", "costCounters", "llmConnections"];
 const EXPORT_TABLES = TABLE_NAMES.filter((name) => !NOT_EXPORTED.includes(name));
 
@@ -137,7 +150,7 @@ export const exportPage = query({
   },
 });
 
-const SECRET_FIELDS = ["apiKeyHash", "stripeCustomerId", "stripeSubscriptionId", "stripePriceId", "slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl"];
+const SECRET_FIELDS = ["apiKeyHash", "stripeCustomerId", "stripeSubscriptionId", "stripePriceId", "aiCheckLevelSubscriptionId", "slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl"];
 
 /** The project record without secrets (key hash, billing ids, webhook addresses). */
 export const exportProject = query({
@@ -156,18 +169,28 @@ export const exportProject = query({
 
 const WRITE_BUDGET = 4000;
 
-/** Deletes up to a fixed number of rows across the project tables, then schedules itself until everything is gone. */
+/**
+ * Deletes up to a fixed number of rows across the project tables, then schedules itself until everything is gone.
+ * Today's count of free AI use stays until the day is over: the owner's daily limit still needs it (fitsFreeDay), or
+ * deleting and remaking a project would give a fresh day.
+ */
 export const purgeBatch = internalMutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
+    const now = Date.now();
     let budget = WRITE_BUDGET;
+    let keptToday = false;
     for (const table of PURGE_NAMES) {
       if (budget <= 0) break;
       const rows = await projectRows(ctx, table, projectId).take(budget);
-      for (const row of rows) await ctx.db.delete(row._id);
+      for (const row of rows) {
+        if (table === "aiCheckUsage" && (row as Doc<"aiCheckUsage">).day === utcDay(now)) keptToday = true;
+        else await ctx.db.delete(row._id);
+      }
       budget -= rows.length;
     }
     if (budget <= 0) await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
+    else if (keptToday) await ctx.scheduler.runAfter(secondsUntilNextDay(new Date(now)) * 1000, internal.projectData.purgeBatch, { projectId });
   },
 });
 
@@ -241,18 +264,21 @@ export const eraseRuns = mutation({
 /**
  * Writes one audit log entry for a finished deletion request and drops the project's cached stats, which can list
  * the end user by id. The entry holds a keyed hash of the id, never the id, so the request can be shown done.
+ * The web server signs the record once the data is gone. A record without that signature still gets an entry, since
+ * a web server from before signing sends real ones too, but the entry says the deletion is not confirmed.
  */
 export const recordErasure = mutation({
-  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number() },
-  handler: async (ctx, { projectId, kind, subjectHash, runs, steps }) => {
+  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number(), proof: v.optional(v.string()) },
+  handler: async (ctx, { projectId, kind, subjectHash, runs, steps, proof }) => {
     const identity = await requireAdmin(ctx, projectId);
     const cached = await ctx.db.query("analyticsStatsCache").withIndex("by_projectId_and_rangeDays", (q) => q.eq("projectId", projectId)).take(100);
     for (const row of cached) await ctx.db.delete(row._id);
+    const confirmed = proof !== undefined && proof === await hmacSha256(erasureProofText({ projectId, kind, subjectHash, runs, steps }));
     const what = kind === "endUser" ? "end user" : "session";
     await ctx.db.insert("auditLogs", {
       projectId, actorId: identity.subject, actorEmail: identity.email, action: "data.erase", resource: what,
-      summary: `Deleted ${runs} runs and ${steps} steps for one ${what} on request`,
-      metadata: { kind, subjectHash, runs: String(runs), steps: String(steps) },
+      summary: `${confirmed ? "Deleted" : "Not confirmed by the server: deleted"} ${runs} runs and ${steps} steps for one ${what} on request`,
+      metadata: { kind, subjectHash, runs: String(runs), steps: String(steps), confirmed: String(confirmed) },
       createdAt: Date.now(),
     });
   },

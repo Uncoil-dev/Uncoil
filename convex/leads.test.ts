@@ -85,6 +85,25 @@ test("a new lead is emailed to the founder with the visitor as reply-to", async 
   }
 });
 
+test("a self-hosted copy without its own inbox stores the lead and does not mail Uncoil", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("SITE_URL", "https://traces.acme.example");
+  const fetched = vi.fn(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", fetched);
+  try {
+    const t = convexTest(schema, modules);
+    const id = await t.mutation(api.leads.submit, { ...lead, message: "Hello" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetched).not.toHaveBeenCalled();
+    expect((await t.run((ctx) => ctx.db.get(id)))?.internalEmailStatus).toBe("failed");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  }
+});
+
 test("leads from reserved test domains are stored but never emailed", async () => {
   const t = convexTest(schema, modules);
   for (const email of ["lead-1@example.com", "x@qa.example.org", "a@b.test", "c@d.invalid"]) {

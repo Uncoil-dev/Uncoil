@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import authSchema from "./betterAuth/schema";
 import { paidUsageEmail, usagePausedEmail, usageWarningEmail } from "./usageNotices";
 import { trialLine } from "../src/lib/checkout-trial";
@@ -182,4 +183,105 @@ test("emails name the project when it is the only one, and the projects together
   expect(usagePausedEmail(one).subject).toBe('New data for "bot" is paused until next month');
   expect(paidUsageEmail({ ...one, tier: "pro", projects: 3 }, "warn").subject).toBe("Your Uncoil projects are at 90% of their Pro spans");
   expect(paidUsageEmail({ ...one, tier: "pro", projects: 3 }, "reached").text).toContain("Your 3 projects together have used 100%");
+});
+
+const HIT = Date.parse("2026-12-10T15:00:00Z");
+
+/** Reports the daily limit for these projects as ingest does, then lets the emails go out. */
+async function hitDayLimit(t: ReturnType<typeof convexTest>, projectIds: Id<"projects">[], at = HIT) {
+  for (const projectId of projectIds) await t.mutation(api.usageNotices.reportDayLimit, { serverSecret: "secret", projectId, at });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+}
+
+test("a Free account that hits the daily limit is emailed once a month, across its projects and after deleting one", async () => {
+  vi.useFakeTimers({ now: HIT });
+  const { t, mails } = withMail();
+  const { ownerId, ids } = await addOwner(t, "day@example.com", [{ spans: 6_000 }, { spans: 4_000 }]);
+  await expect(t.mutation(api.usageNotices.reportDayLimit, { serverSecret: "wrong", projectId: ids[0], at: HIT })).rejects.toThrow("Unauthorized");
+  await hitDayLimit(t, [ids[0], ids[1], ids[0]]);
+  expect(mails().map((mail) => mail.to)).toEqual([["day@example.com"]]);
+  expect(mails()[0].text).toContain("Your 2 projects share that limit");
+  expect(mails()[0].text).toContain("Friday, December 11, 00:00 UTC");
+
+  const fresh = await t.run(async (ctx) => {
+    for (const id of ids) await ctx.db.delete(id);
+    return ctx.db.insert("projects", { name: "New", ownerId, planTier: "free" });
+  });
+  await hitDayLimit(t, [fresh], HIT + 10 * 86_400_000);
+  expect(mails()).toHaveLength(1);
+  await hitDayLimit(t, [fresh], Date.parse("2027-01-02T00:00:00Z"));
+  expect(mails()).toHaveLength(2);
+  // A December refusal that arrives late neither sends again nor makes room for a second January email.
+  await hitDayLimit(t, [fresh], Date.parse("2026-12-31T23:59:59Z"));
+  await hitDayLimit(t, [fresh], Date.parse("2027-01-03T00:00:00Z"));
+  expect(mails()).toHaveLength(2);
+});
+
+test("the daily limit email never goes to someone with a plan, a trial or a late payment, or who switched it off", async () => {
+  vi.useFakeTimers({ now: HIT });
+  vi.stubEnv("CONVEX_SITE_URL", "https://site.example");
+  const { t, mails } = withMail();
+  const account = async (address: string, row: { planTier?: "free" | "pro"; stripeSubscriptionId?: string; stripeSubscriptionStatus?: string; pastDueSince?: number }) => {
+    const owner = await addOwner(t, address, [{ spans: 1 }]);
+    await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: owner.ownerId, updatedAt: 1, ...row }));
+    return owner;
+  };
+  const paid = await account("paid@example.com", { planTier: "pro", stripeSubscriptionStatus: "active" });
+  const trial = await account("trial@example.com", { planTier: "pro", stripeSubscriptionStatus: "trialing" });
+  const unsynced = await account("unsynced@example.com", { planTier: "free", stripeSubscriptionStatus: "trialing" });
+  const late = await account("late@example.com", { planTier: "pro", stripeSubscriptionStatus: "past_due", pastDueSince: HIT - 30 * 86_400_000 });
+  const unknownPrice = await account("price@example.com", { planTier: "free", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active" });
+  const unknownLate = await account("price-late@example.com", { planTier: "free", stripeSubscriptionId: "sub_2", stripeSubscriptionStatus: "past_due" });
+  const justPaid = await account("just-paid@example.com", { planTier: "free", stripeSubscriptionId: "sub_3" });
+  const mixed = await addOwner(t, "mixed@example.com", [{ spans: 1 }, { spans: 1, planTier: "pro" }]);
+  const off = await addOwner(t, "off@example.com", [{ spans: 1 }]);
+  await t.run((ctx) => ctx.db.insert("notificationPreferences", { userKey: `https://site.example|${off.ownerId}`, operational: false, product: false, updatedAt: 1 }));
+  const paused = await addOwner(t, "paused@example.com", [{ spans: 1 }]);
+  await t.run((ctx) => ctx.db.patch(paused.ids[0], { usagePausedMonth: "2026-12" }));
+  const internalTest = await addOwner(t, "internal@example.com", [{ spans: 1 }]);
+  await t.run((ctx) => ctx.db.patch(internalTest.ids[0], { isInternalTest: true }));
+  await hitDayLimit(t, [paid, trial, unsynced, late, unknownPrice, unknownLate, justPaid, mixed, off, paused, internalTest].map((owner) => owner.ids[0]));
+  expect(mails()).toEqual([]);
+
+  // Upgraded after the refusal, before the email left.
+  const upgraded = await addOwner(t, "upgraded@example.com", [{ spans: 1 }]);
+  await t.mutation(api.usageNotices.reportDayLimit, { serverSecret: "secret", projectId: upgraded.ids[0], at: HIT });
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: upgraded.ownerId, planTier: "pro", updatedAt: 1 }));
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(mails()).toEqual([]);
+
+  const cancelled = await account("cancelled@example.com", { planTier: "free", stripeSubscriptionId: "sub_old", stripeSubscriptionStatus: "canceled" });
+  await hitDayLimit(t, cancelled.ids);
+  expect(mails().map((mail) => mail.to)).toEqual([["cancelled@example.com"]]);
+  expect(mails()[0].text).not.toContain("days are free");
+});
+
+test("near the day's email cap the daily limit email waits, and goes out at a later refusal", async () => {
+  vi.useFakeTimers({ now: HIT });
+  const { t, mails } = withMail();
+  let used = 80;
+  vi.mocked(globalThis.fetch).mockImplementation(async (url) => String(url).endsWith("/usage") ? Response.json({ emails: { daily: { used, limit: 100 } } }) : new Response("{}", { status: 200 }));
+  const { ids } = await addOwner(t, "wait@example.com", [{ spans: 1 }]);
+  await hitDayLimit(t, ids);
+  expect(mails()).toEqual([]);
+  used = 10;
+  await hitDayLimit(t, ids);
+  await hitDayLimit(t, ids);
+  expect(mails()).toHaveLength(1);
+});
+
+test("a refused daily limit email is tried again, but not when a provider timed out and may have sent it", async () => {
+  vi.useFakeTimers({ now: HIT });
+  const { t, mails } = withMail();
+  let resend: () => Response = () => new Response("{}", { status: 422 });
+  vi.mocked(globalThis.fetch).mockImplementation(async (url) => String(url).includes("brevo") ? new Response("{}", { status: 400 }) : String(url).endsWith("/usage") ? new Response("{}", { status: 404 }) : resend());
+  vi.stubEnv("BREVO_API_KEY", "brevo_test");
+  const { ids } = await addOwner(t, "retry@example.com", [{ spans: 1 }]);
+  await hitDayLimit(t, ids);
+  expect(mails()).toHaveLength(1);
+  resend = () => { throw new Error("timeout"); };
+  await hitDayLimit(t, ids);
+  expect(mails()).toHaveLength(2);
+  await hitDayLimit(t, ids);
+  expect(mails()).toHaveLength(2);
 });

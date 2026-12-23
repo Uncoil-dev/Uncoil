@@ -107,3 +107,18 @@ test("the review lists everyone in the workspace who would gain access", async (
   expect(review).toMatchObject({ more: false, nameTaken: false });
   expect(review!.people.map(({ email, role }) => [email, role]).sort()).toEqual([["bo@acme.com", "member"], ["boss@acme.com", "owner"], ["vi@acme.com", "viewer"]]);
 });
+
+test("a project moved into a workspace whose owner pays goes onto the owner's plan", async () => {
+  const s = await setup();
+  const ingest = async () => { const found = await s.t.query(api.projects.getProjectByApiKey, { apiKeyHash: "hash" }); return [found!.planTier, found!.ownerId]; };
+  await s.t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: s.boss, planTier: "team", updatedAt: 1 }));
+  expect(await ingest()).toEqual(["pro", s.ada]);
+  // With every place on that plan used, it stays where it is, the same as making a new project there.
+  const others = await s.t.run((ctx) => Promise.all(Array.from({ length: 10 }, (_, i) => ctx.db.insert("projects", { name: `P${i}`, clerkUserId: s.boss, ownerId: s.boss, planTier: "team" }))));
+  await expect(s.me.mutation(api.projectMoves.move, { projectId: s.projectId, organizationId: s.orgId })).rejects.toThrow(/owner's Team plan, which includes up to 10/);
+  expect(await s.read()).toMatchObject({ planTier: "pro" });
+  expect((await s.read())?.clerkOrgId).toBeUndefined();
+  await s.t.run((ctx) => ctx.db.delete(others[0]));
+  await s.me.mutation(api.projectMoves.move, { projectId: s.projectId, organizationId: s.orgId });
+  expect(await ingest()).toEqual(["team", s.boss]);
+});

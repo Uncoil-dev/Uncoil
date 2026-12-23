@@ -2,16 +2,18 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { ownerEmail, projectContact } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { escapeHtml, sendEmail } from "./notify";
-import { enforcedSpanLimit, monthKey, usageLevel } from "../src/lib/plan-limits";
-import { trialLine } from "../src/lib/checkout-trial";
+import { enforcedSpanLimit, hasNoSpanCap, monthKey, usageLevel } from "../src/lib/plan-limits";
+import { trialDaysFor, trialLine } from "../src/lib/checkout-trial";
+import { renderDayLimitEmail } from "../src/lib/email-templates";
 import { planById } from "../src/lib/pricing-plans";
 import { siteBase } from "./alertMessages";
 import { requireServer } from "./serverAuth";
 import { monthSpans, USAGE_FALLBACK_RUN_BUDGET } from "./billing";
-import { projectOwner, spanPool } from "./billingAccounts";
+import { billingAccountFor, ownedProjects, projectOwner, spanPool } from "./billingAccounts";
+import { coveringPlan } from "../src/lib/past-due-grace";
 import { isInternalProject } from "../src/lib/internal-test";
 
 type Due = { projectId: Id<"projects">; name: string; ownerId: string; spans: number; tier: string; projects: number; kind: "warn" | "paused" | "reached" };
@@ -35,11 +37,12 @@ export const pageToCheck = internalQuery({
       if (!projectOwner(project) || seen.has(project._id) || isInternalProject(project)) continue;
       const { tier, projects } = await spanPool(ctx, project, now);
       for (const shared of projects) seen.add(shared._id);
-      if (tier === "enterprise" || projects.find((shared) => !isInternalProject(shared))?._id !== project._id) continue;
+      if (hasNoSpanCap(tier) || projects.find((shared) => !isInternalProject(shared))?._id !== project._id) continue;
       const free = tier === "free";
       const told = (field: MonthField) => projects.some((shared) => shared[field] === month);
       if (told(free ? "usagePausedMonth" : "usageReachedMonth")) continue;
-      const ownerId = await projectContact(ctx, project);
+      // The person who pays for the plan is told, since only they can change it.
+      const ownerId = coveringPlan(project, now)?.ownerId ?? await projectContact(ctx, project);
       if (!ownerId) continue;
       const { spans } = await monthSpans(ctx, projects, budget);
       const base = { projectId: project._id, name: project.name, ownerId, spans, tier, projects: projects.length };
@@ -206,4 +209,94 @@ export const reportPaused = mutation({
 export const sendPaused = internalAction({
   args: { projectId: v.id("projects"), name: v.string(), ownerId: v.string(), projects: v.number(), month: v.string() },
   handler: (ctx, { month, ...item }) => tellOwner(ctx, { ...item, kind: "paused", tier: "free", spans: planById("free").spanLimit }, month),
+});
+
+/**
+ * True when this person pays for a plan, is on a trial, or has a late payment, on their account or on a project of their own.
+ * The tier alone is not enough: it stays "free" while a new subscription has no status yet, or when its price is not recognised.
+ */
+async function hasPlan(ctx: QueryCtx, ownerId: string) {
+  const account = await billingAccountFor(ctx, ownerId);
+  return [account, ...(await ownedProjects(ctx, ownerId))].some((row) => {
+    if (!row) return false;
+    if ((row.planTier ?? "free") !== "free") return true;
+    return row.stripeSubscriptionStatus ? ["active", "trialing", "past_due"].includes(row.stripeSubscriptionStatus) : Boolean(row.stripeSubscriptionId);
+  });
+}
+
+const dayLimitRow = (ctx: QueryCtx, ownerId: string) => ctx.db.query("dayLimitEmails").withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId)).unique();
+
+/** True when this month's email is taken. A later stored month counts too, for a refusal reported just after the month turned. */
+const dayLimitTaken = (row: { month: string } | null, month: string) => row !== null && row.month >= month;
+
+/**
+ * Called by ingest when it refuses a Free account's data at the daily limit; `at` is when that request came in. Emails the owner at
+ * most once a month per account. Nobody with a plan or a trial gets it, and neither does an account already told it is paused
+ * until next month. When the owner left the project's workspace nobody is emailed: only the owner can upgrade, and the count
+ * covers projects that workspace may not know about.
+ */
+export const reportDayLimit = mutation({
+  args: { serverSecret: v.string(), projectId: v.id("projects"), at: v.number() },
+  handler: async (ctx, { serverSecret, projectId, at }) => {
+    requireServer(serverSecret);
+    const project = await ctx.db.get(projectId);
+    const ownerId = project ? projectOwner(project) : undefined;
+    if (!project || !ownerId || isInternalProject(project)) return null;
+    const month = monthKey(new Date(at));
+    if (dayLimitTaken(await dayLimitRow(ctx, ownerId), month)) return null;
+    const { projects } = await spanPool(ctx, project, at);
+    if (projects.some((shared) => shared.usagePausedMonth === month)) return null;
+    if ((await hasPlan(ctx, ownerId)) || (await projectContact(ctx, project)) !== ownerId) return null;
+    const trial = trialDaysFor(await billingAccountFor(ctx, ownerId)) > 0;
+    await ctx.scheduler.runAfter(0, internal.usageNotices.sendDayLimit, { projectId, name: project.name, ownerId, projects: projects.length, trial, at });
+    return null;
+  },
+});
+
+/** Takes the account's one daily limit email of the month before sending. False when it was already taken, or when the owner has a plan by now. */
+export const claimDayLimit = internalMutation({
+  args: { ownerId: v.string(), month: v.string() },
+  handler: async (ctx, { ownerId, month }) => {
+    const row = await dayLimitRow(ctx, ownerId);
+    if (dayLimitTaken(row, month) || (await hasPlan(ctx, ownerId))) return false;
+    if (row) await ctx.db.patch(row._id, { month });
+    else await ctx.db.insert("dayLimitEmails", { ownerId, month });
+    return true;
+  },
+});
+
+/** Gives the month's email back when it was surely not sent, so the next refusal can ask again. */
+export const releaseDayLimit = internalMutation({
+  args: { ownerId: v.string(), month: v.string() },
+  handler: async (ctx, { ownerId, month }) => {
+    const row = await dayLimitRow(ctx, ownerId);
+    if (row?.month === month) await ctx.db.delete(row._id);
+  },
+});
+
+/** Sends the daily limit email. Never throws. "Setup help" in the account's email settings covers important account messages, so switching it off stops this one. */
+export const sendDayLimit = internalAction({
+  args: { projectId: v.id("projects"), name: v.string(), ownerId: v.string(), projects: v.number(), trial: v.boolean(), at: v.number() },
+  handler: async (ctx, { projectId, name, ownerId, projects, trial, at }) => {
+    try {
+      if (!(await ctx.runQuery(internal.notificationPreferences.forUser, { userId: ownerId })).operational) return;
+      const email = await ownerEmail(ctx, ownerId);
+      if (!email) return;
+      const month = monthKey(new Date(at));
+      if (!(await ctx.runMutation(internal.usageNotices.claimDayLimit, { ownerId, month }))) return;
+      const result = await sendEmail({
+        to: [email],
+        ...renderDayLimitEmail({ projectName: name, projectId, projects, trial, at, origin: siteBase(process.env.SITE_URL || "https://eu.cloud.uncoil.dev") }),
+        idempotencyKey: `day-limit-${ownerId}-${month}`,
+        // Leaves the last of the day's email allowance to sign-in mail: near the cap this goes through the backup provider, or waits.
+        priority: "routine",
+      });
+      if (result.ok) return;
+      console.error("[usage-notices] daily limit email not sent", projectId, result.error);
+      // After a timeout the email may still have gone out, so the month stays taken.
+      if (!result.maybeSent) await ctx.runMutation(internal.usageNotices.releaseDayLimit, { ownerId, month });
+    } catch (error) {
+      console.error("[usage-notices] daily limit email failed", projectId, error);
+    }
+  },
 });

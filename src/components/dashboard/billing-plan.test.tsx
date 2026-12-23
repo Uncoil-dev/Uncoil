@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CheckoutButton, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
+import { CheckoutButton, PlanCard, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
 import { addedFeatures, dueLines, planAction, planTiles } from "./change-plan-dialog";
 
 describe("CheckoutButton", () => {
@@ -9,6 +9,22 @@ describe("CheckoutButton", () => {
     const html = renderToStaticMarkup(createElement(CheckoutButton, { projectId: "p1", plan: "team", interval: "monthly" }));
     expect(html).toContain("Choose Team");
     expect(html).not.toContain("Choose team");
+  });
+});
+
+describe("PlanCard", () => {
+  const card = (paidByOwner: boolean, byTeammate = false, index = 2) => renderToStaticMarkup(createElement(PlanCard, { plan: buildPlanCards("monthly")[index], current: false, interval: "monthly", hasSubscription: false, paidByOwner, byTeammate, onChoose: () => {} }));
+
+  it("sells nothing on a project the workspace owner pays for", () => {
+    expect(card(false)).toContain("Choose Team");
+    expect(card(true)).toContain("Ask the workspace owner");
+    expect(card(true)).not.toContain("<button");
+  });
+
+  it("offers Team but not Pro on a project a teammate created", () => {
+    expect(card(false, true)).toContain("Choose Team");
+    expect(card(false, true, 1)).toContain("Covers only projects you created");
+    expect(card(false, true, 1)).not.toContain("<button");
   });
 });
 
@@ -69,6 +85,10 @@ describe("subscriptionLine", () => {
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "trialing", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBe("Cancelled, Pro until Dec 19");
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "active", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBeNull();
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "canceled", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBeNull();
+  });
+
+  it("says the payment failed instead of promising the plan until the end of an unpaid period", () => {
+    for (const cancelAtPeriodEnd of [false, true]) expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "past_due", cancelAtPeriodEnd, subscriptionCurrentPeriodEnd: end })).toBe("Payment failed");
   });
 });
 

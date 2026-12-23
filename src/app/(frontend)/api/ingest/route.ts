@@ -43,6 +43,8 @@ function jsonString(value: unknown) {
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 /** A claim taken before storage lapses this fast, so a request killed mid-store does not block the retry for a day. */
 const PENDING_SPAN_TTL_SECONDS = 60;
+/** How soon a client that was refused because the plan is used up may try again. */
+const PLAN_LIMIT_RECHECK_SECONDS = 60;
 
 function rateLimitHeaders(limit: number, quota: { remaining: number; retryAfterSeconds: number }) {
   return {
@@ -140,7 +142,12 @@ async function handlePost(request: NextRequest) {
   const countedAt = new Date();
   const reserved = { day: false, month: false };
   const overPlanLimit = await planLimitResponse(project, 1, countedAt, reserved);
-  if (overPlanLimit) return overPlanLimit;
+  if (overPlanLimit) {
+    // SDKs and coding agent plugins send nothing until Retry-After has passed. The reset can be weeks away, while an upgrade lifts
+    // the limit at once, so they are asked to look again soon. `retryAfterSeconds` in the body still says when the limit resets.
+    overPlanLimit.headers.set("Retry-After", String(Math.min(Number(overPlanLimit.headers.get("Retry-After")), PLAN_LIMIT_RECHECK_SECONDS)));
+    return overPlanLimit;
+  }
 
   // Free spans over the size cap are shortened, not refused, so a long prompt still shows up.
   if ((project.planTier ?? "free") === "free" && bodyBytes > FREE_MAX_SPAN_BYTES) {

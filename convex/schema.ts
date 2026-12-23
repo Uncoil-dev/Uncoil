@@ -24,6 +24,7 @@ export default defineSchema({
     guardMaxCostUsd: v.optional(v.number()), // project-wide cost cap per run, fetched by the SDK Spend Guard
     aiCheckLevel: v.optional(v.number()), // extra AI checks per month bought on top of a paid plan (one of AI_CHECK_LEVELS)
     aiCheckLevelSubscriptionId: v.optional(v.string()), // the Stripe subscription that pays for aiCheckLevel, separate from the plan's
+    aiCheckLevelStoppedOnFree: v.optional(v.boolean()), // we set the level to end after its paid month because the project is on Free; undone when a plan covers it again
     aiCheckLevelEventAt: v.optional(v.number()), // Stripe event time of the last level change applied, so late events are dropped
     hostedAi: v.optional(v.object({ provider: v.string(), by: v.string(), at: v.number() })), // who agreed to AI on Uncoil's key, when, and for which AI (HOSTED_AI.id); unset means off
     aiCheckAlertsOff: v.optional(v.boolean()), // owner turned off the AI check emails at 80% and at zero
@@ -31,6 +32,17 @@ export default defineSchema({
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),
     pastDueSince: v.optional(v.number()),
+    // The Team or Enterprise plan of the owner who created the project's workspace, when someone else made the project. Kept
+    // beside the project's own plan above, so the project falls back to that one when this ends. Read through coveringPlan
+    // and projectPlanTier.
+    workspacePlan: v.optional(v.object({
+      ownerId: v.string(),
+      organizationId: v.string(), // the workspace it was given in, so it ends when the project leaves
+      planTier: v.union(v.literal("team"), v.literal("enterprise")),
+      pastDueSince: v.optional(v.number()),
+    })),
+    // Set when the project's plan drops: the plan it had, whose longer history is not deleted before `until`. Read through heldHistory.
+    heldHistory: v.optional(v.object({ planTier: v.union(v.literal("pro"), v.literal("team"), v.literal("enterprise")), until: v.number() })),
     stripePriceId: v.optional(v.string()),
     subscriptionCurrentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
@@ -96,6 +108,7 @@ export default defineSchema({
     .index("by_clerkOrgId", ["clerkOrgId"])
     .index("by_clerkUserId", ["clerkUserId"])
     .index("by_ownerId", ["ownerId"])
+    .index("by_workspacePlanOwner", ["workspacePlan.ownerId"])
     .index("by_slug", ["slug"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"])
@@ -115,11 +128,23 @@ export default defineSchema({
     cancelAtPeriodEnd: v.optional(v.boolean()),
     lastStripeEventAt: v.optional(v.number()),
     lastStripeEventBySubscription: v.optional(v.record(v.string(), v.number())),
+    // The pastDueSince of the failed payment the person was last emailed about, so each failure sends one email.
+    latePaymentEmailFor: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_ownerId", ["ownerId"])
+    .index("by_stripeSubscriptionStatus", ["stripeSubscriptionStatus"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
+
+  // Projects deleted here. The daily job clears what is left in Stripe and trace storage, then sets finishedAt.
+  // Finished rows stay for a month, so a subscription whose payment message arrives late is still recognised and stopped.
+  projectDeletions: defineTable({
+    deletedProjectId: v.string(),
+    subscriptionIds: v.array(v.string()),
+    deletedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+  }).index("by_deletedProjectId", ["deletedProjectId"]),
 
   // Terminal sign-in (`npx @uncoil.dev/sdk login`). The key is encrypted to the CLI's own public key, so the server never keeps a usable key.
   deviceLogins: defineTable({
@@ -635,6 +660,12 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
 
+  // Month (UTC, "2026-11") in which a Free account was last emailed that it hit the daily span limit. One row per account, so deleting a project never brings a second email.
+  dayLimitEmails: defineTable({
+    ownerId: v.string(),
+    month: v.string(),
+  }).index("by_ownerId", ["ownerId"]),
+
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
     projectId: v.id("projects"),
@@ -762,6 +793,7 @@ export default defineSchema({
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
+    .index("by_projectId_traceId_createdBy", ["projectId", "traceId", "createdBy"])
     .index("by_datasetItemId", ["datasetItemId"]),
 
   annotations: defineTable({
@@ -778,6 +810,8 @@ export default defineSchema({
     assignmentMethod: v.optional(v.union(v.literal("manual"), v.literal("round_robin"), v.literal("least_loaded"))),
     agreementGroupId: v.optional(v.string()),
     adjudicatedBy: v.optional(v.string()),
+    /** The last person who edited the item; unset when only the check that made it wrote to it. */
+    updatedBy: v.optional(v.string()),
     createdBy: v.string(),
     createdAt: v.number(),
     // When the item last joined the waiting line. Rows from before this field have none and sort first.
@@ -930,7 +964,8 @@ export default defineSchema({
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_status", ["projectId", "status"])
-    .index("by_traceId", ["traceId"]),
+    .index("by_traceId", ["traceId"])
+    .index("by_projectId_and_traceId", ["projectId", "traceId"]),
 
   evaluationResults: defineTable({
     projectId: v.id("projects"),
@@ -960,7 +995,7 @@ export default defineSchema({
   // AI checks a project has used per UTC day; only kept for plans with a daily limit.
   aiCheckUsage: defineTable({
     projectId: v.id("projects"),
-    ownerId: v.optional(v.string()), // the project's owner that day; the row outlives the project, so a remade project does not start over
+    ownerId: v.optional(v.string()), // the project's owner that day; the row outlives a deleted project until that day (UTC) is over, so a remade project does not start over
     day: v.string(),
     used: v.number(),
     // What the project's own prompts cost that day in millionths of a dollar, including open reservations; see FREE_DAILY_AI_USD.
@@ -1361,7 +1396,9 @@ export default defineSchema({
     sentiment: v.string(),
     outcome: v.string(),
     issues: v.array(v.string()),
-  }).index("by_projectId_and_runId", ["projectId", "runId"]),
+  })
+    .index("by_projectId", ["projectId"])
+    .index("by_projectId_and_runId", ["projectId", "runId"]),
 
   // A workspace that lets people with a confirmed email on its company domain join as members. One row per workspace.
   orgDomainJoins: defineTable({

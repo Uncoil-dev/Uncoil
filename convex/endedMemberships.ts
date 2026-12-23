@@ -3,15 +3,26 @@ import { v } from "convex/values";
 import { components } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import { authComponent } from "./betterAuth/auth";
+import { refreshWorkspacePlan } from "./billingAccounts";
 import { membershipEnded } from "./membership";
 
-/** Better Auth's database calls these after a row changes. Only the end of a membership is acted on, see `triggers` in betterAuth/auth.ts. */
-export const onDelete: RegisteredMutation<"internal", { doc: unknown; model: string }, Promise<void>> = authComponent.triggersApi().onDelete;
+/** Better Auth's database calls these after a row changes. Only memberships are acted on, see `triggers` in betterAuth/auth.ts. */
+const triggers = authComponent.triggersApi();
+export const onCreate: RegisteredMutation<"internal", { doc: unknown; model: string }, Promise<void>> = triggers.onCreate;
+export const onUpdate: RegisteredMutation<"internal", { oldDoc: unknown; newDoc: unknown; model: string }, Promise<void>> = triggers.onUpdate;
+export const onDelete: RegisteredMutation<"internal", { doc: unknown; model: string }, Promise<void>> = triggers.onDelete;
+
+/** Runs when someone becomes or stops being an owner of a workspace, since an owner's plan covers its projects. */
+export const ownersChanged = internalMutation({
+  args: { organizationId: v.string() },
+  handler: async (ctx, { organizationId }) => { await refreshWorkspacePlan(ctx, organizationId); },
+});
 
 /**
  * Runs in the same transaction that ends a membership, however it ended. From then on the person needs a new
  * invitation: the end is recorded, invitations still open to them are cancelled, and projects they made stay with the
- * workspace. `ownerId` is kept, so a project's plan and usage still count against the same account.
+ * workspace. `ownerId` is kept, so a project's plan and usage still count against the same account, unless a workspace
+ * owner's plan covers it.
  */
 export const record = internalMutation({
   args: { organizationId: v.string(), userId: v.string() },
@@ -23,6 +34,7 @@ export const record = internalMutation({
     for (const project of made) {
       if (project.clerkOrgId === organizationId) await ctx.db.patch(project._id, { clerkUserId: undefined, ownerId: project.ownerId ?? userId });
     }
+    await refreshWorkspacePlan(ctx, organizationId);
     const { adapter } = components.betterAuth;
     const user = (await ctx.runQuery(adapter.findOne, { model: "user", where: [{ field: "_id", value: userId }] })) as { email: string } | null;
     if (!user) return null;

@@ -5,12 +5,12 @@ import test, { beforeEach } from "node:test";
 // library-access.ts imports path-aliased and framework modules that plain
 // Node cannot resolve, so a resolve hook swaps them for small stubs.
 const stubs: Record<string, string> = {
-  "convex/_generated/api": `export const api = { auth: { getCurrentIdentity: "id" } };`,
+  "convex/_generated/api": `export const api = { auth: { getCurrentIdentity: "id", isEmailConfirmed: "confirmed" } };`,
   "next/navigation": `
     export function redirect(url) { throw new Error("REDIRECT:" + url); }
     export function notFound() { throw new Error("NOT_FOUND"); }`,
-  "@/lib/auth-server": `export const fetchAuthQuery = () => globalThis.__identity();`,
-  "@/lib/admin-access": `export const DASHBOARD_ADMIN_EMAILS = new Set(["boss" + "@example.test"]);`,
+  "@/lib/auth-server": `export const fetchAuthQuery = (query) => query === "confirmed" ? globalThis.__confirmed() : globalThis.__identity();`,
+  "convex/adminAccess": `export const builtInAdminEmails = () => ["boss" + "@example.test"];`,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};
@@ -23,7 +23,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 type Identity = Record<string, unknown> | null;
-const g = globalThis as unknown as { __identity: () => Promise<Identity> };
+const g = globalThis as unknown as { __identity: () => Promise<Identity>; __confirmed: () => Promise<unknown> };
 const { getLibraryAccess, requireLibraryAccess } = await import("./library-access.ts");
 
 const ENV_KEYS = [
@@ -40,6 +40,7 @@ function setIdentity(identity: Identity) {
 beforeEach(() => {
   for (const key of ENV_KEYS) delete process.env[key];
   setIdentity(null);
+  g.__confirmed = async () => true;
 });
 
 test("returns unauthenticated when there is no identity", async () => {
@@ -76,6 +77,17 @@ test("allows built-in and configured admin emails case-insensitively", async () 
   process.env.UNCOIL_LIBRARY_ADMIN_EMAILS = "extra" + "@example.test";
   setIdentity({ subject: "u", email: "EXTRA" + "@example.test" });
   assert.equal((await getLibraryAccess()).authorized, true);
+});
+
+test("a listed address opens nothing until its owner has confirmed it", async () => {
+  process.env.UNCOIL_LIBRARY_ADMIN_EMAILS = "extra" + "@example.test";
+  for (const answer of [async () => false, async () => null, async () => { throw new Error("backend down"); }]) {
+    g.__confirmed = answer;
+    for (const email of ["boss@example.test", "extra@example.test"]) {
+      setIdentity({ subject: "u", email });
+      assert.deepEqual(await getLibraryAccess(), { authenticated: true, authorized: false });
+    }
+  }
 });
 
 test("approved organization requires an owner or admin role", async () => {

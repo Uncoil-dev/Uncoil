@@ -1,4 +1,4 @@
-import { UNCOIL_REGIONS, type UncoilRegionId } from "@/lib/regions";
+import { getUncoilRegion, ownOrigin, type UncoilRegionId } from "@/lib/regions";
 
 export type QuickstartLang = "python" | "typescript";
 
@@ -6,7 +6,7 @@ export type QuickstartLang = "python" | "typescript";
 export function buildAgentPrompt({ lang, region, projectId, projectName }: { lang: QuickstartLang; region: UncoilRegionId; projectId: string; projectName?: string }): string {
   const python = lang === "python";
   const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
-  const login = `${loginCommand}${region === "us" ? " --region us" : ""}`;
+  const login = `${loginCommand}${ownOrigin() ? ` --host ${ownOrigin()}` : region === "us" ? " --region us" : ""}`;
   const install = python
     ? "pip install \"uncoil-sdk[login]\" (in the project's own virtual environment, with its own tool, such as uv or poetry, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml."
     : "npm install @uncoil.dev/sdk (use the project's own package manager: npm, pnpm, yarn or bun)";
@@ -30,9 +30,9 @@ export function buildAgentPrompt({ lang, region, projectId, projectName }: { lan
         "- LangChain or LangGraph: remove init() and pass callbacks: [new UncoilLangGraphHandler()] when you invoke it, so no call is recorded twice.",
         "- OpenAI Agents SDK: remove init() and call addTraceProcessor(new UncoilTracingProcessor()) once at startup, so no call is recorded twice.",
       ];
-  const traceUrl = `${UNCOIL_REGIONS[region].origin}/dashboard/${projectId}/tracing`;
+  const traceUrl = `${getUncoilRegion(region).origin}/dashboard/${projectId}/tracing`;
 
-  const { name: regionName, hostname } = UNCOIL_REGIONS[region];
+  const { name: regionName, hostname } = getUncoilRegion(region);
   // The sign-in page lets the person pick any project. A name is typed by people, so it stays quoted on one line.
   const name = projectName?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 100);
   const pick = name ? `\n   In the browser I have to choose the project ${JSON.stringify(name)}. Tell me that with the address. If the command then reports another project, stop and tell me.` : "";
@@ -43,7 +43,7 @@ This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hos
 1. Look at the project first: which model SDK does it use (openai, Anthropic, Vercel AI SDK, LangGraph, OpenAI Agents SDK or something else)? Tell me in one line.
 2. Install: ${install}
 3. Sign me in. Run: ${login}
-   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. The command waits for me, so run it in the background. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.${pick}
+   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. The command waits for me, so run it in the background. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.${ownOrigin() ? ` Then add UNCOIL_HOST=${ownOrigin()} to .env.local yourself.` : ""}${pick}
 4. Check that .env.local is in .gitignore. Never print or commit it.${loadKey}
 5. Add tracing. ${tracing}
    Never put the key in browser or client code.

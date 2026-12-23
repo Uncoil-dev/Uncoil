@@ -1,15 +1,17 @@
 import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { projectOwner } from "./billingAccounts";
+import { coveringPlan } from "../src/lib/past-due-grace";
+import { maxProjects, workspaceProjectLimitMessage } from "../src/lib/free-plan-limits";
+import { planProjects, projectOwner, refreshWorkspacePlan, workspacePlanFor } from "./billingAccounts";
 import { isOrgAdmin } from "./domainJoin";
 import { mutation, query, type QueryCtx } from "./functions";
 import { membership } from "./membership";
 
 /**
  * Moving a personal project into a workspace. Only the project's owner can, and only into a workspace where they are
- * an owner or admin at that moment. The move changes which workspace the project belongs to and nothing else: its data,
- * API key, alerts, share links and the account whose plan covers it stay as they are.
+ * an owner or admin at that moment. The move changes which workspace the project belongs to: its data, API key, alerts
+ * and share links stay as they are. A workspace owner's plan covers it from then on when it is at least as good as its own.
  */
 
 const PEOPLE_SHOWN = 200;
@@ -93,7 +95,15 @@ export const move = mutation({
       throw new ConvexError({ code: "project_name_taken", message: `${name} already has a project called "${project.name.trim()}". Rename this one first.` });
     }
     const now = Date.now();
+    // The project takes a place on the workspace owner's plan when that plan will cover it, so there has to be one left.
+    const workspacePlan = await workspacePlanFor(ctx, organizationId, identity.subject, now);
+    const covered = coveringPlan({ ...project, clerkOrgId: organizationId, workspacePlan }, now);
+    const limit = covered ? maxProjects(covered.planTier) : null;
+    if (covered && limit !== null && (await planProjects(ctx, covered.ownerId, now)).length >= limit) {
+      throw new ConvexError({ code: "project_limit", message: workspaceProjectLimitMessage(covered.planTier, limit) });
+    }
     await ctx.db.patch(projectId, { clerkOrgId: organizationId, ownerId: identity.subject, updatedAt: now });
+    await refreshWorkspacePlan(ctx, organizationId);
     await ctx.db.insert("auditLogs", {
       projectId,
       actorId: identity.subject,

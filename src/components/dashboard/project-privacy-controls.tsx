@@ -6,6 +6,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { DEFAULT_REDACTION_RULES, type RedactionRule } from "@/lib/redaction";
 import { effectiveRetentionDays, planRetentionDays } from "@/lib/retention";
+import { SharedLinksPanel } from "./shared-links-panel";
 import { validatePrivacySettings } from "@/features/dashboard-workspace/settings-tabs";
 
 const field =
@@ -13,6 +14,7 @@ const field =
 
 type PrivacyProject = {
   planTier?: string;
+  historyPlanTier?: string;
   redactionEnabled?: boolean;
   redactionRules?: string[];
   retentionDays?: number;
@@ -22,11 +24,22 @@ type PrivacyProject = {
 };
 
 /**
- * Redaction switch, per-rule toggles, trace and experiment retention and the admin lock for one project.
+ * Redaction switch, per-rule toggles, trace and experiment retention and the admin lock for one project,
+ * followed by the project's public share links.
  * Saves through `projects.updateProject`; the lock saves at once through `projects.setRetentionLock`.
  */
 export function ProjectPrivacyControls({ projectId }: { projectId: string }) {
-  const project = useQuery(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
+  return (
+    <div className="grid gap-5">
+      <AdminPrivacySettings projectId={projectId} />
+      {/* Outside the admin-only form: members who are not admins can create and turn off links too. */}
+      <div className="uncoil-settings-panel border border-[#262C35] bg-[#0B0D10] p-4 empty:hidden"><SharedLinksPanel projectId={projectId} /></div>
+    </div>
+  );
+}
+
+function AdminPrivacySettings({ projectId }: { projectId: string }) {
+  const project = useQuery(api.projects.getProjectSettings, { projectId: projectId as Id<"projects"> });
   if (project === undefined) return <p className="captured-settings-placeholder">Loading privacy settings…</p>;
   if (project === null) return <p className="captured-settings-placeholder">Only project admins can change privacy settings.</p>;
   return <PrivacyForm projectId={projectId} project={project} />;
@@ -40,13 +53,13 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
     project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES],
   );
   const [retentionDays, setRetentionDays] = useState(
-    String(effectiveRetentionDays(project.planTier, project.retentionDays) ?? 365),
+    String(effectiveRetentionDays(project.historyPlanTier, project.retentionDays) ?? 365),
   );
   const [experimentDays, setExperimentDays] = useState(project.experimentRetentionDays ? String(project.experimentRetentionDays) : "");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const planDays = planRetentionDays(project.planTier);
+  const planDays = planRetentionDays(project.historyPlanTier);
   // Locked windows are read-only for anyone who is not an organization admin, and are left out of their saves.
   const readOnly = project.retentionLocked === true && !project.canLockRetention;
 
@@ -74,7 +87,7 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
   }
 
   async function save() {
-    const parsed = validatePrivacySettings({ redactionEnabled, redactionRules, retentionDays, experimentRetentionDays: experimentDays, planTier: project.planTier });
+    const parsed = validatePrivacySettings({ redactionEnabled, redactionRules, retentionDays, experimentRetentionDays: experimentDays, planTier: project.historyPlanTier });
     setNotice(null);
     if (!parsed.ok) {
       setError(parsed.error);
@@ -110,6 +123,7 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
       <RedactionRuleTable enabled={redactionEnabled} rules={redactionRules} onChange={changeRules} />
       <RetentionPanel
         planDays={planDays}
+        held={project.historyPlanTier !== project.planTier}
         traceDays={retentionDays}
         experimentDays={experimentDays}
         locked={project.retentionLocked === true}
@@ -132,6 +146,8 @@ const label = "font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]"
 /** Two retention windows side by side and the admin lock. Inputs turn read-only when locked for this person. */
 export function RetentionPanel(props: {
   planDays: number | null;
+  /** The plan dropped, and its earlier, longer history is kept for now. */
+  held?: boolean;
   traceDays: string;
   experimentDays: string;
   locked: boolean;
@@ -145,7 +161,9 @@ export function RetentionPanel(props: {
   return (
     <div className="uncoil-settings-panel grid gap-4 border border-[#262C35] bg-[#0B0D10] p-4 text-[12px] text-[#E6E9EE]">
       <p id="retention-help" className="text-[13px] text-[#8B93A1]">
-        {planDays === null
+        {props.held
+          ? "Your plan dropped, so this project keeps its earlier plan's history for a while. A lower number here deletes older data the next night, and it cannot be brought back."
+          : planDays === null
           ? "Your plan sets no limit. Anything older than these windows is deleted every day and cannot be brought back."
           : `Your plan keeps data for ${planDays} days at most. Anything older is deleted every day and cannot be brought back.`}
       </p>

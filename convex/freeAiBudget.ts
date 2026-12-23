@@ -4,6 +4,7 @@ import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { ownedProjects, projectOwner } from "./billingAccounts";
 import { requireServer } from "./serverAuth";
+import { isSelfHosted } from "../src/lib/self-hosted";
 import { AI_ACCOUNT_USD_PER_MONTH, AI_BUDGET_USD_PER_MONTH, AI_SITE_CHAT_USD_PER_MONTH, FREE_DAILY_AI_USD, FREE_MAX_PROJECTS, monthKey, UNANSWERED_CHECKS_PER_DAY, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 
 const BUDGET_MICRO_USD = AI_BUDGET_USD_PER_MONTH * 1_000_000;
@@ -34,13 +35,16 @@ const PAUSE_MS = 60_000;
 /**
  * Why a call that costs at most `maxMicroUsd` can't run for this account now, or null when it can. `null` as a cost means the model has no known price.
  * `down` is the short wait after several server errors in a row, `account` the account's own share and `budget` the limit for everyone.
+ * The money limits protect Uncoil's bill. A self-hosted copy pays with its own key, so only the wait applies there.
  */
 export async function budgetRefusal(ctx: QueryCtx, account: string, maxMicroUsd: number | null, now: number): Promise<"price" | "down" | "budget" | "account" | null> {
-  if (maxMicroUsd === null) return "price";
-  if (!Number.isFinite(maxMicroUsd) || maxMicroUsd < 0) throw new Error("A cost estimate must be zero or more");
+  const selfHosted = isSelfHosted();
+  if (maxMicroUsd === null && !selfHosted) return "price";
+  if (maxMicroUsd !== null && (!Number.isFinite(maxMicroUsd) || maxMicroUsd < 0)) throw new Error("A cost estimate must be zero or more");
   const month = monthKey(new Date(now));
   const budget = await monthBudget(ctx, month);
   if ((budget?.downUntil ?? 0) > now) return "down";
+  if (maxMicroUsd === null || selfHosted) return null;
   if ((budget?.microUsd ?? 0) + maxMicroUsd > BUDGET_MICRO_USD) return "budget";
   return ((await accountBudget(ctx, month, account))?.microUsd ?? 0) + maxMicroUsd > accountMicroUsd(account) ? "account" : null;
 }
@@ -51,10 +55,12 @@ export async function budgetRefusal(ctx: QueryCtx, account: string, maxMicroUsd:
  * that never reports back stays counted.
  * With `daily` the call must also fit in what is left of that project's and its owner's day for that use.
  */
-export async function holdBudget(ctx: MutationCtx, account: string, maxMicroUsd: number | null, now: number, daily?: { project: Doc<"projects">; use: FreeDailyUse }): Promise<AiGrant> {
-  if (daily && maxMicroUsd !== null && maxMicroUsd > dayMicroUsd(daily.use)) return { ok: false, reason: "size" };
-  const reason = await budgetRefusal(ctx, account, maxMicroUsd, now);
-  if (reason || maxMicroUsd === null) return { ok: false, reason: reason ?? "price" };
+export async function holdBudget(ctx: MutationCtx, account: string, estimate: number | null, now: number, daily?: { project: Doc<"projects">; use: FreeDailyUse }): Promise<AiGrant> {
+  if (daily && estimate !== null && estimate > dayMicroUsd(daily.use)) return { ok: false, reason: "size" };
+  const reason = await budgetRefusal(ctx, account, estimate, now);
+  if (reason) return { ok: false, reason };
+  // Only a self-hosted copy gets here without a known price.
+  const maxMicroUsd = estimate ?? 0;
   if (daily) {
     const counter = `${daily.use}MicroUsd` as const;
     if (!(await fitsFreeDay(ctx, daily.project, counter, maxMicroUsd, dayMicroUsd(daily.use), now))) return { ok: false, reason: "day" };
@@ -105,6 +111,7 @@ const NEARLY_EMPTY_MICRO_USD = 20_000;
 
 /** Which limit has paused a project's AI until the 1st, if any. */
 export async function budgetUsedUp(ctx: QueryCtx, project: Doc<"projects">, now: number): Promise<false | "everyone" | "account"> {
+  if (isSelfHosted()) return false;
   const month = monthKey(new Date(now));
   const account = budgetAccount(project);
   if (BUDGET_MICRO_USD - ((await monthBudget(ctx, month))?.microUsd ?? 0) < NEARLY_EMPTY_MICRO_USD) return "everyone";

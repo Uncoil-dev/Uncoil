@@ -14,11 +14,11 @@ import { SecurityClosing } from "@/components/marketing/security/closing";
 export const metadata = pageMetadata({ title: "Security and EU data residency for AI agent traces", description: "How Uncoil protects AI agent traces and prompts: encrypted connections, project isolation, access controls, EU data residency and redaction.", path: "/security" });
 
 const faqs = [
-  { q: "Where is Uncoil data stored?", a: "Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate in Lauterbourg, France, and backups sit in an EU bucket. A span stays in the EU from the moment it reaches Uncoil until it is stored. The list on this page names every place, including the few services outside the EU." },
-  { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "SAML single sign-on ships on the Team plan. There is no SOC 2 or ISO 27001 report and no HIPAA agreement yet. The have and not yet list on this page shows what ships today." },
+  { q: "Where is Uncoil data stored?", a: "Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate in Lauterbourg, France, and backups sit in an EU bucket. A span stays in the EU from the moment it reaches Uncoil until it is stored. The list on this page shows each place. One service outside the EU is easy to miss: Better Auth, which protects sign-in." },
+  { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "SAML single sign-on ships on the Team plan. Uncoil is not certified for SOC 2 or ISO 27001 yet, and there is no HIPAA agreement. The have and not yet list on this page shows what ships today." },
   { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns in inputs, outputs, attachments and metadata are redacted by default before a span is queued or stored. Plain digits with nothing nearby that says phone or card can also be an order number, so they are stored as sent. A project can turn redaction off." },
-  { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side." },
-  { q: "Can one project see another project's traces?", a: "No. Telemetry is scoped to the project derived from the authenticated key, and there is no cross-project query path." },
+  { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side. When you sign in from a terminal, the new key is also held for that terminal, encrypted so only it can open it, until it is collected. Requests that expire are deleted every hour." },
+  { q: "Can one project see another project's traces?", a: "No. Telemetry is scoped to the project derived from the authenticated key. A key for one project cannot read another project's traces." },
   { q: "Is data encrypted?", a: "Everything you send to Uncoil travels over TLS. Account data (Convex) and backups (Cloudflare R2) are encrypted at rest by those providers. API keys are hashed before storage, and a plaintext project key is shown once." },
   { q: "Will Uncoil slow down or break my production agent?", a: "Runtime policies are observe-first and cost ceilings fail open, so monitoring does not silently change or block production traffic." },
 ] as const;
@@ -26,12 +26,12 @@ const faqs = [
 /** The questions a security review asks first. Only "yes" for what ships today; everything else says "not yet". */
 const answers = [
   { q: "Data kept in the EU", yes: true, a: "Account data sits in Ireland. Traces, the event queue and the cache sit in Lauterbourg, France." },
-  { q: "Audit log", yes: true, a: "Project settings has an Audit log tab with who changed what, and when." },
+  { q: "Audit log", yes: true, a: "Project settings has an Audit log tab. It lists changes to keys, settings, prices, scores, model connections and share links, bulk run actions and data deletions, with who and when." },
   { q: "Self-hosting", yes: true, a: "The code is MIT licensed and the docs show how to run it yourself." },
   { q: "Admin actions checked on the server", yes: true, a: "Only owners and admins can replace a project's key or delete it. The server checks this, not only the page." },
   { q: "Sign in with Google or GitHub", yes: true, a: "So your company's own two-step sign-in applies." },
   { q: "SSO with SAML", yes: true, a: "On the Team plan: Okta, Microsoft Entra, Google Workspace or any SAML 2.0 provider, for your company email domain. OIDC is not built." },
-  { q: "SOC 2 or ISO 27001 report", yes: false, a: "No audit has been done, so there is no report to send." },
+  { q: "SOC 2 or ISO 27001 report", yes: false, a: "Not certified yet. No audit has been done, so there is no report to send." },
   { q: "HIPAA and a BAA", yes: false, a: "Not offered. Do not send health records." },
   { q: "Two-step sign-in for email accounts", yes: false, a: "Not built. Use Google or GitHub sign-in to get it." },
   { q: "US or other regions", yes: false, a: "The EU region is the only one." },
@@ -41,7 +41,7 @@ const places = dataPlaceSummary();
 const INK = { backgroundColor: "#090909" };
 
 /** What a report gets, in the words of SECURITY.md. */
-const PROMISE = "Reports to security@uncoil.dev go straight to the people who can fix them and are acknowledged within 5 working days. Affected users are notified within 72 hours. Redaction is on by default, and nothing here claims an audit we have not had.";
+const PROMISE = "Reports to security@uncoil.dev go straight to the people who can fix them, and we aim to answer within 5 working days. If a breach affects your data, we tell you without undue delay, and we aim to do it within 72 hours. Redaction is on by default, and nothing here claims an audit we have not had.";
 
 /**
  * The security page, built from the homepage's parts: a light hero with the real redaction on an

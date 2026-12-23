@@ -1182,6 +1182,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_monitorId_and_group", ["monitorId", "group"])
+    .index("by_monitorId_and_told", ["monitorId", "told"])
     .index("by_projectId", ["projectId"]),
 
   evaluationFeedback: defineTable({

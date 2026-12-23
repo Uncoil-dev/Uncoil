@@ -297,13 +297,13 @@ export async function getStoredUsage(projectId: string, runIds: string[]) {
   return rows.map((row) => ({ ...row, inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens), costUsd: Number(row.costUsd) }));
 }
 
-/** Input, output and metadata of one stored span, for background jobs whose event carries only ids. */
+/** Input, output, metadata and tags of one stored span, for background jobs whose event carries only ids. */
 export async function getStoredSpanText(projectId: string, runId: string, spanId: string, streamSequence = 0) {
-  const sql = `SELECT input, output, metadata FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' AND spanId = '${sqlString(spanId)}' AND streamSequence = ${Math.max(0, Math.floor(Number(streamSequence) || 0))} LIMIT 1`;
+  const sql = `SELECT input, output, metadata, tags FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' AND spanId = '${sqlString(spanId)}' AND streamSequence = ${Math.max(0, Math.floor(Number(streamSequence) || 0))} LIMIT 1`;
   const res = await analyticsSql(sql);
   if (!res.ok) throw new Error(`Analytics query failed: ${res.status} ${await res.text()}`);
   const data = await res.json();
-  const row = (data.data as Array<{ input: string; output: string; metadata: string }>)[0];
+  const row = (data.data as Array<{ input: string; output: string; metadata: string; tags: string[] }>)[0];
   if (!row) return null;
   // Storage adds an internal start-time key to metadata; evaluators get the metadata as it was sent.
   if (!row.metadata.includes(START_MS)) return row;

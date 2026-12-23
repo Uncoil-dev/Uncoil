@@ -954,9 +954,9 @@ class UncoilClient:
         stream_id = span.get("spanId") if span.get("isStreamChunk") else None
         run_id = stream_id or str(uuid.uuid4())
         # This step ends its run itself.
-        if not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"):
+        if not stream_id and not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"):
             return self.ingest(**{**span, "runId": run_id})
-        root_id = span.get("parentSpanId") or (f"root-{stream_id}" if stream_id else str(uuid.uuid4()))
+        root_id = span.get("parentSpanId") or (f"root-{stream_id}"[:200] if stream_id else str(uuid.uuid4()))
         name = span.get("traceName") or span.get("toolName") or span.get("modelId") or span.get("spanType")
         own = {**span, "runId": run_id, "traceName": name}
         self.ingest(**{**own, "parentSpanId": root_id})

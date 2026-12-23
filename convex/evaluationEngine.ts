@@ -563,13 +563,13 @@ async function closeCrossing(ctx: MutationCtx, state: Doc<"evaluationMonitorStat
 }
 
 /**
- * Closes alerts of groups that get no scores anymore, such as a prompt version that was replaced: nothing would show their recovery.
- * A state without a group is from scores that were not split yet, and the groups measured now take its place at once.
+ * Closes alerts of groups that got no scores for a day, such as a prompt version that was replaced or everything together from
+ * before the monitor was split into groups. Nothing would show their recovery.
  */
 async function closeRetiredGroups(ctx: MutationCtx, monitor: Doc<"evaluationMonitors">, scored: Set<string | undefined>, now: number) {
-  const told = await ctx.db.query("evaluationMonitorState").withIndex("by_monitorId_and_group", (q) => q.eq("monitorId", monitor._id)).filter((q) => q.eq(q.field("told"), true)).take(MAX_MONITOR_GROUPS);
+  const told = await ctx.db.query("evaluationMonitorState").withIndex("by_monitorId_and_told", (q) => q.eq("monitorId", monitor._id).eq("told", true)).take(MAX_MONITOR_GROUPS);
   for (const state of told) {
-    if (scored.has(state.group) || (state.group !== undefined && now - state.updatedAt < MONITOR_FORGET_MS)) continue;
+    if (scored.has(state.group) || now - state.updatedAt < MONITOR_FORGET_MS) continue;
     await closeCrossing(ctx, state, now);
     await ctx.db.patch(state._id, { breached: false, told: false });
   }

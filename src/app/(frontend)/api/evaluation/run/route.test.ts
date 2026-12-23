@@ -75,6 +75,13 @@ describe("POST /api/evaluation/run", () => {
     expect(model).not.toHaveBeenCalled();
   });
 
+  it("leaves a test set alone that already ran", async () => {
+    const mutation = vi.fn();
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async () => ({ job: { status: "completed", prompt: "Say hi" }, items: [], evaluators: [] })), mutation });
+    expect((await post(JSON.stringify({ projectId: "p1", jobId: "j1" }))).status).toBe(409);
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
   it("marks the job failed when there is no model key to run it with", async () => {
     vi.stubEnv("OPENAI_API_KEY", "");
     const mutation = vi.fn(async () => null);

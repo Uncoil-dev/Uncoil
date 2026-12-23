@@ -592,16 +592,16 @@ test("an alert whose group gets no scores anymore is closed", async () => {
     await settle();
   };
   const states = async () => (await alerts()).map((alert) => alert.state);
-  // Crossed while all scores were still measured together. Once those scores are out of the window, the groups take over.
+  // Crossed while all scores were still measured together.
   await grade("old", "bad");
   await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("evaluationMonitors").first())!._id, { groupBy: "environment" }));
   vi.advanceTimersByTime(16 * 60_000);
   await gradeIn("s1", "bad", "staging");
-  expect(await states()).toEqual(["resolved", "active"]);
-  // A quiet hour says nothing about staging. After a day without scores its alert is closed, without a recovery message.
+  expect(await states()).toEqual(["active", "active"]);
+  // A quiet hour says nothing about either. After a day without scores both alerts are closed, without a recovery message.
   vi.advanceTimersByTime(60 * 60_000);
   await gradeIn("p1", "id", "production");
-  expect(await states()).toEqual(["resolved", "active"]);
+  expect(await states()).toEqual(["active", "active"]);
   vi.advanceTimersByTime(24 * 60 * 60_000);
   await gradeIn("p2", "id", "production");
   expect(await states()).toEqual(["resolved", "resolved"]);

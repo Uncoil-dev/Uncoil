@@ -208,22 +208,22 @@ export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: Span
 
 /** Characters of text one shared write may carry, so a group of long prompts does not become one huge insert. */
 const MAX_TEXT_PER_WRITE = 4 * 1024 * 1024;
-/** Most that may wait per project. More is refused, so memory stays bounded and no span waits longer than its sender's claim on it lasts. */
+/** Most that may wait per project. More is refused and sent again later, so neither memory nor the wait can grow without end. */
 const MAX_WAITING_SPANS = 800;
 const MAX_WAITING_TEXT = 40 * 1024 * 1024;
 /** After this long a write no longer holds back the next one of its project, so one stuck request does not stop the rest. */
 const WRITE_LANE_MS = 3_000;
 
-type Waiting = { span: SpanEvent; saved: () => void; failed: (error: unknown) => void };
+type Waiting = { span: SpanEvent; text: number; saved: () => void; failed: (error: unknown) => void };
 /** Spans waiting for the running write of their project. A project has an entry only while a write runs. */
 const lanes = new Map<string, Waiting[]>();
 
-const textOf = (span: SpanEvent) => span.input.length + span.output.length + (span.attachments?.length ?? 0) + span.stackTrace.length;
+const textOf = (span: SpanEvent) => span.input.length + span.output.length + (span.attachments?.length ?? 0) + span.stackTrace.length + span.errorMessage.length + JSON.stringify(span.metadata ?? {}).length;
 
 function nextGroup(waiting: Waiting[]) {
   let count = 0;
   for (let text = 0; count < waiting.length && count < MAX_SPANS_PER_WRITE; count++) {
-    text += textOf(waiting[count]!.span);
+    text += waiting[count]!.text;
     if (count > 0 && text > MAX_TEXT_PER_WRITE) break;
   }
   return waiting.splice(0, count);
@@ -264,10 +264,10 @@ async function drainLane(projectId: string, waiting: Waiting[]) {
  */
 export function persistArrivingSpan(span: SpanEvent) {
   return new Promise<void>((saved, failed) => {
-    const entry = { span, saved, failed };
+    const entry = { span, text: textOf(span), saved, failed };
     const waiting = lanes.get(span.projectDocId);
     if (waiting) {
-      if (waiting.length >= MAX_WAITING_SPANS || waiting.reduce((text, each) => text + textOf(each.span), textOf(span)) > MAX_WAITING_TEXT) {
+      if (waiting.length >= MAX_WAITING_SPANS || waiting.reduce((text, each) => text + each.text, entry.text) > MAX_WAITING_TEXT) {
         failed(new Error("Too many spans of this project are waiting to be saved"));
         return;
       }

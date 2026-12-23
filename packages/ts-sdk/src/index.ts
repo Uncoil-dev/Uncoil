@@ -783,8 +783,8 @@ export class UncoilClient {
     const streamId = data.isStreamChunk ? data.spanId : undefined;
     const own = { ...data, runId: streamId || createId() };
     // This step ends its run itself.
-    if (!data.parentSpanId && (data.spanType === 'run_end' || data.spanType === 'error')) return this.ingest(own);
-    const rootId = data.parentSpanId || (streamId ? `root-${streamId}` : createId());
+    if (!streamId && !data.parentSpanId && (data.spanType === 'run_end' || data.spanType === 'error')) return this.ingest(own);
+    const rootId = data.parentSpanId || (streamId ? `root-${streamId}`.slice(0, 200) : createId());
     const name = data.traceName ?? data.toolName ?? data.modelId ?? data.spanType;
     if (streamId && !data.streamFinal) return this.ingest({ ...own, parentSpanId: rootId, traceName: name });
     // Started together, so a flush() right after an unawaited call waits for both.

@@ -708,8 +708,8 @@ async function handlePost(request: NextRequest) {
         const repeatsChildUsage = !input && !output && !isRootSpan && attrs.spanType === "internal";
         const inputTokens = repeatsChildUsage ? 0 : attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
-        // In a voice call only a model request may look like one, so the turns and checks around it go by their own names.
-        const modelId = attrs.modelId ?? (voiceCalls.has(otelSpan.traceId) && mappedSpanType !== "llm_call" ? (isErrorSpan ? otelSpan.name : "") : defaultServiceName);
+        // In a voice call only a model request may look like one, so the turns and checks around it have none. A failed one gives its name to the failure.
+        const modelId = attrs.modelId ?? (voiceCalls.has(otelSpan.traceId) && mappedSpanType !== "llm_call" ? (isErrorSpan && !attrs.toolName ? otelSpan.name : "") : defaultServiceName);
         const reportedCost = repeatsChildUsage ? 0 : attrs.costUsd;
         const cost = resolveCost(reportedCost, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall({ spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } }));
         // Token totals on a span that names no model (an agent or wrapper span) usually repeat its child calls, so

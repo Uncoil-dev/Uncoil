@@ -12,6 +12,17 @@ export const UNKNOWN_COST = `JSONExtractString(metadata, 'costSource') = 'none'`
 /** Added next to every summed cost, so the page can say when the sum is only the known part. */
 export const UNKNOWN_COST_STEPS = `countIf(${UNKNOWN_COST}) AS unknownCostSteps`;
 
+/**
+ * The newest text a user wrote in a stored chat, wherever the message list sits in the payload (alone, under `messages`,
+ * or next to other arguments), and the payload itself when it holds no such message. The text is read from the stored
+ * string because the list can sit at any depth. A payload the SDK cut short has lost its newest messages, so it stays
+ * as it is: an older message would pass for the latest one.
+ */
+export function latestUserTextSql(payload: string) {
+  const messages = String.raw`extractAll(${payload}, '"role":\\s*"user",\\s*"(?:content|parts)":\\s*(?:\\[\\s*\\{\\s*"type":\\s*"(?:input_)?text",\\s*"text":\\s*)?"((?:[^"\\\\]|\\\\.)+)"')`;
+  return `if(match(${payload}, '^\\\\s*[\\\\[{]') AND length(${messages}) > 0 AND isValidJSON(${payload}), JSONExtractString(concat('["', ${messages}[-1], '"]'), 1), ${payload})`;
+}
+
 /** A step that failed; the same rule as a trace's errorCount. */
 export const IS_ERROR = `(spanType = 'error' OR errorType != '')`;
 export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs, parentSpanId = ''), greatest(dateDiff('millisecond', min(createdAt), max(createdAt)), max(latencyMs)))`;

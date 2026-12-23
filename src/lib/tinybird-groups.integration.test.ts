@@ -66,6 +66,31 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     expect(await findSubjectRuns(project, { kind: "session", value: "nobody" })).toEqual({ runIds: [], sessionIds: [], steps: 0 });
   });
 
+  it("shows a chat by the customer's newest message, however the app passes the messages", async () => {
+    const project = "proj_chat_preview_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const chat = [{ role: "system", content: "Be kind" }, { role: "user", content: "Where is A1?" }, { role: "assistant", content: "On its way" }, { role: "user", content: 'It says "lost"\nI want a refund ☕ {now}' }];
+    const newest = chat[3].content;
+    const asParts = chat.map((m) => ({ role: m.role, content: [{ type: "text", text: m.content }] }));
+    const long = JSON.stringify([...chat.slice(0, 2), { role: "assistant", content: "x".repeat(400) }]);
+    const inputs: Record<string, [string, string]> = {
+      list: [JSON.stringify(chat), newest],
+      "with a prompt": [JSON.stringify([chat, "You are the support agent"]), newest],
+      "python arguments": [JSON.stringify({ args: [chat], kwargs: {} }, null, 1), newest],
+      "text parts": [JSON.stringify({ messages: asParts }), newest],
+      "tool result last": [JSON.stringify([...asParts, { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }]), newest],
+      "ui parts": [JSON.stringify([{ id: "m1", role: "user", parts: [{ type: "text", text: "Hello" }] }]), "Hello"],
+      "quoted chat": [JSON.stringify([{ role: "user", content: 'My log: {"role":"user","content":"old"}' }]), 'My log: {"role":"user","content":"old"}'],
+      "plain text": ['Explain "role":"user","content":"x" to me', 'Explain "role":"user","content":"x" to me'],
+      "other json": ['{"orderId":"A1"}', '{"orderId":"A1"}'],
+      "no user message": ['[{"role":"assistant","content":"Hi"}]', '[{"role":"assistant","content":"Hi"}]'],
+      "cut short": [`${long.slice(0, 300)}… [truncated 200 chars]`, long.slice(0, 280)],
+    };
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,sessionId,createdAt) VALUES ${Object.entries(inputs).map(([id, [input]]) => `('${id}','${id}','${project}','run_end','${esc(input)}','ok','chat',${ts(5)})`).join(",")}`);
+    const { rows } = await listTraces(project, parseTraceFilters(new URLSearchParams({ range: "1h" })));
+    expect(Object.fromEntries(rows.map((row) => [row.runId, row.inputPreview]))).toEqual(Object.fromEntries(Object.entries(inputs).map(([id, [, shown]]) => [id, shown])));
+  });
+
   it("counts a cause once, whether or not the phone agent claimed it had worked", async () => {
     const project = "proj_one_cause_test";
     await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);

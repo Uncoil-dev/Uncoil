@@ -81,6 +81,17 @@ describe.skipIf(!url)("run labels against ClickHouse", () => {
     expect(await label()).toEqual({ labelled: 0, settled: false });
   });
 
+  it("lists the newest runs behind each failure type, and only runs in the window", async () => {
+    const list = async (minutes: number) => (await failureImpact(P, Date.now() - minutes * 60_000, Date.now() + 1000)).runs;
+    expect((await list(DAY)).map((run) => run.runId)).toEqual(["slow", "old"]);
+    expect((await list(DAY))[0]).toMatchObject({ status: "failed", evidence: expect.stringContaining("RateLimitError"), stepId: expect.stringMatching(/^s\d+$/), costUsd: 0 });
+    // 44 failed runs in 30 days, 40 of them the same type.
+    const month = await list(30 * DAY);
+    const perType = Map.groupBy(month, (run) => run.failureType);
+    expect(Math.max(...[...perType.values()].map((runs) => runs.length))).toBe(25);
+    expect(month[0].runId).toBe("slow");
+  });
+
   it("does not list a run again that is already counted as failed", async () => {
     await step("slow", "llm_call", 0.4);
     expect((await page()).pending).toEqual({ runs: 1, failed: 1, ready: 1 });

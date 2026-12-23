@@ -5,7 +5,7 @@ import { redactError, redactErrorText, redactPayload } from "@/lib/redaction";
 import { failedOrTimedOut } from "@/lib/step-fix";
 
 export type ErrorText = { spanType: string; timedOut?: boolean; errorType?: string; errorMessage?: string; stackTrace?: string; output?: string };
-type ListText = { inputPreview?: string; outputPreview?: string; firstErrorMessage?: string };
+type ListText = { inputPreview?: string; outputPreview?: string; firstErrorMessage?: string; evidence?: string };
 type Privacy = { enabled: boolean; rules?: string[] };
 
 // An open run is read every few seconds, so the project's choice is kept for a minute.
@@ -44,7 +44,8 @@ function cleanRow<T extends ListText>(row: T, rules?: string[]): T {
   if (row.inputPreview) next.inputPreview = redactPayload(row.inputPreview, rules);
   if (row.outputPreview) next.outputPreview = redactPayload(row.outputPreview, rules);
   if (row.firstErrorMessage) next.firstErrorMessage = redactErrorText(row.firstErrorMessage, rules);
-  const same = next.inputPreview === row.inputPreview && next.outputPreview === row.outputPreview && next.firstErrorMessage === row.firstErrorMessage;
+  if (row.evidence) next.evidence = redactErrorText(row.evidence, rules);
+  const same = next.evidence === row.evidence && next.inputPreview === row.inputPreview && next.outputPreview === row.outputPreview && next.firstErrorMessage === row.firstErrorMessage;
   return same ? row : next;
 }
 

@@ -277,12 +277,15 @@ test("90-day summaries count every run and keep filtered version membership sepa
   const runs = queries.demoFilter(range, undefined, NOW);
   const count = (agents: ReturnType<typeof queries.demoVersions>) =>
     agents.flatMap((agent) => agent.versions).reduce((sum, version) => sum + version.runs, 0);
-  const sample = runs.slice(-100);
+  // A run without a model call has no prompt, so it belongs to no version. The phone call is the only one.
+  const prompted = runs.filter((run) => run.llmCalls > 0);
+  assert.equal(runs.length - prompted.length, 1);
+  const sample = prompted.slice(-100);
   const all = queries.demoVersions(runs, runs);
-  assert.equal(count(all), runs.length);
+  assert.equal(count(all), prompted.length);
   assert.equal(count(queries.demoVersions(runs, sample)), sample.length);
   assert.equal(queries.demoPaths(runs).totalRuns, runs.length);
-  assert.equal(count(all), runs.length);
+  assert.equal(count(all), prompted.length);
 });
 
 test("a selected facet only relaxes its own counts", () => {

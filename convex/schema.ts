@@ -676,6 +676,8 @@ export default defineSchema({
     assignmentMethod: v.optional(v.union(v.literal("manual"), v.literal("round_robin"), v.literal("least_loaded"))),
     agreementGroupId: v.optional(v.string()),
     adjudicatedBy: v.optional(v.string()),
+    /** The last person who edited the item; unset when only the check that made it wrote to it. */
+    updatedBy: v.optional(v.string()),
     createdBy: v.string(),
     createdAt: v.number(),
     completedAt: v.optional(v.number()),

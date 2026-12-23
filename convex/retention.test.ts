@@ -605,3 +605,88 @@ test("the sweep needs the job secret, also from the project's owner", async () =
   await expect(t.withIdentity({ subject: "owner" }).mutation(api.retention.sweepLinkedRecords, { projectId, olderThan: CUTOFF, jobSecret: "wrong", table: "alerts", cursor: null })).rejects.toThrow("Retention job unauthorized");
   expect((await snapshot(t, () => true)).alerts).toHaveLength(1);
 });
+
+const DAY = 86_400_000;
+/** The cutoff the job worked out from a 30-day window before the project changed. */
+const jobCutoff = () => Date.now() - 30 * DAY;
+const everything = (t: T) => snapshot(t, () => true);
+
+test("a plan or window that changed after the job started counts in every batch, and the earlier cutoff wins", async () => {
+  switchOn();
+  const when = Date.now() - 40 * DAY;
+  const changes: [string, { planTier: "free" | "pro" | "enterprise"; retentionDays?: number }, boolean][] = [
+    ["moved to Pro", { planTier: "pro" }, true],
+    ["no limit any more", { planTier: "enterprise" }, true],
+    ["a longer window of its own", { planTier: "enterprise", retentionDays: 60 }, true],
+    ["a shorter window waits for the next job", { planTier: "pro", retentionDays: 35 }, false],
+    ["still Free", { planTier: "free" }, false],
+  ];
+  for (const [label, change, stays] of changes) {
+    const { t, projectId } = await at(when - DAY, setup);
+    await addFullRun(t, projectId, "old", when);
+    await addFullRun(t, projectId, "gone", when, { withoutRun: true });
+    await addSession(t, projectId, "s", iso(when));
+    const olderThan = jobCutoff();
+    await t.run((ctx) => ctx.db.patch(projectId, change));
+    const before = await everything(t);
+    const removed = await clean(t, projectId, olderThan);
+    if (stays) {
+      expect(removed, label).toEqual({});
+      expect(await everything(t), label).toEqual(before);
+    } else expect(removed, label).toMatchObject({ alerts: 2, traceSummaries: 2 });
+    expect(await count(t, "sessions"), label).toBe(stays ? 1 : 0);
+  }
+});
+
+test("a run on the list of kept runs stays although its own mark is missing, and gets the mark back", async () => {
+  const { t, projectId } = await oldSetup();
+  const keepUntil = Date.now() + DAY;
+  await addFullRun(t, projectId, "kept", OLD, { keepUntil });
+  await addFullRun(t, projectId, "old", OLD);
+  await t.run(async (ctx) => {
+    const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", "kept")).unique();
+    await ctx.db.patch(run!._id, { keepUntil: undefined });
+  });
+  const linkedToKept = async () => ({ ...(await snapshot(t, (row) => (row.runId ?? row.traceId) === "kept")), agentRuns: [] });
+  const before = await linkedToKept();
+  switchOn();
+  await clean(t, projectId);
+  expect(await linkedToKept()).toEqual(before);
+  expect(await t.run((ctx) => ctx.db.query("agentRuns").collect())).toMatchObject([{ runId: "kept", keepUntil }]);
+});
+
+test("a note a person saved on a waiting review item stays, and so does a job a person started for a run", async () => {
+  const { t, projectId } = await oldSetup();
+  await at(OLD, () => t.run(async (ctx) => {
+    for (const runId of ["old", "gone"]) {
+      if (runId === "old") await ctx.db.insert("agentRuns", { runId, status: "failed", spanCount: 1, totalCostUsd: 0, projectId, createdAt: iso(OLD), startedAt: iso(OLD) });
+      await ctx.db.insert("annotations", { projectId, traceId: runId, status: "queued", notes: "from the check", createdBy: "system", createdAt: OLD });
+      const job = { projectId, mode: "online" as const, status: "completed" as const, traceId: runId, itemCount: 1, completedCount: 1, failedCount: 0, createdAt: OLD };
+      for (const createdBy of ["system", "coding-agent", "owner"]) await ctx.db.insert("evaluationJobs", { ...job, createdBy });
+    }
+  }));
+  const items = await t.run((ctx) => ctx.db.query("annotations").collect());
+  for (const item of items) await t.withIdentity({ subject: "owner" }).mutation(api.annotations.update, { projectId, annotationId: item._id, status: "queued", notes: "my own words" });
+  switchOn();
+  expect(await clean(t, projectId)).toEqual({ evaluationJobs: 4 });
+  const left = await everything(t);
+  expect(left.annotations.map((item) => (item as { notes?: string }).notes)).toEqual(["my own words", "my own words"]);
+  expect(left.evaluationJobs.map((job) => (job as { createdBy: string }).createdBy)).toEqual(["owner", "owner"]);
+});
+
+test("a run with megabytes of notes from people does not hold up the runs behind it", async () => {
+  const { t, projectId } = await oldSetup();
+  await at(OLD, () => t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { runId: "talked about", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, createdAt: iso(OLD), startedAt: iso(OLD) });
+    const item = { projectId, traceId: "talked about", status: "queued" as const, createdAt: OLD };
+    for (let i = 0; i < 6; i++) await ctx.db.insert("annotations", { ...item, notes: "x".repeat(500_000), createdBy: "owner" });
+    await ctx.db.insert("annotations", { ...item, notes: "from the check", createdBy: "system" });
+  }));
+  await addFullRun(t, projectId, "behind", OLD + 1);
+  switchOn();
+  expect(await clean(t, projectId, CUTOFF, 3)).toMatchObject({ alerts: 1, traceSummaries: 1 });
+  expect(await count(t, "agentRuns")).toBe(0);
+  // The check's item sat behind the notes. The next day's sweep finds it, and the notes stay.
+  expect(await clean(t, projectId)).toEqual({ annotations: 1 });
+  expect((await everything(t)).annotations.filter((item) => (item as { traceId?: string }).traceId === "talked about")).toHaveLength(6);
+});

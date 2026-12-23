@@ -56,11 +56,11 @@ export const create = mutation({
 export const update = mutation({
   args: { projectId: v.id("projects"), annotationId: v.id("annotations"), status: v.union(v.literal("queued"), v.literal("in_review"), v.literal("completed")), label: v.optional(v.string()), labels: v.optional(v.array(v.string())), notes: v.optional(v.string()), confidence: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    await requireAnnotator(ctx, args.projectId);
+    const { identity } = await requireAnnotator(ctx, args.projectId);
     const annotation = await ctx.db.get(args.annotationId);
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     if (args.confidence !== undefined && (args.confidence < 0 || args.confidence > 1)) throw new Error("Confidence must be between 0 and 1");
-    await ctx.db.patch(args.annotationId, { status: args.status, label: args.label?.trim() || annotation.label, labels: args.labels ?? annotation.labels, notes: args.notes?.trim() || annotation.notes, confidence: args.confidence ?? annotation.confidence, completedAt: args.status === "completed" ? Date.now() : undefined });
+    await ctx.db.patch(args.annotationId, { status: args.status, label: args.label?.trim() || annotation.label, labels: args.labels ?? annotation.labels, notes: args.notes?.trim() || annotation.notes, confidence: args.confidence ?? annotation.confidence, completedAt: args.status === "completed" ? Date.now() : undefined, updatedBy: identity.subject });
   },
 });
 

@@ -1,8 +1,9 @@
 import { v } from "convex/values";
 import type { PaginationOptions, PaginationResult } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./functions";
+import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
+import { withoutSpender } from "./spendMetrics";
 import { canAccessProject, canAdminProject, hmacSha256 } from "./projects";
 import { erasureProofText } from "../src/lib/erasure-proof";
 import { secondsUntilNextDay, utcDay } from "../src/lib/plan-limits";
@@ -211,12 +212,17 @@ const RUN_TABLES = [
   ["evaluationFeedback", "by_projectId_and_traceId", "traceId"],
   ["promptTraceLinks", "by_traceId", "traceId"],
 ] as const;
+/** What replaces a note about an erased run. The row stays, because it marks when an error was fixed for everyone. */
+export const ERASED_NOTE = "Note removed with the run it was about.";
+export const TOPICS_CLEARED = "Topics were cleared because someone's data was deleted. Refresh the map to build it again.";
+/** What a budget alert says in place of the id of someone whose data was deleted. */
+export const ERASED_PERSON = "someone whose data was deleted";
 export const ERASE_BATCH = 10;
 // Rows read per call. A cached run copy holds every step's input and output, so those are read a few at a time.
 const ERASE_BUDGET = 1000;
 const LARGE_ROWS = 5;
 
-async function requireAdmin(ctx: MutationCtx, projectId: Id<"projects">) {
+async function requireAdmin(ctx: Pick<QueryCtx, "auth" | "db">, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Not authenticated");
   const project = await ctx.db.get(projectId);
@@ -225,19 +231,47 @@ async function requireAdmin(ctx: MutationCtx, projectId: Id<"projects">) {
   return identity;
 }
 
+/** Topic names and descriptions are made from run summaries, so they go once a run behind them does. The next build makes them again from the runs that are left. */
+async function clearTopicsOf(ctx: MutationCtx, projectId: Id<"projects">, runIds: string[]) {
+  const topics = await ctx.db.query("topics").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(500);
+  if (!topics.length) return 0;
+  const summaries = await Promise.all(runIds.map((runId) => ctx.db.query("traceSummaries").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId)).first()));
+  if (!summaries.some(Boolean) && !topics.some((topic) => topic.sampleRunIds.some((runId) => runIds.includes(runId)))) return 0;
+  for (const topic of topics) await ctx.db.delete(topic._id);
+  const map = await ctx.db.query("topicMaps").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
+  if (map?.status === "ready") await ctx.db.patch(map._id, { message: TOPICS_CLEARED });
+  return topics.length;
+}
+
+/** A session that also holds runs of someone else, counted again from only those runs. */
+const sharedSession = v.object({
+  sessionId: v.string(), endUserId: v.optional(v.string()), tags: v.array(v.string()),
+  traceCount: v.number(), spanCount: v.number(), totalCostUsd: v.number(),
+});
+
 /**
  * Deletes what the dashboard stores for a few runs and sessions after a deletion request for one end user or one
  * session. Kept runs go too: a deletion request outranks keeping a run. Each call stays within a read budget and
- * returns hasMore until nothing is left, so the caller repeats it with the same ids.
+ * returns hasMore until nothing is left, so the caller repeats it with the same ids. `sharedSessions` stay, without
+ * what the deleted runs added to them.
  */
 export const eraseRuns = mutation({
-  args: { projectId: v.id("projects"), runIds: v.array(v.string()), sessionIds: v.array(v.string()) },
-  handler: async (ctx, { projectId, runIds, sessionIds }) => {
+  args: { projectId: v.id("projects"), runIds: v.array(v.string()), sessionIds: v.array(v.string()), sharedSessions: v.optional(v.array(sharedSession)) },
+  handler: async (ctx, { projectId, runIds, sessionIds, sharedSessions = [] }) => {
     await requireAdmin(ctx, projectId);
-    if (runIds.length > ERASE_BATCH || sessionIds.length > ERASE_BATCH) throw new Error(`At most ${ERASE_BATCH} runs and sessions per call`);
+    if (runIds.length > ERASE_BATCH || sessionIds.length > ERASE_BATCH || sharedSessions.length > ERASE_BATCH) throw new Error(`At most ${ERASE_BATCH} runs and sessions per call`);
     let budget = ERASE_BUDGET;
-    let deleted = 0;
+    let deleted = await clearTopicsOf(ctx, projectId, runIds);
     for (const runId of runIds) {
+      // Reviewers' notes hang on the review item, not on the run, so they go before the item does.
+      const items = await ctx.db.query("annotations").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", runId)).take(budget);
+      for (const item of items) {
+        const reviews = await ctx.db.query("annotationReviews").withIndex("by_annotationId", (q) => q.eq("annotationId", item._id)).take(budget);
+        for (const review of reviews) await ctx.db.delete(review._id);
+        deleted += reviews.length;
+        budget -= reviews.length;
+        if (budget <= 0) return { deleted, hasMore: true };
+      }
       for (const [table, index, field] of RUN_TABLES) {
         if (budget <= 0) return { deleted, hasMore: true };
         const limit = table === "runSpanCache" ? LARGE_ROWS : budget;
@@ -250,16 +284,91 @@ export const eraseRuns = mutation({
         budget -= table === "runSpanCache" ? rows.length * (ERASE_BUDGET / LARGE_ROWS) : rows.length;
         if (rows.length === limit) return { deleted, hasMore: true };
       }
-      // Evaluation jobs carry the graded prompt; their run index has no project, so the project is checked per row.
-      const jobs = await ctx.db.query("evaluationJobs").withIndex("by_traceId", (q) => q.eq("traceId", runId)).take(budget);
-      for (const job of jobs) if (job.projectId === projectId) { await ctx.db.delete(job._id); deleted++; }
+      // Evaluation jobs carry the graded prompt.
+      const jobs = await ctx.db.query("evaluationJobs").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", runId)).take(budget);
+      for (const job of jobs) await ctx.db.delete(job._id);
+      deleted += jobs.length;
       budget -= jobs.length;
+      const counter = await ctx.db.query("costCounters").withIndex("by_projectId_and_period", (q) => q.eq("projectId", projectId).eq("period", `run:${runId}`)).unique();
+      if (counter) { await ctx.db.delete(counter._id); deleted++; }
+      const fixes = await ctx.db.query("fixes").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId)).collect();
+      for (const fix of fixes) await ctx.db.patch(fix._id, { note: ERASED_NOTE, runId: undefined });
+      // The stop itself stays: lifting it could let an agent that is still going carry on.
+      const halt = await ctx.db.query("guardHalts").withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", projectId).eq("scope", "run").eq("target", runId)).first();
+      if (halt) await ctx.db.patch(halt._id, { reason: "Stopped by kill switch." });
     }
+    const sessionRow = (sessionId: string) => ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).unique();
     for (const sessionId of sessionIds) {
-      const session = await ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).unique();
+      const session = await sessionRow(sessionId);
       if (session) { await ctx.db.delete(session._id); deleted++; }
     }
+    for (const { sessionId, endUserId, ...left } of sharedSessions) {
+      const session = await sessionRow(sessionId);
+      if (session) await ctx.db.patch(session._id, { ...left, endUserId });
+    }
     return { deleted, hasMore: budget <= 0 };
+  },
+});
+
+const MAX_PEOPLE = 100;
+const MAX_ERROR_GROUPS = 100;
+
+/** Feedback the listed end users gave, wherever it was given: it can sit on a run that carries no user id. */
+const feedbackFrom = (ctx: { db: DatabaseReader }, projectId: Id<"projects">, endUserId: string) =>
+  ctx.db.query("evaluationFeedback").withIndex("by_projectId_and_endUserId", (q) => q.eq("projectId", projectId).eq("endUserId", endUserId));
+
+/** How many pieces of feedback each listed end user gave, and on which runs, shown before a deletion is confirmed. Admins only. */
+export const feedbackRuns = query({
+  args: { projectId: v.id("projects"), endUserIds: v.array(v.string()) },
+  handler: async (ctx, { projectId, endUserIds }) => {
+    await requireAdmin(ctx, projectId);
+    if (endUserIds.length > MAX_PEOPLE) throw new Error(`At most ${MAX_PEOPLE} people per call`);
+    const rows = [];
+    for (const endUserId of endUserIds) for (const row of await feedbackFrom(ctx, projectId, endUserId).take(100)) rows.push({ endUserId, runId: row.traceId });
+    return rows;
+  },
+});
+
+/**
+ * Deletes what is kept outside single runs after a deletion request: the AI explanations of errors the deleted runs
+ * hit (one is written from an example run and shown for everyone, and is written again when someone opens the error),
+ * and for end users their feedback on any run, their daily cost counters and their id in budget alerts.
+ * Repeat while hasMore.
+ */
+export const eraseLeftovers = mutation({
+  args: { projectId: v.id("projects"), endUserIds: v.array(v.string()), errorGroups: v.array(v.string()) },
+  handler: async (ctx, { projectId, endUserIds, errorGroups }) => {
+    await requireAdmin(ctx, projectId);
+    if (endUserIds.length > MAX_PEOPLE || errorGroups.length > MAX_ERROR_GROUPS) throw new Error("Too many ids per call");
+    for (const id of errorGroups) {
+      // Stored as "<group>#v<prompt version>", older rows without the version. "$" is the character after "#".
+      const rows = await ctx.db.query("errorGroupExplanations").withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).gte("signature", id).lt("signature", `${id}$`)).collect();
+      for (const row of rows) await ctx.db.delete(row._id);
+    }
+    if (!endUserIds.length) return { hasMore: false };
+    let budget = ERASE_BUDGET;
+    for (const endUserId of endUserIds) {
+      const feedback = await feedbackFrom(ctx, projectId, endUserId).take(budget);
+      for (const row of feedback) {
+        // Each piece of feedback was saved together with a score that carries the same comment, person and time.
+        const scores = await ctx.db.query("scores").withIndex("by_projectId_traceId_createdBy", (q) => q.eq("projectId", projectId).eq("traceId", row.traceId).eq("createdBy", endUserId)).collect();
+        for (const score of scores) if (score.source === "user" && score.createdAt === row.createdAt) await ctx.db.delete(score._id);
+        await ctx.db.delete(row._id);
+      }
+      budget -= feedback.length;
+      if (budget <= 0) return { hasMore: true };
+      // An id may itself contain ":day:", so only a period that ends in a plain date right after this id is theirs.
+      const prefix = `user:${endUserId}:day:`;
+      const counters = await ctx.db.query("costCounters").withIndex("by_projectId_and_period", (q) => q.eq("projectId", projectId).gte("period", prefix).lt("period", `user:${endUserId}:day;`)).collect();
+      for (const counter of counters) if (/^\d{4}-\d{2}-\d{2}$/.test(counter.period.slice(prefix.length))) await ctx.db.delete(counter._id);
+    }
+    const alerts = await ctx.db.query("alerts").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).gte("runId", "budget:").lt("runId", "budget;")).collect();
+    for (const alert of alerts) {
+      let message = alert.message;
+      for (const id of endUserIds) message = withoutSpender(message, id, ERASED_PERSON);
+      if (message !== alert.message) await ctx.db.patch(alert._id, { message });
+    }
+    return { hasMore: false };
   },
 });
 

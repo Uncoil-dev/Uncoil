@@ -6,6 +6,7 @@
 export const HOSTED_AI = { id: "openai-us", name: "OpenAI", place: "runs in the United States", country: "United States", eu: false as boolean, host: "api.openai.com" as string } as const;
 
 /** Search by meaning needs a model that reads every opening message. Off until there is one in the EU; `true` brings it back everywhere. */
+// Before turning this on: "Delete one person's data" does not clear the search codes kept in Redis for 30 days (textKey).
 export const MEANING_SEARCH_ON = false as boolean;
 
 /** AI on Uncoil's key is off for a project until its owner or an admin turned it on for the AI used today. */

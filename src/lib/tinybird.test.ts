@@ -163,26 +163,39 @@ test("deleteProjectAnalytics issues one delete per table and surfaces failures",
   await assert.rejects(deleteProjectAnalytics("p"), /Could not delete spans: 500/);
 });
 
-test("findSubjectRuns lists one end user's or one session's runs with their step counts", async () => {
-  reply = () => Response.json({ data: [{ runId: "r1", runSession: "s1", steps: "3" }, { runId: "r2", runSession: "", steps: "2" }, { runId: "r3", runSession: "s1", steps: "1" }] });
-  const found = await findSubjectRuns("p'1", { kind: "endUser", value: "user'7" });
-  assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId = 'user''7'\)/);
-  assert.deepEqual(found, { runIds: ["r1", "r2", "r3"], sessionIds: ["s1"], steps: 6 });
-  await findSubjectRuns("p", { kind: "session", value: "s1" });
-  assert.match(String(calls[1].init.body), /WHERE projectId = 'p' AND sessionId = 's1'\)/);
+test("findSubjectRuns lists every listed person's whole runs, and tells empty sessions from shared ones", async () => {
+  const answers = [
+    [{ runId: "r1", matched: ["user'7"], runSessions: ["s1"], steps: "3" }, { runId: "r2", matched: ["user'7", "u8"], runSessions: [], steps: "2" }, { runId: "r3", matched: ["u8"], runSessions: ["s1", "s2"], steps: "1" }],
+    [{ session: "s2", person: "bo", allTags: ["vip"], traces: "1", steps: "4", cost: 0.5 }],
+  ];
+  reply = () => Response.json({ data: answers.shift() ?? [] });
+  const found = await findSubjectRuns("p'1", { kind: "endUser", values: ["user'7", "u8"] });
+  assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId IN \('user''7','u8'\)\)/);
+  assert.match(String(calls[1].init.body), /projectId = 'p''1' AND sessionId IN \('s1','s2'\) AND runId NOT IN \(SELECT/);
+  assert.deepEqual(found, {
+    runs: [{ runId: "r1", steps: 3, subjects: ["user'7"] }, { runId: "r2", steps: 2, subjects: ["user'7", "u8"] }, { runId: "r3", steps: 1, subjects: ["u8"] }],
+    sessionIds: ["s1"],
+    sharedSessions: [{ sessionId: "s2", endUserId: "bo", tags: ["vip"], traceCount: 1, spanCount: 4, totalCostUsd: 0.5 }],
+  });
+  await findSubjectRuns("p", { kind: "session", values: ["s1"] });
+  assert.match(String(calls[2].init.body), /WHERE projectId = 'p' AND sessionId IN \('s1'\)\)/);
   // ClickHouse reads a result column named like a filtered column as that result, and refuses the whole query.
-  for (const call of calls) assert.doesNotMatch(String(call.init.body), /AS (sessionId|endUserId)\b/);
-  await assert.rejects(findSubjectRuns("p", { kind: "endUser", value: "" }), /needs a value/);
+  for (const call of calls) assert.doesNotMatch(String(call.init.body), /AS (sessionId|endUserId|runId)\b/);
+  // An empty id matches every step without one, which is everybody.
+  await assert.rejects(findSubjectRuns("p", { kind: "endUser", values: ["u1", ""] }), /needs a value/);
+  await assert.rejects(findSubjectRuns("p", { kind: "endUser", values: [] }), /needs a value/);
 });
 
-test("deleteRunAnalytics removes whole runs' steps and scores and skips an empty list", async () => {
+test("deleteRunAnalytics waits for each delete, clears labels again after the steps, and skips an empty list", async () => {
   await deleteRunAnalytics("p", []);
   assert.equal(calls.length, 0);
   await deleteRunAnalytics("p'1", ["r1", "r'2"]);
-  assert.match(String(calls[0].init.body), /^ALTER TABLE evaluation_scores DELETE WHERE projectId = 'p''1' AND traceId IN \('r1','r''2'\)$/);
-  assert.match(String(calls[1].init.body), /^ALTER TABLE run_labels DELETE WHERE projectId = 'p''1' AND runId IN \('r1','r''2'\)$/);
-  assert.match(String(calls[2].init.body), /^ALTER TABLE spans DELETE WHERE projectId = 'p''1' AND runId IN \('r1','r''2'\)$/);
-  assert.match(String(calls[0].url), /max_query_size=8388608/);
+  const where = (column: string) => `WHERE projectId = 'p''1' AND ${column} IN ('r1','r''2')`;
+  assert.deepEqual(calls.map((call) => String(call.init.body)), [
+    `ALTER TABLE evaluation_scores DELETE ${where("traceId")}`, `ALTER TABLE run_labels DELETE ${where("runId")}`,
+    `ALTER TABLE spans DELETE ${where("runId")}`, `ALTER TABLE run_labels DELETE ${where("runId")}`,
+  ]);
+  for (const call of calls) assert.match(String(call.url), /mutations_sync=1&max_query_size=8388608/);
   reply = () => new Response("", { status: 500 });
   await assert.rejects(deleteRunAnalytics("p", ["r1"]), /Could not delete evaluation_scores: 500/);
 });

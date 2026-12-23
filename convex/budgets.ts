@@ -10,7 +10,7 @@ import { catchUp, loadSpend } from "./alertStats";
 import { EMAIL_PATTERN, MAX_BUDGETS_PER_PROJECT, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
-import { budgetLevel, describeBudget, describeUnknown, periodBounds, projectSpend, spendBetween, spendInDays } from "./spendMetrics";
+import { budgetLevel, describeBudget, describeSpender, describeUnknown, periodBounds, projectSpend, spendBetween, spendInDays } from "./spendMetrics";
 import { isInternalProject } from "../src/lib/internal-test";
 import { maskEmail } from "../src/lib/mask-address";
 
@@ -255,7 +255,7 @@ async function spendBehind(ctx: ActionCtx, projectId: Id<"projects">, environmen
 }
 
 function describeBehind(behind: Behind, spent: number) {
-  if (behind.user) return ` ${behind.user.costUsd > spent / 2 ? "Most of it came from" : "The biggest spender was"} ${behind.user.id} ($${behind.user.costUsd.toFixed(2)})${behind.run ? `; their costliest run was $${behind.run.costUsd.toFixed(2)}` : ""}.`;
+  if (behind.user) return ` ${describeSpender(behind.user.id, behind.user.costUsd, spent)}${behind.run ? `; their costliest run was $${behind.run.costUsd.toFixed(2)}` : ""}.`;
   return behind.run ? ` The costliest run was $${behind.run.costUsd.toFixed(2)}.` : "";
 }
 

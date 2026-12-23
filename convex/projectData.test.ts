@@ -3,7 +3,7 @@ import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
-import { PURGE_NAMES } from "./projectData";
+import { ERASED_NOTE, ERASED_PERSON, PURGE_NAMES, TOPICS_CLEARED } from "./projectData";
 import schema from "./schema";
 import { erasureProofText } from "../src/lib/erasure-proof";
 const modules = import.meta.glob("./**/*.ts");
@@ -228,6 +228,91 @@ test("erasing runs removes them and everything tied to them, kept runs included,
   expect(left.audit).toHaveLength(1);
   expect(left.audit[0]).toMatchObject({ action: "data.erase", actorId: "owner", metadata: { kind: "endUser", subjectHash: "abc123", runs: "2", steps: "4" } });
   expect(JSON.stringify(left.audit)).not.toContain("u1");
+});
+
+/** Two people with the same kinds of records everywhere, plus ids that only look alike. */
+async function twoPeople() {
+  const base = await setup();
+  const { t, projectId } = base;
+  await t.run(async (ctx) => {
+    const other = await ctx.db.insert("projects", { name: "Other", clerkOrgId: "org2", clerkUserId: "someone" });
+    // "ann" is deleted. "anna" and "ann:day:x" are other people, and the other project has an "ann" of its own.
+    for (const [project, who] of [[projectId, "ann"], [projectId, "anna"], [other, "ann"]] as const) {
+      const words = project === other ? "elsewhere" : who;
+      const run = `run-${who}`;
+      const annotationId = await ctx.db.insert("annotations", { projectId: project, traceId: run, status: "completed", createdBy: "o", createdAt: 0 });
+      for (const reviewerId of ["r1", "r2"]) await ctx.db.insert("annotationReviews", { projectId: project, annotationId, reviewerId, reviewerName: "R", notes: words, status: "submitted", createdAt: 0, updatedAt: 0 });
+      await ctx.db.insert("traceSummaries", { projectId: project, runId: run, intent: words, sentiment: "ok", outcome: "ok", issues: [] });
+      await ctx.db.insert("fixes", { projectId: project, fingerprint: "fp", note: words, runId: run, createdAt: 0 });
+      await ctx.db.insert("guardHalts", { projectId: project, scope: "run", target: run, reason: words, createdAt: 0 });
+      await ctx.db.insert("costCounters", { projectId: project, period: `run:${run}`, costUsd: 1, updatedAt: 0 });
+      await ctx.db.insert("costCounters", { projectId: project, period: `user:${who}:day:2026-12-23`, costUsd: 1, updatedAt: 0 });
+      await ctx.db.insert("evaluationFeedback", { projectId: project, traceId: "shared-run", kind: "text", value: words, endUserId: who, createdAt: 5 });
+      await ctx.db.insert("scores", { projectId: project, traceId: "shared-run", name: "user_feedback", value: words, dataType: "text", source: "user", createdBy: who, createdAt: 5 });
+      await ctx.db.insert("alerts", { projectId: project, runId: `budget:b:2026-12:${who}`, type: "cost_budget", message: `B. The biggest spender was ${who} ($3.00).`, triggeredAt: "" });
+      await ctx.db.insert("errorGroupExplanations", { projectId: project, signature: `${who}#v2`, cause: words, fix: "f", createdAt: 0 });
+      await ctx.db.insert("topics", { projectId: project, facet: "intent", name: words, description: "d", count: 1, share: 1, sampleRunIds: [] });
+    }
+    for (const project of [projectId, other]) await ctx.db.insert("topicMaps", { projectId: project, filters: {}, facets: ["intent"], sampleRate: 1, status: "ready", builtAt: 0 });
+    await ctx.db.insert("costCounters", { projectId, period: "user:ann:day:x:day:2026-12-23", costUsd: 1, updatedAt: 0 });
+    await ctx.db.insert("errorGroupExplanations", { projectId, signature: "ann", cause: "written before versions", fix: "f", createdAt: 0 });
+    // A score the project's own code saved under the same name, at another time.
+    await ctx.db.insert("scores", { projectId, traceId: "shared-run", name: "q", value: 1, dataType: "numeric", source: "code", createdBy: "ann", createdAt: 9 });
+  });
+  const all = async (...tables: ("annotationReviews" | "traceSummaries" | "fixes" | "guardHalts" | "costCounters" | "evaluationFeedback" | "scores" | "alerts" | "errorGroupExplanations" | "topics")[]) => {
+    const rows: Record<string, string[]> = {};
+    for (const table of tables) rows[table] = (await t.run((ctx) => ctx.db.query(table).collect())).filter((row) => row.projectId === projectId || JSON.stringify(row).includes("elsewhere")).map((row) => {
+      const r = row as Record<string, unknown>;
+      return String(r.projectId !== projectId ? "elsewhere" : r.notes ?? r.intent ?? r.note ?? r.reason ?? r.period ?? r.message ?? r.cause ?? (table === "topics" ? r.name : r.value));
+    });
+    return rows;
+  };
+  return { ...base, all };
+}
+
+test("erasing a run also clears reviewers' notes, its cost counter, its fix note and every topic made with it, and nobody else's", async () => {
+  const { t, owner, projectId, all } = await twoPeople();
+  await owner.mutation(api.projectData.eraseRuns, { projectId, runIds: ["run-ann"], sessionIds: [] });
+  expect(await all("annotationReviews", "traceSummaries", "fixes", "guardHalts", "topics")).toEqual({
+    annotationReviews: ["anna", "anna", "elsewhere", "elsewhere"], traceSummaries: ["anna", "elsewhere"],
+    // The fix and the stop stay in place without the text: one marks a fix for everyone, the other keeps an agent stopped.
+    fixes: [ERASED_NOTE, "anna", "elsewhere"], guardHalts: ["Stopped by kill switch.", "anna", "elsewhere"],
+    topics: ["elsewhere"],
+  });
+  expect((await all("costCounters")).costCounters).not.toContain("run:run-ann");
+  expect((await all("costCounters")).costCounters).toContain("run:run-anna");
+  const maps = await t.run((ctx) => ctx.db.query("topicMaps").collect());
+  expect(maps.filter((map) => map.message === TOPICS_CLEARED).every((map) => map.projectId === projectId)).toBe(true);
+  // Topics that hold nothing of the erased runs are left alone.
+  await t.run((ctx) => ctx.db.insert("topics", { projectId, facet: "intent", name: "refunds", description: "d", count: 1, share: 1, sampleRunIds: ["run-anna"] }));
+  await owner.mutation(api.projectData.eraseRuns, { projectId, runIds: ["run-ann"], sessionIds: [] });
+  expect((await all("topics")).topics).toEqual(["elsewhere", "refunds"]);
+});
+
+test("erasing one person's leftovers hits exactly their id: not a longer one, not one that contains it, not another project", async () => {
+  const { t, owner, projectId, all } = await twoPeople();
+  const member = t.withIdentity({ subject: "m", orgId: "org", orgRole: "org:member" });
+  const args = { projectId, endUserIds: ["ann"], errorGroups: ["ann"] };
+  await expect(member.mutation(api.projectData.eraseLeftovers, args)).rejects.toThrow("Admin access required");
+  await expect(member.query(api.projectData.feedbackRuns, { projectId, endUserIds: ["ann"] })).rejects.toThrow("Admin access required");
+  expect(await owner.query(api.projectData.feedbackRuns, { projectId, endUserIds: ["ann"] })).toEqual([{ endUserId: "ann", runId: "shared-run" }]);
+  expect(await owner.mutation(api.projectData.eraseLeftovers, args)).toEqual({ hasMore: false });
+  expect(await all("errorGroupExplanations", "evaluationFeedback", "scores", "alerts", "costCounters")).toEqual({
+    errorGroupExplanations: ["anna", "elsewhere"], evaluationFeedback: ["anna", "elsewhere"], scores: ["anna", "elsewhere", "1"],
+    alerts: [`B. The biggest spender was ${ERASED_PERSON} ($3.00).`, "B. The biggest spender was anna ($3.00)."],
+    costCounters: ["run:run-ann", "run:run-anna", "user:anna:day:2026-12-23", "user:ann:day:x:day:2026-12-23"],
+  });
+  const elsewhere = await t.run(async (ctx) => (await ctx.db.query("alerts").collect()).filter((alert) => alert.projectId !== projectId));
+  expect(elsewhere.map((alert) => alert.message)).toEqual(["B. The biggest spender was ann ($3.00)."]);
+});
+
+test("a session someone else also used stays, without what the erased runs added to it", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run((ctx) => ctx.db.insert("sessions", { projectId, sessionId: "s1", endUserId: "ann", tags: ["ann", "bo"], firstSeenAt: "a", lastSeenAt: "b", traceCount: 2, spanCount: 5, totalCostUsd: 3, latestStatus: "completed" }));
+  await owner.mutation(api.projectData.eraseRuns, { projectId, runIds: ["r0"], sessionIds: [], sharedSessions: [{ sessionId: "s1", tags: ["bo"], traceCount: 1, spanCount: 2, totalCostUsd: 1 }] });
+  const [session] = await t.run((ctx) => ctx.db.query("sessions").collect());
+  expect(session).toMatchObject({ sessionId: "s1", tags: ["bo"], traceCount: 1, spanCount: 2, totalCostUsd: 1, lastSeenAt: "b" });
+  expect(session).not.toHaveProperty("endUserId");
 });
 
 test("a deletion entry an admin sends by hand is marked as not confirmed, and only the signed record reads as deleted", async () => {

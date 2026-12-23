@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { NextResponse, type NextRequest } from "next/server";
@@ -9,6 +8,7 @@ import { explainOnce } from "@/lib/explain-model";
 import { openOwnConnection } from "@/lib/own-connection";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { consumeRateLimit, getJsonCache, setJsonCache } from "@/lib/redis-cache";
+import { RUN_CAUSE_VERSION, runCauseKey, shortHash } from "@/lib/run-cache-keys";
 import { earlierEvidence, givesNoReason, NO_CAUSE, readRunCause, RUN_CAUSE_SYSTEM, runCausePrompt, type RunCause } from "@/lib/run-cause";
 import { failedOrTimedOut } from "@/lib/step-fix";
 import { getSpansForRun } from "@/lib/tinybird";
@@ -17,12 +17,9 @@ import { errorSignature } from "@/lib/trace-diff";
 export const maxDuration = 30;
 
 const KEEP_SECONDS = 30 * 86_400;
-// Raise when RUN_CAUSE_SYSTEM changes, so answers from an older prompt are not shown.
-const VERSION = 1;
 /** Off unless the project is listed, or the value is "all". */
 const switchedOn = (projectId: string) => (process.env.UNCOIL_RUN_CAUSE_PROJECTS ?? "").split(",").map((id) => id.trim()).some((id) => id === "all" || id === projectId);
 type Saved = { found: RunCause; meta?: { updatedAt?: number } };
-const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
 
 /**
  * The earlier step a failed step's error most likely comes from. Opening a run asks without `ask`: that shows a saved
@@ -41,7 +38,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const run = await convex.query(api.agentRuns.getByRunIdForViewer, { projectId: projectId as Id<"projects">, runId }).catch(() => null);
   if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 });
 
-  const key = `uncoil:run-cause:v${VERSION}:${projectId}:${hash([runId, stepId])}`;
+  const key = runCauseKey(projectId, runId, stepId);
   const saved = await getJsonCache<Saved>(key);
   if (saved) return NextResponse.json(saved.found);
 
@@ -58,7 +55,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (stop) return body?.ask === true ? stop : NextResponse.json({ ask: true });
   if (body?.ask !== true) {
     // A project's own key is only used when someone asks. Without Redis the first sighting can't be known, so nothing is spent.
-    const first = process.env.UNCOIL_RUN_CAUSE_AUTO === "1" && !own && await consumeRateLimit(`uncoil:run-cause-seen:v${VERSION}:${projectId}:${hash(errorSignature(failed))}`, 1, 1, KEEP_SECONDS).then((seen) => seen.allowed, () => false);
+    const first = process.env.UNCOIL_RUN_CAUSE_AUTO === "1" && !own && await consumeRateLimit(`uncoil:run-cause-seen:v${RUN_CAUSE_VERSION}:${projectId}:${shortHash(errorSignature(failed))}`, 1, 1, KEEP_SECONDS).then((seen) => seen.allowed, () => false);
     if (!first) return NextResponse.json({ ask: true });
   }
 

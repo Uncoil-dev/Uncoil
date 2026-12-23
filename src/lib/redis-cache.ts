@@ -332,6 +332,13 @@ export async function setStrings(entries: Array<[string, string]>, ttlSeconds: n
   }
 }
 
+/** Removes keys for good. Throws when Redis is configured but cannot be reached, so a deletion is never reported as done while a copy is left. */
+export async function deleteKeys(keys: string[]) {
+  const client = await connectRedis();
+  if (!client) return;
+  for (let i = 0; i < keys.length; i += 500) await client.del(keys.slice(i, i + 500));
+}
+
 /** Writes `value` only when `key` is not set yet, with no expiry; returns the value now stored, or null without Redis. */
 export async function setStringOnce(key: string, value: string): Promise<string | null> {
   try {

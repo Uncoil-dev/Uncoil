@@ -353,6 +353,15 @@ def test_no_step_is_held_back_while_newer_ones_go_out_after_a_refusal(tmp_path):
     assert overtaken <= 4 * client.MAX_SENDERS
 
 
+def test_a_small_limit_leaves_one_request_open_at_a_time_after_a_refusal(tmp_path):
+    server = LimitedServer(limit=5, window=0.2)
+    client, _ = limited_client(server, str(tmp_path))
+    for i in range(10):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(20) and server.refused
+    assert client._max_open == 1
+
+
 def test_a_large_limit_keeps_all_senders_after_a_refusal(tmp_path):
     from uncoil import SMALL_LIMIT_PER_MINUTE
     server = LimitedServer(limit=5, window=0.2)

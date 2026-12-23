@@ -60,16 +60,17 @@ function guardMoves(win: TagManagerWindow, loaded: AnalyticsScope) {
   for (const method of ["pushState", "replaceState"] as const) {
     const original = win.history[method];
     win.history[method] = function (this: History, state: unknown, unused: string, address?: string | URL | null) {
-      const next = new URL(address ?? "", win.location.href).href;
-      if (isStricter(scopeOf(win, next), loaded)) {
+      const next = new URL(address ?? "", win.location.href);
+      const stricter = isStricter(scopeOf(win, next.href), loaded);
+      // The new page can already be on screen and tidy up the address, which is still the old page's. The load goes on.
+      if (leaving && method === "replaceState" && (!stricter || next.pathname === win.location.pathname)) return;
+      if (stricter) {
         // A redirect right after a move continues that move, so it keeps the page being left in the history.
         const load = method === "pushState" || leaving ? "assign" : "replace";
         leave();
-        win.location[load](next);
+        win.location[load](next.href);
         return;
       }
-      // The new page can already be on screen and tidy up the address it thinks it has. That would cancel the load.
-      if (leaving && method === "replaceState") return;
       leaving = false;
       original.call(this, state, unused, address);
       setPageAddress(win);
@@ -77,7 +78,10 @@ function guardMoves(win: TagManagerWindow, loaded: AnalyticsScope) {
   }
   // Back and forward change the address first. This listener is added before the container's, so theirs never run.
   win.addEventListener("popstate", (event) => {
-    if (!isStricter(scopeOf(win, win.location.href), loaded)) return;
+    if (!isStricter(scopeOf(win, win.location.href), loaded)) {
+      leaving = false;
+      return;
+    }
     event.stopImmediatePropagation();
     leave();
     win.location.reload();

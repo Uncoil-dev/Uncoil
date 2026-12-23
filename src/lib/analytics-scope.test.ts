@@ -63,7 +63,7 @@ function browser(start: string, referrer = "") {
     replaceState: vi.fn((_state: unknown, _unused: string, next?: string) => { url = new URL(next!, url); }),
   };
   const location = {
-    get href() { return url.href; }, get pathname() { return url.pathname; }, get hostname() { return url.hostname; }, get origin() { return url.origin; },
+    get href() { return url.href; }, get pathname() { return url.pathname; }, get search() { return url.search; }, get hostname() { return url.hostname; }, get origin() { return url.origin; },
     reload: vi.fn(), assign: vi.fn(), replace: vi.fn(),
   };
   const win = {
@@ -80,7 +80,7 @@ function browser(start: string, referrer = "") {
   const runIdle = () => idle.splice(0).forEach((run) => run());
   const blocked = () => win.dataLayer.findIndex((entry) => entry["gtm.blocklist"] === BLOCKED_TAG_TYPES);
   render();
-  return { win, scripts, render, runIdle, blocked, restore: () => pageshow.forEach((listener) => listener({ persisted: true })), back: (path: string) => {
+  return { win, scripts, render, runIdle, blocked, show: (persisted: boolean) => pageshow.forEach((listener) => listener({ persisted })), back: (path: string) => {
     url = new URL(path, url);
     let stopped = false;
     for (const listener of popstate) if (!stopped) listener({ stopImmediatePropagation: () => { stopped = true; } });
@@ -111,17 +111,36 @@ describe("tag manager", () => {
     expect(win.dataLayer[0]["gtm.blocklist"]).toEqual(expect.arrayContaining(["ogt_auto_events", "ogt_1p_data_v2", "ccd_em_form", "ccd_em_page_view", "ccd_em_outbound_click", "ccd_em_download", "ccd_em_scroll", "ccd_em_site_search", "ccd_em_video"]));
   });
 
-  it("finishes a full page load the new page would have cancelled, and starts afresh when Back restores the old one", () => {
-    const { win, runIdle, restore } = browser("/demo/project");
+  it.each([
+    ["/demo/project", "/demo/project?range=7d"],
+    ["/onboarding/install", "/onboarding/install?range=7d"],
+    ["/onboarding/install", "/sign-in?redirect_url=%2Fdashboard%2Fp1"],
+  ])("finishes a full page load from %s that the new page would have cancelled", (from, tidied) => {
+    const { win, runIdle, show } = browser(from);
     const { replaceState } = win.history;
     runIdle();
-    restore();
-    expect(win.location.reload).not.toHaveBeenCalled();
+    show(true);
     win.history.pushState(null, "", "/dashboard/p1/costs");
-    win.history.replaceState(null, "", "/demo/project?range=7d");
+    win.history.replaceState(null, "", tidied);
     expect(replaceState).not.toHaveBeenCalled();
-    restore();
+    expect(win.location.assign.mock.calls).toEqual([[`${ORIGIN}/dashboard/p1/costs`]]);
+    show(false);
+    expect(win.location.reload).not.toHaveBeenCalled();
+    // Back restores the old document with the next page on screen.
+    show(true);
     expect(win.location.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["push", "back"])("lets a page change its own address again after a stopped load and a %s", (move) => {
+    const { win, runIdle, back } = browser("/onboarding/install");
+    const { replaceState } = win.history;
+    runIdle();
+    win.history.pushState(null, "", "/dashboard/p1");
+    if (move === "push") win.history.pushState(null, "", "/sign-up");
+    else back("/sign-up");
+    win.history.replaceState(null, "", "/sign-up?plan=pro");
+    expect(replaceState).toHaveBeenCalledTimes(1);
+    expect(win.location.search).toBe("?plan=pro");
   });
 
   it("loads the whole container on a public page", () => {

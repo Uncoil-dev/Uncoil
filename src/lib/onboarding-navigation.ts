@@ -56,6 +56,16 @@ export function getOnboardingHref(projectId?: string) {
   return "/onboarding/install";
 }
 
+/** A project whose key has never sent data, for someone who has not chosen to skip setup or look around first. */
+export function needsSetup(project: { apiKeyLastUsedAt: number | null; onboardingDismissedAt: number | null }, dismissedLocally: boolean) {
+  return project.apiKeyLastUsedAt === null && project.onboardingDismissedAt === null && !dismissedLocally;
+}
+
+/** Where the dashboard opens a project: the setup guide until its key has sent data, then Tracing. */
+export function homePathForProject(project: Parameters<typeof needsSetup>[0] & { _id: string }, dismissedLocally: boolean) {
+  return `/dashboard/${project._id}/${needsSetup(project, dismissedLocally) ? "quickstart" : "tracing"}`;
+}
+
 /** Where "Continue setup" goes for a project's saved onboarding step. The old waiting page folds into the install step. */
 export function continueSetupHref(
   projectId: string,

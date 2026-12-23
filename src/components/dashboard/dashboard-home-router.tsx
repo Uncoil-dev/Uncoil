@@ -12,6 +12,8 @@ import { NoProjectStart } from "@/components/dashboard/no-project-start";
 import { api } from "convex/_generated/api";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
+import { hasDismissedOnboarding } from "@/lib/onboarding-client-state";
+import { homePathForProject } from "@/lib/onboarding-navigation";
 import { resolveHomeProject } from "@/lib/project-gate-state";
 
 import { readLocalStorage, removeLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
@@ -40,10 +42,11 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
       readLocalStorage(LAST_PROJECT_STORAGE_KEY),
     );
     if (forgetStored) removeLocalStorage(LAST_PROJECT_STORAGE_KEY);
-    if (!projectId) return;
+    const project = projects.find((candidate) => candidate._id === projectId);
+    if (!project) return;
 
-    writeLocalStorage(LAST_PROJECT_STORAGE_KEY, projectId);
-    router.replace(`/dashboard/${projectId}/tracing`);
+    writeLocalStorage(LAST_PROJECT_STORAGE_KEY, project._id);
+    router.replace(homePathForProject(project, hasDismissedOnboarding()));
   }, [auth.status, projects, router, showHub]);
 
   if (auth.status === "error") {

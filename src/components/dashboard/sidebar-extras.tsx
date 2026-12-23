@@ -248,7 +248,6 @@ export function FinishSetupCard({
   return (
     <FinishSetupView
       projectId={projectId}
-      hasKey={Boolean(project.apiKeyCreatedAt) && project.apiKeyStatus !== "revoked"}
       hasTrace={Boolean(project.apiKeyLastUsedAt)}
       hasAlert={Boolean(hasAlert)}
       tracingHref={tracingHref}
@@ -264,7 +263,6 @@ export function FinishSetupCard({
  */
 export function FinishSetupView({
   projectId,
-  hasKey,
   hasTrace,
   hasAlert,
   tracingHref,
@@ -272,7 +270,6 @@ export function FinishSetupView({
   onNavClick,
 }: {
   projectId: string;
-  hasKey: boolean;
   hasTrace: boolean;
   hasAlert: boolean;
   tracingHref: string;
@@ -284,7 +281,7 @@ export function FinishSetupView({
   if (dismissed) return null;
   const errorsHref = `${tracingHref}${tracingHref.includes("?") ? "&" : "?"}status=error`;
   const steps = [
-    { id: "connect", label: "Connect your agent", why: "One prompt in Claude Code or Cursor does it.", done: hasKey || hasTrace, href: `/dashboard/${projectId}/quickstart` },
+    { id: "connect", label: "Connect your agent", why: "One prompt in Claude Code or Cursor does it.", done: hasTrace, href: `/dashboard/${projectId}/quickstart` },
     { id: "run", label: "See your first run", why: "Every step, what it cost and how long it took.", done: hasTrace, href: tracingHref },
     { id: "broke", label: "Find what broke", why: "Failed runs open on the step that failed, with a fix to hand to your agent.", done: failedSeen, href: hasTrace ? errorsHref : "/demo/project/tracing?status=error" },
     { id: "alert", label: "Get told next time", why: "An alert when runs fail or spend jumps.", done: hasAlert, href: alertsHref },

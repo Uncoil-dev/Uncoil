@@ -128,3 +128,18 @@ describe("security page promises", () => {
     expect(sentences.join(" ")).not.toMatch(/TLS 1\.3|AES-256/);
   });
 });
+
+describe("email storage wording", () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+
+  it("says on the privacy and security pages that Resend stores emails outside the EU, as the table does", () => {
+    const row = dataLocations.find((entry) => entry.where === "Resend");
+    expect(row).toMatchObject({ place: "United States", eu: "no" });
+    for (const file of ["../app/(frontend)/privacy/page.tsx", "../app/(frontend)/security/page.tsx"]) {
+      const sentences = read(file).split(/[.\n"]\s/).filter((sentence) => sentence.includes("Resend"));
+      expect(sentences.length, file).toBeGreaterThan(0);
+      expect(sentences.join(" "), file).toMatch(/outside the EU|in the United States/);
+      expect(sentences.join(" "), file).not.toMatch(/Ireland/);
+    }
+  });
+});

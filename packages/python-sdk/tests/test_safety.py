@@ -82,6 +82,13 @@ def test_env_file_saved_by_windows_is_read(monkeypatch, tmp_path, encoding):
     assert UncoilClient(on_error=pytest.fail).api_key == FILE_KEY
 
 
+def test_odd_bytes_in_an_env_file_never_start_a_line_or_raise(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_API_KEY", "")
+    (tmp_path / ".env").write_bytes(b"# old\x85UNCOIL_API_KEY=commented\nUNCOIL_API_KEY=" + FILE_KEY.encode() + b"\0\n")
+    assert UncoilClient(on_error=pytest.fail).api_key == FILE_KEY
+
+
 def test_missing_key_names_the_folder_and_a_misnamed_file(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UNCOIL_API_KEY", "")

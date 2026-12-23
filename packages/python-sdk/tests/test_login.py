@@ -86,7 +86,14 @@ def test_approved_login_saves_key_without_printing_it(run, tmp_path):
         assert stat.S_IMODE(os.stat(tmp_path / ".env.local").st_mode) == 0o600
 
 
-@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig", "cp1252"])
+def test_login_keeps_every_other_byte_of_a_file_in_an_unknown_encoding(run, tmp_path):
+    other = "A=caf\u00e9 \u65e5\u672c\n".encode() + b"# x\xe9 \x92 \x80 \x85 end\n"
+    (tmp_path / ".env.local").write_bytes(b"UNCOIL_API_KEY=old\n" + other)
+    assert run([approved])[0]["ok"]
+    assert (tmp_path / ".env.local").read_bytes() == f"UNCOIL_API_KEY={KEY}\n".encode() + other + b"UNCOIL_PROJECT_ID=proj_1\n"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
 def test_login_replaces_the_key_in_a_file_windows_wrote(run, tmp_path, encoding):
     (tmp_path / ".env.local").write_text("UNCOIL_API_KEY=old\nOTHER=caf\u00e9\n", encoding=encoding)
     result, _, _, _ = run([approved])

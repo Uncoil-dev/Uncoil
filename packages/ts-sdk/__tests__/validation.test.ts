@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UncoilClient, UncoilError, buildRedactor, sampleBucket, span, traceAgent } from "../src/index";
 
@@ -131,6 +131,14 @@ describe("client config validation", () => {
     const { seen } = clientInFolder({ ".env.txt": "UNCOIL_API_KEY=x\n" });
     expect(String(seen[0])).toContain("Looked for .env.local and .env in ");
     expect(String(seen[0])).toContain("Found .env.txt there: rename it to .env.");
+  });
+
+  it("never throws when Node may not look into the folder", () => {
+    const real = process.getBuiltinModule("node:fs");
+    const spy = vi.spyOn(process, "getBuiltinModule").mockImplementation(((id: string) => id === "node:fs"
+      ? { ...real, existsSync: () => { throw new Error("ERR_ACCESS_DENIED"); } }
+      : id === "node:path" ? { resolve } : undefined) as typeof process.getBuiltinModule);
+    try { expect(clientInFolder({}).seen.map((e) => e.code)).toEqual(["missing_key"]); } finally { spy.mockRestore(); }
   });
 
   function clientInFolder(files: Record<string, string>, env: Record<string, string> = {}) {

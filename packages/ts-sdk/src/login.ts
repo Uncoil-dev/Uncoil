@@ -168,9 +168,9 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
         return { ok: false, message: "Could not read the key Uncoil sent. Run the command again." };
       }
       const target = path.resolve(cwd, envFile);
-      const before = fs.existsSync(target) ? decodeEnvFile(fs.readFileSync(target)) : "";
+      const before = fs.existsSync(target) ? decodeEnvFile(fs.readFileSync(target)) : { text: "", encoding: "utf8" as const };
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, upsertEnv(before, { [KEY_NAME]: apiKey, [PROJECT_ID_NAME]: String(polled.data.projectId), [REGION_NAME]: region === "us" ? "us" : undefined }), { mode: 0o600 });
+      fs.writeFileSync(target, upsertEnv(before.text, { [KEY_NAME]: apiKey, [PROJECT_ID_NAME]: String(polled.data.projectId), [REGION_NAME]: region === "us" ? "us" : undefined }), { mode: 0o600, encoding: before.encoding });
       const ignored = ensureGitignored(path.dirname(target), envFile);
       const projectName = String(polled.data.projectName ?? "");
       const message = `Connected to project "${projectName}" (${region.toUpperCase()}). Key saved to ${envFile}.${ignored ? ` Added ${path.basename(envFile)} to .gitignore.` : ""}`;

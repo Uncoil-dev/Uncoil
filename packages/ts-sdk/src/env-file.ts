@@ -9,14 +9,15 @@ function nodeModules(): { fs: NodeFs; path: NodePath } | null {
   return fs && path ? { fs, path } : null;
 }
 
-/** The text of an env file, also when Windows saved it as UTF-16 (PowerShell's `>`) or with a byte order mark (Notepad). */
-export function decodeEnvFile(raw: Uint8Array): string {
-  if (raw[0] === 0xff && raw[1] === 0xfe) return new TextDecoder("utf-16le").decode(raw);
-  if (raw[0] === 0xfe && raw[1] === 0xff) return new TextDecoder("utf-16be").decode(raw);
+/** The text of an env file and the encoding to write it back in. Reads UTF-16 (PowerShell's `>`) and byte order marks (Notepad) too. */
+export function decodeEnvFile(raw: Buffer): { text: string; encoding: "utf8" | "latin1" } {
+  if (raw[0] === 0xff && raw[1] === 0xfe) return { text: new TextDecoder("utf-16le").decode(raw), encoding: "utf8" };
+  if (raw[0] === 0xfe && raw[1] === 0xff) return { text: new TextDecoder("utf-16be").decode(raw), encoding: "utf8" };
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    return { text: new TextDecoder("utf-8", { fatal: true }).decode(raw), encoding: "utf8" };
   } catch {
-    return new TextDecoder("windows-1252").decode(raw); // an older Windows encoding, so accented text elsewhere in the file survives a rewrite
+    // Some older encoding. Latin-1 maps every byte to itself, so the key can be read and the other lines are written back unchanged.
+    return { text: raw.toString("latin1"), encoding: "latin1" };
   }
 }
 
@@ -24,7 +25,9 @@ export function decodeEnvFile(raw: Uint8Array): string {
 export function whereEnvWasLookedFor(cwd: string | undefined): string {
   const node = nodeModules();
   if (!node || !cwd) return "";
-  const misnamed = [".env.txt", "env.txt"].find((name) => node.fs.existsSync(node.path.resolve(cwd, name)));
+  const misnamed = [".env.txt", "env.txt"].find((name) => {
+    try { return node.fs.existsSync(node.path.resolve(cwd, name)); } catch { return false; } // Node's permission mode throws here
+  });
   return ` Looked for .env.local and .env in ${cwd}.${misnamed ? ` Found ${misnamed} there: rename it to .env.` : ""}`;
 }
 
@@ -43,7 +46,7 @@ export function readUncoilEnvFiles(cwd: string, files = [".env.local", ".env"]):
   const { fs, path } = node;
   for (const file of files) {
     let text: string;
-    try { text = decodeEnvFile(fs.readFileSync(path.resolve(cwd, file))); } catch { continue; }
+    try { text = decodeEnvFile(fs.readFileSync(path.resolve(cwd, file))).text.replace(/\0/g, ""); } catch { continue; }
     for (const line of text.split(/\r?\n/)) {
       const match = /^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
       if (!match || found[match[1]]) continue;

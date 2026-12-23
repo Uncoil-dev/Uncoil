@@ -3,7 +3,6 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { decodeEnvFile } from "../src/env-file";
 import { decryptKey, ensureGitignored, gitignoreCovers, loadUncoilEnv, runLogin, upsertEnv } from "../src/login";
 import { runDoctor } from "../src/index";
 
@@ -66,7 +65,6 @@ describe("env file helpers", () => {
       loadUncoilEnv(dir);
       expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
     }
-    expect(decodeEnvFile(Buffer.from("NAME=caf\u00e9\n", "latin1"))).toBe("NAME=caf\u00e9\n");
   });
 
   it("prefers .env.local over .env, falls back to .env, and treats an empty environment value as unset", () => {
@@ -126,6 +124,21 @@ describe("login flow", () => {
     const opened: string[] = [];
     return runLogin({ cwd: dir, out: (l) => lines.push(l), sleep: async () => undefined, open: (u) => opened.push(u), ...extra }).then((result) => ({ result, lines, opened }));
   };
+
+  it("rewrites a PowerShell file as UTF-8, and keeps every other byte of a file in an unknown encoding", async () => {
+    const saved = "UNCOIL_API_KEY=uncoil_sk_live_eu_secretsecret\n";
+    const odd = Buffer.concat([Buffer.from("A=caf\u00e9 \u65e5\u672c\n"), Buffer.from("# x\u00e9 \u0092 \u0080 \u0085 end\n", "latin1")]);
+    for (const [before, after] of [
+      [Buffer.from("\ufeffUNCOIL_API_KEY=old\nA=caf\u00e9\n", "utf16le"), Buffer.from("A=caf\u00e9\n")],
+      [Buffer.concat([Buffer.from("UNCOIL_API_KEY=old\n"), odd]), odd],
+    ]) {
+      server("approved");
+      const dir = tmp();
+      fs.writeFileSync(path.join(dir, ".env.local"), before);
+      expect((await run(dir)).result.ok).toBe(true);
+      expect(fs.readFileSync(path.join(dir, ".env.local"))).toEqual(Buffer.concat([Buffer.from(saved), after, Buffer.from("UNCOIL_PROJECT_ID=proj123\n")]));
+    }
+  });
 
   it("saves the key, project and ignore rule, and never prints the key", async () => {
     server("approved");

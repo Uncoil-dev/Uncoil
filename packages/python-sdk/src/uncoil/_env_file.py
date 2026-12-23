@@ -2,18 +2,20 @@
 import codecs
 import os
 import re
+from typing import Tuple
 
 
-def read_env_text(path: str) -> str:
-    """The text of an env file, also when Windows saved it as UTF-16 (PowerShell's `>`) or with a byte order mark (Notepad)."""
+def read_env_text(path: str) -> Tuple[str, str]:
+    """The text of an env file and the encoding to write it back in. Reads UTF-16 (PowerShell's `>`) and byte order marks (Notepad) too."""
     with open(path, "rb") as handle:
         raw = handle.read()
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return raw.decode("utf-16", errors="replace")
+        return raw.decode("utf-16", errors="replace"), "utf-8"
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8-sig"), "utf-8"
     except UnicodeDecodeError:
-        return raw.decode("latin-1")  # an older Windows encoding: one accented comment must not hide the key
+        # Some older encoding. Latin-1 maps every byte to itself, so the key can be read and the other lines are written back unchanged.
+        return raw.decode("latin-1"), "latin-1"
 
 
 def where_env_was_looked_for() -> str:

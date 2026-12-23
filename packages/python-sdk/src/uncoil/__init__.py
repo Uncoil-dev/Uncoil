@@ -480,7 +480,7 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
     """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read."""
     for name in (".env.local", ".env"):
         try:
-            lines = _read_env_text(os.path.join(cwd or os.getcwd(), name)).splitlines()
+            lines = re.split(r"\r\n|\r|\n", _read_env_text(os.path.join(cwd or os.getcwd(), name))[0].replace("\0", ""))
         except OSError:
             continue
         for line in lines:

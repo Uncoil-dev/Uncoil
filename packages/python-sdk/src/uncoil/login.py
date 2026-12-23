@@ -183,7 +183,7 @@ def run_login(
             except Exception:
                 return {"ok": False, "message": "Could not read the key Uncoil sent. Run the command again."}
             target = os.path.abspath(os.path.join(cwd or os.getcwd(), env_file))
-            before = read_env_text(target) if os.path.exists(target) else ""
+            before, encoding = read_env_text(target) if os.path.exists(target) else ("", "utf-8")
             os.makedirs(os.path.dirname(target), exist_ok=True)
             text = upsert_env(before, {"UNCOIL_API_KEY": api_key, "UNCOIL_PROJECT_ID": str(data.get("projectId")), "UNCOIL_REGION": "us" if chosen == "us" else None})
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -191,7 +191,7 @@ def run_login(
                 os.chmod(target, 0o600)
             except OSError:
                 pass
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            with os.fdopen(fd, "w", encoding=encoding, newline="") as handle:
                 handle.write(text)
             ignored = ensure_gitignored(os.path.dirname(target), env_file)
             name = str(data.get("projectName") or "")

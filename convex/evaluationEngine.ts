@@ -246,6 +246,23 @@ export const getOfflineBundle = query({
   },
 });
 
+/** A test set waits at most about ten minutes for one graded answer (two model calls), so a longer silence means its server is gone. */
+const JOB_STALL_MS = 15 * 60_000;
+
+/** Fails a running test set that recorded no result since the last look, for example because the server restarted. */
+export const failStalledJob = internalMutation({
+  args: { jobId: v.id("evaluationJobs"), completedCount: v.number() },
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.jobId);
+    if (!job || job.status !== "running") return;
+    if (job.completedCount > args.completedCount) {
+      await ctx.scheduler.runAfter(JOB_STALL_MS, internal.evaluationEngine.failStalledJob, { jobId: job._id, completedCount: job.completedCount });
+      return;
+    }
+    await ctx.db.patch(job._id, { status: "failed", error: "The run stopped before it finished. Start the test set again.", completedAt: Date.now() });
+  },
+});
+
 export const setJobStatus = mutation({
   args: { projectId: v.id("projects"), jobId: v.id("evaluationJobs"), status: v.union(v.literal("queued"), v.literal("running"), v.literal("completed"), v.literal("partial"), v.literal("failed"), v.literal("cancelled")), error: v.optional(v.string()) },
   handler: async (ctx, args) => {
@@ -254,6 +271,7 @@ export const setJobStatus = mutation({
     const job = await ctx.db.get(args.jobId);
     if (!job || job.projectId !== args.projectId) throw new Error("Evaluation job not found");
     await ctx.db.patch(args.jobId, { status: args.status, error: args.error?.slice(0, 2000), completedAt: ["completed", "partial", "failed", "cancelled"].includes(args.status) ? Date.now() : undefined });
+    if (args.status === "running") await ctx.scheduler.runAfter(JOB_STALL_MS, internal.evaluationEngine.failStalledJob, { jobId: args.jobId, completedCount: job.completedCount });
   },
 });
 

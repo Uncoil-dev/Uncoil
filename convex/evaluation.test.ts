@@ -525,6 +525,24 @@ test("grades given to runs from before the window do not move a monitor", async 
   expect((await alerts()).map((alert) => alert.message)).toEqual(["ids missing crossed 0.5 with 2 samples (0.500)."]);
 });
 
+test("a test set whose server went away is marked failed, and one that still records answers is left alone", async () => {
+  vi.useFakeTimers();
+  try {
+    const { t, projectId, owner } = await setup();
+    const jobId = await t.run((ctx) => ctx.db.insert("evaluationJobs", { projectId, mode: "offline", status: "queued", itemCount: 3, completedCount: 0, failedCount: 0, createdBy: "owner", createdAt: Date.now() }));
+    const job = () => t.run((ctx) => ctx.db.get(jobId));
+    const wait = async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 1000); await t.finishInProgressScheduledFunctions(); };
+    await owner.mutation(api.evaluationEngine.setJobStatus, { projectId, jobId, status: "running" });
+    await t.run((ctx) => ctx.db.patch(jobId, { completedCount: 1 }));
+    await wait();
+    expect((await job())?.status).toBe("running");
+    await wait();
+    expect(await job()).toMatchObject({ status: "failed", error: expect.stringContaining("Start the test set again"), completedAt: expect.any(Number) });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("answers to a test set do not move a monitor, and a big set does not push live scores out", async () => {
   stubChat();
   const { t, projectId, grade, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25 });

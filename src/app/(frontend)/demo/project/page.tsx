@@ -24,12 +24,12 @@ export default async function DemoOverviewPage({ searchParams }: { searchParams:
   const { range } = await searchParams;
   const days = RANGES.some(([value]) => value === range) ? Number(range) : 7;
   const summary = demoSummary(days);
-  const { stats, previous } = summary;
+  const { stats, previous, failedCostUsd } = summary;
   const rate = stats.traces ? stats.errors / stats.traces : 0;
   const previousRate = previous.traces ? previous.errors / previous.traces : 0;
   const tiles = [
     { label: "Traces", value: compactNumber(stats.traces), delta: change(stats.traces, previous.traces) },
-    { label: "Error rate", value: `${(rate * 100).toFixed(1)}%`, hint: `${compactNumber(stats.errors)} with errors`, delta: change(rate, previousRate, true), tone: "text-[#FF8A8A]" },
+    { label: "Error rate", value: `${(rate * 100).toFixed(1)}%`, hint: `${compactNumber(stats.errors)} with errors · ${formatCost(failedCostUsd)} spent on them`, delta: change(rate, previousRate, true), tone: "text-[#FF8A8A]" },
     { label: "Latency p50", value: formatDuration(stats.p50DurationMs), delta: change(stats.p50DurationMs, previous.p50DurationMs, true) },
     { label: "Latency p95", value: formatDuration(stats.p95DurationMs), delta: change(stats.p95DurationMs, previous.p95DurationMs, true) },
     { label: "Total cost", value: formatCost(stats.totalCostUsd), hint: `${formatCost(stats.totalCostUsd / Math.max(1, stats.traces))} per trace`, delta: change(stats.totalCostUsd, previous.totalCostUsd, true) },

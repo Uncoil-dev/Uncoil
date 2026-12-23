@@ -10,7 +10,7 @@ import { Shot } from "@/components/marketing/home/rounds/shot";
 import { DarkField } from "@/components/marketing/home/rounds/dark-field";
 import { useCalm } from "@/components/marketing/home/use-calm";
 
-const TRACE = "/images/product-screens/trace-2.webp";
+const TRACE = "/images/product-screens/trace-3.webp";
 const USAGE = "/images/product-screens/usage-2.webp";
 const pro = plans.find((p) => p.id === "pro")!;
 const buffer = Math.round(PAID_GRACE * 100);
@@ -18,15 +18,15 @@ const buffer = Math.round(PAID_GRACE * 100);
 /** Each answer as real screens, layered: a wide strip at the back and the part that answers, larger, in front. */
 const VIEWS: readonly ReactNode[] = [
   <div key="span" className="relative">
-    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 70, w: 1240, h: 66 }} mark={{ x: 618, y: 84, w: 98, h: 40 }} alt="A run's header: 1.98 s, $0.00332, 1.9K tokens, 5 steps." className="border-2 border-[#eceae3]/25" />
+    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 70, w: 1240, h: 66 }} mark={{ x: 610, y: 82, w: 94, h: 40 }} alt="A run's header: 2.00 s, $0.00993, 6.7K tokens, 5 steps." className="border-2 border-[#eceae3]/25" />
     <div className="relative -mb-8 ml-auto mt-4 w-[86%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">
-      <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 396, w: 1070, h: 400 }} alt="The run's steps: two model calls and two tool calls under the order-status agent. Each one is a span." />
+      <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 384, w: 1070, h: 400 }} alt="The run's steps: two model calls and two tool calls under the order-status agent. Each one is a span." />
     </div>
   </div>,
   <div key="fail" className="relative">
     <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 136, w: 1240, h: 66 }} alt="The run is marked failed at lookup_order with a ValidationError." className="border-2 border-[#eceae3]/25" />
     <div className="relative -mb-8 ml-auto mt-4 w-[86%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">
-      <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 470, w: 1070, h: 326 }} mark={{ x: 6, y: 632, w: 1060, h: 76 }} alt="The failed lookup_order step sits in the run like any other step, and counts as one span." />
+      <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 464, w: 1070, h: 326 }} mark={{ x: 6, y: 620, w: 1060, h: 76 }} alt="The failed lookup_order step sits in the run like any other step, and counts as one span." />
     </div>
   </div>,
   <div key="limit" className="relative">

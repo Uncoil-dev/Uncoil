@@ -67,9 +67,9 @@ const agent = traceAgent(async (query: string) => {
   await llmCall({
     input: query,
     output: "Thinking...",
-    modelId: "gpt-4o",
-    costUsd: 0.002,
-    latencyMs: 800
+    modelId: "claude-sonnet-5-6",
+    costUsd: 0.021,
+    latencyMs: 3100
   });
   
   // Tool Use
@@ -106,7 +106,7 @@ export const answer = traceAgent(async (question: string) => {
     const reply = await span("think", () =>
       span("chat", async (step) => {
         const reply = await callModel(question);
-        step.set({ model: "claude-sonnet-5-5", inputTokens: reply.usage.input, outputTokens: reply.usage.output });
+        step.set({ model: "claude-sonnet-5-6", inputTokens: reply.usage.input, outputTokens: reply.usage.output });
         return reply;
       }, { type: "llm", input: question }),
     { type: "agent" });
@@ -494,7 +494,7 @@ init();
 import { wrapLanguageModel } from "ai";
 import { uncoilMiddleware, traceTools } from "@uncoil.dev/sdk";
 
-const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMiddleware() }); // Vercel AI SDK
+const model = wrapLanguageModel({ model: openai("gpt-6.2-sol"), middleware: uncoilMiddleware() }); // Vercel AI SDK
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
@@ -509,7 +509,7 @@ import { GoogleGenAI } from "@google/genai";
 import { wrapGoogleGenAI } from "@uncoil.dev/sdk";
 
 const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
-const reply = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: "Hello" });
+const reply = await ai.models.generateContent({ model: "gemini-3.8-flash", contents: "Hello" });
 ```
 
 Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).

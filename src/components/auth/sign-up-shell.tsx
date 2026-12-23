@@ -12,7 +12,7 @@ import { AuthFrame } from "./auth-frame";
 type Box = { x: number; y: number; w: number; h: number };
 
 // The real trace screen shown beside the form, and the part of it each step points at (its own pixels).
-const PICTURE = { src: "/images/product-screens/trace-2.webp", w: 2000, h: 958 };
+const PICTURE = { src: "/images/product-screens/trace-3.webp", w: 2000, h: 958 };
 /** The top of the screen: the run header, the failed step and the first steps of the tree. */
 export const SIGN_UP_CROP = { x: 0, y: 0, w: 2000, h: 700 };
 

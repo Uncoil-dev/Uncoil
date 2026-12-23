@@ -97,9 +97,9 @@ export const answer = traceAgent(async (question: string) => {
   await llmCall({
     input: question,
     output: reply.text,
-    modelId: "gpt-4o",
-    costUsd: 0.002,
-    latencyMs: 800,
+    modelId: "claude-sonnet-5-6",
+    costUsd: 0.021,
+    latencyMs: 3100,
   });
   return reply.text;
 }, { environment: "production", release: "2.14" });`,
@@ -111,9 +111,9 @@ def answer(question):
     llm_call(
         input_data=question,
         output_data=reply.text,
-        model_id="gpt-4o",
-        cost_usd=0.002,
-        latency_ms=800,
+        model_id="claude-sonnet-5-6",
+        cost_usd=0.021,
+        latency_ms=3100,
     )
     return reply.text`,
   },

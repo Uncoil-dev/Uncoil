@@ -68,11 +68,11 @@ export function FiveMinutes() {
     <Code key="run" label="Terminal" text={RUN[lang]} />,
     <Shot
       key="trace"
-      src="/images/product-screens/tracing-2.webp"
+      src="/images/product-screens/tracing-3.webp"
       w={2000}
       h={985}
       crop={{ x: 0, y: 0, w: 1120, h: 620 }}
-      mark={{ x: 10, y: 276, w: 345, h: 150 }}
+      mark={{ x: 10, y: 276, w: 345, h: 186 }}
       alt="Uncoil's Tracing page: each agent listed by name with how many runs it has, over the run count, error rate, cost and tokens."
     />,
   ];

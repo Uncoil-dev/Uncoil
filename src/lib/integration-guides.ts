@@ -104,7 +104,7 @@ gemini = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = gemini.chat.completions.create(
-    model="gemini-2.5-flash",
+    model="gemini-3.8-flash",
     messages=[{"role": "user", "content": "Hello"}],
 )`,
     steps: [
@@ -120,7 +120,7 @@ gemini = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = gemini.chat.completions.create(
-    model="gemini-2.5-flash",
+    model="gemini-3.8-flash",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       { title: "Option B: Google's own google-genai library", body: "There is no automatic wrapper for google-genai yet, so record the call as a step and copy the token counts from the response. prompt_token_count already includes cached tokens, so pass it as the input count and keep cached_content_token_count in metadata. Add thoughts_token_count to the output count, because it is reported separately from candidates_token_count. The model call is then still visible in the run, with its tokens and time.", language: "python", code: `import uncoil
@@ -131,14 +131,14 @@ client = genai.Client()
 def ask(prompt: str) -> str:
     with uncoil.span("gemini", type="llm", input=prompt) as step:
         response = client.models.generate_content(
-            model="gemini-2.5-flash", contents=prompt
+            model="gemini-3.8-flash", contents=prompt
         )
         usage = response.usage_metadata
         # Every count can be None, and thinking models report thought tokens
         # apart from candidates_token_count. Gemini bills thoughts as output.
         thoughts = usage.thoughts_token_count or 0
         step.set(
-            model="gemini-2.5-flash",
+            model="gemini-3.8-flash",
             input_tokens=usage.prompt_token_count,
             output_tokens=(usage.candidates_token_count or 0) + thoughts,
             cached_tokens=usage.cached_content_token_count,
@@ -531,7 +531,7 @@ llm = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = llm.chat.completions.create(
-    model="gpt-4o",
+    model="gpt-6.2-sol",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       { title: "Option C: litellm.completion in your code", body: "If you call the LiteLLM library directly, the same callback works there. Install the OpenTelemetry exporter (pip install litellm opentelemetry-exporter-otlp), set the same three environment variables and turn the callback on in code.", language: "python", code: `import litellm
@@ -539,7 +539,7 @@ reply = llm.chat.completions.create(
 litellm.callbacks = ["otel"]
 
 reply = litellm.completion(
-    model="anthropic/claude-sonnet-4-5",
+    model="anthropic/claude-sonnet-5-6",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       verify("A request through LiteLLM"),
@@ -576,7 +576,7 @@ const openrouter = wrapOpenAI(
 );
 
 const reply = await openrouter.chat.completions.create({
-  model: "anthropic/claude-sonnet-4.5",
+  model: "anthropic/claude-sonnet-5.6",
   messages: [{ role: "user", content: "Hello" }],
 });`,
     steps: [
@@ -593,7 +593,7 @@ const openrouter = wrapOpenAI(
 );
 
 const reply = await openrouter.chat.completions.create({
-  model: "anthropic/claude-sonnet-4.5",
+  model: "anthropic/claude-sonnet-5.6",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       { title: "Or in Python", body: "The same two lines in Python.", language: "python", code: `import os
@@ -606,7 +606,7 @@ openrouter = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = openrouter.chat.completions.create(
-    model="anthropic/claude-sonnet-4.5",
+    model="anthropic/claude-sonnet-5.6",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       verify("Your OpenRouter call"),
@@ -620,7 +620,7 @@ reply = openrouter.chat.completions.create(
     faq: [
       openAiCompatibleFaq("OpenRouter"),
       { q: "Does it record which provider OpenRouter used behind the scenes?", a: "Uncoil records what the response returns. The model name is always saved. Extra routing details are saved only when OpenRouter includes them in the response." },
-      { q: "Do model names with a slash work?", a: "Yes. Slugs like anthropic/claude-sonnet-4.5 are stored exactly as you send them." },
+      { q: "Do model names with a slash work?", a: "Yes. Slugs like anthropic/claude-sonnet-5.6 are stored exactly as you send them." },
     ],
   },
   {
@@ -1108,7 +1108,7 @@ import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 export const runtime = "nodejs";
 
-const model = wrapLanguageModel({ model: openai("gpt-4o-mini"), middleware: uncoilMiddleware() as never });
+const model = wrapLanguageModel({ model: openai("gpt-6-luna"), middleware: uncoilMiddleware() as never });
 
 const handle = traceAgent(async (prompt: string) => {
   const result = streamText({ model, prompt });
@@ -1131,7 +1131,7 @@ import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 export const runtime = "nodejs";
 
 const model = wrapLanguageModel({
-  model: openai("gpt-4o-mini"),
+  model: openai("gpt-6-luna"),
   middleware: uncoilMiddleware() as never,
 });
 

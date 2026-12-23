@@ -33,7 +33,7 @@ export const RECOVERY_COPY: Record<RecoveryStage, { title: string; line: string;
 };
 
 const ALERTS = {
-  src: "/images/product-screens/alerts-2.webp",
+  src: "/images/product-screens/alerts-3.webp",
   w: 2000,
   h: 952,
   crop: { x: 0, y: 90, w: 2000, h: 360 },

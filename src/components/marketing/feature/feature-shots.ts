@@ -21,18 +21,18 @@ const TRACE = { w: 1179, h: 640 };
 const COSTS = { w: 1208, h: 620 };
 const COST_DAY: Box = { x: 16, y: 120, w: 1176, h: 196 };
 const BY_MODEL: Box = { x: 16, y: 332, w: 580, h: 266 };
-const src = (slug: ProductFeatureSlug) => `/images/product-screens/feature-${slug}.webp`;
+const src = (slug: ProductFeatureSlug) => `/images/product-screens/feature-${slug}-2.webp`;
 
 export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
   "trace-viewer": {
     src: src("trace-viewer"),
-    alt: "A failed run of a refund agent in Uncoil's trace viewer: the steps on a timeline, the failed model call marked, and its error beside it.",
+    alt: "A failed run of a refund agent in Uncoil's trace viewer: the steps on a timeline, the failed refund call marked, and its error beside it.",
     ...TRACE,
     line: "One failed run of a sample refund agent, as the trace viewer shows it.",
     notes: [
-      ["Every step on a clock", "Each model and tool call in order, with how long it took and what it cost.", [{ x: 0, y: 288, w: 630, h: 193 }]],
-      ["The failure, marked", "The first failed step is flagged at the top and in the run, with a fix to hand to your coding agent.", [{ x: 5, y: 105, w: 1168, h: 37 }, { x: 0, y: 424, w: 630, h: 28 }]],
-      ["What went wrong", "The error and what went in sit right beside the step. No log search.", [{ x: 647, y: 266, w: 516, h: 162 }]],
+      ["Every step on a clock", "Each model and tool call in order, with how long it took and what it cost.", [{ x: 0, y: 288, w: 630, h: 221 }]],
+      ["The failure, marked", "The first failed step is flagged at the top and in the run, with a fix to hand to your coding agent.", [{ x: 5, y: 105, w: 1168, h: 37 }, { x: 0, y: 452, w: 630, h: 28 }]],
+      ["What went wrong", "The error and a way to fix it sit right beside the step. No log search.", [{ x: 647, y: 243, w: 516, h: 385 }]],
     ],
   },
   "cost-dashboard": {
@@ -54,8 +54,8 @@ export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
     line: "The tracing page of a sample project, with what failed pulled to the top.",
     notes: [
       ["See the jump", "Error rate and failed runs over time, failures stacked on top.", [{ x: 153, y: 10, w: 135, h: 73 }, { x: 16, y: 118, w: 952, h: 101 }]],
-      ["Errors, grouped", "Alike errors fold into one group, with the runs and users it hit and the release it started in.", [{ x: 16, y: 300, w: 952, h: 113 }]],
-      ["A likely fix", "Each group carries a likely fix, and one button asks why runs are failing.", [{ x: 29, y: 272, w: 126, h: 22 }, { x: 75, y: 362, w: 670, h: 44 }]],
+      ["Errors, grouped", "Alike errors fold into one group, with the runs and users it hit and the release it started in.", [{ x: 16, y: 301, w: 952, h: 147 }]],
+      ["A likely fix", "Each group carries a likely fix, and one button asks why runs are failing.", [{ x: 29, y: 272, w: 126, h: 22 }, { x: 75, y: 361, w: 682, h: 52 }]],
     ],
   },
   "runtime-control": {

@@ -10,7 +10,7 @@ import { EASE } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
 
 /** The failed order-status run's step tree from the demo project, at four times screen size. Boxes are in half-size pixels. */
-const SHOT = { src: "/images/product-screens/trace-tree-4x.webp", alt: "A traced run in Uncoil: order-status took 5.42 s, with two model calls priced in dollars and tokens, a get_customer tool call, and lookup_order failing with ToolTimeout." } as const;
+const SHOT = { src: "/images/product-screens/trace-tree-4x-2.webp", alt: "A traced run in Uncoil: order-status took 2.00 s, with two model calls priced in dollars and tokens, a get_customer tool call, and lookup_order failing with ValidationError." } as const;
 const W = 1262;
 const H = 690;
 type Box = { x: number; y: number; w: number; h: number };

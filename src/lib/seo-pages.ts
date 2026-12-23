@@ -650,7 +650,7 @@ import { openai } from "@ai-sdk/openai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 const model = wrapLanguageModel({
-  model: openai("gpt-4o-mini"),
+  model: openai("gpt-6-luna"),
   middleware: uncoilMiddleware() as never,
 });`,
     steps: [
@@ -661,7 +661,7 @@ import { wrapLanguageModel } from "ai";
 import { uncoilMiddleware } from "@uncoil.dev/sdk";
 
 export const model = wrapLanguageModel({
-  model: openai("gpt-4o-mini"),
+  model: openai("gpt-6-luna"),
   middleware: uncoilMiddleware() as never,
 });`, time: "1 min" },
       { title: "Wrap the call in a run", body: "traceAgent turns one call into one run, so the model calls of a multi-step generation sit together in the trace.", language: "typescript", code: `import { generateText } from "ai";
@@ -988,7 +988,7 @@ from agents import Agent, Runner
 
 uncoil.init()
 
-agent = Agent(name="Support", instructions="Answer in one sentence.", model="gpt-4o-mini")
+agent = Agent(name="Support", instructions="Answer in one sentence.", model="gpt-6-luna")
 
 @uncoil.trace_agent(name="support-triage")
 async def triage(message: str):
@@ -1007,7 +1007,7 @@ lookup_order = function_tool(
     uncoil.trace_tools({"lookup_order": lookup_order})["lookup_order"]
 )
 
-agent = Agent(name="Support", instructions="Use tools.", model="gpt-4o-mini", tools=[lookup_order])`, time: "1 min" },
+agent = Agent(name="Support", instructions="Use tools.", model="gpt-6-luna", tools=[lookup_order])`, time: "1 min" },
       verify("Your agent run"),
     ],
     notes: [

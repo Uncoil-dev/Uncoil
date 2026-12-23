@@ -73,7 +73,7 @@ export function ReportHero() {
           <span className="relative block aspect-[2000/1000] overflow-hidden md:aspect-[2000/880]">
             <Image
               src="/images/product-screens/health-report-sample.webp"
-              alt="The sample health report: 360 runs, a 4.2% failure rate and $111 of spend in 7 days, then the first fix, 19 runs that call the same tool six or more times."
+              alt="The sample health report: 360 runs, a 3.1% failure rate and $126 of spend in 7 days, then the first fix, 9 runs that cost four times the median or more."
               width={2000}
               height={1834}
               sizes="(min-width: 1360px) 1280px, 100vw"

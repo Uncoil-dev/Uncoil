@@ -9,7 +9,7 @@ import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
 import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
-import { DEMO_CLASSIFY_PROMPT, DEMO_FALLBACK_PROMPT, demoGroupId, demoPromptVersion, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
+import { DEMO_CLASSIFY_PROMPT, DEMO_TRIAGE_MODEL, DEMO_FALLBACK_PROMPT, demoGroupId, demoIncidents, demoPromptVersion, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
 import { agentRows, agentTableRange } from "@/lib/agent-table";
 import { dailyFailureDigest, dailyWindows, summarizeDay } from "@/lib/daily-failures";
 
@@ -270,7 +270,7 @@ function runPrompts(run: DemoRun) {
   const steps = demoSteps(run).filter((span) => span.parentSpanId);
   return steps.flatMap((span, index) => {
     if (span.spanType !== "llm") return [];
-    const text = index === 0 && span.modelId === "gpt-4.1-mini" ? DEMO_CLASSIFY_PROMPT
+    const text = index === 0 && span.modelId === DEMO_TRIAGE_MODEL ? DEMO_CLASSIFY_PROMPT
       : steps.slice(0, index).some((earlier) => earlier.errorType) ? DEMO_FALLBACK_PROMPT : demoSupportPrompt(demoPromptVersion(run));
     return [{ id: demoGroupId(run.traceName, "prompt", text), step: span.modelId, preview: text.slice(0, 240) }];
   });
@@ -436,7 +436,7 @@ export function demoSummary(days: number, nowMs = Date.now()) {
   }
   const failed = [...current].filter((run) => run.errorCount > 0).slice(-6).reverse();
   return {
-    days, stats: demoStats(current), previous: demoStats(before), histogram: demoHistogram(current, filters), errorGroups: demoErrorGroups(current),
+    days, stats: demoStats(current), failedCostUsd: current.reduce((sum, run) => sum + (run.errorCount > 0 ? run.totalCostUsd : 0), 0), previous: demoStats(before), histogram: demoHistogram(current, filters), errorGroups: demoErrorGroups(current),
     models: [...models.values()].sort((a, b) => b.costUsd - a.costUsd),
     traceNames: [...names.values()].map(({ p95, ...rest }) => ({ ...rest, p95DurationMs: percentile(p95, 0.95) })).sort((a, b) => b.traces - a.traces),
     releases: [...releases.values()].map(({ durations, ...rest }) => ({ ...rest, p95DurationMs: percentile(durations, 0.95) })).sort((a, b) => b.first - a.first),
@@ -446,6 +446,72 @@ export function demoSummary(days: number, nowMs = Date.now()) {
     failed: failed.map((run) => ({ runId: run.runId, traceName: run.traceName, startedAt: stamp(run.startMs), durationMs: run.durationMs, errorType: run.firstErrorType, message: run.firstErrorMessage, release: run.release })),
     range: { from: filters.fromMs, to: filters.toMs },
   };
+}
+
+export const DEMO_DAILY_BUDGET_USD = 35;
+
+const share = (runs: DemoRun[], hit: (run: DemoRun) => boolean) => runs.filter(hit).length / Math.max(1, runs.length);
+
+/** The windowed rules on the Alerts page. The minimum keeps one failed run at night from firing an alert. */
+const DEMO_ALERT_RULES = [
+  { name: "Refund tool failing", hours: 24, minRuns: 20, limit: 0.25, stepMinutes: 60, counts: (run: DemoRun) => run.tools.includes("issue_refund"), value: (runs: DemoRun[]) => share(runs, (run) => run.errors.some((error) => error.tool === "issue_refund")) },
+  { name: "Error rate above 30%", hours: 1, minRuns: 30, limit: 0.3, stepMinutes: 15, counts: (run: DemoRun) => run.environment === "production", value: (runs: DemoRun[]) => share(runs, (run) => run.errorCount > 0) },
+  { name: "Slow answers", hours: 1, minRuns: 30, limit: 25, stepMinutes: 15, counts: (run: DemoRun) => run.environment === "production", value: (runs: DemoRun[]) => demoStats(runs).p95DurationMs / 1000 },
+] as const;
+
+/** Alerts of the last 45 days, newest first: every rule is checked against the runs, so each entry can be found on Tracing. */
+export function demoAlertHistory(nowMs = Date.now()) {
+  const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+  const fromMs = nowMs - 45 * DAY;
+  // Start well before the list does, so an alert already running at its edge keeps its real start.
+  const checkMs = Math.floor((fromMs - 9 * DAY) / DAY) * DAY;
+  const all = demoFilter({ fromMs: checkMs - DAY, toMs: nowMs }, undefined, nowMs).sort((a, b) => a.startMs - b.startMs);
+  const incidents = demoIncidents(60, nowMs);
+  const alerts: Array<{ rule: string; firedMs: number; resolvedMs: number | null; detail: string }> = [];
+
+  const describe = (rule: string, peak: number, firedMs: number, endMs: number) => {
+    const kind = incidents.find((item) => item.startMs < endMs && item.endMs > firedMs - HOUR)?.kind;
+    const percent = `${Math.round(peak * 100)}%`;
+    if (rule === "Refund tool failing") return `${percent} of refund calls failed within a day, on release v1.14.0`;
+    if (rule === "Slow answers") return `p95 reached ${Math.round(peak)} s${kind === "loop" ? " while the support agent repeated one search" : ""}`;
+    return `${percent} of runs failed within an hour${kind === "outage" ? " while claude-sonnet-5-6 was overloaded" : kind === "loop" ? " while the help search was down" : ""}`;
+  };
+
+  for (const rule of DEMO_ALERT_RULES) {
+    const runs = all.filter(rule.counts);
+    const step = rule.stepMinutes * MINUTE;
+    const over: Array<{ firedMs: number; lastMs: number; peak: number }> = [];
+    let first = 0, end = 0;
+    for (let at = checkMs; at <= nowMs; at += step) {
+      while (end < runs.length && runs[end]!.startMs < at) end++;
+      while (first < end && runs[first]!.startMs < at - rule.hours * HOUR) first++;
+      const value = end - first < rule.minRuns ? 0 : rule.value(runs.slice(first, end));
+      if (value <= rule.limit) continue;
+      const open = over.at(-1);
+      // An alert resolves once a full window has stayed clear.
+      if (open && at - open.lastMs <= rule.hours * HOUR) { open.lastMs = at; open.peak = Math.max(open.peak, value); }
+      else over.push({ firedMs: at, lastMs: at, peak: value });
+    }
+    for (const { firedMs, lastMs, peak } of over) {
+      const clearMs = lastMs + rule.hours * HOUR;
+      alerts.push({ rule: rule.name, firedMs, resolvedMs: clearMs > nowMs ? null : clearMs, detail: describe(rule.name, peak, firedMs, lastMs) });
+    }
+  }
+
+  const days = new Map<number, { spent: number; crossedMs: number }>();
+  for (const run of all) {
+    const day = Math.floor(run.startMs / DAY) * DAY;
+    const entry = days.get(day) ?? { spent: 0, crossedMs: 0 };
+    entry.spent += run.totalCostUsd;
+    if (!entry.crossedMs && entry.spent > DEMO_DAILY_BUDGET_USD) entry.crossedMs = run.startMs;
+    days.set(day, entry);
+  }
+  for (const [day, { spent, crossedMs }] of days) {
+    if (!crossedMs) continue;
+    const looped = incidents.some((item) => item.kind === "loop" && item.startMs >= day && item.startMs < day + DAY);
+    alerts.push({ rule: `Daily spend over $${DEMO_DAILY_BUDGET_USD}`, firedMs: crossedMs, resolvedMs: day + DAY > nowMs ? null : day + DAY, detail: `$${spent.toFixed(2)} spent that day${looped ? ", most of it on repeated searches" : ""}` });
+  }
+  return alerts.filter((alert) => alert.firedMs >= fromMs).sort((a, b) => b.firedMs - a.firedMs);
 }
 
 /** The current time, read outside React components so pages stay pure. */

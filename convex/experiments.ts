@@ -61,7 +61,7 @@ export const get = query({
     if (!dataset || !canAccessDataset(dataset, identity)) return null;
     const items = await ctx.db.query("datasetItems").withIndex("by_datasetId", (q) => q.eq("datasetId", experiment.datasetId)).order("asc").take(1000);
     const promptVersion = experiment.promptVersionId ? await ctx.db.get(experiment.promptVersionId) : null;
-    return { experiment, items, promptVersion };
+    return { experiment, items, promptVersion: promptVersion?.projectId === args.projectId ? promptVersion : null };
   },
 });
 
@@ -75,6 +75,9 @@ export const create = mutation({
       const suite = await ctx.db.get(args.suiteId);
       if (!suite || suite.projectId !== args.projectId || suite.datasetId !== args.datasetId) throw new Error("Evaluation suite does not match the selected dataset");
     }
+    const prompt = args.promptId ? await ctx.db.get(args.promptId) : null;
+    const promptVersion = args.promptVersionId ? await ctx.db.get(args.promptVersionId) : null;
+    if ((args.promptId && prompt?.projectId !== args.projectId) || (args.promptVersionId && promptVersion?.projectId !== args.projectId)) throw new Error("Prompt not found");
     if (!args.name.trim()) throw new Error("Experiment name is required");
     const now = Date.now();
     return ctx.db.insert("experiments", { projectId: args.projectId, datasetId: args.datasetId, promptId: args.promptId, promptVersionId: args.promptVersionId, suiteId: args.suiteId, name: args.name.trim(), model: args.model?.trim() || undefined, status: "draft", createdBy: identity.subject, createdAt: now });

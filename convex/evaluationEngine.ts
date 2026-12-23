@@ -18,8 +18,38 @@ function canAccess(project: Doc<"projects">, identity: Identity) {
   const orgId = organizationId(identity);
   return Boolean((orgId && project.clerkOrgId === orgId) || project.clerkUserId === identity.subject);
 }
-function canAccessDataset(dataset: Doc<"datasets">, identity: Identity) {
+function canAccessDataset(dataset: Doc<"datasets">, identity: { subject: string }) {
   return dataset.access !== "restricted" || dataset.createdBy === identity.subject || Boolean(dataset.allowedUserIds?.includes(identity.subject));
+}
+
+/** Test set rows can be large, and one query may read 16 MB. */
+const MAX_ROW_CHARACTERS = 4_000_000;
+
+/**
+ * Leaves out results and scores on test sets the person may not open, because an explanation can quote the row it is
+ * about. Rows are only looked up when the project has such a set. Past the limit, what was not looked up is left out.
+ */
+export async function readableResults<Row extends { projectId: Id<"projects">; datasetItemId?: Id<"datasetItems"> }>(ctx: QueryCtx, rows: Row[], identity: { subject: string }) {
+  const first = rows.find((row) => row.datasetItemId);
+  if (!first) return rows;
+  const datasets = await ctx.db.query("datasets").withIndex("by_projectId", (q) => q.eq("projectId", first.projectId)).collect();
+  const open = new Set(datasets.filter((dataset) => canAccessDataset(dataset, identity)).map((dataset) => dataset._id));
+  if (open.size === datasets.length) return rows;
+  const readable = new Map<string, boolean>();
+  let characters = JSON.stringify(rows).length;
+  for (const { datasetItemId } of rows) {
+    if (!datasetItemId || readable.has(datasetItemId) || characters > MAX_ROW_CHARACTERS) continue;
+    const item = await ctx.db.get(datasetItemId);
+    characters += JSON.stringify(item).length;
+    readable.set(datasetItemId, item !== null && open.has(item.datasetId));
+  }
+  return rows.filter((row) => !row.datasetItemId || readable.get(row.datasetItemId));
+}
+
+async function mayOpenSuite(ctx: QueryCtx, suiteId: Id<"evaluationSuites">, identity: Identity) {
+  const suite = await ctx.db.get(suiteId);
+  const dataset = suite && await ctx.db.get(suite.datasetId);
+  return Boolean(dataset && canAccessDataset(dataset, identity));
 }
 
 // Read-only, so both a query and a mutation context satisfy it.
@@ -72,7 +102,7 @@ export const overview = query({
       resultCount: results.length,
       passRate: results.length ? passed / results.length : null,
       recentJobs: jobs.slice(0, 8),
-      recentResults: results.slice(0, 20),
+      recentResults: await readableResults(ctx, results.slice(0, 20), identity),
       recentMonitors: monitors.slice(0, 20),
       recentSuites: suites.slice(0, 20),
     };
@@ -109,7 +139,7 @@ export const results = query({
         : table.withIndex("by_projectId", (q) => q.eq("projectId", args.projectId));
     const rows = await indexed.order("desc").take(500);
     // The job index is not project-scoped, so keep the project check on every row.
-    return rows.filter((row) => row.projectId === args.projectId && (!jobId || row.jobId === jobId));
+    return readableResults(ctx, rows.filter((row) => row.projectId === args.projectId && (!jobId || row.jobId === jobId)), identity);
   },
 });
 
@@ -178,6 +208,11 @@ export const createSuite = mutation({
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || !canAccessDataset(dataset, identity)) throw new Error("Dataset not found or access denied");
     if (!args.name.trim() || args.evaluatorIds.length === 0) throw new Error("A suite needs a name and at least one evaluator");
+    if (args.evaluatorIds.length > 100) throw new Error("A suite can have at most 100 evaluators");
+    for (const evaluatorId of args.evaluatorIds) {
+      const evaluator = await ctx.db.get(evaluatorId);
+      if (!evaluator || evaluator.projectId !== args.projectId) throw new Error("Evaluator not found");
+    }
     const now = Date.now();
     return ctx.db.insert("evaluationSuites", { projectId: args.projectId, name: args.name.trim(), description: args.description?.trim() || undefined, datasetId: args.datasetId, evaluatorIds: args.evaluatorIds, minScore: args.minScore, maxRegressionRate: args.maxRegressionRate, active: true, createdBy: identity.subject, createdAt: now, updatedAt: now });
   },
@@ -191,7 +226,8 @@ export const createJob = mutation({
     if (args.itemCount < 0) throw new Error("Item count cannot be negative");
     if (args.suiteId) {
       const suite = await ctx.db.get(args.suiteId);
-      if (!suite || suite.projectId !== args.projectId) throw new Error("Evaluation suite not found");
+      const dataset = suite && await ctx.db.get(suite.datasetId);
+      if (!suite || suite.projectId !== args.projectId || !dataset || !canAccessDataset(dataset, identity)) throw new Error("Evaluation suite not found");
     }
     if (args.promptVersionId) {
       const version = await ctx.db.get(args.promptVersionId);
@@ -204,8 +240,8 @@ export const createJob = mutation({
 export const suiteGate = query({
   args: { projectId: v.id("projects"), suiteId: v.id("evaluationSuites"), jobId: v.id("evaluationJobs") },
   handler: async (ctx, args) => {
-    const access = await getProject(ctx, args.projectId);
-    if (!access) return null;
+    const { identity } = await getProject(ctx, args.projectId);
+    if (!(await mayOpenSuite(ctx, args.suiteId, identity))) return null;
     return readSuiteGate(ctx, args.projectId, args.suiteId, args.jobId);
   },
 });
@@ -215,6 +251,7 @@ export const promotePromptVersionIfGatePassed = mutation({
   handler: async (ctx, args) => {
     const { project, identity } = await getProject(ctx, args.projectId);
     if (!roleCanChange(project, identity)) throw new Error("Developer access required");
+    if (!(await mayOpenSuite(ctx, args.suiteId, identity))) throw new Error("Regression suite or job not found");
     const gate = await readSuiteGate(ctx, args.projectId, args.suiteId, args.jobId);
     if (!gate.passed) throw new Error(`Release gate failed: ${gate.failures.join("; ") || "no completed results"}`);
     const version = await ctx.db.get(args.promptVersionId);
@@ -236,9 +273,12 @@ export const getOfflineBundle = query({
     if (!job || job.projectId !== args.projectId || job.mode === "online" || !job.suiteId) return null;
     const suite = await ctx.db.get(job.suiteId);
     if (!suite || suite.projectId !== args.projectId) return null;
+    const dataset = await ctx.db.get(suite.datasetId);
+    if (!dataset || !canAccessDataset(dataset, identity)) return null;
     const items = await ctx.db.query("datasetItems").withIndex("by_datasetId", (q) => q.eq("datasetId", suite.datasetId)).order("asc").take(1000);
     const evaluators = await Promise.all(suite.evaluatorIds.map(async (evaluatorId) => {
       const evaluator = await ctx.db.get(evaluatorId);
+      if (evaluator?.projectId !== args.projectId) return null;
       const version = evaluator ? await ctx.db.query("evaluatorVersions").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", evaluatorId)).order("desc").first() : null;
       return evaluator && version ? { evaluator, version } : null;
     }));
@@ -266,6 +306,8 @@ export const recordOfflineResult = mutation({
     const item = await ctx.db.get(args.datasetItemId);
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!job || job.projectId !== args.projectId || !item || item.projectId !== args.projectId || !evaluator || evaluator.projectId !== args.projectId) throw new Error("Offline evaluation reference not found");
+    const dataset = await ctx.db.get(item.datasetId);
+    if (!dataset || !canAccessDataset(dataset, identity)) throw new Error("Offline evaluation reference not found");
     const resultId = await ctx.db.insert("evaluationResults", { projectId: args.projectId, jobId: args.jobId, evaluatorId: args.evaluatorId, evaluatorVersion: args.evaluatorVersion, datasetItemId: args.datasetItemId, value: args.value, dataType: args.dataType, status: args.status, explanation: args.explanation?.slice(0, 4000), latencyMs: args.latencyMs, costUsd: args.costUsd, error: args.error?.slice(0, 2000), createdAt: Date.now() });
     await ctx.db.insert("scores", { projectId: args.projectId, datasetItemId: args.datasetItemId, name: evaluator.name, value: args.value, dataType: args.dataType, source: evaluator.type === "llm_judge" ? "llm" : "code", comment: args.explanation?.slice(0, 4000), createdBy: "system", createdAt: Date.now() });
     await ctx.db.patch(args.jobId, { completedCount: job.completedCount + 1, failedCount: job.failedCount + (args.status === "failed" || args.status === "error" ? 1 : 0) });
@@ -279,6 +321,8 @@ export const createMonitor = mutation({
     const { identity, project } = await getProject(ctx, args.projectId);
     if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     if (!args.name.trim() || !args.scoreName.trim()) throw new Error("Monitor name and score are required");
+    const evaluator = args.evaluatorId ? await ctx.db.get(args.evaluatorId) : null;
+    if (args.evaluatorId && evaluator?.projectId !== args.projectId) throw new Error("Evaluator not found");
     if (args.windowMinutes <= 0 || args.minSamples < 1) throw new Error("Monitor window and sample count must be positive");
     const now = Date.now();
     return ctx.db.insert("evaluationMonitors", { ...args, name: args.name.trim(), scoreName: args.scoreName.trim(), active: true, createdBy: identity.subject, createdAt: now, updatedAt: now });

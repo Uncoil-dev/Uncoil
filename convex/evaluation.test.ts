@@ -248,6 +248,60 @@ test("evaluation results can be narrowed by trace or job without leaking another
   expect(byJob.map((r) => r.traceId)).toEqual(["t1"]);
 });
 
+test("a suite uses evaluators of its own project, and its test set stays with the people who may open it", async () => {
+  const { t, owner, projectId } = await setup();
+  const teammate = t.withIdentity({ subject: "teammate", orgId: "org", orgRole: "member" });
+  const evaluator = (project: Id<"projects">) => t.run(async (ctx) => {
+    const base = { projectId: project, createdBy: "someone", createdAt: 1 };
+    const evaluatorId = await ctx.db.insert("evaluators", { ...base, name: "Judge", type: "llm_judge", criteria: "criteria", active: true, updatedAt: 1 });
+    await ctx.db.insert("evaluatorVersions", { ...base, evaluatorId, version: 1, config: { target: "trace", scoreType: "boolean", sampleRate: 1, enabledOnline: false } });
+    return evaluatorId;
+  });
+  const own = await evaluator(projectId);
+  const foreign = await evaluator(await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "other", clerkUserId: "outsider" })));
+  const datasetId = await owner.mutation(api.evaluation.createDataset, { projectId, name: "Private", access: "restricted" });
+  const datasetItemId = await owner.mutation(api.evaluation.addDatasetItem, { projectId, datasetId, input: "private row" });
+  await expect(owner.mutation(api.evaluationEngine.createSuite, { projectId, name: "Suite", datasetId, evaluatorIds: [own, foreign] })).rejects.toThrow("Evaluator not found");
+  await expect(owner.mutation(api.evaluationEngine.createMonitor, { projectId, name: "Monitor", evaluatorId: foreign, scoreName: "ok", aggregation: "average", threshold: 1, windowMinutes: 5, minSamples: 1, severity: "info" })).rejects.toThrow("Evaluator not found");
+
+  const suiteId = await owner.mutation(api.evaluationEngine.createSuite, { projectId, name: "Suite", datasetId, evaluatorIds: [own] });
+  await t.run((ctx) => ctx.db.patch(suiteId, { evaluatorIds: [own, foreign] }));
+  const jobId = await owner.mutation(api.evaluationEngine.createJob, { projectId, suiteId, mode: "offline", itemCount: 1 });
+  const bundle = await owner.query(api.evaluationEngine.getOfflineBundle, { projectId, jobId });
+  expect(bundle?.items.map((item) => item.input)).toEqual(["private row"]);
+  expect(bundle?.evaluators.map((entry) => entry.evaluator._id)).toEqual([own]);
+  await owner.mutation(api.evaluationEngine.recordOfflineResult, { projectId, jobId, evaluatorId: own, evaluatorVersion: 1, datasetItemId, value: false, dataType: "boolean", status: "failed", explanation: "private row is wrong" });
+
+  expect(await teammate.query(api.evaluationEngine.getOfflineBundle, { projectId, jobId })).toBeNull();
+  await expect(teammate.mutation(api.evaluationEngine.createJob, { projectId, suiteId, mode: "offline", itemCount: 1 })).rejects.toThrow("suite not found");
+  await expect(teammate.mutation(api.evaluationEngine.recordOfflineResult, { projectId, jobId, evaluatorId: own, evaluatorVersion: 1, datasetItemId, value: true, dataType: "boolean", status: "passed" })).rejects.toThrow("reference not found");
+  expect(await owner.query(api.evaluationEngine.suiteGate, { projectId, suiteId, jobId })).toMatchObject({ sampleCount: 1 });
+  expect(await teammate.query(api.evaluationEngine.suiteGate, { projectId, suiteId, jobId })).toBeNull();
+  for (const [person, count] of [[owner, 1], [teammate, 0]] as const) {
+    expect(await person.query(api.evaluationEngine.results, { projectId, jobId })).toHaveLength(count);
+    expect((await person.query(api.evaluationEngine.overview, { projectId }))?.recentResults).toHaveLength(count);
+    expect(await person.query(api.evaluators.recentResults, { projectId, evaluatorId: own })).toHaveLength(count);
+    expect(await person.query(api.evaluation.listScores, { projectId })).toHaveLength(count);
+  }
+});
+
+test("a long list of scores on large test rows stays within what one query may read", async () => {
+  const t = convexTest({ schema, modules, transactionLimits: true });
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  for (const access of ["project", "restricted"] as const) {
+    const datasetId = await t.run((ctx) => ctx.db.insert("datasets", { projectId, name: access, access, createdBy: "owner", createdAt: 1, updatedAt: 1 }));
+    for (let batch = 0; batch < 5; batch++) await t.run(async (ctx) => {
+      for (let i = 0; i < 100; i++) {
+        const datasetItemId = await ctx.db.insert("datasetItems", { projectId, datasetId, input: "字".repeat(20_000), createdAt: 1 });
+        await ctx.db.insert("scores", { projectId, datasetItemId, name: access, value: 1, dataType: "numeric", source: "code", comment: "字".repeat(2_000), createdBy: "system", createdAt: 1 });
+      }
+    });
+  }
+  const list = (subject: string) => t.withIdentity({ subject, orgId: "org" }).query(api.evaluation.listScores, { projectId, limit: 1000 });
+  expect(await list("owner")).toHaveLength(1000);
+  expect((await list("teammate")).filter((score) => score.name === "restricted")).toEqual([]);
+});
+
 test("viewers and annotators cannot change datasets or evaluation setup; annotators may queue and score", async () => {
   const { t, projectId } = await setup();
   for (const orgRole of ["annotator", "org:viewer"]) {

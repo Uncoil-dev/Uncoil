@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel, MAX_CRITERIA_LENGTH } from "./autoScoring";
 import { internal } from "./_generated/api";
 import { addToFreeDay, budgetAccount, budgetRefusal, countDaily, fitsFreeDay, holdBudget, SITE_CHAT, type AiGrant } from "./freeAiBudget";
+import { readableResults } from "./evaluationEngine";
 import { requireServer } from "./serverAuth";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay, type FreeDailyUse } from "../src/lib/plan-limits";
 import { labelVerdict } from "../src/lib/judge-agreement";
@@ -146,7 +147,7 @@ export const recentResults = query({
     if (!project || !canAccess(project, identity)) return [];
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!evaluator || evaluator.projectId !== args.projectId) return [];
-    return ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(30);
+    return readableResults(ctx, await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(30), identity);
   },
 });
 

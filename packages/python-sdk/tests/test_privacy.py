@@ -84,6 +84,14 @@ def test_off_provider_calls_send_no_content(requests_sent, monkeypatch, stream):
     failing.close()
 
 
+def test_off_drops_the_arguments_of_tool_calls_and_keeps_their_names(requests_sent):
+    client = make(capture_content=False)
+    client.ingest(runId="r1", spanType="llm_call", metadata={"toolCalls": [{"id": "c1", "name": "lookup", "arguments": SECRET}]})
+    sent = spans(requests_sent, client)
+    assert all(span["metadata"]["toolCalls"] == [{"id": "c1", "name": "lookup"}] for span in sent if "toolCalls" in span["metadata"])
+    assert "lookup" in json.dumps(sent) and SECRET not in json.dumps(sent)
+
+
 def test_off_feedback_and_scores_send_no_text(requests_sent):
     client = make(capture_content=False)
     client.feedback("t1", SECRET, comment=SECRET, reason=SECRET)

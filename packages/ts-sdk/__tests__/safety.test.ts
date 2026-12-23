@@ -342,7 +342,7 @@ describe("spans over the per-minute limit", () => {
     for (const spanId of ids) await client.ingest({ spanType: "tool", runId: "r", spanId });
     expect(await client.flush()).toBe(true);
     expect([...host.ids].sort()).toEqual([...ids].sort());
-    expect(host.refused).toBeLessThanOrEqual(4 * 16);
+    expect(host.refused).toBeLessThanOrEqual(16 + 4);
   });
   it("do not hold up a flush that is shorter than the pause", async () => {
     limitedHost(1, 1500);
@@ -366,7 +366,7 @@ describe("spans over the per-minute limit", () => {
     limitedHost(100, 1500);
     expect(await client.flush()).toBe(true);
   });
-  it("open few requests at once until a minute passes without a refusal", async () => {
+  it("open one request at a time after a refusal, and one more for every 100 spans taken", async () => {
     vi.useFakeTimers();
     try {
       let open = 0, most = 0, refuse = true;
@@ -385,13 +385,12 @@ describe("spans over the per-minute limit", () => {
       expect(most).toBe(100);
       refuse = false;
       most = 0;
-      await vi.advanceTimersByTimeAsync(31_000);
-      expect(most).toBe(16);
+      await vi.advanceTimersByTimeAsync(33_000);
+      expect(most).toBe(2);
       expect(await client.flush(0)).toBe(true);
-      await vi.advanceTimersByTimeAsync(60_000);
       await burst();
-      expect(most).toBe(100);
       await vi.advanceTimersByTimeAsync(1_000);
+      expect(most).toBe(4);
     } finally { vi.useRealTimers(); }
   });
   it("are given up on when the plan is used up", async () => {

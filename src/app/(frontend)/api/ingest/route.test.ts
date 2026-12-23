@@ -257,6 +257,13 @@ describe("POST /api/ingest rejections", () => {
     expect(vi.mocked(persistArrivingSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([4.86, 4.86, 2.44, 2.44, 2.44, 2.44, 2.44]);
   });
 
+  it.each([0.25, 0])("keeps what the app's own cost function said about a model call inside a run total (%s)", async (turnCostUsd) => {
+    vi.mocked(shareRunCost).mockResolvedValueOnce(turnCostUsd);
+    await call(JSON.stringify({ ...span, parentSpanId: "root", modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, costUsd: 0, metadata: { costInRunTotal: true, costKnown: true, turnCostUsd } }));
+    expect(vi.mocked(shareRunCost).mock.lastCall?.[1]).toEqual({ id: "s1", costUsd: turnCostUsd, isTotal: false });
+    vi.mocked(shareRunCost).mockClear();
+  });
+
   it("prices a model call inside a run total although it came with a known zero for older servers", async () => {
     vi.mocked(shareRunCost).mockResolvedValueOnce(0.0105);
     await call(JSON.stringify({ ...span, parentSpanId: "root", modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, costUsd: 0, metadata: { costInRunTotal: true, costKnown: true } }));

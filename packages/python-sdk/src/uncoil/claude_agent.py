@@ -189,11 +189,12 @@ class UncoilClaudeAgent:
         turn, self.open = self.open, None
         if turn is None: return
         turn.closed = True
-        # A server that does not know costInRunTotal would price the turn and add it to the run's total. A known zero stops
-        # that; a server that knows the mark prices the turn anyway and takes it off the total.
-        if "costUsd" not in turn.step.data:
-            turn.step.data["costUsd"] = 0
-            turn.step.data["metadata"]["costKnown"] = True
+        # A server that does not know costInRunTotal would add the turn's cost to the run's total. A known zero stops that.
+        # A server that knows the mark uses turnCostUsd, or prices the turn, and takes it off the total.
+        data = turn.step.data
+        if "costUsd" in data: data["metadata"]["turnCostUsd"] = data["costUsd"]
+        data["costUsd"] = 0
+        data["metadata"]["costKnown"] = True
         turn.step.finish(turn.text, error=turn.error, ended_at=turn.last_at)
 
     def _reason(self, message):

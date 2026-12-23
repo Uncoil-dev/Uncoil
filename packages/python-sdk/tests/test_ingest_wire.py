@@ -330,7 +330,8 @@ def test_steps_over_the_per_minute_limit_wait_and_each_arrives_once(tmp_path):
         client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
     assert client.flush(20)
     assert sorted(server.ids) == sorted(ids)
-    assert server.refused <= 4 * client.MAX_SENDERS  # waiting spans do not keep knocking, which would pause a Free key
+    # Waiting spans do not keep knocking, which would pause a Free key: one burst, then one request open at a time.
+    assert server.refused <= client.MAX_SENDERS + 4
     assert [e.code for e in seen] == ["rate_limited"]
     assert list(tmp_path.iterdir()) == []
 

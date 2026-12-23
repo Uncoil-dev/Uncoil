@@ -39,6 +39,13 @@ describe("UncoilClaudeAgent", () => {
     return items;
   };
 
+  it("does not add what the app's own cost function says about a model call to the run total", async () => {
+    const agent = new UncoilClaudeAgent({ client: telemetry, calculateCost: () => 0.01 });
+    await drain(agent.watch(stream([...twoBlockRun(), { type: "result", subtype: "success", result: "ok", total_cost_usd: 0.02 }])));
+    const calls = records.filter((r) => r.spanType === "llm_call");
+    expect(calls.map((call) => [call.costUsd, call.metadata.turnCostUsd])).toEqual([[0, 0.01], [0, 0.01]]);
+  });
+
   it("marks the run's total as including its model calls", async () => {
     const agent = new UncoilClaudeAgent({ client: telemetry });
     await drain(agent.watch(stream([...twoBlockRun(), { type: "result", subtype: "success", result: "ok", total_cost_usd: 0.02 }])));
@@ -48,6 +55,7 @@ describe("UncoilClaudeAgent", () => {
     expect(calls[1]).toMatchObject({ spanId: "msg_2", output: "done", inputTokens: 15, metadata: { costInRunTotal: true } });
     // A known zero, so a server that does not know the mark counts only the total. Others price the calls from their tokens.
     for (const call of calls) expect(call).toMatchObject({ costUsd: 0, metadata: { costKnown: true } });
+    for (const call of calls) expect(call.metadata).not.toHaveProperty("turnCostUsd");
     expect(records.at(-1)).toMatchObject({ spanType: "run_end", costUsd: 0.02, metadata: { costIncludesSteps: true, reportedCostUsd: 0.02 } });
   });
 

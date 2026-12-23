@@ -77,7 +77,11 @@ def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
     stripped = {key: value for key, value in span.items() if key not in ("errorMessage", "stackTrace", "attachments")}
     stripped["input"] = ""
     stripped["output"] = ""
-    stripped["metadata"] = {**(span.get("metadata") or {}), "contentRecorded": False}
+    metadata = {**(span.get("metadata") or {}), "contentRecorded": False}
+    # The arguments of a tool call are model-written content, the names are not.
+    if isinstance(metadata.get("toolCalls"), (list, tuple)):
+        metadata["toolCalls"] = [{key: value for key, value in call.items() if key != "arguments"} if isinstance(call, dict) else call for call in metadata["toolCalls"]]
+    stripped["metadata"] = metadata
     return stripped
 
 

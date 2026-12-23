@@ -493,6 +493,8 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
 
 # What _post_span returns for a span that was refused only because too many arrived this minute.
 _SEND_AGAIN = object()
+# How many spans Uncoil has to take after a per-minute refusal before one more request may be open at once.
+SPANS_TAKEN_PER_EXTRA_REQUEST = 100
 
 
 def _retry_after_seconds(response: Any, cap: float = 5.0) -> float:
@@ -604,6 +606,10 @@ class UncoilClient:
         self._queue: "queue.Queue[tuple[Dict[str, Any], _signals.Scope, Future[bool]]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
         self._senders: "set[threading.Thread]" = set()
         self._paused_until = 0.0  # monotonic time before which the senders hold back after a 429
+        # Requests open at once. A 429 for the per-minute limit brings it down to one, and it grows again while spans are taken,
+        # so several busy programs with one key get few refusals. A key with many refusals is paused.
+        self._max_open = self.MAX_SENDERS
+        self._taken_since_growth = 0
         self._plan_used_up_until = 0.0  # monotonic time before which nothing is sent, because Uncoil said the plan is used up
         self._posting = 0  # requests under way
         self._sender_lock = threading.Lock()
@@ -889,13 +895,17 @@ class UncoilClient:
     def _post_span(self, span: Dict[str, Any]) -> Any:
         """Send one span from a background sender; a 503 is retried once after Retry-After (default 1s, at most 5s).
         Returns whether Uncoil took it, or ``_SEND_AGAIN`` when Uncoil is getting spans too fast."""
-        wait = self._paused_until - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)  # runs on a sender thread, so the app is never held up
-        if time.monotonic() < self._plan_used_up_until:
-            return False  # Uncoil refuses every span until the plan resets; this one stays on disk for a later start
-        with self._finish_lock:
-            self._posting += 1
+        while True:
+            wait = self._paused_until - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)  # runs on a sender thread, so the app is never held up
+            if time.monotonic() < self._plan_used_up_until:
+                return False  # Uncoil refuses every span until the plan resets; this one stays on disk for a later start
+            with self._finish_lock:
+                if self._posting < self._max_open:
+                    self._posting += 1
+                    break
+            time.sleep(0.02)
         try:
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
@@ -922,10 +932,16 @@ class UncoilClient:
                     return False
                 # Repeated 429s pause the key, so every sender holds back until Retry-After has passed. The limit is per minute.
                 self._paused_until = time.monotonic() + _retry_after_seconds(response, 60.0)
+                self._max_open, self._taken_since_growth = 1, 0
+            elif self._max_open < self.MAX_SENDERS and 200 <= status < 300:
+                with self._finish_lock:
+                    self._taken_since_growth += 1
+                    if self._taken_since_growth >= SPANS_TAKEN_PER_EXTRA_REQUEST:
+                        self._max_open, self._taken_since_growth = self._max_open + 1, 0
             self._check_response(status, response)
             return _SEND_AGAIN if status == 429 else 200 <= status < 300
         except Exception as e:
-            self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))
+            self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", f"Check your internet connection and the host setting. Your app keeps running; {'these spans are sent the next time it starts' if self._spool and self._spool.keeps_spans else 'these spans are dropped'}."))
             return False
         finally:
             with self._finish_lock:
@@ -1179,9 +1195,12 @@ class UncoilClient:
         if decision.get("allowed") is False:
             # Only older servers refuse a record: they leave out the call that goes past the project's cap. Filling the
             # counter up to that cap makes the next check stop, on every server that shares it.
+            # They add to the user, run and day counters in that order and stop at the first refusal, so the ones before it
+            # already have the full cost and are left out here.
             left = float(decision.get("ceiling") or 0) - float(decision.get("currentCost") or 0) - ROUNDING_USD / 2
+            reason = decision.get("reason")
             if left > 0:
-                self._post_cost("record", run_id, left, end_user_id)
+                self._post_cost("record", str(uuid.uuid4()) if reason == "maxCostPerDay" else run_id, left, end_user_id if reason == "maxCostPerUserPerDay" else None)
 
     def _post_cost(self, phase: str, run_id: str, increment_usd: float, end_user_id: Optional[str], limits: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
         self._last_fail_open = False

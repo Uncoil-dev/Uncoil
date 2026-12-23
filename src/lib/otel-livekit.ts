@@ -77,12 +77,13 @@ function inCommonTerms<S extends Span>(span: S, cutOff: Set<string>): S {
   const { input, output } = wordsOf(span, cutOff);
   const isShown = ({ key, value }: Attribute) => Boolean(value?.stringValue) && MOVED.test(key) && (value.stringValue === input || value.stringValue === output);
   // A node that arrives without its request step repeats one from an earlier export, so it is not a second model call.
-  const repeatsRequest = span.name === "llm_node" && !isOwnModelCall(span);
+  // A dropped request holds no answer, so the run's last answer is still the one the caller heard.
+  const noModelCall = (span.name === "llm_node" && !isOwnModelCall(span)) || wasDropped(span, cutOff);
   const attributes = (span.attributes ?? []).filter((item) => !isShown(item)).map((item) => {
     const { key, value } = item;
     // The speech model of a turn or a voice request writes no answer, so it is not the model of that step.
     if (SPEECH_STEPS.has(span.name) && key === "gen_ai.request.model") return { ...item, key: "lk.speech_model" };
-    if (repeatsRequest && key === "gen_ai.request.model") return { ...item, key: "lk.request_model" };
+    if (noModelCall && key === "gen_ai.request.model") return { ...item, key: "lk.request_model" };
     if (key === "gen_ai.response.time_to_first_chunk") return { key: "ai.ttft_ms", value: { doubleValue: Math.round(Number(value?.doubleValue ?? value?.intValue ?? 0) * 1000) } };
     // LiveKit's seconds have sixteen decimals, which look like a phone number to redaction.
     if (String(key).startsWith("lk.") && value?.doubleValue !== undefined) return { ...item, value: { doubleValue: shortened(value.doubleValue) } };
@@ -91,9 +92,9 @@ function inCommonTerms<S extends Span>(span: S, cutOff: Set<string>): S {
   if (input) attributes.push(attribute("input.value", input));
   if (output) attributes.push(attribute("output.value", output));
   if (isOwnModelCall(span)) attributes.push(attribute("ai.span.type", "llm_call"));
-  if (SPEECH_STEPS.has(span.name) || repeatsRequest || span.name === "on_user_turn_completed" && output) attributes.push(attribute("ai.span.type", "internal"));
+  if (SPEECH_STEPS.has(span.name) || noModelCall || span.name === "on_user_turn_completed" && output) attributes.push(attribute("ai.span.type", "internal"));
   // The run is named after the agent that took the call, so several agents do not all read "agent_session".
-  const agent = span.parentSpanId ? "" : textOf(span, "agent_name");
+  const agent = span.name === "agent_session" ? textOf(span, "agent_name") : "";
   if (agent) attributes.push(attribute("uncoil.trace.name", agent));
 
   // A tool that raised is reported as a normal step with an error flag, because the call goes on.
@@ -148,6 +149,12 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
   // A model node notes its reply, even an empty one, only when it ran to the end.
   const cutOff = new Set(spans.filter((span) => span.name === "llm_node" && !valueOf(span, "lk.pii.response.text") && !valueOf(span, "lk.response.text"))
     .map((span) => keyOf(span.traceId, span.spanId)));
+  for (const span of spans) {
+    if (span.name === "llm_fallback_adapter" && cutOff.has(keyOf(span.traceId, span.parentSpanId ?? ""))) cutOff.add(keyOf(span.traceId, span.spanId));
+  }
+  const sent = new Set(resourceSpans.flatMap((resource) => resource.scopeSpans ?? []).flatMap((scope) => scope.spans ?? []).map((span) => keyOf(span.traceId, span.spanId)));
+  // On LiveKit Cloud the job around the call is reported to LiveKit alone, so the call itself has to end its run.
+  const isCall = (span: Span) => span.name === "agent_session" && !sent.has(keyOf(span.traceId, span.parentSpanId ?? ""));
   /** The step around each removed step, shortened as it is read so a long chain is walked once. */
   const around = new Map([...removed].map((span) => [keyOf(span.traceId, span.spanId), span.parentSpanId]));
   const keptParent = (span: S) => {
@@ -165,7 +172,8 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
     scopeSpans: resource.scopeSpans?.map((scope) => ({
       ...scope,
       spans: scope.spans?.filter((span) => !removed.has(span)).map((span) => ({
-        ...(scope.scope?.name === LIVEKIT_SCOPE ? inCommonTerms(span, cutOff) : span), parentSpanId: keptParent(span),
+        ...(scope.scope?.name === LIVEKIT_SCOPE ? inCommonTerms(span, cutOff) : span),
+        parentSpanId: scope.scope?.name === LIVEKIT_SCOPE && isCall(span) ? undefined : keptParent(span),
       })),
     })),
   }));

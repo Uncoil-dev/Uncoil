@@ -825,8 +825,29 @@ test("a caller who hangs up before the model's first word does not make the call
     step("tool", "session", "function_tool", { "gen_ai.tool.name": "look_up_price", "output.value": "39 euro" }),
     step("node", "session", "llm_node"),
     step("cut-off", "node", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
+    step("fallback-node", "session", "llm_node"),
+    step("fallback", "fallback-node", "llm_fallback_adapter"),
+    step("cut-off-too", "fallback", "llm_request", { ...request(), "gen_ai.response.finish_reasons": [] }),
   ]);
+  assert.match(`${sent["cut-off"].output} ${sent["cut-off-too"].output}`, /^No reply: .* No reply: /);
   assert.equal(classifyRun(Object.values(sent) as never, { status: "completed" }), null);
+});
+
+test("a request dropped as the caller hangs up does not hide a last answer that was a refusal", async () => {
+  const sent = await exportCall([
+    step("refused", "session", "llm_request", request("I'm sorry, I can't help with that.")),
+    step("dropped", "session", "llm_request", request(), { startTimeUnixNano: "1700000000500000000" }),
+  ]);
+  const label = classifyRun(Object.values(sent) as never, { status: "completed" });
+  assert.deepEqual([label?.type, label?.stepId], ["gave_up", "refused"]);
+});
+
+test("a call inside a job that only LiveKit Cloud is told about still ends its run", async () => {
+  const call = step("session", "job", "agent_session");
+  assert.equal((await exportCall([call])).session.spanType, "run_end");
+  g.__sent.length = 0;
+  const whole = await exportCall([call, step("job", undefined, "job_entrypoint")]);
+  assert.deepEqual([whole.job.spanType, whole.session?.spanType], ["run_end", undefined]);
 });
 
 test("the shutdown LiveKit reports after a call is no run of its own, unless something happened in it", async () => {

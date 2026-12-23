@@ -368,12 +368,13 @@ export const upsertRunsFromSpans = mutation({
   },
 });
 
-/** Runs that ended longer ago than this were marked late, for example because labelling was off, and are no news. */
+/** Runs that ended longer ago than this were marked late, for example because labelling was off. They count from their own time. */
 const FLAG_IS_NEWS_MS = 60 * 60_000;
 
 /**
  * Notes that the answers of these runs look wrong, once per run, so an alert rule can count them. A run that just ended
- * counts from now, because marking takes a few minutes and a short window would miss it. An older one counts from its own time.
+ * counts from now, because marking takes a few minutes and a short window would miss it. An older one
+ * counts from when it ended, so marking old runs sets off no rule whose window has passed.
  */
 export const markFlagged = mutation({
   args: { serverSecret: v.string(), projectId: v.id("projects"), runIds: v.array(v.string()) },

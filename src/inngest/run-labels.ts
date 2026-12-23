@@ -91,6 +91,8 @@ async function labelRow(projectId: string, run: RunToLabel, deps: LabelDeps) {
 const WRONG_ANSWER = new Set(["possible_wrong_answer", "claimed_without_doing"]);
 /** Runs reported in one call, so the write stays small. */
 const FLAG_BATCH = 25;
+/** A report that hangs is given up after this long, so it cannot hold back the labels. */
+const FLAG_TIMEOUT_MS = 10_000;
 
 /** Reported before the labels are saved: if that save fails, the runs are labelled again, and a second report changes nothing. */
 async function flagRows(rows: RunLabelRow[], flag: LabelDeps["flag"]) {
@@ -98,7 +100,12 @@ async function flagRows(rows: RunLabelRow[], flag: LabelDeps["flag"]) {
   for (let start = 0; flag && start < runIds.length; start += FLAG_BATCH) {
     const some = runIds.slice(start, start + FLAG_BATCH);
     // The labels matter more than the alert, so a report that fails twice does not stop them.
-    await flag(some).catch(() => flag(some)).catch((error) => console.error("Flagged runs could not be reported to alerts:", error));
+    const report = () => {
+      let timer: ReturnType<typeof setTimeout>;
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("No answer in time")), FLAG_TIMEOUT_MS); });
+      return Promise.race([flag(some), late]).finally(() => clearTimeout(timer));
+    };
+    await report().catch(report).catch((error) => console.error("Flagged runs could not be reported to alerts:", error));
   }
 }
 
@@ -157,7 +164,7 @@ export const labelRuns = inngest.createFunction(
         runs: (limit) => runsToLabel(projectId, limit),
         spans: (runId) => getSpansForRun(runId, projectId),
         save: insertRunLabels,
-        flag: (runIds) => getConvexClient().mutation(api.agentRuns.markFlagged, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: projectId as Id<"projects">, runIds }),
+        flag: async (runIds) => getConvexClient().mutation(api.agentRuns.markFlagged, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: projectId as Id<"projects">, runIds }),
         check: checkTinybirdHealth,
       });
       if (result.settled && event.data.steps !== undefined) await setStrings([[settledKey(projectId), String(event.data.steps)]], SETTLED_TTL_SECONDS);

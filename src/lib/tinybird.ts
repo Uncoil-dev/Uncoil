@@ -7,7 +7,7 @@ export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
 import { RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
-import { CALL_ENDING } from "./voice-calls/call-ending.ts";
+import { CALL_ENDING, TOLD_IT_WORKED } from "./voice-calls/call-ending.ts";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
@@ -921,6 +921,9 @@ export type ErrorGroup = {
 /** SQL for both ends of a long error text: a JSON body starts it and a traceback names its error last. */
 export const errorEnds = (text: string) => `if(lengthUTF8(${text}) > 8000, concat(substringUTF8(${text}, 1, 4000), '\\n', substringUTF8(${text}, -4000)), ${text})`;
 
+/** Goes first when a group's example is picked: a caller who was told it worked needs a call back, which one newer call without the claim must not hide. */
+const TOLD_CALLER = `endsWith(errorMessage, '${TOLD_IT_WORKED}')`;
+
 export const ERROR_GROUP_DEFAULT_LIMIT = 20;
 /** Most error groups one request can return, however many are asked for. */
 export const ERROR_GROUP_MAX_LIMIT = 100;
@@ -943,7 +946,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,
-      ${errorEnds("argMaxIf(errorMessage, createdAt, errorMessage != '')")} AS sample, argMax(runId, tuple(NOT runRecovered AND NOT runRunning, createdAt)) AS sampleRunId,
+      ${errorEnds(`argMaxIf(errorMessage, tuple(${TOLD_CALLER}, createdAt), errorMessage != '')`)} AS sample, argMax(runId, tuple(NOT runRecovered AND NOT runRunning, ${TOLD_CALLER}, createdAt)) AS sampleRunId,
       count() AS count, uniqExact(runId) AS traces, uniqExactIf(runId, runRecovered) AS recoveredTraces, uniqExactIf(runId, runRunning) AS runningTraces, uniqExactIf(endUserId, endUserId != '') AS users,
       min(createdAt) AS firstSeen, max(createdAt) AS lastSeen,
       argMinIf(release, createdAt, release != '') AS firstRelease, argMaxIf(release, createdAt, release != '') AS lastRelease, count() OVER () AS totalGroups

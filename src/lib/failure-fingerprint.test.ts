@@ -27,6 +27,7 @@ test("same cause with different ids, numbers and timestamps collides", () => {
 test("a failed phone call has one cause, whether or not the agent claimed it had worked", () => {
   const messages = ["Calendar token expired", "Calendar token expired. It never went through.", "Calendar token expired. The agent told the caller it was done."];
   expect(new Set(messages.map((m) => fp(m, "book_slot", "ToolFailed"))).size).toBe(1);
+  expect(fp("[REDACTED_SECRET] It never went through.")).toBe(fp("[REDACTED_SECRET]"));
   expect(fp("Slot taken. It never went through.", "book_slot", "ToolFailed")).not.toBe(fp(messages[1], "book_slot", "ToolFailed"));
 });
 

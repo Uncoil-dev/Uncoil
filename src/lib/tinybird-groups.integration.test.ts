@@ -6,6 +6,7 @@ import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
 import { costBreakdown, findSubjectRuns, getCostByUser, getDailyCosts, getRunSummary, listTraces, traceActivity, traceAgentPaths, traceAgentTable, traceGroupComparison, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
+import { suggestGroupFix } from "./error-group-fix";
 import { redactString } from "./redaction";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -69,11 +70,14 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     const project = "proj_one_cause_test";
     await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
     const messages = ["Calendar token expired", "Calendar token expired. It never went through.", "Calendar token expired. The agent told the caller it was done.", "Slot taken. It never went through."];
-    await insert(messages.map((err, i) => ({ run: `c${i}`, session: "", user: "", cost: 0, at: 5, type: "error", tool: "book_slot", err })), project);
+    await insert(messages.map((err, i) => ({ run: `c${i}`, session: "", user: "", cost: 0, at: [2, 3, 5, 6][i], type: "error", tool: "book_slot", err })), project);
     for (const [i, message] of messages.entries()) await run(`ALTER TABLE spans UPDATE errorMessage = '${message}' WHERE projectId = '${project}' AND runId = 'c${i}' SETTINGS mutations_sync = 2`);
     const { groups, total } = await traceErrorGroups(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 86_400_000), to: String(NOW + 60_000) }), NOW));
     expect(total).toBe(2);
     expect(groups.map((group) => group.traces)).toEqual([3, 1]);
+    // The newest calls made no claim, but one caller still believes it is booked.
+    expect(groups[0]).toMatchObject({ sampleRunId: "c2", sample: messages[2] });
+    expect(suggestGroupFix(groups[0])?.fix).toContain("Contact each affected caller");
   });
 
   const filters = (extra: Record<string, string> = {}) => parseGroupFilters(new URLSearchParams({ from: String(NOW - 90 * 86_400_000), to: String(NOW), ...extra }), NOW);

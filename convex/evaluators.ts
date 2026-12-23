@@ -12,6 +12,7 @@ import { labelVerdict } from "../src/lib/judge-agreement";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { hostedAiOn } from "../src/lib/hosted-ai";
 import { projectsWithHostedAi } from "./aiChecks";
+import { roleCanChange } from "./memberRoles";
 
 function orgId(identity: unknown) {
   const value = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id;
@@ -26,6 +27,12 @@ async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projec
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
+  return { identity, project };
+}
+/** For changes only: viewers and annotators are refused. */
+async function requireChange(ctx: MutationCtx, projectId: Id<"projects">) {
+  const { identity, project } = await requireProject(ctx, projectId);
+  if (!roleCanChange(project, identity)) throw new Error("Developer access required");
   return { identity };
 }
 
@@ -43,7 +50,7 @@ export const list = query({
 export const create = mutation({
   args: { projectId: v.id("projects"), name: v.string(), type: v.union(v.literal("code"), v.literal("llm_judge")), criteria: v.string() },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity } = await requireChange(ctx, args.projectId);
     const name = args.name.trim();
     const criteria = args.criteria.trim();
     if (!name || !criteria) throw new Error("Evaluator name and criteria are required");
@@ -57,7 +64,7 @@ export const create = mutation({
 export const setActive = mutation({
   args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators"), active: v.boolean() },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireChange(ctx, args.projectId);
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!evaluator || evaluator.projectId !== args.projectId) throw new Error("Evaluator not found");
     await ctx.db.patch(args.evaluatorId, { active: args.active, deactivatedAt: args.active ? undefined : Date.now(), updatedAt: Date.now() });
@@ -169,7 +176,7 @@ export const update = mutation({
     template: v.optional(v.union(v.literal("groundedness"), v.literal("toxicity"), v.literal("pii"), v.literal("jailbreak"), v.literal("prompt_injection"), v.literal("policy"), v.literal("looks_wrong"))),
   },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireChange(ctx, args.projectId);
     const triggerProblem = checkTrigger(args.trigger);
     if (triggerProblem) throw new Error(triggerProblem);
     const evaluator = await ctx.db.get(args.evaluatorId);

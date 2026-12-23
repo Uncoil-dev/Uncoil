@@ -1,5 +1,6 @@
 import { HOSTED_AI } from "@/lib/hosted-ai";
 import { describe, expect, it, vi } from "vitest";
+import { getFunctionName } from "convex/server";
 import { NextRequest } from "next/server";
 import { convexTest } from "convex-test";
 import type { api } from "../../../../../../convex/_generated/api";
@@ -91,5 +92,21 @@ describe("POST /api/experiments/run", () => {
     vi.unstubAllGlobals();
     expect(saved).toEqual(["The model connection's key was rejected. Check the key in Project settings.", "Provider request failed"]);
     own.current = null;
+  });
+
+  it("makes no model call when the person may not start the experiment", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    getAuthedConvexClient.mockResolvedValue({
+      query: async (ref: unknown) => (getFunctionName(ref as never) === "experiments:get" ? { experiment: {}, items: [{ _id: "i1", input: "Hi" }], promptVersion: { content: "Hi" } } : null),
+      mutation: async () => { throw new Error("Developer access required"); },
+    });
+    const response = await post({ projectId: "p1", experimentId: "x1" });
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

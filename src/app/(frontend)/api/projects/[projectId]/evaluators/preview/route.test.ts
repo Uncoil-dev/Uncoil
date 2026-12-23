@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 const mutation = vi.fn();
+const access = vi.hoisted(() => ({ canChange: true }));
 vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => null }));
-vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ mutation, query: vi.fn(async () => null) }) }));
+vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ mutation, query: vi.fn(async (_name: unknown, args: object) => ("jobSecret" in args ? null : access)) }) }));
 vi.mock("@/lib/tinybird", () => ({
   listTraces: async () => ({ rows: [{ runId: "r1", modelId: "gpt-4o", errorCount: 0, spanCount: 3, inputPreview: "hi", outputPreview: "{\"ok\":true}" }, { runId: "r2", modelId: "gpt-4o", errorCount: 1, spanCount: 3, inputPreview: "yo", outputPreview: "oops" }] }),
   traceStats: async () => ({ traces: 200, errors: 20 }),
@@ -47,5 +48,17 @@ describe("POST /api/projects/[projectId]/evaluators/preview", () => {
     const sent = model.mock.calls.map(([, init]) => JSON.parse(init.body).max_completion_tokens);
     expect(sent).toEqual([1000]);
     expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(1).fill(expect.objectContaining({ holdId: "h1", microUsd: 150 })));
+  });
+
+  it("refuses a role that cannot edit before any model call", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "k");
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    access.canChange = false;
+    const response = await post({ type: "llm_judge", criteria: "Be polite", trigger: { when: "failed" } });
+    access.canChange = true;
+    expect(response.status).toBe(403);
+    expect(model).not.toHaveBeenCalled();
+    expect(mutation).not.toHaveBeenCalled();
   });
 });

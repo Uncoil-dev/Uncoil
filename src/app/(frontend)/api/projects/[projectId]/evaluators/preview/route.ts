@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { estimateWeekly, pickPreviewRuns, PREVIEW_DAYS, type PreviewRun } from "@/lib/evaluator-preview";
 import { openOwnConnection } from "@/lib/own-connection";
 import { chatUrl } from "@/lib/project-llm";
@@ -21,6 +22,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { projectId } = await params;
   const denied = await denyProjectAccess(request, projectId);
   if (denied) return denied;
+  const convex = await getAuthedConvexClient();
+  const readOnly = await denyWithoutEditAccess(convex, projectId, "Your role can read evaluators but not try one out. Ask a developer or an admin in your workspace.");
+  if (readOnly) return readOnly;
   let body: Body;
   try { body = await request.json() as Body; } catch { return NextResponse.json({ error: "Invalid JSON body" }, { status: 422 }); }
   const criteria = typeof body.criteria === "string" ? body.criteria.trim() : "";
@@ -36,7 +40,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const matching = pickPreviewRuns(rows, body.trigger, 50);
   const share = rows.length ? matching.length / rows.length : 0;
   const sampleRate = Math.min(Math.max(Number(body.sampleRate ?? 1) || 1, 0), 1);
-  const convex = await getAuthedConvexClient();
   const { own, stop } = judge ? await openOwnConnection(convex, projectId) : { own: null };
   if (stop) return stop;
   const estimate = estimateWeekly({ weeklyRuns: Math.round(stats.traces * (body.trigger?.when === "failed" ? stats.errors / Math.max(stats.traces, 1) : 1) * (body.trigger?.modelContains ? share : 1)), recent: matching, trigger: body.trigger, sampleRate, judge, model: body.model, ownKey: Boolean(own) });

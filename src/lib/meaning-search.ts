@@ -77,7 +77,7 @@ export function rankByMeaning<T extends { vector: number[] }>(query: number[], i
     .slice(0, top);
 }
 
-/** The embedding work for some texts as one planned call, for the free AI budget. */
+/** The embedding work for some texts as one planned call, for the AI budget. */
 export function embeddingCall(texts: string[]): AiCall {
   return { model: EMBEDDING_MODEL, input: texts, maxOutputTokens: 0, price: { inputPerM: EMBEDDING_USD_PER_M_TOKENS, outputPerM: 0 } };
 }
@@ -94,7 +94,7 @@ export async function embedTexts(apiKey: string, texts: string[], fetchImpl: typ
       body: JSON.stringify({ model: EMBEDDING_MODEL, dimensions: EMBEDDING_DIMENSIONS, input }),
       signal: AbortSignal.timeout(20_000),
     });
-    if (!response.ok) throw new Error(`Embedding request failed: ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`Embedding request failed: ${response.status}`), { status: response.status });
     const data = (await response.json()) as { data?: Array<{ index: number; embedding: number[] }>; usage?: { prompt_tokens?: number } };
     inputTokens = inputTokens === undefined || typeof data.usage?.prompt_tokens !== "number" ? undefined : inputTokens + data.usage.prompt_tokens;
     const rows = [...(data.data ?? [])].sort((a, b) => a.index - b.index);

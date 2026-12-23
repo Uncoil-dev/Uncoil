@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ALERT_METRICS, failureReply, metricLabel, partialReply, partialThinking, buildAssistantPrompt, describeAction, findByName, parseAssistantReply, sanitizeContext, sanitizeTurns, TOOL_RISK, tracingHref, validateAction } from "./assistant.ts";
+import { ALERT_METRICS, chatContinues, failureReply, metricLabel, partialReply, partialThinking, buildAssistantPrompt, describeAction, findByName, parseAssistantReply, sanitizeContext, sanitizeTurns, TOOL_RISK, tracingHref, validateAction } from "./assistant.ts";
 
 test("reads a plain JSON reply with an action", () => {
   const out = parseAssistantReply('```json\n{"reply":"Making it.","action":{"tool":"create_project","args":{"name":"  Support bot "}}}\n```');
@@ -91,10 +91,8 @@ test("reads the reasoning and the reply from half-written output", () => {
 });
 
 test("failure replies say plainly why the assistant could not answer", () => {
-  assert.equal(failureReply(true, true), "I'm busy right now. Try again in a minute.");
-  assert.equal(failureReply(true, false), "I'm busy right now. Try again in a minute.");
-  assert.equal(failureReply(false, true), "I couldn't reach the AI just now. Try again in a moment.");
-  assert.equal(failureReply(false, false), "The assistant isn't switched on for this workspace yet.");
+  assert.equal(failureReply(true), "Your AI connection didn't answer. Try again in a moment.");
+  assert.match(failureReply(false), /problem on our side, not your limit/);
 });
 
 test("every alert metric has its own plain label", () => {
@@ -119,4 +117,14 @@ test("a chat about a run drops every action, whatever the reply says", () => {
   const bare = parseAssistantReply('{"action":{"tool":"open_page","args":{"page":"billing"}}}', false);
   assert.equal(bare.action, null);
   assert.doesNotMatch(bare.reply, /billing|open_page/);
+});
+
+test("a general chat is only continued in the project it started in", () => {
+  assert.equal(chatContinues({ aboutRun: false, project: "a" }, "a"), true);
+  assert.equal(chatContinues({ aboutRun: false, project: null }, null), true);
+  assert.equal(chatContinues({ aboutRun: false, project: "a" }, "b"), false);
+  assert.equal(chatContinues({ aboutRun: false, project: "a" }, null), false);
+  assert.equal(chatContinues({ aboutRun: false, project: null }, "b"), false);
+  assert.equal(chatContinues({ aboutRun: false }, null), false);
+  assert.equal(chatContinues({ aboutRun: true, project: null }, "b"), true);
 });

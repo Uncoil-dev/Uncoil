@@ -27,7 +27,7 @@ export interface WhatIfResult {
 }
 
 /** Cheaper models from different providers, in the order they are offered. Retired ones are skipped. */
-const CANDIDATE_IDS = ["gpt-6-luna", "gpt-4o-mini", "claude-haiku-5-5", "gemini-2.5-flash-lite", "gemini-2.5-flash"];
+const CANDIDATE_IDS = ["gpt-6-luna", "claude-haiku-5-5", "gemini-2.5-flash-lite", "gemini-2.5-flash"];
 
 /**
  * Re-prices the token counts of a run's model calls on a few cheaper models.

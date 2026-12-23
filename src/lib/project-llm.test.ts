@@ -25,7 +25,7 @@ register("data:text/javascript," + encodeURIComponent(hooks));
 
 const g = globalThis as unknown as { __decrypts: unknown[][]; __decryptError: unknown };
 g.__decrypts = [];
-const { chatUrl, connectionKey, getProjectLlm } = await import("./project-llm.ts");
+const { ConnectionNotCheckedError, chatUrl, connectionKey, getProjectLlm } = await import("./project-llm.ts");
 
 type Client = Parameters<typeof getProjectLlm>[0];
 const fakeClient = (query: (...args: unknown[]) => Promise<unknown>) => ({ query }) as unknown as Client;
@@ -63,12 +63,10 @@ test("chatUrl strips trailing slashes before appending the path", () => {
   assert.equal(chatUrl("https://a.test/v1///"), "https://a.test/v1/chat/completions");
 });
 
-test("getProjectLlm returns null without querying when no key is configured", async () => {
+test("getProjectLlm refuses a saved connection when the server has no key to open it", async () => {
   delete process.env.UNCOIL_CONNECTION_KEY;
-  let called = false;
-  const result = await getProjectLlm(fakeClient(async () => { called = true; return secret; }), "p1");
-  assert.equal(result, null);
-  assert.equal(called, false);
+  assert.equal(await getProjectLlm(fakeClient(async () => null), "p1"), null);
+  await assert.rejects(getProjectLlm(fakeClient(async () => secret), "p1"), /The problem is on our side/);
 });
 
 test("getProjectLlm returns null when the project has no default connection", async () => {
@@ -90,22 +88,20 @@ test("getProjectLlm keeps a null default model", async () => {
   assert.equal(result?.model, null);
 });
 
-test("getProjectLlm swallows query failures and warns", async () => {
-  const result = await getProjectLlm(fakeClient(async () => { throw new Error("boom"); }), "p1");
-  assert.equal(result, null);
+test("getProjectLlm stops, without the raw error, when the lookup fails", async () => {
+  await assert.rejects(getProjectLlm(fakeClient(async () => { throw new Error("boom"); }), "p1"), (error: Error) => error instanceof ConnectionNotCheckedError && /couldn't check/.test(error.message) && !error.message.includes("boom"));
   assert.deepEqual(warnings[0], ["Project model connection could not be used:", "boom"]);
 });
 
-test("getProjectLlm swallows decrypt failures, including non-Error throws", async () => {
+test("getProjectLlm stops when the saved key can't be opened, including non-Error throws", async () => {
   g.__decryptError = "bad-cipher";
-  const result = await getProjectLlm(fakeClient(async () => secret), "p1");
-  assert.equal(result, null);
+  await assert.rejects(getProjectLlm(fakeClient(async () => secret), "p1"), (error: Error) => !(error instanceof ConnectionNotCheckedError) && /can't open its key/.test(error.message));
   assert.equal(warnings[0][1], "bad-cipher");
 });
 
-test("getProjectLlm refuses stored addresses that are not public https, without decrypting", async () => {
-  for (const baseUrl of ["http://llm.example.test/v1", "https://169.254.169.254/latest", "https://localhost/v1", "https://10.0.0.5/v1", "https://db.internal/v1", "not a url"]) {
-    assert.equal(await getProjectLlm(fakeClient(async () => ({ ...secret, baseUrl })), "p1"), null, baseUrl);
+test("getProjectLlm stops at stored addresses that are not public https, without decrypting", async () => {
+  for (const baseUrl of ["http://llm.example.test/v1", "https://169.254.169.254/latest", "https://localhost./v1", "https://10.0.0.5/v1", "https://db.internal./v1", "https://10.0.0.5.nip.io/v1", "not a url"]) {
+    await assert.rejects(getProjectLlm(fakeClient(async () => ({ ...secret, baseUrl })), "p1"), /can't call its address/, baseUrl);
   }
   assert.equal(g.__decrypts.length, 0);
 });

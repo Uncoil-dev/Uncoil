@@ -25,6 +25,7 @@ export default defineSchema({
     aiCheckLevel: v.optional(v.number()), // extra AI checks per month bought on top of a paid plan (one of AI_CHECK_LEVELS)
     aiCheckLevelSubscriptionId: v.optional(v.string()), // the Stripe subscription that pays for aiCheckLevel, separate from the plan's
     aiCheckLevelEventAt: v.optional(v.number()), // Stripe event time of the last level change applied, so late events are dropped
+    hostedAi: v.optional(v.object({ provider: v.string(), by: v.string(), at: v.number() })), // who agreed to AI on Uncoil's key, when, and for which AI (HOSTED_AI.id); unset means off
     aiCheckAlertsOff: v.optional(v.boolean()), // owner turned off the AI check emails at 80% and at zero
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
@@ -965,6 +966,8 @@ export default defineSchema({
     // What the project's own prompts cost that day in millionths of a dollar, including open reservations; see FREE_DAILY_AI_USD.
     promptsMicroUsd: v.optional(v.number()),
     testsMicroUsd: v.optional(v.number()),
+    // Checks given back that day after a call that may have cost Uncoil money although no answer came; see UNANSWERED_CHECKS_PER_DAY.
+    returned: v.optional(v.number()),
   })
     .index("by_projectId_and_day", ["projectId", "day"])
     .index("by_ownerId_and_day", ["ownerId", "day"]),
@@ -992,6 +995,8 @@ export default defineSchema({
     projectId: v.id("projects"),
     checks: v.number(),
     remaining: v.number(),
+    kept: v.optional(v.number()), // set by a refund: how many of the checks the kept part of the payment covers
+    owed: v.optional(v.number()), // checks used beyond `kept` at the refund; a check given back pays this off before it can be used again
     createdAt: v.number(),
     expiresAt: v.number(),
     stripeCheckoutSessionId: v.optional(v.string()),
@@ -1001,18 +1006,36 @@ export default defineSchema({
     .index("by_stripeCheckoutSessionId", ["stripeCheckoutSessionId"])
     .index("by_stripePaymentIntentId", ["stripePaymentIntentId"]),
 
-  // What free AI use on Uncoil's model key has cost per UTC month, in millionths of a dollar, including open reservations.
+  // What all AI use on Uncoil's model key has cost per UTC month, in millionths of a dollar, including open reservations.
   aiCheckBudget: defineTable({
     month: v.string(),
     microUsd: v.optional(v.number()),
+    failures: v.optional(v.number()), // server errors of the AI service in a row, across all projects
+    downUntil: v.optional(v.number()), // no calls until then, after several of those
+    returnedMicroUsd: v.optional(v.number()), // no longer written; rows from an earlier version can still have it
     used: v.optional(v.number()), // a count of checks, on months from before the budget was kept in money
   }).index("by_month", ["month"]),
 
-  // Money set aside for free AI calls that are still running. The row goes when the real cost is known.
+  // How much of that month each account has used: the project owner's id, or "site" for the chat on the public website.
+  aiAccountBudget: defineTable({
+    month: v.string(),
+    account: v.string(),
+    microUsd: v.number(),
+  }).index("by_month_and_account", ["month", "account"]),
+
+  // AI calls that are still running: the money set aside for them, and the AI check to give back when no answer comes.
+  // The row goes when the call ends, so a call is settled and a check given back only once.
   aiBudgetHolds: defineTable({
     month: v.string(),
     microUsd: v.number(),
+    account: v.optional(v.string()), // whose share it counts toward; unset on calls that began before shares
     daily: v.optional(v.object({ projectId: v.id("projects"), day: v.string(), use: v.union(v.literal("prompts"), v.literal("tests")) })), // set when the call also counts toward that project's day
+    check: v.optional(v.object({
+      projectId: v.id("projects"),
+      day: v.string(),
+      kind: v.union(v.literal("judge"), v.literal("tests")),
+      from: v.union(v.literal("free"), v.literal("month"), v.literal("unlimited"), v.id("aiCheckTopups")), // where the check was taken from
+    })),
   }),
 
   evaluationMonitors: defineTable({

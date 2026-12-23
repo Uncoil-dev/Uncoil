@@ -4,6 +4,8 @@
  * and the browser runs it with the person's own sign-in (so it can never do more than they can).
  */
 
+import { AI_DOWN_MESSAGE } from "./ai-answer.ts";
+
 export type ActionRisk = "none" | "careful" | "danger";
 
 export const ASSISTANT_PAGES = {
@@ -345,8 +347,17 @@ export function partialThinking(raw: string): string {
 }
 
 /** What to tell the person when the AI could not answer. */
-export function failureReply(busy: boolean, configured: boolean) {
-  return busy ? "I'm busy right now. Try again in a minute." : configured ? "I couldn't reach the AI just now. Try again in a moment." : "The assistant isn't switched on for this workspace yet.";
+export function failureReply(ownConnection: boolean) {
+  return ownConnection ? "Your AI connection didn't answer. Try again in a moment." : AI_DOWN_MESSAGE;
+}
+
+/**
+ * What an earlier conversation may add to the next question. A chat about a run stays with that run's project. Any other
+ * chat belongs to the project it started in (null: no project open), because each project has its own AI: in another
+ * project nothing of it is sent along. A chat saved before this was recorded has no `project` and is never continued.
+ */
+export function chatContinues(chat: { aboutRun: boolean; project?: string | null }, openProject: string | null): boolean {
+  return chat.aboutRun || chat.project === openProject;
 }
 
 /** Finds a project by name: exact (any case) first, then a single partial match. Never guesses between several. */

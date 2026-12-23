@@ -1,6 +1,14 @@
 /** Auto-scoring rules: which incoming steps an evaluator grades, and what an AI grade costs. Pure, so it is easy to test. */
 
+import { modelReplacement } from "../src/lib/llm-providers.ts";
+
 export const JUDGE_MODELS = [
+  { id: "gpt-6-luna", label: "GPT-6 Luna", inputPerToken: 0.0000001, outputPerToken: 0.0000005 },
+  { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", inputPerToken: 0.0000002, outputPerToken: 0.0000012 },
+] as const;
+
+/** Saved checks may still name these. They can't be picked for a new check, because OpenAI switches them off. */
+const OLD_JUDGE_MODELS = [
   { id: "gpt-4o-mini", label: "GPT-4o mini", inputPerToken: 0.00000015, outputPerToken: 0.0000006 },
   { id: "gpt-4.1-mini", label: "GPT-4.1 mini", inputPerToken: 0.0000004, outputPerToken: 0.0000016 },
 ] as const;
@@ -36,8 +44,22 @@ export const WHEN_LABELS: Record<RuleWhen, string> = {
   run_end: "Only the end of a run",
 };
 
+/** Longest rule or rubric. It is sent with every call, so its length is part of what a check costs. */
+export const MAX_CRITERIA_LENGTH = 20_000;
+
 export function judgeModel(id: string | undefined) {
-  return JUDGE_MODELS.find((model) => model.id === id?.trim());
+  return [...JUDGE_MODELS, ...OLD_JUDGE_MODELS].find((model) => model.id === id?.trim());
+}
+
+/** What to tell the owner of a check whose saved judge model is being switched off, or null. */
+export function judgeModelNotice(id: string | undefined, now = Date.now()) {
+  const old = judgeModel(id);
+  const next = old && modelReplacement(old.id);
+  if (!old || !next) return null;
+  const to = judgeModel(next.to)?.label ?? next.to;
+  return now >= next.from
+    ? `This check now uses ${to}, because OpenAI switched off ${old.label}. Grades can differ a little from before.`
+    : `OpenAI switches off ${old.label} on January 14, 2027. The day before, this check moves to ${to} by itself. Grades can differ a little after that.`;
 }
 
 export function judgeCost(modelId: string, inputTokens: number, outputTokens: number) {
@@ -102,9 +124,25 @@ export class JudgeKeyMissingError extends Error {
   }
 }
 
-/** A grade that never ran for lack of a key is recorded as skipped; any other failure is an error. */
+/** Raised when Uncoil's own AI gave no grade. That says nothing about the run, so it must not count as a failed one. */
+export class JudgeNoAnswerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JudgeNoAnswerError";
+  }
+}
+
+/** The project has its own model connection and it can't be used, so the step's text goes nowhere. */
+export class OwnConnectionUnusableError extends Error {
+  constructor() {
+    super("This project's own AI connection can't be used, so this AI check was skipped and nothing was sent. Test the connection in Project settings, under LLM Connections.");
+    this.name = "OwnConnectionUnusableError";
+  }
+}
+
+/** A grade that never ran, for lack of a key, of a usable connection or of an answer from Uncoil's AI, is recorded as skipped; any other failure is an error. */
 export function gradeFailureStatus(error: unknown): "skipped" | "error" {
-  return error instanceof JudgeKeyMissingError ? "skipped" : "error";
+  return error instanceof JudgeKeyMissingError || error instanceof JudgeNoAnswerError || error instanceof OwnConnectionUnusableError ? "skipped" : "error";
 }
 
 /** The judge instructions for a built-in check template. */

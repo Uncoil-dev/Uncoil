@@ -7,8 +7,9 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
+import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, judgeModelNotice, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
+import { HostedAiNotice } from "../hosted-ai-switch";
 import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
@@ -131,6 +132,7 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
         <button type="button" onClick={() => { setCreating(true); setEditing(false); update({ id: "" }); }} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New evaluator</button>
       </header>
       {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-3 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
+      {(rows ?? []).some((row) => row.evaluator.type === "llm_judge" && row.evaluator.active) ? <div className="mx-4 mt-3 empty:hidden"><HostedAiNotice projectId={projectId} /></div> : null}
       <div className="relative flex min-h-0 flex-1">
         <main className="min-w-0 flex-1 overflow-auto">
           {rows === undefined ? (
@@ -215,7 +217,7 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
             <dt className="text-[#6B7380]">Checks</dt><dd>{config.target === "trace" ? "Whole traces" : config.target === "span" ? "Single steps" : "Dataset items"}</dd>
             <dt className="text-[#6B7380]">Gives</dt><dd>{{ boolean: "Pass or fail", numeric: `A number${config.minScore !== undefined || config.maxScore !== undefined ? ` (${config.minScore ?? 0} to ${config.maxScore ?? 1})` : ""}`, categorical: `A category${config.categories?.length ? ` (${config.categories.join(", ")})` : ""}`, text: "Text" }[config.scoreType]}</dd>
             <dt className="text-[#6B7380]">Auto-scoring</dt><dd>{config.enabledOnline ? `Grades ${ruleSummary(config)}` : "Only when run by hand or from an experiment"}</dd>
-            {config.model ? <><dt className="text-[#6B7380]">Judge model</dt><dd className="font-mono">{config.model}</dd></> : null}
+            {config.model ? <><dt className="text-[#6B7380]">Judge model</dt><dd><span className="font-mono">{config.model}</span>{judgeModelNotice(config.model) ? <span className="mt-1 block text-[11px] text-[#8B93A1]">{judgeModelNotice(config.model)}</span> : null}</dd></> : null}
             <dt className="text-[#6B7380]">Version</dt><dd className="font-mono">v{config.version}</dd>
           </dl>
         ) : <p className="text-xs text-[#6B7380]">This evaluator has no saved settings yet, so it only runs when called by hand.</p>}
@@ -258,17 +260,17 @@ const DAY_CHOICES = [1, 7, 30] as const;
 function PastRuns({ projectId, evaluatorId }: { projectId: string; evaluatorId: string }) {
   const [days, setDays] = useState<number>(7);
   const [plan, setPlan] = useState<BackfillPlan | null>(null);
-  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number } | null>(null);
+  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number; note?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function call(confirm: boolean) {
     setBusy(true); setError(null);
     try {
       const response = await fetch(`/api/projects/${projectId}/evaluators/${evaluatorId}/backfill`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ days, confirm }) });
-      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; error?: string };
+      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; note?: string; error?: string };
       if (!response.ok || !data.plan) throw new Error(data.error ?? "Could not count past runs.");
       setPlan(data.plan);
-      setOutcome(confirm ? data.result ?? null : null);
+      setOutcome(confirm && data.result ? { ...data.result, note: data.note } : null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not count past runs."); } finally { setBusy(false); }
   }
   return (
@@ -288,6 +290,7 @@ function PastRuns({ projectId, evaluatorId }: { projectId: string; evaluatorId: 
         </div>
       ) : null}
       {outcome ? <p className="mt-2 text-xs text-[#5BE3A0]" role="status">Graded {outcome.graded}{outcome.failed ? `, ${outcome.failed} could not be graded` : ""}{outcome.skipped ? `, ${outcome.skipped} skipped` : ""}. Results show in Recent runs and on each trace.</p> : null}
+      {outcome?.note ? <p className="mt-2 text-xs text-[#F4D44D]" role="alert">{outcome.note} It stopped early: count the runs again later to grade the rest.</p> : null}
       {error ? <p className="mt-2 text-xs text-[#FF8A8A]" role="alert">{error}</p> : null}
     </div>
   );
@@ -320,6 +323,8 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
   const [template, setTemplate] = useState<Template | "">(config?.template ?? "");
   const [scoreType, setScoreType] = useState<"boolean" | "numeric">(config?.scoreType === "numeric" ? "numeric" : "boolean");
   const [model, setModel] = useState(config?.model ?? JUDGE_MODELS[0].id);
+  const savedJudge = judgeModel(config?.model);
+  const judgeChoices = savedJudge && !JUDGE_MODELS.some((item) => item.id === savedJudge.id) ? [...JUDGE_MODELS, savedJudge] : JUDGE_MODELS;
   const [when, setWhen] = useState<RuleWhen>(config?.trigger?.when ?? "every");
   const [modelContains, setModelContains] = useState(config?.trigger?.modelContains ?? "");
   const [dailyLimit, setDailyLimit] = useState(config?.trigger?.dailyLimit ? String(config.trigger.dailyLimit) : "");
@@ -370,7 +375,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
           <label className="grid gap-1 text-[11px] text-[#8B93A1]">Rubric<textarea value={criteria} onChange={(event) => setCriteria(event.target.value)} rows={5} placeholder="Describe what a good answer looks like and when to give a low score." className={`${field} resize-y p-2 leading-5`} /></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-[11px] text-[#8B93A1]">Gives<select value={scoreType} onChange={(event) => setScoreType(event.target.value as "boolean" | "numeric")} className={`${field} h-8`}><option value="boolean">Pass or fail</option><option value="numeric">A number from 0 to 1</option></select></label>
-            <label className="grid gap-1 text-[11px] text-[#8B93A1]">Judge model<select value={model} onChange={(event) => setModel(event.target.value)} className={`${field} h-8 font-mono`}>{JUDGE_MODELS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+            <label className="grid gap-1 text-[11px] text-[#8B93A1]">Judge model<select value={model} onChange={(event) => setModel(event.target.value)} className={`${field} h-8 font-mono`}>{judgeChoices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>{judgeModelNotice(model) ? <span>{judgeModelNotice(model)}</span> : null}</label>
           </div>
         </>
       )}

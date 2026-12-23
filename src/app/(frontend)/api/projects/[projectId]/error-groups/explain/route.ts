@@ -3,8 +3,9 @@ import type { Id } from "convex/_generated/dataModel";
 import { NextResponse, type NextRequest } from "next/server";
 import type { AskSpan } from "@/lib/ask-ai";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { explainOnce, ownModel } from "@/lib/explain-model";
+import { explainOnce } from "@/lib/explain-model";
 import { GROUP_EXPLAIN_SYSTEM, groupExplainPrompt, readGroupExplanation, safeGroupExplanation } from "@/lib/group-explain";
+import { openOwnConnection } from "@/lib/own-connection";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { getSpansForRun } from "@/lib/tinybird";
 
@@ -38,7 +39,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const spans = (await getSpansForRun(runId, projectId).catch(() => [])) as AskSpan[];
   if (!spans.length) return NextResponse.json({ error: "That example run has no steps to read yet." }, { status: 404 });
 
-  const reply = await explainOnce(convex, projectId, await ownModel(convex, projectId), { label: "Error group explanation", system: GROUP_EXPLAIN_SYSTEM, user: groupExplainPrompt(group, spans) });
+  const { own, stop } = await openOwnConnection(convex, projectId);
+  if (stop) return stop;
+  const reply = await explainOnce(convex, projectId, own, { label: "Error group explanation", system: GROUP_EXPLAIN_SYSTEM, user: groupExplainPrompt(group, spans), readable: (text) => readGroupExplanation(text, group) !== null });
   if ("status" in reply) return NextResponse.json(reply.body, { status: reply.status });
 
   const explanation = readGroupExplanation(reply.text, group);

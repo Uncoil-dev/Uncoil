@@ -1,13 +1,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 // Only the session, Convex, storage and the model call are replaced. The route and the evidence check run as written.
-const state = vi.hoisted(() => ({ run: true, checksLeft: 50, modelCalls: 0, reply: "", seen: new Map<string, number>(), cache: new Map<string, unknown>(), redis: true, own: false, spans: [] as object[] }));
+const state = vi.hoisted(() => ({ run: true, checksLeft: 50, modelCalls: 0, reply: "", seen: new Map<string, number>(), cache: new Map<string, unknown>(), redis: true, own: false, ownBroken: false, aiOff: false, spans: [] as object[] }));
 
 vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => null }));
 vi.mock("convex/_generated/api", () => ({ api: { agentRuns: { getByRunIdForViewer: "run" }, evaluators: { startAi: "start" }, freeAiBudget: { settle: "settle" } } }));
-vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query: async () => (state.run ? { runId: "r" } : null), mutation: async () => (state.checksLeft-- > 0 ? { ok: true, holdId: null } : { ok: false, reason: "checks" }) }) }));
+vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query: async () => (state.run ? { runId: "r" } : null), mutation: async () => (state.aiOff ? { ok: false, reason: "off" } : state.checksLeft-- > 0 ? { ok: true, free: false, holdId: null } : { ok: false, reason: "checks" }) }) }));
 vi.mock("@/lib/tinybird", () => ({ getSpansForRun: async () => state.spans }));
-vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => (state.own ? { provider: "openai", model: null, baseUrl: "https://example.test/v1", apiKey: "k" } : null), chatUrl: () => "" }));
+vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => { if (state.ownBroken) throw new Error("Your own AI connection can't be used."); return (state.own ? { provider: "openai", model: null, baseUrl: "https://example.test/v1", apiKey: "k" } : null); }, chatUrl: () => "" }));
 vi.mock("@/lib/llm-chain", () => ({ chainCalls: () => [], completeWithFallback: async () => { state.modelCalls++; return { text: state.reply }; } }));
 vi.mock("@/lib/redis-cache", () => ({
   consumeRateLimit: async (key: string, _: number, limit: number) => {
@@ -34,7 +34,7 @@ const steps = (message = "refund of $4200.00 is more than the $42.00 paid") => [
 beforeEach(() => {
   process.env.UNCOIL_RUN_CAUSE_AUTO = "1";
   process.env.UNCOIL_RUN_CAUSE_PROJECTS = "p0, p1";
-  Object.assign(state, { run: true, checksLeft: 50, modelCalls: 0, redis: true, own: false, spans: steps(), reply: 'step: s1\nquote: "total":4200\ncause: The total is in cents.' });
+  Object.assign(state, { run: true, checksLeft: 50, modelCalls: 0, redis: true, own: false, ownBroken: false, aiOff: false, spans: steps(), reply: 'step: s1\nquote: "total":4200\ncause: The total is in cents.' });
   state.seen.clear();
   state.cache.clear();
 });
@@ -76,6 +76,20 @@ it("spends nothing on opening a run when Redis is down or the project pays for i
   state.own = true;
   expect((await post()).body).toEqual({ ask: true });
   expect([state.modelCalls, state.checksLeft]).toEqual([0, 50]);
+});
+
+it("sends nothing to Uncoil's model when the project's own connection can't be used", async () => {
+  state.ownBroken = true;
+  expect((await post()).body).toEqual({ ask: true });
+  expect(await post("r1", { stepId: "refund", ask: true })).toEqual({ status: 409, body: { error: "Your own AI connection can't be used." } });
+  expect([state.modelCalls, state.checksLeft]).toEqual([0, 50]);
+});
+
+it("sends nothing while Uncoil's AI is off, and only says so to someone who asks", async () => {
+  state.aiOff = true;
+  expect((await post()).body).toEqual({ ask: true });
+  expect((await post("r1", { stepId: "refund", ask: true })).status).toBe(403);
+  expect(state.modelCalls).toBe(0);
 });
 
 it("answers not enough evidence without a model call when the earlier steps recorded nothing", async () => {

@@ -40,12 +40,12 @@ describe("POST /api/projects/[projectId]/evaluators/preview", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const model = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true }) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }));
     vi.stubGlobal("fetch", model);
-    mutation.mockResolvedValue({ ok: true, holdId: "h1" });
+    mutation.mockResolvedValue({ ok: true, free: true, holdId: "h1" });
     await post({ type: "llm_judge", criteria: "Be polite", trigger: { when: "failed" } });
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
-    const sent = model.mock.calls.map(([, init]) => JSON.parse(init.body).max_tokens);
+    const sent = model.mock.calls.map(([, init]) => JSON.parse(init.body).max_completion_tokens);
     expect(sent).toEqual([1000]);
-    expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(1).fill(expect.objectContaining({ holdId: "h1", microUsd: 210 })));
+    expect(settle.mock.calls.map(([, args]) => args)).toEqual(Array(1).fill(expect.objectContaining({ holdId: "h1", microUsd: 150 })));
   });
 });

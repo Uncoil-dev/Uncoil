@@ -7,6 +7,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { PROVIDER_PRESETS, presetFor } from "@/lib/llm-providers";
 import { CONNECT_PROMPT, NO_PLAN_SIGN_IN, claudeCodeLink, gradePrompt } from "@/lib/own-plan-grading";
+import { HostedAiSettings } from "./hosted-ai-switch";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label } from "./settings-kit";
 
 const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
@@ -81,6 +82,8 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
 
   return (
     <div className="uncoil-settings-panel grid gap-5">
+      <HostedAiSettings projectId={projectId} />
+
       <section className={`${card} p-6`}>
         <PanelHeading kicker="Project settings / Providers" title="Bring your own model key.">
           Sign in with OpenRouter, or paste a key from OpenAI, Anthropic, Google, xAI Grok, OpenCode or any OpenAI-compatible service. AI judges and experiments in this project then run on your key and your bill, not ours. The default connection is the one used.

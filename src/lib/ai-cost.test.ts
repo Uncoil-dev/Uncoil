@@ -50,7 +50,8 @@ function sources(dir: string): string[] {
 
 it("every file that calls a model on Uncoil's key reserves its cost first", () => {
   const paid = /completeWithFallback\(|streamWithFallback\(|embedTexts\(|https:\/\/api\.(openai|anthropic)\.com\/v1\/(chat|messages|embeddings)/;
-  const callers = [...sources(join(process.cwd(), "src/app")).filter((path) => path.endsWith("route.ts")), ...sources(join(process.cwd(), "src/lib")).filter((path) => !/(llm-chain|meaning-search)\.ts$/.test(path))].filter((path) => paid.test(readFileSync(path, "utf8")));
+  // ai-probe asks one fixed question of a few tokens, at most once a minute, so it has nothing to reserve.
+  const callers = [...sources(join(process.cwd(), "src/app")).filter((path) => path.endsWith("route.ts")), ...sources(join(process.cwd(), "src/lib")).filter((path) => !/(llm-chain|meaning-search|ai-probe)\.ts$/.test(path))].filter((path) => paid.test(readFileSync(path, "utf8")));
   expect(callers.length).toBeGreaterThanOrEqual(11);
   expect(callers.filter((path) => !/startAi\(/.test(readFileSync(path, "utf8")))).toEqual([]);
 });

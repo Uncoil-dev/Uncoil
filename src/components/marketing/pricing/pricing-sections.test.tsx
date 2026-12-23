@@ -68,9 +68,10 @@ describe("pricing page", () => {
     expect(calc).toContain(t.getPlan("Pro"));
   });
 
-  it("states each plan's AI checks and the prepaid prices from the billing constants", () => {
+  it("states each plan's AI checks from the billing constants, and offers none for sale while sales are off", () => {
     const checks = renderToStaticMarkup(createElement(PricingChecks));
-    for (const text of ["50", "2,000", "5,000", "5,000 for $5", "10,000 for $10", "70,000 for $50"]) expect(checks).toContain(text);
+    for (const text of ["50", "2,000", "5,000"]) expect(checks).toContain(text);
+    expect(checks).not.toMatch(/Top-ups|Monthly level|for \$/);
   });
 
   it("ends on a plan pick whose button starts free, with the builder's ways to reach him", () => {

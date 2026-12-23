@@ -1,16 +1,17 @@
+import { HOSTED_AI } from "../src/lib/hosted-ai";
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { FREE_AI_CHECKS_PER_DAY, FREE_AI_BUDGET_USD_PER_MONTH, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
+import { FREE_AI_CHECKS_PER_DAY, AI_BUDGET_USD_PER_MONTH, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
 
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
   const [projectId, otherProjectId] = await t.run(async (ctx) => [
-    await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
-    await ctx.db.insert("projects", { name: "Other", clerkOrgId: "org-two", clerkUserId: "someone" }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Other", clerkOrgId: "org-two", clerkUserId: "someone" }),
   ]);
   return {
     t,
@@ -78,7 +79,7 @@ test("callers outside the project cannot read or change an evaluator", async () 
 async function onlineJudgeProject(planTier: "free" | "pro", gradedToday: number) {
   const t = convexTest(schema, modules);
   const projectId = await t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "Judged", clerkOrgId: "org", clerkUserId: "owner", planTier });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Judged", clerkOrgId: "org", clerkUserId: "owner", planTier });
     const now = Date.now();
     const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Polite", type: "llm_judge", criteria: "Answer is polite", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
     await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 1, config: { target: "span", scoreType: "numeric", sampleRate: 1, enabledOnline: true }, createdBy: "owner", createdAt: now });
@@ -144,8 +145,8 @@ test("sending the same step again does not call the AI judge a second time", asy
 test("test-set runs and test grades share the Free project's daily AI checks, and paid projects are not limited", async () => {
   const t = convexTest(schema, modules);
   const [freeId, proId] = await t.run(async (ctx) => [
-    await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
-    await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
+    await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Pro", clerkOrgId: "org", clerkUserId: "other", planTier: "pro" as const }),
   ]);
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   const results: boolean[] = [];
@@ -167,24 +168,25 @@ test("a Free project's own model connection grades past the daily limit, on its 
 test("a rejected own key is stored as a fixed message, never the provider's text, which can echo the key", async () => {
   const rejected = Response.json({ error: { message: "Incorrect API key provided: own-key-secret" } }, { status: 401 });
   const own = await gradeSteps("pro", 0, ["new-span"], { apiKey: "own-key-secret", baseUrl: "https://models.example.com/v1", model: null, provider: "custom" }, rejected);
-  expect(new Set(own.judgeModels)).toEqual(new Set(["gpt-4o-mini"]));
+  expect(new Set(own.judgeModels)).toEqual(new Set(["gpt-6-luna"]));
   expect(own.errors.join(" ")).not.toContain("own-key-secret");
   expect(own.errors.join(" ")).toContain("key was rejected");
 });
 
-test("free AI checks pause for every Free project once the month's shared budget on Uncoil's key is used, and paid projects carry on", async () => {
+test("AI checks pause for every project once the month's budget on Uncoil's key is used, and take nobody's checks", async () => {
   const t = convexTest(schema, modules);
   const [freeId, proId] = await t.run(async (ctx) => {
-    await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), microUsd: FREE_AI_BUDGET_USD_PER_MONTH * 1_000_000 - 20_000 });
+    await ctx.db.insert("aiCheckBudget", { month: monthKey(new Date()), microUsd: AI_BUDGET_USD_PER_MONTH * 1_000_000 - 10_000 });
     return [
-      await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
-      await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
+      await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
+      await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
     ];
   });
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: freeId })).toBe(true);
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: freeId })).toBe(false);
-  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: proId })).toBe(true);
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: proId })).toBe(false);
+  expect(await t.run((ctx) => ctx.db.query("aiCheckMonthlyUsage").collect())).toEqual([]);
 });
 
 test("paid projects stop at their monthly AI checks plus chosen level, then spend unexpired top-ups that expire soonest", async () => {
@@ -192,7 +194,7 @@ test("paid projects stop at their monthly AI checks plus chosen level, then spen
   const now = Date.now();
   const month = monthKey(new Date(now));
   const { projectId, laterTopup, expiredTopup } = await t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, aiCheckLevel: 5_000 });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, aiCheckLevel: 5_000 });
     await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month, used: INCLUDED_AI_CHECKS_PER_MONTH.pro + 5_000 - 1 });
     const expiredTopup = await ctx.db.insert("aiCheckTopups", { projectId, checks: 10, remaining: 10, createdAt: now - 400 * 86_400_000, expiresAt: now - 1 });
     const laterTopup = await ctx.db.insert("aiCheckTopups", { projectId, checks: 10, remaining: 10, createdAt: now, expiresAt: now + 300 * 86_400_000 });
@@ -210,11 +212,11 @@ test("paid projects stop at their monthly AI checks plus chosen level, then spen
   expect(expired?.remaining).toBe(10);
 });
 
-test("Free projects spend top-ups once the daily free AI checks are used, without touching the shared free budget", async () => {
+test("Free projects spend top-ups once the daily free AI checks are used", async () => {
   const t = convexTest(schema, modules);
   const now = Date.now();
   const projectId = await t.run(async (ctx) => {
-    const projectId = await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" });
+    const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Free", clerkOrgId: "org", clerkUserId: "owner" });
     await ctx.db.insert("aiCheckUsage", { projectId, day: utcDay(now), used: FREE_AI_CHECKS_PER_DAY });
     await ctx.db.insert("aiCheckTopups", { projectId, checks: 1, remaining: 1, createdAt: now, expiresAt: now + 86_400_000 });
     return projectId;
@@ -222,7 +224,6 @@ test("Free projects spend top-ups once the daily free AI checks are used, withou
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId })).toBe(true);
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId })).toBe(false);
-  expect(await t.run(async (ctx) => ctx.db.query("aiCheckBudget").collect())).toHaveLength(0);
 });
 
 test("the looks-wrong check grades only runs that finished without an error, with its own prompt, and uses an AI check", async () => {
@@ -237,7 +238,7 @@ test("the looks-wrong check grades only runs that finished without an error, wit
   try {
     const t = convexTest(schema, modules);
     const projectId = await t.run(async (ctx) => {
-      const projectId = await ctx.db.insert("projects", { name: "Green", clerkOrgId: "org", clerkUserId: "owner" });
+      const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "Green", clerkOrgId: "org", clerkUserId: "owner" });
       const now = Date.now();
       const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Looks wrong", type: "llm_judge", criteria: "looks wrong", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
       // Saved with "every step", the check still only reads finished, green runs.
@@ -252,6 +253,32 @@ test("the looks-wrong check grades only runs that finished without an error, wit
     expect(prompts[0]).toMatch(/finished without an error/);
     expect(green.results).toEqual([expect.objectContaining({ status: "failed" })]);
     expect(await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0))).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+    process.env.EVALUATION_INTERNAL_SECRET = env.secret;
+    process.env.OPENAI_API_KEY = env.key;
+  }
+});
+
+test("a project with its own model connection is never graded on Uncoil's key, even when that connection can't be used", async () => {
+  const env = { secret: process.env.EVALUATION_INTERNAL_SECRET, key: process.env.OPENAI_API_KEY };
+  process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
+  process.env.OPENAI_API_KEY = "test-key";
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => { calls.push(url); return Response.json({}); });
+  try {
+    const { t, projectId } = await onlineJudgeProject("pro", 0);
+    await t.run((ctx) => ctx.db.insert("llmConnections", { projectId, label: "main", provider: "custom", baseUrl: "https://models.example.com/v1", ciphertext: "sealed", keyLast4: "1234", isDefault: true, createdBy: "owner", createdAt: 1 }));
+    const send = (spanId: string, extra: object) => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "own-trace", spanId, input: "Hi", output: "Thanks!", ...extra }) });
+    // The web server did not know about the connection: nothing is graded or saved, so it can send the step again.
+    expect((await send("a", {})).status).toBe(409);
+    expect(await t.run((ctx) => ctx.db.query("evaluationResults").withIndex("by_dedupeKey").collect().then((rows) => rows.filter((row) => row.traceId === "own-trace").length))).toBe(0);
+    for (const extra of [{ judgeUnusable: true }, { judge: { apiKey: "k", baseUrl: "https://10.0.0.5/v1", model: null, provider: "custom" } }]) {
+      const body = await (await send(`b-${Object.keys(extra)[0]}`, extra)).json() as { results: Array<{ status: string }> };
+      expect(body.results.map((row) => row.status)).toEqual(["skipped"]);
+    }
+    expect(calls).toEqual([]);
+    expect(await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0))).toBe(0);
   } finally {
     vi.unstubAllGlobals();
     process.env.EVALUATION_INTERNAL_SECRET = env.secret;

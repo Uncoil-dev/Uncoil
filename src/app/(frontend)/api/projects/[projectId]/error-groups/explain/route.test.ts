@@ -7,7 +7,7 @@ vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => nu
 vi.mock("@/lib/convex-server", () => ({
   getAuthedConvexClient: async () => ({
     query: async (name: string) => (name === "explanation" ? state.saved : { runId: "run-1" }),
-    mutation: async (name: string, args: { cause?: string; fix?: string }) => (name === "saveExplanation" ? { cause: args.cause, fix: args.fix } : { ok: true, holdId: null }),
+    mutation: async (name: string, args: { cause?: string; fix?: string }) => (name === "saveExplanation" ? { cause: args.cause, fix: args.fix } : { ok: true, free: false, holdId: null }),
   }),
 }));
 vi.mock("convex/_generated/api", () => ({ api: { errorGroups: { explanation: "explanation", saveExplanation: "saveExplanation" }, agentRuns: { getByRunIdForViewer: "run" }, evaluators: { startAi: "start" } } }));

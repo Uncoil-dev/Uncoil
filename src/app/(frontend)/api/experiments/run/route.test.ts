@@ -1,3 +1,4 @@
+import { HOSTED_AI } from "@/lib/hosted-ai";
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { convexTest } from "convex-test";
@@ -7,6 +8,8 @@ import { freeDayMessage } from "@/lib/plan-limits";
 
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
+const own = vi.hoisted(() => ({ current: null as object | null }));
+vi.mock("@/lib/project-llm", async (original) => ({ ...await original<object>(), getProjectLlm: async () => own.current }));
 
 const settle = vi.fn<(name: unknown, args: { holdId: string; microUsd: number }) => Promise<null>>(async () => null);
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: settle }) }));
@@ -38,7 +41,7 @@ describe("POST /api/experiments/run", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const model = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true }) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }));
     vi.stubGlobal("fetch", model);
-    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async (_name: unknown, args: object) => ("experimentId" in args ? { experiment: { model: "gpt-4o-mini" }, promptVersion: { content: "Say hi" }, items: [{ _id: "i1", input: "hi" }] } : null)), mutation: vi.fn(async () => ({ ok: true, holdId: "h1" })) });
+    getAuthedConvexClient.mockResolvedValue({ query: vi.fn(async (_name: unknown, args: object) => ("experimentId" in args ? { experiment: { model: "gpt-4o-mini" }, promptVersion: { content: "Say hi" }, items: [{ _id: "i1", input: "hi" }] } : null)), mutation: vi.fn(async () => ({ ok: true, free: true, holdId: "h1" })) });
     await post({ projectId: "p1", experimentId: "x1" });
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -54,7 +57,7 @@ describe("POST /api/experiments/run", () => {
     const owner = t.withIdentity({ subject: "owner" });
     const { projectId, experimentId } = await t.run(async (ctx) => {
       const stamps = { createdBy: "owner", createdAt: 1 };
-      const projectId = await ctx.db.insert("projects", { name: "P", clerkUserId: "owner" });
+      const projectId = await ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "P", clerkUserId: "owner" });
       const datasetId = await ctx.db.insert("datasets", { projectId, name: "D", ...stamps, updatedAt: 1 });
       for (const input of ["one", "two", "three"]) await ctx.db.insert("datasetItems", { projectId, datasetId, input, createdAt: 1 });
       const promptId = await ctx.db.insert("prompts", { projectId, name: "Q", type: "text", ...stamps, updatedAt: 1 });
@@ -74,5 +77,19 @@ describe("POST /api/experiments/run", () => {
     expect((await response.json()).error).toBe(`Stopped after 1 of 3 rows. ${freeDayMessage("prompts")}`);
     expect(model).toHaveBeenCalledTimes(1);
     expect((await t.run((ctx) => ctx.db.get(experimentId)))?.status).toBe("failed");
+  });
+
+  it("saves its own words, never the provider's, when a call on the customer's key fails", async () => {
+    own.current = { provider: "custom", model: "m", baseUrl: "https://own.example/v1", apiKey: "own-key-123" };
+    const saved: unknown[] = [];
+    const setup = { experiment: {}, promptVersion: { content: "{{input}}" }, items: [{ _id: "i1", input: "a" }, { _id: "i2", input: "b" }] };
+    getAuthedConvexClient.mockResolvedValue({ query: async () => setup, mutation: async (_name: unknown, args: { error?: string }) => { if (args.error) saved.push(args.error); } });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: { message: "Incorrect key: own-key-123" } }, { status: 401 }))
+      .mockRejectedValueOnce(new TypeError("invalid header value: Bearer own-key-123")));
+    await post({ projectId: "p1", experimentId: "x1" });
+    vi.unstubAllGlobals();
+    expect(saved).toEqual(["The model connection's key was rejected. Check the key in Project settings.", "Provider request failed"]);
+    own.current = null;
   });
 });

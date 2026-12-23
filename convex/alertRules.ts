@@ -16,6 +16,7 @@ import { alertRunsLink } from "../src/lib/alert-links";
 import { renderAlertEmail } from "../src/lib/email-templates";
 import { isInternalProject } from "../src/lib/internal-test";
 import { maskEmail, maskHost, refuseMasked } from "../src/lib/mask-address";
+import { isInternalHost } from "../src/lib/public-host";
 
 const metricValidator = v.union(
   v.literal("failed_runs"),
@@ -45,10 +46,6 @@ export function cleanSlackUrl(raw: string | undefined) {
   return url.toString();
 }
 
-const INTERNAL_SUFFIXES = [".lan", ".corp", ".intranet", ".home", ".home.arpa", ".private"];
-/** Public DNS services that turn any name into the IP address written inside it, so they can point at private ranges. */
-const WILDCARD_DNS_HOSTS = ["nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me", "traefik.me"];
-
 /** Any public https address. Local and private addresses are refused so a rule cannot poke at internal services. */
 export function cleanWebhookUrl(raw: string | undefined) {
   const value = raw?.trim();
@@ -56,9 +53,7 @@ export function cleanWebhookUrl(raw: string | undefined) {
   refuseMasked(value);
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("That webhook link doesn't look right"); }
-  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
-  const privateHost = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || INTERNAL_SUFFIXES.some((suffix) => host.endsWith(suffix)) || WILDCARD_DNS_HOSTS.some((name) => host === name || host.endsWith(`.${name}`)) || host.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || !host.includes(".");
-  if (url.protocol !== "https:" || privateHost || url.username || url.password) throw new Error("Webhook links must be public https addresses");
+  if (url.protocol !== "https:" || isInternalHost(url.hostname) || url.username || url.password) throw new Error("Webhook links must be public https addresses");
   return url.toString();
 }
 

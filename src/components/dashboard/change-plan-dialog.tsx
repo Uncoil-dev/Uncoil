@@ -10,6 +10,7 @@ import type { BillingInterval } from "@/lib/billing-links";
 import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH, ingestLimitPerMinute } from "@/lib/plan-limits";
 import { formatPrice, monthlyPrice, planById, plans, type PlanId } from "@/lib/pricing-plans";
 import { MEANING_SEARCHES_PER_DAY, PAID_INGEST_PER_MINUTE, V1_API_PER_MINUTE } from "@/lib/rate-limits";
+import { MEANING_SEARCH_ON } from "@/lib/hosted-ai";
 import { requestCheckoutUrl } from "./billing-plan";
 
 export type PickablePlan = PlanId | "enterprise";
@@ -29,7 +30,7 @@ export function planTiles(fromId: PlanId, toId: PlanId): PlanTile[] {
     { label: "People", from: a.members, to: b.members },
     row("AI checks", aiChecks),
     row("Trace API calls a minute", (id) => n(ingestLimitPerMinute(id, PAID_INGEST_PER_MINUTE))),
-    row("Meaning searches a day", (id) => n(id === "free" ? MEANING_SEARCHES_PER_DAY.free : MEANING_SEARCHES_PER_DAY.paid)),
+    ...(MEANING_SEARCH_ON ? [row("Meaning searches a day", (id) => n(id === "free" ? MEANING_SEARCHES_PER_DAY.free : MEANING_SEARCHES_PER_DAY.paid))] : []),
   ].filter((tile) => tile.from !== tile.to);
 }
 

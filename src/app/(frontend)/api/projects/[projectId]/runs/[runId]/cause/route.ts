@@ -5,7 +5,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { AskSpan } from "@/lib/ask-ai";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { failsByItself } from "@/lib/error-group-fix";
-import { explainOnce, ownModel } from "@/lib/explain-model";
+import { explainOnce } from "@/lib/explain-model";
+import { openOwnConnection } from "@/lib/own-connection";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { consumeRateLimit, getJsonCache, setJsonCache } from "@/lib/redis-cache";
 import { earlierEvidence, givesNoReason, NO_CAUSE, readRunCause, RUN_CAUSE_SYSTEM, runCausePrompt, type RunCause } from "@/lib/run-cause";
@@ -52,14 +53,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // An error without a reason, or nothing readable before the failure: no model could name an earlier cause.
   if (givesNoReason(failed) || !earlierEvidence(spans as AskSpan[], stepId).length) return NextResponse.json(NO_CAUSE);
 
-  const own = await ownModel(convex, projectId);
+  const { own, stop } = await openOwnConnection(convex, projectId);
+  // Nobody asked yet when a run is only opened, so what is wrong is said after the button is used.
+  if (stop) return body?.ask === true ? stop : NextResponse.json({ ask: true });
   if (body?.ask !== true) {
     // A project's own key is only used when someone asks. Without Redis the first sighting can't be known, so nothing is spent.
     const first = process.env.UNCOIL_RUN_CAUSE_AUTO === "1" && !own && await consumeRateLimit(`uncoil:run-cause-seen:v${VERSION}:${projectId}:${hash(errorSignature(failed))}`, 1, 1, KEEP_SECONDS).then((seen) => seen.allowed, () => false);
     if (!first) return NextResponse.json({ ask: true });
   }
 
-  const reply = await explainOnce(convex, projectId, own, { label: "Run cause", system: RUN_CAUSE_SYSTEM, user: runCausePrompt(spans as AskSpan[], stepId) });
+  const reply = await explainOnce(convex, projectId, own, { label: "Run cause", system: RUN_CAUSE_SYSTEM, user: runCausePrompt(spans as AskSpan[], stepId), readable: (text) => Boolean(readRunCause(text, spans as AskSpan[], stepId)) });
+  if ("status" in reply && reply.status === 403 && body?.ask !== true) return NextResponse.json({ ask: true });
   if ("status" in reply) return NextResponse.json(reply.body, { status: reply.status });
   const found = readRunCause(reply.text, spans as AskSpan[], stepId);
   if (!found) return NextResponse.json({ error: "Couldn't look for the cause right now. Try again in a minute." }, { status: 502 });

@@ -17,8 +17,8 @@ const OVERHEAD_TOKENS = 100;
 /** Some models charge up to five times their list price for very long prompts. */
 const LONG_PROMPT_TOKENS = 100_000;
 const LONG_PROMPT_FACTOR = 5;
-/** Refused before any work was done, so nothing is billed. A 400 or a 5xx can come after the model ran, so those count in full. */
-const NOT_BILLED = new Set([401, 403, 404, 429]);
+/** Refused before any work was done, so nothing is billed. A 503 means too busy to start. A 400 or another 5xx can come after the model ran, so those count in full. */
+const NOT_BILLED = new Set([401, 402, 403, 404, 429, 503]);
 
 /** Stands in for a model that Uncoil's own settings chose but the price list does not know. */
 export const HIGHEST_LIST_PRICE: TokenPrice = {
@@ -86,6 +86,8 @@ export const isWriteConflict = (error: unknown) => /OptimisticConcurrencyControl
 /** Adds up what the provider requests of one AI operation cost. */
 export class AiMeter {
   microUsd = 0;
+  /** Whether a request ran into something its prompt could cause, such as a timeout or an empty answer. A refusal or a server error is the provider's own doing. */
+  promptMayBeCause = false;
   private readonly calls: AiCall[];
   constructor(calls: AiCall[]) { this.calls = calls; }
 
@@ -98,7 +100,11 @@ export class AiMeter {
       const result = await run();
       outcome = result;
       return result;
+    } catch (error) {
+      outcome = { status: (error as { status?: number } | null)?.status };
+      throw error;
     } finally {
+      if (outcome.status === undefined || (outcome.status < 500 && !NOT_BILLED.has(outcome.status))) this.promptMayBeCause = true;
       if (call) this.microUsd += costMicroUsd(call, outcome);
     }
   }

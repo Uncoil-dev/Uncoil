@@ -49,11 +49,11 @@ export function EvaluationEngineDashboard({ projectId, section = "overview" }: {
   const [monitorAggregation, setMonitorAggregation] = useState<"failure_rate" | "average" | "count" | "categorical_rate">("failure_rate");
   const [monitorGroupBy, setMonitorGroupBy] = useState<"model" | "prompt_version" | "environment" | "tag">("environment");
   const [runPrompt, setRunPrompt] = useState("");
-  const [runModel, setRunModel] = useState("gpt-4o-mini");
+  const [runModel, setRunModel] = useState("gpt-6-luna");
 
   async function addEvaluator() {
     try {
-      await createEvaluator({ projectId: projectId as never, name, criteria, type, target: "trace", scoreType, prompt: prompt || undefined, rule: type === "code" ? criteria : undefined, model: type === "llm_judge" ? "gpt-4o-mini" : undefined, template: template || undefined, sampleRate: 1, enabledOnline: true });
+      await createEvaluator({ projectId: projectId as never, name, criteria, type, target: "trace", scoreType, prompt: prompt || undefined, rule: type === "code" ? criteria : undefined, model: type === "llm_judge" ? "gpt-6-luna" : undefined, template: template || undefined, sampleRate: 1, enabledOnline: true });
       setName(""); setPrompt(""); setTemplate(""); setMessage("Evaluator version 1 is ready for live traffic.");
     } catch (error) { setMessage(errorMessage(error, "Evaluator could not be created.")); }
   }

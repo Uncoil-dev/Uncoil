@@ -11,6 +11,7 @@ import { compareRows, diffWords, summarise, verdictCounts, type CompareRow, type
 import { readJson } from "@/lib/safe-json";
 import { EmptyState } from "../empty/empty-state";
 import { SampleExperiment } from "../empty/samples";
+import { switchedOffNotice } from "@/lib/llm-providers";
 
 type Experiment = FunctionReturnType<typeof api.experiments.list>[number];
 type Query = Record<string, string>;
@@ -169,6 +170,7 @@ function RunPicker({ label, hint, runs, value, onChange }: { label: string; hint
     <label className="grid gap-1 text-[11px] text-[#8B93A1]"><span><span className="font-medium text-[#E6E9EE]">{label}</span> · {hint}</span>
       <select value={value} onChange={(event) => onChange(event.target.value)} className={`${field} h-9 font-mono`}>{runs.map((run) => <option key={run._id} value={run._id}>{run.name} · {run.status} · {new Date(run.createdAt).toLocaleDateString()}</option>)}</select>
       {selected ? <span className="font-mono text-[10px] text-[#6B7380]">{selected.model ?? "default model"} · {selected.resultCount} answers</span> : null}
+      {selected?.model && switchedOffNotice(selected.model) ? <span className="text-[11px] text-[#F4D44D]">{switchedOffNotice(selected.model)}</span> : null}
     </label>
   );
 }
@@ -219,6 +221,7 @@ function NewExperiment({ projectId, defaultDataset, onClose, onCreated }: { proj
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const prompt = prompts?.find((item) => item._id === promptId);
+  const modelNotice = switchedOffNotice(model || prompt?.versions.find((version) => version._id === versionId)?.model || "");
   const chosen = datasetId || datasets?.[0]?.dataset._id || "";
 
   useEffect(() => {
@@ -252,7 +255,7 @@ function NewExperiment({ projectId, defaultDataset, onClose, onCreated }: { proj
         <label className="grid gap-1 text-[11px] text-[#8B93A1]">Version
           <select value={versionId} onChange={(e) => setVersionId(e.target.value)} className={`${field} h-8`} disabled={!prompt}><option value="">Pick a version</option>{prompt?.versions.map((version) => <option key={version._id} value={version._id}>v{version.version}{version.labels.length ? ` (${version.labels.join(", ")})` : ""}</option>)}</select>
         </label>
-        <label className="grid gap-1 text-[11px] text-[#8B93A1]">Model (optional, otherwise the version&apos;s own)<input value={model} onChange={(e) => setModel(e.target.value)} maxLength={80} placeholder="gpt-4o-mini" className={`${field} h-8 font-mono`} /></label>
+        <label className="grid gap-1 text-[11px] text-[#8B93A1]">Model (optional, otherwise the version&apos;s own)<input value={model} onChange={(e) => setModel(e.target.value)} maxLength={80} placeholder="gpt-6-luna" className={`${field} h-8 font-mono`} />{modelNotice ? <span role="status" className="leading-4 text-[#F4D44D]">{modelNotice}</span> : null}</label>
         <p className="text-[11px] leading-4 text-[#6B7380]">Creating does not call any model. You start the run from the comparison, and every row of the dataset is answered once.</p>
         {error ? <p role="alert" className="rounded border border-[#5B2B2B] bg-[#1A1010] px-3 py-2 text-xs text-[#FF8A8A]">{error}</p> : null}
         <div className="flex gap-2"><button type="submit" disabled={saving} className="h-8 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{saving ? "Creating…" : "Create experiment"}</button><button type="button" onClick={onClose} className={`${button} h-8`}>Cancel</button></div>

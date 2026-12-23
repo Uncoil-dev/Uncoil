@@ -177,17 +177,29 @@ export const ABUSE_WINDOW_SECONDS = 900;
 /** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */
 export const FREE_AI_CHECKS_PER_DAY = 50;
 
-/** The most Uncoil pays per UTC month for all free AI use together, in US dollars: every feature that runs on Uncoil's model key without a paid plan or prepaid check. */
-export const FREE_AI_BUDGET_USD_PER_MONTH = 10;
+/**
+ * The most Uncoil pays its AI provider per UTC month, in US dollars: Free projects, paid plans, prepaid checks, judges,
+ * chats and calls without an answer together. No call on Uncoil's model key gets past it. Five dollars stays under five euros.
+ */
+export const AI_BUDGET_USD_PER_MONTH = 5;
+
+/**
+ * The most one account may use of that month, in US dollars, on any plan. All projects of the same owner count together, so one
+ * account can't use up the AI of everyone else, and more projects don't give more.
+ */
+export const AI_ACCOUNT_USD_PER_MONTH = 1;
+
+/** The most the chat on the public website may use of that month, in US dollars. Its visitors have no account. */
+export const AI_SITE_CHAT_USD_PER_MONTH = 0.5;
 
 /**
  * The most one Free project may spend per UTC day on Uncoil's model key, in US dollars, where a person picks the model and writes the
  * prompt: `prompts` is the playground and experiments, `tests` is test-set runs, which also take free AI checks. The two are apart so
  * that playground use never takes away the free checks. They keep one person from using up the shared monthly budget: with the two
- * projects a Free account may own, both limits reached every day of a month come to $9.30. Projects deleted that day still count. On the default model, `prompts` is about
- * 168 ordinary answers and `tests` is about three times what 50 ordinary checks cost.
+ * projects a Free account may own, both limits reached every day of a month come to $4.65. Projects deleted that day still count. On the default model, `prompts` is about
+ * 42 ordinary answers and `tests` is about three times what 50 ordinary checks cost.
  */
-export const FREE_DAILY_AI_USD = { prompts: 0.1, tests: 0.05 } as const;
+export const FREE_DAILY_AI_USD = { prompts: 0.025, tests: 0.05 } as const;
 export type FreeDailyUse = keyof typeof FREE_DAILY_AI_USD;
 
 const FREE_DAILY_USE = {
@@ -205,14 +217,27 @@ export function freeSizeMessage(use: FreeDailyUse) {
   return `${FREE_DAILY_USE[use].item} is too large to run on this model for free: it could cost more than a project's whole daily limit. Try a shorter prompt or a cheaper model, add your own AI key in Project settings to run it with no limit from Uncoil, or upgrade: ${UPGRADE_URL}`;
 }
 
-/** Shown when the month's shared budget for free AI has no room left for a call. */
-export const FREE_AI_BUDGET_MESSAGE = `Free AI on Uncoil's model is paused until the 1st: the monthly budget shared by all Free projects is used up. Add your own AI key in Project settings to carry on now, or upgrade: ${UPGRADE_URL}`;
+/** Shown when the month's AI budget has no room left for a call. */
+export const AI_BUDGET_MESSAGE = "Uncoil's AI is paused until the 1st: we have reached the most we spend on it in a month. That's our limit, not yours, and no AI check was used. Add your own AI key in Project settings to carry on now.";
 
-/** Shown when free use asks for a model whose price is unknown, so its cost cannot be limited. */
-export const UNPRICED_MODEL_MESSAGE = "This model has no known price, so it can't run on Uncoil's free AI. Pick another model, or add your own AI key in Project settings.";
+/** Shown when the account has used its own share of the month's AI budget. */
+export const AI_ACCOUNT_BUDGET_MESSAGE = "This account has used its share of Uncoil's AI for this month, so it is paused until the 1st. The share counts all projects of the same owner, and no AI check was used. Add your own AI key in Project settings to carry on now.";
+
+/** Shown when the provider behind Uncoil's own AI has given its whole amount for the day. */
+export const AI_USED_UP_TODAY_MESSAGE = "Uncoil's AI has run out for today, for every project. Your own checks and limits are untouched. It is back after midnight UTC. To keep going now, connect your own model key in Project settings, under LLM Connections.";
+
+/** Shown for a model whose price is unknown, so its cost cannot be limited. */
+export const UNPRICED_MODEL_MESSAGE = "This model has no known price, so it can't run on Uncoil's AI. Pick another model, or add your own AI key in Project settings.";
 
 /** Shown when a Free project has no AI checks left on Uncoil's key for the day. */
 export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used up for now (${FREE_AI_CHECKS_PER_DAY} a day per project). Add your own AI key in Project settings to keep checking with no limit, or upgrade: ${UPGRADE_URL}`;
+
+/**
+ * Most checks a project gets back per UTC day for calls that timed out or came back empty. A prompt can be written
+ * to do that every time, so without a limit it would be free AI use without end. After a refusal or a server error of the AI service a
+ * check is always given back, and what such a call may have cost still counts in the monthly budget.
+ */
+export const UNANSWERED_CHECKS_PER_DAY = 50;
 
 /** AI checks on Uncoil's model key included each UTC month with a paid plan. */
 export const INCLUDED_AI_CHECKS_PER_MONTH = { pro: 2_000, team: 5_000 } as const;

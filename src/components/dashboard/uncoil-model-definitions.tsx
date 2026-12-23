@@ -76,7 +76,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
           {rows.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] text-[#8B93A1]">No prices yet. Add the models you use, or start from common prices below.</p> : null}
           {rows.map((row, index) => (
             <div key={index} className={`${COLUMNS} mb-2`}>
-              <input aria-label="Model name" className={field} value={row.pattern} placeholder="gpt-4o-mini" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, pattern: event.target.value } : item)))} />
+              <input aria-label="Model name" className={field} value={row.pattern} placeholder="gpt-6-luna" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, pattern: event.target.value } : item)))} />
               {PRICE_FIELDS.map(({ key, label, placeholder }) => (
                 <input key={key} aria-label={label} className={field} inputMode="decimal" value={row[key]} placeholder={placeholder} onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, [key]: event.target.value } : item)))} />
               ))}

@@ -1080,6 +1080,32 @@ test("a Pipecat tool is one step though every later request repeats it, and a to
   assert.deepEqual(tools().map((data) => data.spanId), [first.spanId, first.spanId]);
 });
 
+test("a Pipecat call left without an answer by a service that hides its errors is failed, and one that was cut off is not", async () => {
+  const empty = (second: number, provider = "gcp.gemini") => step(`empty-${second}`, "turn", "llm", { "gen_ai.provider.name": provider, "gen_ai.usage.input_tokens": 0 }, at(second));
+  const answered = (second: number) => step(`answer-${second}`, "turn", "llm", { "gen_ai.provider.name": "anthropic", "gen_ai.usage.input_tokens": 1000 }, at(second));
+  const heard = (second: number) => step(`heard-${second}`, "turn", "stt", { transcript: "Hello?" }, at(second));
+  const endedAt = (second: number) => step("call", undefined, "conversation", {}, { ...at(0), endTimeUnixNano: at(second).startTimeUnixNano });
+  const end = async (...exports: Record<string, unknown>[][]) => {
+    g.__strings.clear(); g.__claims.clear();
+    for (const steps of exports) await exportPipecat(steps);
+    return g.__sent.at(-1)?.data.output;
+  };
+  const noAnswer = "The call ended on a model request that brought no answer.";
+
+  assert.equal(await end([heard(1), answered(2), heard(4)], [empty(5)], [endedAt(20)]), noAnswer);
+  assert.equal(await end([heard(1), empty(2, "anthropic"), heard(6), empty(7, "aws.bedrock"), endedAt(20)]), noAnswer);
+  assert.equal(g.__sent.find(({ data }) => data.spanId === "empty-7")?.data.output, "No answer: the request ended without text or tokens.");
+  const healthy = {
+    "hung up while the model was asked": [heard(1), answered(2), heard(4), empty(5), endedAt(7)],
+    "talked on, and was answered": [heard(1), empty(2), heard(3), answered(4), endedAt(20)],
+    "talked on, and hung up": [heard(1), answered(2), heard(4), empty(5), heard(6), endedAt(20)],
+    "side model beside the answer": [heard(1), answered(2), empty(3), endedAt(20)],
+    "agent said something itself": [heard(1), empty(2), step("voice", "turn", "tts", { text: "I will put you through." }, at(3)), endedAt(20)],
+    "service that reports its errors": [heard(1), empty(2, "openai"), endedAt(20)],
+  };
+  for (const [name, steps] of Object.entries(healthy)) assert.equal(await end(steps), "", name);
+});
+
 test("a tool a Pipecat speech-to-speech model reported itself is not added again from a side request", async () => {
   await exportPipecat([step("own", "turn", "llm_tool_call", { "gen_ai.tool.name": "look_up_price" }), step("spoken", "turn", "llm_response", {}, at(1))]);
   await exportPipecat([ask("side", 2, toldTool("39 euro"))]);

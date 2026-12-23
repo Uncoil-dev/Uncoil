@@ -137,7 +137,7 @@ function inCommonTerms<S extends Span>(span: S, resource: Attribute[] | undefine
   else if (moved.length > 0) {
     const messages = readMessages(textOf(span, "input"))?.messages;
     add("input.value", messages?.length === 1 ? messages[0].content : messages?.length ? JSON.stringify(messages) : textOf(span, "input"));
-    add("output.value", textOf(span, "output"));
+    add("output.value", cameBackEmpty(span) ? "No answer: the request ended without text or tokens." : textOf(span, "output"));
   }
   if (isSpeech || span.name === "turn") add("ai.span.type", "internal");
   if (span.name === "turn") {
@@ -173,6 +173,15 @@ const isPipecat = (scope?: { name?: string }) => PIPECAT_SCOPES.has(scope?.name 
 /** The traces of this export that hold steps of a Pipecat call. */
 export const pipecatTraces = (resourceSpans: ResourceSpans<Span>[]) =>
   new Set(resourceSpans.flatMap((resource) => resource.scopeSpans ?? []).filter(({ scope }) => isPipecat(scope)).flatMap(({ spans }) => spans ?? []).map((span) => span.traceId));
+
+/** Pipecat's services for these only log a failed request. Every answer of these models comes with a token count. */
+const HIDES_FAILURES = new Set(["anthropic", "gcp.gemini", "gcp.vertex_ai", "aws.bedrock"]);
+
+/** True when a model request ended without text and without tokens: it failed, or it was cancelled before the model answered. */
+export const cameBackEmpty = (span: Span): boolean =>
+  span.name === "llm" && span.status?.code !== ERROR_STATUS && !textOf(span, "output")
+  && HIDES_FAILURES.has(textOf(span, "gen_ai.provider.name") || textOf(span, "gen_ai.system"))
+  && !["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"].some((key) => Number(valueOf(span.attributes, key)?.intValue ?? 0) > 0);
 
 /** The newest finished tool calls a model request of Pipecat was told about. */
 export const toolsToldTo = (span: Span): ToolCall[] =>

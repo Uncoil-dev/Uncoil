@@ -11,7 +11,7 @@ describe("FailureRuns", () => {
   it("opens the run at the failing step, in every environment, and the customer it happened to", () => {
     const html = render([run], 40);
     expect(html).toContain('href="/dashboard/p1/tracing?trace=run%2F1&step=step+1&range=90d&environment=all"');
-    expect(html).toContain('href="/dashboard/p1/users/acme%20%26%20co"');
+    expect(html).toContain('href="/dashboard/p1/users?id=acme+%26+co&range=90d"');
     expect(html).toContain("refund_order returned an error");
     expect(html).toContain("Newest 1 of 40 runs");
   });
@@ -20,7 +20,7 @@ describe("FailureRuns", () => {
     const html = render([{ ...run, endUserId: "", stepId: "", status: "recovered" }]);
     expect(html).toContain("not sent");
     expect(html).toContain("(recovered)");
-    expect(html).not.toContain("/users/");
+    expect(html).not.toContain("/users");
     expect(html).not.toContain("step=");
   });
 });

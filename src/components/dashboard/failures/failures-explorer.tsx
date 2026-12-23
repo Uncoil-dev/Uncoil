@@ -80,9 +80,11 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
       const next = (await response.json()) as Body;
       if (id !== latest.current) return false;
       if (!response.ok) throw new Error(next.error ?? `Request failed (${response.status})`);
-      const text = JSON.stringify(next);
+      // The window moves on every poll, so it does not count as a change: polling slows down while no run is added.
+      const text = JSON.stringify({ ...next, from: 0, to: 0 });
       const changed = text !== last.current;
-      if (changed) { last.current = text; setBody(next); }
+      last.current = text;
+      setBody(next);
       waiting.current = Boolean(next.pending?.runs);
       setError(null);
       return changed;
@@ -199,8 +201,8 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
               </section>
 
               {focus ? (
-                <section aria-live="polite" aria-label={`${focus.name} impact`} className="border border-[#1F242C] bg-[#0E1115] p-4">
-                  <h2 className="font-[family-name:var(--font-geist-pixel)] text-xl uppercase tracking-tight text-[#F4D44D]">{focus.name}</h2>
+                <section aria-label={`${focus.name} impact`} className="min-w-0 border border-[#1F242C] bg-[#0E1115] p-4">
+                  <h2 aria-live="polite" className="font-[family-name:var(--font-geist-pixel)] text-xl uppercase tracking-tight text-[#F4D44D]">{focus.name}</h2>
                   <p className="mt-1 text-[#8B93A1]">{focus.definition}</p>
                   <dl className="mt-4 grid grid-cols-2 gap-px bg-[#1F242C] font-mono text-xs sm:grid-cols-3">
                     {[

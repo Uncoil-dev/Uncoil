@@ -11,7 +11,7 @@ runs the end of its step inside whatever the thread was doing at that moment, wh
 """
 import gc
 from _thread import get_ident
-from contextvars import ContextVar, Token
+from contextvars import ContextVar, Token, copy_context
 from typing import Any, Dict, Generic, Optional, TypeVar
 
 _T = TypeVar("_T")
@@ -73,14 +73,18 @@ class Var(Generic[_T]):
         self._default = default
 
     def get(self) -> _T:
-        entry = _changes[self] if _changes and self in _changes and in_collection() else self._var.get()
-        entry = _current(entry)
+        entry = _current(self._during_collection() if in_collection() else self._var.get())
         return self._default if entry is None else entry.value
+
+    def _during_collection(self) -> Optional[_Entry]:
+        # Up to Python 3.11 `ContextVar.get()` remembers what it found. When the collector interrupted a `reset()`, that is
+        # the value about to be freed, and the next `get()` would return freed memory. A copy is read without remembering.
+        return _changes[self] if self in _changes else copy_context().get(self._var)
 
     def set(self, value: _T) -> Any:
         entry = _Entry(value)
         if in_collection():
-            before = _changes[self] if self in _changes else self._var.get()
+            before = self._during_collection()
             _changes[self] = entry
             return _Undo(entry, before, None)
         token = self._var.set(entry)

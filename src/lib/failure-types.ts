@@ -34,7 +34,6 @@ export type ClassifySpan = {
   spanType: string;
   toolName?: string;
   modelId?: string;
-  traceName?: string;
   input?: string | null;
   output?: string | null;
   errorType?: string;
@@ -97,7 +96,7 @@ function isModel(span: ClassifySpan) {
 }
 
 function nameOf(span: ClassifySpan) {
-  return span.toolName || span.modelId || span.traceName || span.spanType || "a step";
+  return span.toolName || span.modelId || span.spanType || "a step";
 }
 
 function label(type: FailureTypeId, recovered: boolean, stepId: string | null, evidence: string): FailureLabel {

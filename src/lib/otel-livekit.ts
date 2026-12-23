@@ -22,6 +22,8 @@ type ResourceSpans<S extends Span> = { scopeSpans?: { scope?: { name?: string };
 const failed = (span: Span) => span.status?.code === ERROR_STATUS;
 const keyOf = (traceId: string, spanId: string) => `${traceId}:${spanId}`;
 
+/** Exports come from outside, so a list can be anything. */
+const listOf = <T>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
 const valueOf = (span: Span, key: string) => span.attributes?.find((attribute) => attribute.key === key)?.value;
 const attribute = (key: string, stringValue: string): Attribute => ({ key, value: { stringValue } });
 
@@ -32,13 +34,17 @@ const attribute = (key: string, stringValue: string): Attribute => ({ key, value
 function wasDropped(span: Span) {
   if (span.name !== "llm_request" || failed(span)) return false;
   const tokens = ["gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"].some((key) => Number(valueOf(span, key)?.intValue ?? 0) > 0);
-  const reasons = valueOf(span, "gen_ai.response.finish_reasons")?.arrayValue?.values ?? [];
-  const replied = Boolean(valueOf(span, "gen_ai.output.messages")?.stringValue) || span.events?.some((event) => event.name === "gen_ai.choice");
-  return !tokens && !replied && reasons.every((reason) => reason.stringValue === "error");
+  const reasons = listOf(valueOf(span, "gen_ai.response.finish_reasons")?.arrayValue?.values);
+  const replied = Boolean(valueOf(span, "gen_ai.output.messages")?.stringValue) || listOf(span.events).some((event) => event.name === "gen_ai.choice");
+  // A model that really sent nothing has no reason at all, and that caller did hear silence.
+  return !tokens && !replied && reasons.length > 0 && reasons.every((reason) => reason?.stringValue === "error");
 }
 
 /** LiveKit marks attributes that hold what people said with "pii". Versions before that used the same names without it. */
 const textOf = (span: Span, name: string) => valueOf(span, `lk.pii.${name}`)?.stringValue || valueOf(span, `lk.${name}`)?.stringValue || "";
+
+/** LiveKit names the operation on a model node only when the agent's own code answered, without a request step inside. */
+const isOwnModelCall = (span: Span) => span.name === "llm_node" && valueOf(span, "gen_ai.operation.name") !== undefined;
 
 /** What was said, and by whom, on the steps that hold it only under LiveKit's own names. */
 function wordsOf(span: Span): { input?: string; output?: string } {
@@ -47,37 +53,41 @@ function wordsOf(span: Span): { input?: string; output?: string } {
     case "agent_turn": return { input: textOf(span, "user_input") || textOf(span, "instructions"), output: textOf(span, "response.text") };
     case "llm_node": {
       const calls = textOf(span, "response.function_calls");
-      return { input: textOf(span, "chat_ctx"), output: textOf(span, "response.text") || (calls === "[]" ? "" : calls) };
+      return { input: isOwnModelCall(span) ? textOf(span, "chat_ctx") : "", output: textOf(span, "response.text") || (calls === "[]" ? "" : calls) };
     }
     case "tts_request": return { input: textOf(span, "input_text") };
     case "function_tool": return { input: textOf(span, "function_tool.arguments"), output: textOf(span, "function_tool.output") };
     case "llm_request": return wasDropped(span) ? { output: "No reply: LiveKit dropped this request before the model answered." } : {};
     case "on_user_turn_completed":
-      return span.events?.some((event) => event.name === "stop_response") ? { output: "No reply: on_user_turn_completed raised StopResponse." } : {};
+      return listOf(span.events).some((event) => event.name === "stop_response") ? { output: "No reply: on_user_turn_completed raised StopResponse." } : {};
     default: return {};
   }
 }
 
 /** Attributes whose text moves to the step's input or output, so it is not stored a second time in its metadata. */
 const MOVED = /^lk\.(?:pii\.)?(?:user_transcript|user_input|instructions|response\.text|response\.function_calls|chat_ctx|input_text|function_tool\.(?:arguments|output))$/;
-const SPEECH_STEPS = new Set(["user_turn", "tts_request"]);
+const SPEECH_STEPS = new Set(["user_turn", "tts_request", "tts_node"]);
 
 /** Rewrites what only LiveKit's own names say into attributes every OpenTelemetry step is read by. */
 function inCommonTerms<S extends Span>(span: S): S {
   const { input, output } = wordsOf(span);
-  const moved = Boolean(input || output);
-  const attributes = (span.attributes ?? []).filter(({ key }) => !(moved && MOVED.test(key))).map((item) => {
+  const isShown = ({ key, value }: Attribute) => Boolean(value?.stringValue) && MOVED.test(key) && (value.stringValue === input || value.stringValue === output);
+  // A node that arrives without its request step repeats one from an earlier export, so it is not a second model call.
+  const repeatsRequest = span.name === "llm_node" && !isOwnModelCall(span);
+  const attributes = (span.attributes ?? []).filter((item) => !isShown(item)).map((item) => {
+    const { key, value } = item;
     // The speech model of a turn or a voice request writes no answer, so it is not the model of that step.
-    if (SPEECH_STEPS.has(span.name) && item.key === "gen_ai.request.model") return { ...item, key: "lk.speech_model" };
-    if (item.key === "gen_ai.response.time_to_first_chunk") return { key: "ai.ttft_ms", value: { doubleValue: Math.round(Number(item.value.doubleValue ?? item.value.intValue ?? 0) * 1000) } };
-    // Seconds with sixteen decimals look like a phone number to redaction.
-    if (item.value.doubleValue !== undefined) return { ...item, value: { doubleValue: Math.round(item.value.doubleValue * 1000) / 1000 } };
+    if (SPEECH_STEPS.has(span.name) && key === "gen_ai.request.model") return { ...item, key: "lk.speech_model" };
+    if (repeatsRequest && key === "gen_ai.request.model") return { ...item, key: "lk.request_model" };
+    if (key === "gen_ai.response.time_to_first_chunk") return { key: "ai.ttft_ms", value: { doubleValue: Math.round(Number(value?.doubleValue ?? value?.intValue ?? 0) * 1000) } };
+    // LiveKit's seconds have sixteen decimals, which look like a phone number to redaction.
+    if (key.startsWith("lk.") && value?.doubleValue !== undefined) return { ...item, value: { doubleValue: Math.round(value.doubleValue * 1000) / 1000 } };
     return item;
   });
   if (input) attributes.push(attribute("input.value", input));
   if (output) attributes.push(attribute("output.value", output));
-  if (span.name === "llm_node") attributes.push(attribute("ai.span.type", "llm_call"));
-  if (SPEECH_STEPS.has(span.name) || span.name === "on_user_turn_completed" && output) attributes.push(attribute("ai.span.type", "internal"));
+  if (isOwnModelCall(span)) attributes.push(attribute("ai.span.type", "llm_call"));
+  if (SPEECH_STEPS.has(span.name) || repeatsRequest || span.name === "on_user_turn_completed" && output) attributes.push(attribute("ai.span.type", "internal"));
   // The run is named after the agent that took the call, so several agents do not all read "agent_session".
   const agent = span.parentSpanId ? "" : textOf(span, "agent_name");
   if (agent) attributes.push(attribute("uncoil.trace.name", agent));
@@ -85,7 +95,7 @@ function inCommonTerms<S extends Span>(span: S): S {
   // A tool that raised is reported as a normal step with an error flag, because the call goes on.
   if (span.name !== "function_tool" || failed(span) || !valueOf(span, "lk.function_tool.is_error")?.boolValue) return { ...span, attributes };
   const exception = { name: "exception", attributes: [attribute("exception.type", "tool_error"), attribute("exception.message", output ?? "")] };
-  return { ...span, attributes, status: { code: ERROR_STATUS, message: output }, events: [...(span.events ?? []), exception] };
+  return { ...span, attributes, status: { code: ERROR_STATUS, message: output }, events: [...listOf(span.events), exception] };
 }
 
 /** A turn LiveKit opened for a sound that held no words. With the words left out on purpose, the speech events still say how long they were. */
@@ -101,21 +111,28 @@ const liveKitSpans = <S extends Span>(resourceSpans: ResourceSpans<S>[]) =>
 export const liveKitTraces = (resourceSpans: ResourceSpans<Span>[]) => new Set(liveKitSpans(resourceSpans).map((span) => span.traceId));
 
 /**
- * Takes out the steps of a LiveKit voice call that repeat another step or hold nothing, and the separate trace LiveKit
- * sends when a finished call's job shuts down, which would otherwise be an empty run after every call. Failed steps
- * always stay. What sat inside a step that is taken out moves up to the step around it. The steps that stay are
- * rewritten into common terms.
+ * The traces LiveKit sends when a finished call's job shuts down and nothing failed or was done in it. Each would be an
+ * empty run after every call. Work such as a summary of the call can be in an earlier export, so the caller checks that.
+ */
+export function idleShutdowns(resourceSpans: ResourceSpans<Span>[]): Set<string> {
+  const roots = liveKitSpans(resourceSpans).filter((span) => span.name === "job_shutdown" && !span.parentSpanId);
+  if (roots.length === 0) return new Set();
+  const busy = new Set(resourceSpans.flatMap((resource) => resource.scopeSpans ?? []).flatMap(({ scope, spans = [] }) => spans
+    .filter((span) => failed(span) || scope?.name !== LIVEKIT_SCOPE || span.attributes?.some(({ key }) => key === "gen_ai.operation.name" || key === "gen_ai.request.model"))
+    .map((span) => span.traceId)));
+  return new Set(roots.map((span) => span.traceId).filter((traceId) => !busy.has(traceId)));
+}
+
+/**
+ * Takes out the steps of a LiveKit voice call that repeat another step or hold nothing. Failed steps always stay. What
+ * sat inside a step that is taken out moves up to the step around it.
  */
 export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(resourceSpans: T[]): T[] {
   const spans = liveKitSpans(resourceSpans);
   if (spans.length === 0) return resourceSpans;
-  const scopes = resourceSpans.flatMap((resource) => resource.scopeSpans ?? []);
 
   const requestsIn = new Set(spans.flatMap(({ traceId, parentSpanId, name }) =>
-    parentSpanId && !ATTEMPTS.has(name) ? [`${keyOf(traceId, parentSpanId)}:${name.slice(0, 4)}`] : []));
-  // Work done while the job shuts down, such as a summary of the call, keeps that trace.
-  const holdsWork = (span: Span, scope?: string) => failed(span) || scope !== LIVEKIT_SCOPE || span.attributes?.some(({ key }) => key.startsWith("gen_ai.operation") || key === "gen_ai.request.model");
-  const working = new Set(scopes.flatMap(({ scope, spans = [] }) => spans.filter((span) => holdsWork(span, scope?.name)).map((span) => span.traceId)));
+    parentSpanId && !ATTEMPTS.has(name) ? [`${keyOf(traceId, parentSpanId)}:${name?.slice(0, 4)}`] : []));
   const repeats = (span: Span) => {
     // The first step of a trace ends its run, so it always stays.
     if (failed(span) || !span.parentSpanId) return false;
@@ -123,21 +140,26 @@ export function readLiveKitCalls<S extends Span, T extends ResourceSpans<S>>(res
     const request = NODES.get(span.name);
     return request !== undefined && requestsIn.has(`${keyOf(span.traceId, span.spanId)}:${request}`);
   };
-  const shutdowns = new Set(spans.filter((span) => span.name === "job_shutdown" && !span.parentSpanId && !working.has(span.traceId)).map((span) => span.traceId));
-  const removed = new Map(spans.filter(repeats).map((span) => [keyOf(span.traceId, span.spanId), span.parentSpanId]));
-
+  const removed = new Set(spans.filter(repeats));
+  /** The step around each removed step, shortened as it is read so a long chain is walked once. */
+  const around = new Map([...removed].map((span) => [keyOf(span.traceId, span.spanId), span.parentSpanId]));
   const keptParent = (span: S) => {
+    const passed: string[] = [];
     let parent = span.parentSpanId;
-    for (let steps = removed.size; steps > 0 && parent && removed.has(keyOf(span.traceId, parent)); steps--) parent = removed.get(keyOf(span.traceId, parent));
+    for (let key = keyOf(span.traceId, parent ?? ""); parent && around.has(key) && passed.length <= around.size; key = keyOf(span.traceId, parent ?? "")) {
+      passed.push(key);
+      parent = around.get(key);
+    }
+    for (const key of passed) around.set(key, parent);
     return parent;
   };
   return resourceSpans.map((resource) => ({
     ...resource,
     scopeSpans: resource.scopeSpans?.map((scope) => ({
       ...scope,
-      spans: scope.spans
-        ?.filter((span) => !shutdowns.has(span.traceId) && !removed.has(keyOf(span.traceId, span.spanId)))
-        .map((span) => ({ ...(scope.scope?.name === LIVEKIT_SCOPE ? inCommonTerms(span) : span), parentSpanId: keptParent(span) })),
+      spans: scope.spans?.filter((span) => !removed.has(span)).map((span) => ({
+        ...(scope.scope?.name === LIVEKIT_SCOPE ? inCommonTerms(span) : span), parentSpanId: keptParent(span),
+      })),
     })),
   }));
 }

@@ -1,8 +1,9 @@
 import { redactJudgeText as redactSensitive } from "../src/lib/judge-redaction";
+import type { JudgeRun } from "../src/lib/judge-steps";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, JudgeNoAnswerError, OwnConnectionUnusableError, judgeCost, judgeModel, startOfUtcDay, stepMatches, templateMatches, templatePrompt } from "./autoScoring";
+import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, JudgeNoAnswerError, OwnConnectionUnusableError, judgeCost, judgeModel, judgeRubric, startOfUtcDay, stepMatches, templateMatches } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
@@ -79,6 +80,8 @@ type ExecutionBody = {
   environment?: string;
   tags?: string[];
   metadata?: string;
+  /** What the run did before its final answer. Sent with run ends only. */
+  run?: JudgeRun;
   /** The project's own model connection, decrypted on the web server for this request only. Never stored. */
   judge?: { apiKey: string; baseUrl: string; model: string | null; provider: string };
 };
@@ -206,20 +209,29 @@ http.route({
     // The caller had no connection on file and there is one now: it reads it again and sends the step once more.
     if (ownUnusable && !body.judge && !body.judgeUnusable) return Response.json({ error: "This project has its own model connection", code: "own_connection" }, { status: 409 });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
-    const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string; noAnswer?: boolean }> = [];
+    const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string; noAnswer?: boolean; /** Why the answer looks wrong. */ looksWrong?: string }> = [];
     for (const item of bundle) {
       const config = item.version.config;
+      const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
+      const looksWrong = config.template === "looks_wrong";
+      if (looksWrong && (backfillId || config.enabledOnline)) {
+        // The caller may never have heard the first answer, so a wrong run is named again, also when the share or the daily cap would leave the run out now.
+        const earlier = await ctx.runQuery(internal.evaluators.gradeOf, { dedupeKey });
+        if (earlier?.status === "failed") outputs.push({ evaluatorId: item.evaluator._id, status: "failed", looksWrong: earlier.explanation ?? "" });
+        if (earlier) continue;
+      }
       if (!backfillId) {
         if (!config.enabledOnline) continue;
         if (!stepMatches(config.trigger, { spanType: body.spanType, modelId: body.modelId })) continue;
         if (Math.random() > config.sampleRate) continue;
       }
       if (!templateMatches(config.template, { spanType: body.spanType })) continue;
+      // Without the run's steps this check would call every action made up, so an older web server that does not send them gets no grade.
+      if (looksWrong && !body.run) continue;
       if (!backfillId && config.trigger?.dailyLimit !== undefined) {
         const gradedToday = await ctx.runQuery(internal.evaluators.gradesToday, { evaluatorId: item.evaluator._id, since: startOfUtcDay(Date.now()), limit: config.trigger.dailyLimit });
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }
-      const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
       const judgeKey = ownJudge?.apiKey ?? hostedKey("OPENAI_API_KEY");
       const configured = liveModel(judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL);
       const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
@@ -229,9 +241,9 @@ http.route({
       let meter = new AiMeter([]);
       if (item.evaluator.type !== "code") {
         // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
-        if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
-        const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
-        messages = [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
+        if (await ctx.runQuery(internal.evaluators.gradeOf, { dedupeKey })) continue;
+        const prompt = judgeRubric(config, item.evaluator.criteria);
+        messages = [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), ...(looksWrong ? body.run : {}), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
         // Every project gets a number of AI checks on our model key, inside the monthly AI budget; code checks and the project's own key are not counted.
         if (!ownJudge && !ownUnusable && judgeKey) {
           const calls = Array<AiCall>(1 + JUDGE_RETRIES).fill({ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS });
@@ -273,7 +285,7 @@ http.route({
         }
         // Many grades saved at the same moment can collide. A second try keeps the grade, and the dedupe key keeps it from being saved twice.
         const { resultId } = await retryBudgetWrite(() => ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, environment: body.environment, modelId: body.modelId, tags: body.tags, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey }));
-        outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status });
+        outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status, ...(looksWrong && status === "failed" ? { looksWrong: explanation } : {}) });
       } catch (error) {
         const failureStatus = gradeFailureStatus(error);
         await retryBudgetWrite(() => ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, environment: body.environment, modelId: body.modelId, tags: body.tags, value: false, dataType: "boolean", status: failureStatus, explanation: error instanceof JudgeNoAnswerError || error instanceof OwnConnectionUnusableError ? error.message : failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey: failureStatus === "skipped" ? undefined : dedupeKey }));
@@ -283,7 +295,7 @@ http.route({
         if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd, noAnswer: answered ? undefined : meter.promptMayBeCause ? "unanswered" as const : "refused" as const })).catch((error) => console.error("AI budget could not be settled:", error));
       }
     }
-    return Response.json({ ok: true, evaluated: outputs.length, results: outputs });
+    return Response.json({ ok: true, evaluated: outputs.length, results: outputs, readsRun: bundle.some((item) => item.version.config.enabledOnline && item.version.config.template === "looks_wrong") });
   }),
 });
 

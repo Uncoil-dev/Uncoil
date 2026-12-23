@@ -138,7 +138,7 @@ export const agreementSetup = query({
     }
     return {
       evaluator: { name: evaluator.name, type: evaluator.type, criteria: evaluator.criteria },
-      config: version ? { prompt: version.config.prompt, model: version.config.model } : null,
+      config: version ? { prompt: version.config.prompt, model: version.config.model, template: version.config.template } : null,
       runs: [...runs].slice(0, cap).map(([traceId, good]) => ({ traceId, good })),
     };
   },
@@ -260,10 +260,10 @@ export const latestVersion = query({
   },
 });
 
-/** True when this step has already been graded by this evaluator version. */
-export const alreadyGraded = internalQuery({
+/** The grade this evaluator version already gave this step, or null. */
+export const gradeOf = internalQuery({
   args: { dedupeKey: v.string() },
-  handler: async (ctx, args) => (await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first()) !== null,
+  handler: async (ctx, args) => await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first(),
 });
 
 /** One free check for today on Uncoil's key: inside the project's daily limit and the monthly budget. */

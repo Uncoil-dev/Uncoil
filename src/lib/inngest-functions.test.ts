@@ -14,7 +14,9 @@ const stubs: Record<string, string> = {
   } };`,
   "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};
     export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}", tags: ["a"] });`,
-  "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
+  "@/lib/judge-run": `export const readJudgeRun = async (projectId, runId, spanId) => ({ run: { conversation: "", steps: [{ tool: "refund", input: "", output: runId + "/" + spanId }] } });
+    export const reportWrongAnswer = async (...args) => { (globalThis.__wrong ??= []).push(args); };`,
+  "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map(); export const noWholeRunCheckCache = new Map();`,
   "@/lib/project-llm": `export class ConnectionNotCheckedError extends Error {}
     const lookups = (globalThis.__lookups ??= { failOnce: true });
     export const getProjectLlm = async (_convex, projectId) => { if (projectId === "flaky-project" && lookups.failOnce) { lookups.failOnce = false; throw new ConnectionNotCheckedError("no answer"); } if (projectId === "broken-key-project") throw new Error("can't open"); return projectId === "own-key-project" || projectId === "flaky-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null; };`,
@@ -41,10 +43,10 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type Handler = (ctx: { event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown>;
+type Handler = (ctx: { event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown>; sleep?: (id: string, time: string) => Promise<void> } }) => Promise<unknown>;
 const { processSpan } = (await import("./inngest-functions.ts")) as unknown as { processSpan: { handler: Handler; config: { id: string; concurrency?: { limit: number; key: string } } } };
 const spanWrites = (globalThis as unknown as { __spanWrites: { rows: number; runs: number; sessions: number; failRunOnce: boolean } }).__spanWrites;
-const step = { run: (_id: string, fn: () => Promise<unknown>) => fn() };
+const step = { run: (_id: string, fn: () => Promise<unknown>) => fn(), sleep: async () => {} };
 
 test("retrying a span after the Convex write failed does not store the ClickHouse row or the run cost twice", async () => {
   Object.assign(spanWrites, { rows: 0, runs: 0, sessions: 0, failRunOnce: true });
@@ -185,6 +187,28 @@ test("the online evaluation call goes to the Convex HTTP actions host, not the c
 test("an explicit site URL wins over the client URL, without its trailing slash", async () => {
   const { convexSiteUrl } = await import("./convex-site-url.ts");
   assert.equal(convexSiteUrl({ NEXT_PUBLIC_CONVEX_URL: "http://127.0.0.1:3210", NEXT_PUBLIC_CONVEX_SITE_URL: "http://127.0.0.1:3211/" }), "http://127.0.0.1:3211");
+});
+
+test("a finished run is graded with its steps, after its last ones had time to arrive, and a wrong answer is reported", async () => {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  const order: string[] = [];
+  const bodies: Array<{ run?: { steps: Array<{ output: string }> } }> = [];
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { order.push("graded"); bodies.push(JSON.parse(String(init?.body))); return Response.json({ results: [{ status: "failed", looksWrong: "The refund was refused." }], readsRun: !String(init?.body).includes("p-other") }); }) as typeof fetch;
+  const waiting = { ...step, sleep: async () => { order.push("waited"); } };
+  try {
+    await processSpan.handler({ event: { data: { spanId: "end", runId: "run-end", projectDocId: "p-end", spanType: "run_end", persisted: true } }, step: waiting });
+    await processSpan.handler({ event: { data: { spanId: "s1", runId: "run-end", projectDocId: "p-end", spanType: "llm_call", persisted: true } }, step: waiting });
+    // A project whose checks never read the run is asked once, then its runs are neither read nor waited for.
+    for (const spanId of ["o1", "o2"]) await processSpan.handler({ event: { data: { spanId, runId: "run-other", projectDocId: "p-other", spanType: "run_end", persisted: true } }, step: waiting });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  assert.deepEqual(order, ["waited", "graded", "graded", "waited", "graded", "graded"]);
+  assert.deepEqual(bodies.map((body) => body.run?.steps[0]?.output), ["run-end/end", undefined, "run-other/o1", undefined]);
+  assert.deepEqual((globalThis as unknown as { __wrong: unknown[] }).__wrong[0], ["p-end", "run-end", "The refund was refused."]);
 });
 
 test("a failed-run alert carries the step's own error without its secrets", async () => {

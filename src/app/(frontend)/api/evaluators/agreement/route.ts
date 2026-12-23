@@ -10,6 +10,9 @@ import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
 import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply, readGrade } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
 import { hostedKey } from "@/lib/hosted-keys";
+import { redactJudgeText } from "@/lib/judge-redaction";
+import { readJudgeRun } from "@/lib/judge-run";
+import { judgeRubric } from "@/../convex/autoScoring";
 import { MAX_AGREEMENT_RUNS, summariseAgreement, type AgreementPair } from "@/lib/judge-agreement";
 
 type Item = { traceId?: unknown; input?: unknown; output?: unknown };
@@ -46,12 +49,16 @@ export async function POST(request: NextRequest) {
   if (!key) return Response.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
   const configured = liveModel(setup.config?.model || DEFAULT_SMALL_MODEL);
   const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
-  const prompt = setup.config?.prompt || setup.evaluator.criteria;
+  const prompt = judgeRubric(setup.config ?? {}, setup.evaluator.criteria);
+  const wholeRun = setup.config?.template === "looks_wrong";
   const pairs: AgreementPair[] = [];
   let stopped: { error: string; status: number } | null = null;
   for (const item of items) {
     const traceId = item.traceId as string;
-    const messages: ChatMessage[] = [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }];
+    const run = wholeRun ? (await readJudgeRun(body.projectId, traceId))?.run : undefined;
+    // This check reads finished runs only, live as well as here.
+    if (wholeRun && !run) continue;
+    const messages: ChatMessage[] = [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactJudgeText(clip(item.input)), ...run, output: redactJudgeText(clip(item.output)) }) }];
     const ai = await startAi({ convex, projectId: body.projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) { stopped = ai; break; }
     const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), hasVerdict).catch(noReply(own));
@@ -63,6 +70,7 @@ export async function POST(request: NextRequest) {
     if (!grade) return Response.json({ error: "The judge's answer had no verdict that could be read." }, { status: 502 });
     pairs.push({ traceId, human: verdicts.get(traceId) as boolean, judge: grade.passed ?? grade.score! >= 0.5 });
   }
+  if (!stopped && !pairs.length) return Response.json({ error: "None of those runs has finished, and this check reads finished runs only." }, { status: 422 });
   if (stopped && !pairs.length) return Response.json({ error: stopped.error }, { status: stopped.status });
   return Response.json({ ...summariseAgreement(pairs), stoppedByLimit: stopped !== null });
 }

@@ -7,7 +7,7 @@ import { closesRun } from "@/lib/failed-steps";
 import { timeMs } from "@/lib/failure-types";
 import { runLabelRow, type LabelSpan, type RunLabelRow } from "@/lib/run-labels";
 import { getStrings, claimOnce, setStrings } from "@/lib/redis-cache";
-import { checkTinybirdHealth, ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectStepCounts, runsToLabel, type RunToLabel } from "@/lib/tinybird";
+import { aiRunLabels, checkTinybirdHealth, ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectStepCounts, runsToLabel, type AiLabel, type RunToLabel } from "@/lib/tinybird";
 
 export const RUN_LABEL_EVENT = "uncoil/runs.label";
 /** Runs labelled and saved together. */
@@ -34,6 +34,8 @@ export type LabelDeps = {
   save: (rows: RunLabelRow[]) => Promise<void>;
   /** Tells the alert rules which runs gave an answer that looks wrong. */
   flag?: (runIds: string[]) => Promise<unknown>;
+  /** What an AI check said about these runs, for the ones it found wrong. */
+  aiLabels?: (runIds: string[]) => Promise<AiLabel[]>;
   /** Throws when storage is down, which is no fault of any one run. */
   check: () => Promise<void>;
 };
@@ -84,6 +86,17 @@ async function labelRow(projectId: string, run: RunToLabel, deps: LabelDeps) {
       console.error("A run could not be sorted:", run.runId, error);
       return plainLabelRow(projectId, run);
     });
+  }
+}
+
+/** Rules find nothing in a run an AI check called wrong, so its label is carried over when the run is labelled again. Read right before the save, to see one written meanwhile. */
+async function keepAiLabels(batch: { row: RunLabelRow }[], deps: LabelDeps) {
+  const fine = batch.filter(({ row }) => !row.failureType && row.status !== "failed");
+  if (!fine.length || !deps.aiLabels) return;
+  const labels = new Map((await deps.aiLabels(fine.map(({ row }) => row.runId))).map((label) => [label.runId, label]));
+  for (const { row } of fine) {
+    const label = labels.get(row.runId);
+    if (label) Object.assign(row, { failureType: "possible_wrong_answer", failureSource: "ai_check", evidence: label.evidence, evidenceSpanId: label.evidenceSpanId });
   }
 }
 
@@ -140,6 +153,7 @@ export async function labelProjectRuns(projectId: string, deps: LabelDeps) {
       const row = await labelRow(projectId, run, deps);
       if (row) batch.push({ run, row });
     }
+    await keepAiLabels(batch, deps);
     await flagRows(batch.map(({ row }) => row), deps.flag);
     await saveRows(projectId, batch, deps);
     labelled += batch.length;
@@ -164,6 +178,7 @@ export const labelRuns = inngest.createFunction(
         runs: (limit) => runsToLabel(projectId, limit),
         spans: (runId) => getSpansForRun(runId, projectId),
         save: insertRunLabels,
+        aiLabels: (runIds) => aiRunLabels(projectId, runIds),
         flag: async (runIds) => getConvexClient().mutation(api.agentRuns.markFlagged, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: projectId as Id<"projects">, runIds }),
         check: checkTinybirdHealth,
       });

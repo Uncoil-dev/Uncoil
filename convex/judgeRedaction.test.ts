@@ -16,4 +16,8 @@ describe("judge diagnostic redaction", () => {
     for (const text of ["21.11.2026", "Termin 16.07.2026 13:00", "2026-11-05 08:30", "05-11-2026"]) expect(redactJudgeText(text)).toBe(text);
     expect(redactJudgeText("ring 21.11.2026 0113 496 0077")).not.toContain("496 0077");
   });
+
+  it("still hides a birth date, in other languages and on the next line too", () => {
+    for (const text of ["dob: 03.02.1990", '{"date_of_birth":"03-02-1990"}', "Born 1990-02-03", "Date of birth:\n03.02.1990", "Geburtsdatum: 03.02.1990", "fødselsdato 03.02.1990", "Fecha de nacimiento: 03-02-1990"]) expect(redactJudgeText(text)).not.toContain("1990");
+  });
 });

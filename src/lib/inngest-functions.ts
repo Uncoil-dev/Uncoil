@@ -8,7 +8,7 @@ import { ConnectionNotCheckedError, getProjectLlm } from "@/lib/project-llm";
 const noConnectionCache = new Map<string, number>();
 import { inngest } from "@/lib/inngest";
 import { recordJobRun } from "@/lib/job-health";
-import { noEvaluatorsCache } from "@/lib/ingest-cache";
+import { noEvaluatorsCache, noWholeRunCheckCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
 import { redactErrorText } from "./redaction.ts";
 import { noErrorMessage } from "./run-failed-message.ts";
@@ -22,6 +22,8 @@ import { convexSiteUrl } from "./convex-site-url.ts";
 export function reportFinalFailure(job: string, error: unknown) {
   return reportHandledError(`background job ${job} failed after retries`, error);
 }
+
+const readsWholeRun = (spanType: string, projectDocId: string) => spanType === "run_end" && !noEvaluatorsCache.get(projectDocId) && !noWholeRunCheckCache.get(projectDocId);
 
 /**
  * Milestone 2 activation pipeline:
@@ -52,8 +54,9 @@ export const processSpan = inngest.createFunction(
       });
     }
 
-    // A check of the whole run needs its last steps, which can arrive just after its end.
-    if (span.spanType === "run_end" && !noEvaluatorsCache.get(span.projectDocId)) await step.sleep("wait-for-last-steps", "15s");
+    // A check of the whole run needs its last steps, which can arrive just after its end. The caches may change between
+    // two passes of this function; the worst that does is a wait that was not needed.
+    if (readsWholeRun(span.spanType, span.projectDocId)) await step.sleep("wait-for-last-steps", "15s");
 
     // Convex saves the scores and sends any monitor alert they cause in the same transaction, so there is nothing to send from here.
     await step.run("online-evaluation", async () => {
@@ -78,11 +81,11 @@ export const processSpan = inngest.createFunction(
           : { input: span.input, output: span.output, metadata: JSON.stringify(span.metadata ?? {}), tags: span.tags };
         // A span that is no longer stored (deleted or past retention) is not graded on empty text.
         if (!text) return { skipped: true, reason: "span-not-stored" };
-        const run = span.spanType === "run_end" ? (await (await import("@/lib/judge-run")).readJudgeRun(span.projectId ?? span.projectDocId, span.runId, span.spanId))?.run : undefined;
+        const run = readsWholeRun(span.spanType, span.projectDocId) ? (await (await import("@/lib/judge-run")).readJudgeRun(span.projectId ?? span.projectDocId, span.runId, span.spanId))?.run : undefined;
         const response = await fetch(`${convexSite}/evaluation/online`, {
           method: "POST",
-          // A stalled evaluation call must not hold the span's background run open until the platform kills it.
-          signal: AbortSignal.timeout(10_000),
+          // A stalled evaluation call must not hold the span's background run open until the platform kills it. A judge that reads the whole run is slower.
+          signal: AbortSignal.timeout(run ? 60_000 : 10_000),
           headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": evaluationSecret },
           body: JSON.stringify({
             projectId: span.projectDocId,
@@ -111,16 +114,18 @@ export const processSpan = inngest.createFunction(
           if (response.status >= 500) throw new Error(`Online evaluation returned ${response.status}`);
         }
         if (response.ok) {
-          const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string; looksWrong?: string }> } | null;
+          const body = await response.json().catch(() => null) as { noEvaluators?: boolean; readsRun?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string; looksWrong?: string }> } | null;
           if (body?.noEvaluators) noEvaluatorsCache.set(span.projectDocId, true);
+          if (body?.readsRun === false) noWholeRunCheckCache.set(span.projectDocId, true);
           const tinybird = await import("@/lib/tinybird");
-          const wrong = body?.results?.find((result) => result.looksWrong !== undefined);
-          if (wrong) await (await import("@/lib/judge-run")).reportWrongAnswer(span.projectId ?? span.projectDocId, span.runId, wrong.looksWrong!);
           for (const result of body?.results ?? []) {
             if (!result.resultId || !result.evaluatorId || !result.scoreName || result.value === undefined) continue;
             const dataType = typeof result.value === "number" ? "numeric" : typeof result.value === "boolean" ? "boolean" : "categorical";
             await tinybird.ingestEvaluationScore({ scoreId: result.resultId, projectId: span.projectDocId, traceId: span.runId, evaluatorId: result.evaluatorId, scoreName: result.scoreName, dataType, valueNumeric: typeof result.value === "number" ? result.value : 0, valueBoolean: typeof result.value === "boolean" ? result.value : false, valueCategorical: typeof result.value === "string" ? result.value : "", status: result.status ?? "passed", modelId: span.modelId ?? "", environment: span.environment ?? "", createdAt: new Date().toISOString() }).catch((error) => console.error("Evaluation score was not stored", { runId: span.runId, spanId: span.spanId, evaluatorId: result.evaluatorId, error }));
           }
+          // Last, because a failure here tries the step again, and the second answer names the wrong run but not its scores.
+          const wrong = body?.results?.find((result) => result.looksWrong !== undefined);
+          if (wrong) await (await import("@/lib/judge-run")).reportWrongAnswer(span.projectId ?? span.projectDocId, span.runId, wrong.looksWrong!);
         }
         return { skipped: false, status: response.status };
       } catch (error) {

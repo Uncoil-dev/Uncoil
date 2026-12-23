@@ -5,6 +5,7 @@
  */
 
 import { findValueMismatch, partialChunk, startTime, toolCallOnly } from "./answer-grounding.ts";
+import { maskBirthDates } from "./judge-redaction.ts";
 import { isMaskedText } from "./masked-text.ts";
 import { redactCredentials, redactString } from "./redaction.ts";
 
@@ -47,17 +48,6 @@ export function redactSecrets(value: string) {
 }
 
 const CALENDAR_DATE = /(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/g;
-
-// A date beside a word about birth is personal. Before it: dateOfBirth": "1990-02-03", born on 3/2/1990. After it: 1990-02-03 (born).
-const ANY_DATE = String.raw`(?<!\d)\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?!\d)`;
-const BIRTH_WORD = String.raw`(?:birth[a-z]*|(?<![a-z])(?:born|dob)(?![a-z]))`;
-const BIRTH_THEN_DATE = new RegExp(`(${BIRTH_WORD}[^\\d\\n,;{}]{0,30})${ANY_DATE}`, "gi");
-const DATE_THEN_BIRTH = new RegExp(`${ANY_DATE}([ a-z()]{0,20}${BIRTH_WORD})`, "gi");
-
-/** Hides dates that stand beside a word about birth. */
-export function maskBirthDates(value: string) {
-  return value.replace(BIRTH_THEN_DATE, "$1[redacted-date]").replace(DATE_THEN_BIRTH, "[redacted-date]$1");
-}
 
 /** Masks digits that may be a card or phone number. Dates such as 2024-12-06 stay, because a wrong date is often why a run failed. Any other digit beside them masks the whole match. */
 function maskUnlessDates(match: string) {

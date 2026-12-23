@@ -10,7 +10,7 @@ vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 vi.mock("@/lib/tinybird", () => ({ backfillRuns: (...args: unknown[]) => backfillRuns(...args) }));
 
 const reported = vi.fn();
-vi.mock("@/lib/judge-run", () => ({ readJudgeRun: async (_projectId: string, runId: string) => ({ run: { conversation: "", steps: [{ tool: "refund", input: "", output: runId }] } }), reportWrongAnswer: (...args: unknown[]) => reported(...args) }));
+vi.mock("@/lib/judge-run", () => ({ readJudgeRun: async (_projectId: string, runId: string) => ({ run: { conversation: "", steps: [{ tool: "refund", input: "", output: runId }] } }), tryReportWrongAnswer: (...args: unknown[]) => reported(...args) }));
 
 const { POST } = await import("./route");
 const call = (body: unknown) => POST(new NextRequest("http://localhost/x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ projectId: "p1", evaluatorId: "e1" }) });

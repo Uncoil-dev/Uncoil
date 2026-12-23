@@ -16,7 +16,7 @@ const stubs: Record<string, string> = {
     export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}", tags: ["a"] });`,
   "@/lib/judge-run": `export const readJudgeRun = async (projectId, runId, spanId) => ({ run: { conversation: "", steps: [{ tool: "refund", input: "", output: runId + "/" + spanId }] } });
     export const reportWrongAnswer = async (...args) => { (globalThis.__wrong ??= []).push(args); };`,
-  "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
+  "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map(); export const noWholeRunCheckCache = new Map();`,
   "@/lib/project-llm": `export class ConnectionNotCheckedError extends Error {}
     const lookups = (globalThis.__lookups ??= { failOnce: true });
     export const getProjectLlm = async (_convex, projectId) => { if (projectId === "flaky-project" && lookups.failOnce) { lookups.failOnce = false; throw new ConnectionNotCheckedError("no answer"); } if (projectId === "broken-key-project") throw new Error("can't open"); return projectId === "own-key-project" || projectId === "flaky-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null; };`,
@@ -195,17 +195,19 @@ test("a finished run is graded with its steps, after its last ones had time to a
   const order: string[] = [];
   const bodies: Array<{ run?: { steps: Array<{ output: string }> } }> = [];
   process.env = { ...env, NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
-  globalThis.fetch = (async (_url: string, init?: RequestInit) => { order.push("graded"); bodies.push(JSON.parse(String(init?.body))); return Response.json({ results: [{ status: "failed", looksWrong: "The refund was refused." }] }); }) as typeof fetch;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { order.push("graded"); bodies.push(JSON.parse(String(init?.body))); return Response.json({ results: [{ status: "failed", looksWrong: "The refund was refused." }], readsRun: !String(init?.body).includes("p-other") }); }) as typeof fetch;
   const waiting = { ...step, sleep: async () => { order.push("waited"); } };
   try {
     await processSpan.handler({ event: { data: { spanId: "end", runId: "run-end", projectDocId: "p-end", spanType: "run_end", persisted: true } }, step: waiting });
     await processSpan.handler({ event: { data: { spanId: "s1", runId: "run-end", projectDocId: "p-end", spanType: "llm_call", persisted: true } }, step: waiting });
+    // A project whose checks never read the run is asked once, then its runs are neither read nor waited for.
+    for (const spanId of ["o1", "o2"]) await processSpan.handler({ event: { data: { spanId, runId: "run-other", projectDocId: "p-other", spanType: "run_end", persisted: true } }, step: waiting });
   } finally {
     globalThis.fetch = realFetch;
     process.env = env;
   }
-  assert.deepEqual(order, ["waited", "graded", "graded"]);
-  assert.deepEqual(bodies.map((body) => body.run?.steps[0]?.output), ["run-end/end", undefined]);
+  assert.deepEqual(order, ["waited", "graded", "graded", "waited", "graded", "graded"]);
+  assert.deepEqual(bodies.map((body) => body.run?.steps[0]?.output), ["run-end/end", undefined, "run-other/o1", undefined]);
   assert.deepEqual((globalThis as unknown as { __wrong: unknown[] }).__wrong[0], ["p-end", "run-end", "The refund was refused."]);
 });
 

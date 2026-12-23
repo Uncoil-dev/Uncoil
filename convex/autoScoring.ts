@@ -16,7 +16,7 @@ const OLD_JUDGE_MODELS = [
 export const DEFAULT_JUDGE_MODEL = JUDGE_MODELS[0].id;
 export const MAX_DAILY_LIMIT = 100_000;
 /** A judge call reads about this many tokens in and writes about this many out; used only for the cost estimate. */
-export const TYPICAL_JUDGE_TOKENS = { input: 1200, output: 120 } as const;
+export const TYPICAL_JUDGE_TOKENS = { input: 1200, wholeRunInput: 3000, output: 120 } as const;
 
 /**
  * Built-in "looks wrong" check: a cheap AI pass over runs that finished without an error,
@@ -95,8 +95,9 @@ export function judgeCost(modelId: string, inputTokens: number, outputTokens: nu
   return model ? inputTokens * model.inputPerToken + outputTokens * model.outputPerToken : 0;
 }
 
-export function estimatedGradeCost(modelId: string | undefined) {
-  return judgeCost(modelId ?? DEFAULT_JUDGE_MODEL, TYPICAL_JUDGE_TOKENS.input, TYPICAL_JUDGE_TOKENS.output);
+/** `wholeRun` is for a check that reads the steps too. */
+export function estimatedGradeCost(modelId: string | undefined, wholeRun = false) {
+  return judgeCost(modelId ?? DEFAULT_JUDGE_MODEL, wholeRun ? TYPICAL_JUDGE_TOKENS.wholeRunInput : TYPICAL_JUDGE_TOKENS.input, TYPICAL_JUDGE_TOKENS.output);
 }
 
 /** Whether a step is one this rule should grade. A missing trigger means every step, as before rules existed. */

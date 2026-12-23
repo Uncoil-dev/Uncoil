@@ -125,6 +125,15 @@ export async function insertRunLabels(rows: readonly RunLabelRow[]) {
   if (!res.ok) throw new Error(`Could not save run labels: ${res.status}`);
 }
 
+export type AiLabel = { runId: string; evidence: string; evidenceSpanId: string };
+
+/** The runs among these that an AI check labelled, with what it said. */
+export async function aiRunLabels(projectId: string, runIds: readonly string[]) {
+  if (!runIds.length) return [];
+  const ids = runIds.map((runId) => `'${sqlString(runId)}'`).join(", ");
+  return tinybirdRows<AiLabel>(`SELECT runId, argMax(evidence, updatedAt) AS evidence, argMax(evidenceSpanId, updatedAt) AS evidenceSpanId FROM run_labels WHERE projectId = '${sqlString(projectId)}' AND runId IN (${ids}) AND failureSource = 'ai_check' GROUP BY runId`);
+}
+
 /** Stored rows of one run, counted the way the labelling job counts them. */
 export async function storedStepCount(projectId: string, runId: string) {
   const [row] = await tinybirdRows<{ steps: string | number }>(`SELECT count() AS steps FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}'`);

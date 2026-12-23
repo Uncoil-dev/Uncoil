@@ -235,7 +235,12 @@ http.route({
       let meter = new AiMeter([]);
       if (item.evaluator.type !== "code") {
         // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
-        if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
+        const earlier = await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey });
+        if (earlier) {
+          // The caller may never have heard the first answer, so a wrong run is named again.
+          if (looksWrong && earlier.status === "failed") outputs.push({ evaluatorId: item.evaluator._id, status: "failed", looksWrong: earlier.explanation ?? "" });
+          continue;
+        }
         const prompt = judgeRubric(config, item.evaluator.criteria);
         messages = [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), ...(looksWrong ? body.run : {}), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
         // Every project gets a number of AI checks on our model key, inside the monthly AI budget; code checks and the project's own key are not counted.
@@ -289,7 +294,7 @@ http.route({
         if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd, noAnswer: answered ? undefined : meter.promptMayBeCause ? "unanswered" as const : "refused" as const })).catch((error) => console.error("AI budget could not be settled:", error));
       }
     }
-    return Response.json({ ok: true, evaluated: outputs.length, results: outputs });
+    return Response.json({ ok: true, evaluated: outputs.length, results: outputs, readsRun: bundle.some((item) => item.version.config.enabledOnline && item.version.config.template === "looks_wrong") });
   }),
 });
 

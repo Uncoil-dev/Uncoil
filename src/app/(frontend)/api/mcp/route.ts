@@ -8,7 +8,7 @@ import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactErrorText, redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { fixCheckFor } from "@/lib/fix-check";
-import { reportWrongAnswer } from "@/lib/judge-run";
+import { tryReportWrongAnswer } from "@/lib/judge-run";
 import { listSteps, oneRowPerStep } from "@/lib/run-steps";
 import { isFailed } from "@/lib/trace-diff";
 import { getRunSummary, getSpansForRun, getStepsForRun, listTraces } from "@/lib/tinybird";
@@ -137,7 +137,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     try {
       const saved = await getConvexClient().mutation(api.agentGrades.saveGrade, { apiKeyHash: keyHash(request), checkId: String(args.checkId), runId: String(args.runId), spanId: typeof args.spanId === "string" ? args.spanId : undefined, score: Number(args.score), explanation: String(args.explanation) });
       if (!saved) return { error: "This API key can only read. Use a full-access key to save grades." };
-      if (saved.saved && saved.looksWrong) await reportWrongAnswer(projectId, String(args.runId).trim(), String(args.explanation));
+      if (saved.saved && saved.looksWrong) await tryReportWrongAnswer(projectId, String(args.runId).trim(), String(args.explanation));
       return saved.saved ? `Saved: ${saved.passed ? "passed" : "failed"}.` : "Already graded at this check version; kept the first grade.";
     } catch (error) {
       const message = error instanceof Error ? error.message : "";

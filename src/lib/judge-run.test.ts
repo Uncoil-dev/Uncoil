@@ -48,6 +48,15 @@ describe("reportWrongAnswer", () => {
     expect(store.flagged).toEqual(["r1"]);
   });
 
+  it("counts a run the rules gave another type, keeps that type, and hides what a reason quotes", async () => {
+    store.spans = run('{"status":"ok"}').map((item) => (item.spanId === "t1" ? { ...item, errorType: "HTTPError", errorMessage: "503" } : item));
+    await reportWrongAnswer("p1", "r3", "Said done.");
+    expect([store.labels, store.flagged]).toEqual([[], ["r3"]]);
+    store.spans = run('{"status":"ok"}');
+    await reportWrongAnswer("p1", "r4", "It wrote to ana@example.com.");
+    expect(store.labels[0]!.evidence).toBe("Your AI check: It wrote to [REDACTED_EMAIL].");
+  });
+
   it("leaves a run that failed with an error as it is", async () => {
     store.spans = [span("e", "error", 0, { errorType: "TimeoutError", errorMessage: "timed out" })];
     await reportWrongAnswer("p1", "r2", "No answer.");

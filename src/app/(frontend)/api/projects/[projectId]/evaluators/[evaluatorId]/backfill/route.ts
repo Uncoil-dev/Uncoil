@@ -7,7 +7,7 @@ import { AI_OFF_MESSAGE } from "@/lib/hosted-ai";
 import { reportHandledError } from "@/lib/crash-report";
 import { aiChecksLeft, BACKFILL_MAX_DAYS, BACKFILL_SCAN_RUNS, backfillKey, planBackfill } from "@/lib/evaluator-backfill";
 import { openOwnConnection } from "@/lib/own-connection";
-import { readJudgeRun, reportWrongAnswer } from "@/lib/judge-run";
+import { readJudgeRun, tryReportWrongAnswer } from "@/lib/judge-run";
 import { backfillRuns } from "@/lib/tinybird";
 import { convexSiteUrl } from "@/lib/convex-site-url";
 
@@ -71,7 +71,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           else if (result.results?.some((item) => item.status === "error")) failed += 1;
           else graded_ += 1;
           const wrong = result?.results?.find((item) => item.looksWrong !== undefined);
-          if (wrong) await reportWrongAnswer(projectId, row.runId, wrong.looksWrong!);
+          if (wrong) await tryReportWrongAnswer(projectId, row.runId, wrong.looksWrong!);
         } catch { failed += 1; }
       }));
     }

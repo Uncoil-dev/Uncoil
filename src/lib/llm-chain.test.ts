@@ -20,6 +20,16 @@ test("reports the failure when OpenAI is out of credit", async () => {
   } finally { restore(); console.error = quiet; }
 });
 
+test("tells a used-up daily amount apart from a busy provider, also when errors come as a list", async () => {
+  const quiet = console.error; console.error = () => {};
+  const used = "You have used up your daily free allocation of 10,000 neurons";
+  for (const [body, expected] of [[{ errors: [{ code: 3036, message: used }] }, "daily"], [{ error: { message: used } }, "daily"], [{ errors: [{ code: 3040, message: "Capacity temporarily exceeded, please try again." }] }, "rate"]] as const) {
+    const restore = stub(() => json(429, body));
+    try { assert.deepEqual((await completeWithFallback("t", { openai: "k" }, {}, prompt)).failures, [expected]); } finally { restore(); }
+  }
+  console.error = quiet;
+});
+
 test("an empty OpenAI answer comes back as no answer", async () => {
   const restore = stub(() => json(200, { choices: [{ message: { content: "" } }] }));
   try {

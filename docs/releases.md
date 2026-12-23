@@ -105,6 +105,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - "Answered after an empty search" flags a run where every lookup said it found nothing (an empty list or "0 results"), yet the answer still gives two or more figures that appear nowhere in the run. Answers that say nothing was found are left alone.
 
 ### Fixes
+- The assistant and Ask AI on a run answer on your project's own model key when you have connected one. When our own AI has reached its limit for the day, they say so and when it is back.
 - OpenAI switches off GPT-4o mini, GPT-4.1 mini, GPT-4o and GPT-4.1 on January 14, 2027. AI judges and model connections saved with one of them move to GPT-6 Luna the day before, and a check that is affected says so. GPT-6 Luna is now the default.
 - AI features on your own model key work again for Claude and Gemini keys: new connections start with a current model, connections saved with a switched-off model use its replacement, and requests to Claude leave out settings it refuses. "Other" services now use the model you typed instead of gpt-4o-mini.
 - A run that finished without errors but failed a quality check now opens a "Check failed" panel in the trace view, instead of looking fine. When a run is recorded as failed and its step errors were followed by a successful retry, the panel says those errors do not explain the failed status and lists what is missing.

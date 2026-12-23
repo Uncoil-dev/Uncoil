@@ -1,8 +1,10 @@
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL } from "./openai-chat.ts";
 import { openAiUsage, streamUsage, traceOperation, tracedProviderCall, type AttemptRole, type Usage } from "./llm-trace.ts";
 
-export type LlmFailure = "quota" | "rate" | "auth" | "error";
+export type LlmFailure = "daily" | "quota" | "rate" | "auth" | "error";
 export type LlmAttempt = { text: string; failure?: LlmFailure; status?: number };
+/** Some OpenAI-compatible services put errors in a list instead of one `error`. */
+type ProviderErrors = Array<{ message?: string }>;
 type Attempt = { role: AttemptRole; attempt: number };
 const FIRST: Attempt = { role: "first", attempt: 1 };
 const PROVIDER_NAME = { openai: "openai", alt: "openai-compatible" } as const;
@@ -14,6 +16,7 @@ function logFailure(label: string, provider: string, status: number, message: st
 }
 
 function classify(status: number, message: string): LlmFailure {
+  if (status === 429 && /daily free allocation/i.test(message)) return "daily";
   if (status === 429) return /quota|billing|credit/i.test(message) ? "quota" : "rate";
   if (status === 401 || status === 403) return "auth";
   return "error";
@@ -34,9 +37,9 @@ function callChat(provider: "openai" | "alt", url: string, label: string, apiKey
       body: JSON.stringify(buildOpenAiBody(model, [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }], { temperature: prompt.temperature, maxOutputTokens: prompt.maxOutputTokens })),
       signal: AbortSignal.timeout(prompt.timeoutMs ?? 20_000),
     });
-    const data = await response.json().catch(() => ({})) as { choices?: Array<{ message?: { content?: string | null } }>; error?: { message?: string } };
+    const data = await response.json().catch(() => ({})) as { choices?: Array<{ message?: { content?: string | null } }>; error?: { message?: string }; errors?: ProviderErrors };
     if (!response.ok) {
-      const message = data.error?.message ?? "";
+      const message = data.error?.message ?? data.errors?.[0]?.message ?? "";
       logFailure(label, provider, response.status, message);
       const failure = classify(response.status, message);
       return { value: { text: "", failure, status: response.status }, usage: openAiUsage(data), status: response.status, failure };
@@ -133,8 +136,8 @@ function streamChat(provider: "openai" | "alt", url: string, label: string, apiK
       signal: AbortSignal.timeout(prompt.timeoutMs ?? 20_000),
     });
     if (!response.ok || !response.body) {
-      const data = await response.json().catch(() => ({})) as { error?: { message?: string } };
-      const message = data.error?.message ?? "";
+      const data = await response.json().catch(() => ({})) as { error?: { message?: string }; errors?: ProviderErrors };
+      const message = data.error?.message ?? data.errors?.[0]?.message ?? "";
       logFailure(label, provider, response.status, message);
       const failure = classify(response.status, message);
       return { value: { text: "", failure, status: response.status }, usage: null, status: response.status, failure };

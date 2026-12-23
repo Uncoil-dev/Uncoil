@@ -15,6 +15,8 @@ export function buildOpenAiBody(model: string, messages: Array<{ role: "system" 
   } else {
     body.max_tokens = options.maxOutputTokens;
     if (options.temperature !== undefined) body.temperature = options.temperature;
+    // gpt-oss thinks before it answers and that thinking uses up the token limit. Low effort leaves room for the answer.
+    if (/(^|\/)gpt-oss/i.test(model)) body.reasoning_effort = "low";
   }
   return body;
 }

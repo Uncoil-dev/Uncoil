@@ -7,6 +7,9 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getSpansForRun } from "@/lib/tinybird";
 import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
+import { askOwnModel } from "@/lib/own-chat";
+import { AI_USED_UP_TODAY_MESSAGE } from "@/lib/plan-limits";
+import { getProjectLlm } from "@/lib/project-llm";
 import { providerForKey } from "@/lib/openai-chat";
 import { anthropicUsage, traceOperation, tracedProviderCall } from "@/lib/llm-trace";
 import { buildUserMessage, SUGGESTED_QUESTIONS, MAX_QUESTION_LENGTH, quickAnswer, resolveCitations, sanitizeHistory, SYSTEM_PROMPT, type AskAnswer, type AskSpan, type AskTurn } from "@/lib/ask-ai";
@@ -30,7 +33,7 @@ function altKey() {
   return process.env.ASK_AI_ALT_API_KEY || "";
 }
 
-type AskResult = { answer: AskAnswer | null; busy?: boolean };
+type AskResult = { answer: AskAnswer | null; busy?: boolean; usedUp?: boolean };
 
 function askClaude(apiKey: string, spans: AskSpan[], question: string, history: AskTurn[]): Promise<{ text: string; busy: boolean }> {
   const model = (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) || "claude-haiku-5-5";
@@ -77,15 +80,17 @@ async function askModelOnce(spans: AskSpan[], question: string, history: AskTurn
     ? await streamWithFallback("Ask AI", KEYS(), MODELS(), prompt, onText)
     : await completeWithFallback("Ask AI", KEYS(), MODELS(), prompt);
   if (result.text) return { answer: resolveCitations(result.text, spans) };
-  return { answer: null, busy: isBusy(result.failures) };
+  return { answer: null, busy: isBusy(result.failures), usedUp: result.failures.at(-1) === "daily" };
 }
 
-function fallbackReply(question: string, spans: AskSpan[], busy: boolean | undefined) {
+function fallbackReply(question: string, spans: AskSpan[], busy: boolean | undefined, usedUp = false) {
   const basic = quickAnswer(question, spans);
   if (basic) return { ...basic, source: "basic" as const };
   const configured = Boolean(askKey() || altKey());
   return {
-    answer: busy
+    answer: usedUp
+      ? AI_USED_UP_TODAY_MESSAGE
+      : busy
       ? "The AI service is busy right now. Wait a minute and try again, or ask one of the suggested questions."
       : configured
       ? "I couldn't reach the AI service just now. Try again in a moment, or ask one of the suggested questions."
@@ -147,6 +152,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
     return NextResponse.json(reply);
   }
 
+  const own = await getProjectLlm(convex, projectId).catch(() => null);
+  if (own) {
+    const answer = await askOwnModel("Ask AI", own, { system: SYSTEM_PROMPT, user: buildUserMessage(spans, question, history) });
+    const basic = answer.text ? null : quickAnswer(question, spans);
+    const reply = answer.text
+      ? { ...resolveCitations(answer.text, spans), source: "ai" as const }
+      : { ...(basic ?? { answer: answer.error ?? "", stepIds: [] as string[] }), source: "basic" as const };
+    if (body?.stream === true) return new Response(`${JSON.stringify({ done: reply })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+    return NextResponse.json(reply);
+  }
+
   // The panel asks for a stream: pieces of the answer arrive as they are written, then one final message with the step links.
   if (body?.stream === true) {
     const encoder = new TextEncoder();
@@ -154,8 +170,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
       async start(controller) {
         const send = (line: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`));
         try {
-          const { answer: ai, busy } = await askModel(spans, question, history, (piece) => send({ delta: piece }));
-          send({ done: ai ? { ...ai, source: "ai" } : fallbackReply(question, spans, busy) });
+          const { answer: ai, busy, usedUp } = await askModel(spans, question, history, (piece) => send({ delta: piece }));
+          send({ done: ai ? { ...ai, source: "ai" } : fallbackReply(question, spans, busy, usedUp) });
         } catch (error) {
           console.error("Ask AI stream failed:", error instanceof Error ? error.name : "unknown");
           send({ done: fallbackReply(question, spans, false) });
@@ -166,7 +182,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
     return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" } });
   }
 
-  const { answer: ai, busy } = await askModel(spans, question, history);
+  const { answer: ai, busy, usedUp } = await askModel(spans, question, history);
   if (ai) return NextResponse.json({ ...ai, source: "ai" });
-  return NextResponse.json(fallbackReply(question, spans, busy));
+  return NextResponse.json(fallbackReply(question, spans, busy, usedUp));
 }

@@ -155,4 +155,12 @@ describe("a general chat", () => {
     expect(state.sent[0]!.user).not.toMatch(/issue_refund/);
     expect([state.reads, state.checksUsed]).toEqual([0, 0]);
   });
+
+  it("runs on the project's own model when there is one, and can still propose an action", async () => {
+    state.reply = JSON.stringify({ reply: "Making it.", action: { tool: "create_project", args: { name: "Support" } } });
+    state.own = { provider: "custom", model: "my-model", baseUrl: "https://own.example/v1", apiKey: "k" };
+    for (const stream of [false, true]) expect((await post(null, { text: "Create a project", stream })).body.action).toEqual({ tool: "create_project", name: "Support" });
+    expect(state.sent.map((call) => call.url)).toEqual(Array(2).fill("https://own.example/v1/chat/completions"));
+    expect([state.reads, state.checksUsed]).toEqual([0, 0]);
+  });
 });

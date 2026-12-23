@@ -177,6 +177,9 @@ export const FREE_AI_CHECKS_PER_DAY = 50;
 /** AI checks all Free projects together may run on Uncoil's model key per UTC month: about $10 at roughly $0.00025 a check. */
 export const FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS = 40_000;
 
+/** Shown when the provider behind Uncoil's own AI has given its whole amount for the day. */
+export const AI_USED_UP_TODAY_MESSAGE = "Our AI has reached its limit for today. It is back after midnight UTC. To keep going now, connect your own model key in Project settings, under LLM Connections.";
+
 /** Shown when a Free project has no AI checks left on Uncoil's key, for the day or because the month's shared budget is used. */
 export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used up for now (${FREE_AI_CHECKS_PER_DAY} a day per project). Add your own AI key in Project settings to keep checking with no limit, or upgrade: ${UPGRADE_URL}`;
 

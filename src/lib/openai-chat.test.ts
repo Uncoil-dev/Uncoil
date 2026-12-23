@@ -44,3 +44,8 @@ test("key prefix picks provider", () => {
   assert.equal(providerForKey("sk-ant-abc"), "anthropic");
   assert.equal(providerForKey("sk-proj-abc"), "openai");
 });
+
+test("gpt-oss thinks on low effort and keeps the normal limit field and temperature", () => {
+  const body = buildOpenAiBody("@cf/openai/gpt-oss-120b", [], { temperature: 0.2, maxOutputTokens: 100 });
+  assert.deepEqual([body.reasoning_effort, body.max_tokens, body.temperature], ["low", 100, 0.2]);
+});

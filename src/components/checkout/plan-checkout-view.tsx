@@ -26,7 +26,7 @@ export function PlanCheckoutView({ planName, interval, heading, total, per, span
       <h1 className={`${H3} mt-5`} aria-live="polite">{heading}</h1>
 
       <dl className="mt-8 grid grid-cols-3 border-2 border-black bg-[#eceae3] shadow-[5px_5px_0_0_#090909] [&>div]:border-black [&>div]:p-4 [&>div:not(:last-child)]:border-r-2">
-        <Fact label="Price" value={total} sub={per} />
+        <Fact label="Price" value={total} sub={`${per}, plus any tax`} />
         <Fact label="Spans" value={spans} sub="a month, shared" />
         <Fact label="Covers" value={projects} sub="projects" />
       </dl>

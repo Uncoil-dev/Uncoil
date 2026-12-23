@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { DEFAULT_SMALL_MODEL, ownChatBody, ownKeyErrorMessage, switchedOffNotice, type ChatMessage } from "@/lib/llm-providers";
 import { openOwnConnection } from "@/lib/own-connection";
 import { chatUrl } from "@/lib/project-llm";
@@ -31,7 +32,14 @@ export async function POST(request: NextRequest) {
   try { setup = await convex.query(api.experiments.get, { projectId: body.projectId as never, experimentId: body.experimentId as never }); } catch (error) { console.error("Experiment lookup failed:", error); return Response.json({ error: "Experiment access could not be verified" }, { status: 403 }); }
   if (!setup) return Response.json({ error: "Experiment not found or access denied" }, { status: 404 });
   if (!setup.promptVersion) return Response.json({ error: "Choose a prompt version before running this experiment" }, { status: 422 });
-  await convex.mutation(api.experiments.setStatus, { projectId: body.projectId as never, experimentId: body.experimentId as never, status: "running" });
+  // Refused for people who may not change the project, before any model call is made.
+  try {
+    await convex.mutation(api.experiments.setStatus, { projectId: body.projectId as never, experimentId: body.experimentId as never, status: "running" });
+  } catch (error) {
+    console.error("Experiment start failed:", error);
+    const denied = await denyWithoutEditAccess(convex, body.projectId as string, "This experiment could not be started. Running one needs a developer or admin role.").catch(() => null);
+    return denied ?? Response.json({ error: "This experiment could not be started. Try again in a minute." }, { status: 503 });
+  }
   const results: Array<{ itemId: string; ok: boolean }> = [];
   const model = own && own.provider !== "openai" && own.model ? own.model : setup.experiment.model || setup.promptVersion.model || own?.model || DEFAULT_SMALL_MODEL;
   const promptVersion = setup.promptVersion;

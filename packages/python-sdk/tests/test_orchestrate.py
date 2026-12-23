@@ -451,6 +451,65 @@ class TestUncoilClient:
         assert [b["endUserId"] for b in bodies] == ["alice", "alice", "bob"]
         assert bodies[1]["incrementUsd"] == 0.2
 
+    @staticmethod
+    def _older_server(caps):
+        """Adds to the user, run and day counters in that order and stops at the first one that would pass its cap."""
+        spent = {}
+
+        def server(url, *args, **kwargs):
+            ok = MagicMock(status_code=200)
+            ok.json.return_value = {"allowed": True}
+            if url.endswith("/check-cost"):
+                body = kwargs["json"]
+                keys = {"maxCostPerUserPerDay": body.get("endUserId"), "maxCostPerRun": body["runId"], "maxCostPerDay": "day"}
+                for reason, key in keys.items():
+                    if key is None or reason not in caps: continue
+                    total = spent.get((reason, key), 0.0) + body["incrementUsd"]
+                    if total > caps[reason]:
+                        ok.json.return_value = {"allowed": False, "reason": reason, "currentCost": spent.get((reason, key), 0.0), "ceiling": caps[reason]}
+                        break
+                    spent[(reason, key)] = total
+            return ok
+        return server, spent
+
+    @patch(MOCK_TARGET)
+    def test_a_shared_day_cap_holds_on_an_older_server_when_calls_take_most_of_the_run_cap(self, mock_http):
+        mock_http.side_effect, _ = self._older_server({"maxCostPerRun": 0.05, "maxCostPerDay": 0.1})
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=0.05)
+        def one_run(run_id):
+            UncoilClient(api_key="test-key").orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", calculate_cost=lambda r, m: 0.04, run_id=run_id)
+        for i in range(3): one_run(f"r{i}")
+        with pytest.raises(CostCeilingExceeded): one_run("r3")
+
+    @patch(MOCK_TARGET)
+    def test_filling_a_run_cap_on_an_older_server_does_not_charge_the_user_again(self, mock_http):
+        mock_http.side_effect, spent = self._older_server({"maxCostPerUserPerDay": 1.0, "maxCostPerRun": 0.05})
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=0.05)
+        for cost in (0.02, 0.04):
+            UncoilClient(api_key="test-key").orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", calculate_cost=lambda r, m, cost=cost: cost, run_id="r1", end_user_id="alice")
+        assert spent[("maxCostPerUserPerDay", "alice")] == pytest.approx(0.06, abs=1e-6)
+        assert spent[("maxCostPerRun", "r1")] == pytest.approx(0.05, abs=1e-6)
+
+    @patch(MOCK_TARGET)
+    def test_a_shared_cap_holds_on_an_older_server_that_adds_every_amount_it_allows(self, mock_http):
+        spent = [0.0]
+
+        def older_server(url, *args, **kwargs):
+            ok = MagicMock(status_code=200)
+            ok.json.return_value = {"allowed": True}
+            if url.endswith("/check-cost"):
+                total = spent[0] + kwargs["json"]["incrementUsd"]
+                if total > 0.05: ok.json.return_value = {"allowed": False, "reason": "maxCostPerRun", "currentCost": spent[0], "ceiling": 0.05}
+                else: spent[0] = total
+            return ok
+
+        mock_http.side_effect = older_server
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=0.05)
+        def one_call():  # each from a new client, like separate servers
+            UncoilClient(api_key="test-key").orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", calculate_cost=lambda r, m: 0.02, run_id="r1")
+        for _ in range(3): one_call()
+        with pytest.raises(CostCeilingExceeded): one_call()
+
     @patch(MOCK_TARGET)
     def test_orchestrate_checks_once_without_an_estimate_then_records_the_real_cost(self, mock_http):
         bodies = []
@@ -467,7 +526,7 @@ class TestUncoilClient:
         policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_run=1, max_cost_per_day=1, max_cost_per_user_per_day=1)
         client.orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", calculate_cost=lambda r, m: 0.002, run_id="r1", end_user_id="alice")
         assert bodies == [
-            {"phase": "check", "runId": "r1", "incrementUsd": 0, "endUserId": "alice", "maxCostPerRun": 1, "maxCostPerDay": 1, "maxCostPerUserPerDay": 1},
+            {"phase": "check", "runId": "r1", "incrementUsd": 1e-9, "endUserId": "alice", "maxCostPerRun": 1, "maxCostPerDay": 1, "maxCostPerUserPerDay": 1},
             {"phase": "record", "runId": "r1", "incrementUsd": 0.002, "endUserId": "alice"},
         ]
 

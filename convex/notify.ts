@@ -1,5 +1,5 @@
 import { uncoilOnly } from "../src/lib/self-hosted";
-import { deliverEmail, type EmailPriority } from "./emailProviders";
+import { deliverEmail, type EmailPriority, type OutgoingEmail } from "./emailProviders";
 import { webhookBlockReason, type Resolver } from "./webhookGuard";
 
 /** Sending helpers shared by alert rules, cost budgets and the weekly summary. */
@@ -73,11 +73,11 @@ export async function postJson(kind: string, url: string, body: unknown, resolve
  * Sends through Resend (Brevo when Resend refuses), with replies going to the founder, and says how it went. Never throws.
  * Without RESEND_API_KEY or BREVO_API_KEY it logs and skips, so nothing breaks before a key is added.
  */
-export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string; replyTo?: string; headers?: Record<string, string>; priority?: EmailPriority }): Promise<DeliveryResult> {
+export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string; replyTo?: string; headers?: Record<string, string>; priority?: EmailPriority; withoutRunText?: OutgoingEmail["withoutRunText"] }): Promise<DeliveryResult> {
   const outcome = await deliverEmail({
     from: process.env.EMAIL_FROM || "Uncoil <alerts@uncoil.dev>",
     replyTo: args.replyTo || process.env.EMAIL_REPLY_TO || uncoilOnly("kb@uncoil.dev"),
-    to: args.to, subject: args.subject, text: args.text, html: args.html, idempotencyKey: args.idempotencyKey, headers: args.headers,
+    to: args.to, subject: args.subject, text: args.text, html: args.html, idempotencyKey: args.idempotencyKey, headers: args.headers, withoutRunText: args.withoutRunText,
   }, process.env, fetch, args.priority);
   if (outcome.notConfigured) { console.info("[alerts] no email key set, email skipped:", args.subject); return { ok: false, error: "Email is not set up" }; }
   if (outcome.ok) return { ok: true, status: outcome.status };

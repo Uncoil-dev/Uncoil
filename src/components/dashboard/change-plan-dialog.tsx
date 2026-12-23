@@ -45,7 +45,7 @@ export function addedFeatures(fromId: PlanId, toId: PlanId): string[] {
 export function dueLines(toId: PlanId, interval: BillingInterval, trialDays: number) {
   const price = monthlyPrice(planById(toId), interval);
   const then = interval === "annual" ? `${formatPrice(price * 12)} a year` : `${formatPrice(price)} a month`;
-  return { today: trialDays > 0 ? `$0, ${trialDays} days free` : `${then.split(" ")[0]} at checkout`, then };
+  return { today: trialDays > 0 ? `$0, ${trialDays} days free` : `${then.split(" ")[0]} plus any tax`, then: `${then}, plus any tax` };
 }
 
 /** What the main button does: checkout for a first paid plan, the billing portal once a subscription exists. */

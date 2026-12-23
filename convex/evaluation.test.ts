@@ -543,6 +543,45 @@ test("answers to a test set do not move a monitor, and a big set does not push l
   expect((await alerts()).map((alert) => alert.message)).toEqual(["ids missing crossed 0.5 with 4 samples (0.500)."]);
 });
 
+test("a grouped monitor measures each group apart, and tells and closes them apart", async () => {
+  stubChat();
+  const { t, projectId, settle, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, recoveryThreshold: 0.25, groupBy: "environment" });
+  const grade = async (traceId: string, output: string, environment?: string) => {
+    await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "s3cret" }, body: JSON.stringify({ projectId, traceId, spanId: "s1", input: "", output, environment }) });
+    await settle();
+  };
+  for (const id of ["p1", "p2", "p3", "p4"]) await grade(id, "id", "production");
+  // Two bad of six is under the line for all scores together, and over it for staging.
+  await grade("s1", "bad", "staging");
+  await grade("s2", "bad", "staging");
+  expect((await alerts()).map((alert) => alert.message)).toEqual(["ids missing crossed 0.5 for environment staging with 1 samples (1.000)."]);
+  // A score sent without one, whose run is stored with it, joins its run's environment. Good scores there do not close staging's alert.
+  await t.run((ctx) => ctx.db.insert("agentRuns", { runId: "p5", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: new Date().toISOString(), environment: "production", projectId }));
+  await grade("p5", "id");
+  await grade("none", "id");
+  expect((await alerts()).map((alert) => alert.state)).toEqual(["active"]);
+  expect(await t.run(async (ctx) => (await ctx.db.query("evaluationMonitorState").collect()).map((state) => [state.group ?? null, state.sampleCount, state.breached]))).toEqual([["production", 5, false], ["staging", 2, true], [null, 1, false]]);
+  for (const id of ["s3", "s4", "s5", "s6", "s7", "s8"]) await grade(id, "id", "staging");
+  expect((await alerts()).map((alert) => alert.state)).toEqual(["resolved", "resolved"]);
+  expect((await alerts())[1].message).toBe("ids missing recovered at 0.250 for environment staging with 8 samples.");
+});
+
+test("a monitor can group by model, tag or prompt version", async () => {
+  stubChat();
+  for (const [groupBy, expected] of [["model", ["model m1"]], ["tag", ["tag a", "tag b"]], ["prompt_version", ["prompt greeting v2"]]] as const) {
+    const { t, projectId, settle, alerts } = await monitored({ aggregation: "failure_rate", threshold: 0.5, groupBy });
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const promptId = await ctx.db.insert("prompts", { projectId, name: "greeting", type: "text", createdBy: "owner", createdAt: now, updatedAt: now });
+      const promptVersionId = await ctx.db.insert("promptVersions", { promptId, projectId, version: 2, content: "hi", variables: [], labels: [], createdBy: "owner", createdAt: now });
+      await ctx.db.insert("promptTraceLinks", { projectId, promptId, promptVersionId, traceId: "t1", createdAt: now });
+    });
+    await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "s3cret" }, body: JSON.stringify({ projectId, traceId: "t1", spanId: "s1", input: "", output: "bad", modelId: "m1", tags: ["a", "b", "a"] }) });
+    await settle();
+    expect((await alerts()).map((alert) => alert.message).sort()).toEqual(expected.map((name) => `ids missing crossed 0.5 for ${name} with 1 samples (1.000).`));
+  }
+});
+
 test("a score exactly on the line, or an average with a low recovery line, still alerts", async () => {
   stubChat();
   const onTheLine = await monitored({ aggregation: "failure_rate", threshold: 1, recoveryThreshold: undefined });

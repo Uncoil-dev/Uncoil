@@ -88,6 +88,8 @@ export const processSpan = inngest.createFunction(
             input: text.input ?? "",
             output: text.output ?? "",
             modelId: span.modelId ?? "",
+            environment: span.environment || undefined,
+            tags: span.tags,
             metadata: text.metadata || "{}",
             judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined,
             judgeUnusable: judgeUnusable || undefined,

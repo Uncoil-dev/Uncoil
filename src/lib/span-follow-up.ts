@@ -19,6 +19,7 @@ export function followUpEventData(span: SpanEvent) {
     modelId: span.modelId,
     toolName: span.toolName,
     environment: span.environment,
+    tags: span.tags,
     errorType: span.errorType.slice(0, 200),
     errorMessage: span.errorMessage.slice(0, FOLLOW_UP_ERROR_CHARS),
     streamSequence: span.streamSequence,

@@ -1012,6 +1012,8 @@ export default defineSchema({
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    // Where the graded step belongs, saved while a monitor measures by it. Tags can be several.
+    groups: v.optional(v.object({ environment: v.optional(v.string()), model: v.optional(v.string()), prompt_version: v.optional(v.string()), tag: v.optional(v.array(v.string())) })),
     runAt: v.optional(v.number()), // last step of the graded run; monitors leave out grades given to runs from before their window
     createdAt: v.number(),
   })
@@ -1171,6 +1173,7 @@ export default defineSchema({
   evaluationMonitorState: defineTable({
     projectId: v.id("projects"),
     monitorId: v.id("evaluationMonitors"),
+    group: v.optional(v.string()), // the environment, model, prompt version or tag this row is about; unset for scores without one
     breached: v.boolean(),
     measured: v.number(),
     sampleCount: v.number(),
@@ -1178,7 +1181,7 @@ export default defineSchema({
     alertedAt: v.optional(v.number()), // last crossing message, for the cooldown
     updatedAt: v.number(),
   })
-    .index("by_monitorId", ["monitorId"])
+    .index("by_monitorId_and_group", ["monitorId", "group"])
     .index("by_projectId", ["projectId"]),
 
   evaluationFeedback: defineTable({

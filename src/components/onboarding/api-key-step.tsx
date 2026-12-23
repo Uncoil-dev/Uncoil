@@ -9,7 +9,8 @@ import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
 import { CODING_AGENT_SETUP_PATH, getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { copyText } from "@/lib/clipboard";
-import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion, ownOrigin } from "@/lib/regions";
+import { keyEnvLines } from "@/lib/quickstart-env";
+import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion } from "@/lib/regions";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
@@ -42,8 +43,8 @@ export function ApiKeyStep() {
     return () => window.clearTimeout(id);
   }, []);
   const envContent = useMemo(
-    () => (apiKey ? `UNCOIL_API_KEY=${apiKey}\nUNCOIL_REGION=${region.id}\n${ownOrigin() ? `UNCOIL_HOST=${ownOrigin()}\n` : ""}` : ""),
-    [apiKey, region.id],
+    () => (apiKey ? `${keyEnvLines(apiKey, region.id, projectId ?? "").dotenv}\n` : ""),
+    [apiKey, region.id, projectId],
   );
 
   /** The next page then starts on the steps that use this key. */

@@ -131,7 +131,7 @@ export const exportPage = query({
   },
 });
 
-const SECRET_FIELDS = ["apiKeyHash", "stripeCustomerId", "stripeSubscriptionId", "stripePriceId", "slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl"];
+const SECRET_FIELDS = ["apiKeyHash", "stripeCustomerId", "stripeSubscriptionId", "stripePriceId", "aiCheckLevelSubscriptionId", "slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl"];
 
 /** The project record without secrets (key hash, billing ids, webhook addresses). */
 export const exportProject = query({

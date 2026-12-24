@@ -40,6 +40,8 @@ const styles = {
 export function ShareTraceButton({ projectId, runId, variant = "light", label = "Share", teamUrl }: { projectId: string; runId: string; variant?: Variant; label?: string; teamUrl?: () => string }) {
   const s = styles[variant];
   const args = { projectId: projectId as Id<"projects">, runId };
+  // Viewers and annotators keep the team link only: a public link would let them pass the run outside the workspace.
+  const canManage = useQuery(api.sharedTraces.canManage, { projectId: args.projectId });
   const link = useQuery(api.sharedTraces.getForRun, args);
   const create = useMutation(api.sharedTraces.create);
   const revoke = useMutation(api.sharedTraces.revoke);
@@ -105,9 +107,9 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
         <div role="dialog" aria-label="Share this run" className={`absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 p-4 ${s.pop}`}>
           <div>
             <p className={`font-mono text-[10px] uppercase tracking-widest ${s.label}`}>Share this run</p>
-            <p className={`mt-1 text-[12px] leading-relaxed ${s.body}`}>Anyone with the link can read the steps, inputs and outputs. No account needed. They can&apos;t see your other data or change anything.</p>
+            <p className={`mt-1 text-[12px] leading-relaxed ${s.body}`}>{canManage === false ? "Your role can't see or create public links. Ask a developer or an admin in your workspace." : <>Anyone with the link can read the steps, inputs and outputs. No account needed. They can&apos;t see your other data or change anything.</>}</p>
           </div>
-          {link === undefined ? <p className={`font-mono text-[11px] ${s.label}`}>Loading…</p> : link ? (
+          {canManage === false ? null : link === undefined || canManage === undefined ? <p className={`font-mono text-[11px] ${s.label}`}>Loading…</p> : link ? (
             <div className="space-y-2">
               <input readOnly value={publicUrl} onFocus={(event) => event.currentTarget.select()} aria-label="Public link" className={`h-9 w-full border px-2 font-mono text-[10px] ${s.input}`} />
               <div className="flex flex-wrap gap-2">

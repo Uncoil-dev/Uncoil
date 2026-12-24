@@ -14,7 +14,7 @@ function canAccessProject(project: Doc<"projects">, identity: { subject: string 
   return project.clerkUserId === identity.subject;
 }
 
-// Viewers and annotators can read traces but must not publish them outside the team.
+// Viewers and annotators can read traces but must not publish them outside the team, so they never get a public link either.
 function canShare(project: Doc<"projects">, identity: { subject: string }) {
   return roleCanChange(project, identity);
 }
@@ -33,13 +33,23 @@ function newToken() {
   return Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 40);
 }
 
+/** Whether the signed-in person may create, see and turn off public links in this project. */
+export const canManage = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && await ctx.db.get(projectId);
+    return Boolean(project && canAccessProject(project, identity) && canShare(project, identity));
+  },
+});
+
 export const getForRun = query({
   args: { projectId: v.id("projects"), runId: v.string() },
   handler: async (ctx, { projectId, runId }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
     const project = await ctx.db.get(projectId);
-    if (!project || !canAccessProject(project, identity)) return null;
+    if (!project || !canAccessProject(project, identity) || !canShare(project, identity)) return null;
     const links = await ctx.db
       .query("sharedTraces")
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
@@ -132,7 +142,7 @@ export const listForProject = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
     const project = await ctx.db.get(projectId);
-    if (!project || !canAccessProject(project, identity)) return [];
+    if (!project || !canAccessProject(project, identity) || !canShare(project, identity)) return [];
     const links = await ctx.db.query("sharedTraces").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(LIST_LIMIT);
     const now = Date.now();
     return links

@@ -26,7 +26,7 @@ type PrivacyProject = {
  * Saves through `projects.updateProject`; the lock saves at once through `projects.setRetentionLock`.
  */
 export function ProjectPrivacyControls({ projectId }: { projectId: string }) {
-  const project = useQuery(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
+  const project = useQuery(api.projects.getProjectSettings, { projectId: projectId as Id<"projects"> });
   if (project === undefined) return <p className="captured-settings-placeholder">Loading privacy settings…</p>;
   if (project === null) return <p className="captured-settings-placeholder">Only project admins can change privacy settings.</p>;
   return <PrivacyForm projectId={projectId} project={project} />;

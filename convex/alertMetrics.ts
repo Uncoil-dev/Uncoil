@@ -96,22 +96,27 @@ export const ALERT_COOLDOWN_MS = 30 * MINUTE;
 /** How often rules are checked (convex/crons.ts). */
 const CHECK_EVERY_MS = 5 * MINUTE;
 
+/** How far back a check reads: one window, two for a change metric, plus a minute. */
+export function ruleLookbackMs(metric: AlertMetric, windowMinutes: number) {
+  return ((isChangeMetric(metric) ? 2 : 1) * windowMinutes + 1) * MINUTE;
+}
+
 export type ReplayRule = { metric: AlertMetric; threshold: number; windowMinutes: number; minRuns?: number; environment?: string };
 
 /**
  * Runs the scheduled check over `from` to `to` as if the rule had existed: same values, floor, firing state and cooldown.
  * `series` holds the highest value checked in each of `buckets` equal slices, so a short spike is never skipped.
+ * A run that finished after a check still counts as running in it.
  * `from` must leave the rule's full lookback of runs before it.
  */
 export function replayRule(allRuns: Run[], rule: ReplayRule, from: number, to: number, buckets = 84) {
   const { metric, threshold, windowMinutes, minRuns, environment } = rule;
   const runs = allRuns
     .filter((run) => !environment || run.environment === environment)
-    .map((run) => ({ ...run, startedMs: Date.parse(run.startedAt) }))
+    .map((run) => ({ ...run, startedMs: Date.parse(run.startedAt), finishedMs: run.finishedAt ? Date.parse(run.finishedAt) : NaN }))
     .filter((run) => Number.isFinite(run.startedMs))
     .sort((a, b) => a.startedMs - b.startedMs);
-  // The scheduled check reads this far back, plus a minute.
-  const lookbackMs = ((isChangeMetric(metric) ? 2 : 1) * windowMinutes + 1) * MINUTE;
+  const lookbackMs = ruleLookbackMs(metric, windowMinutes);
   const series: number[] = from < to ? new Array(buckets).fill(0) : [];
   let recent: typeof runs = [];
   let high = 0;
@@ -122,7 +127,8 @@ export function replayRule(allRuns: Run[], rule: ReplayRule, from: number, to: n
   for (let at = to - Math.floor((to - from) / CHECK_EVERY_MS) * CHECK_EVERY_MS; series.length && at <= to; at += CHECK_EVERY_MS) {
     while (high < runs.length && runs[high].startedMs <= at) recent.push(runs[high++]);
     recent = recent.filter((run) => run.startedMs >= at - lookbackMs);
-    const value = metricAt(recent, metric, windowMinutes, at);
+    const seen = recent.map((run) => (run.finishedMs > at ? { ...run, status: "running" as const, finishedAt: undefined } : run));
+    const value = metricAt(seen, metric, windowMinutes, at);
     const over = value > threshold && meetsRunFloor(recent, minRuns, windowMinutes, at);
     const bucket = Math.min(buckets - 1, Math.floor(((at - from) / (to - from)) * buckets));
     series[bucket] = Math.max(series[bucket], value);

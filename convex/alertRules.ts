@@ -9,7 +9,7 @@ import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
-import { ALERT_COOLDOWN_MS, describeBreach, isChangeMetric, meetsRunFloor, metricAt, metricSeries, replayRule, topRunsAt, type SpikeRun } from "./alertMetrics";
+import { ALERT_COOLDOWN_MS, describeBreach, meetsRunFloor, metricAt, metricSeries, replayRule, ruleLookbackMs, topRunsAt, type SpikeRun } from "./alertMetrics";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { isInternalProject } from "../src/lib/internal-test";
 
@@ -153,10 +153,10 @@ export const preview = query({
     if (!project || !canAccessProject(project, identity)) return null;
     const now = Date.now();
     const windowMinutes = Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440);
-    const lookbackMs = (isChangeMetric(args.metric) ? 2 : 1) * windowMinutes * 60_000;
-    // Newest by start time, so that when the cap is hit everything after the oldest one read is known.
+    const lookbackMs = ruleLookbackMs(args.metric, windowMinutes);
+    // Newest first, so that when the cap is hit every run after the oldest one read is known.
     const weekAgo = now - 7 * 24 * 60 * 60_000;
-    const newest = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", args.projectId).gte("createdAt", new Date(weekAgo - lookbackMs - 60_000).toISOString())).order("desc").take(MAX_RUNS_SCANNED);
+    const newest = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", args.projectId).gte("createdAt", new Date(weekAgo - lookbackMs).toISOString())).order("desc").take(MAX_RUNS_SCANNED);
     const oldest = newest.at(-1);
     const completeSince = newest.length >= MAX_RUNS_SCANNED && oldest ? Date.parse(oldest.createdAt ?? oldest.startedAt) : -Infinity;
     const truncated = completeSince + lookbackMs > weekAgo;
@@ -350,7 +350,7 @@ export const evaluate = internalMutation({
     const rule = await ctx.db.get(ruleId);
     if (!rule || !rule.enabled) return { fired: false };
     const now = Date.now();
-    const runs = await recentRuns(ctx, rule.projectId, now - (isChangeMetric(rule.metric) ? 2 : 1) * rule.windowMinutes * 60_000 - 60_000);
+    const runs = await recentRuns(ctx, rule.projectId, now - ruleLookbackMs(rule.metric, rule.windowMinutes));
     const value = metricAt(runs, rule.metric, rule.windowMinutes, now, rule.environment);
     const over = value > rule.threshold && meetsRunFloor(runs, rule.minRuns, rule.windowMinutes, now, rule.environment);
     await ctx.db.patch(ruleId, { lastValue: value, lastCheckedAt: now });

@@ -2,7 +2,7 @@ export type AlertPreview = { runs: number; fires: number; peak: number; from: nu
 
 /** The sentence under the new-rule preview. Separates "no runs" from "never over the limit" and "would have gone off". */
 export function previewSummary(preview: AlertPreview, rule: { metric: string; threshold: number; minRuns?: number; environment?: string }, formatDate: (ms: number) => string) {
-  if (preview.series.length === 0) return "Too many runs to preview: the newest 2,000 do not cover one full time window.";
+  if (preview.series.length === 0) return "Too many runs to preview: the newest 2,000 do not reach back far enough to check this rule.";
   const period = preview.truncated ? `since ${formatDate(preview.from)}` : "in the last 7 days";
   const where = rule.environment ? ` in environment "${rule.environment}"` : "";
   const note = preview.truncated ? " Only the newest 2,000 runs are checked, so this is less than 7 days." : "";

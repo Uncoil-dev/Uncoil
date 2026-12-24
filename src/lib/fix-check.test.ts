@@ -217,9 +217,10 @@ describe.skipIf(!url)("errorGroupOfRun", () => {
 describe.skipIf(!url)("a tool that still comes back empty", () => {
   const nothing = '{"count":0,"orders":[]}', found = '{"count":1,"orders":[{"id":7}]}';
   // `lookup` is what find_order returned. A run fails when refund does; a blocked refund is not called at all.
-  const run = (id: string, hoursAgo: number, lookup: string, refund: "ok" | "fails" | "blocked"): Step[] => [
+  const run = (id: string, hoursAgo: number, lookup: string, refund: "ok" | "fails" | "blocked" | "refused"): Step[] => [
     { run: id, hoursAgo, operation: "find_order", output: lookup },
-    ...(refund === "blocked" ? [] : [{ run: id, hoursAgo: hoursAgo - 0.001, operation: "refund", ...(refund === "fails" && { error: "exceeds refundable balance" }) }]),
+    ...(refund === "blocked" ? [] : [{ run: id, hoursAgo: hoursAgo - 0.001, operation: "refund", ...(refund === "fails" && { error: "exceeds refundable balance" }), ...(refund === "refused" && { output: '{"error": "order_id is missing"}' }) }]),
+    { run: id, hoursAgo: hoursAgo - 0.002, operation: "log_event", output: "null" },
   ];
   const before = (goodLookup = found) => Array.from({ length: 24 }, (_, i) => (i % 3 ? run("b" + i, 15, goodLookup, "ok") : run("b" + i, 15, nothing, "fails")));
   const check = async (name: string, runs: Step[][]) => {
@@ -236,6 +237,12 @@ describe.skipIf(!url)("a tool that still comes back empty", () => {
     const fixed = await check("cause_fixed", [...before(), ...since((i) => i === 0)]);
     expect(fixed).toMatchObject({ status: "fixed" });
     expect(fixed.emptyStep).toBeUndefined();
+  });
+
+  it("counts a step that returns an error as its result as blocked, and one that goes through as handled", async () => {
+    const after = (refund: "ok" | "refused") => since((i) => i % 3 === 0).map((steps, i) => (i % 3 ? steps : run("a" + i, 5 - i / 100, nothing, refund)));
+    expect(await check("refused", [...before(), ...after("refused")])).toMatchObject({ status: "error_gone", runsAfter: 36, emptyStep: { toolName: "find_order", emptyAfter: 12 } });
+    expect(await check("handled", [...before(), ...after("ok")])).toMatchObject({ status: "fixed", runsAfter: 36 });
   });
 
   it("stays fixed when good runs came back empty too, or the result held something", async () => {

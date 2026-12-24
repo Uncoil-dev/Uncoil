@@ -109,6 +109,7 @@ export function ApiKeyStep() {
               Download .env
             </button>
           </div>
+          <p className="mt-3 font-sans text-[12px] leading-5 text-[#8B93A1]">Your browser may save the file as env.txt or _env. Rename it to .env in your project folder.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <button
               type="button"

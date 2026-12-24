@@ -2,6 +2,7 @@
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ONE_RUN_CODE, SETUP_HINT } from "@/lib/setup-snippets";
 import { cn } from "@/lib/utils";
 import { BookOpen, ChevronRight } from "lucide-react";
 import Link from "next/link";
@@ -49,15 +50,14 @@ Never put the key in browser code.
 
 ## 3. Instrument your Agent
 
-Wrap your agent's main function with the \`@trace_agent\` decorator. Each call becomes one run.
+${SETUP_HINT}
 
 \`\`\`python
-from uncoil import trace_agent
+${ONE_RUN_CODE.python}
+\`\`\`
 
-@trace_agent(name="support-agent")
-def run_agent(task):
-    # Your agent logic here
-    pass
+\`\`\`typescript
+${ONE_RUN_CODE.typescript}
 \`\`\`
 
 ## 4. View your Traces

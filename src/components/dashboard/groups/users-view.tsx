@@ -133,7 +133,7 @@ export function UsersView({ view }: { view: GroupView }) {
         ) : null}
         {!data && !error ? <div className="p-6 text-[#8B93A1]" role="status">Loading users…</div> : null}
         {data && !rows.length && !error && !view.filters.length ? (
-          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: `${view.basePath}/quickstart` }} />
+          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: "/docs/tags-and-metadata" }} secondary={{ label: "No runs yet? Set up tracing", href: `${view.basePath}/quickstart` }} />
         ) : null}
         {data && !rows.length && !error && view.filters.length ? (
           <div className="mx-auto max-w-sm p-10 text-center">

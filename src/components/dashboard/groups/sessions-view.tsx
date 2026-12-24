@@ -52,7 +52,7 @@ export function SessionsView({ view }: { view: GroupView }) {
           ) : null}
           {!data && !error ? <div className="p-6 text-[#a9a693]" role="status">Loading sessions…</div> : null}
           {data && !rows.length && !error && !view.filters.length ? (
-            <EmptyState eyebrow="Sessions" title="Follow one user through a whole conversation" why="A session groups every run that shares an id, so you see the full journey and where it went wrong." sample={<SampleSessions />} action={{ label: "Add a session id", href: `${view.basePath}/quickstart` }} />
+            <EmptyState eyebrow="Sessions" title="Follow one user through a whole conversation" why="A session groups every run that shares an id, so you see the full journey and where it went wrong." sample={<SampleSessions />} action={{ label: "Add a session id", href: "/docs/tags-and-metadata" }} secondary={{ label: "No runs yet? Set up tracing", href: `${view.basePath}/quickstart` }} />
           ) : null}
           {data && !rows.length && !error && view.filters.length ? (
             <div className="mx-auto max-w-sm p-10 text-center">

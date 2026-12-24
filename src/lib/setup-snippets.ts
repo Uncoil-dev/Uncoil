@@ -50,10 +50,26 @@ const runAgent = traceAgent(async (question: string) => {
 // LangGraph and others: https://www.uncoil.dev/docs/provider-integrations`,
 } as const;
 
+/** How to say which customer and chat a run belongs to. The wrapper's options are fixed when it wraps, so ids that change per request need a wrap per request. */
+export const CUSTOMER_IDS_CALL = {
+  python: 'uncoil.trace_agent(client=client, name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)',
+  typescript: 'traceAgent(runAgent, { name: "my-agent", endUserId: customerId, sessionId: chatId })(question)',
+} as const;
+
+const CUSTOMER_IDS_CODE = {
+  python: `# Does it answer your customers? Drop the trace_agent line above run_agent and use this
+# where you call it, to see runs, cost and failures per customer and per chat:
+#   client = uncoil.UncoilClient()  # once, at the top
+#   answer = ${CUSTOMER_IDS_CALL.python}`,
+  typescript: `// Does it answer your customers? Leave traceAgent out above and use this
+// where you call it, to see runs, cost and failures per customer and per chat:
+//   const answer = await ${CUSTOMER_IDS_CALL.typescript};`,
+} as const;
+
 /** The same code with the cases that need something else, for the setup screens. */
 export const SETUP_SNIPPETS = {
-  python: { install: "pip install uncoil-sdk", code: `${ONE_RUN_CODE.python}\n\n# Gemini: init() does not see it. Wrap the client instead:\n#   client = uncoil.wrap_google_genai(genai.Client())\n\n${CLAUDE_AGENT_CODE.python}` },
-  typescript: { install: "npm install @uncoil.dev/sdk", code: `${ONE_RUN_CODE.typescript}\n\n// Gemini: init() does not see it. Wrap the client instead:\n//   const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey }));\n\n${NEXTJS_CODE}\n\n${CLAUDE_AGENT_CODE.typescript}` },
+  python: { install: "pip install uncoil-sdk", code: `${ONE_RUN_CODE.python}\n\n${CUSTOMER_IDS_CODE.python}\n\n# Gemini: init() does not see it. Wrap the client instead:\n#   client = uncoil.wrap_google_genai(genai.Client())\n\n${CLAUDE_AGENT_CODE.python}` },
+  typescript: { install: "npm install @uncoil.dev/sdk", code: `${ONE_RUN_CODE.typescript}\n\n${CUSTOMER_IDS_CODE.typescript}\n\n// Gemini: init() does not see it. Wrap the client instead:\n//   const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey }));\n\n${NEXTJS_CODE}\n\n${CLAUDE_AGENT_CODE.typescript}` },
 } as const;
 
 type Lang = keyof typeof SETUP_SNIPPETS;

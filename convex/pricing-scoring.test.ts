@@ -225,6 +225,7 @@ test("estimatedGradeCost uses the default model when none is given", () => {
   assert.equal(estimatedGradeCost(undefined), judgeCost(DEFAULT_JUDGE_MODEL, 1200, 120));
   assert.equal(estimatedGradeCost("unknown"), 0);
   assert.ok(estimatedGradeCost("gpt-4.1-mini") > estimatedGradeCost("gpt-4o-mini"));
+  assert.ok(estimatedGradeCost(undefined) < estimatedGradeCost("gpt-4o-mini"));
 });
 
 test("stepMatches treats a missing trigger as every step", () => {

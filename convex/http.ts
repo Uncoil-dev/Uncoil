@@ -5,7 +5,7 @@ import { api, internal } from "./_generated/api";
 import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCost, judgeModel, startOfUtcDay, stepMatches, templateMatches, templatePrompt } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
-import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
+import { chatUrl, checkBaseUrl, connectionModel, jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
@@ -184,7 +184,7 @@ http.route({
     if (!bundle.some((item) => backfillId || item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
     const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl) : null;
-    const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
+    const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: connectionModel(body.judge.provider, body.judge.model), provider: body.judge.provider } : null;
     const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
     const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
@@ -219,13 +219,13 @@ http.route({
         } else {
           const key = ownJudge?.apiKey ?? process.env.OPENAI_API_KEY;
           if (!key) throw new JudgeKeyMissingError();
-          const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
+          const configured = liveModel(judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL);
           const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
           const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
-          const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }] }) });
+          const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }], { temperature: 0, json: true })) });
           const data = await judge.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
           if (!judge.ok) throw new Error(ownJudge ? ownKeyErrorMessage(judge.status) : data.error?.message || "Judge request failed");
-          const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}");
+          const parsed = jsonAnswer(data.choices?.[0]?.message?.content);
           const score = Number(parsed.score);
           if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error("Judge returned an invalid score");
           value = config.scoreType === "boolean" ? Boolean(parsed.passed) : config.scoreType === "categorical" ? String(parsed.label || parsed.score) : config.scoreType === "text" ? String(parsed.explanation || "") : score;

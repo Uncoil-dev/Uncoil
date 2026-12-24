@@ -3,7 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { completeWithFallback } from "@/lib/llm-chain";
-import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { providerForKey } from "@/lib/openai-chat";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
@@ -45,16 +45,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const system = plainWordsPrompt();
   let raw = "";
   if (own) {
-    const model = ownConnectionModel(own.provider, own.model, "gpt-4o-mini");
+    const model = ownConnectionModel(own.provider, own.model, DEFAULT_SMALL_MODEL);
     const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Plain-words filter", keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
       headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
-      body: JSON.stringify({ model, temperature: 0, messages: [{ role: "system", content: system }, { role: "user", content: text }] }),
+      body: JSON.stringify(ownChatBody(model, [{ role: "system", content: system }, { role: "user", content: text }], { temperature: 0 })),
     })).catch(() => ({ response: null, data: null }));
     if (response && !response.ok) return NextResponse.json({ error: ownKeyErrorMessage(response.status) }, { status: 502 });
     raw = data?.choices?.[0]?.message?.content ?? "";
   } else {
-    raw = (await completeWithFallback("Plain-words filter", keys, { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || "gpt-4o-mini" }, { system, user: text, temperature: 0, maxOutputTokens: 300, timeoutMs: 15_000 })).text;
+    raw = (await completeWithFallback("Plain-words filter", keys, { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || DEFAULT_SMALL_MODEL }, { system, user: text, temperature: 0, maxOutputTokens: 300, timeoutMs: 15_000 })).text;
   }
 
   const result = readPlainWords(raw, Date.now(), offset);

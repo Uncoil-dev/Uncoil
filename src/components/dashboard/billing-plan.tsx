@@ -15,6 +15,7 @@ import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId 
 import { keptRunsLine } from "@/lib/retention";
 import { TRIAL_DAYS } from "@/lib/checkout-trial";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
+import { openBillingPortal } from "./billing-portal";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
 import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
@@ -65,8 +66,9 @@ export function buildPlanCards(interval: BillingInterval): PlanCardData[] {
   return [...shared, ENTERPRISE_CARD];
 }
 
-/** "Trial ends Dec 19" or "Cancelled, Pro until Dec 19", so a trial or a cancel is visible at a glance. */
+/** "Trial ends Dec 19", "Cancelled, Pro until Dec 19" or "Payment failed", so each is visible at a glance. */
 export function subscriptionLine(planName: string, account: { stripeSubscriptionStatus: string | null; cancelAtPeriodEnd: boolean; subscriptionCurrentPeriodEnd: number | null } | null | undefined) {
+  if (account?.stripeSubscriptionStatus === "past_due" || account?.stripeSubscriptionStatus === "unpaid") return "Payment failed";
   if (!account?.subscriptionCurrentPeriodEnd || account.stripeSubscriptionStatus === "canceled") return null;
   const day = new Date(account.subscriptionCurrentPeriodEnd).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   if (account.cancelAtPeriodEnd) return `Cancelled, ${planName} until ${day}`;
@@ -168,7 +170,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           usedSpans={usage?.spans}
           trialDays={account && !account.trialAvailable ? 0 : TRIAL_DAYS}
           hasSubscription={account?.hasSubscription ?? false}
-          onPortal={() => void openPortal(projectId)}
+          onPortal={() => void openBillingPortal(projectId)}
         />
       ) : null}
     </div>
@@ -270,20 +272,11 @@ export function CheckoutButton({ projectId, plan, interval }: { projectId: strin
   );
 }
 
-/** Sends the browser to the Stripe billing portal; false when no portal link came back. */
-async function openPortal(projectId: string) {
-  if (!projectId) return false;
-  const response = await fetch("/api/stripe/portal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId }) });
-  const data = await response.json() as { url?: string };
-  if (data.url) window.location.assign(data.url);
-  return Boolean(data.url);
-}
-
 function PortalButton({ projectId }: { projectId: string }) {
   const [pending, setPending] = useState(false);
   const onClick = async () => {
     setPending(true);
-    if (!(await openPortal(projectId))) setPending(false);
+    if (!(await openBillingPortal(projectId))) setPending(false);
   };
   return <button type="button" onClick={onClick} disabled={pending} className={adminButton}>{pending ? "Opening…" : "Manage billing"}</button>;
 }

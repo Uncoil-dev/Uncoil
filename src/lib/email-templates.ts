@@ -7,6 +7,7 @@ import { suggestGroupFix, type GroupFix } from "./error-group-fix.ts";
 import { TRIAL_DAYS } from "./checkout-trial.ts";
 import { FREE_DAILY_SPAN_LIMIT } from "./plan-limits.ts";
 import { planById } from "./pricing-plans.ts";
+import { freeDay, latePayment, latePaymentText, oldRunsDeleted, type PaymentState } from "./late-payment.ts";
 
 const CREAM = "#eceae3";
 const INK = "#090909";
@@ -169,4 +170,21 @@ export function renderDayLimitEmail(args: { projectName: string; projectId: stri
   const html = shell({ tag: "Daily limit", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `You reached the ${mark("daily limit.")}`, intro: escapeHtml(lead), content, footer: `${often} To stop it, switch off Setup help in your <a href="${escapeHtml(settings)}" style="color:${YELLOW};">email settings</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
   const text = `${lead}\n\n${rows.map(([label, body]) => `${label}: ${body}`).join("\n")}\n\n${upgrade}\n\nUpgrade to Pro: ${billing}\n\n${leave}\n\n${often} To stop it, switch off Setup help in your email settings: ${settings}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: "You reached Uncoil's daily Free limit, so new data is not saved", html, text };
+}
+
+/** Tells the person who pays that a plan payment failed, the day the account moves to Free, and where to update the card. Sent once per failed payment. */
+export function renderLatePaymentEmail(args: { state: PaymentState; now: number; origin: string; assets?: string }): RenderedEmail {
+  const late = latePayment(args.state, args.now) ?? { plan: null, freeAt: null };
+  const plan = late.plan ?? "your plan";
+  const url = `${args.origin}/dashboard/projects`;
+  const { failed, next } = latePaymentText(late);
+  const lead = late.freeAt ? `${failed} You keep ${plan} until ${freeDay(late.freeAt)}.` : `${failed} ${next}`;
+  const loss = late.freeAt ? `If it is still unpaid then, your account moves to Free. ${oldRunsDeleted()}, except the ones you kept. Pay before ${freeDay(late.freeAt)} (UTC) to keep your plan and its history.` : "";
+  const how = "Press Update card at the top of the page, or open a project's Billing page and press Manage billing. Then change the card and pay the open invoice.";
+  const done = "If you have already paid, there is nothing to do.";
+  const paragraph = (text: string) => `<p style="margin:24px 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${escapeHtml(text)}</p>`;
+  const content = `${loss ? paragraph(loss) : ""}${button("Update your card", url)}${paragraph(how)}${paragraph(done)}${signoff()}`;
+  const html = shell({ tag: "Payment", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the payment stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your payment ${mark("failed.")}`, intro: escapeHtml(lead), content, footer: `You get this once for each failed payment, because you pay for this Uncoil account. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${[lead, loss, `Update your card: ${url}`, how, done].filter(Boolean).join("\n\n")}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: late.freeAt ? `Your Uncoil payment failed: you keep ${plan} until ${freeDay(late.freeAt)}` : "Your Uncoil payment failed, and your account is on Free", html, text };
 }

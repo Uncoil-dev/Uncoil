@@ -10,6 +10,7 @@ import { pricingCheckoutHref } from "@/lib/billing-links";
 import { trialLine } from "@/lib/checkout-trial";
 import { dayLimitComesFirst, dayUsageLevel, dayUsageSentence, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
+import { useLatePayment } from "@/components/dashboard/late-payment-notice";
 import { useDayUsage } from "@/hooks/use-day-usage";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
@@ -21,8 +22,10 @@ export function UpgradeBanner({ projectId }: { projectId: string }) {
   const usage = useMonthlyUsage(projectId, isAuthenticated);
   const day = useDayUsage(projectId, usage?.planTier);
   const { canPay, known } = useProjectAccess(projectId);
+  const late = useLatePayment();
 
-  if (!usage || usage.planTier === "enterprise" || pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"))) return null;
+  // Someone with an open payment already has a plan, so an upgrade would be refused. The payment notice says what to do.
+  if (!usage || late || usage.planTier === "enterprise" || pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"))) return null;
   const plan = planById(usage.planTier as PlanId);
   const monthLevel = usageLevel(usage.spans, usage.planTier);
   const daySentence = dayLimitComesFirst(monthLevel, day) ? dayUsageSentence(day, new Date()) : null;

@@ -46,7 +46,7 @@ const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
 
 /** The part a Claude Agent SDK step plays in its run's cost: the last step reports a total that includes the model calls. */
-function runCostRole({ metadata, spanType, costUsd }: { metadata?: Record<string, unknown>; spanType: string; costUsd?: number }) {
+function runCostRole({ metadata, spanType, costUsd }: { metadata?: Record<string, unknown>; spanType: string; costUsd?: number | null }) {
   if (metadata?.provider !== "claude-agent-sdk") return null;
   if (spanType === "llm_call") return "step";
   return metadata.costKnown === true && (costUsd ?? 0) > 0 && spanType !== "tool_call" ? "total" : null;
@@ -98,6 +98,8 @@ async function handlePost(request: NextRequest) {
     return Response.json({ error: "Request body must be a JSON object describing one span" }, { status: 422 });
   }
 
+  // Read before validation, which keeps only the first 100 metadata keys.
+  const costUnknown = body.costUsd === null || (body.metadata as { costUnknown?: unknown } | null | undefined)?.costUnknown === true;
   const validation = validatePayload(body);
   if (!validation.ok) {
     return Response.json({ error: validation.error }, { status: 422 });
@@ -164,9 +166,17 @@ async function handlePost(request: NextRequest) {
   // public list prices; a list-priced step is marked so the dashboard can say the figure is a list price.
   // A Claude Agent SDK call inside a run's total can send a zero with its own cost, if known, in turnCostUsd.
   const sentCost = payload.metadata?.costInRunTotal === true ? { costUsd: payload.metadata.turnCostUsd as number | undefined, known: payload.metadata.turnCostUsd === 0 } : { costUsd: payload.costUsd, known: payload.metadata?.costKnown === true };
-  const cost = resolveCost(sentCost.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, listPricesAt(payload.createdAt), sentCost.known, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
+  // A cost the SDK could not work out (NaN, infinite) is stored as unknown, unless tokens and a price can fill it in.
+  const reportedCost = costUnknown && !sentCost.costUsd ? Number.NaN : sentCost.costUsd ?? undefined;
+  const cost = resolveCost(reportedCost, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, listPricesAt(payload.createdAt), sentCost.known, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
   payload.costUsd = cost.costUsd;
-  if (payload.metadata || cost.source === "list" || cost.source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
+  // Token totals on a step that is not a model call and names no model usually repeat its child calls, so only a
+  // broken cost makes such a step unknown.
+  const totalsOnly = !payload.modelId && payload.spanType !== "llm_call" && (reportedCost === undefined || (Number.isFinite(reportedCost) && reportedCost >= 0));
+  // The run's total already holds the cost of a Claude Agent SDK call that has no figure of its own.
+  const inRunTotal = payload.metadata?.costInRunTotal === true && payload.metadata.turnCostUsd === undefined && !costUnknown;
+  const source = (totalsOnly || inRunTotal) && cost.source === "unpriced" ? "none" : cost.source;
+  if (payload.metadata || source === "list" || source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, source);
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 

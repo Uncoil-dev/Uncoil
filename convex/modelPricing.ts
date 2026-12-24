@@ -337,7 +337,8 @@ export function resolveCostUsd(reported: number | undefined, modelId: string | u
 
 /** Where a stored cost came from: sent by the caller, the project's own prices, public list prices, or nothing known. */
 export type CostSource = "reported" | "project" | "list" | "none" | "unpriced";
-// "unpriced" is a step with token counts and no known price for its model; its 0 is unknown, not free.
+// "unpriced" is a step with token counts and no known price for its model, or with a reported cost that is not a usable
+// number (NaN, infinite, negative); its 0 is unknown, not free.
 
 /**
  * Like resolveCostUsd, and also says where the cost came from. Order: a positive reported cost, a zero the caller marked
@@ -359,7 +360,8 @@ export function resolveCost(
 ): { costUsd: number; source: CostSource } {
   if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) return { costUsd: reported, source: "reported" };
   if (reportedKnown && reported === 0) return { costUsd: 0, source: "reported" };
-  if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: "none" };
+  const unusable = reported !== undefined && !(Number.isFinite(reported) && reported >= 0);
+  if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: unusable ? "unpriced" : "none" };
   const own = findPrice(modelId, projectPrices);
   if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache, oneCall), source: "project" };
   const list = findListPrice(modelId, listPrices);

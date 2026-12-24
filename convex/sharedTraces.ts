@@ -1,7 +1,8 @@
 import { v } from "convex/values";
-import { mutation, query } from "./functions";
-import type { Doc } from "./_generated/dataModel";
+import { mutation, query, type QueryCtx } from "./functions";
+import type { Doc, Id } from "./_generated/dataModel";
 import { roleCanChange } from "./memberRoles";
+import { recordAudit } from "./settingsAccess";
 
 function orgField(identity: unknown, camel: "orgId" | "orgRole", snake: "org_id" | "org_role") {
   const value = (identity as Record<string, unknown>)[camel] ?? (identity as Record<string, unknown>)[snake];
@@ -25,6 +26,15 @@ const LIST_LIMIT = 100;
 
 function isActive(link: Doc<"sharedTraces">, now: number) {
   return link.revokedAt === undefined && (link.expiresAt === undefined || link.expiresAt > now);
+}
+
+/** The project's live links, newest first. Ended links are skipped in the read, so they never push a live one out of a capped list. */
+function liveLinks(ctx: QueryCtx, projectId: Id<"projects">, now: number) {
+  return ctx.db
+    .query("sharedTraces")
+    .withIndex("by_projectId", (q) => q.eq("projectId", projectId))
+    .order("desc")
+    .filter((q) => q.and(q.eq(q.field("revokedAt"), undefined), q.or(q.eq(q.field("expiresAt"), undefined), q.gt(q.field("expiresAt"), now))));
 }
 
 function newToken() {
@@ -128,14 +138,17 @@ export const revoke = mutation({
     const links = await ctx.db
       .query("sharedTraces")
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
+      .order("desc")
       .take(50);
     const now = Date.now();
+    const wasLive = links.some((link) => isActive(link, now));
     for (const link of links) if (link.revokedAt === undefined) await ctx.db.patch(link._id, { revokedAt: now });
+    if (wasLive) await recordAudit(ctx, projectId, identity, "deleted", "shared_trace", `Turned off the public share link for run ${runId}`);
     return null;
   },
 });
 
-// Every live link in the project, newest first, for the "who can see what" list.
+// The project's live links, newest first and at most LIST_LIMIT of them, for the "who can see what" list.
 export const listForProject = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -143,11 +156,8 @@ export const listForProject = query({
     if (!identity) return [];
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity) || !canShare(project, identity)) return [];
-    const links = await ctx.db.query("sharedTraces").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(LIST_LIMIT);
-    const now = Date.now();
-    return links
-      .filter((link) => isActive(link, now))
-      .map((link) => ({ runId: link.runId, token: link.token, createdAt: link.createdAt, expiresAt: link.expiresAt ?? null, hideContent: link.hideContent === true }));
+    const links = await liveLinks(ctx, projectId, Date.now()).take(LIST_LIMIT);
+    return links.map((link) => ({ runId: link.runId, token: link.token, createdAt: link.createdAt, expiresAt: link.expiresAt ?? null, hideContent: link.hideContent === true }));
   },
 });
 
@@ -160,14 +170,11 @@ export const revokeAll = mutation({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
     if (!canShare(project, identity)) throw new Error("Developer access required");
-    const links = await ctx.db.query("sharedTraces").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(LIST_LIMIT);
     const now = Date.now();
-    let count = 0;
-    for (const link of links) {
-      if (!isActive(link, now)) continue;
-      await ctx.db.patch(link._id, { revokedAt: now });
-      count++;
-    }
+    // All of them, not only the ones the list has room for.
+    const links = await liveLinks(ctx, projectId, now).collect();
+    for (const link of links) await ctx.db.patch(link._id, { revokedAt: now });
+    const count = links.length;
     if (count > 0) {
       await ctx.db.insert("auditLogs", {
         projectId,

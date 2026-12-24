@@ -34,6 +34,12 @@ describe("buildAgentPrompt", () => {
     expect(prompt).toContain("append them to the lists in tracer.hooks()");
   });
 
+  it("tells Next.js projects to keep the model libraries out of the bundle, and only for TypeScript", () => {
+    const line = 'serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"]';
+    expect(buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" })).toContain(line);
+    expect(buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" })).not.toContain("Next.js");
+  });
+
   it("signs in to the US region when the dashboard runs there", () => {
     expect(buildAgentPrompt({ lang: "typescript", region: "us", projectId: "p1" })).toContain("npx @uncoil.dev/sdk login --region us");
   });

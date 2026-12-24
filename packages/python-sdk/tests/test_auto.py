@@ -302,6 +302,32 @@ def test_a_provider_called_inside_a_graph_node_belongs_to_the_node(setup):
     check_answer_graph(recorder)
 
 
+def test_a_node_inside_a_traced_agent_holds_what_it_calls_also_in_a_thread_pool():
+    from concurrent.futures import ThreadPoolExecutor
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+
+    @uncoil.observe(type="tool", client=recorder)
+    def lookup(place): return place
+
+    def answer(state):
+        lookup("node")
+        with uncoil.span("own", client=recorder): lookup("own")
+        with ThreadPoolExecutor() as pool: pool.submit(uncoil.in_current_run(lookup), "pool").result()
+        return {"a": "x"}
+
+    @uncoil.trace_agent(name="agent", client=recorder)
+    def agent():
+        answer_graph(answer).invoke({"q": "hi"})
+        lookup("after")
+
+    agent()
+    names = {step["spanId"]: step["toolName"] for step in recorder.sent}
+    parents = {step["output"]: names[step["parentSpanId"]] for step in recorder.sent if step["toolName"] == "lookup"}
+    assert parents == {"node": "answer", "own": "own", "pool": "answer", "after": "agent"}
+    assert len({step["runId"] for step in recorder.sent}) == 1 and {step["traceName"] for step in recorder.sent} == {"agent"}
+
+
 @pytest.mark.asyncio
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="LangGraph cannot pass its context to async nodes before Python 3.11")
 async def test_an_async_provider_called_inside_a_graph_node_belongs_to_the_node():

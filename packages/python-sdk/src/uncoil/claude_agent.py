@@ -135,6 +135,7 @@ class UncoilClaudeAgent:
                 elif isinstance(getattr(message, "event", None), dict): self._partial(message)
                 # Without hooks() nothing can stop the query. The limit is still noted, and the next turn prints a warning.
                 elif not self.hooked and isinstance(message, UserMessage) and message.parent_tool_use_id is None:
+                    self.asked_at = time.time()  # a tool result, which hooks() would have told
                     try: self._check_next_turn()
                     except GuardStopError: self.unheard = True
                 yield message

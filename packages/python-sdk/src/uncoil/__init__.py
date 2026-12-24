@@ -62,6 +62,8 @@ MAX_OWN_SPEND_PERIODS = 1_000
 _current_run: "Var[Optional[str]]" = Var("uncoil_run", default=None)
 _last_run: "Var[Optional[str]]" = Var("uncoil_last_run", default=None)
 _current_span: "Var[Optional[str]]" = Var("uncoil_span", default=None)
+# The framework step that was running when the current step was opened; see `_outside_step`.
+_opened_in: "Var[Optional[str]]" = Var("uncoil_opened_in", default=None)
 
 _current_client: "Var[Optional[UncoilClient]]" = Var("uncoil_client", default=None)
 _current_trace: "Var[Optional[str]]" = Var("uncoil_trace", default=None)
@@ -230,10 +232,9 @@ def last_run_id() -> Optional[str]:
 
 
 def current_span_id() -> Optional[str]:
-    own = _current_span.get()
-    if own: return own
-    step = _outside_step()
-    return step[1] if step and step[0] == current_run_id() else None
+    own, step = _current_span.get(), _outside_step()
+    # A framework step that started after our own step is the inner one, such as a graph node inside a traced agent.
+    return step[1] if step and step[0] == current_run_id() and not (own and step[1] == _opened_in.get()) else own
 
 
 def _current_trace_name() -> Optional[str]:
@@ -1679,6 +1680,9 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     client_token = _current_client.set(step_client)
     trace_name = name if root or alone else _current_trace_name()
     trace_token = _current_trace.set(trace_name)
+    outside = _outside_step()
+    opened_in = outside[1] if outside else None
+    opened_token = _opened_in.set(opened_in)
     span_token = _current_span.set(current.id)
     limit_token = open_limit(max_steps) if root else None
     limit = _current_limit.get()
@@ -1709,6 +1713,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         raise
     finally:
         restore(_current_span, span_token, current.id)
+        restore(_opened_in, opened_token, opened_in)
         # Outside any run nothing else ends this step's run. An agent or plain step is the run itself. A model or tool step
         # keeps its type and what it used, so it gets a root of its own.
         closes_run = root or alone and current.span_type in ("agent", "span") and not current.fields
@@ -1754,7 +1759,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
 
 
 # What a stream puts in place while its own code runs; see _streams.py.
-_STREAM_VARIABLES = (_current_run, _last_run, _current_span, _current_client, _current_trace, _trace_fields, _current_guard, _current_limit)
+_STREAM_VARIABLES = (_current_run, _last_run, _current_span, _opened_in, _current_client, _current_trace, _trace_fields, _current_guard, _current_limit)
 
 
 def in_current_run(func: _F) -> _F:
@@ -1768,9 +1773,10 @@ def in_current_run(func: _F) -> _F:
     Call it inside the agent, where the work is handed over: the run and step open at that moment are the ones used. Each
     thread gets its own values back when the call ends, so runs can share a pool. Outside a run it returns `func` as it is.
     """
-    if _current_span.get() is None:
+    if current_span_id() is None:
         return func
-    captured = [(var, var.get()) for var in _STREAM_VARIABLES]
+    here: Dict[Any, Any] = {_current_run: current_run_id(), _current_span: current_span_id(), _current_trace: _current_trace_name()}
+    captured = [(var, here.get(var, var.get())) for var in _STREAM_VARIABLES]
 
     @contextlib.contextmanager
     def joined() -> Iterator[None]:

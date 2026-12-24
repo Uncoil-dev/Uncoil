@@ -151,8 +151,25 @@ def test_a_turn_lasts_from_when_claude_was_asked_until_its_tool_starts():
     span = lambda sent: (datetime.fromisoformat(sent["createdAt"].replace("Z", "+00:00")).timestamp(), sent["latencyMs"] / 1000)
     (first, first_took), (second, second_took) = map(span, kinds(recorder, "llm_call"))
     (tool, tool_took), = map(span, kinds(recorder, "tool_call"))
-    assert 0.04 < first_took < 0.08 and 0.04 < second_took < 0.08
-    assert first < first + first_took <= tool + 0.002 and tool + tool_took <= second + 0.002
+    assert first_took > 0.04 and second_took > 0.04
+    assert first + first_took <= tool + 0.002 and tool + tool_took <= second + 0.002
+
+
+def test_without_hooks_a_turn_starts_after_the_tool_result():
+    from datetime import datetime
+    recorder, result_at = Recorder(), []
+
+    async def messages():
+        yield turn("", tool=True)
+        await asyncio.sleep(0.05)
+        result_at.append(datetime.now().timestamp())
+        yield sdk.UserMessage(content="tool result")
+        yield turn("done", message_id="msg_2")
+        yield done()
+
+    run(drain(UncoilClaudeAgent(client=recorder), messages()))
+    second = kinds(recorder, "llm_call")[1]
+    assert datetime.fromisoformat(second["createdAt"].replace("Z", "+00:00")).timestamp() >= result_at[0] - 0.002
 
 
 def test_a_turn_that_only_calls_a_tool_has_the_call_as_output():

@@ -1,6 +1,6 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
-import { extractImages } from "./images";
+import { extractImages, hideImageData } from "./images";
 import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -50,7 +50,7 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
-  /** Send inline images from prompts so the trace viewer can show them (up to 4 per step, 150 KB each). Defaults to true unless UNCOIL_CAPTURE_IMAGES is false, 0, no or off; always off when content capture is off. */
+  /** Send inline images from prompts so the trace viewer can show them (up to 4 per step, 150 KB each). Off unless this is true or UNCOIL_CAPTURE_IMAGES is true, 1, yes or on; always off when content capture is off. */
   captureImages?: boolean;
   /** Print one line for each span sent, dropped or rejected, with HTTP status codes. Defaults to true when UNCOIL_DEBUG is 1, true, yes or on. */
   debug?: boolean;
@@ -316,14 +316,15 @@ function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown
   };
 }
 
-/** Serialise an input or output, remove obvious secrets and cap its size. */
-function payload(value: unknown): string {
+/** Serialise an input or output, remove obvious secrets (and image data, unless images may be sent) and cap its size. */
+function payload(value: unknown, keepImages = true): string {
   if (value === undefined || value === null) return '';
   let text: string;
   if (typeof value === 'string') text = value;
   else {
     try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = String(value); }
   }
+  if (!keepImages) text = hideImageData(text);
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
   text = text.replace(SECRET_FIELD, '$1[redacted]');
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
@@ -672,7 +673,7 @@ export class UncoilClient {
   }
 
   private clean(value: unknown) {
-    const text = payload(value);
+    const text = payload(value, this.captureImages);
     return this.redactor && text ? this.redactor(text) : text;
   }
 

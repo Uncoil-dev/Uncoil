@@ -9,6 +9,7 @@ import re
 from typing import Any, Dict, Optional
 
 _FALSE_VALUES = {"false", "0", "no", "off"}
+_TRUE_VALUES = {"true", "1", "yes", "on"}
 
 
 def resolve_capture_content(option: Optional[bool] = None) -> bool:
@@ -24,15 +25,10 @@ def resolve_capture_content(option: Optional[bool] = None) -> bool:
 
 
 def resolve_capture_images(option: Optional[bool] = None) -> bool:
-    """An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values capture."""
-    if isinstance(option, str):
-        return option.strip().lower() not in _FALSE_VALUES
-    if option is not None:
+    """An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values send no images."""
+    if option is not None and not isinstance(option, str):
         return bool(option)
-    return (os.environ.get("UNCOIL_CAPTURE_IMAGES") or "").strip().lower() not in _FALSE_VALUES
-
-
-_TRUE_VALUES = {"true", "1", "yes", "on"}
+    return (option or os.environ.get("UNCOIL_CAPTURE_IMAGES") or "").strip().lower() in _TRUE_VALUES
 
 
 def resolve_enabled(option: Optional[bool] = None) -> bool:

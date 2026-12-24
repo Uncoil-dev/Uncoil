@@ -564,7 +564,7 @@ An explicit option wins over the environment variable, so `enabled=True` turns t
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code (`metadata.errorCode`: an HTTP status such as `429`, or a short code such as `ECONNRESET`, never message text) are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
-Inline images in prompts (OpenAI `image_url`, Anthropic `image` and Gemini `inlineData` parts) are sent as attachments so the trace viewer can show them: up to 4 per step, 150 KB each. Larger ones are left out and only their size is recorded. Set `UNCOIL_CAPTURE_IMAGES=false` (or `capture_images=False`) to send no pictures; text redaction cannot clean pixels. With content capture off no images are sent either.
+Images in prompts are not sent unless you turn it on: the trace says that a prompt held an image and how large it was. Set `UNCOIL_CAPTURE_IMAGES=true` (or `capture_images=True`) to see them in the trace viewer. Inline images (OpenAI `image_url`, Anthropic `image` and Gemini `inlineData` parts) are then sent as attachments, up to 4 per step and 150 KB each; larger ones are left out and only their size is recorded. The SDK's text redaction cannot clean pixels. With content capture off no images are sent.
 
 ```python
 client = uncoil.UncoilClient(capture_content=False)  # overrides the environment variable

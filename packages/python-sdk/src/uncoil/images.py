@@ -11,6 +11,16 @@ MAX_IMAGES_PER_SPAN = 4
 MAX_IMAGE_TOTAL_CHARS = 400_000
 IMAGE_REF_PREFIX = "uncoil-image:"
 _MAX_DEPTH = 8
+_LINE_BREAK = r"(?:\\{1,4}[nr]|\s)"
+# Image data in serialised text, whatever object it came in. Known file types are recognised by how they start, as base64 or as bytes.
+_IMAGE_TEXT = (
+    re.compile(r"""data:image/[\w.+-]{1,40}(?:;[\w=.+-]{1,60}){0,4},[^\s"'\\<>]+""", re.IGNORECASE | re.ASCII),
+    # PNG, JPEG, GIF, WebP, AVIF and HEIC, TIFF, BMP
+    re.compile(r"(?:iVBORw0KGgo|[/_]9j[/_]|R0lGOD|UklGR[\w+/-]{6}XRUJQ|AAAA[\w+/-]GZ0eXB[\w+/-]{4}|SUkqA|TU0AK|Qk[\w+/-]{6}AAAA)[\w+/=-]{40,}(?:" + _LINE_BREAK + r"+[\w+/=-]{20,})*", re.ASCII),
+    # The text of a bytes value, up to its closing quote.
+    re.compile(r"""b\\*(['"])(?:\\+x89PNG|\\+xff\\+xd8\\+xff|GIF8|RIFF.{4,16}WEBP)(?:\\.|(?!\1)[^\\])*(?:\1|$)""", re.DOTALL),
+    re.compile(r"\[(?:137, ?80, ?78, ?71|255, ?216, ?255|71, ?73, ?70, ?56|82, ?73, ?70, ?70, ?\d+, ?\d+, ?\d+, ?\d+, ?87, ?69, ?66, ?80),[\d, ]+\]?"),
+)
 _DATA_URI = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.IGNORECASE | re.DOTALL)
 
 
@@ -76,6 +86,13 @@ def extract_images(value: Any, keep: bool = True) -> Tuple[Any, List[Dict[str, A
         return {key: walk(child, depth + 1, seen) for key, child in node.items()}
 
     return walk(value, 0, set()), images
+
+
+def hide_image_data(text: str) -> str:
+    """Replace the image data in a serialised input or output, for when image capture is off."""
+    for pattern in _IMAGE_TEXT:
+        text = pattern.sub("[image not sent]", text)
+    return text
 
 
 def _str(value: Any) -> Optional[str]:

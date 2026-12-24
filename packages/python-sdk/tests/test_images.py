@@ -1,8 +1,9 @@
+import base64
 import json
 import pytest
 import uncoil
 from uncoil import UncoilClient
-from uncoil.images import MAX_IMAGE_CHARS, MAX_IMAGES_PER_SPAN, extract_images
+from uncoil.images import MAX_IMAGE_CHARS, MAX_IMAGES_PER_SPAN, extract_images, hide_image_data
 
 KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
@@ -60,14 +61,14 @@ def test_oversized_images_send_only_their_size_and_the_count_is_capped():
     assert images[-1]["omitted"] == "too_many"
 
 
-def test_span_carries_the_image_as_an_attachment(requests_sent):
-    body = send(requests_sent, make(), MESSAGES)
+def test_span_carries_the_image_as_an_attachment_when_image_capture_is_on(requests_sent):
+    body = send(requests_sent, make(capture_images=True), MESSAGES)
     assert body["attachments"] == [{"kind": "image", "bytes": len(PNG), "mediaType": "image/png", "data": PNG}]
     assert PNG not in body["input"]
 
 
-def test_capture_images_off_and_content_off_send_no_pixels(requests_sent):
-    body = send(requests_sent, make(capture_images=False), MESSAGES)
+def test_by_default_and_with_content_off_no_pixels_are_sent(requests_sent):
+    body = send(requests_sent, make(), MESSAGES)
     assert body["attachments"][0]["omitted"] == "disabled"
     assert PNG not in json.dumps(body)
     requests_sent.clear()
@@ -76,7 +77,50 @@ def test_capture_images_off_and_content_off_send_no_pixels(requests_sent):
     assert PNG not in json.dumps(body)
 
 
-def test_env_switch(requests_sent, monkeypatch):
-    monkeypatch.setenv("UNCOIL_CAPTURE_IMAGES", "off")
+@pytest.mark.parametrize("value, omitted", [("true", None), ("1", None), ("off", "disabled"), ("maybe", "disabled")])
+def test_env_switch(requests_sent, monkeypatch, value, omitted):
+    monkeypatch.setenv("UNCOIL_CAPTURE_IMAGES", value)
     body = send(requests_sent, make(), MESSAGES)
-    assert body["attachments"][0]["omitted"] == "disabled"
+    assert body["attachments"][0].get("omitted") == omitted
+
+
+class Part:
+    def __init__(self, blob):
+        self.blob = blob
+
+    def __repr__(self):
+        return f"Part(blob={self.blob!r})"
+
+
+@pytest.mark.parametrize("value", [
+    {"type": "image", "source_type": "base64", "mime_type": "image/png", "data": PNG},
+    {"content": [{"type": "image", "mimeType": "image/png", "data": PNG}]},
+    {"inline_data": {"mime_type": "image/png", "data": base64.b64decode(PNG)}},
+    base64.b64decode(PNG),
+    list(base64.b64decode(PNG)),
+    Part(PNG),
+    Part(base64.b64decode(PNG)),
+    json.dumps([{"image": PNG}, {"image": f"data:image/png;base64,{PNG}"}]),
+    f"![chart](data:image/png;base64,{PNG}) is up 4%",
+], ids=["langchain", "mcp", "gemini bytes", "bytes", "byte list", "object", "object with bytes", "json text", "image in a text"])
+def test_no_image_data_in_input_or_output_by_default(requests_sent, value):
+    client = make()
+    with uncoil.span("look", input={"note": "kept", "value": value}, client=client) as step:
+        step.set_output(value) if hasattr(step, "set_output") else step.update(output=value)
+    assert client.flush(30)
+    body = requests_sent[0][1]
+    for text in (body["input"], body["output"]):
+        assert "[image not sent]" in text
+        assert PNG[:24] not in text and "x89PNG" not in text and "IHDR" not in text and "137, 80" not in text
+    assert "kept" in body["input"]
+
+
+def test_common_image_files_are_recognised_and_other_text_is_left_alone():
+    def file(head):
+        return base64.b64encode(head + bytes((i * 37) % 251 for i in range(90))).decode()
+    for head in (b"\xff\xd8\xff\xe0", b"GIF89a", b"RIFF\t\x08\x07\x06WEBPVP8 ", b"\0\0\0 ftypavif", b"\0\0\0\x18ftypheic", b"II*\0", b"BM\t\x08\x07\0\0\0\0\0"):
+        assert hide_image_data(f'"{file(head)}"') == '"[image not sent]"'
+    wrapped = base64.encodebytes(b"\xff\xd8\xff\xe0" + bytes(range(150))).decode()
+    assert wrapped[:40] not in hide_image_data(json.dumps(wrapped))
+    for text in ("see /9j/ and https://example.com/a.png", '{"ids": [137, 80, 12]}', file(b"%PDF-1.7"), "x" * 5000):
+        assert hide_image_data(text) == text

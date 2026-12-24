@@ -26,6 +26,22 @@ const DATA_URI = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]*)$/i;
 
 export const IMAGE_REF_PREFIX = "uncoil-image:";
 
+const LINE_BREAK = String.raw`(?:\\{1,4}[nr]|\s)`;
+/** Image data in serialised text, whatever object it came in. Known file types are recognised by how they start, as base64 or as a list of bytes. */
+const IMAGE_TEXT: RegExp[] = [
+  /data:image\/[\w.+-]{1,40}(?:;[\w=.+-]{1,60}){0,4},[^\s"'\\<>]+/gi,
+  // PNG, JPEG, GIF, WebP, AVIF and HEIC, TIFF, BMP
+  new RegExp(String.raw`(?:iVBORw0KGgo|[/_]9j[/_]|R0lGOD|UklGR[\w+/-]{6}XRUJQ|AAAA[\w+/-]GZ0eXB[\w+/-]{4}|SUkqA|TU0AK|Qk[\w+/-]{6}AAAA)[\w+/=-]{40,}(?:${LINE_BREAK}+[\w+/=-]{20,})*`, "g"),
+  /\[(?:137,80,78,71|255,216,255|71,73,70,56|82,73,70,70,\d+,\d+,\d+,\d+,87,69,66,80),[\d,]+\]?/g,
+  /\{\\*"0\\*":(?:137,\\*"1\\*":80|255,\\*"1\\*":216|71,\\*"1\\*":73),(?:\\*"\d+\\*":\d+,?)+\}?/g,
+];
+
+/** Replaces the image data in a serialised input or output, for when image capture is off. */
+export function hideImageData(text: string): string {
+  for (const pattern of IMAGE_TEXT) text = text.replace(pattern, "[image not sent]");
+  return text;
+}
+
 export function extractImages(value: unknown, options: { keep?: boolean } = {}): { value: unknown; images: ImageAttachment[] } {
   const keep = options.keep !== false;
   const images: ImageAttachment[] = [];

@@ -44,7 +44,7 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .images import extract_images
+from .images import extract_images, hide_image_data
 from .privacy import resolve_capture_content, resolve_capture_images, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
@@ -163,8 +163,8 @@ def sample_bucket(run_id: str) -> float:
     return h / 4294967296
 
 
-def _payload(value: Any) -> str:
-    """Serialise an input or output, remove obvious secrets and cap its size."""
+def _payload(value: Any, keep_images: bool = True) -> str:
+    """Serialise an input or output, remove obvious secrets (and image data, unless images may be sent) and cap its size."""
     if value is None:
         return ""
     if not isinstance(value, str):
@@ -172,6 +172,8 @@ def _payload(value: Any) -> str:
             value = json.dumps(value, default=str)
         except Exception:
             value = str(value)
+    if not keep_images:
+        value = hide_image_data(value)
     value = _redact(value)
     if len(value) > MAX_PAYLOAD_CHARS:
         value = value[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(value) - MAX_PAYLOAD_CHARS} chars]"
@@ -1046,7 +1048,7 @@ class UncoilClient:
                         span["attachments"] = [*(span.get("attachments") or []), *images]
                 for key in ("input", "output", "errorMessage"):
                     if key in span:
-                        span[key] = _payload(span[key])
+                        span[key] = _payload(span[key], keep_images=self.capture_images)
                         if self._redactor and span[key]:
                             span[key] = self._redactor(span[key])
             except Exception as error:

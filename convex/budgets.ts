@@ -4,6 +4,7 @@ import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
+import { ACTIVITY_STEP_MS } from "./projectActivity";
 import { roleCanChange } from "./memberRoles";
 import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
@@ -204,6 +205,14 @@ export const evaluate = internalMutation({
     if (!budget || !budget.enabled) return null;
     const now = Date.now();
     const bounds = periodBounds(budget.period, now);
+    // The spend cannot have changed since the last check of this period if no step arrived after it. The activity
+    // mark moves at most once a minute, so it counts as quiet only when the check came a full minute later.
+    const mark = await ctx.db.query("projectActivity").withIndex("by_projectId", (q) => q.eq("projectId", budget.projectId)).unique();
+    const checkedAt = budget.lastCheckedAt ?? 0;
+    if (mark && checkedAt >= bounds.start && checkedAt > mark.at + ACTIVITY_STEP_MS) {
+      await ctx.db.patch(budgetId, { lastCheckedAt: now });
+      return null;
+    }
     const { runs } = await runsSince(ctx, budget.projectId, bounds.start);
     const scoped = budget.environment ? runs.filter((run) => run.environment === budget.environment) : runs;
     const spent = spendBetween(scoped, bounds.start, bounds.end);

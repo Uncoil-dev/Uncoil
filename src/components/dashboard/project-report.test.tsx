@@ -6,11 +6,13 @@ const queries: Array<{ name: string; args: unknown }> = [];
 let queryResults: Record<string, unknown> = {};
 let statsResult: { stats: unknown; loading: boolean } = { stats: null, loading: true };
 
-vi.mock("convex/react", () => ({
-  useQuery: (ref: { name?: string }, args: unknown) => {
-    queries.push({ name: String(ref?.name ?? ""), args });
-    return queryResults[String(ref?.name ?? "")];
-  },
+function readQuery(ref: { name?: string }, args: unknown) {
+  queries.push({ name: String(ref?.name ?? ""), args });
+  return queryResults[String(ref?.name ?? "")];
+}
+vi.mock("convex/react", () => ({ useQuery: readQuery }));
+vi.mock("@/hooks/use-refreshed-query", () => ({
+  useRefreshedQuery: (ref: { name?: string }, args: unknown) => ({ data: readQuery(ref, args), refresh: () => {} }),
 }));
 vi.mock("convex/_generated/api", () => ({
   api: {

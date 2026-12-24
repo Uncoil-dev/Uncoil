@@ -1,6 +1,5 @@
 "use client";
 
-import { useQuery } from "convex/react";
 import { Download } from "lucide-react";
 
 import { api } from "convex/_generated/api";
@@ -8,6 +7,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { Panel } from "@/components/dashboard/project-admin-shell";
 import { downloadFile } from "@/components/dashboard/tracing/format";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { usageCsv, type DayUsage } from "@/lib/usage-days";
 
 const dayLabel = (day: string) =>
@@ -16,9 +16,10 @@ const dayLabel = (day: string) =>
 /** Spans saved per day this month, with a CSV download of the same numbers. */
 export function DailyUsageChart({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
-  const usage = useQuery(
+  const { data: usage } = useRefreshedQuery(
     api.billing.getDailyUsage,
     isAuthenticated ? { projectId: projectId as Id<"projects"> } : "skip",
+    [projectId],
   );
   if (!usage) return <div className="h-64 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
   return <DailyUsageChartView days={usage.days} truncated={usage.truncated} />;

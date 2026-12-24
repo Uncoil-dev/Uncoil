@@ -11,7 +11,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
 import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
-import { LIST_PRICES } from "@/lib/list-prices";
+import { listPricesAt } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
@@ -643,7 +643,7 @@ async function handlePost(request: NextRequest) {
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
+        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, listPricesAt(nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano)), [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
         const payload: SpanEvent = {

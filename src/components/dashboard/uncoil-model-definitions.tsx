@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { Plus, Trash2, Wand2 } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, parsePriceInput, type ModelPrice } from "../../../convex/modelPricing";
+import { checkPrices, costFromTokens, findPrice, parsePriceInput, suggestedPricesAt, type ModelPrice } from "../../../convex/modelPricing";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, usd } from "./settings-kit";
 
 type Row = { pattern: string; inputPerM: string; outputPerM: string; note: string };
@@ -21,6 +21,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   const [notice, setNotice] = useState<{ text: string; bad?: boolean }>({ text: "" });
   const [saving, setSaving] = useState(false);
   const [calc, setCalc] = useState({ model: "", input: "3000", output: "400" });
+  const [suggested] = useState(() => suggestedPricesAt(Date.now()));
 
   const saved = useMemo(() => (data?.prices ?? []).map(toRow), [data]);
   const rows = draft ?? saved;
@@ -33,7 +34,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
 
   const edit = (next: Row[]) => { setDraft(next); setNotice({ text: "" }); };
   const addRow = (price?: ModelPrice) => edit([...rows, price ? toRow(price) : { pattern: "", inputPerM: "", outputPerM: "", note: "" }]);
-  const suggestionFor = (model: string) => findPrice(model, SUGGESTED_PRICES);
+  const suggestionFor = (model: string) => findPrice(model, suggested);
   const calcPrice = findPrice(calc.model || prices[0]?.pattern, prices);
   const calcCost = calcPrice ? costFromTokens(calcPrice, Number(calc.input), Number(calc.output)) : null;
 
@@ -76,7 +77,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button onClick={() => addRow()}><Plus className="size-3.5" />Add price</Button>
-          <Button onClick={() => edit([...rows, ...SUGGESTED_PRICES.filter((item) => !rows.some((row) => row.pattern.toLowerCase() === item.pattern)).map(toRow)])}><Wand2 className="size-3.5" />Start from common prices</Button>
+          <Button onClick={() => edit([...rows, ...suggested.filter((item) => !rows.some((row) => row.pattern.toLowerCase() === item.pattern)).map(toRow)])}><Wand2 className="size-3.5" />Start from common prices</Button>
           <Button tone="primary" disabled={!dirty || Boolean(problem) || saving} onClick={() => void submit()}>{saving ? "Saving…" : "Save prices"}</Button>
           {dirty ? <Button onClick={() => { setDraft(null); setNotice({ text: "" }); }}>Discard</Button> : null}
         </div>

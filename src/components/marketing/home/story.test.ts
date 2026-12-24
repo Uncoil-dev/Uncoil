@@ -8,7 +8,7 @@ import { CASES, sparkTags, topSteps } from "./cases.ts";
 import { logLines } from "./logs.ts";
 import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
-import { promptFor } from "./prompt.ts";
+import { BY_HAND, promptFor } from "./prompt.ts";
 import { SETUP_STEPS } from "../landing/setup-prompt.ts";
 import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, signKeepOut, skySun } from "./sun.ts";
@@ -568,4 +568,13 @@ test("the price section draws each plan's allowance: more spans fill more blocks
   assert.ok(blocks[0] >= 1);
   assert.deepEqual(plans.map(retentionDays), [30, 90, 90]);
   for (const p of plans) assert.ok(retentionDays(p) <= 90, `${p.name} keeps more days than the strip shows`);
+});
+
+test("the by-hand TypeScript code points Next.js apps to their guide in one line that fits a phone", () => {
+  const code = (id: string) => BY_HAND.find((b) => b.id === id)!.code;
+  const lines = code("ts").split("\n").filter((l) => l.includes("Next.js"));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /uncoil\.dev\/integrations\/nextjs$/);
+  assert.ok(lines[0].length <= 44, `${lines[0].length} characters`);
+  assert.doesNotMatch(code("py"), /Next\.js/);
 });

@@ -10,6 +10,7 @@ import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
+import { endingFailure } from "@/lib/ending-failure";
 import { runRecovered, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
@@ -148,6 +149,13 @@ function earliestFailedId(list: Span[], failures: Set<string>) {
 const PROBLEM_LABELS: Record<ProblemReason, string> = {
   error: "Failed", "empty-output": "Empty result", "invalid-json": "Malformed result",
 };
+
+/** The banner's label for a failed step. It says the step ended the run only when the run's own outcome shows it. */
+export function failedLabel(problem: { spanId: string; endedRun?: boolean } | null, earliest: string | null, failed: number) {
+  if (!problem || (failed <= 1 && (problem.spanId === earliest || !problem.endedRun))) return "Failed";
+  if (problem.endedRun) return "Failed · ended the run";
+  return problem.spanId === earliest ? `Failed · first of ${failed}` : `Failed · 1 of ${failed}`;
+}
 
 function spanName(span: Span) {
   return agentPrefixedName(span.toolName || span.modelId || span.traceName || span.spanType || "span", span.spanType, span.metadata);
@@ -408,8 +416,18 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     const keep = withAncestors(all, isMatch);
     return all.filter((node) => keep.has(node.id));
   }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch, matchesOnly, failures]);
-  const firstErrorId = useMemo(() => earliestFailedId(shownSpans, failures), [shownSpans, failures]);
-  const selectedId = visibleStepId(requestedId, bySpanId, firstErrorId);
+  const earliestFailure = useMemo(() => earliestFailedId(shownSpans, failures), [shownSpans, failures]);
+  // The banner names the step that ended the run. It also covers runs with no error that returned an empty or malformed tool result.
+  const problem = useMemo(() => {
+    const normalized = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
+    const ending = endingFailure(normalized);
+    if (ending) return { spanId: ending.step.spanId, reason: "error" as const, endedRun: ending.endedRun };
+    const recoveredIds = recoveredFailures(normalized);
+    return firstProblemSpan(normalized.filter((span) => !recoveredIds.has(span.spanId) && !failures.has(span.spanId) && !isFailed(span)));
+  }, [shownSpans, failures]);
+  // A run opens on the step the banner names. When every failure was retried past, it opens on the first of them.
+  const openingFailure = problem?.reason === "error" ? problem.spanId : earliestFailure;
+  const selectedId = visibleStepId(requestedId, bySpanId, openingFailure);
   const selected = selectedId ? bySpanId.get(selectedId) : undefined;
   const previousLlmInput = useMemo(() => {
     if (!selected) return undefined;
@@ -430,14 +448,6 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const critical = useMemo(() => criticalSteps(spans ?? []), [spans]);
   const deadEnds = useMemo(() => shownSpans.filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [shownSpans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, shownSpans.filter((span) => matchesFilter(span, filter.id, failures)).length])) as Record<StepFilter, number>, [shownSpans, failures]);
-  // The banner also covers runs with no error that returned an empty or malformed tool result.
-  const problem = useMemo(() => {
-    const normalized = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
-    const actionable = actionableFailures(normalized);
-    const recoveredIds = recoveredFailures(normalized);
-    const first = [...normalized].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).find((span) => actionable.has(span.spanId));
-    return first ? { spanId: first.spanId, reason: "error" as const } : firstProblemSpan(normalized.filter((span) => !recoveredIds.has(span.spanId) && !failures.has(span.spanId) && !isFailed(span)));
-  }, [shownSpans, failures]);
   const problemId = problem?.spanId ?? null;
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
@@ -477,9 +487,9 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   useEffect(() => {
     if (scrolledToFailure.current || !spans?.length) return;
     scrolledToFailure.current = true;
-    if (!firstErrorId || selectedId !== firstErrorId) return;
-    setReveal({ id: firstErrorId });
-  }, [spans, firstErrorId, selectedId, view]);
+    if (!openingFailure || selectedId !== openingFailure) return;
+    setReveal({ id: openingFailure });
+  }, [spans, openingFailure, selectedId, view]);
 
   // Scrolls a step into the middle of the view after the render that shows it. A long step tree draws only
   // the rows near the view, so there the target is found by its position rather than by its element.
@@ -643,7 +653,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 
       {firstError ? (
         <div role="status" className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2 text-xs [overflow-wrap:anywhere] ${finishedAnyway ? "border-[#262C35] bg-[#12151A]" : "border-[#5A2A2A] bg-[#1E1314]"}`}>
-          <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide ${finishedAnyway ? "bg-[#2A2616] text-[#F4D44D]" : "bg-[#3A1C1F] text-[#FF8A8A]"}`}>{finishedAnyway ? STATUS_LABELS.failedSteps(counts.error) : firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
+          <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide ${finishedAnyway ? "bg-[#2A2616] text-[#F4D44D]" : "bg-[#3A1C1F] text-[#FF8A8A]"}`}>{finishedAnyway ? STATUS_LABELS.failedSteps(counts.error) : firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : failedLabel(problem, earliestFailure, counts.error)}</span>
           <span className={`font-medium ${tone}`}>{spanName(firstError)}</span>
           {firstError.errorType ? <span className={`font-mono ${finishedAnyway ? "text-[#AEB5C0]" : "text-[#FF8A8A]"}`}>{firstError.errorType}</span> : null}
           {firstError.errorMessage ? <span className={`min-w-0 flex-1 truncate max-sm:basis-full max-sm:whitespace-normal max-sm:break-words ${finishedAnyway ? "text-[#AEB5C0]" : "text-[#E6C3C3]"}`} title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}

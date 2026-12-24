@@ -607,8 +607,12 @@ function questionText(input: string) {
   return `arrayMap(raw -> arrayMap(question -> multiIf(JSONType(question, 'content') = 'String', JSONExtractString(question, 'content'), ${parts} != '', ${parts}, raw), [${asked}])[1], [${input}])[1]`;
 }
 
-/** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. */
-export const INPUT_PREVIEW_EXPR = `substring(${questionText(`multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != ''))`)}, 1, 280)`;
+const ROOT_INPUT = `argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != '')`;
+/** The root step is the person's own function and its input is an object of arguments, not a call to a model. */
+const ROOT_ARGUMENTS = `argMinIf(${STEP_TYPE} != 'llm' AND startsWith(input, '{'), ${STEP_ORDER}, parentSpanId = '' AND input != '')`;
+
+/** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. Arguments of the root step are shown as they are. */
+export const INPUT_PREVIEW_EXPR = `substring(if(${ROOT_ARGUMENTS}, ${ROOT_INPUT}, ${questionText(`multiIf(countIf(parentSpanId = '' AND input != '') > 0, ${ROOT_INPUT}, countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != ''))`)}), 1, 280)`;
 
 const TRACE_AGGREGATE = `
   runId,

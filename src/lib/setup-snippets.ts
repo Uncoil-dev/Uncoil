@@ -186,7 +186,7 @@ import { flush, traceAgent, traceTools, uncoilMiddleware } from "@uncoil.dev/sdk
 
 // Wrap the model you have
 const model = wrapLanguageModel({
-  model: openai("gpt-4o-mini"),
+  model: openai("gpt-6-luna"),
   middleware: uncoilMiddleware() as never,
 });
 

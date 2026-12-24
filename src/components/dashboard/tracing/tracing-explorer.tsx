@@ -40,7 +40,7 @@ import { TraceMoreMenu } from "./trace-more-menu";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
 import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
-import { StatusCell } from "./status-cell";
+import { STATUS_LABELS, StatusCell } from "./status-cell";
 import { PHONE_BOX_CLASS, PHONE_IDS, PhoneListBar, phoneCellClass, phoneRowClass } from "./phone-trace-row";
 import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -553,6 +553,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);
+  const totalErrors = [totals.errors || !totals.failedSteps ? STATUS_LABELS.errors(totals.errors) : "", totals.failedSteps ? STATUS_LABELS.failedSteps(totals.failedSteps) : ""].filter(Boolean).join(", ");
   useEffect(() => { if (rows.length) markColdLoad("first-rows-committed"); }, [rows.length]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && (columns.includes("feedback") || columns.includes("status")));
   const stats = data?.stats;
@@ -929,7 +930,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               <>
               {feedback.failed ? <p role="alert" className="mt-3 text-xs text-[#FF8A8A]">{feedback.failed}</p> : null}
               {projectId !== DEMO_PROJECT_ID && ticked.length > 0 ? <BatchBar projectId={projectId} runIds={ticked} onClear={() => setPicked([])} /> : null}
-              <PhoneListBar totals={`${totals.errors} error${totals.errors === 1 ? "" : "s"}, p50 ${formatDuration(totals.p50Ms)}`} columns={columns}
+              <PhoneListBar totals={`${totalErrors}, p50 ${formatDuration(totals.p50Ms)}`} columns={columns}
                 sort={query.sort ?? "startedAt"} dir={(query.dir ?? "desc") === "asc" ? "asc" : "desc"} onSort={sortBy} />
               <table className="mt-3 w-full min-w-[900px] border-separate border-spacing-0 text-[13px] max-sm:mt-0 max-sm:block max-sm:min-w-0">
                 <thead className="sticky top-0 z-10 bg-[#0B0D10] max-sm:hidden">
@@ -950,7 +951,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     {columns.map((id, index) => (
                       <td key={id} className="whitespace-nowrap border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
                         {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
-                          : id === "status" ? `${totals.errors} error${totals.errors === 1 ? "" : "s"}`
+                          : id === "status" ? totalErrors
                           : id === "cost" ? formatCost(totals.costUsd)
                           : id === "latency" ? `p50 ${formatDuration(totals.p50Ms)}` : null}
                       </td>

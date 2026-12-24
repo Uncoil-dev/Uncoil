@@ -9,7 +9,7 @@ import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { runRecovered, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -164,6 +164,7 @@ export async function copyWithFlag(text: string, setFlag: (on: boolean) => void)
 export function traceStatusLabel(summary: Summary): string | null {
   if (!summary) return null;
   const status = (summary.status ?? "").trim().replace(/[_-]+/g, " ");
+  if (summary.errorCount > 0 && runRecovered(summary)) return STATUS_LABELS.failedSteps(summary.errorCount);
   if (summary.errorCount > 0 || summary.ok === false) return STATUS_LABELS.errors(Math.max(1, summary.errorCount));
   if (status) return status.toLowerCase() === "completed" ? STATUS_LABELS.completed : status.toLowerCase();
   return STATUS_LABELS.completed;
@@ -803,7 +804,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
       ) : null}
       {replay ? <a href={playgroundReplayHref(projectId)} onClick={() => stashReplay(replay)} className="w-fit rounded-md border border-[#262C35] px-2.5 py-1 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">Replay in Playground</a> : null}
       <Payload title="Input" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.input} attachments={span.attachments} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
-      {questionStep ? <p className="-mt-2 text-sm text-[#8B93A1]">The question is in the first model call. <button type="button" onClick={() => onOpenStep(questionStep)} className="text-[#E6E9EE] underline underline-offset-2 max-sm:min-h-10">Open the first model call</button></p> : null}
+      {questionStep ? <p className="-mt-2 text-sm text-[#8B93A1]">The question is in a model call. <button type="button" onClick={() => onOpenStep(questionStep)} className="text-[#E6E9EE] underline underline-offset-2 max-sm:min-h-10">Open that step</button></p> : null}
       <Payload title="Output" reply={stepKind(span.spanType) === "llm"} projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>

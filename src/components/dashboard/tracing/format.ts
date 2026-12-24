@@ -1,5 +1,6 @@
 import { errorRateShare } from "../../../lib/error-rate.ts";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
+import { isInternalCall } from "../../../lib/internal-calls.ts";
 import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
 
 export function formatDuration(ms: number | null | undefined) {
@@ -21,14 +22,16 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
-/** Errors, cost and median latency across the listed runs; null latency when there are none. */
-export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; durationMs?: number | string | null }[]) {
+/** Errors, cost and median latency across the listed runs; null latency when there are none. The failed steps of runs that finished are counted apart from errors. */
+export function traceTotals(rows: { errorCount?: number | string | null; recovered?: number | boolean | string; totalCostUsd?: number | string | null; durationMs?: number | string | null }[]) {
   const durations = rows.map((row) => Number(row.durationMs) || 0).sort((a, b) => a - b);
   const mid = Math.floor(durations.length / 2);
   const p50 = !durations.length ? null : durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
+  const errorsIn = (listed: typeof rows) => listed.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0);
   return {
     count: rows.length,
-    errors: rows.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0),
+    errors: errorsIn(rows.filter((row) => !runRecovered(row))),
+    failedSteps: errorsIn(rows.filter(runRecovered)),
     costUsd: rows.reduce((sum, row) => sum + (Number(row.totalCostUsd) || 0), 0),
     p50Ms: p50,
   };
@@ -535,10 +538,10 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
   return best ? { spanId: best.spanId, reason: best.reason } : null;
 }
 
-/** For a run's opening step without a recorded input: the first model call, which holds the question. Null when there is none to point to. */
-export function questionStepId(step: { spanId: string; parentSpanId?: string; spanType: string; input?: string }, spans: Array<{ spanId: string; spanType: string; createdAt: string; input?: string }>): string | null {
+/** For a run's opening step without a recorded input: the first model call that is not a side call, which holds the question. Null when there is none to point to. */
+export function questionStepId(step: { spanId: string; parentSpanId?: string; spanType: string; input?: string }, spans: Array<{ spanId: string; spanType: string; createdAt: string; input?: string; metadata?: string }>): string | null {
   if (step.parentSpanId || step.input || stepKind(step.spanType) === "llm") return null;
-  const first = spans.filter((span) => stepKind(span.spanType) === "llm").sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  const first = spans.filter((span) => stepKind(span.spanType) === "llm" && !isInternalCall(span)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
   return first?.input ? first.spanId : null;
 }
 

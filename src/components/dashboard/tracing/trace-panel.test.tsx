@@ -10,6 +10,7 @@ import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
+import { questionStepId } from "./format";
 import { copyWithFlag, graphFixResolver, keepSpans, sameSpans, stepFixPrompt, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
 import { cardFixStep } from "./trace-views";
 
@@ -24,6 +25,7 @@ describe("traceStatusLabel", () => {
     expect(traceStatusLabel({ ...base, status: "completed" })).toBe("completed");
     expect(traceStatusLabel({ ...base, status: "timed_out" })).toBe("timed out");
     expect(traceStatusLabel({ ...base, errorCount: 2 })).toBe("2 errors");
+    expect(traceStatusLabel({ ...base, errorCount: 1, recovered: 1 })).toBe("1 failed step");
     expect(traceStatusLabel({ ...base, ok: false })).toBe("1 error");
     expect(traceStatusLabel({ ...base, ok: true })).toBe("completed");
     expect(traceStatusLabel(base)).toBe("completed");
@@ -170,10 +172,14 @@ describe("TracePanel navigation", () => {
       try { return renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_q", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} })); }
       finally { clearPrefetchedSpans(); }
     };
-    expect(render([root, model])).toContain("Open the first model call");
-    expect(render([{ ...root, input: "Where is A1?" }, model])).not.toContain("Open the first model call");
-    expect(render([root, { ...model, input: "" }])).not.toContain("Open the first model call");
-    expect(render([root, { ...model, input: "", metadata: '{"contentRecorded":false}' }])).not.toContain("Open the first model call");
+    expect(render([root, model])).toContain("Open that step");
+    // A side call that writes the chat title holds a question of its own, not the person's.
+    const title = { ...model, spanId: "t1", input: "Generate a short title for this chat", createdAt: "2026-01-01T00:00:00.500Z" };
+    expect(questionStepId(root, [root, title, model])).toBe("m1");
+    expect(questionStepId(root, [root, title])).toBeNull();
+    expect(render([{ ...root, input: "Where is A1?" }, model])).not.toContain("Open that step");
+    expect(render([root, { ...model, input: "" }])).not.toContain("Open that step");
+    expect(render([root, { ...model, input: "", metadata: '{"contentRecorded":false}' }])).not.toContain("Open that step");
   });
 
   it("offers a star toggle that starts unpressed", () => {

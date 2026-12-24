@@ -642,6 +642,9 @@ test("traceTotals sums errors and cost and takes the median latency of the liste
     { errorCount: 0, totalCostUsd: 0.01, durationMs: 500 },
   ]);
   assert.equal(totals.errors, 3);
+  // A run that finished is not an error in the list, so its failed steps are counted apart.
+  const finished = traceTotals([{ errorCount: 2, recovered: 1 }, { errorCount: 1, recovered: 0 }]);
+  assert.deepEqual([finished.errors, finished.failedSteps], [1, 2]);
   assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
   assert.equal(totals.p50Ms, 400);
   assert.equal(traceTotals([]).p50Ms, null);

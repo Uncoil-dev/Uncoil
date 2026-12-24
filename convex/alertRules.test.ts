@@ -133,7 +133,7 @@ test("Slack and webhook destinations are validated, hidden from the page and ret
   const ruleId = await owner.mutation(api.alertRules.create, { ...base, slackUrl, webhookUrl: "https://hooks.example.com/uncoil" });
   const listed = (await owner.query(api.alertRules.overview, { projectId }))?.rules[0];
   expect(JSON.stringify(listed)).not.toContain("secret");
-  expect(listed).toMatchObject({ hasSlack: true, webhookHost: "hooks.example.com" });
+  expect(listed).toMatchObject({ hasSlack: true, webhookHost: "••••.example.com" });
 
   await addRuns(t, projectId as never, "failed", 3);
   expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true, emailTo: [], slackUrl, webhookUrl: "https://hooks.example.com/uncoil" });
@@ -319,4 +319,32 @@ test("a rule still sees today's failures after a large import of old runs", asyn
 
   expect((await owner.query(api.alertRules.overview, { projectId }))?.rules[0].value).toBe(3);
   expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
+});
+
+test("viewers and annotators see that alerts go by email but not the addresses, and cannot send tests", async () => {
+  const { t, projectId } = await setup();
+  const dev = t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" });
+  const emailTo = ["boss@acme.com"];
+  const slackUrl = "https://hooks.slack.com/services/T1/B1/x";
+  const ruleId = await dev.mutation(api.alertRules.create, { projectId, ...rule, emailTo, slackUrl, webhookUrl: "https://eo1abc23def.m.pipedream.net/x" });
+  await dev.mutation(api.budgets.create, { projectId, name: "Monthly", period: "month", limitUsd: 5, warnAtPercent: 80, emailTo });
+  await dev.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo });
+  const shown = async (person: typeof dev) => {
+    const alerts = await person.query(api.alertRules.overview, { projectId });
+    expect(alerts!.rules[0].webhookHost).toBe("••••.••••.pipedream.net");
+    return [alerts!.rules[0].emailTo, (await person.query(api.budgets.overview, { projectId }))!.budgets[0].emailTo, (await person.query(api.weeklySummary.get, { projectId }))!.emailTo];
+  };
+  expect(await shown(dev)).toEqual([emailTo, emailTo, emailTo]);
+  const fetchMock = vi.fn(async () => new Response("ok"));
+  vi.stubGlobal("fetch", fetchMock);
+  for (const orgRole of ["annotator", "viewer"]) {
+    const reader = t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+    expect((await reader.query(api.alertRules.overview, { projectId }))!.canChange).toBe(false);
+    expect(await shown(reader)).toEqual([["b••••@acme.com"], ["b••••@acme.com"], ["b••••@acme.com"]]);
+    await expect(reader.action(api.alertRules.sendTest, { ruleId })).rejects.toThrow("Developer access required");
+    await expect(reader.action(api.alertRules.testLink, { projectId, slackUrl })).rejects.toThrow("Developer access required");
+  }
+  vi.unstubAllGlobals();
+  expect(fetchMock).not.toHaveBeenCalled();
+  await expect(dev.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["b••••@acme.com"] })).rejects.toThrow(/isn't valid/);
 });

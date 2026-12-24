@@ -5,6 +5,7 @@ import { internalAction, internalMutation, internalQuery, query, type MutationCt
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { isInternalProject } from "../src/lib/internal-test";
+import { maskAddressesIn } from "../src/lib/mask-address";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -34,7 +35,7 @@ export function findSetupProblems({ automations, evaluators, lastRunAt, now }: I
   const problems: SetupProblem[] = [];
   for (const row of automations) {
     if (row.active && row.lastStatus === "failed") {
-      problems.push({ kind: "export_failed", subject: row._id, message: `Sending to "${row.name}" is failing${row.lastError ? `: ${row.lastError}` : "."}` });
+      problems.push({ kind: "export_failed", subject: row._id, message: `Sending to "${row.name}" is failing${row.lastError ? `: ${maskAddressesIn(row.lastError)}` : "."}` });
     }
   }
   for (const row of evaluators) {
@@ -164,6 +165,6 @@ export const listOpen = query({
       ? await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc").first()
       : null;
     const lastRunAt = lastRun ? Date.parse(lastRun.lastSpanAt ?? lastRun.createdAt ?? lastRun.startedAt) : undefined;
-    return withoutStaleSilence(open, Number.isNaN(lastRunAt) ? undefined : lastRunAt, Date.now()).map(({ _id, kind, message, createdAt }) => ({ _id, kind, message, createdAt }));
+    return withoutStaleSilence(open, Number.isNaN(lastRunAt) ? undefined : lastRunAt, Date.now()).map(({ _id, kind, message, createdAt }) => ({ _id, kind, message: maskAddressesIn(message), createdAt }));
   },
 });

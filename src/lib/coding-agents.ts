@@ -1,6 +1,7 @@
 import { sqlString, tinybirdRows } from "./tinybird";
 import { uniqueSpans } from "./trace-list-sql";
-import { models } from "./tools/models";
+import { findListPrice } from "../../convex/modelPricing";
+import { listPricesAt } from "./list-prices";
 import { formatCostUsd as usd } from "./cost-breakdown";
 
 /** Tags the Claude Code, Codex and OpenCode tracing plugins put on every step they send. */
@@ -26,10 +27,9 @@ export type CodingAgentSummary = {
 const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
-/** List price per million output tokens for a model id, longest matching name first; null when unknown. */
+/** List price per million output tokens for a model id, matched the same way ingest matches it; null when unknown. */
 function outputPrice(modelId: string) {
-  const match = models.filter((model) => modelId.startsWith(model.id)).sort((a, b) => b.id.length - a.id.length)[0];
-  return match ? match.output : null;
+  return findListPrice(modelId, listPricesAt(Date.now()))?.outputPerM ?? null;
 }
 
 /** Rule-based tips from the period's own numbers. Each one names the number it comes from; none needs a model call. */

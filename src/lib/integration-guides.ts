@@ -9,9 +9,13 @@ import type { IntegrationPage, IntegrationStep } from "./seo-pages";
 
 export const KEY_STEP: IntegrationStep = {
   title: "Set your project key",
-  body: "Create a project in Uncoil, copy its API key and put it in the environment where your code runs. The SDK reads it from there, so nothing is hard-coded.",
+  body: "Create a project in Uncoil, copy its API key and put it in the environment where your code runs. Use the line for your terminal, or save UNCOIL_API_KEY=... in a .env.local file in the folder you run from. The SDK reads it from there, so nothing is hard-coded.",
   language: "bash",
-  code: `export UNCOIL_API_KEY="uncoil_sk_live_..."`,
+  code: `# macOS and Linux
+export UNCOIL_API_KEY="uncoil_sk_live_..."
+
+# Windows PowerShell
+$env:UNCOIL_API_KEY="uncoil_sk_live_..."`,
   time: "1 min",
 };
 
@@ -1000,7 +1004,7 @@ def ask(question: str) -> str:
       { title: "Switch tracing on", body: "Call init() once at startup. Agno's OpenAIChat model calls OpenAI through the official library, so every model call it makes is recorded with tokens, time and errors.", language: "python", code: `import uncoil
 
 uncoil.init()`, time: "1 min" },
-      { title: "Wrap the run and your tools", body: "trace_agent turns one agent.run call into one run. Wrap each tool function with trace_tools before you hand it to the agent; the docstring and type hints are kept, so Agno builds the same tool description.", language: "python", code: `import uncoil
+      { title: "Wrap the run and your tools", body: "trace_agent turns one agent.run call into one run. Wrap each tool function with trace_tools before you hand it to the agent; the docstring and type hints are kept, so Agno builds the same tool description. For a function that already has Agno's @tool decorator, put @uncoil.observe(type=\"tool\") on the line under @tool instead.", language: "python", code: `import uncoil
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
 
@@ -1031,7 +1035,7 @@ print(ask("Where is order A1?"))`, time: "2 min" },
     doc: "python",
     faq: [
       { q: "Does tracing change what my Agno agent does?", a: "No. The SDK records a copy of each call and passes your request and the answer through unchanged. If Uncoil is unreachable, the agent keeps running." },
-      { q: "Will I see each tool call?", a: "Yes, for tools wrapped with trace_tools. Each call is its own step between the model calls, with its input, output and time." },
+      { q: "Will I see each tool call?", a: "Yes, for tools wrapped with trace_tools or marked with uncoil.observe. Each call is its own step between the model calls, with its input, output and time." },
       { q: "Do I need to change my agent?", a: "No. init(), one decorator around agent.run and trace_tools around your functions are enough. Instructions and models stay as they are." },
     ],
   },
@@ -1048,8 +1052,6 @@ import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
-export const runtime = "nodejs";
-
 const model = wrapLanguageModel({ model: openai("gpt-4o-mini"), middleware: uncoilMiddleware() });
 
 const handle = traceAgent(async (prompt: string) => {
@@ -1064,13 +1066,10 @@ export async function POST(request: Request) {
     steps: [
       { title: "Install", body: "The Uncoil SDK plus the Vercel AI SDK and a provider.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai` },
       { title: "Add your key", body: "Put the key in .env.local for development and in your Vercel project settings for production.", language: "bash", code: `UNCOIL_API_KEY=uncoil_sk_live_...` },
-      { title: "Use the Node.js runtime", body: "The SDK needs Node.js to keep concurrent requests in separate traces, so set the route to the Node.js runtime. It will not run on the edge runtime.", language: "typescript", code: `export const runtime = "nodejs";` },
       { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run.", language: "typescript", code: `// app/api/chat/route.ts
 import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
-
-export const runtime = "nodejs";
 
 const model = wrapLanguageModel({
   model: openai("gpt-4o-mini"),
@@ -1100,12 +1099,13 @@ const tools = traceTools({
       verify("Your route"),
     ],
     notes: [
+      { title: "Keep the route on Node.js", body: "Route handlers run on Node.js by default, so there is nothing to set. If the file has a line that sets runtime to edge, remove it: the SDK needs Node.js to keep concurrent requests in separate traces. Leave out a line that sets it to nodejs too, because a Next.js app with Cache Components switched on does not build with it." },
       { title: "Streaming and serverless", body: "A streamed model call is recorded when its stream ends. Data is sent in the background, so on a serverless host the last spans of a request can be lost if the function is frozen right after it responds. Check the first runs in Tracing after you deploy." },
       { title: "Server Actions", body: "Wrap the function the Server Action calls with traceAgent the same way. Anything marked use server runs on Node.js." },
     ],
     doc: "typescript",
     faq: [
-      { q: "Does it work on the edge runtime?", a: "No. The SDK uses Node.js async context, so set the route to the Node.js runtime." },
+      { q: "Does it work on the edge runtime?", a: "No. The SDK uses Node.js async context. Route handlers run on Node.js unless the file sets runtime to edge, so leave that line out." },
       { q: "Do I need the Vercel AI SDK?", a: "No. You can use traceAgent with any model client, and wrap OpenAI or Anthropic clients directly. The AI SDK middleware is the shortest route when you already use it." },
       { q: "Does it work with the App Router and Server Actions?", a: "Yes. Both run on Node.js, so wrap the function they call with traceAgent." },
       { q: "Will it slow down my route?", a: "The TypeScript SDK sends data in the background and does not wait for Uncoil. If Uncoil cannot be reached, it logs a warning and your route keeps running." },

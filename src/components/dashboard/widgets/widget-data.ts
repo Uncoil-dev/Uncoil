@@ -6,7 +6,7 @@ import { beforeHistory, fillBuckets } from "@/lib/time-series";
 import { bucketLabel } from "@/lib/widget-utils";
 
 export type Bucket = { bucket: string; traces: number; errors: number; costUsd: number; tokens: number; p50DurationMs: number | null; p95DurationMs: number | null };
-export type TracesData = { range: { from: number; to: number }; histogram: { bucketSeconds: number; buckets: Bucket[] }; stats: { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number } };
+export type TracesData = { range: { from: number; to: number }; histogram: { bucketSeconds: number; buckets: Bucket[] }; stats: { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number } };
 export type StatsData = {
   dailyCosts: Array<{ day: string; totalCostUsd: number; spanCount: number }>;
   modelCosts: Array<{ modelId: string; totalCostUsd: number; spanCount: number }>;

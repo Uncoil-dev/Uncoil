@@ -100,6 +100,10 @@ describe("setup code for one model library", () => {
     expect(code("typescript", id)).toMatch(/= observe\([\s\S]*= traceAgent\([\s\S]*\.finally\(\(\) => flush\(\)\);/);
   });
 
+  it("shows the Vercel AI SDK code itself: the model, the tools and the agent, sent after a crash too", () => {
+    expect(code("typescript", "vercel")).toMatch(/wrapLanguageModel\(\{[\s\S]*uncoilMiddleware\(\)[\s\S]*traceTools\([\s\S]*= traceAgent\([\s\S]*\.finally\(\(\) => flush\(\)\);/);
+  });
+
   it("shows the Claude Agent SDK tracer as code, not as comments", () => {
     expect(code("python", "claude")).toMatch(/^tracer = uncoil\.claude_agent_tracer\(/m);
     expect(code("typescript", "claude")).toMatch(/^const tracer = new UncoilClaudeAgent\(/m);
@@ -118,7 +122,7 @@ describe("quickstart snippets match the published SDKs", () => {
   });
 
   it("only imports names the TypeScript SDK exports", () => {
-    for (const code of [SNIPPETS.typescript.code, scoreSnippet("typescript", "p1"), ...LIBRARY_SETUPS.typescript.filter((item) => item.id !== "vercel").map((item) => item.code)]) {
+    for (const code of [SNIPPETS.typescript.code, scoreSnippet("typescript", "p1"), ...LIBRARY_SETUPS.typescript.map((item) => item.code)]) {
       const names = /import \{([^}]+)\} from ['"]@uncoil\.dev\/sdk['"]/.exec(code)?.[1].split(",").map((name) => name.trim()) ?? [];
       expect(names.length).toBeGreaterThan(0);
       for (const name of names) expect(tsIndex).toMatch(new RegExp(`export (?:async )?(?:function|class|const) ${name}\\b|export \\{[^}]*\\b${name}\\b[^}]*\\}`));

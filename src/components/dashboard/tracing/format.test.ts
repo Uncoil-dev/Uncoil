@@ -226,6 +226,15 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.deepEqual(chatMessages({ messages: [{ role: "assistant", content: [{ text: "a" }, { text: "b" }] }] }), [{ role: "assistant", content: "a\nb" }]);
   assert.deepEqual(chatMessages([{ role: "user" }]), [{ role: "user", content: "" }]);
   assert.equal(chatMessages([]), null);
+  // The Vercel AI SDK keeps the messages under "prompt", after the tools.
+  assert.deepEqual(chatMessages({ tools: [{ type: "function", name: "lookupOrder" }], prompt: [
+    { role: "user", content: [{ type: "text", text: "Where is A1?" }] },
+    { role: "assistant", content: [{ type: "tool-call", toolCallId: "c1", toolName: "lookupOrder", input: { id: "A1" } }] },
+    { role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: "lookupOrder", output: { type: "text", value: "shipped" } }] },
+  ] }), [
+    { role: "user", content: "Where is A1?" }, { role: "assistant", content: 'tool_call lookupOrder({"id":"A1"})' }, { role: "tool", content: "tool_result lookupOrder: shipped" },
+  ]);
+  assert.equal(chatMessages({ prompt: "text" }), null);
   assert.equal(chatMessages([{ content: "no role" }]), null);
   assert.equal(chatMessages("text"), null);
   assert.equal(chatMessages(null), null);
@@ -600,8 +609,9 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(runRecovered({ recovered: "1" }), true);
   assert.equal(runRecovered({ recovered: 0 }), false);
   assert.equal(runRecovered({}), false);
-  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
+  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 partly");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
+  assert.equal(errorRateHint({ errors: 0, recovered: 1 }), "1 partly failed");
   assert.equal(errorRateShare({ traces: 19, errors: 0 }), 0);
   assert.equal(errorRateShare({ traces: 10, errors: 1 }), 0.1);
   assert.equal(errorRateShare({ traces: 0, errors: 0 }), 0);
@@ -632,6 +642,9 @@ test("traceTotals sums errors and cost and takes the median latency of the liste
     { errorCount: 0, totalCostUsd: 0.01, durationMs: 500 },
   ]);
   assert.equal(totals.errors, 3);
+  // A run that finished is not an error in the list, so its failed steps are counted apart.
+  const finished = traceTotals([{ errorCount: 2, recovered: 1 }, { errorCount: 1, recovered: 0 }]);
+  assert.deepEqual([finished.errors, finished.failedSteps], [1, 2]);
   assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
   assert.equal(totals.p50Ms, 400);
   assert.equal(traceTotals([]).p50Ms, null);

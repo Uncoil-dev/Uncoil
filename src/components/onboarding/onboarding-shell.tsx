@@ -3,6 +3,7 @@ import {
   onboardingSteps,
   type OnboardingStepId,
 } from "@/components/onboarding/onboarding-progress";
+import { ArrivedText } from "@/components/onboarding/arrived-text";
 import { OnboardingEscapeLink } from "@/components/onboarding/onboarding-escape-link";
 import { OnboardingBackButton } from "@/components/onboarding/onboarding-back-button";
 import { OnboardingStepViewed } from "@/components/onboarding/onboarding-step-viewed";
@@ -39,8 +40,8 @@ export function OnboardingShell({
       <OnboardingStepViewed step={currentStep} />
       <SetupPage
         eyebrow={activeIndex >= onboardingSteps.length ? "All steps done" : `Step ${activeIndex + 1} of ${onboardingSteps.length}`}
-        title={presentation.label}
-        purpose={presentation.note}
+        title={currentStep === "install" ? <ArrivedText waiting={presentation.label} arrived="Your first run is in" /> : presentation.label}
+        purpose={currentStep === "install" ? <ArrivedText waiting={presentation.note} arrived="Uncoil recorded every step it sent. Open it to see what your agent did." /> : presentation.note}
         scene={sideBySide ? undefined : <SetupScene kind={sceneFor[currentStep]} arrived={currentStep === "success"} />}
         aside={sideBySide ? <SetupRunsPanel hasProject={currentStep !== "project"} /> : undefined}
         progress={<PixelStepper activeIndex={activeIndex} />}

@@ -2,6 +2,8 @@
 // The ClickHouse block runs only when CLICKHOUSE_URL is set:
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
 import { describe, expect, it } from "vitest";
+import { traceErrorGroups } from "./tinybird";
+import { parseTraceFilters } from "./trace-filters";
 import { MAX_LIST_CHECKS, cameBackGroups, checkFix, errorGroupOfRun, fixCohortLabel, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
 
 describe("fixStatus", () => {
@@ -177,6 +179,19 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
       { id: group, runId: "a2", seenAt: Math.floor((NOW - 4 * HOUR) / 1000) * 1000, error: "search · TimeoutError · search timed out after 12s (req 0a0b0c0d0e)" },
     ]);
     expect(await cameBackGroups(P, { [group!]: NOW - 3 * HOUR }, NOW)).toEqual([]);
+
+    // A JSON error body is shown as its message, from the newest failure; the group is unchanged.
+    await insert([{ run: "a4", hoursAgo: 2, release: "v2", error: '{"error":{"message":"search timed out after 30s"}}' }]);
+    await insert([{ run: "a5", hoursAgo: 1, release: "v2", error: '{"error":{"message":"search timed out after 45s"}}' }]);
+    const json = await errorGroupOfRun(P, "a5");
+    expect(await cameBackGroups(P, { [json!]: NOW - 10 * HOUR }, NOW)).toMatchObject([{ error: "search · TimeoutError · search timed out after 45s" }]);
+    expect((await traceErrorGroups(P, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3 * HOUR), to: String(NOW) }), NOW))).groups)
+      .toMatchObject([{ id: json, message: "search timed out after 45s" }]);
+    // A traceback longer than the text read still ends on its error.
+    const long = `Traceback (most recent call last):\n${"  frame\n".repeat(2000)}RuntimeError: ran out of retries`;
+    await insert([{ run: "a6", hoursAgo: 0.5, release: "v2", error: long, operation: "retry" }]);
+    const traced = await errorGroupOfRun(P, "a6");
+    expect(await cameBackGroups(P, { [traced!]: NOW - 10 * HOUR }, NOW)).toMatchObject([{ error: "retry · TimeoutError · RuntimeError: ran out of retries" }]);
   });
 });
 

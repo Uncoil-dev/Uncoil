@@ -1019,7 +1019,7 @@ def ask(question: str) -> str:
       { title: "Switch tracing on", body: "Call init() once at startup. Agno's OpenAIChat model calls OpenAI through the official library, so every model call it makes is recorded with tokens, time and errors.", language: "python", code: `import uncoil
 
 uncoil.init()`, time: "1 min" },
-      { title: "Wrap the run and your tools", body: "trace_agent turns one agent.run call into one run. Wrap each tool function with trace_tools before you hand it to the agent; the docstring and type hints are kept, so Agno builds the same tool description.", language: "python", code: `import uncoil
+      { title: "Wrap the run and your tools", body: "trace_agent turns one agent.run call into one run. Wrap each tool function with trace_tools before you hand it to the agent; the docstring and type hints are kept, so Agno builds the same tool description. For a function that already has Agno's @tool decorator, put @uncoil.observe(type=\"tool\") on the line under @tool instead.", language: "python", code: `import uncoil
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
 
@@ -1050,7 +1050,7 @@ print(ask("Where is order A1?"))`, time: "2 min" },
     doc: "python",
     faq: [
       { q: "Does tracing change what my Agno agent does?", a: "No. The SDK records a copy of each call and passes your request and the answer through unchanged. If Uncoil is unreachable, the agent keeps running." },
-      { q: "Will I see each tool call?", a: "Yes, for tools wrapped with trace_tools. Each call is its own step between the model calls, with its input, output and time." },
+      { q: "Will I see each tool call?", a: "Yes, for tools wrapped with trace_tools or marked with uncoil.observe. Each call is its own step between the model calls, with its input, output and time." },
       { q: "Do I need to change my agent?", a: "No. init(), one decorator around agent.run and trace_tools around your functions are enough. Instructions and models stay as they are." },
     ],
   },

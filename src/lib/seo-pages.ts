@@ -582,22 +582,22 @@ def run_crew(topic: str):
     return crew.kickoff(inputs={"topic": topic})
 
 print(run_crew("agent observability"))`, time: "1 min" },
-      { title: "Trace your tools", body: "Wrap the plain function with trace_tools, then hand the result to CrewAI. Each call becomes its own step with its input, output and time. Keep the docstring: CrewAI needs it.", language: "python", code: `import uncoil
+      { title: "Trace your tools", body: "Put uncoil.observe on the line under CrewAI's tool decorator, in that order. Each call becomes its own step with its input, output, time and any error. Keep the docstring: CrewAI needs it.", language: "python", code: `import uncoil
+from crewai import Agent
 from crewai.tools import tool
 
-def search(query: str) -> str:
+@tool("web_search")
+@uncoil.observe(type="tool")
+def web_search(query: str) -> str:
     """Search the web."""
     return run_search(query)
-
-traced = uncoil.trace_tools({"web_search": search})
-web_search = tool("web_search")(traced["web_search"])
 
 researcher = Agent(role="Researcher", goal="Find facts", backstory="...", tools=[web_search])`, time: "1 min" },
       verify("Your crew"),
     ],
     notes: [
       { title: "Which model calls are recorded", body: "Calls that CrewAI sends through the OpenAI or Anthropic libraries are recorded. A model that CrewAI reaches another way, for example through LiteLLM, is not recorded by init(). The crew run and your tools still are." },
-      { title: "Keep the docstring on tools", body: "CrewAI builds the tool description from the function's docstring and fails without one. trace_tools keeps the docstring, so wrapped tools work as before." },
+      { title: "Keep the docstring on tools", body: "CrewAI builds the tool description from the function's docstring and fails without one. uncoil.observe keeps the docstring, so your tools work as before." },
     ],
     troubleshooting: [
       {
@@ -862,7 +862,7 @@ agent = Agent("openai:gpt-4o-mini", instructions="Answer in one sentence.")
 async def ask(question: str):
     result = await agent.run(question)
     return result.output`, time: "1 min" },
-      { title: "Trace your tools", body: "Wrap the plain function with trace_tools, then pass it to the agent. Each call becomes its own step with its input, output and time. The signature and docstring are kept, so Pydantic AI builds the same tool schema.", language: "python", code: `import uncoil
+      { title: "Trace your tools", body: "Wrap the plain function with trace_tools, then pass it to the agent. Each call becomes its own step with its input, output and time. The signature and docstring are kept, so Pydantic AI builds the same tool schema. For a function under @agent.tool_plain or @agent.tool, put @uncoil.observe(type=\"tool\") on the line below that decorator instead. If the tool takes a RunContext, add capture_input=False so your dependencies are not recorded.", language: "python", code: `import uncoil
 
 def get_order(order_id: str) -> str:
     """Look up an order by id."""
@@ -873,6 +873,7 @@ agent = Agent("openai:gpt-4o-mini", tools=[traced["get_order"]])`, time: "1 min"
       verify("Your agent"),
     ],
     notes: [
+      { title: "Tools that take a RunContext", body: "observe records every argument, so a tool under @agent.tool records its RunContext with your dependencies in it. If those hold anything private, use @uncoil.observe(type=\"tool\", capture_input=False)." },
       { title: "Which model calls are recorded", body: "Calls that Pydantic AI sends through the OpenAI or Anthropic libraries are recorded. Other providers, such as Gemini or Groq, are not recorded by init(). The agent run and your tools still are." },
       { title: "OpenTelemetry is not covered here", body: "This page covers the Python SDK only. Sending Pydantic AI's own OpenTelemetry spans to Uncoil is not part of these steps." },
     ],
@@ -937,21 +938,20 @@ async def triage(message: str):
     return result.final_output
 
 # asyncio.run(triage("Can I get a refund?"))`, time: "1 min" },
-      { title: "Trace your function tools", body: "Wrap the plain function with trace_tools, then pass it to function_tool. Each call becomes its own step between the two model calls.", language: "python", code: `import uncoil
+      { title: "Trace your function tools", body: "Put uncoil.observe on the line under function_tool, in that order. Each call becomes its own step between the two model calls, with its input, output, time and any error. If the tool takes a context argument, add capture_input=False so your context object is not recorded.", language: "python", code: `import uncoil
 from agents import Agent, function_tool
 
+@function_tool
+@uncoil.observe(type="tool")
 def lookup_order(order_id: str) -> str:
     """Look up an order by id."""
     return fetch_order(order_id)
-
-lookup_order = function_tool(
-    uncoil.trace_tools({"lookup_order": lookup_order})["lookup_order"]
-)
 
 agent = Agent(name="Support", instructions="Use tools.", model="gpt-4o-mini", tools=[lookup_order])`, time: "1 min" },
       verify("Your agent run"),
     ],
     notes: [
+      { title: "Tools that take a context", body: "observe records every argument, so a tool with a RunContextWrapper argument records your context object too. If that object holds anything private, use @uncoil.observe(type=\"tool\", capture_input=False): the step keeps its output, time and errors without the arguments." },
       { title: "Runs next to OpenAI's own traces", body: "The Agents SDK keeps its own tracing. Uncoil records alongside it, so you keep both and do not have to switch anything off." },
       { title: "Other model providers", body: "If you point the Agents SDK at another provider through an OpenAI-style client, calls go through the OpenAI library and are recorded under the model name you send." },
     ],

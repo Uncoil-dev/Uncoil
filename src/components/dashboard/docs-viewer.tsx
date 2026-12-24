@@ -40,6 +40,11 @@ Keep the key in a server-side environment variable. The SDK reads \`UNCOIL_API_K
 export UNCOIL_API_KEY=uncoil_sk_live_...
 \`\`\`
 
+\`\`\`powershell
+# Windows PowerShell
+$env:UNCOIL_API_KEY="uncoil_sk_live_..."
+\`\`\`
+
 Never put the key in browser code.
 
 ## 3. Instrument your Agent

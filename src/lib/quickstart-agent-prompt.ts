@@ -12,7 +12,7 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
     : "npm install @uncoil.dev/sdk (use the project's own package manager: npm, pnpm, yarn or bun)";
   const tracing = python
     ? "Call uncoil.init() once at startup, before the first model call:\n     import uncoil\n     uncoil.init()"
-    : 'Call init() once at startup, before the first model call:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;';
+    : 'Call init() once at startup, before the first model call:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   If this is a Next.js app, also add this to next.config, or init() does not see its OpenAI and Anthropic calls:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
   const loadKey = python ? "" : " Next.js and Vite load .env.local on their own. For plain Node run scripts with: node --env-file=.env.local <file>.";
   const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
   const doctorPass = 'It must name the project under "Traces will land in" and send one test trace.';

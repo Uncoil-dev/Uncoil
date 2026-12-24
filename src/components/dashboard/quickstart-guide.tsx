@@ -9,6 +9,7 @@ import { ArrowRight, BookOpen, Check, Copy, ExternalLink } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { copyText } from "@/lib/clipboard";
+import { rememberSetupProject } from "@/lib/setup-project";
 import { AGENT_TARGETS, agentLinks, agentPromptMarkdown, buildAgentPrompt, type AgentTarget } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { GATEWAY_PROVIDERS, GATEWAY_PROVIDER_LABELS, gatewaySnippet, type GatewayProviderId } from "@/lib/gateway-setup";
@@ -136,9 +137,9 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
   const shownEnv = keyEnvLines(`${project?.apiKeyPrefix || `uncoil_sk_live_${region.id}_`}••••••••${project?.apiKeyLast4 || "••••"}`, region.id);
   const copyEnv = keyEnvLines(apiKey || "YOUR_API_KEY", region.id);
   const gatewayCode = (key: string) => gatewaySnippet(provider, lang === "python" ? "py" : "ts", region.origin, key);
-  const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId, apiKey });
+  const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId, apiKey, projectName: project?.name });
   // The links that open a coding agent put the prompt in a web address, so they never get the key.
-  const linkPrompt = buildAgentPrompt({ lang, region: region.id, projectId });
+  const linkPrompt = buildAgentPrompt({ lang, region: region.id, projectId, projectName: project?.name });
   const promptTop = useRef<HTMLDivElement>(null);
   // The prompt sits below the three choices, off the screen on most laptops. Bring it up for someone who asked for it.
   const showPrompt = useCallback(() => promptTop.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }), [reduce]);
@@ -150,6 +151,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
     setMode(value);
     if (value === "agent") window.requestAnimationFrame(showPrompt);
   }
+  useEffect(() => { if (projectId) rememberSetupProject(projectId); }, [projectId]);
   function pickLang(value: Lang) {
     setPickedLang(value);
     if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, sdk: value }).catch(() => undefined);

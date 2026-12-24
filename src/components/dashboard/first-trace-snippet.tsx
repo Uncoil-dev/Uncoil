@@ -19,11 +19,11 @@ const LABELS: Record<FirstTraceLang, string> = { python: "Python", typescript: "
  * With a project id it also offers the coding-agent setup prompt: buttons that open Claude Code or
  * Cursor with it typed in, and a copy button for any other agent.
  */
-export function FirstTraceSnippet({ projectId }: { projectId?: string } = {}) {
+export function FirstTraceSnippet({ projectId, projectName }: { projectId?: string; projectName?: string } = {}) {
   const [lang, setLang] = useState<FirstTraceLang>("python");
   const [copied, setCopied] = useState<"code" | "prompt" | null>(null);
   const code = FIRST_TRACE_SNIPPETS[lang];
-  const prompt = projectId ? buildAgentPrompt({ lang, region: getUncoilRegion(getDeploymentRegion()).id, projectId }) : "";
+  const prompt = projectId ? buildAgentPrompt({ lang, region: getUncoilRegion(getDeploymentRegion()).id, projectId, projectName }) : "";
 
   async function copy(text: string, what: "code" | "prompt") {
     try {

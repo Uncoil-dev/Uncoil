@@ -137,7 +137,7 @@ export const de: Copy = {
         ["Fern-Notschalter", "—", "Enthalten", "Enthalten", "Stoppe einen Lauf, einen Agenten oder ein ganzes Projekt von außerhalb deines Codes. Kostengrenzen und Schleifenstopps im SDK gibt es in jedem Plan."],
         ["Prompt-Versionen", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Warnungen (E-Mail + Slack)", "—", "Enthalten", "Enthalten", ""],
-        ["Ask AI", "Fertige Fragen", "Jede Frage", "Jede Frage", "Zu einem Run in der Trace-Ansicht. Der Assistent im Dashboard ist etwas anderes: Eine Frage an ihn zu einem Run verbraucht eine KI-Prüfung oder läuft über deinen eigenen Modell-Schlüssel."],
+        ["Ask AI", "Jede Frage", "Jede Frage", "Jede Frage", "Zu einem Run in der Trace-Ansicht. Der Assistent im Dashboard ist etwas anderes: Eine Frage an ihn zu einem Run verbraucht eine KI-Prüfung oder läuft über deinen eigenen Modell-Schlüssel."],
         ["Release-Gates", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Zusammenarbeit + Reviews", "Enthalten", "Enthalten", "Enthalten", "Kommentare und Reviews für so viele Personen, wie der Plan Mitglieder hat."],
         ["Support", "Community", "Standard", "Priorität", ""]

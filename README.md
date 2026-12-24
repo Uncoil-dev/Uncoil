@@ -24,6 +24,11 @@ npm install @uncoil.dev/sdk            # or: pip install uncoil-sdk
 export UNCOIL_API_KEY=uncoil_sk_live_...   # free key, no card
 ```
 
+```powershell
+# Windows PowerShell
+$env:UNCOIL_API_KEY="uncoil_sk_live_..."
+```
+
 ```typescript
 import { init } from "@uncoil.dev/sdk";
 init(); // every OpenAI and Anthropic call is now a trace

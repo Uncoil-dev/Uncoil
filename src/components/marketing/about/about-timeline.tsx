@@ -50,7 +50,7 @@ export function AboutTimeline() {
       <div className="relative mx-auto w-full max-w-[1280px]">
         <div className="grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end">
           <h2 id="about-shipped" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">
-            29 releases in under nine weeks.
+            Dozens of releases since October.
             <span className="mt-1 block text-[#eceae3]/40">Here are six of them.</span>
           </h2>
           <div className="lg:pb-2">

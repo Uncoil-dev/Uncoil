@@ -35,6 +35,9 @@ test("tiny traffic is free everywhere it should be", () => {
 test("unpublished overage is never invented", () => {
   assert.equal(langsmithBill(defaultBill).kind, "from");
   assert.equal(langsmithBill(defaultBill).amount, 39 * 3);
+  // One person stays on the free Developer plan and pays only for what runs over it.
+  const alone = langsmithBill({ ...defaultBill, members: 1, runsPerMonth: 20_000 });
+  assert.deepEqual([alone.plan, alone.kind, alone.amount], ["Developer", "from", 0]);
   assert.equal(heliconeBill(defaultBill).kind, "from");
   assert.equal(heliconeBill(defaultBill).amount, 79);
 });

@@ -23,7 +23,7 @@ export function previewFindings(report: HealthReport, count = 3) {
 export const STAGES = [
   { who: "you", name: "Pay once", tags: [`$${HEALTH_REPORT_PRICE_USD} on Stripe`, "no account", "no subscription"] },
   { who: "you", name: "Upload your runs", tags: ["JSON, JSON lines, CSV", "drop a file or paste", `${MIN_REPORT_SPANS} to ${MAX_REPORT_SPANS.toLocaleString("en-US")} steps`] },
-  { who: "uncoil", name: "We add it up", tags: ["cost, errors, slow steps", "fixes ranked by money", "a few seconds"] },
+  { who: "uncoil", name: "We add it up", tags: ["cost, errors, slow steps", "fixes in the order to do them", "a few seconds"] },
   { who: "you", name: "Read your report", tags: ["a private link", "share it", "save it as a PDF"] },
 ] as const;
 

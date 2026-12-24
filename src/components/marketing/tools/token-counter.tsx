@@ -65,7 +65,7 @@ export function TokenCounter() {
         <div className="space-y-6">
           <MetricGrid label="Token counts">
             <Metric strong label="GPT-4o and newer" value={gpt ? gpt.count.tokens.toLocaleString("en-US") : "0"} note={tokenizer ? "Exact count, real tokenizer" : "Rough estimate"} />
-            <Metric label="Claude (estimate)" value={claude ? claude.count.tokens.toLocaleString("en-US") : "0"} note="Scaled from the real count, about ±15%" />
+            <Metric label="Claude (estimate)" value={claude ? claude.count.tokens.toLocaleString("en-US") : "0"} note="Rough estimate. Claude 4.7 and newer can use about 30% more" />
             <Metric label="Characters" value={body.length.toLocaleString("en-US")} note={`${words.toLocaleString("en-US")} words`} />
             <Metric label="Cheapest to run" value={cheapest && !empty ? money(cheapest.total) : "—"} note={cheapest && !empty ? `${cheapest.model.name}${reply ? ", with the reply" : ", input only"}` : "Paste text to see"} />
           </MetricGrid>

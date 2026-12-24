@@ -251,7 +251,7 @@ export function MoveOver({ c }: { c?: Comparison }) {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:gap-14">
           <h2 id="move-over" className={H2}>{c?.switching ? `Moving from ${c.name}.` : "Run it next to your current tool."}</h2>
           <p className={`max-w-[40ch] text-[#090909]/70 ${BODY}`}>
-            {c?.switching ? "Most of it is a new endpoint and key. Run both on the same traffic before you turn anything off." : "Send traces to both for a week. Old traces stay in the old tool."}
+            {c?.switching ? "Add Uncoil next to your current tool. Run both on the same traffic before you turn anything off." : "Send traces to both for a week. Old traces stay in the old tool."}
           </p>
         </div>
         <ol ref={ref} className={`mt-10 grid gap-3 md:mt-12 md:gap-10 ${steps.length > 3 ? "md:grid-cols-2 lg:grid-cols-4" : "md:grid-cols-3"}`}>

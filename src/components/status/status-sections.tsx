@@ -83,7 +83,7 @@ export function ProbePath() {
             <dl className="mt-4 grid gap-4">
               {[
                 ["Responding", "All four pass, from the right region."],
-                ["Degraded", "It answered, but a check failed."],
+                ["Degraded", "It answered, but app data, trace queries or the cache failed."],
                 ["Not responding", `No valid answer in ${BROWSER_LIMIT_SECONDS} seconds.`],
               ].map(([word, rule], i) => (
                 <div key={word}>

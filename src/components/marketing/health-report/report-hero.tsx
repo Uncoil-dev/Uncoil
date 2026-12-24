@@ -31,7 +31,7 @@ export function ReportHero() {
             Find out what to fix first<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
           </motion.h1>
           <motion.p {...fade(0.18)} className="mt-6 max-w-[36rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
-            Send a week of your agent&apos;s runs. Get back one page with what it costs, where it breaks and which steps are slow, and the fixes ranked by money saved.
+            Send a week of your agent&apos;s runs. Get back one page with what it costs, where it breaks and which steps are slow, and what to fix first, with the savings where we can work them out.
           </motion.p>
           <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-start">
             <BuyButton on="cream" label={`Get my report · $${HEALTH_REPORT_PRICE_USD}`} />

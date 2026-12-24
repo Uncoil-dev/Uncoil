@@ -18,7 +18,7 @@ const faqs: Faq[] = [
   { q: "Is my data sent anywhere?", a: "No. The repair runs in your browser." },
   { q: "Can it fix cut-off JSON?", a: "Yes. It closes open strings, lists and objects where the text stops, and drops a half-written final entry. It does not guess the missing data." },
   { q: "Why does my model return invalid JSON?", a: "Long outputs get truncated, models add explanations, or the prompt does not constrain the format. Use structured outputs or a JSON schema, and validate with a retry." },
-  { q: "How do I find out how often this happens?", a: "Uncoil traces every model call, so you can see how often outputs fail to parse and which prompts cause it." },
+  { q: "How do I find out how often this happens?", a: "Record the parse as a step in Uncoil. Each failed one then shows next to the prompt that caused it." },
 ];
 
 export default function Page() {
@@ -31,7 +31,7 @@ export default function Page() {
       toolTitle="From almost-JSON to valid JSON."
       steps={steps}
       faqs={faqs}
-      notes={<p>{"Repair never invents data. If the output was cut off, it ends where the original ended and open brackets are closed. Always check the result, because a model may have changed the meaning before the formatting broke. To prevent this at the source, use your provider's structured output or JSON mode."}</p>}
+      notes={<p>{"Repair does not make up values. An empty value becomes null, and a number like 1,000 can be split. If the output was cut off, it ends where the original ended and open brackets are closed. Always check the result, because a model may have changed the meaning before the formatting broke. To prevent this at the source, use your provider's structured output or JSON mode."}</p>}
     >
       <JsonFixer />
     </ToolPage>

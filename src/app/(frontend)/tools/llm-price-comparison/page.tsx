@@ -27,7 +27,7 @@ export default function Page() {
     <ToolPage
       slug={tool.slug}
       title="Which model is cheapest?"
-      lede="Every major model's price in one table, plus what your app would cost per month on each one."
+      lede="The main models' prices in one table, plus what your app would cost per month on each one."
       toolEyebrow={`No sign-up / prices checked ${PRICES_CHECKED_LABEL}`}
       toolTitle="Compare the bill before you pick."
       steps={steps}

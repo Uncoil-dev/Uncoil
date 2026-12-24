@@ -1,3 +1,4 @@
+import { GUIDE_MODELS } from "./guide-models.ts";
 import type { IntegrationPage, IntegrationStep } from "./seo-pages";
 
 /**
@@ -104,11 +105,14 @@ gemini = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = gemini.chat.completions.create(
-    model="gemini-2.5-flash",
+    model="${GUIDE_MODELS.gemini}",
     messages=[{"role": "user", "content": "Hello"}],
 )`,
     steps: [
-      { title: "Install", body: "Gemini speaks the OpenAI chat format on a compatible endpoint, so the OpenAI library is all you need.", language: "bash", code: `pip install uncoil-sdk openai` },
+      { title: "Install", body: "Gemini speaks the OpenAI chat format on a compatible endpoint, so option A needs only the OpenAI library. Option B uses Google's own library.", language: "bash", code: `pip install uncoil-sdk openai
+
+# Only for option B
+pip install google-genai` },
       KEY_STEP,
       { title: "Option A: the OpenAI-compatible endpoint", body: "Create the OpenAI client with your Gemini key and Google's compatible base URL, then wrap it. Calls to chat.completions are recorded automatically.", language: "python", code: `import os
 import uncoil
@@ -120,7 +124,7 @@ gemini = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = gemini.chat.completions.create(
-    model="gemini-2.5-flash",
+    model="${GUIDE_MODELS.gemini}",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       { title: "Option B: Google's own google-genai library", body: "There is no automatic wrapper for google-genai yet, so record the call as a step and copy the token counts from the response. prompt_token_count already includes cached tokens, so pass it as the input count and keep cached_content_token_count in metadata. Add thoughts_token_count to the output count, because it is reported separately from candidates_token_count. The model call is then still visible in the run, with its tokens and time.", language: "python", code: `import uncoil
@@ -131,14 +135,14 @@ client = genai.Client()
 def ask(prompt: str) -> str:
     with uncoil.span("gemini", type="llm", input=prompt) as step:
         response = client.models.generate_content(
-            model="gemini-2.5-flash", contents=prompt
+            model="${GUIDE_MODELS.gemini}", contents=prompt
         )
         usage = response.usage_metadata
         # Every count can be None, and thinking models report thought tokens
         # apart from candidates_token_count. Gemini bills thoughts as output.
         thoughts = usage.thoughts_token_count or 0
         step.set(
-            model="gemini-2.5-flash",
+            model="${GUIDE_MODELS.gemini}",
             input_tokens=usage.prompt_token_count,
             output_tokens=(usage.candidates_token_count or 0) + thoughts,
             cached_tokens=usage.cached_content_token_count,
@@ -324,7 +328,7 @@ from groq import Groq
 groq = uncoil.wrap_openai(Groq())
 
 reply = groq.chat.completions.create(
-    model="llama-3.3-70b-versatile",
+    model="${GUIDE_MODELS.groq}",
     messages=[{"role": "user", "content": "Hello"}],
 )`,
     steps: [
@@ -336,7 +340,7 @@ from groq import Groq
 groq = uncoil.wrap_openai(Groq())
 
 reply = groq.chat.completions.create(
-    model="llama-3.3-70b-versatile",
+    model="${GUIDE_MODELS.groq}",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       { title: "Or use the OpenAI client", body: "Point the OpenAI library at Groq's compatible endpoint. In TypeScript this is the simplest route.", language: "typescript", code: `import OpenAI from "openai";
@@ -350,7 +354,7 @@ const groq = wrapOpenAI(
 );
 
 const reply = await groq.chat.completions.create({
-  model: "llama-3.3-70b-versatile",
+  model: "${GUIDE_MODELS.groq}",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       verify("Your Groq call"),
@@ -641,7 +645,7 @@ const deepseek = wrapOpenAI(
 );
 
 const reply = await deepseek.chat.completions.create({
-  model: "deepseek-chat",
+  model: "${GUIDE_MODELS.deepseek}",
   messages: [{ role: "user", content: "Hello" }],
 });`,
     steps: [
@@ -658,7 +662,7 @@ const deepseek = wrapOpenAI(
 );
 
 const reply = await deepseek.chat.completions.create({
-  model: "deepseek-chat",
+  model: "${GUIDE_MODELS.deepseek}",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       { title: "Or in Python", body: "The same wrap in Python.", language: "python", code: `import os
@@ -671,7 +675,7 @@ deepseek = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = deepseek.chat.completions.create(
-    model="deepseek-chat",
+    model="${GUIDE_MODELS.deepseek}",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       verify("Your DeepSeek call"),

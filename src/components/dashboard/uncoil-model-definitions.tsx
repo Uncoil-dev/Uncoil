@@ -8,6 +8,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { checkPrices, costFromTokens, findPrice, suggestedPricesAt, type ModelPrice } from "../../../convex/modelPricing";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, usd } from "./settings-kit";
 import { toPrice, toRow, withCommonPrices, type PriceRow } from "@/lib/model-price-rows";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 const COLUMNS = "grid min-w-[760px] grid-cols-[1.6fr_repeat(5,1fr)_1.2fr_36px] gap-2";
 const PRICE_FIELDS = [
@@ -21,6 +22,7 @@ const PRICE_FIELDS = [
 /** Prices a project sets for its own models. A step that arrives with tokens but no cost is priced from this list. */
 export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   const id = projectId as Id<"projects">;
+  const { canChange, known } = useProjectAccess(projectId);
   const data = useQuery(api.modelDefinitions.get, { projectId: id });
   const save = useMutation(api.modelDefinitions.save);
   const [draft, setDraft] = useState<PriceRow[] | null>(null);
@@ -69,12 +71,13 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
         <PanelHeading kicker="Project settings / Pricing" title="Price your own models.">
           When a step arrives with token counts but no cost, Uncoil prices it from this list. A cost your code already reports is never changed. A name matches every model that starts with it, and the longest match wins.
         </PanelHeading>
+        {known && !canChange ? <RoleNote need="change" className="mb-4" /> : null}
 
-        <div className="overflow-x-auto">
+        <fieldset disabled={!canChange} className="min-w-0 overflow-x-auto">
           <div className={`${COLUMNS} items-end pb-2`}>
             {["Model name starts with", ...PRICE_FIELDS.map((item) => item.head), "Note", ""].map((head) => <span key={head} className={eyebrow}>{head}</span>)}
           </div>
-          {rows.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] text-[#8B93A1]">No prices yet. Add the models you use, or start from common prices below.</p> : null}
+          {rows.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] text-[#8B93A1]">No prices yet. {canChange ? "Add the models you use, or start from common prices below." : ""}</p> : null}
           {rows.map((row, index) => (
             <div key={index} className={`${COLUMNS} mb-2`}>
               <input aria-label="Model name" className={field} value={row.pattern} placeholder="gpt-6-luna" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, pattern: event.target.value } : item)))} />
@@ -82,11 +85,12 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
                 <input key={key} aria-label={label} className={field} inputMode="decimal" value={row[key]} placeholder={placeholder} onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, [key]: event.target.value } : item)))} />
               ))}
               <input aria-label="Note" className={field} value={row.note} placeholder="Negotiated rate" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, note: event.target.value } : item)))} />
-              <Button aria-label={`Remove ${row.pattern || "row"}`} className="justify-center !px-0" onClick={() => edit(rows.filter((_, i) => i !== index))}><Trash2 className="size-3.5" /></Button>
+              {canChange ? <Button aria-label={`Remove ${row.pattern || "row"}`} className="justify-center !px-0" onClick={() => edit(rows.filter((_, i) => i !== index))}><Trash2 className="size-3.5" /></Button> : null}
             </div>
           ))}
-        </div>
+        </fieldset>
 
+        {canChange ? <>
         <p className="mt-2 text-[12px] leading-5 text-[#8B93A1]">Leave a cache price blank to charge those tokens at the input price. A long cache write is one kept for 12 hours at OpenAI or 1 hour at Anthropic. A saved price is one rate for every prompt size; list prices also cover the higher rate some models charge for long prompts.</p>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -95,6 +99,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
           <Button tone="primary" disabled={!dirty || Boolean(problem) || saving} onClick={() => void submit()}>{saving ? "Saving…" : "Save prices"}</Button>
           {dirty ? <Button onClick={() => { setDraft(null); setNotice({ text: "" }); }}>Discard</Button> : null}
         </div>
+        </> : null}
         <div className="mt-3 grid gap-2">
           {dirty && problem ? <Notice bad text={problem} /> : null}
           <Notice text={notice.text} bad={notice.bad} />
@@ -116,7 +121,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
                       <p className="mt-1 font-mono text-[10px] text-[#8B93A1]">{item.runs} run{item.runs === 1 ? "" : "s"} · {usd(item.costUsd / item.runs)} average per run</p>
                     </div>
                     {match ? <span className="border border-[#F4D44D]/50 px-2 py-1 font-mono text-[9px] uppercase tracking-widest text-[#F4D44D]">Priced · {usd(match.inputPerM)} in / {usd(match.outputPerM)} out</span>
-                      : <Button onClick={() => addRow(suggestion ? { ...suggestion, pattern: item.model } : { pattern: item.model, inputPerM: 0, outputPerM: 0 })}><Plus className="size-3.5" />{suggestion ? "Add list price" : "Add price"}</Button>}
+                      : !canChange ? null : <Button onClick={() => addRow(suggestion ? { ...suggestion, pattern: item.model } : { pattern: item.model, inputPerM: 0, outputPerM: 0 })}><Plus className="size-3.5" />{suggestion ? "Add list price" : "Add price"}</Button>}
                   </li>
                 );
               })}

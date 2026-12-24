@@ -14,6 +14,7 @@ import type { BillingInterval } from "@/lib/billing-links";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
 import { keptRunsLine } from "@/lib/retention";
 import { trialDaysFor } from "@/lib/checkout-trial";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
 import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
@@ -85,6 +86,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   } : "skip", [projectId], account);
 
   const usage = useMonthlyUsage(projectId);
+  const { canAdmin, canPay, known } = useProjectAccess(projectId);
 
   const kept = useQuery(api.keptRuns.keptRunUsage, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
 
@@ -130,8 +132,8 @@ export function BillingPlan({ projectId }: { projectId: string }) {
         hint="One plan covers every project on your account, and they share its spans. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."
         action={
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={adminButtonPrimary}>Change plan</button>
-            {account?.stripeCustomerId ? <PortalButton projectId={projectId} /> : null}
+            {canPay ? <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={adminButtonPrimary}>Change plan</button> : null}
+            {canAdmin && account?.stripeCustomerId ? <PortalButton projectId={projectId} /> : null}
             <div className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
               <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
               <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Annual −20%</button>
@@ -139,6 +141,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           </div>
         }
       >
+        {known && !canPay ? <RoleNote need="pay" className="mb-4" /> : null}
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-4">
           {buildPlanCards(annual ? "annual" : "monthly").map((plan) => (
             <PlanCard
@@ -146,6 +149,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
               plan={plan}
               current={plan.id === currentPlan}
               interval={annual ? "annual" : "monthly"}
+              canPay={canPay}
               hasSubscription={Boolean(account?.stripeSubscriptionId)}
               onChoose={() => setDialogPlan(plan.id)}
             />
@@ -175,12 +179,14 @@ function PlanCard({
   plan,
   current,
   interval,
+  canPay,
   hasSubscription,
   onChoose,
 }: {
   plan: PlanCardData;
   current: boolean;
   interval: "monthly" | "annual";
+  canPay: boolean;
   hasSubscription: boolean;
   onChoose: () => void;
 }) {
@@ -222,7 +228,7 @@ function PlanCard({
       </ul>
       {current ? (
         <div className={footer}>Active plan</div>
-      ) : hasSubscription && (plan.id === "pro" || plan.id === "team") ? (
+      ) : !canPay && plan.id !== "enterprise" ? null : hasSubscription && (plan.id === "pro" || plan.id === "team") ? (
         <div className={footer}>Change in billing portal</div>
       ) : plan.id === "pro" || plan.id === "team" ? (
         <button type="button" onClick={onChoose} className={`${adminButtonPrimary} mt-6`}>Choose {plan.name}</button>

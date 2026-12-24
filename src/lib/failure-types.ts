@@ -100,7 +100,8 @@ function nameOf(span: ClassifySpan) {
 }
 
 function label(type: FailureTypeId, recovered: boolean, stepId: string | null, evidence: string): FailureLabel {
-  return { type, recovered, stepId, evidence: evidence.slice(0, EVIDENCE_LIMIT) };
+  // A cut through an emoji leaves half a character, which storage refuses, so that half goes too.
+  return { type, recovered, stepId, evidence: evidence.slice(0, EVIDENCE_LIMIT).replace(/[\uD800-\uDBFF]$/, "") };
 }
 
 /**

@@ -1,6 +1,6 @@
 import { errorRateShare } from "./error-rate.ts";
 import { FAILURE_TYPES, type FailureTypeId } from "./failure-types.ts";
-import type { FailureImpactRow } from "./tinybird.ts";
+import type { FailureImpactRow, PendingLabels } from "./tinybird.ts";
 
 export type FailureTypeView = FailureImpactRow & {
   id: FailureTypeId; name: string; definition: string;
@@ -67,4 +67,21 @@ export function failureChart(series: { bucket: string; failureType: string; runs
   }
   return [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b))
     .map(([bucket, counts]) => ({ bucket, bands: bands.map((band) => ({ ...band, runs: counts.get(band.id) ?? 0 })) }));
+}
+
+const count = (n: number, noun: string) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
+
+/** What the page says while some runs in the window have no up-to-date label, or null when every run is counted. */
+export function pendingNotice(pending: PendingLabels | undefined) {
+  if (!pending?.runs) return null;
+  if (pending.failed) {
+    return {
+      title: `${count(pending.failed, "failed run")} still being sorted`,
+      text: "Not counted as failed on this page yet. A run gets its failure type soon after it ends, or after 5 quiet minutes if it never sent a closing step.",
+    };
+  }
+  return {
+    title: `Still checking ${count(pending.runs, "run")}`,
+    text: "None of them ended in an error. Problems such as a loop or an empty answer only show once a run is checked.",
+  };
 }

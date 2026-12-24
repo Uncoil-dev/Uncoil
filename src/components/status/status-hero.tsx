@@ -18,8 +18,8 @@ type Probe = { state: "checking" | RegionProbeState; ms?: number; at?: string; c
 const VERDICT = { checking: "Checking", operational: "Responding", degraded: "Degraded", unavailable: "Not responding" } as const;
 const SAYS = {
   checking: "Asking the region from your browser now.",
-  operational: "Every check behind it passed.",
-  degraded: "It answered, but a check behind it failed.",
+  operational: "App data, trace queries and the cache passed.",
+  degraded: "It answered, but app data, trace queries or the cache failed. A late background job shows as Failed in its own row.",
   unavailable: `No valid answer within ${BROWSER_LIMIT_SECONDS} seconds.`,
 } as const;
 

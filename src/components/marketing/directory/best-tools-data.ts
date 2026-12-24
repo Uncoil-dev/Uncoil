@@ -17,5 +17,5 @@ export const trialSteps = [
   ["Send to both", "Point your OpenTelemetry exporter at each tool, or run both SDKs, for about a week."],
   ["Open the same run", "Take one real failed run and find it in each tool. Note how many clicks it takes."],
   ["Check the bill", "Run your real traffic through each price, not the example on the page."],
-  ["Switch the old one off", "Keep it read-only if you want the history. Traces do not move over."],
+  ["Switch the old one off", "Keep it read-only if you want the history. Some tools' history can be imported into the new one; check first."],
 ] as const;

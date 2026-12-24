@@ -2,10 +2,12 @@
  * Hides values kept under a secret's name before recorded text goes into a prompt, including values nested in an
  * object or a list, which the plain text rules in redaction.ts can miss. One name list serves parsed JSON and text.
  */
-const NAMES = "passwords?|passwd|passphrase|pwd|private[_-]?keys?|credentials?|secrets?|api[_-]?keys?|access[_-]?keys?|authorization|cookies?|signatures?";
+const NAMES = "passwords?|passwd|passphrase|pwd|private[_-]?keys?|credentials?|secret[_-]?keys?(?:[_-]?base)?|secrets?|api[_-]?keys?|access[_-]?keys?|authorization|cookies?|signatures?";
 const MASK = "[REDACTED_SECRET]";
 // A flat value is only hidden when its name ends this way: "authorization_status" and "token_count" are often the clue.
-const FLAT = `(?:${NAMES}|tokens?)(?:[_-]?(?:value|text|string|hash))?`;
+// Names such as DB_PASSWORD_PROD and token_secret_2 say which one it is at the end.
+const WHICH = "(?:[_-](?:prod|production|live|staging|stage|test|dev|development|local|old|new|primary|secondary|v?\\d{1,3}))";
+const FLAT = `(?:${NAMES}|tokens?)(?:[_-]?(?:value|text|string|hash))?${WHICH}?`;
 const FLAT_NAME = new RegExp(`${FLAT}$`, "i");
 const NESTED_NAME = new RegExp(`(?:${NAMES}|token)`, "i");
 const TOKEN_ONLY = new RegExp(`^(?!.*(?:${NAMES})).*token`, "i");
@@ -75,7 +77,10 @@ function hideIn(value: unknown, depth: number): unknown {
   if (!isObject(value)) return value;
   if (depth > MAX_DEPTH) return "[REDACTED_DEEP]";
   if (Array.isArray(value)) return value.map((item) => hideIn(item, depth + 1));
-  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, hideUnder(name, item) ? MASK : hideIn(item, depth + 1)]));
+  // A header or setting is often listed as { name: "password", value: "..." }.
+  const { name: listed = (value as { key?: unknown }).key } = value as { name?: unknown };
+  const label = typeof listed === "string" ? listed : "";
+  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, hideUnder(name, item) || (name === "value" && label && hideUnder(label, item)) ? MASK : hideIn(item, depth + 1)]));
 }
 
 /** Recorded text with secrets hidden. Text that holds none comes back unchanged, spacing included. */

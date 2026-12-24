@@ -637,7 +637,7 @@ describe("steps before the failure", () => {
   });
 
   // Payloads go through the storage redaction first, because that is the text the app really keeps.
-  const names = ["password", "passwords", "token", "tokens", "credentials", "secrets", "apiKeys", "api_keys", "cookies", "secret_value", "secretAccessKey", "accessToken", "cookie", "signature", "authorization"];
+  const names = ["password", "passwords", "token", "tokens", "credentials", "secrets", "apiKeys", "api_keys", "cookies", "secret_value", "secretAccessKey", "accessToken", "cookie", "signature", "authorization", "secretKey", "SECRET_KEY", "secret_key_base", "DB_PASSWORD_PROD", "token_secret_2"];
   const shapes = names.flatMap((name) => [{ [name]: { v: "Zq7canary" } }, { [name]: { user: "svc", value: "Zq7canary" } }, { [name]: ["Zq7canary", "Zq7canary"] }, { [name]: [1, "Zq7canary"] }, { a: { [name]: { b: { c: "Zq7canary" } } } }]);
 
   it("hides nested secrets in every field, stored or not", () => {
@@ -652,6 +652,15 @@ describe("steps before the failure", () => {
       }
     }
   }, 30_000);
+
+  it("hides a secret listed as a name next to its value, such as a header", () => {
+    for (const pair of [{ name: "password", value: "Zq7canary99" }, { key: "SECRET_KEY", value: "Zq7canary99" }, { name: "X-Api-Key", value: ["Zq7canary99"] }]) {
+      const stored = JSON.stringify({ headers: [{ name: "accept", value: "CLUE" }, pair] });
+      const prompt = buildFixPrompt(refund.map((step) => (step.spanId === "t1" ? { ...step, output: stored } : step)), "t2")!;
+      expect(prompt).not.toContain("canary");
+      expect(prompt).toContain("CLUE");
+    }
+  });
 
   it("hides plain name and value pairs in text and in the What broke line", () => {
     for (const name of names) {

@@ -7,8 +7,9 @@ import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { usageLevel } from "@/lib/plan-limits";
+import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
+import { useDayUsage } from "@/hooks/use-day-usage";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 const LABEL = { ok: "On track", warn: "Getting close", over: "Over your plan", blocked: "New data paused" } as const;
@@ -20,9 +21,13 @@ function resetDate() {
 
 function ProjectUsage({ projectId, name, tier }: { projectId: string; name: string; tier: string }) {
   const usage = useMonthlyUsage(projectId);
+  const day = useDayUsage(projectId, usage ? tier : undefined);
   const plan = planById(tier as PlanId);
   const next = tier === "free" ? "pro" : tier === "pro" ? "team" : null;
-  const level = usage ? usageLevel(usage.spans, tier) : "ok";
+  const monthLevel = usage ? usageLevel(usage.spans, tier) : "ok";
+  const dayFirst = dayLimitComesFirst(monthLevel, day);
+  const level = dayFirst ? dayUsageLevel(day) : monthLevel;
+  const daySentence = monthLevel === "blocked" ? null : dayUsageSentence(day, new Date());
   return (
     <div className="border border-[#1F242C] bg-[#0E1115] px-6 py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -31,7 +36,7 @@ function ProjectUsage({ projectId, name, tier }: { projectId: string; name: stri
           <div className="mt-0.5 text-[11px] uppercase tracking-widest text-[#6B7380]">{plan.name} plan</div>
         </div>
         {usage && tier !== "enterprise" ? (
-          <span className={`px-2 py-1 text-[10px] uppercase tracking-widest ${level === "ok" ? "border border-[#262C35] text-[#8B93A1]" : "bg-[#F4D44D] !text-[#090909]"}`}>{LABEL[level]}</span>
+          <span className={`px-2 py-1 text-[10px] uppercase tracking-widest ${level === "ok" ? "border border-[#262C35] text-[#8B93A1]" : "bg-[#F4D44D] !text-[#090909]"}`}>{day && dayFirst && level === "blocked" ? dayBlockedLabel(day) : LABEL[level]}</span>
         ) : null}
       </div>
       {!usage ? (
@@ -45,6 +50,7 @@ function ProjectUsage({ projectId, name, tier }: { projectId: string; name: stri
             <span className="text-[#8B93A1]">of {plan.spanLimit.toLocaleString()} included</span>
           </div>
           <UsageBar spans={usage.spans} tier={tier} className="mt-2" />
+          {daySentence ? <p className="mt-3 text-[12px] leading-relaxed">{daySentence}</p> : null}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#8B93A1]">
             <span>Resets {resetDate()} (UTC).</span>
             <span className="flex items-center gap-4">
@@ -72,7 +78,7 @@ export function UsageTab() {
       {projects.map((project) => (
         <ProjectUsage key={project._id} projectId={project._id} name={project.name} tier={project.planTier ?? "free"} />
       ))}
-      <p className="text-[11px] text-[#6B7380]">Usage counts saved spans per project, by UTC month. Limits apply to each project separately.</p>
+      <p className="text-[11px] text-[#6B7380]">Usage counts saved spans by UTC month. Projects with the same owner share one plan, so each of them shows the shared total.</p>
     </div>
   );
 }

@@ -333,6 +333,7 @@ test("resolveCost orders reported, known zero, project prices, list prices, and 
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, [price("gpt-4o", 1, 1)], list), { costUsd: 0.001, source: "project" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, undefined, list), { costUsd: 0.0025, source: "list" });
   assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "unpriced" });
+  for (const bad of [NaN, Infinity, -1]) assert.deepEqual(resolveCost(bad, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "unpriced" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "none" });
 });
 

@@ -1,4 +1,5 @@
 "use client";
+import { UnpricedNote } from "../costs/unpriced-note";
 import { EXPORT_PAGE_SIZE, collectExportRows } from "./export-pages";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useStarred } from "./starred";
@@ -40,7 +41,7 @@ import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TraceMoreMenu } from "./trace-more-menu";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
-import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
+import { compactNumber, costNote, costOutlier, costText, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
 import { STATUS_LABELS, StatusCell } from "./status-cell";
 import { PHONE_BOX_CLASS, PHONE_IDS, PhoneListBar, phoneCellClass, phoneRowClass } from "./phone-trace-row";
 import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
@@ -59,10 +60,10 @@ import { earlyTracesNow, takeEarlyTraces, writeLastList } from "./early-traces";
 
 type TraceRow = TraceRowExtras & {
   runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean;
-  totalCostUsd: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
+  totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
   sessionId: string; environment: string; release: string; tags: string[]; inputPreview: string; outputPreview: string;
 };
-type Stats = { traces: number; errors: number; recovered?: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number };
+type Stats = { traces: number; errors: number; recovered?: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; runningTraces: number };
 type ListResponse = {
   rows: TraceRow[]; total: number; page: number; pageSize: number;
   /** The topic filter was worked out from the newest traces only. */
@@ -898,6 +899,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           </div>
 
           <StatsStrip stats={stats} loading={!data} onErrors={() => update({ status: "error" })} />
+          {stats?.unknownCostSteps && projectId !== DEMO_PROJECT_ID ? <div className="mx-4 mt-2 max-sm:mx-2"><UnpricedNote projectId={projectId} unknownSteps={stats.unknownCostSteps} /></div> : null}
 
           {/* Phones keep the chart behind the Chart toggle so the first screen shows traces. */}
           {chartMode ? null : <div className="max-sm:hidden"><TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={pickWindow} /></div>}
@@ -967,7 +969,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                       <td key={id} className="whitespace-nowrap border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
                         {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
                           : id === "status" ? totalErrors
-                          : id === "cost" ? formatCost(totals.costUsd)
+                          : id === "cost" ? costText(totals.costUsd, totals.unknownCostSteps)
                           : id === "latency" ? `p50 ${formatDuration(totals.p50Ms)}` : null}
                       </td>
                     ))}
@@ -1054,8 +1056,8 @@ export function cell(id: string, row: TraceRow, update: (patch: TraceQuery, rese
       const high = value > 0 && costScale.median > 0 && value >= costScale.median * 3;
       const outlier = row.traceName ? costOutlier(value, costsByAgent.get(row.traceName) ?? []) : null;
       return (
-        <span className="flex min-w-[96px] flex-col gap-1 max-sm:min-w-0" title={high ? "Costs 3× or more than the typical run on this page" : undefined}>
-          <span className={`font-mono text-xs ${high ? "font-bold text-[#F4D44D]" : ""}`}>{formatCost(value)}{high ? " ▲" : ""}</span>
+        <span className="flex min-w-[96px] flex-col gap-1 max-sm:min-w-0" title={costNote(row.unknownCostSteps) ?? (high ? "Costs 3× or more than the typical run on this page" : undefined)}>
+          <span className={`font-mono text-xs ${high ? "font-bold text-[#F4D44D]" : ""}`}>{costText(value, row.unknownCostSteps)}{high ? " ▲" : ""}</span>
           {outlier ? <span className="w-fit rounded bg-[#3A331A] max-sm:hidden px-1.5 py-0.5 font-mono text-[10px] text-[#F4D44D]" title={`${outlier.toFixed(1)}x the median cost of ${row.traceName} runs on this page`}>{Math.floor(outlier)}x median</span> : null}
           <span aria-hidden="true" className="block h-[3px] w-full max-sm:hidden bg-[#1A1F27]"><span className={`block h-full ${high ? "bg-[#F4D44D]" : "bg-[#4A5260]"}`} style={{ width: `${costScale.max > 0 ? Math.max(2, Math.round((value / costScale.max) * 100)) : 0}%` }} /></span>
         </span>
@@ -1091,7 +1093,7 @@ function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: bool
     { label: "Latency p50", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p50DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p95", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p99", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
-    { label: "Total cost", value: stats ? formatCost(stats.totalCostUsd) : "—", hint: stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
+    { label: "Total cost", value: stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "—", hint: stats?.unknownCostSteps ? "some costs are unknown" : stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
     { label: "Tokens", value: stats ? compactNumber(stats.inputTokens + stats.outputTokens) : "—", hint: stats ? `${compactNumber(stats.inputTokens)} in · ${compactNumber(stats.outputTokens)} out` : undefined },
   ];
   return (

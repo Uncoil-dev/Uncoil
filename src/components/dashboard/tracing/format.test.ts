@@ -24,7 +24,7 @@ import {
   costShareLabel,
   contentNotRecorded,
   listPriced,
-  unpriced,
+  unpriced, unknownCostStep,
   hiddenErrorReason,
   agentPrefixedName,
   downloadBody,
@@ -35,6 +35,9 @@ import {
   finishReason,
   listPaging,
   listQuery,
+  costCell,
+  costNote,
+  costText,
   formatCost,
   formatDuration,
   formatErrorRate,
@@ -84,6 +87,17 @@ test("formatDuration: values that round up to the next unit use that unit", () =
 
 test("formatDuration: very large values stay in days", () => {
   assert.equal(formatDuration(86_400_000 * 400), "400d 0h");
+});
+
+test("costText: unknown is not $0, a part-known sum keeps the known part, a real zero stays $0", () => {
+  assert.equal(costText(0, 0), "$0");
+  assert.equal(costText(0, undefined), "$0");
+  assert.equal(costText(0, 1), "cost unknown");
+  assert.equal(costText(0.25, 2), "$0.2500 + unknown");
+  assert.equal(costText(0.25, 2, (usd) => `$${usd.toFixed(2)}`), "$0.25 + unknown");
+  assert.deepEqual([costCell(0, 0), costCell(0, 1), costCell(0.25, 2)], [0, "", 0.25]);
+  assert.equal(costNote(0), undefined);
+  assert.match(costNote(1) ?? "", /^1 step has no known cost/);
 });
 
 test("formatCost: zero, null and negative", () => {
@@ -352,6 +366,11 @@ test("unpriced: only steps ingest marked as having no known price", () => {
   assert.equal(unpriced({ costSource: "list" }), false);
   assert.equal(unpriced("not json"), false);
   assert.equal(unpriced(undefined), false);
+  const metadata = { costSource: "none" };
+  assert.equal(unknownCostStep({ spanType: "llm_call", inputTokens: 10, costUsd: 0, metadata }), true);
+  assert.equal(unknownCostStep({ spanType: "tool_call", costUsd: 0, metadata }), true);
+  assert.equal(unknownCostStep({ spanType: "span", inputTokens: 10, costUsd: 0, metadata }), false, "a wrapper's token totals repeat its child calls");
+  assert.equal(unknownCostStep({ spanType: "llm_call", modelId: "x", costUsd: 0.5, metadata }), false);
 });
 
 test("contentNotRecorded: only spans the SDK marked with contentRecorded false", () => {

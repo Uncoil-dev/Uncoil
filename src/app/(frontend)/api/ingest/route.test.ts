@@ -27,7 +27,7 @@ vi.mock("@/lib/api-keys", () => ({
   isUncoilApiKey: (key: string) => key.startsWith("uncoil_sk_live_"),
 }));
 vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: vi.fn(async () => null), refundPlanUsage: vi.fn(async () => {}), recordRateLimitStrike: vi.fn() }));
-import { refundPlanUsage } from "@/lib/plan-limits-server";
+import { planLimitResponse, refundPlanUsage } from "@/lib/plan-limits-server";
 // Redis stand-in for the span de-duplication keys.
 vi.mock("@/lib/redis-cache", () => ({
   consumeRateLimit: vi.fn(async () => state.quota),
@@ -123,6 +123,18 @@ describe("POST /api/ingest rejections", () => {
     expect(body.error).toMatch(/Wait 42 seconds/);
   });
 
+  it.each([[1_209_600, "60"], [20, "20"]])("asks a client over its plan to look again within a minute, with the limit resetting in %i s", async (untilReset, retryAfter) => {
+    vi.mocked(planLimitResponse).mockResolvedValueOnce(Response.json(
+      { code: "plan_limit_reached", retryAfterSeconds: untilReset },
+      { status: 429, headers: { "Retry-After": String(untilReset) } },
+    ));
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe(retryAfter);
+    expect(await res.json()).toMatchObject({ code: "plan_limit_reached", retryAfterSeconds: untilReset });
+    expect(persistSpan).not.toHaveBeenCalled();
+  });
+
   it("422 names the field when nesting is too deep to serialize instead of a server error", async () => {
     const depth = 100_000;
     const nested = "[".repeat(depth) + "]".repeat(depth);
@@ -195,6 +207,48 @@ describe("POST /api/ingest rejections", () => {
     await call(JSON.stringify({ ...step, createdAt: "2027-01-01T07:59:59.000Z" }));
     await call(JSON.stringify({ ...step, spanId: "s2", createdAt: "2027-01-01T08:00:00.000Z" }));
     expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([0.0045, 0.009]);
+  });
+
+  it("keeps a step whose cost is not a number and marks the cost unknown instead of $0", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const manyKeys = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, i]));
+    const bodies = [
+      { ...span, costUsd: Number.NaN }, // JSON.stringify turns NaN into null, as SDK 0.8.1 does
+      { ...span, costUsd: 0, metadata: { ...manyKeys, costUnknown: true } },
+      { ...span, costUsd: Number.NaN, modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500 },
+      { ...span, costUsd: 0 },
+    ];
+    for (const [i, body] of bodies.entries()) expect((await call(JSON.stringify({ ...body, spanId: `nan${i}` }))).status).toBe(202);
+    const [fromNull, fromMark, priced, zero] = vi.mocked(persistSpan).mock.calls.map(([event]) => event);
+    for (const event of [fromNull, fromMark]) {
+      expect(event.costUsd).toBe(0);
+      expect(event.metadata).toMatchObject({ costSource: "none" });
+    }
+    expect(priced.costUsd).toBeCloseTo(0.0105);
+    expect(priced.metadata).toMatchObject({ costSource: "list" });
+    expect(zero.metadata ?? {}).not.toHaveProperty("costSource");
+  });
+
+  it("does not call a cost unknown when the run's total already holds it", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const step = { ...span, spanType: "llm_call", modelId: "mystery", inputTokens: 1000, outputTokens: 500, costUsd: 0 };
+    await call(JSON.stringify({ ...step, spanId: "inTotal", metadata: { provider: "claude-agent-sdk", costInRunTotal: true } }));
+    await call(JSON.stringify({ ...step, spanId: "alone", metadata: { provider: "claude-agent-sdk" } }));
+    const [inTotal, alone] = vi.mocked(persistSpan).mock.calls.map(([event]) => event);
+    expect(inTotal.metadata ?? {}).not.toHaveProperty("costSource");
+    expect(alone.metadata).toMatchObject({ costSource: "none" });
+  });
+
+  it("leaves token totals on a step with no model of its own unmarked, so a priced run is not called partly unknown", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const totals = { ...span, spanType: "span", modelId: undefined, inputTokens: 1000, outputTokens: 500, costUsd: 0 };
+    await call(JSON.stringify({ ...totals, spanId: "wrapper" }));
+    await call(JSON.stringify({ ...totals, spanId: "broken", costUsd: Number.NaN }));
+    await call(JSON.stringify({ ...totals, spanId: "call", spanType: "llm_call" }));
+    const [wrapper, broken, modelCall] = vi.mocked(persistSpan).mock.calls.map(([event]) => event);
+    expect(wrapper.metadata ?? {}).not.toHaveProperty("costSource");
+    expect(broken.metadata).toMatchObject({ costSource: "none" });
+    expect(modelCall.metadata).toMatchObject({ costSource: "none" });
   });
 
   it("prices the cache reads and writes in the SDK's usage object at the cache rates", async () => {

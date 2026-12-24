@@ -392,7 +392,7 @@ describe.skipIf(!url)("filtering by one end user against ClickHouse", () => {
     expect(users.rows.map((row) => row.id)).toEqual(["Anna", "anna", "anna2", "o'neil, jr"]);
     expect(users.rows[1]).toMatchObject({ runs: 3, failedRuns: 1, totalCostUsd: 15, spanCount: 8, others: 3 });
     // Only e1 has no user; anna's untagged child steps stay with anna's run.
-    expect(users.untagged).toEqual({ runs: 1, failedRuns: 0, totalCostUsd: 40 });
+    expect(users.untagged).toEqual({ runs: 1, failedRuns: 0, totalCostUsd: 40, unknownCostSteps: 0 });
     expect(users.stats.totalCostUsd + users.untagged!.totalCostUsd).toBeCloseTo(6 + 1 + 8 + 10 + 20 + 30 + 40, 5);
     const detail = await groupDetail(project, "user", "anna", end);
     expect(detail.row).toMatchObject({ runs: 3, failedRuns: 1, totalCostUsd: 15 });
@@ -580,5 +580,50 @@ describe.skipIf(!url)("the question in the run list against ClickHouse", () => {
     }
     const { rows } = await listTraces(Q, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW));
     expect(Object.fromEntries(rows.map((row) => [row.runId, row.inputPreview]))).toEqual(Object.fromEntries(Object.entries(cases).map(([name, [, shown]]) => [name, shown])));
+  });
+});
+
+describe.skipIf(!url)("unknown cost against ClickHouse", () => {
+  const U = "proj_unknown_cost";
+  const unknown = '{"costSource":"none"}';
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${U}' SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "part", session: "s1", user: "anna", cost: 0.25, at: 30 },
+      { run: "part", session: "s1", user: "anna", cost: 0, at: 29, model: "mystery", metadata: unknown },
+      { run: "none", session: "s2", user: "bo", cost: 0, at: 20, model: "mystery", metadata: unknown },
+      // Token totals an older version marked on a wrapper step: they repeat its child calls.
+      { run: "free", session: "s3", user: "cy", cost: 0, at: 11, type: "span", model: "", metadata: unknown },
+      // A local model priced at $0: tokens and no cost, but nothing unknown.
+      { run: "free", session: "s3", user: "cy", cost: 0, at: 10, model: "llama-local" },
+    ], U);
+  });
+  const range = { from: String(NOW - 86_400_000), to: String(NOW + 60_000) };
+
+  it("counts unknown steps on runs, totals, users and sessions, and leaves a real $0 alone", async () => {
+    const list = await listTraces(U, parseTraceFilters(new URLSearchParams(range), NOW));
+    expect(Object.fromEntries(list.rows.map((r) => [r.runId, [r.totalCostUsd, r.unknownCostSteps]]))).toEqual({ part: [0.25, 1], none: [0, 1], free: [0, 0] });
+    const filters = parseTraceFilters(new URLSearchParams(range), NOW);
+    expect((await traceStats(U, filters)).unknownCostSteps).toBe(2);
+    expect((await traceHistogram(U, filters)).buckets.reduce((sum, b) => sum + (b.unknownCostSteps ?? 0), 0)).toBe(2);
+    for (const kind of ["user", "session"] as const) {
+      const { rows, stats } = await listGroups(U, kind, parseGroupFilters(new URLSearchParams({ ...range, sort: "id", dir: "asc" }), NOW));
+      expect(rows.map((r) => r.unknownCostSteps)).toEqual([1, 1, 0]);
+      expect(stats.unknownCostSteps).toBe(2);
+    }
+    const costs = await costBreakdown(U, filters, "none-such-key");
+    expect(costs.totals.unknownCostSteps).toBe(2);
+    expect(costs.groups.model.find((g) => g.key === "llama-local")?.unknownCostSteps).toBe(0);
+    expect(costs.groups.model.find((g) => g.key === "mystery")?.unknownCostSteps).toBe(2);
+    expect(costs.metadata?.rows[0]?.unknownCostSteps).toBe(2);
+  });
+
+  it("counts unknown steps on the Steps page, listed and grouped", async () => {
+    const filters = parseTraceFilters(new URLSearchParams(range), NOW);
+    const listed = await traceSteps(U, filters);
+    expect(listed.stats.unknownCostSteps).toBe(2);
+    expect(listed.rows.map((r) => r.unknownCostSteps).sort()).toEqual([0, 0, 0, 1, 1]);
+    const grouped = await traceSteps(U, filters, true);
+    expect(grouped.rows.reduce((sum, r) => sum + (r.unknownCostSteps ?? 0), 0)).toBe(2);
   });
 });

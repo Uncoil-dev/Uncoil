@@ -3,7 +3,7 @@
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 npx vitest run src/lib/trace-paths.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { errorGroupOfRun } from "./fix-check";
-import { backfillRuns, exportAnalyticsPage, listTraces, traceAgentMap, traceAgentPaths, traceStats } from "./tinybird";
+import { backfillRuns, exportAnalyticsPage, listTraces, traceAgentMap, traceAgentPaths, traceGroupComparison, traceStats } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 
 const url = process.env.CLICKHOUSE_URL;
@@ -63,6 +63,22 @@ describe.skipIf(!url)("agent paths against ClickHouse", () => {
     const { paths } = await traceAgentPaths(P, filters());
     const { rows } = await listTraces(P, filters({ path: paths[0]!.id, sort: "startedAt", dir: "asc" }));
     expect(rows.map((row) => row.runId)).toEqual(["a1", "a2", "a3"]);
+  });
+});
+
+describe.skipIf(!url)("unknown costs against ClickHouse", () => {
+  it("counts steps with no known cost per model, tool, compared group and path", async () => {
+    const U = "proj_unknown_cost_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${U}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,costUsd,modelId,toolName,traceName,metadata,createdAt) VALUES
+      ('u1','u','${U}','llm_call',1,0,'secret','','bot','{"costSource":"none"}',${ts(30)}),
+      ('u2','u','${U}','tool_call',1,0,'','search','bot','{"costSource":"none"}',${ts(29)}),
+      ('l1','l','${U}','llm_call',1,0,'local','','bot','{}',${ts(20)}),
+      ('k1','k','${U}','llm_call',1,0.5,'known','','bot','{"costSource":"list"}',${ts(10)})`);
+    const range = parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW);
+    const count = (rows: { unknownCostSteps?: number }[], key: (row: never) => string) => Object.fromEntries(rows.map((row) => [key(row as never), row.unknownCostSteps]));
+    expect(count(await traceGroupComparison(U, range, "model"), (row: { key: string }) => row.key)).toEqual({ secret: 2, local: 0, known: 0 });
+    expect(count((await traceAgentPaths(U, range)).paths, (row: { steps: string[] }) => row.steps[0]!)).toEqual({ "llm:secret": 2, "llm:local": 0, "llm:known": 0 });
   });
 });
 

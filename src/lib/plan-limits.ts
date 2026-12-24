@@ -159,6 +159,47 @@ export function dailySpanLimit(tier: string | undefined): number | null {
   return (tier ?? "free") === "free" ? FREE_DAILY_SPAN_LIMIT : null;
 }
 
+/** A Free account's spans counted so far this UTC day. `refused` is true once data was turned away today because it did not fit. */
+export type DayUsage = { used: number; limit: number; refused: boolean };
+
+/** Where a Free account stands against its daily cap. A batch that does not fit is refused whole, so data can be turned away just under the cap. */
+export function dayUsageLevel(day: DayUsage | null | undefined): Exclude<UsageLevel, "over"> {
+  if (!day) return "ok";
+  if (day.refused || day.used >= day.limit) return "blocked";
+  return day.used / day.limit >= 0.8 ? "warn" : "ok";
+}
+
+/** The usage pages' label once the daily cap turned data away. Under the cap only what did not fit was refused; smaller sends are still saved. */
+export function dayBlockedLabel(day: DayUsage) {
+  return day.used >= day.limit ? "New data paused" : "Some data not saved";
+}
+
+/** True when the daily cap is what stops, or will first stop, this account's data. The monthly limit wins a tie, since it lasts longer. */
+export function dayLimitComesFirst(month: UsageLevel, day: DayUsage | null | undefined) {
+  const urgency: Record<UsageLevel, number> = { ok: 0, warn: 1, over: 2, blocked: 3 };
+  return urgency[dayUsageLevel(day)] > urgency[month];
+}
+
+/** When the daily count starts over, with the reader's own clock time when that is not UTC. */
+export function dayResetLabel(now: Date, timeZone?: string) {
+  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  const time = (zone?: string) => reset.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone });
+  const local = time(timeZone);
+  return local === time("UTC") ? "midnight UTC" : `midnight UTC (${local} your time)`;
+}
+
+/** What the daily cap means right now, for the limit notice and the usage pages. Null while the account is far from it. */
+export function dayUsageSentence(day: DayUsage | null | undefined, now: Date, timeZone?: string): string | null {
+  const level = dayUsageLevel(day);
+  if (!day || level === "ok") return null;
+  const limit = day.limit.toLocaleString("en-US");
+  const reset = dayResetLabel(now, timeZone);
+  if (day.used >= day.limit) return `You've used all ${limit} spans the Free plan saves in a day. New data is paused until ${reset} or an upgrade.`;
+  const head = `You've used ${day.used.toLocaleString("en-US")} of the ${limit} spans the Free plan saves in a day.`;
+  if (level === "blocked") return `${head} Data that did not fit was not saved. The count resets at ${reset}, or upgrade now.`;
+  return `${head} At the limit, new data pauses until ${reset} or an upgrade.`;
+}
+
 /** Whole seconds until the next UTC midnight (at least 1). */
 export function secondsUntilNextDay(now: Date) {
   const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);

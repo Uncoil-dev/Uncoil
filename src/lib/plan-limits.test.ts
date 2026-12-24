@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { plans } from "./pricing-plans.ts";
-import { FREE_MAX_SPAN_BYTES, memberLimit, memberLimitMessage, seatCounterLabel, planChangeRows, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, usageSentence } from "./plan-limits.ts";
+import { FREE_MAX_SPAN_BYTES, memberLimit, memberLimitMessage, seatCounterLabel, planChangeRows, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, usageSentence } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 50_000);
@@ -184,4 +184,28 @@ test("seat counter and plan change rows read from the plan table", () => {
     { label: "People", from: "2", to: "3" },
   ]);
   assert.deepEqual(planChangeRows("pro", "team").map((row) => row.label), ["Steps a month", "People"]);
+});
+
+test("the daily cap is mentioned only from 80% of it, and says when it resets", () => {
+  const now = new Date("2026-12-22T10:00:00Z");
+  const day = (used: number, refused = false) => ({ used, limit: FREE_DAILY_SPAN_LIMIT, refused });
+  assert.equal(dayUsageSentence(null, now), null);
+  assert.equal(dayUsageSentence(day(7_999), now), null);
+  assert.equal(dayUsageLevel(day(8_000)), "warn");
+  assert.match(dayUsageSentence(day(8_000), now, "UTC")!, /^You've used 8,000 of the 10,000 spans .* until midnight UTC or an upgrade\.$/);
+  assert.equal(dayUsageLevel(day(10_000)), "blocked");
+  assert.match(dayUsageSentence(day(10_000), now, "Europe/Oslo")!, /New data is paused until midnight UTC \(1:00 AM your time\) or an upgrade\.$/);
+  // An export too big for what was left was turned away, though the count is still under the cap.
+  assert.equal(dayUsageLevel(day(9_600, true)), "blocked");
+  assert.match(dayUsageSentence(day(9_600, true), now, "UTC")!, /9,600 of the 10,000 .* did not fit was not saved/);
+});
+
+test("the notice names the daily cap only when it is more urgent than the monthly limit", () => {
+  const near = { used: 8_500, limit: FREE_DAILY_SPAN_LIMIT, refused: false };
+  const full = { ...near, used: FREE_DAILY_SPAN_LIMIT };
+  assert.equal(dayLimitComesFirst("ok", near), true);
+  assert.equal(dayLimitComesFirst("warn", full), true);
+  assert.equal(dayLimitComesFirst("warn", near), false);
+  assert.equal(dayLimitComesFirst("blocked", full), false);
+  assert.equal(dayLimitComesFirst("ok", null), false);
 });

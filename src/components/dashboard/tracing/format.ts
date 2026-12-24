@@ -22,8 +22,33 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/**
+ * A summed cost, honest about steps whose cost is unknown: the known part, and that some is missing. Nothing known
+ * reads "cost unknown"; a real zero with nothing missing stays $0.
+ */
+export function costText(usd: number | null | undefined, unknownSteps: number | string | null | undefined, format: (usd: number) => string = formatCost) {
+  const known = Number(usd) || 0;
+  if (!(Number(unknownSteps) > 0)) return format(known);
+  return known > 0 ? `${format(known)} + unknown` : "cost unknown";
+}
+
+/** The export column that says how much of a cost is missing. */
+export const UNKNOWN_STEPS_HEADER = "Steps with unknown cost";
+
+/** A spreadsheet cell for a summed cost: the known part as a number, empty when nothing is known, so an unknown never exports as 0. */
+export function costCell(usd: number, unknownSteps: number | null | undefined): number | "" {
+  return usd > 0 || !(Number(unknownSteps) > 0) ? usd : "";
+}
+
+/** Why a cost reads unknown and what to do, or undefined when all of it is known. */
+export function costNote(unknownSteps: number | string | null | undefined) {
+  const count = Number(unknownSteps) || 0;
+  if (count <= 0) return undefined;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.`;
+}
+
 /** Errors, cost and median latency across the listed runs; null latency when there are none. The failed steps of runs that finished are counted apart from errors. */
-export function traceTotals(rows: { errorCount?: number | string | null; recovered?: number | boolean | string; totalCostUsd?: number | string | null; durationMs?: number | string | null }[]) {
+export function traceTotals(rows: { errorCount?: number | string | null; recovered?: number | boolean | string; totalCostUsd?: number | string | null; unknownCostSteps?: number | null; durationMs?: number | string | null }[]) {
   const durations = rows.map((row) => Number(row.durationMs) || 0).sort((a, b) => a - b);
   const mid = Math.floor(durations.length / 2);
   const p50 = !durations.length ? null : durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
@@ -33,6 +58,7 @@ export function traceTotals(rows: { errorCount?: number | string | null; recover
     errors: errorsIn(rows.filter((row) => !runRecovered(row))),
     failedSteps: errorsIn(rows.filter(runRecovered)),
     costUsd: rows.reduce((sum, row) => sum + (Number(row.totalCostUsd) || 0), 0),
+    unknownCostSteps: rows.reduce((sum, row) => sum + (Number(row.unknownCostSteps) || 0), 0),
     p50Ms: p50,
   };
 }
@@ -287,13 +313,20 @@ export function listPriced(metadata: string | object | null | undefined): boolea
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "list";
 }
 
-/** True when the step used tokens but no price is known for its model, so its cost is unknown rather than zero. */
+/** True when the step's cost is unknown rather than zero: no price is known for its model, or its cost function gave no usable number. */
 export function unpriced(metadata: string | object | null | undefined): boolean {
   const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "none";
 }
 
-export const NO_PRICE_NOTE = "No price for this model yet. Save one under Settings, Model Definitions.";
+/** True for a step that makes its run's cost incomplete; the same rule as UNKNOWN_COST in lib/trace-list-sql.ts. */
+export function unknownCostStep(step: { costUsd?: number | null; modelId?: string; spanType?: string; inputTokens?: number | null; outputTokens?: number | null; metadata?: string | object | null }): boolean {
+  if (Number(step.costUsd)) return false;
+  const repeatsChildCalls = !step.modelId && step.spanType !== "llm_call" && Number(step.inputTokens ?? 0) + Number(step.outputTokens ?? 0) > 0;
+  return !repeatsChildCalls && unpriced(step.metadata);
+}
+
+export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.";
 
 export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
 

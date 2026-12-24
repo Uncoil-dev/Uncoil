@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { UnpricedNote } from "../costs/unpriced-note";
 import { PageTitle } from "@/components/dashboard/page-title";
 import type { GroupRow, UntaggedRuns } from "@/lib/tinybird-groups";
-import { compactNumber, formatCost, formatErrorRate, formatTime, relativeTime } from "../tracing/format";
+import { compactNumber, costNote, costText, formatErrorRate, formatTime, relativeTime } from "../tracing/format";
 import { FilterChips, GroupControls, GroupFooter } from "./group-controls";
 import type { GroupView } from "./group-view";
 import { PixelId } from "./pixel";
@@ -51,7 +52,7 @@ export function FailureMeter({ row }: { row: GroupRow }) {
 export function NoUserHint({ untagged }: { untagged: UntaggedRuns }) {
   return (
     <p className="border-b border-[#1F242C] px-5 py-2 font-mono text-[11px] text-[#8B93A1]">
-      <span className="font-semibold text-[#E6E9EE]">(no user)</span> · {compactNumber(untagged.runs)} {untagged.runs === 1 ? "run" : "runs"} · {formatCost(untagged.totalCostUsd)} · Runs sent without a user id.{" "}
+      <span className="font-semibold text-[#E6E9EE]">(no user)</span> · {compactNumber(untagged.runs)} {untagged.runs === 1 ? "run" : "runs"} · {costText(untagged.totalCostUsd, untagged.unknownCostSteps)} · Runs sent without a user id.{" "}
       <Link href="/docs/tags-and-metadata" className="underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#E6E9EE]">Set user ids</Link>
     </p>
   );
@@ -93,7 +94,7 @@ export function UsersView({ view }: { view: GroupView }) {
             ["Runs", stats ? compactNumber(stats.runs) : "–", ""],
             ["Failed runs", stats ? compactNumber(stats.failedRuns) : "–", stats?.failedRuns ? "text-[#FF6B6B]" : ""],
             ["Users with errors", stats ? compactNumber(stats.groupsWithErrors) : "–", ""],
-            ["Cost", stats ? formatCost(stats.totalCostUsd) : "–", ""],
+            ["Cost", stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "–", ""],
             ["Tokens", stats ? compactNumber(stats.tokens) : "–", ""],
           ] as const).map(([label, value, tone], index) => (
             <div key={label} className={`border-[#1F242C] px-5 py-4 ${index % 2 ? "border-l" : ""} ${index > 1 ? "border-t sm:border-t-0" : ""} sm:border-l sm:first:border-l-0 lg:border-t-0 ${index === 3 ? "sm:border-t" : ""} ${index > 2 ? "sm:border-t lg:border-t-0" : ""}`}>
@@ -104,7 +105,9 @@ export function UsersView({ view }: { view: GroupView }) {
         </dl>
       </section>
 
-      {top.length ? (
+      <UnpricedNote projectId={view.projectId} unknownSteps={stats?.unknownCostSteps} />
+
+      {top.length && !stats?.unknownCostSteps ? (
         <section aria-label="Where the spend goes" className="border-b border-[#1F242C] px-5 py-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Where the spend goes</h2>
@@ -177,7 +180,7 @@ export function UsersView({ view }: { view: GroupView }) {
                         <td className="px-3 py-3"><FailureMeter row={row} /></td>
                         <td className="px-3 py-3 text-right font-mono text-[13px]">{compactNumber(row.others)}</td>
                         <td className="px-3 py-3 text-right font-mono text-[13px]">{compactNumber(row.inputTokens + row.outputTokens)}</td>
-                        <td className="px-3 py-3 text-right"><span className="font-mono text-[13px] font-semibold">{formatCost(row.totalCostUsd)}</span>{totalCost > 0 ? <span className="block font-mono text-[10px] text-[#8B93A1]">{percent(row.totalCostUsd / totalCost)} of {view.filters.length ? "matches" : "user spend"}</span> : null}</td>
+                        <td className="px-3 py-3 text-right"><span className="font-mono text-[13px] font-semibold" title={costNote(row.unknownCostSteps)}>{costText(row.totalCostUsd, row.unknownCostSteps)}</span>{totalCost > 0 && !stats?.unknownCostSteps ? <span className="block font-mono text-[10px] text-[#8B93A1]">{percent(row.totalCostUsd / totalCost)} of {view.filters.length ? "matches" : "user spend"}</span> : null}</td>
                         <td className="px-3 py-3 pr-5 text-right font-mono text-[11px] text-[#8B93A1]" title={formatTime(row.lastSeenAt)}>{relativeTime(row.lastSeenAt, clock)}</td>
                         <td className="py-3 pr-5 text-right"><a href={userRunsHref(view.basePath, row.id)} aria-label={`Open ${row.id} in Tracing`} className="whitespace-nowrap font-mono text-[11px] uppercase underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#F4D44D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F4D44D]">Runs →</a></td>
                       </tr>
@@ -196,7 +199,7 @@ export function UsersView({ view }: { view: GroupView }) {
                       <span className="block truncate font-mono text-[13px] font-semibold">{row.id}</span>
                       <span className="block font-mono text-[10px] text-[#8B93A1]">#{page * pageSize + index + 1} · {compactNumber(row.runs)} runs · {failureSummary(row)}</span>
                     </span>
-                    <span className="font-mono text-[13px] font-semibold">{formatCost(row.totalCostUsd)}</span>
+                    <span className="font-mono text-[13px] font-semibold">{costText(row.totalCostUsd, row.unknownCostSteps)}</span>
                   </button>
                 </li>
               ))}

@@ -3,10 +3,10 @@
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { compactNumber, formatCost, formatDuration } from "../tracing/format";
+import { compactNumber, costText, formatCost, formatDuration } from "../tracing/format";
 
 type Bucket = { bucket: string; traces: number; errors: number; costUsd: number; p50DurationMs: number | null };
-type Stats = { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number };
+type Stats = { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; runningTraces: number };
 type Period = { from: number; to: number; stats: Stats; histogram: { bucketSeconds: number; buckets: Bucket[] } };
 type Response = { days: number; current: Period; previous: Period; error?: string };
 
@@ -24,6 +24,8 @@ const dateLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "
 
 type Metric = {
   id: string; label: string; current: number; previous: number; format: (value: number) => string;
+  /** Set when costs are missing from one of the periods, so the two cannot be compared. */
+  unknown?: { current: number; previous: number };
   /** The value of one chart bucket, or null when the bucket has no data. */
   pick: (bucket: Bucket) => number | null;
   /** Higher is worse (cost, failures, time), so a rise is shown in red. */
@@ -31,6 +33,7 @@ type Metric = {
 };
 
 function delta(metric: Metric) {
+  if (metric.unknown?.current || metric.unknown?.previous) return { text: "Some costs are unknown", tone: "text-[#8B93A1]", arrow: "–" };
   const diff = metric.current - metric.previous;
   if (!metric.previous && !metric.current) return { text: "No change", tone: "text-[#8B93A1]", arrow: "–" };
   if (!metric.previous) return { text: "New this period", tone: "text-[#8B93A1]", arrow: "▲" };
@@ -39,6 +42,8 @@ function delta(metric: Metric) {
   const worse = metric.higherIsWorse ? diff > 0 : diff < 0;
   return { text: `${Math.abs(percent).toFixed(percent > 100 || percent < -100 ? 0 : 1)}% ${diff > 0 ? "higher" : "lower"}`, tone: worse ? "text-[#FF8A8A]" : "text-[#F4D44D]", arrow: diff > 0 ? "▲" : "▼" };
 }
+
+const shown = (metric: Metric, side: "current" | "previous") => (metric.unknown ? costText(metric[side], metric.unknown[side]) : metric.format(metric[side]));
 
 /** Both periods drawn over each other, lined up by how far into the period each bucket is. */
 function CompareChart({ metric, data }: { metric: Metric; data: Response }) {
@@ -64,7 +69,7 @@ function CompareChart({ metric, data }: { metric: Metric; data: Response }) {
     values.map((value, index) => value == null || value <= 0 ? null : (
       <rect key={`${color}-${index}`} x={index * slot + offset} y={height - Math.max(1, (value / max) * height)} width={Math.max(1, slot * thin)} height={Math.max(1, (value / max) * height)} fill={color} />
     ));
-  const color = metric.higherIsWorse ? (metric.current > metric.previous ? RED : YELLOW) : YELLOW;
+  const color = metric.higherIsWorse && !metric.unknown?.current && !metric.unknown?.previous ? (metric.current > metric.previous ? RED : YELLOW) : YELLOW;
   return (
     <svg role="img" aria-label={`${metric.label}, this period against the previous one`} viewBox={`0 0 ${width} ${height}`} className="mt-3 h-[72px] w-full" preserveAspectRatio="none">
       {bar(series.previous, MUTED, 0, 0.4)}
@@ -110,7 +115,7 @@ export function ComparisonsExplorer({ projectId }: { projectId: string }) {
   const current = data?.current.stats, previous = data?.previous.stats;
   const rate = (s?: Stats) => (s && s.traces ? (s.errors / s.traces) * 100 : 0);
   const metrics: Metric[] = current && previous ? [
-    { id: "cost", label: "Cost", current: current.totalCostUsd, previous: previous.totalCostUsd, format: formatCost, pick: (b) => b.costUsd, higherIsWorse: true, hint: `${formatCost(current.traces ? current.totalCostUsd / current.traces : 0)} per trace` },
+    { id: "cost", label: "Cost", current: current.totalCostUsd, previous: previous.totalCostUsd, format: formatCost, unknown: { current: current.unknownCostSteps ?? 0, previous: previous.unknownCostSteps ?? 0 }, pick: (b) => b.costUsd, higherIsWorse: true, hint: `${costText(current.traces ? current.totalCostUsd / current.traces : 0, current.unknownCostSteps)} per trace` },
     { id: "failures", label: "Failures", current: rate(current), previous: rate(previous), format: (v) => `${v.toFixed(v && v < 10 ? 1 : 0)}%`, pick: (b) => (b.traces ? (b.errors / b.traces) * 100 : null), higherIsWorse: true, hint: `${compactNumber(current.errors)} of ${compactNumber(current.traces)} traces failed` },
     { id: "speed", label: "Speed (median)", current: current.p50DurationMs, previous: previous.p50DurationMs, format: formatDuration, pick: (b) => b.p50DurationMs, higherIsWorse: true, hint: `p95 ${formatDuration(current.p95DurationMs)}` },
   ] : [];
@@ -151,8 +156,8 @@ export function ComparisonsExplorer({ projectId }: { projectId: string }) {
             return (
               <div key={metric.id} className="min-w-0 bg-[#0E1115] p-4">
                 <span className="block text-xs text-[#8B93A1]">{metric.label}</span>
-                <span className="mt-1 block font-mono text-2xl leading-8 text-[#E6E9EE]">{metric.format(metric.current)}</span>
-                <span className="block font-mono text-[11px] text-[#6B7380]">{PERIODS.find((p) => p.days === data.days)?.short ?? "before"}: {metric.format(metric.previous)}</span>
+                <span className="mt-1 block font-mono text-2xl leading-8 text-[#E6E9EE]">{shown(metric, "current")}</span>
+                <span className="block font-mono text-[11px] text-[#6B7380]">{PERIODS.find((p) => p.days === data.days)?.short ?? "before"}: {shown(metric, "previous")}</span>
                 <span className={`mt-2 block font-mono text-xs ${change.tone}`}><span aria-hidden="true">{change.arrow} </span>{change.text}</span>
                 <CompareChart metric={metric} data={data} />
                 <span className="mt-2 block truncate font-mono text-[11px] text-[#6B7380]">{metric.hint}</span>

@@ -4,6 +4,7 @@ import { PageTitle } from "@/components/dashboard/page-title";
 import { DaysPicker } from "@/components/dashboard/days-picker";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { costText } from "@/components/dashboard/tracing/format";
 import { compactCost, compactNumber, duration, errorShare, WIDGETS, widgetInfo } from "@/lib/widget-utils";
 import type { Board, BoardStore } from "./board-store";
 import { HistoryDays, useWidgetData } from "./widget-data";
@@ -115,7 +116,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
     ["Failure rate", share === null ? "–" : `${(share * 100).toFixed(share < 0.1 && share > 0 ? 1 : 0)}%`, share && share > 0.1 ? "text-[#FF6B6B]" : ""],
     ["Typical run", stats ? duration(stats.p50DurationMs) : "–", ""],
     ["Slowest 5%", stats ? duration(stats.p95DurationMs) : "–", ""],
-    ["Spend", stats ? compactCost(stats.totalCostUsd) : "–", ""],
+    ["Spend", stats ? costText(stats.totalCostUsd, stats.unknownCostSteps, compactCost) : "–", ""],
   ];
 
   return (

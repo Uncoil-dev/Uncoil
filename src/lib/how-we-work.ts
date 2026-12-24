@@ -57,6 +57,6 @@ export const notDoing: readonly Limit[] = [
   { title: "Keep traces past your plan", text: `Uncoil deletes traces older than your plan's retention once a day: ${keep}. Backups roll off within ${BACKUP_DAYS} days.`, proof: { label: "Security: your data", href: "/security#deletion" } },
   { title: "Store your API keys as text", text: "Uncoil does not store your project API keys in plain text. It keeps a hash.", proof: { label: "Security", href: "/security" } },
   { title: "Put keys or billing in exports", text: "Uncoil does not include API keys or billing details in a data download.", proof: { label: "Security: your data", href: "/security#deletion" } },
-  { title: "Block calls unless you say so", text: "Runtime policies only watch by default. A cost ceiling blocks calls only if you turn on enforce mode. If the cost check fails, the call goes through.", proof: { label: "Security", href: "/security" } },
+  { title: "Block calls unless you say so", text: "Runtime policies only watch by default. They block calls only if you turn on enforce mode. If the cost check fails, the call goes through.", proof: { label: "Security", href: "/security" } },
   { title: "Move traces out of the EU", text: "Uncoil does not send traces outside the EU. Payments, optional site analytics and AI checks you run use services outside it, and the list names them.", proof: { label: "Security: data locations", href: "/security#data" } },
 ];

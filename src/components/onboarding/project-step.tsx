@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { captureAnalytics } from "@/lib/analytics";
-import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError } from "@/lib/project-errors";
+import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError, type ProjectCreateFailure } from "@/lib/project-errors";
 
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
@@ -38,6 +38,7 @@ export function ProjectStep() {
   // A ready name lets people press Enter straight away; it is selected on focus so typing replaces it.
   const [name, setName] = useState("my-first-agent");
   const [error, setError] = useState("");
+  const [hint, setHint] = useState<ProjectCreateFailure["hint"]>();
   const [needsVerification, setNeedsVerification] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -92,6 +93,7 @@ export function ProjectStep() {
   async function createNow(trimmed: string) {
     setIsCreating(true);
     setError("");
+    setHint(undefined);
     try {
       const result = await createProject({ name: trimmed });
       // Optional and best effort: a failed save never blocks the project.
@@ -109,6 +111,7 @@ export function ProjectStep() {
       const failure = projectCreateError(err);
       setNeedsVerification(failure.code === "email_not_verified");
       setError(failure.message);
+      setHint(failure.hint);
     } finally {
       setIsCreating(false);
     }
@@ -186,7 +189,7 @@ export function ProjectStep() {
           className={`mt-2 resize-none py-3 text-sm ${field}`}
         />
       </details>
-      <div role="alert">{error ? <p className="mt-3 text-sm text-[#FF8A8A]">{error}</p> : null}</div>
+      <div role="alert">{error ? <p className="mt-3 text-sm text-[#FF8A8A]">{error}{hint ? <> <Link href={hint.href} className="text-[#E6E9EE] underline underline-offset-4">{hint.label}</Link></> : null}</p> : null}</div>
       {needsVerification ? (
         <button
           type="button"

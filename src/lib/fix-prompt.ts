@@ -291,7 +291,7 @@ export function fixPromptText(prompt: string, run: { runId: string; url: string 
 
 // Says only what the MCP tools in src/app/(frontend)/api/mcp/route.ts return. Keep the two in step.
 const runSection = (run: { runId: string; url: string }) =>
-  `\n\n## The run in Uncoil\n${runUrlLabel(run.url)}\nRun id: ${runIdLabel(run.runId)}\nIf the Uncoil MCP tools are connected, get_run with this run id lists the run's steps in order, each with its step id, and marks the failed ones. get_span with this run id and a step id returns that step's input and output, each cut at 8 KB.`;
+  `\n\n## The run in Uncoil\n${runUrlLabel(run.url)}\nRun id: ${runIdLabel(run.runId)}\nIf the Uncoil MCP tools are connected, get_run with this run id lists the run's steps in order, each with its step id, and marks the failed ones (fromStep reads on in a long run). get_span with this run id and a step id returns that step's input and output, each cut at 8 KB.`;
 
 // The run id and address are trace-adjacent text too: one line, scrubbed and bounded, so neither can forge a heading.
 const runIdLabel = (runId: string) => sanitizePromptLabel(runId, 120);

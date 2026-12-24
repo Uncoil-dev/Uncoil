@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FinishSetupView, markFailedRunSeen } from "./sidebar-extras";
+import { FinishSetupView, loadIfSamePage, markFailedRunSeen } from "./sidebar-extras";
 
 const base = { projectId: "p1", tracingHref: "/dashboard/p1/tracing", alertsHref: "/dashboard/p1/alerts", onNavClick: () => {} };
 
@@ -18,6 +18,23 @@ describe("FinishSetupView", () => {
     expect(html).toContain('href="/dashboard/p1/tracing?status=error"');
     expect(html).toContain('href="/dashboard/p1/alerts"');
     expect(html).toContain("2/4");
+  });
+});
+
+describe("loadIfSamePage", () => {
+  const follow = (href: string) => {
+    const event = { preventDefault: vi.fn() };
+    const location = { href: "https://eu.cloud.uncoil.dev/dashboard/p1/tracing?trace=good", pathname: "/dashboard/p1/tracing", assign: vi.fn() };
+    loadIfSamePage(event, href, location);
+    return { loaded: location.assign.mock.calls, stopped: event.preventDefault.mock.calls.length };
+  };
+
+  it("loads the failed runs when a run is already open on the tracing page, instead of leaving that run on screen", () => {
+    expect(follow("/dashboard/p1/tracing?status=error")).toEqual({ loaded: [["/dashboard/p1/tracing?status=error"]], stopped: 1 });
+  });
+
+  it("leaves links to other pages to the router", () => {
+    expect(follow("/dashboard/p1/alerts")).toEqual({ loaded: [], stopped: 0 });
   });
 });
 

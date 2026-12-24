@@ -93,6 +93,17 @@ test("Python integration pages that promise model calls switch on init() in thei
   }
 });
 
+test("the Gemini guide starts with the wrapper for Google's own library", () => {
+  const guide = integrationGuides.find((g) => g.slug === "google-gemini")!;
+  const code = (guide.steps ?? []).find((s) => s.language === "python")?.code ?? "";
+  for (const text of [guide.code, code]) expect(text).toMatch(/uncoil\.wrap_google_genai\(genai\.Client\(\)\)[^]*uncoil\.flush\(\)/);
+  expect(code).toMatch(/@uncoil\.observe\(type="tool"\)[^]*@uncoil\.trace_agent\(/);
+});
+
+test("the shared key step has a line for Windows PowerShell", () => {
+  expect(KEY_STEP.code).toContain('$env:UNCOIL_API_KEY="uncoil_sk_live_..."');
+});
+
 test("Python integration pages only call functions the Python SDK defines", () => {
   const sdk = readFileSync("packages/python-sdk/src/uncoil/__init__.py", "utf8");
   for (const page of integrationPages) {
@@ -157,6 +168,22 @@ test("compare rows describe Uncoil alerts with the channels on the pricing page"
     expect(ours, slug).toMatch(/slack/i);
     if (!/webhook/i.test(paid)) expect(ours, slug).not.toMatch(/webhook/i);
   }
+});
+
+test("the Next.js guide shows what init() needs: the next.config line and one call at startup in instrumentation.ts", () => {
+  const code = integrationGuides.find((g) => g.slug === "nextjs")?.steps?.map((step) => step.code ?? "").join("\n");
+  expect(code).toMatch(/serverExternalPackages: \["@uncoil\.dev\/sdk", "openai", "@anthropic-ai\/sdk"\]/);
+  expect(code).toMatch(/\/\/ instrumentation\.ts\nexport async function register\(\)[\s\S]*NEXT_RUNTIME === "nodejs"[\s\S]*await init\(\)\.ready;/);
+});
+
+test("AI SDK samples build in a new Next.js app with the published SDK", () => {
+  // Up to SDK 0.8.1 the return type of uncoilMiddleware() does not fit wrapLanguageModel, so a sample without the cast fails `next build`.
+  const samples = integrationPages.flatMap((p) => [p.code, ...(p.steps ?? []).map((s) => s.code)]).filter((c) => c?.includes("middleware: uncoilMiddleware("));
+  expect(samples.length).toBeGreaterThan(0);
+  for (const code of samples) expect(code).toMatch(/middleware: uncoilMiddleware\([^)]*\) as never/);
+  // A new Next.js app has cacheComponents on, and then a route that sets `runtime` stops the build.
+  const next = integrationPages.find((p) => p.slug === "nextjs");
+  expect([next?.code, ...(next?.steps ?? []).map((s) => s.code)].join("\n")).not.toContain("export const runtime");
 });
 
 test("setup guides name models a new reader can still call, and install what they import", () => {

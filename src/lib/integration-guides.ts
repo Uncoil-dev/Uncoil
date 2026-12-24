@@ -10,9 +10,13 @@ import type { IntegrationPage, IntegrationStep } from "./seo-pages";
 
 export const KEY_STEP: IntegrationStep = {
   title: "Set your project key",
-  body: "Create a project in Uncoil, copy its API key and put it in the environment where your code runs. The SDK reads it from there, so nothing is hard-coded.",
+  body: "Create a project in Uncoil, copy its API key and put it in the environment where your code runs. Use the line for your terminal, or save UNCOIL_API_KEY=... in a .env.local file in the folder you run from. The SDK reads it from there, so nothing is hard-coded.",
   language: "bash",
-  code: `export UNCOIL_API_KEY="uncoil_sk_live_..."`,
+  code: `# macOS and Linux
+export UNCOIL_API_KEY="uncoil_sk_live_..."
+
+# Windows PowerShell
+$env:UNCOIL_API_KEY="uncoil_sk_live_..."`,
   time: "1 min",
 };
 
@@ -91,30 +95,46 @@ const result = await chain.invoke(
     slug: "google-gemini",
     name: "Google Gemini",
     title: "Trace Google Gemini API calls",
-    description: "Monitor Gemini API calls in Uncoil: model, tokens, latency and errors, through Google's OpenAI-compatible endpoint or a manual step.",
-    answer: "To trace Gemini with Uncoil, point the OpenAI client at Google's OpenAI-compatible endpoint and wrap it with the Uncoil SDK. If you use Google's own google-genai library, record each call as a step instead.",
+    description: "Monitor Gemini API calls in Uncoil: model, tokens, latency and errors, with Google's own google-genai library or its OpenAI-compatible endpoint.",
+    answer: "To trace Gemini with Uncoil, wrap your google-genai client once with uncoil.wrap_google_genai. If you call Gemini through the OpenAI library, wrap that client with uncoil.wrap_openai instead. uncoil.init() alone does not record google-genai calls.",
     captures: ["Gemini model name", "Prompt and output token counts", "Latency and errors", "Calls grouped into the run that made them"],
     language: "python",
-    code: `import os
-import uncoil
-from openai import OpenAI
+    code: `import uncoil
+from google import genai
 
-gemini = uncoil.wrap_openai(OpenAI(
-    api_key=os.environ["GEMINI_API_KEY"],
-    base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-))
+client = uncoil.wrap_google_genai(genai.Client())  # reads GEMINI_API_KEY
 
-reply = gemini.chat.completions.create(
-    model="${GUIDE_MODELS.gemini}",
-    messages=[{"role": "user", "content": "Hello"}],
-)`,
+reply = client.models.generate_content(model="${GUIDE_MODELS.gemini}", contents="Hello")
+print(reply.text)
+
+uncoil.flush()  # last line of a script, so every step is sent`,
     steps: [
-      { title: "Install", body: "Gemini speaks the OpenAI chat format on a compatible endpoint, so option A needs only the OpenAI library. Option B uses Google's own library.", language: "bash", code: `pip install uncoil-sdk openai
-
-# Only for option B
-pip install google-genai` },
+      { title: "Install", body: "Option A uses Google's own library. Option B uses the OpenAI library, because Gemini also speaks the OpenAI chat format.", language: "bash", code: `pip install uncoil-sdk google-genai
+pip install uncoil-sdk openai  # only for option B` },
       KEY_STEP,
-      { title: "Option A: the OpenAI-compatible endpoint", body: "Create the OpenAI client with your Gemini key and Google's compatible base URL, then wrap it. Calls to chat.completions are recorded automatically.", language: "python", code: `import os
+      { title: "Option A: Google's own google-genai library", body: "Wrap the client once. Then put observe above each tool and trace_agent above the function that answers, so one question becomes one run with every step in it. The function must return its answer, not yield it. Keep flush() in a finally block: without it, a script that crashes can lose its last steps.", language: "python", code: `import uncoil
+from google import genai
+
+client = uncoil.wrap_google_genai(genai.Client())  # reads GEMINI_API_KEY
+
+@uncoil.observe(type="tool")
+def order_status(order_id: str) -> str:
+    return "shipped"  # your own lookup
+
+@uncoil.trace_agent(name="support-agent")
+def ask(question: str) -> str:
+    status = order_status("A1")
+    reply = client.models.generate_content(
+        model="${GUIDE_MODELS.gemini}",
+        contents=f"{question} Order A1 is {status}.",
+    )
+    return reply.text
+
+try:
+    print(ask("Where is my order?"))
+finally:
+    uncoil.flush()` },
+      { title: "Option B: the OpenAI-compatible endpoint", body: "Create the OpenAI client with your Gemini key and Google's compatible base URL, then wrap it. Calls to chat.completions are recorded automatically.", language: "python", code: `import os
 import uncoil
 from openai import OpenAI
 
@@ -127,34 +147,29 @@ reply = gemini.chat.completions.create(
     model="${GUIDE_MODELS.gemini}",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
-      { title: "Option B: Google's own google-genai library", body: "There is no automatic wrapper for google-genai yet, so record the call as a step and copy the token counts from the response. prompt_token_count already includes cached tokens, so pass it as the input count and keep cached_content_token_count in metadata. Add thoughts_token_count to the output count, because it is reported separately from candidates_token_count. The model call is then still visible in the run, with its tokens and time.", language: "python", code: `import uncoil
+      { title: "Chats and the older library", body: "The wrapper does not see client.chats or the older google-generativeai package. Record the call as a step of type llm and copy the model and tokens. Gemini counts thinking tokens apart and bills them as output, so add them. Call send from the function under trace_agent.", language: "python", code: `import uncoil
 from google import genai
 
-client = genai.Client()
+client = genai.Client()  # keep it in a variable, the chat needs it
+chat = client.chats.create(model="${GUIDE_MODELS.gemini}")
 
-def ask(prompt: str) -> str:
-    with uncoil.span("gemini", type="llm", input=prompt) as step:
-        response = client.models.generate_content(
-            model="${GUIDE_MODELS.gemini}", contents=prompt
-        )
-        usage = response.usage_metadata
-        # Every count can be None, and thinking models report thought tokens
-        # apart from candidates_token_count. Gemini bills thoughts as output.
-        thoughts = usage.thoughts_token_count or 0
+def send(message: str) -> str:
+    with uncoil.span("gemini", type="llm", input=message) as step:
+        reply = chat.send_message(message)
+        usage = reply.usage_metadata
         step.set(
             model="${GUIDE_MODELS.gemini}",
-            input_tokens=usage.prompt_token_count,
-            output_tokens=(usage.candidates_token_count or 0) + thoughts,
-            cached_tokens=usage.cached_content_token_count,
-            thoughts_tokens=thoughts,
+            input_tokens=usage.prompt_token_count or 0,
+            output_tokens=(usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0),
         )
-        step.set_output(response.text)
-        return response.text` },
+        step.set_output(reply.text)
+        return reply.text` },
       verify("Your Gemini call"),
     ],
     notes: [
-      LABEL_NOTE,
-      { title: "What is automatic and what is manual", body: "Option A is fully automatic. Option B is a few lines you write yourself, because the google-genai library is not wrapped by the SDK yet." },
+      { title: "What is recorded", body: "With option A: generate_content and generate_content_stream on client.models and client.aio.models. Calls through client.chats, and through the older google-generativeai package, are not recorded. The chats step above does it for them. If generate_content runs your tools by itself, it shows as one model step with the tokens of the last call only." },
+      { title: "init() does not cover google-genai", body: "uncoil.init() records the OpenAI, Anthropic and LangChain libraries. With option B you can call it instead of wrap_openai." },
+      { title: "Option B shows the OpenAI label", body: "wrap_openai reads the OpenAI call format, so calls are labeled as OpenAI-style in the trace. The model name you send is always the one shown." },
       COST_NOTE,
     ],
     doc: "provider-integrations",
@@ -1052,9 +1067,7 @@ import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
-export const runtime = "nodejs";
-
-const model = wrapLanguageModel({ model: openai("gpt-4o-mini"), middleware: uncoilMiddleware() });
+const model = wrapLanguageModel({ model: openai("gpt-4o-mini"), middleware: uncoilMiddleware() as never });
 
 const handle = traceAgent(async (prompt: string) => {
   const result = streamText({ model, prompt });
@@ -1066,19 +1079,17 @@ export async function POST(request: Request) {
   return handle(prompt);
 }`,
     steps: [
-      { title: "Install", body: "The Uncoil SDK plus the Vercel AI SDK and a provider.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai` },
+      { title: "Install", body: "The Uncoil SDK plus the Vercel AI SDK and a provider.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai zod` },
       { title: "Add your key", body: "Put the key in .env.local for development and in your Vercel project settings for production.", language: "bash", code: `UNCOIL_API_KEY=uncoil_sk_live_...` },
-      { title: "Use the Node.js runtime", body: "The SDK needs Node.js to keep concurrent requests in separate traces, so set the route to the Node.js runtime. It will not run on the edge runtime.", language: "typescript", code: `export const runtime = "nodejs";` },
-      { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run.", language: "typescript", code: `// app/api/chat/route.ts
+      { title: "Keep the route on Node.js", body: "Route handlers run on Node.js by default, so there is nothing to set. If the file has a line that sets runtime to edge, remove it: the SDK needs Node.js to keep concurrent requests in separate traces. Leave out a line that sets it to nodejs too, because a Next.js app with Cache Components switched on does not build with it." },
+      { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run. In TypeScript, SDK 0.8.1 and older need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `// app/api/chat/route.ts
 import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
-export const runtime = "nodejs";
-
 const model = wrapLanguageModel({
   model: openai("gpt-4o-mini"),
-  middleware: uncoilMiddleware(),
+  middleware: uncoilMiddleware() as never,
 });
 
 const handle = traceAgent(async (prompt: string) => {
@@ -1098,9 +1109,44 @@ const tools = traceTools({
   getOrder: tool({
     description: "Look up an order",
     inputSchema: z.object({ id: z.string() }),
-    execute: async ({ id }) => fetchOrder(id),
+    execute: async ({ id }) => ({ id, status: "shipped" }),
   }),
 });` },
+      { title: "OpenAI or Anthropic library instead", body: "If your route calls the OpenAI or Anthropic library directly, init() records each call. Wrap the function that answers with traceAgent, so one request is one run. Next.js needs two things for it. List the libraries in next.config, or no call is recorded. Call init() in instrumentation.ts, which runs once before the first request, so no call is missed and every route is covered. Put that file in the folder that holds your app folder. If serverExternalPackages is already there, add the names to it.", language: "typescript", code: `// next.config.ts
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],
+};
+
+export default nextConfig;
+
+// instrumentation.ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { init } = await import("@uncoil.dev/sdk");
+    await init().ready;
+  }
+}
+
+// app/api/ask/route.ts
+import OpenAI from "openai";
+import { traceAgent } from "@uncoil.dev/sdk";
+
+const openai = new OpenAI();
+
+const ask = traceAgent(async (question: string) => {
+  const reply = await openai.chat.completions.create({
+    model: "gpt-4o-mini",
+    messages: [{ role: "user", content: question }],
+  });
+  return reply.choices[0].message.content;
+}, { name: "ask-route" });
+
+export async function POST(request: Request) {
+  const { question } = await request.json();
+  return Response.json({ answer: await ask(question) });
+}` },
       verify("Your route"),
     ],
     notes: [
@@ -1109,7 +1155,7 @@ const tools = traceTools({
     ],
     doc: "typescript",
     faq: [
-      { q: "Does it work on the edge runtime?", a: "No. The SDK uses Node.js async context, so set the route to the Node.js runtime." },
+      { q: "Does it work on the edge runtime?", a: "No. The SDK uses Node.js async context. Route handlers run on Node.js unless the file sets runtime to edge, so leave that line out." },
       { q: "Do I need the Vercel AI SDK?", a: "No. You can use traceAgent with any model client, and wrap OpenAI or Anthropic clients directly. The AI SDK middleware is the shortest route when you already use it." },
       { q: "Does it work with the App Router and Server Actions?", a: "Yes. Both run on Node.js, so wrap the function they call with traceAgent." },
       { q: "Will it slow down my route?", a: "The TypeScript SDK sends data in the background and does not wait for Uncoil. If Uncoil cannot be reached, it logs a warning and your route keeps running." },

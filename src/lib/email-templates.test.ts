@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
@@ -12,13 +13,17 @@ test("welcome email escapes names and stays in the palette", () => {
   assert.ok(email.text.includes(`${origin}/onboarding`));
 });
 
-test("welcome email shows the one-line init() setup for both SDKs", () => {
+test("welcome email sends people to the setup page instead of showing init() alone", () => {
   const email = renderWelcomeEmail({ origin });
   for (const body of [email.html, email.text]) {
-    assert.ok(body.includes("uncoil.init()"), "Python init");
-    assert.ok(body.includes("init();"), "TypeScript init");
-    assert.ok(body.includes("UNCOIL_API_KEY") && body.includes(".env.local"), "says where the key is saved");
-    assert.ok(!body.includes("traceAgent") && !body.includes("trace_agent"), "no wrapper code");
+    assert.ok(body.includes(`${origin}/onboarding`), "links the setup page");
+    assert.ok(body.includes("Mark your agent and its tools"), "says what keeps one question in one run");
+    assert.ok(!body.includes("init("), "init() alone splits one question into several runs");
+  }
+  const guide = readFileSync(new URL("../components/dashboard/quickstart-guide.tsx", import.meta.url), "utf8");
+  for (const choice of ["Use my coding agent", "Do it step by step"]) {
+    assert.ok(email.html.includes(choice) && email.text.includes(choice), `names the choice ${choice}`);
+    assert.ok(guide.includes(`label: "${choice}"`), `the setup page still has ${choice}`);
   }
 });
 

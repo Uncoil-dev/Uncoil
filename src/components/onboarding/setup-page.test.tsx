@@ -62,5 +62,7 @@ describe("SetupPage", () => {
     expect(prompt).toContain("UNCOIL_API_KEY=uncoil_sk_live_abc");
     expect(prompt).toContain("UNCOIL_REGION=eu");
     expect(prompt).toMatch(/run the agent once/);
+    expect(prompt).toContain("uncoil.claude_agent_tracer(");
+    expect(prompt).toContain("new UncoilClaudeAgent(");
   });
 });

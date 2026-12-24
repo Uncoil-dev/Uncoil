@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import { formatCost } from "@/components/dashboard/tracing/format";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { HUB_SORTS, sortHubProjects, type HubProjectSummary, type HubSort } from "@/lib/hub-summary";
 import { YourProjects } from "./your-projects";
 import { AccountPlanBar } from "./account-plan-bar";
@@ -17,7 +18,8 @@ const control = "h-8 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-
 
 /** Every project in the workspace: totals for the last 24 hours, then one row per project with its hourly strip. */
 export function HubPage({ projects }: { projects: HubProject[] }) {
-  const raw = useQuery(api.projects.getHubSummaries, {});
+  const projectIds = projects.map((project) => project._id);
+  const { data: raw } = useRefreshedQuery(api.projects.getHubSummaries, {}, projectIds, projectIds);
   const alertList = useQuery(api.alerts.listNeedingAttention, projects.length ? {} : "skip");
   const params = useSearchParams();
   const pathname = usePathname();

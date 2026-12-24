@@ -1,7 +1,7 @@
 import { after, NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
-import { SUGGESTED_PRICES } from "convex/modelPricing";
+import { suggestedPricesAt } from "convex/modelPricing";
 import { getConvexClient } from "@/lib/convex";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
@@ -96,7 +96,7 @@ async function handle(request: NextRequest, { params }: Context) {
         modelId: usage.model,
         inputTokens: usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens,
         outputTokens: usage.outputTokens,
-        costUsd: gatewayCostUsd(usage, project.modelPrices, SUGGESTED_PRICES),
+        costUsd: gatewayCostUsd(usage, project.modelPrices, suggestedPricesAt(started)),
         ...(stream ? { ttftMs: firstByteMs } : {}),
         ...(ok ? {} : { errorType: `http_${upstream.status}`, errorMessage: clip(raw).slice(0, 2_000) }),
         metadata: { gateway: provider, status: upstream.status, cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens },

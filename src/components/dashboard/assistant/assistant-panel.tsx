@@ -149,7 +149,6 @@ export function DashboardAssistant() {
   const { data: organization, refetch: refetchOrganization } = authClient.useActiveOrganization();
   const currentId = (params?.projectId as string | undefined) ?? null;
   const projectsQuery = useQuery(api.projects.getProjectsByUserOrOrg, {});
-  const rules = useQuery(api.alertRules.overview, currentId ? { projectId: currentId as Id<"projects"> } : "skip");
   const views = useQuery(api.savedViews.list, currentId ? { projectId: currentId as Id<"projects"> } : "skip");
 
   const [open, setOpen] = useState(false);
@@ -234,10 +233,17 @@ export function DashboardAssistant() {
     if (dots.current) dots.current.style.backgroundPosition = `${((x / box.width) - 0.5) * -10}px ${((y / box.height) - 0.5) * -10}px`;
   }
 
-  function context(): AssistantContext {
+  /** Read when a question is sent, since only the model needs the names. */
+  async function alertNames(): Promise<string[]> {
+    if (!currentId) return [];
+    const rules = await convex.query(api.alertRules.overview, { projectId: currentId as Id<"projects"> }).catch(() => null);
+    return (rules?.rules ?? []).map((rule) => rule.name);
+  }
+
+  function context(alerts: string[]): AssistantContext {
     // The run open in the Tracing panel (its ?trace= value), so questions like "why did this fail?" are about that run.
     const runId = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("trace");
-    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts: (rules?.rules ?? []).map((rule) => rule.name), views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId };
+    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts, views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId };
   }
 
   function turns(list: Message[]): AssistantTurn[] {
@@ -248,7 +254,7 @@ export function DashboardAssistant() {
   async function reply(history: Message[]): Promise<Message> {
     setLive("");
     setLiveThinking("");
-    const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: context(), stream: true }) });
+    const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: context(await alertNames()), stream: true }) });
     if (!response.ok || !response.body) {
       const failed = await response.json().catch(() => ({})) as { error?: string };
       throw new Error(failed.error ?? "Something went wrong. Try again.");

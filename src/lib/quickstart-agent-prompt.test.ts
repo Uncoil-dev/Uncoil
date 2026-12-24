@@ -23,6 +23,23 @@ describe("buildAgentPrompt", () => {
     expect(buildAgentPrompt({ lang: "python", region: "us", projectId: "p1" })).toContain("uncoil login --region us");
   });
 
+  it.each([
+    ["python", "uncoil.claude_agent_tracer("],
+    ["typescript", "new UncoilClaudeAgent("],
+  ] as const)("tells a %s project on the Claude Agent SDK to use the tracer and keep its own hooks", (lang, tracer) => {
+    const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
+    expect(prompt).toMatch(/uses the Claude Agent SDK, (uncoil\.)?init\(\) does not record it/);
+    expect(prompt).toContain(tracer);
+    expect(prompt).toContain("tracer.watch(query(");
+    expect(prompt).toContain("append them to the lists in tracer.hooks()");
+  });
+
+  it("tells Next.js projects to keep the model libraries out of the bundle, and only for TypeScript", () => {
+    const line = 'serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"]';
+    expect(buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" })).toContain(line);
+    expect(buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" })).not.toContain("Next.js");
+  });
+
   it("signs in to the US region when the dashboard runs there", () => {
     expect(buildAgentPrompt({ lang: "typescript", region: "us", projectId: "p1" })).toContain("npx @uncoil.dev/sdk login --region us");
   });

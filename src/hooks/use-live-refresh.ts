@@ -18,6 +18,11 @@ function subscribeVisibility(onChange: () => void) {
  */
 export function useLiveRefresh(projectId: string | null | undefined, refresh: () => void) {
   const mark = useQuery(api.projectActivity.lastActivity, projectId && projectId !== DEMO_PROJECT_ID ? { projectId } : "skip");
+  useRefreshOnMark(mark, Boolean(projectId), refresh);
+}
+
+/** The timing behind useLiveRefresh, for callers that read the activity mark themselves. */
+export function useRefreshOnMark(mark: number | null | undefined, active: boolean, refresh: () => void) {
   const refreshRef = useRef(refresh);
   const state = useRef<LiveRefreshState>({ seen: undefined, pending: false });
   const hidden = useSyncExternalStore(subscribeVisibility, () => document.visibilityState === "hidden", () => false);
@@ -31,7 +36,7 @@ export function useLiveRefresh(projectId: string | null | undefined, refresh: ()
   }, [mark, hidden]);
 
   useEffect(() => {
-    if (!projectId) return;
+    if (!active) return;
     return pollWhileVisible(() => refreshRef.current(), LIVE_FALLBACK_MS);
-  }, [projectId]);
+  }, [active]);
 }

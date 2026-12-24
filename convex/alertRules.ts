@@ -86,9 +86,12 @@ async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
   return found;
 }
 
-/** Newest runs first, capped so one noisy project cannot blow the read limit. */
+/**
+ * Newest runs first, capped so one noisy project cannot blow the read limit. A run's start is never later
+ * than its createdAt, so the index skips runs saved before the window instead of reading and dropping them.
+ */
 async function recentRuns(ctx: QueryCtx, projectId: Id<"projects">, sinceMs: number) {
-  const runs = await ctx.db.query("agentRuns").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(MAX_RUNS_SCANNED);
+  const runs = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", new Date(sinceMs).toISOString())).order("desc").take(MAX_RUNS_SCANNED);
   return runs.filter((run) => Date.parse(run.startedAt) >= sinceMs);
 }
 

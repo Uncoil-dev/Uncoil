@@ -1,3 +1,4 @@
+import { CLAUDE_AGENT_PROMPT } from "@/lib/claude-agent-setup";
 import { UNCOIL_REGIONS, type UncoilRegionId } from "@/lib/regions";
 
 export type QuickstartLang = "python" | "typescript";
@@ -12,7 +13,7 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
     : "npm install @uncoil.dev/sdk (use the project's own package manager: npm, pnpm, yarn or bun)";
   const tracing = python
     ? "Call uncoil.init() once at startup, before the first model call:\n     import uncoil\n     uncoil.init()"
-    : 'Call init() once at startup, before the first model call:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;';
+    : 'Call init() once at startup, before the first model call:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   If this is a Next.js app, also add this to next.config, or init() does not see its OpenAI and Anthropic calls:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
   const loadKey = python ? "" : " Next.js and Vite load .env.local on their own. For plain Node run scripts with: node --env-file=.env.local <file>.";
   const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
   const doctorPass = 'It must name the project under "Traces will land in" and send one test trace.';
@@ -23,12 +24,13 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
   return `Set up Uncoil tracing in this project. Uncoil records every model call and tool call of an AI agent so I can debug it. Follow these steps in order and stop to tell me if one fails.
 This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hostname}). Do not point the SDK at another host.
 
-1. Look at the project first: which model SDK does it use (openai, Anthropic, LangChain or something else)? Tell me in one line.
+1. Look at the project first: which model SDK does it use (openai, Anthropic, LangChain, Claude Agent SDK or something else)? Tell me in one line.
 2. Install: ${install}
 3. Sign me in. Run: ${login}
    It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.
 4. Check that .env.local is in .gitignore. Never print or commit it.${loadKey}
 5. Add tracing. ${tracing}
+   ${CLAUDE_AGENT_PROMPT[lang]}
    Do not add it twice. Never put the key in browser or client code.
 6. Check the setup. Run: ${doctor}
    ${doctorPass} If it fails, fix the cause and run it again.

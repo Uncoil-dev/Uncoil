@@ -4,8 +4,11 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 
 const overview = { rules: [] as unknown[], planTier: "pro", now: 0, history: [] as unknown[], quietHours: null };
 
+vi.mock("@/hooks/use-refreshed-query", () => ({
+  useRefreshedQuery: (fn: FunctionReference<"query">) => ({ data: getFunctionName(fn) === "alertRules:overview" ? overview : undefined, refresh: () => {} }),
+}));
 vi.mock("convex/react", () => ({
-  useQuery: (fn: FunctionReference<"query">) => (getFunctionName(fn) === "alertRules:overview" ? overview : undefined),
+  useQuery: () => undefined,
   useMutation: () => async () => null,
 }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));

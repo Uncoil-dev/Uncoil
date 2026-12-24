@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { captureAnalytics } from "@/lib/analytics";
 
+import { CLAUDE_AGENT_PROMPT } from "@/lib/claude-agent-setup";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
 import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
@@ -27,6 +28,8 @@ export function codingAgentPrompt(apiKey: string, region: string) {
     "Install the SDK (pip install uncoil-sdk, or npm install @uncoil.dev/sdk for TypeScript).",
     `Put UNCOIL_API_KEY=${apiKey} and UNCOIL_REGION=${region} in the .env file, never in code, and keep .env out of git.`,
     "Call uncoil.init() in Python, or init() from @uncoil.dev/sdk in TypeScript, once at startup before the model client is created.",
+    `Python: ${CLAUDE_AGENT_PROMPT.python}`,
+    `TypeScript: ${CLAUDE_AGENT_PROMPT.typescript}`,
     "Then run the agent once. Guide: https://www.uncoil.dev/docs/quickstart",
   ].join("\n");
 }

@@ -137,7 +137,7 @@ export const no: Copy = {
         ["Ekstern nødbryter", "—", "Inkludert", "Inkludert", "Stopp en kjøring, en agent eller et helt prosjekt utenfra koden din. Kostnadstak og løkkestopp i SDK-en fungerer på alle planer."],
         ["Prompt-versjoner", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Varsler (e-post + Slack)", "—", "Inkludert", "Inkludert", ""],
-        ["Ask AI", "Ferdige spørsmål", "Alle spørsmål", "Alle spørsmål", "På en kjøring i sporvisningen. Assistenten i dashbordet er noe annet: et spørsmål til den om en kjøring bruker én AI-sjekk, eller din egen modellnøkkel."],
+        ["Ask AI", "Alle spørsmål", "Alle spørsmål", "Alle spørsmål", "På en kjøring i sporvisningen. Assistenten i dashbordet er noe annet: et spørsmål til den om en kjøring bruker én AI-sjekk, eller din egen modellnøkkel."],
         ["Lanseringsporter", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Samarbeid + gjennomgang", "Inkludert", "Inkludert", "Inkludert", "Kommentarer og gjennomganger for så mange som planen har medlemmer."],
         ["Støtte", "Fellesskap", "Standard", "Prioritert", ""]

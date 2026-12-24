@@ -202,7 +202,7 @@ export function Price() {
             <span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
           </h2>
           <p className="max-w-md text-[15px] leading-6 text-black/70 lg:justify-self-end">
-            Every plan has the trace view and the cost view. Pay for alerts, your own questions to Ask AI, more AI checks and longer history.
+            Every plan has the trace view and the cost view. Pay for alerts, more AI checks and longer history.
           </p>
         </div>
 

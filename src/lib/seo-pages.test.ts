@@ -91,12 +91,12 @@ test("the shared key step uses the placeholder live key prefix, not a real key",
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
 });
 
-test("Python integration pages that promise model calls switch on init() in their code", () => {
+test("Python integration pages that promise model calls record them in their code", () => {
   for (const page of integrationPages) {
-    if (page.language !== "python" || !page.captures.some((c) => /model calls/i.test(c))) continue;
+    if (page.language !== "python" || !page.captures.some((c) => /(model|anthropic) calls?/i.test(c))) continue;
     const code = [page.code, ...(page.steps ?? []).filter((s) => s.language === "python").map((s) => s.code ?? "")].join("\n");
     // A framework hook records the model calls itself; adding init() as well would record each call twice.
-    expect(code, page.slug).toMatch(/uncoil\.(init|llamaindex_instrument)\(/);
+    expect(code, page.slug).toMatch(/uncoil\.(init|llamaindex_instrument|smolagents_callback)\(|callbacks=\[UncoilCallback\(\)\]/);
   }
 });
 

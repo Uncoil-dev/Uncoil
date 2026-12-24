@@ -252,7 +252,7 @@ function NewExperiment({ projectId, defaultDataset, onClose, onCreated }: { proj
         <label className="grid gap-1 text-[11px] text-[#8B93A1]">Version
           <select value={versionId} onChange={(e) => setVersionId(e.target.value)} className={`${field} h-8`} disabled={!prompt}><option value="">Pick a version</option>{prompt?.versions.map((version) => <option key={version._id} value={version._id}>v{version.version}{version.labels.length ? ` (${version.labels.join(", ")})` : ""}</option>)}</select>
         </label>
-        <label className="grid gap-1 text-[11px] text-[#8B93A1]">Model (optional, otherwise the version&apos;s own)<input value={model} onChange={(e) => setModel(e.target.value)} maxLength={80} placeholder="gpt-4o-mini" className={`${field} h-8 font-mono`} /></label>
+        <label className="grid gap-1 text-[11px] text-[#8B93A1]">Model (optional, otherwise the version&apos;s own)<input value={model} onChange={(e) => setModel(e.target.value)} maxLength={80} placeholder="gpt-6-luna" className={`${field} h-8 font-mono`} /></label>
         <p className="text-[11px] leading-4 text-[#6B7380]">Creating does not call any model. You start the run from the comparison, and every row of the dataset is answered once.</p>
         {error ? <p role="alert" className="rounded border border-[#5B2B2B] bg-[#1A1010] px-3 py-2 text-xs text-[#FF8A8A]">{error}</p> : null}
         <div className="flex gap-2"><button type="submit" disabled={saving} className="h-8 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{saving ? "Creating…" : "Create experiment"}</button><button type="button" onClick={onClose} className={`${button} h-8`}>Cancel</button></div>

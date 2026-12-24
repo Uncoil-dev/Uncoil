@@ -3,7 +3,7 @@
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 npx vitest run src/lib/trace-paths.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { errorGroupOfRun } from "./fix-check";
-import { backfillRuns, exportAnalyticsPage, listTraces, traceAgentMap, traceAgentPaths, traceGroupComparison, traceStats } from "./tinybird";
+import { backfillRuns, exportAnalyticsPage, listTraces, searchTraces, traceAgentMap, traceAgentPaths, traceAgentTable, traceAgentVersions, traceGroupComparison, traceStats } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 
 const url = process.env.CLICKHOUSE_URL;
@@ -51,6 +51,21 @@ describe.skipIf(!url)("agent paths against ClickHouse", () => {
     expect(top.avgCostUsd).toBeCloseTo(0.04, 5);
     expect(top.sampleRunId).toBe("a3");
     expect(paths.slice(1).map((path) => [path.agent, path.steps[0], path.runs])).toEqual(expect.arrayContaining([["support", "llm:gpt-x", 1], ["billing", "tool:search", 1]]));
+  });
+
+  it("names a run after its root step, also when a step inside began in the same second", async () => {
+    const project = `${P}_names`;
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    // The steps inside are stored first and sort before the root by id, so only the root rule can pick the name.
+    for (const [runId, prompt] of [["n1", "Sell lights"], ["n2", "Sell bikes"]]) {
+      await run(`INSERT INTO spans (spanId,runId,projectId,spanType,modelId,parentSpanId,traceName,input,createdAt) VALUES ('${runId}-a','${runId}','${project}','llm_call','gpt-x','${runId}-z','model_request','[{"role":"system","content":"${prompt}"}]',${ts(600)})`);
+      await run(`INSERT INTO spans (spanId,runId,projectId,spanType,parentSpanId,traceName,createdAt) VALUES ('${runId}-z','${runId}','${project}','run_end','','sales',${ts(600)})`);
+    }
+    expect((await listTraces(project, filters())).rows.map((row) => row.traceName)).toEqual(["sales", "sales"]);
+    expect((await searchTraces(project, {})).map((row) => row.traceName)).toEqual(["sales", "sales"]);
+    expect((await traceAgentTable(project, filters())).map((row) => [row.name, row.runs])).toEqual([["sales", 2]]);
+    expect((await traceAgentPaths(project, filters())).paths.map((path) => path.agent)).toEqual(["sales"]);
+    expect((await traceAgentVersions(project, filters())).map((row) => row.agent)).toEqual(["sales"]);
   });
 
   it("other filters narrow the runs that are counted", async () => {

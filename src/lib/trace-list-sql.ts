@@ -59,6 +59,11 @@ export const START_MS = "uncoil.start_ms";
 export const START_MS_EXPR = `JSONExtractUInt(metadata, '${START_MS}')`;
 /** Sort key that puts a run's steps in the order they started. */
 export const STEP_ORDER = `tuple(createdAt, ${START_MS_EXPR}, spanId)`;
+/**
+ * A run's name: its first step's, with the step that holds the others first. Start times are whole seconds, so a step
+ * that begins right after the run would otherwise lend it its name in some reads and not in others.
+ */
+export const RUN_NAME = "argMinIf(traceName, tuple(parentSpanId != '', createdAt, spanId), traceName != '')";
 
 /**
  * The spans that match `where`, each stored step once. The same span can be stored twice: the SDKs resend spans

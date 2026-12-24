@@ -11,6 +11,7 @@ import { readJson } from "@/lib/safe-json";
 import { DEMO_PROMPTS, demoResults } from "@/lib/demo/playground-demo-data";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
 import { takeReplay } from "@/components/dashboard/tracing/replay";
+import { RoleNote, useProjectAccess } from "../project-access";
 import type { PlaygroundResult } from "@/app/(frontend)/api/playground/route";
 
 type Providers = { openai: boolean; anthropic: boolean };
@@ -36,6 +37,9 @@ export function NoKeyPanel({ projectId }: { projectId: string }) {
 
 /** `demo` runs the same screen on sample prompts and canned answers: nothing is saved, sent or billed. */
 export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, replay = false, demo = false }: { projectId: string; initialPrompt?: string; initialVersion?: number; replay?: boolean; demo?: boolean }) {
+  const { canChange, known } = useProjectAccess(demo ? "" : projectId);
+  const canRun = demo || canChange;
+  const readOnly = !demo && known && !canChange;
   const livePrompts = useQuery(api.prompts.list, demo ? "skip" : { projectId: projectId as Id<"projects"> });
   const prompts: SavedPrompt[] | undefined = demo ? DEMO_PROMPTS : livePrompts;
   const [source, setSource] = useState<string>("");
@@ -167,8 +171,9 @@ export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, 
           <input aria-label="Temperature" type="range" min={0} max={2} step={0.1} value={temperature} onChange={(event) => setTemperature(Number(event.target.value))} className="w-24 accent-[#F4D44D]" />
         </label>
         <Link href={demo ? `${DEMO_BASE_PATH}/prompts` : `/dashboard/${projectId}/prompts`} className="ml-auto h-7 rounded border border-[#262C35] px-2.5 text-xs leading-7 text-[#C9CED6] hover:text-white">Prompts</Link>
-        <button type="button" onClick={run} disabled={Boolean(blocker) || running} className="h-8 rounded bg-[#F4D44D] px-5 text-xs font-medium text-[#090909] hover:bg-[#f7de70] disabled:cursor-not-allowed disabled:opacity-40">{running ? "Running…" : models.length > 1 ? `Run on ${models.length} models` : "Run"}</button>
+        {canRun ? <button type="button" onClick={run} disabled={Boolean(blocker) || running} className="h-8 rounded bg-[#F4D44D] px-5 text-xs font-medium text-[#090909] hover:bg-[#f7de70] disabled:cursor-not-allowed disabled:opacity-40">{running ? "Running…" : models.length > 1 ? `Run on ${models.length} models` : "Run"}</button> : null}
       </header>
+      {readOnly ? <RoleNote need="run" className="border-b border-[#1F242C] px-4 py-2" /> : null}
       {demo ? <div role="status" className="border-b border-[#3A3420] bg-[#1A170C] px-4 py-2 text-xs text-[#F4D44D]">Demo: edit the prompt, fill in values and run it. Answers here are samples, nothing is sent to a model. <Link href="/sign-up" className="underline">Start free to run it on real models →</Link></div> : null}
       <section aria-label="Models" className="flex flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-4 py-2">
         <span className="mr-1 text-[11px] text-[#6B7380]">Models (up to {MAX_PLAYGROUND_MODELS})</span>
@@ -210,12 +215,12 @@ export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, 
               </article>
             ))}
           </div>
-        ) : notConnected && !demo ? (
+        ) : notConnected && !demo && !readOnly ? (
           <NoKeyPanel projectId={projectId} />
         ) : (
           <div className="m-auto max-w-sm p-8 text-center">
             <h2 className="text-sm font-semibold">Nothing run yet</h2>
-            <p className="mt-2 text-xs leading-5 text-[#8B93A1]">Pick one to three models, fill in the variables and press Run. Each model gets its own big lane, with its time and token use.</p>
+            <p className="mt-2 text-xs leading-5 text-[#8B93A1]">{readOnly ? "Fill in the variables to preview the final text." : "Pick one to three models, fill in the variables and press Run. Each model gets its own big lane, with its time and token use."}</p>
             {variables.length ? <details className="mt-4 text-left"><summary className="cursor-pointer text-[11px] text-[#8AB4FF]">Preview the final text</summary><pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap rounded border border-[#1F242C] bg-[#0E1115] p-3 font-mono text-[11px] leading-5 text-[#C9CED6]">{compiled.text}</pre></details> : null}
           </div>
         )}

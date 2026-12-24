@@ -11,14 +11,19 @@ vi.mock("convex/react", async (original) => ({ ...(await original<object>()), us
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard/p1", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ isAuthenticated: true }) }));
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => usage.month }));
+vi.mock("convex/react", () => ({ useQuery: () => ({ canChange: true, canAdmin: true, canPay: true }) }));
 vi.mock("@/hooks/use-day-usage", () => ({ useDayUsage: () => usage.day }));
 
+const refusedMeter = () => renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans: 49_999, planTier: "free" }, projectId: "p1", refused: true }));
 const render = (spans: number, planTier: string) =>
   renderToStaticMarkup(createElement(UsageMeterView, { usage: { spans, planTier }, projectId: "p1" }));
 
 describe("UsageMeterView remaining spans", () => {
   it("uses the singular when one span is left", () => {
     const html = render(49_999, "free");
+    expect(html).toContain("Upgrade to Pro");
+    expect(refusedMeter()).not.toContain("Upgrade to Pro");
+    expect(refusedMeter()).toContain("Only the person who created this project");
     expect(html).toContain("1 span left before new data pauses");
     expect(html).not.toContain("1 spans");
   });

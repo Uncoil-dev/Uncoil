@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { planRetentionDays } from "@/lib/retention";
 import { parseTypedRange } from "./format";
@@ -98,6 +99,14 @@ function Calendar({ month, onMonth, start, end, min, max, onPick }: {
   );
 }
 
+/** A range longer than the Free history: a checkout link for the person who can pay, plain text for everyone else. */
+export function LockedRange({ label, projectId, canPay }: { label: string; projectId?: string; canPay: boolean }) {
+  const look = "flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-[#6B7380]";
+  const content = <>{label}<span className="bg-[#F4D44D] px-1 font-mono text-[9px] font-bold uppercase text-[#0B0D10]">Pro</span></>;
+  if (!canPay) return <span title="Longer history is part of Pro" className={look}>{content}</span>;
+  return <a href={pricingCheckoutHref("pro", "monthly", projectId)} title="Longer history is part of Pro" className={`${look} hover:bg-[#1A1F27]`}>{content}</a>;
+}
+
 /**
  * One control for the time range: a dropdown of relative presets (5 minutes to 90 days) next to a calendar for a
  * custom start and end. A custom range travels as `from` and `to` in the URL, the same as a chart zoom.
@@ -110,6 +119,7 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
   // Free projects keep their plan's history; longer ranges are part of Pro.
   const projectId = /\/dashboard\/([^/]+)/.exec(usePathname() ?? "")?.[1];
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
+  const { canPay, known } = useProjectAccess(projectId ?? "");
   const freeProject = project ? (project.planTier ?? "free") === "free" : false;
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -194,7 +204,7 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
               if (freeProject && item.ms > FREE_RANGE_DAYS * 86_400_000) {
                 return (
                   <li key={item.id}>
-                    <a href={pricingCheckoutHref("pro", "monthly", projectId)} title="Longer history is part of Pro" className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-[#6B7380] hover:bg-[#1A1F27]">{item.label}<span className="bg-[#F4D44D] px-1 font-mono text-[9px] font-bold uppercase text-[#0B0D10]">Pro</span></a>
+                    <LockedRange label={item.label} projectId={projectId} canPay={canPay} />
                   </li>
                 );
               }
@@ -205,6 +215,7 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
                 </li>
               );
             })}
+            {freeProject && known && !canPay ? <li className="px-2.5 py-1.5"><RoleNote need="pay" /></li> : null}
           </ul>
           <div className="flex min-w-0 flex-1 flex-col gap-3 p-3">
             <label className="flex items-center gap-2 text-xs text-[#8B93A1]">Last

@@ -1,0 +1,26 @@
+"use client";
+
+import { useQuery } from "convex/react";
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
+
+/**
+ * What the signed-in person may do in this project, so pages leave out buttons the server would refuse.
+ * Everything is false until the answer arrives, and `known` tells that apart from a real no.
+ */
+export function useProjectAccess(projectId: string) {
+  const access = useQuery(api.projects.myAccess, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
+  return { canChange: access?.canChange ?? false, canAdmin: access?.canAdmin ?? false, canPay: access?.canPay ?? false, known: Boolean(access) };
+}
+
+const WHO = {
+  change: "Your role can look but not change anything here. Ask a developer or an admin in your workspace.",
+  run: "Your role can read prompts but not run them. Ask a developer or an admin in your workspace.",
+  admin: "Only a workspace owner or admin, or the person who created this project, can change this.",
+  pay: "Only the person who created this project can change its plan. The plan covers all of that person's projects.",
+} as const;
+
+/** One line that says who can make the change, shown in place of the buttons. */
+export function RoleNote({ need, className = "" }: { need: keyof typeof WHO; className?: string }) {
+  return <p role="note" className={`text-[12px] leading-5 text-[#8B93A1] ${className}`}>{WHO[need]}</p>;
+}

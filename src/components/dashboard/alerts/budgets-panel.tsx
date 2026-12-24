@@ -7,6 +7,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { BudgetForm } from "./budget-form";
 import { EmptyState } from "../empty/empty-state";
 import { SampleBudgets } from "../empty/samples";
@@ -19,6 +20,7 @@ export function BudgetsPanel({ projectId }: { projectId: string }) {
   const { data, refresh } = useRefreshedQuery(api.budgets.overview, { projectId: projectId as Id<"projects"> }, [projectId]);
   const setEnabled = useMutation(api.budgets.setEnabled);
   const remove = useMutation(api.budgets.remove);
+  const { canChange, known } = useProjectAccess(projectId);
   const { data: session } = authClient.useSession();
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -31,14 +33,15 @@ export function BudgetsPanel({ projectId }: { projectId: string }) {
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
         <PageTitle>Cost budgets</PageTitle>
         <span className="text-[12px] text-[#8B93A1]">Get a warning before spending gets out of hand.</span>
-        <button type="button" onClick={() => setCreating(true)} className="ml-auto h-7 bg-[#F4D44D] px-3 font-bold text-[#090909]">+ New budget</button>
+        {canChange ? <button type="button" onClick={() => setCreating(true)} className="ml-auto h-7 bg-[#F4D44D] px-3 font-bold text-[#090909]">+ New budget</button> : null}
       </header>
+      {known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
       {data === undefined ? (
         <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Loading budgets">{Array.from({ length: 2 }).map((_, i) => <div key={i} className="h-40 animate-pulse border border-[#1F242C] bg-[#0E1115]" />)}</div>
       ) : data === null ? (
         <p className="p-6 text-[#8B93A1]">You don’t have access to this project’s budgets.</p>
       ) : budgets.length === 0 ? (
-        <div className="p-4"><EmptyState eyebrow="Budgets" title="Never get surprised by the bill" why="Set a weekly or monthly limit. You get a warning at 80% and another when you pass it." sample={<SampleBudgets />} action={{ label: "Set your first budget", onClick: () => setCreating(true) }} /></div>
+        <div className="p-4"><EmptyState eyebrow="Budgets" title="Never get surprised by the bill" why="Set a weekly or monthly limit. You get a warning at 80% and another when you pass it." sample={<SampleBudgets />} action={canChange ? { label: "Set your first budget", onClick: () => setCreating(true) } : undefined} /></div>
       ) : (
         <>
           <div className={`flex items-center gap-3 border-b border-[#1F242C] px-4 py-3 ${attention.length ? "bg-gradient-to-r from-[#2a1214] to-[#0B0D10]" : ""}`} role="status">
@@ -69,7 +72,7 @@ export function BudgetsPanel({ projectId }: { projectId: string }) {
                   </p>
                   <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B7380]">
                     <span className="font-mono">{[budget.emailTo.length ? `✉ ${budget.emailTo.length}` : "", budget.hasSlack ? "Slack" : "", budget.hasWebhook ? "Webhook" : ""].filter(Boolean).join(" · ")}</span>
-                    {confirming === budget._id ? (
+                    {!canChange ? null : confirming === budget._id ? (
                       <span className="flex gap-1.5"><button type="button" onClick={() => { void remove({ budgetId: budget._id }).finally(refresh); setConfirming(null); }} className="h-6 border border-[#FF6B6B] px-2 text-[11px] text-[#FF8A8A]">Delete {budget.name}?</button><button type="button" onClick={() => setConfirming(null)} className={button}>Keep</button></span>
                     ) : (
                       <span className="flex gap-1.5"><button type="button" onClick={() => void setEnabled({ budgetId: budget._id, enabled: !budget.enabled }).finally(refresh)} aria-label={`${budget.enabled ? "Pause" : "Resume"} ${budget.name}`} className={button}>{budget.enabled ? "Pause" : "Resume"}</button><button type="button" onClick={() => setConfirming(budget._id)} aria-label={`Delete ${budget.name}`} className={button}>Delete</button></span>

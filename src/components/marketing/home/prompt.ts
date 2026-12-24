@@ -3,6 +3,7 @@
 // quickstarts in packages/ts-sdk/README.md and packages/python-sdk/README.md (`init()` traces
 // OpenAI and Anthropic calls with no wrapping).
 
+import { ONE_RUN_CODE } from "../../../lib/setup-snippets.ts";
 import { SETUP_STEPS } from "../landing/setup-prompt.ts";
 
 export { SETUP_STEPS };
@@ -32,3 +33,9 @@ export const BY_HAND = [
     note: "copy a key from the API keys page",
   },
 ] as const;
+
+/** The homepage's by-hand code. It also marks the agent and its tools, so one question shows up as one run. */
+export const HOME_BY_HAND = {
+  ts: `${ONE_RUN_CODE.typescript}\n\n// Next.js: use this code instead\n// uncoil.dev/integrations/nextjs`,
+  py: ONE_RUN_CODE.python,
+};

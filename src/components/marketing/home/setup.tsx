@@ -49,7 +49,7 @@ function ByHand({ start = "ts", code }: { start?: Lang; code?: SetupCode }) {
 /** The setup prompt, a line at a time, its steps numbered in yellow. */
 function PromptText({ prompt }: { prompt: string }) {
   return (
-    <div className="p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 md:p-6">
+    <div tabIndex={0} role="region" aria-label="Setup prompt" className="max-h-[34rem] overflow-y-auto p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 focus-visible:outline-2 focus-visible:outline-[#f4d44d] md:p-6">
       {promptLines(prompt).map(({ num, text }, i) =>
         num ? (
           <p key={i} className="grid grid-cols-[1.5rem_minmax(0,1fr)]">

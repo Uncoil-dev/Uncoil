@@ -78,16 +78,17 @@ export type AgentLink = { id: "claude-code" | "cursor"; label: string; href: str
 /**
  * Links that open a coding agent with the setup prompt already typed in; the person still presses
  * Enter. Claude Code takes at most 5,000 prompt characters and Cursor 10,000 URL characters, so a
- * button is left out when the prompt would not fit (Copy still works). Keys never go into a URL.
+ * button is left out when the prompt would not fit (Copy still works). The line that names the
+ * project goes first: the sign-in page starts on that project anyway. Keys never go into a URL.
  */
 export function agentLinks(prompt: string): AgentLink[] {
-  const text = prompt.replace(/uncoil_sk_\S+/g, "<key from .env.local>");
+  const full = prompt.replace(/uncoil_sk_\S+/g, "<key from .env.local>");
+  const texts = [full, full.replace(/\n {3}In the browser I have to choose the project .*/, "")];
   const links: AgentLink[] = [];
-  if (text.length <= 5000) {
-    links.push({ id: "claude-code", label: "Open Claude Code", href: `claude-cli://open?q=${encodeURIComponent(text)}` });
-  }
-  const cursor = `https://cursor.com/link/prompt?text=${encodeURIComponent(text)}`;
-  if (cursor.length <= 10_000) links.push({ id: "cursor", label: "Open Cursor", href: cursor });
+  const claude = texts.find((text) => text.length <= 5000);
+  if (claude !== undefined) links.push({ id: "claude-code", label: "Open Claude Code", href: `claude-cli://open?q=${encodeURIComponent(claude)}` });
+  const cursor = texts.map((text) => `https://cursor.com/link/prompt?text=${encodeURIComponent(text)}`).find((href) => href.length <= 10_000);
+  if (cursor) links.push({ id: "cursor", label: "Open Cursor", href: cursor });
   return links;
 }
 

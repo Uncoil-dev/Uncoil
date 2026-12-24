@@ -171,6 +171,16 @@ describe("agentLinks", () => {
     expect(agentLinks("x".repeat(10_001))).toEqual([]);
   });
 
+  it.each(["typescript", "python"] as const)("keeps both buttons for %s whatever the project is called", (lang) => {
+    for (const region of ["eu", "us"] as const) for (const projectName of ["Refund agent", '"'.repeat(100), "字".repeat(100)]) {
+      const named = buildAgentPrompt({ lang, region, projectId: "p".repeat(32), projectName });
+      const links = agentLinks(named);
+      expect(links.map((l) => l.id)).toEqual(["claude-code", "cursor"]);
+      const sent = new URL(links[0].href).searchParams.get("q")!;
+      expect([named, buildAgentPrompt({ lang, region, projectId: "p".repeat(32) })]).toContain(sent);
+    }
+  });
+
   it("never puts an API key in a link", () => {
     for (const link of agentLinks(`${prompt}\nUNCOIL_API_KEY=uncoil_sk_live_eu_secret`)) {
       expect(link.href).not.toContain("uncoil_sk_");

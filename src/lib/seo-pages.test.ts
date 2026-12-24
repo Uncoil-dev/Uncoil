@@ -80,6 +80,13 @@ test("every setup guide has a title and at least one step with code and a langua
   }
 });
 
+test("setup guides put observe under the framework's tool decorator, or the tool call is not recorded", () => {
+  const code = [...integrationPages, ...integrationGuides].flatMap((page) => [page.code, ...(page.steps ?? []).map((s) => s.code ?? "")]);
+  const traced = code.flatMap((text) => text.match(/@uncoil\.observe\(type="tool"[^\n]*\n[^\n]*/g) ?? []);
+  expect(traced.length).toBeGreaterThan(2);
+  for (const lines of traced) expect(lines).toMatch(/\n(async )?def /);
+});
+
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
 });

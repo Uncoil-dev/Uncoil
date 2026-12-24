@@ -130,8 +130,8 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
 
         {body && !view.types.length ? (
           <div className="flex flex-col items-center gap-2 border border-dashed border-[#262C35] py-16 text-center">
-            <p className="text-sm">No failed runs in this window</p>
-            <p className="max-w-sm text-[#8B93A1]">Each finished run gets a failure type a few minutes after it ends. Try a longer range.</p>
+            <p className="text-sm">{view.allRuns ? "No failed runs in this window" : "No runs sorted yet in this window"}</p>
+            <p className="max-w-sm text-[#8B93A1]">{view.allRuns ? "A run that just ended shows here after a few minutes." : "A run shows here a few minutes after it ends. Until then, find it on the Tracing page."}</p>
           </div>
         ) : null}
 

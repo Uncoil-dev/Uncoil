@@ -609,8 +609,9 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(runRecovered({ recovered: "1" }), true);
   assert.equal(runRecovered({ recovered: 0 }), false);
   assert.equal(runRecovered({}), false);
-  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 finished with failed steps");
+  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 partly");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
+  assert.equal(errorRateHint({ errors: 0, recovered: 1 }), "1 partly failed");
   assert.equal(errorRateShare({ traces: 19, errors: 0 }), 0);
   assert.equal(errorRateShare({ traces: 10, errors: 1 }), 0.1);
   assert.equal(errorRateShare({ traces: 0, errors: 0 }), 0);

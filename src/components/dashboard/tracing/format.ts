@@ -686,10 +686,12 @@ export function comparePair<T extends { runId: string; errorCount: number | stri
 
 export { errorRateShare };
 
-/** The error-rate tile counts runs that ended failed; the hint names runs that finished although a step failed beside it. */
+/** The error-rate tile counts runs that ended failed; the hint counts runs that finished although a step failed apart, as partly failed. */
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
-  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} finished with failed steps` : failed;
+  if (!stats.recovered) return failed;
+  const partly = `${compactNumber(stats.recovered)} partly`;
+  return stats.errors ? `${failed} · ${partly}` : `${partly} failed`;
 }
 
 const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

@@ -1,5 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { awayShare, chartPosition, versionPins } from "./day-chart";
+import { awayShare, chartPosition, LatestRuns, versionPins } from "./day-chart";
 
 const H = 3_600_000;
 const start = 1_700_000_000_000;
@@ -24,4 +26,11 @@ describe("day chart", () => {
     const pins = versionPins([{ agent: "support", totalVersions: 3, versions: [v(1, start + H), v(6, start - 5 * H), v(7, start + 20 * H)] }] as never, start, start + 24 * H);
     expect(pins).toEqual([{ at: start + 20 * H, label: "support v7" }]);
   });
+});
+
+it("calls a finished run with a failed step what the run list calls it, not failed", () => {
+  const row = { runId: "r1", traceName: "shop", startedAt: "2026-01-01T00:00:00Z", durationMs: 1, totalCostUsd: 0, errorCount: 1 };
+  const html = (extra: object) => renderToStaticMarkup(createElement(LatestRuns, { rows: [{ ...row, ...extra }], projectId: "p1", now: Date.parse(row.startedAt) }));
+  expect(html({ recovered: 1 })).toContain(">1 failed step<");
+  expect(html({})).toContain(">failed<");
 });

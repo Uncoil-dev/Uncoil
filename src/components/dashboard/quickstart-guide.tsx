@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, BookOpen, Check, Copy, ExternalLink } from "lucide-react";
@@ -111,6 +111,11 @@ export function traceReceipt(run: { _creationTime: number } | null | undefined, 
   return run._creationTime < openedAt ? "Previous trace" : "Trace received";
 }
 
+/** True when a link to this page asked for the coding agent prompt, such as the button on the key page. */
+export function asksForAgentPrompt(search: string) {
+  return new URLSearchParams(search).get("with") === "agent";
+}
+
 /** Where the last setup step leads: the run that just arrived, or the tracing list while waiting. */
 export function lastStepHref(projectId: string, runId?: string) {
   return runId ? `/dashboard/${projectId}/tracing/${encodeURIComponent(runId)}` : `/dashboard/${projectId}/tracing`;
@@ -152,6 +157,17 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
   const copyEnv = keyEnvLines(apiKey || "YOUR_API_KEY", region.id);
   const gatewayCode = (key: string) => gatewaySnippet(provider, lang === "python" ? "py" : "ts", region.origin, key);
   const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId });
+  const promptTop = useRef<HTMLDivElement>(null);
+  // The prompt sits below the three choices, off the screen on most laptops. Bring it up for someone who asked for it.
+  const showPrompt = useCallback(() => promptTop.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }), [reduce]);
+  // Not on a phone: there the offer to email the steps is at the top, and that is the useful one.
+  useEffect(() => {
+    if (asksForAgentPrompt(window.location.search) && window.matchMedia("(min-width: 768px)").matches) showPrompt();
+  }, [showPrompt]);
+  function pickMethod(value: Method) {
+    setMode(value);
+    if (value === "agent") window.requestAnimationFrame(showPrompt);
+  }
   function pickLang(value: Lang) {
     setPickedLang(value);
     if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, sdk: value }).catch(() => undefined);
@@ -186,7 +202,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
               <div className="space-y-5">
                 <div className="grid gap-3 sm:grid-cols-3">
                   {METHODS.map(({ id: value, label, does }) => (
-                    <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`flex flex-col border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
+                    <button key={value} type="button" onClick={() => pickMethod(value)} aria-pressed={mode === value} className={`flex flex-col border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
                       <span className="block font-mono text-[12px] uppercase tracking-[0.14em] text-[#E6E9EE]">{label}</span>
                       <span className="mt-1 block font-sans text-[13px] leading-5 text-[#8B93A1]">{does}</span>
                       {value === "gateway" ? (
@@ -198,7 +214,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
                     </button>
                   ))}
                 </div>
-                <div role="tablist" aria-label="Language" className="inline-flex gap-1 border border-[#262C35] bg-[#0E1115] p-1">
+                <div ref={promptTop} role="tablist" aria-label="Language" className="scroll-mt-6 inline-flex gap-1 border border-[#262C35] bg-[#0E1115] p-1">
                   {(["python", "typescript"] as const).map((value) => (
                     <button key={value} type="button" role="tab" aria-selected={lang === value} onClick={() => pickLang(value)} className={`h-8 px-5 font-mono text-[11px] uppercase tracking-widest transition-colors ${lang === value ? "bg-[#E6E9EE] !text-[#090909]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{value}</button>
                   ))}
@@ -286,7 +302,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
 
 const GATEWAY_FROM: Record<GatewayProviderId, string> = { openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com" };
 
-/** The coding agent prompt, shown in full under the choice, with a copy for each agent and a Markdown copy. */
+/** The coding agent prompt: the copy buttons first, so they are on screen, then the whole text with a Markdown copy. */
 export function AgentPrompt({ prompt, done, failed, onCopy }: { prompt: string; done: string | null; failed: string | null; onCopy: (id: string, text: string) => void }) {
   const [target, setTarget] = useState<AgentTarget["id"]>("claude-code");
   const picked = AGENT_TARGETS.find((agent) => agent.id === target) ?? AGENT_TARGETS[0];
@@ -303,6 +319,19 @@ export function AgentPrompt({ prompt, done, failed, onCopy }: { prompt: string; 
         </div>
       </div>
       <p className="font-sans text-[13px] leading-5 text-[#8B93A1]">{picked.where} It installs Uncoil, asks you to approve a sign-in in your browser, and sends a first trace. This page updates when it lands.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => onCopy(copyId, prompt)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">
+          {done === copyId ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {done === copyId ? "Copied" : failed === copyId ? "Copy failed, select the text below" : target === "other" ? "Copy prompt" : `Copy for ${picked.label}`}
+        </button>
+        {open ? (
+          <a href={open.href} {...(open.id === "cursor" ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="inline-flex h-10 items-center gap-2 border border-[#262C35] px-4 font-mono text-[11px] uppercase tracking-[0.1em] !text-[#E6E9EE] transition-colors hover:border-[#f4d44d]">
+            <ExternalLink className="size-4" aria-hidden="true" />
+            {open.label}
+          </a>
+        ) : null}
+      </div>
+      {open ? <p className="font-sans text-[12px] leading-5 text-[#6B7380]">The open button types the prompt in for you; press Enter there to start.{open.id === "claude-code" ? " It opens in your home folder, so tell it which project to set up." : ""}</p> : null}
       <div className="overflow-hidden border border-[#1F242C] bg-[#0B0D10]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1F242C] bg-[#0E1115] px-3 py-2">
           <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8a8a84]"><span className="size-1.5 bg-[#f4d44d]" /> Prompt</span>
@@ -313,19 +342,6 @@ export function AgentPrompt({ prompt, done, failed, onCopy }: { prompt: string; 
         </div>
         <pre className={`max-h-72 overflow-auto whitespace-pre-wrap p-4 font-mono text-[12px] leading-relaxed text-[#E6E9EE] ${failed?.startsWith("prompt") ? "select-all" : ""}`}>{prompt}</pre>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => onCopy(copyId, prompt)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">
-          {done === copyId ? <Check className="size-4" /> : <Copy className="size-4" />}
-          {done === copyId ? "Copied" : failed === copyId ? "Copy failed, select the text above" : target === "other" ? "Copy prompt" : `Copy for ${picked.label}`}
-        </button>
-        {open ? (
-          <a href={open.href} {...(open.id === "cursor" ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="inline-flex h-10 items-center gap-2 border border-[#262C35] px-4 font-mono text-[11px] uppercase tracking-[0.1em] !text-[#E6E9EE] transition-colors hover:border-[#f4d44d]">
-            <ExternalLink className="size-4" aria-hidden="true" />
-            {open.label}
-          </a>
-        ) : null}
-      </div>
-      {open ? <p className="font-sans text-[12px] leading-5 text-[#6B7380]">The open button types the prompt in for you; press Enter there to start.{open.id === "claude-code" ? " It opens in your home folder, so tell it which project to set up." : ""}</p> : null}
     </section>
   );
 }

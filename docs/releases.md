@@ -145,6 +145,9 @@ Every pull request description has a Changelog section: one ticked category and 
 - Health checks of a LiteLLM proxy (`/health/liveliness`, `/health/liveness` and `/health/readiness`) no longer show up as runs or count toward your plan. Model calls through the proxy are kept as before, and so is LiteLLM's `/health`, because it sends paid test calls to your models. Health checks of your own services on the same addresses are kept.
 - Feedback and scores sent before their run is stored, for example by an agent that grades its own answer, are now kept and attached when the run arrives. Before, they were refused with a message that pointed at the API key. If the run does not arrive within a day they are dropped, and the project page names the run id. A project can have 1,000 of them waiting; more are refused with a message that says so. A value that does not fit its kind gets an answer that names the problem.
 
+- Removing the sample data now also takes its runs off the Failures page, and never touches a real trace, even one in an environment called `sample`.
+- The chart on the Failures page keeps days and hours with no failed runs, so the time line is true.
+
 ### SDK changes
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.

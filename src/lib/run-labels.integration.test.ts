@@ -3,7 +3,8 @@
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview npx vitest run src/lib/run-labels.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { labelProjectRuns } from "@/inngest/run-labels";
-import { checkTinybirdHealth, ensureRunLabelsTable, failureImpact, getSpansForRun, insertRunLabels, runsToLabel } from "./tinybird";
+import { buildSampleSpans } from "./demo/sample-data";
+import { checkTinybirdHealth, deleteSampleData, ensureRunLabelsTable, failureImpact, getSpansForRun, ingestSpanRows, insertRunLabels, runsToLabel, sampleDataCounts } from "./tinybird";
 
 const url = process.env.CLICKHOUSE_URL;
 if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
@@ -88,5 +89,54 @@ describe.skipIf(!url)("run labels against ClickHouse", () => {
     await step("saved", "error", 3, "HTTPError");
     await step("saved", "run_end", 2);
     expect((await page()).pending).toEqual({ runs: 3, failed: 2, ready: 2 });
+  });
+});
+
+describe.skipIf(!url)("removing sample data against ClickHouse", () => {
+  const MINE = "proj_sample_removal_test", OTHER = "proj_sample_other_test";
+  const table = async (sql: string) => {
+    const res = await fetch(`${url}/?database=tracify_preview`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64")}` }, body: `${sql} FORMAT TabSeparated` });
+    if (!res.ok) throw new Error(await res.text());
+    return (await res.text()).trim().split("\n").filter(Boolean);
+  };
+  const hourAgo = Date.now() - 3_600_000;
+  const sample = buildSampleSpans(MINE, hourAgo);
+  // Real steps that look like the sample ones: same agent name, same content, and one mark or two in common.
+  const lookalike = (runId: string, over: Partial<(typeof sample)[number]>) =>
+    ({ ...sample[0], runId, spanId: `${runId}-step`, parentSpanId: "", environment: "production", tags: [], createdAt: new Date(hourAgo).toISOString(), ...over });
+  const real = [
+    lookalike("same-agent-name", {}),
+    lookalike("own-sample-environment", { environment: "sample" }),
+    lookalike("sample_own-prefix", { environment: "sample" }),
+    lookalike("tagged-without-prefix", { environment: "sample", tags: ["sample-data"] }),
+    lookalike(sample[0].runId, { spanId: "real-step-in-a-sample-run" }),
+  ];
+  const labelled = async (projectId: string) => new Set(await table(`SELECT runId FROM run_labels WHERE projectId = '${projectId}'`));
+  const scored = async () => new Set(await table(`SELECT traceId FROM evaluation_scores WHERE projectId = '${MINE}'`));
+  const settled = async () => {
+    for (let i = 0; i < 100 && (await table("SELECT count() FROM system.mutations WHERE database = 'tracify_preview' AND NOT is_done"))[0] !== "0"; i++) await new Promise((r) => setTimeout(r, 100));
+  };
+
+  it("removes the sample steps, labels and scores, and nothing real", async () => {
+    await ensureRunLabelsTable();
+    for (const name of ["spans", "run_labels", "evaluation_scores"]) await run(`ALTER TABLE ${name} DELETE WHERE projectId IN ('${MINE}', '${OTHER}') SETTINGS mutations_sync = 2`);
+    await ingestSpanRows([...sample, ...real, ...buildSampleSpans(OTHER, hourAgo)]);
+    for (const projectId of [MINE, OTHER]) await labelProjectRuns(projectId, { runs: (limit) => runsToLabel(projectId, limit), spans: (runId) => getSpansForRun(runId, projectId), save: insertRunLabels, check: checkTinybirdHealth });
+    const sampleRuns = [...new Set(sample.map((s) => s.runId))];
+    // A label left behind by a removal that only took the steps.
+    await run(`INSERT INTO run_labels (projectId, runId, createdAt, environment, status) VALUES ('${MINE}', 'sample_left-behind', now() - 3600, 'sample', 'failed')`);
+    for (const id of [sampleRuns[1], "same-agent-name"]) await run(`INSERT INTO evaluation_scores (scoreId, projectId, traceId, createdAt) VALUES ('score-${id}', '${MINE}', '${id}', now())`);
+    const others = await labelled(OTHER);
+    expect((await labelled(MINE)).size).toBe(sampleRuns.length + 5);
+
+    await deleteSampleData(MINE);
+    await settled();
+
+    expect((await table(`SELECT spanId FROM spans WHERE projectId = '${MINE}'`)).sort()).toEqual(real.map((s) => s.spanId).sort());
+    expect(await labelled(MINE)).toEqual(new Set(real.map((s) => s.runId)));
+    expect(await scored()).toEqual(new Set(["same-agent-name"]));
+    expect(await sampleDataCounts(MINE)).toEqual({ sample: 0, total: real.length });
+    expect(await labelled(OTHER)).toEqual(others);
+    expect((await sampleDataCounts(OTHER)).sample).toBeGreaterThan(0);
   });
 });

@@ -251,6 +251,13 @@ describe.skipIf(!url)("a tool that still comes back empty", () => {
     expect(await check("handled", [...before(), ...after("ok")])).toMatchObject({ status: "fixed", runsAfter: 36 });
   });
 
+  it("still returns the count when the look for empty results fails", async () => {
+    const project = `${P}_look_fails`;
+    await insert([...before(), ...since((i) => i % 3 === 0)].flat(), project);
+    const result = await checkFix(project, (await errorGroupOfRun(project, "b0"))!, NOW - 10 * HOUR, NOW, async () => { throw new Error("too slow"); });
+    expect(result).toMatchObject({ status: "fixed", failedAfter: 0, runsAfter: 24 });
+  });
+
   it("stays fixed when good runs came back empty too, or the result held something", async () => {
     expect(await check("always_empty", [...before(nothing), ...since((i) => i % 3 === 0)])).toMatchObject({ status: "fixed" });
     const partly = '{"items":[],"total":12}';

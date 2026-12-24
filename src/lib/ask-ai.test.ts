@@ -253,8 +253,8 @@ test("keeps plain dates readable but still hides phone numbers", () => {
 test("dates stay readable for the model, and digits beside a date are still masked", () => {
   for (const text of ["due 2024-12-06", "signed_up >= '2026-11-01' AND signed_up < '2026-12-01'", "2024-12-01 2024-12-31"]) assert.equal(redactSecrets(text), text);
   for (const text of ["born 1990-02-03", '{"date_of_birth": "1990-02-03"}', "Birthday: 3/2/1990", "dob=1990-02-03T00:00", "1990-02-03 (date of birth)", "birthDate 03.02.1990"]) assert.doesNotMatch(redactSecrets(text), /1990/, text);
-  const mixed = redactSecrets('{"ordered":"2024-12-06","birthday":"1990-02-03","shipped":"2024-12-09"}');
-  assert.ok(mixed.includes("2024-12-06") && mixed.includes("2024-12-09") && !mixed.includes("1990"), mixed);
+  // The word and the date can sit far apart, so one mention of a birth hides every date in the text.
+  for (const text of ['{"birth":{"date":"1990-02-03"}}', "name,dob\nAnn,1990-02-03", "born in Oslo, Norway on 1990-02-03", "birth_date_1: 1990-02-03", '{"bday":"1990-02-03"}', "fødselsdato: 1990-02-03", '{"ordered":"1990-12-06","birthday":"1990-02-03"}']) assert.doesNotMatch(redactSecrets(text), /1990/, text);
   assert.equal(redactSecrets("a stubborn error on 2024-12-06"), "a stubborn error on 2024-12-06");
   for (const text of ["2024-12-06 415 555 0132", "2024-12-06 41555501", "2024-12-0699", "2024-13-06", "+2024-12-06"]) assert.doesNotMatch(redactSecrets(text), /\d{2}/, text);
 });

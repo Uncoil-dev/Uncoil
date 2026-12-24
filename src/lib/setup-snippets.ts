@@ -60,7 +60,8 @@ const CUSTOMER_IDS_CODE = {
   python: `# Does it answer your customers? Drop the trace_agent line above run_agent and use this
 # where you call it, to see runs, cost and failures per customer and per chat:
 #   client = uncoil.UncoilClient()  # once, at the top
-#   answer = ${CUSTOMER_IDS_CALL.python}`,
+#   answer = ${CUSTOMER_IDS_CALL.python}
+# Put await before uncoil.trace_agent if run_agent is async.`,
   typescript: `// Does it answer your customers? Leave traceAgent out above and use this
 // where you call it, to see runs, cost and failures per customer and per chat:
 //   const answer = await ${CUSTOMER_IDS_CALL.typescript};`,

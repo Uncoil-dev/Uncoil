@@ -1,4 +1,5 @@
 import { MAX_RESOLVED_IN_QUERY, unresolvedGroupCondition } from "./error-group-resolution";
+import { reportHandledError } from "./crash-report";
 import { endingFailure } from "./ending-failure";
 import { stillEmptyStep, type EmptyStep } from "./fix-cause";
 import { ERROR_GROUP_ID, errorEnds, getStepsForRun, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
@@ -209,12 +210,16 @@ function operationParts(operation: string) {
  * window with enough runs is kept however rare the error was in it: an older spike must not stand in for the recent rate.
  * One setup is compared, but the same error since the fix in any other setup means it is not gone.
  */
-export async function checkFix(projectId: string, groupId: string, sinceMs: number, nowMs = Date.now()): Promise<FixCheck> {
+export async function checkFix(projectId: string, groupId: string, sinceMs: number, nowMs = Date.now(), findEmptyStep = stillEmptyStep): Promise<FixCheck> {
   const check = await countRepeats(projectId, groupId, sinceMs, nowMs);
   if (check.status !== "fixed" || !check.cohort?.traceName) return check;
   // quietRunsBefore is only there when the last 30 days were compared.
   const beforeMs = check.quietRunsBefore === undefined ? Math.min(nowMs - sinceMs, MAX_BEFORE_DAYS * 86_400_000) : MAX_BEFORE_DAYS * 86_400_000;
-  const emptyStep = await stillEmptyStep(projectId, groupId, sinceMs, nowMs, beforeMs, check.cohort);
+  // The count above stands on its own, so it is still returned when this second look fails.
+  const emptyStep = await findEmptyStep(projectId, groupId, sinceMs, nowMs, beforeMs, check.cohort).catch(async (error: unknown) => {
+    await reportHandledError("fix check, empty results", error);
+    return null;
+  });
   return emptyStep ? { ...check, status: "error_gone", emptyStep } : check;
 }
 

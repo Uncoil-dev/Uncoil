@@ -259,7 +259,7 @@ export const openApiV1 = {
             description: "Only present when status is error_gone: a tool that came back empty (such as [] or {\"count\":0,\"orders\":[]}) in the runs that failed, hardly ever in good ones, and still does since the fix.",
             properties: {
               toolName: { type: "string" }, failedBefore: { type: "integer" }, emptyBefore: { type: "integer", description: "Of failedBefore, the runs where the tool came back empty." },
-              runsAfter: { type: "integer", description: "Every ended run of the same agent since the fix, also those that did not reach the step that failed." }, emptyAfter: { type: "integer", description: "Of runsAfter, the runs where the tool came back empty and the step that failed did not go through after it: it did not run, failed in another way, or returned an error as its result." },
+              runsAfter: { type: "integer", description: "Every ended run of the same agent since the fix, also those that did not reach the step that failed." }, emptyAfter: { type: "integer", description: "Of runsAfter, the runs where the tool came back empty and the step that failed did not go through after it: it did not run, failed in another way, or returned an error as its result. When the step that failed is a model call, every run where the tool came back empty counts." },
               lastRunId: { type: "string", description: "The newest run since the fix where the tool came back empty." },
             },
             required: ["toolName", "failedBefore", "emptyBefore", "runsAfter", "emptyAfter", "lastRunId"],

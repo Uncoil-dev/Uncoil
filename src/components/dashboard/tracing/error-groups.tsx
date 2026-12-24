@@ -111,7 +111,9 @@ export function fixCheckLine(check: FixCheck, clock: number) {
   }
   if (check.status === "error_gone" && check.emptyStep) {
     const { toolName, failedBefore, emptyBefore, runsAfter, emptyAfter } = check.emptyStep;
-    return `Error gone, check the cause · none of ${plural(check.runsAfter, "run")} since resolution ${since} failed the same way, previously ${before}. But ${shown(toolName)} still came back empty in ${compactNumber(emptyAfter)} of ${plural(runsAfter, "run")} where the step that failed did not go through, as it did in ${compactNumber(emptyBefore)} of the ${compactNumber(failedBefore)} that failed. Open one of those runs to see whether it did what was asked.${setup}`;
+    // Only a tool step is checked for going through later in the run; a model call is not.
+    const blocked = check.cohort?.toolName ? " where the step that failed did not go through" : "";
+    return `Error gone, check the cause · none of ${plural(check.runsAfter, "run")} since resolution ${since} failed the same way, previously ${before}. But ${shown(toolName)} still came back empty in ${compactNumber(emptyAfter)} of ${plural(runsAfter, "run")}${blocked}, as it did in ${compactNumber(emptyBefore)} of the ${compactNumber(failedBefore)} that failed. Open one of those runs to see whether it did what was asked.${setup}`;
   }
   const recent = check.recent ? ` Last ${check.recent.hours} hours: ${compactNumber(check.recent.failed)} of ${compactNumber(check.recent.runs)}.` : "";
   if (check.status === "too_early" || check.status === "weak_baseline") return `${unprovenLine(check, since, before)}${elsewhere(check)}${recent}${setup}`;

@@ -46,6 +46,7 @@ import requests as _requests_fallback
 
 from .images import extract_images
 from .privacy import resolve_capture_content, resolve_capture_images, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
+from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
@@ -1044,11 +1045,14 @@ class UncoilClient:
                     if images:
                         span["input"] = scanned
                         span["attachments"] = [*(span.get("attachments") or []), *images]
-                for key in ("input", "output", "errorMessage"):
-                    if key in span:
+                for key in ("input", "output", "errorMessage", "stackTrace"):
+                    if key in span and not (key == "stackTrace" and span[key] is None):
                         span[key] = _payload(span[key])
                         if self._redactor and span[key]:
                             span[key] = self._redactor(span[key])
+                if span.get("stackTrace"):
+                    # Cut after redaction, so a secret at the edge is not split into something no rule matches.
+                    span["stackTrace"] = span["stackTrace"][:MAX_STACK_TRACE_CHARS]
             except Exception as error:
                 # A failing redaction hook must not break the caller's agent or let unredacted text through.
                 content_ok = False
@@ -1434,6 +1438,7 @@ class UncoilClient:
                         spanType="error" if is_last_try and not root_ends_run else "llm_call",
                         errorType=error.__class__.__name__,
                         errorMessage=_payload(str(error)),
+                        stackTrace=stack_trace(error),
                         input=input_data if input_data is not None else "",
                         output=str(error),
                         modelId=current_model,
@@ -1674,6 +1679,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(str(error))
+            payload["stackTrace"] = stack_trace(error)
             payload["metadata"] = with_error_code(payload["metadata"], error)
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)

@@ -1,5 +1,6 @@
 import gc
 import re
+import sys
 import httpx2 as httpx
 import pytest
 from openai import OpenAI, AsyncOpenAI
@@ -263,3 +264,79 @@ def test_init_traces_openai_responses_and_anthropic_beta_messages():
     claude.beta.messages.create(model='test-model', max_tokens=5, messages=[])
     spans = llms(recorder)
     assert [(s['inputTokens'], s['outputTokens']) for s in spans] == [(90, 30), (8, 3)]
+
+
+def answer_graph(answer):
+    from langgraph.graph import StateGraph, START, END
+    graph = StateGraph(dict)
+    graph.add_node("answer", answer)
+    graph.add_edge(START, "answer")
+    graph.add_edge("answer", END)
+    return graph.compile()
+
+
+def check_answer_graph(recorder):
+    steps = {step["toolName"]: step for step in recorder.sent}
+    assert len(steps) == len(recorder.sent) == 4
+    assert len({step["runId"] for step in recorder.sent}) == 1 and recorder.sent[-1]["spanType"] == "run_end"
+    assert steps["openai.test-model"]["parentSpanId"] == steps["lookup"]["parentSpanId"] == steps["answer"]["spanId"]
+    assert steps["openai.test-model"]["inputTokens"] == 8 and {step["traceName"] for step in recorder.sent} == {"langgraph"}
+
+
+@pytest.mark.parametrize("setup", ["init", "wrap"])
+def test_a_provider_called_inside_a_graph_node_belongs_to_the_node(setup):
+    recorder = Recorder()
+    client = OpenAI(api_key="test", http_client=httpx.Client(transport=transport(CHAT)))
+    if setup == "init": uncoil.init(client=recorder)
+    else: client = uncoil.wrap_openai(client, client=recorder)
+
+    @uncoil.observe(type="tool", client=recorder)
+    def lookup(): return "found"
+
+    def answer(state):
+        lookup()
+        return {"a": client.chat.completions.create(model="test-model", messages=[]).choices[0].message.content}
+
+    config = {} if setup == "init" else {"callbacks": [uncoil.langgraph_callback(client=recorder)]}
+    assert answer_graph(answer).invoke({"q": "hi"}, config)["a"] == "hello"
+    check_answer_graph(recorder)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="LangGraph cannot pass its context to async nodes before Python 3.11")
+async def test_an_async_provider_called_inside_a_graph_node_belongs_to_the_node():
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    client = AsyncOpenAI(api_key="test", http_client=httpx.AsyncClient(transport=transport(CHAT)))
+
+    @uncoil.observe(type="tool", client=recorder)
+    async def lookup(): return "found"
+
+    async def answer(state):
+        await lookup()
+        return {"a": (await client.chat.completions.create(model="test-model", messages=[])).choices[0].message.content}
+
+    assert (await answer_graph(answer).ainvoke({"q": "hi"}))["a"] == "hello"
+    check_answer_graph(recorder)
+
+
+@pytest.mark.asyncio
+async def test_a_provider_behind_a_langchain_model_is_recorded_once():
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    client = OpenAI(api_key="test", http_client=httpx.Client(transport=transport(CHAT)))
+
+    class Own(BaseChatModel):
+        @property
+        def _llm_type(self): return "own"
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            reply = client.chat.completions.create(model="test-model", messages=[])
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=reply.choices[0].message.content))])
+
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    assert Own().invoke("hi").content == "hello"
+    # LangChain runs this one in another thread.
+    assert (await Own().ainvoke("hi")).content == "hello"
+    assert [step["toolName"] for step in recorder.sent] == ["Own", "Own"]

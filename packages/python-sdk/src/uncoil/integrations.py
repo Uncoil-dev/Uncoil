@@ -9,7 +9,7 @@ import weakref
 from types import SimpleNamespace
 from typing import Any, Set
 from urllib.parse import urlsplit
-from . import _client, _current_trace, current_run_id, current_span_id, _payload
+from . import _client, _current_trace_name, current_run_id, current_span_id, _payload
 from ._collecting import Var
 from ._streams import elapsed_ms
 from .guard import GuardStep, GuardStopError, _current as _current_guard
@@ -41,7 +41,7 @@ class Observation:
         self.data = dict(runId=scope.get("run_id") or (str(uuid.uuid4()) if self.implicit else inherited), spanId=scope.get("span_id") or str(uuid.uuid4()),
                          parentSpanId=scope.get("parent_span_id") or self.root_id or current_span_id(), spanType=scope.get("type", "llm_call"),
                          toolName=scope.get("name") or "%s.%s" % (provider, model or "call"), modelId=model,
-                         traceName=_current_trace.get() or options.get("name") or provider,
+                         traceName=_current_trace_name() or options.get("name") or provider,
                          input="[not captured]" if options.get("capture_input") is False else input_data,
                          createdAt=__import__("datetime").datetime.fromtimestamp(self.started, __import__("datetime").timezone.utc).isoformat(),
                          metadata=dict(provider=provider, costKnown=False))

@@ -1,17 +1,32 @@
 """Optional LangGraph/LangChain callback integration."""
 import threading
+import weakref
 try:
     from langchain_core.callbacks import BaseCallbackHandler
+    from langchain_core.runnables.config import var_child_runnable_config
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[langgraph] to use LangGraph tracing") from error
-from ._collecting import Var
 from .integrations import Observation, _dict
 from .guard import GuardStopError, _current as _current_guard
-from . import current_run_id, current_span_id
+from . import _outside_steps, current_run_id, current_span_id
 
 
-# True while LangChain is inside a model call on this thread or task, so a provider patch underneath it stays quiet.
-model_call_active = Var("uncoil_langchain_model_call", default=False)
+_handlers: "weakref.WeakSet[UncoilCallbackHandler]" = weakref.WeakSet()
+
+
+def _open_step():
+    """The LangChain or LangGraph step whose code is running, so what that code calls directly becomes a part of it."""
+    # Steps opened through Uncoil win; LangChain keeps its own current step in a context variable.
+    config = var_child_runnable_config.get() or {}
+    step_id = getattr(config.get("callbacks"), "parent_run_id", None)
+    if step_id is None: return None
+    for handler in list(_handlers):
+        with handler.lock: step = handler.runs.get(step_id)
+        if step: return step.data["runId"], step.data["spanId"], step.data["traceName"]
+    return None
+
+
+_outside_steps.append(_open_step)
 
 
 def _restore_message_fields(response, raw):
@@ -42,6 +57,7 @@ class UncoilCallbackHandler(BaseCallbackHandler):
         self.options = options
         self.runs = {}
         self.lock = threading.RLock()
+        _handlers.add(self)
     @staticmethod
     def _only_guard_stops(name, method):
         def call(*args, **kwargs):
@@ -88,13 +104,11 @@ class UncoilCallbackHandler(BaseCallbackHandler):
         found = params.get("model") or params.get("model_name") or params.get("model_id") or meta.get("ls_model_name")
         model = found if isinstance(found, str) and found else (serialized or {}).get("name") or "model"
         self._start("llm_call", model, prompts, run_id, parent_run_id, model)
-        if self.enabled: model_call_active.set(True)
     def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, **kwargs): self.on_llm_start(serialized, messages, run_id=run_id, parent_run_id=parent_run_id, **kwargs)
     def on_llm_new_token(self, token, *, run_id, **kwargs):
         with self.lock: run = self.runs.get(run_id)
         if run: run.data.setdefault("ttftMs", int((__import__("time").time() - run.started) * 1000))
     def on_llm_end(self, response, *, run_id, **kwargs):
-        model_call_active.set(False)
         with self.lock: run = self.runs.get(run_id)
         raw = None
         if run:
@@ -114,5 +128,4 @@ class UncoilCallbackHandler(BaseCallbackHandler):
             elif isinstance(served, str) and served: run.data["modelId"] = served
         self._end(run_id, raw if run else _dict(response))
     def on_llm_error(self, error, *, run_id, **kwargs):
-        model_call_active.set(False)
         self._end(run_id, error=error)

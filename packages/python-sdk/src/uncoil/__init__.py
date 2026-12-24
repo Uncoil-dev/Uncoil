@@ -34,7 +34,7 @@ from ._streams import OpenStep, StreamStep, elapsed_ms, is_stream_function, note
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterator, List, Optional, Union, TypeVar, cast
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, TypeVar, cast
 
 try:
     import httpx
@@ -209,8 +209,19 @@ def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
     return capped
 
 
+# Functions that return the run id, step id and trace name of the framework step whose code is running, or None.
+_outside_steps: List[Callable[[], Optional[Tuple[str, str, str]]]] = []
+
+
+def _outside_step() -> Optional[Tuple[str, str, str]]:
+    return next((step for step in (find() for find in _outside_steps) if step), None)
+
+
 def current_run_id() -> str:
-    return _current_run.get() or (os.environ.get("UNCOIL_CURRENT_RUN_ID") or os.environ.get("TRACIFY_CURRENT_RUN_ID")) or "unknown"
+    own = _current_run.get() or (os.environ.get("UNCOIL_CURRENT_RUN_ID") or os.environ.get("TRACIFY_CURRENT_RUN_ID"))
+    if own: return own
+    step = _outside_step()
+    return step[0] if step else "unknown"
 
 
 def last_run_id() -> Optional[str]:
@@ -219,7 +230,17 @@ def last_run_id() -> Optional[str]:
 
 
 def current_span_id() -> Optional[str]:
-    return _current_span.get()
+    own = _current_span.get()
+    if own: return own
+    step = _outside_step()
+    return step[1] if step and step[0] == current_run_id() else None
+
+
+def _current_trace_name() -> Optional[str]:
+    own = _current_trace.get()
+    if own or _current_span.get(): return own
+    step = _outside_step()
+    return step[2] if step and step[0] == current_run_id() else None
 
 
 class LatencyBudgetExceeded(Exception):
@@ -1053,7 +1074,7 @@ class UncoilClient:
         self._clean_numbers(span)
         if not span.get("runId"):
             span["runId"] = current_run_id()
-        span.setdefault("traceName", _current_trace.get())
+        span.setdefault("traceName", _current_trace_name())
         parent = current_span_id()
         if not span.get("parentSpanId") and parent and parent != span["spanId"]:
             span["parentSpanId"] = parent
@@ -1656,7 +1677,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     step_client = _client(client)
     if _current_span.get() is None: current.sender = step_client
     client_token = _current_client.set(step_client)
-    trace_name = name if root or alone else _current_trace.get()
+    trace_name = name if root or alone else _current_trace_name()
     trace_token = _current_trace.set(trace_name)
     span_token = _current_span.set(current.id)
     limit_token = open_limit(max_steps) if root else None

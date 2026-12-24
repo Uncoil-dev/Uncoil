@@ -1,6 +1,7 @@
 """One-line setup: `uncoil.init()` traces OpenAI, Anthropic and LangChain/LangGraph without wrapping anything."""
 import functools
 import importlib
+import sys
 import warnings
 from typing import Any, List
 
@@ -21,16 +22,16 @@ _langchain_handler = None
 
 
 def _inside_langchain():
-    """True while LangChain is running a model call, where its own handler already records the step."""
+    """True when a LangChain model makes this call: LangChain's handler already records it. A call that the app makes itself,
+    for example in a graph node, is not one of those, so this looks at who is calling."""
     if _langchain_handler is None or not _langchain_handler.enabled:
         return False
-    try:
-        from langchain_core.runnables.config import var_child_runnable_config
-        from .langgraph import model_call_active
-        # A chat model called on its own has no parent runnable, but its handler is mid-call.
-        return var_child_runnable_config.get() is not None or model_call_active.get()
-    except ImportError:
-        return False
+    from langchain_core.language_models import BaseLanguageModel
+    frame = sys._getframe(1)
+    while frame is not None:
+        if issubclass(type(frame.f_locals.get("self")), BaseLanguageModel): return True
+        frame = frame.f_back
+    return False
 
 
 def _patch(provider, cls, base, method, options):

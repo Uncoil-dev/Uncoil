@@ -21,6 +21,7 @@ import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
+import { withoutHealthChecks } from "@/lib/otel-health-checks";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -558,6 +559,7 @@ async function handlePost(request: NextRequest) {
   const denied = keyAccessError(project, "send");
   if (denied) return denied;
 
+  body.resourceSpans = withoutHealthChecks(body.resourceSpans);
   const requestedSpanCount = body.resourceSpans.reduce(
     (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
     0,

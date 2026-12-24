@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { currentFor, queueStats, reviewShortcut, traceDigest, type TraceDigest } from "@/lib/review-utils";
+import { currentFor, queueStats, reviewShortcut, traceDigest, waitingLine, type TraceDigest } from "@/lib/review-utils";
 import { readJson } from "@/lib/safe-json";
 import { EmptyState } from "../empty/empty-state";
 import { SampleReview } from "../empty/samples";
@@ -47,7 +47,7 @@ export function ReviewDeck({ projectId }: { projectId: string }) {
   const list = useMemo(() => items ?? [], [items]);
   const current = useMemo(() => currentFor(list, me), [list, me]);
   const stats = useMemo(() => queueStats(list, me, now), [list, me, now]);
-  const upNext = useMemo(() => [...list].filter((item) => item.status === "queued").sort((a, b) => a.createdAt - b.createdAt).slice(0, 6), [list]);
+  const upNext = useMemo(() => waitingLine(list).slice(0, 6), [list]);
   const reviewed = useMemo(() => list.filter((item) => item.status === "completed").sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)), [list]);
 
   const claimNext = useCallback(async () => {

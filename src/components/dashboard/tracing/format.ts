@@ -532,6 +532,13 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
   return best ? { spanId: best.spanId, reason: best.reason } : null;
 }
 
+/** For a run's opening step without a recorded input: the first model call, which holds the question. Null when there is none to point to. */
+export function questionStepId(step: { spanId: string; parentSpanId?: string; spanType: string; input?: string }, spans: Array<{ spanId: string; spanType: string; createdAt: string; input?: string }>): string | null {
+  if (step.parentSpanId || step.input || stepKind(step.spanType) === "llm") return null;
+  const first = spans.filter((span) => stepKind(span.spanType) === "llm").sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  return first?.input ? first.spanId : null;
+}
+
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
 export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string }, failedCheck?: string) {
   const status = runRecovered(row) ? "finished with failed steps" : Number(row.errorCount) > 0 ? "failed" : "succeeded";
@@ -676,10 +683,10 @@ export function comparePair<T extends { runId: string; errorCount: number | stri
 
 export { errorRateShare };
 
-/** The error-rate tile counts runs that ended failed; the hint names runs that recovered through a retry beside it. */
+/** The error-rate tile counts runs that ended failed; the hint names runs that finished although a step failed beside it. */
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
-  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
+  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} finished with failed steps` : failed;
 }
 
 const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

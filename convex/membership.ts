@@ -26,6 +26,12 @@ export async function membership(ctx: QueryCtx, organizationId: string, userId: 
   return rows.find((row) => row.organizationId === organizationId) ?? null;
 }
 
+/** The people who own a workspace. A role can hold several values, separated by commas. */
+export async function workspaceOwners(ctx: QueryCtx, organizationId: string) {
+  const rows = await rowsBy<Member & { userId: string }>(ctx, "member", "organizationId", organizationId);
+  return rows.filter((row) => (row.role ?? "").split(",").some((role) => role.trim() === "owner")).map((row) => row.userId);
+}
+
 export type Invitation = { _id: string; organizationId: string; email: string; status: string; role?: string | null; createdAt?: number; expiresAt?: number };
 
 /** All invitations to a workspace sent to an address, whatever became of them. */

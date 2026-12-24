@@ -131,7 +131,7 @@ test.each(["no project yet", "a personal project only", "a teammate's free proje
     t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", ownerId, stripeCustomerId: `cus_${ownerId}`, stripeSubscriptionId: `sub_${ownerId}`, status, planTier: "team" });
   const seatLimit = (orgId: string | undefined) => t.withIdentity({ subject: "buyer", org_id: orgId }).query(api.billing.getMySeatLimit, {});
 
-  await add("member", { organizationId: "org", userId: "buyer", role: "owner", createdAt: now });
+  await add("member", { organizationId: "org", userId: "buyer", role: "member,owner", createdAt: now });
   await add("member", { organizationId: "org", userId: "mate", role: "member", createdAt: now });
   if (order.startsWith("a personal")) await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkUserId: "buyer", ownerId: "buyer" }));
   if (order.startsWith("a teammate")) await t.run((ctx) => ctx.db.insert("projects", { name: "Theirs", clerkOrgId: "org", clerkUserId: "mate", ownerId: "mate" }));

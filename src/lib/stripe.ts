@@ -28,12 +28,13 @@ export function planForPrice(priceId: string | null | undefined) {
 /**
  * The plan a subscription pays for. A price that is not one of the configured four (an older yearly price the
  * billing portal still offers, say) is matched by its Stripe product, so the customer gets the plan they pay for.
- * A price of any other product is reported by email, because its buyer pays without getting a plan.
+ * A price of any other product goes into the error report, because the account then keeps the plan it had before.
+ * An ended or unpaid subscription gives no plan, so Stripe is not asked about its price.
  */
 export async function planForSubscription(stripe: Stripe, subscription: Stripe.Subscription) {
   const price = subscription.items.data[0]?.price;
   const known = planForPrice(price?.id);
-  if (known || !price) return known;
+  if (known || !price || !["active", "trialing", "past_due"].includes(subscription.status)) return known;
   const productId = (product: Stripe.Price["product"]) => (typeof product === "string" ? product : product.id);
   for (const plan of ["pro", "team"] as const) {
     const configured = stripePriceIds[plan].monthly ?? stripePriceIds[plan].annual;

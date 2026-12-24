@@ -1,6 +1,6 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { components } from "./_generated/api";
+import { workspaceOwners } from "./membership";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 /** The person a project's usage and plan count against: its creator. */
@@ -66,13 +66,8 @@ export async function copyPlanToProjects(ctx: MutationCtx, account: Doc<"billing
  */
 export async function workspaceTiers(ctx: QueryCtx, organizationId: string) {
   const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).take(200);
-  const { page: members } = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
-    model: "member",
-    where: [{ field: "organizationId", value: organizationId }],
-    paginationOpts: { cursor: null, numItems: 200 },
-  })) as { page: { userId: string; role?: string }[] };
-  const owners = members.filter((member) => (member.role ?? "").split(",").some((role) => role.trim() === "owner"));
-  const accounts = await Promise.all(owners.map((owner) => billingAccountFor(ctx, owner.userId)));
+  const owners = await workspaceOwners(ctx, organizationId);
+  const accounts = await Promise.all(owners.map((owner) => billingAccountFor(ctx, owner)));
   const now = Date.now();
   return [...projects, ...accounts].map((row) => projectPlanTier({ planTier: row?.planTier, pastDueSince: row?.pastDueSince }, now));
 }

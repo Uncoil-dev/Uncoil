@@ -14,8 +14,8 @@ export function UpgradePrompt({ feature, plan = "pro", from = "free", trial = fa
   const target = planById(plan);
   return (
     <div role="dialog" aria-label={`${feature} is part of ${target.name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-md border border-black bg-[#eceae3] p-6 text-[#090909]">
-        <p className="font-mono text-[10px] uppercase tracking-[0.14em]"><span className="bg-[#f4d44d] px-1.5 py-0.5">{target.name}</span> feature</p>
+      <div className="w-full max-w-md border border-black bg-[#eceae3] p-6 text-black">
+        <p className="font-mono text-[10px] uppercase tracking-[0.14em]"><span className="bg-[#f4d44d] px-1.5 py-0.5 text-[#090909]">{target.name}</span> feature</p>
         <h2 className="mt-3 text-xl font-semibold tracking-tight">{feature} is part of {target.name}</h2>
         <p className="mt-2 text-sm leading-6 text-black/75">{children}</p>
         <dl aria-label={`${planById(from).name} to ${target.name}`} className="mt-4 divide-y divide-black/15 border border-black/15 font-mono text-[11px]">

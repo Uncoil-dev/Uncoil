@@ -93,6 +93,17 @@ test("Python integration pages that promise model calls switch on init() in thei
   }
 });
 
+test("the Gemini guide starts with the wrapper for Google's own library", () => {
+  const guide = integrationGuides.find((g) => g.slug === "google-gemini")!;
+  const code = (guide.steps ?? []).find((s) => s.language === "python")?.code ?? "";
+  for (const text of [guide.code, code]) expect(text).toMatch(/uncoil\.wrap_google_genai\(genai\.Client\(\)\)[^]*uncoil\.flush\(\)/);
+  expect(code).toMatch(/@uncoil\.observe\(type="tool"\)[^]*@uncoil\.trace_agent\(/);
+});
+
+test("the shared key step has a line for Windows PowerShell", () => {
+  expect(KEY_STEP.code).toContain('$env:UNCOIL_API_KEY="uncoil_sk_live_..."');
+});
+
 test("Python integration pages only call functions the Python SDK defines", () => {
   const sdk = readFileSync("packages/python-sdk/src/uncoil/__init__.py", "utf8");
   for (const page of integrationPages) {

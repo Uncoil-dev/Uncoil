@@ -112,6 +112,24 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
   });
 });
 
+describe.skipIf(!url)("the end of an OpenTelemetry run against ClickHouse", () => {
+  it("gives the root back the second that whole-second start times lose", async () => {
+    const project = "otel_end_fixture";
+    const second = Math.floor(NOW / 1000) - 30;
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    // The root really runs from .900 to 4.900 and the tool inside it fails at 4.600, stored as 4.000 and 4.500.
+    const steps = ["otel_t1", "sdk-run"].flatMap((runId) => [
+      `('${runId}-root','${runId}','${project}','run_end',4000,'',toDateTime(${second}))`,
+      `('${runId}-tool','${runId}','${project}','error',500,'${runId}-root',toDateTime(${second + 4}))`,
+    ]);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,parentSpanId,createdAt) VALUES ${steps.join(",")}`);
+
+    const failed = await listTraces(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3600_000), to: String(NOW), failedOnly: "1" }), NOW));
+    // A run from our SDKs keeps its result.
+    expect(failed.rows.map((row) => row.runId)).toEqual(["sdk-run"]);
+  });
+});
+
 describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
   const project = "outcome_fixture";
   const second = Math.floor(NOW / 1000);

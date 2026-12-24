@@ -637,8 +637,9 @@ async function handlePost(request: NextRequest) {
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
-        const runId = getAttr(otelSpan.attributes, "ai.run.id")
-          ?? `otel_${otelSpan.traceId}`;
+        const ownRunId = getAttr(otelSpan.attributes, "ai.run.id");
+        const runId = ownRunId ?? `otel_${otelSpan.traceId}`;
+        const closesRun = isRootSpan && !isErrorSpan && ownRunId === undefined;
 
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
@@ -655,8 +656,10 @@ async function handlePost(request: NextRequest) {
           input: redactionEnabled ? redactPayload(input, redactionRules) : jsonString(input),
           output: redactionEnabled ? redactPayload(output, redactionRules) : jsonString(output),
           // A missing timestamp, or an end before the start (clock skew), gives 0 instead of a negative duration.
+          // A root that ends well is rounded up to the next millisecond: a failed step can end in the same one, also
+          // in an earlier export, and the run closes last.
           latencyMs: nanoToMs(otelSpan.endTimeUnixNano) && nanoToMs(otelSpan.startTimeUnixNano)
-            ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano))
+            ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano) + (closesRun ? 1 : 0))
             : 0,
           costUsd: cost.costUsd,
           modelId,
@@ -682,8 +685,9 @@ async function handlePost(request: NextRequest) {
           stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
-          // The root span is stamped with its end time, which becomes the run's finish time.
-          createdAt: isRootSpan
+          // Every step is stamped with its start; the run's finish time is start plus latency. A run id set by the
+          // sender can join several traces, so those roots keep their end time and the run stays open until the last one.
+          createdAt: isRootSpan && ownRunId !== undefined
             ? nanoToIso(otelSpan.endTimeUnixNano, otelSpan.startTimeUnixNano)
             : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };

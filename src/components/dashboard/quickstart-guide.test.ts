@@ -4,6 +4,7 @@ import { keyEnvLines } from "@/lib/quickstart-env";
 import { scoreSnippet } from "@/lib/score-snippets";
 import { SNIPPETS } from "./quickstart-guide";
 import { SNIPPETS as SETUP_PAGE_SNIPPETS } from "./configure-tracing";
+import { FIRST_TRACE_SNIPPETS } from "./first-trace-snippet";
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 
@@ -37,6 +38,20 @@ describe("quickstart instrument snippets", () => {
 
   it("waits for TypeScript instrumentation to finish on the setup page too, so the first model call is traced", () => {
     expect(SETUP_PAGE_SNIPPETS.typescript.code).toContain("await init().ready;");
+  });
+});
+
+describe("Claude Agent SDK, which init() cannot see", () => {
+  it.each([
+    ["python", "uncoil.claude_agent_tracer("],
+    ["typescript", "new UncoilClaudeAgent("],
+  ] as const)("gets its own working %s code wherever a setup snippet calls init()", (lang, tracer) => {
+    for (const code of [SNIPPETS[lang].code, SETUP_PAGE_SNIPPETS[lang].code, FIRST_TRACE_SNIPPETS[lang]]) {
+      expect(code).toContain("Claude Agent SDK: init() does not see it. Use this instead:");
+      expect(code).toContain(tracer);
+      expect(code).toContain("tracer.hooks()");
+      expect(code).toContain("tracer.watch(run");
+    }
   });
 });
 

@@ -12,8 +12,8 @@ _TARGETS = [
     # Before openai 1.92 the helpers lived under `client.beta`.
     ("openai", "openai.resources.beta.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["parse", "stream"]),
     ("openai", "openai.resources.responses", ["Responses", "AsyncResponses"], "responses", ["create", "parse", "stream"]),
-    ("anthropic", "anthropic.resources.messages", ["Messages", "AsyncMessages"], "messages", ["create", "stream"]),
-    ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "stream"]),
+    ("anthropic", "anthropic.resources.messages", ["Messages", "AsyncMessages"], "messages", ["create", "parse", "stream"]),
+    ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "parse", "stream"]),
 ]
 
 _undo: List[Any] = []

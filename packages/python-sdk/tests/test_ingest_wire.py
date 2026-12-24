@@ -236,7 +236,7 @@ class Slow:
         return httpx.Response({status}, headers={{"Retry-After": "30"}})
 client = uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", spool={spool!r})
 client._http = Slow()
-@uncoil.observe(type="tool", client=client)
+@uncoil.observe(client=client)
 def quick(i):
     return i
 for i in range({steps}):

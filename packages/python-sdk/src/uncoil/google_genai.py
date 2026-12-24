@@ -3,7 +3,7 @@ import inspect
 import json
 import time
 from typing import Any
-from .integrations import Observation, _dict
+from .integrations import Observation, _dict, _stands_in_for
 
 _MAX_TEXT = 10000
 _PROVIDER = "google"
@@ -129,6 +129,7 @@ def _generate_stream(call, args, params, options):
 
 class _GoogleProxy:
     """Traces `generate_content` and `generate_content_stream` on `models` (and `aio.models`); everything else passes through."""
+    __class__ = _stands_in_for("_target")
     def __init__(self, target, options, path=""):
         self._target, self._options, self._path = target, options, path
     def __getattr__(self, key):

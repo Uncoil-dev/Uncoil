@@ -180,3 +180,13 @@ def test_mcp_error_result_is_recorded_as_failed_and_returned_unchanged():
     assert spans[0]["errorType"] == "Exception" and spans[0]["errorMessage"] == "rate limited"
     assert spans[1]["errorMessage"] == "object failure"
     assert "errorType" not in spans[2]
+
+
+def test_exception_without_a_message_is_recorded_by_its_name():
+    recorder = Recorder()
+
+    def slow(): raise TimeoutError()
+
+    with pytest.raises(TimeoutError):
+        trace_tools({"slow": slow}, client=recorder)["slow"]()
+    assert tool_spans(recorder)[0]["errorMessage"] == "TimeoutError"

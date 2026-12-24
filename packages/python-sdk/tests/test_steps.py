@@ -243,7 +243,7 @@ def test_a_step_whose_cost_is_not_a_number_is_sent_with_its_cost_unknown(client,
     with uncoil.span("corrected", client=client) as step:
         step.set(cost_usd=float("nan"))
         step.set(cost_usd=0.2)
-    assert client.sent[-1]["costUsd"] == 0.2 and "costUnknown" not in client.sent[-1]["metadata"]
+    assert client.sent[-2]["costUsd"] == 0.2 and "costUnknown" not in client.sent[-2]["metadata"]
 
 
 def test_a_cost_function_that_raises_returns_the_answer_and_calls_the_model_once(client):
@@ -478,6 +478,53 @@ def test_steps_sent_by_hand_outside_a_run_never_share_one(client):
     assert [(p["runId"], p["spanType"]) for p in pieces] == [("s2", "llm_call"), ("s2", "llm_call"), ("s2", "run_end")]
     assert pieces[0]["parentSpanId"] == pieces[1]["parentSpanId"] == pieces[2]["spanId"] and "isStreamChunk" not in pieces[2]
     assert len({llm["runId"], llm_root["runId"], job["runId"], "s2", "unknown"}) == 4
+
+
+def test_a_span_outside_a_run_ends_its_own_run(client):
+    @uncoil.observe(type="tool", client=client)
+    def search(query): return "hits"
+
+    with uncoil.span("converse", type="llm", input="q", client=client, model="gpt-4o-mini", input_tokens=5, output_tokens=2, metadata={"cacheReadInputTokens": 4}) as step:
+        search("docs")
+        step.set_output("hi")
+    tool, llm, root = client.sent
+    assert len({span["runId"] for span in client.sent}) == 1
+    assert (tool["parentSpanId"], llm["parentSpanId"]) == (llm["spanId"], root["spanId"]) and "parentSpanId" not in root
+    assert (llm["spanType"], root["spanType"], root["toolName"], root["input"], root["output"]) == ("llm", "run_end", "converse", "q", "hi")
+    assert (root["inputTokens"], root["outputTokens"], root["costUsd"], root["metadata"]) == (0, 0, 0, {"implicitRoot": True})
+    assert {span["traceName"] for span in client.sent} == {"converse"}
+
+    client.sent.clear()
+    search("docs")
+    assert [span["spanType"] for span in client.sent] == ["tool", "run_end"]
+
+
+def test_a_failed_span_outside_a_run_fails_its_run(client):
+    with pytest.raises(ValueError):
+        with uncoil.span("lookup", type="tool", client=client):
+            raise ValueError("boom")
+    step, root = client.sent
+    assert (step["spanType"], step["errorMessage"]) == ("tool", "boom")
+    assert (root["spanType"], root["errorType"], root["errorMessage"]) == ("error", "ValueError", "boom")
+
+
+def test_an_agent_step_outside_a_run_is_the_run_itself(client):
+    with uncoil.span("job", type="agent", client=client):
+        with uncoil.span("inner", client=client): pass
+    inner, job = client.sent
+    assert (job["spanType"], job["metadata"]["stepType"]) == ("run_end", "agent") and "parentSpanId" not in job
+    assert inner["parentSpanId"] == job["spanId"] and inner["runId"] == job["runId"]
+
+
+def test_an_error_without_a_message_is_recorded_by_its_name(client):
+    @uncoil.trace_agent(client=client)
+    def run():
+        with uncoil.span("lookup", type="tool", client=client):
+            raise TimeoutError()
+
+    with pytest.raises(TimeoutError):
+        run()
+    assert [(span["errorMessage"], span["output"]) for span in client.sent] == [("TimeoutError", "TimeoutError")] * 2
 
 
 def test_a_call_with_a_run_id_from_the_environment_joins_that_run(client, monkeypatch):

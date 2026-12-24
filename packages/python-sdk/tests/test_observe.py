@@ -34,7 +34,7 @@ def test_positional_call_records_a_list_of_arguments(client):
         return a + b
 
     assert add(2, 3) == 5
-    step = only_step(client)
+    step = client.sent[0]
     assert step["toolName"] == "add" and step["spanType"] == "tool"
     assert json.loads(step["input"]) == [2, 3]
     assert json.loads(step["output"]) == 5

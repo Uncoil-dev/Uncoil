@@ -88,11 +88,9 @@ class Observation:
         """Record tool_use blocks, whole in a reply and in pieces (start, then input_json_delta) in a stream."""
         calls = self.data["metadata"].setdefault("toolCalls", [])
         slots = self.__dict__.setdefault("_tool_slots", {})
-        if isinstance(result.get("content"), list):
-            for block in result["content"]:
-                block = _dict(block)
-                if block.get("type") == "tool_use":
-                    calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {})[:10000]))
+        whole = [block for block in map(_dict, result["content"]) if block.get("type") == "tool_use"] if isinstance(result.get("content"), list) else []
+        # A stream's final message repeats the calls that arrived in pieces.
+        if whole: calls[:] = [dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {})[:10000]) for block in whole]
         block = _dict(event.get("content_block") or {})
         if event.get("type") == "content_block_start" and block.get("type") == "tool_use":
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
@@ -146,7 +144,11 @@ class Observation:
         self.data["latencyMs"] = elapsed_ms(self.started, ended_at)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
         result = output if output is not None else self.calls if self.calls is not None else streamed
+        calls = self.data["metadata"].get("toolCalls")
+        if not result and calls: result = _called(calls, self.data["metadata"]["provider"])
         self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else result
+        if calls and self.options.get("capture_output") is False:
+            self.data["metadata"]["toolCalls"] = [{key: value for key, value in call.items() if key != "arguments"} for call in calls]
         self.data["metadata"]["cancelled"] = cancelled or reader_left
         if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.
@@ -171,7 +173,22 @@ class Observation:
             except Exception: pass
 
 
+def _called(calls, provider):
+    """The output of a reply that only calls tools, in the provider's own shape."""
+    def arguments(text):
+        try: return json.loads(text)
+        except ValueError: return text  # cut off, or never finished
+    kind, key = ("function_call", "args") if provider == "google" else ("tool_use", "input")
+    return [{"type": kind, "id": call["id"], "name": call["name"], key: arguments(call["arguments"] or "{}")} for call in calls]
+
+
+def _stands_in_for(attribute):
+    """`isinstance` sees the class of the wrapped object: frameworks check it before they use a client or a stream."""
+    return property(lambda self: object.__getattribute__(self, attribute).__class__)
+
+
 class _Stream:
+    __class__ = _stands_in_for("raw")
     def __init__(self, raw, observation): self.raw, self.observation, self.reader = raw, observation, None
     def __getattr__(self, key):
         if key == "text_stream":
@@ -276,6 +293,7 @@ def _message_text(message):
 
 
 class _StreamManager:
+    __class__ = _stands_in_for("raw")
     def __init__(self, raw, observation): self.raw, self.observation = raw, observation
     def __enter__(self):
         try: return _Stream(self.raw.__enter__(), self.observation)
@@ -298,6 +316,7 @@ class _StreamManager:
 class _HelperStreamManager:
     """The manager an OpenAI `.stream()` helper returns. The caller gets OpenAI's own stream object; the request behind
     it is what is recorded, and leaving the block ends that record when the stream was not read to its end."""
+    __class__ = _stands_in_for("raw")
     def __init__(self, raw, observed): self.raw, self.observed = raw, observed
     def __getattr__(self, key): return getattr(self.raw, key)
     def _end(self, error, tb):
@@ -532,6 +551,7 @@ def _traced_stream_helper(provider, path, resource, helper, args, kwargs, option
 
 
 class _ClientProxy:
+    __class__ = _stands_in_for("_target")
     def __init__(self, target, provider, options, path="", cache=None, label=None):
         self._target, self._provider, self._options, self._path, self._label = target, provider, options, path, label
         self._cache = cache if cache is not None else {}
@@ -548,7 +568,7 @@ class _ClientProxy:
         full_path = self._path + ("." if self._path else "") + key
         # OpenAI also offers the chat helpers under `client.beta.chat`, where they started.
         path = full_path[len("beta."):] if self._provider == "openai" and (full_path + ".").startswith("beta.chat.") else full_path
-        allowed = ("chat.completions.create", "chat.completions.parse", "chat.completions.stream", "responses.create", "responses.parse", "responses.stream", "embeddings.create", "chat.completions.with_raw_response.create", "responses.with_raw_response.create", "embeddings.with_raw_response.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream", "messages.with_raw_response.create", "beta.messages.with_raw_response.create")
+        allowed = ("chat.completions.create", "chat.completions.parse", "chat.completions.stream", "responses.create", "responses.parse", "responses.stream", "embeddings.create", "chat.completions.with_raw_response.create", "responses.with_raw_response.create", "embeddings.with_raw_response.create") if self._provider == "openai" else ("messages.create", "messages.parse", "messages.stream", "beta.messages.create", "beta.messages.parse", "beta.messages.stream", "messages.with_raw_response.create", "beta.messages.with_raw_response.create")
         if path in allowed and callable(value):
             def call(*args, **kwargs):
                 token = _inside_wrapped.set(True)
@@ -558,6 +578,13 @@ class _ClientProxy:
                     return _traced_call(self._provider, path, value, args, kwargs, self._options, self._label, resource=self._target)
                 finally: _inside_wrapped.reset(token)
             return call
+        if not self._path and key in ("with_options", "copy") and callable(value):
+            return lambda *args, **kwargs: _ClientProxy(value(*args, **kwargs), self._provider, self._options, label=self._label)
+        if self._provider == "anthropic" and path in ("beta.messages.tool_runner", "beta.messages.thread") and callable(value):
+            # These make their own requests later, through the client of the object they are called on.
+            recorded = copy.copy(self._target)
+            recorded._client = _ClientProxy(self._target._client, self._provider, self._options)
+            return getattr(recorded, key)
         if path in ("chat", "chat.completions", "chat.completions.with_raw_response", "responses", "responses.with_raw_response", "embeddings", "embeddings.with_raw_response", "messages", "messages.with_raw_response", "beta", "beta.messages", "beta.messages.with_raw_response"):
             if full_path not in self._cache: self._cache[full_path] = _ClientProxy(value, self._provider, self._options, full_path, self._cache, self._label)
             return self._cache[full_path]

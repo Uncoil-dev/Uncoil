@@ -807,7 +807,7 @@ class TestHowTheRunEnds:
             with uncoil.span("step", client=client):
                 client.orchestrate(self.policy(), self.call(*BOTH), "gpt-4o")
 
-        assert self.types(sent(in_a_bare_step)) == ["llm_call", "error", "span"]
+        assert self.types(sent(in_a_bare_step)) == ["llm_call", "llm_call", "error"]
 
     def test_a_cap_after_a_failure_fails_a_run_with_a_given_id(self, sent):
         policy = self.policy(enforcement_mode="enforce", max_cost_per_run=0.1)

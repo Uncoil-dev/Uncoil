@@ -1009,6 +1009,11 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
+    def _masked(self, value: Any) -> str:
+        """Text to send: without obvious secrets and image data, cut to size, and passed through the caller's own redaction."""
+        text = _payload(value)
+        return self._redactor(text) if self._redactor and text else text
+
     def _ingest_alone(self, span: Dict[str, Any]):
         # The pieces of one stream share their step id, so that id keeps them in one run. The final piece closes it.
         stream_id = span.get("spanId") if span.get("isStreamChunk") else None
@@ -1022,10 +1027,13 @@ class UncoilClient:
         self.ingest(**{**own, "parentSpanId": root_id})
         if stream_id and not span.get("streamFinal"):
             return
+        self._end_alone(own, root_id)
+
+    def _end_alone(self, span: Dict[str, Any], root_id: str):
+        """Send the root that ends the run of a step recorded outside any run."""
+        own = {key: value for key, value in span.items() if key not in ("parentSpanId", "promptVersionId", "isStreamChunk", "streamSequence", "streamFinal")}
         failed = span.get("errorType") or span.get("errorMessage")
-        for key in ("parentSpanId", "promptVersionId", "isStreamChunk", "streamSequence", "streamFinal"):
-            own.pop(key, None)
-        self.ingest(**{**own, "spanId": root_id, "spanType": "error" if failed else "run_end", "toolName": name, "costUsd": 0, "inputTokens": 0, "outputTokens": 0, "metadata": {"implicitRoot": True}})
+        self.ingest(**{**own, "spanId": root_id, "spanType": "error" if failed else "run_end", "toolName": span["traceName"], "costUsd": 0, "inputTokens": 0, "outputTokens": 0, "metadata": {"implicitRoot": True}})
 
     def ingest(self, **kwargs):
         """Send one step. Outside any run, and without a ``runId``, it becomes a run of its own that is closed right away,
@@ -1059,11 +1067,13 @@ class UncoilClient:
                     if images:
                         span["input"] = scanned
                         span["attachments"] = [*(span.get("attachments") or []), *images]
+                calls = (span.get("metadata") or {}).get("toolCalls")
+                if isinstance(calls, list):
+                    # The arguments of a tool call are model-written content, like the output.
+                    span["metadata"] = {**span["metadata"], "toolCalls": [{**call, "arguments": self._masked(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls]}
                 for key in ("input", "output", "errorMessage"):
                     if key in span:
-                        span[key] = _payload(span[key])
-                        if self._redactor and span[key]:
-                            span[key] = self._redactor(span[key])
+                        span[key] = self._masked(span[key])
             except Exception as error:
                 # A failing redaction hook must not break the caller's agent or let unredacted text through.
                 content_ok = False
@@ -1617,7 +1627,8 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             raise
     current = Span(name, type, input, metadata)
     if fields: current.set(**fields)
-    if not run_id and current_run_id() == "unknown":
+    alone = not run_id and current_run_id() == "unknown"
+    if alone:
         run_id = str(uuid.uuid4())
     # Set for every step: the step around this one may end first, when the garbage collector closes an abandoned generator.
     step_run = run_id or current_run_id()
@@ -1643,7 +1654,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     step_client = _client(client)
     if _current_span.get() is None: current.sender = step_client
     client_token = _current_client.set(step_client)
-    trace_name = name if root else _current_trace.get()
+    trace_name = name if root or alone else _current_trace.get()
     trace_token = _current_trace.set(trace_name)
     span_token = _current_span.set(current.id)
     limit_token = open_limit(max_steps) if root else None
@@ -1675,20 +1686,26 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         raise
     finally:
         restore(_current_span, span_token, current.id)
+        # Outside any run nothing else ends this step's run. An agent or plain step is the run itself. A model or tool step
+        # keeps its type and what it used, so it gets a root of its own.
+        closes_run = root or alone and current.span_type in ("agent", "span") and not current.fields
+        root_id = str(uuid.uuid4()) if alone and not closes_run else None
+        message = "" if error is None else str(error) or error.__class__.__name__
         payload: Dict[str, Any] = {
             "spanId": current.id, "spanType": current.span_type, "toolName": current.name,
-            "input": current.input, "output": current.output if error is None else str(error),
+            "input": current.input, "output": current.output if error is None else message,
             "latencyMs": elapsed_ms(started), "costUsd": 0,
             "createdAt": datetime.fromtimestamp(started, timezone.utc).isoformat().replace("+00:00", "Z"), "metadata": current.metadata,
             **current.fields,
         }
-        if root:
+        if root_id: payload["parentSpanId"] = root_id
+        if closes_run:
             # The root closes the run: run_end or error is what marks a run completed or failed.
             payload["spanType"] = "error" if error is not None else "run_end"
             payload["metadata"] = {**current.metadata, "stepType": current.span_type}
         if error is not None:
             payload["errorType"] = error.__class__.__name__
-            payload["errorMessage"] = _payload(str(error))
+            payload["errorMessage"] = _payload(message)
             payload["metadata"] = with_error_code(payload["metadata"], error)
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
@@ -1698,6 +1715,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             _client(client)._announce_finished_run(current_run_id())
         try:
             _client(client).ingest(**payload)
+            if root_id: _client(client)._end_alone({**payload, "traceName": trace_name}, root_id)
         finally:
             if deadline is not None:
                 deadline.cancel()

@@ -2,10 +2,11 @@
 
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { BudgetForm } from "./budget-form";
 import { EmptyState } from "../empty/empty-state";
 import { SampleBudgets } from "../empty/samples";
@@ -15,7 +16,7 @@ const LABELS = { ok: "ON TRACK", warning: "WARNING", over: "OVER" } as const;
 const usd = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export function BudgetsPanel({ projectId }: { projectId: string }) {
-  const data = useQuery(api.budgets.overview, { projectId: projectId as Id<"projects"> });
+  const { data, refresh } = useRefreshedQuery(api.budgets.overview, { projectId: projectId as Id<"projects"> }, [projectId]);
   const setEnabled = useMutation(api.budgets.setEnabled);
   const remove = useMutation(api.budgets.remove);
   const { data: session } = authClient.useSession();
@@ -69,9 +70,9 @@ export function BudgetsPanel({ projectId }: { projectId: string }) {
                   <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B7380]">
                     <span className="font-mono">{[budget.emailTo.length ? `✉ ${budget.emailTo.length}` : "", budget.hasSlack ? "Slack" : "", budget.hasWebhook ? "Webhook" : ""].filter(Boolean).join(" · ")}</span>
                     {confirming === budget._id ? (
-                      <span className="flex gap-1.5"><button type="button" onClick={() => { void remove({ budgetId: budget._id }); setConfirming(null); }} className="h-6 border border-[#FF6B6B] px-2 text-[11px] text-[#FF8A8A]">Delete {budget.name}?</button><button type="button" onClick={() => setConfirming(null)} className={button}>Keep</button></span>
+                      <span className="flex gap-1.5"><button type="button" onClick={() => { void remove({ budgetId: budget._id }).finally(refresh); setConfirming(null); }} className="h-6 border border-[#FF6B6B] px-2 text-[11px] text-[#FF8A8A]">Delete {budget.name}?</button><button type="button" onClick={() => setConfirming(null)} className={button}>Keep</button></span>
                     ) : (
-                      <span className="flex gap-1.5"><button type="button" onClick={() => void setEnabled({ budgetId: budget._id, enabled: !budget.enabled })} aria-label={`${budget.enabled ? "Pause" : "Resume"} ${budget.name}`} className={button}>{budget.enabled ? "Pause" : "Resume"}</button><button type="button" onClick={() => setConfirming(budget._id)} aria-label={`Delete ${budget.name}`} className={button}>Delete</button></span>
+                      <span className="flex gap-1.5"><button type="button" onClick={() => void setEnabled({ budgetId: budget._id, enabled: !budget.enabled }).finally(refresh)} aria-label={`${budget.enabled ? "Pause" : "Resume"} ${budget.name}`} className={button}>{budget.enabled ? "Pause" : "Resume"}</button><button type="button" onClick={() => setConfirming(budget._id)} aria-label={`Delete ${budget.name}`} className={button}>Delete</button></span>
                     )}
                   </div>
                 </article>
@@ -80,7 +81,7 @@ export function BudgetsPanel({ projectId }: { projectId: string }) {
           </div>
         </>
       )}
-      {creating ? <BudgetForm projectId={projectId} defaultEmail={session?.user?.email ?? ""} onClose={() => setCreating(false)} /> : null}
+      {creating ? <BudgetForm projectId={projectId} defaultEmail={session?.user?.email ?? ""} onClose={() => { setCreating(false); refresh(); }} /> : null}
     </div>
   );
 }

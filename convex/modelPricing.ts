@@ -35,6 +35,7 @@ export const SUGGESTED_PRICES: ModelPrice[] = [
   { pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 },
   { pattern: "claude-fable-5-2", inputPerM: 8, outputPerM: 40 },
   { pattern: "claude-fable-5", inputPerM: 10, outputPerM: 50 },
+  { pattern: "claude-opus-5-6", inputPerM: 4, outputPerM: 20 },
   { pattern: "claude-opus-5-5", inputPerM: 4, outputPerM: 20 },
   { pattern: "claude-opus-5", inputPerM: 5, outputPerM: 25 },
   { pattern: "claude-sonnet-5", inputPerM: 2, outputPerM: 10 },
@@ -49,6 +50,17 @@ export const SUGGESTED_PRICES: ModelPrice[] = [
   { pattern: "gemini-3.5-flash-lite", inputPerM: 0.3, outputPerM: 2.5 },
   { pattern: "gemini-2.5-flash-lite", inputPerM: 0.1, outputPerM: 0.4 },
 ];
+
+/** Announced changes to the suggested prices. Google gives no time zone, so the change starts when the Gemini API's day does: midnight Pacific. */
+const SUGGESTED_CHANGES = [{ pattern: "gemini-3.8-flash", from: Date.parse("2027-01-01T00:00:00-08:00"), inputPerM: 1.5, outputPerM: 7.5 }];
+
+/** The suggested prices that apply at that moment. */
+export function suggestedPricesAt(at: number): ModelPrice[] {
+  return SUGGESTED_PRICES.map((price) => {
+    const change = SUGGESTED_CHANGES.find((item) => item.pattern === price.pattern && at >= item.from);
+    return change ? { pattern: price.pattern, inputPerM: change.inputPerM, outputPerM: change.outputPerM } : price;
+  });
+}
 
 /** Reads a price typed into a text field. A blank field is NaN (so the list check flags it) instead of Number("")'s silent 0, which would save the model as free. */
 export function parsePriceInput(text: string): number {
@@ -107,6 +119,11 @@ export function idCandidates(modelId: string | undefined): string[] {
   for (const candidate of [...candidates]) {
     const bare = candidate.replace(BEDROCK_PREFIX, "");
     if (bare !== candidate && bare) candidates.push(bare);
+  }
+  // Gateways such as OpenRouter write Claude versions with a dot ("claude-haiku-4.5") where Anthropic uses a dash.
+  for (const candidate of [...candidates]) {
+    const dashed = candidate.replace(/^(claude-(?:[a-z]+-)?\d+)\.(\d+)/, "$1-$2");
+    if (dashed !== candidate) candidates.push(dashed);
   }
   return candidates;
 }

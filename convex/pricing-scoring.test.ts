@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
-import { LIST_PRICES } from "../src/lib/list-prices.ts";
+import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, suggestedPricesAt, withCostSource, type ModelPrice } from "./modelPricing.ts";
+import { listPricesAt } from "../src/lib/list-prices.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
+const LIST_PRICES = listPricesAt("2026-12-24T00:00:00Z");
 const price = (pattern: string, inputPerM = 1, outputPerM = 2): ModelPrice => ({ pattern, inputPerM, outputPerM });
 
 test("checkPrices accepts a valid list and the suggested prices", () => {
@@ -122,6 +123,39 @@ test("list prices carry cache rates: listed cache reads, and Anthropic cache wri
   assert.equal(sonnet?.cacheWritePerM, sonnet!.inputPerM * 1.25);
   assert.ok(sonnet?.cacheReadPerM !== undefined && sonnet.cacheReadPerM < sonnet.inputPerM);
   assert.equal(findListPrice("gpt-4o", LIST_PRICES)?.cacheWritePerM, undefined);
+});
+
+test("a step is priced at the list price of the moment it ran, also when it arrives after a price change", () => {
+  const cost = (modelId: string, at: string) => resolveCost(undefined, modelId, 1_000_000, 1_000_000, undefined, listPricesAt(at), false, { read: 500_000, write: 0 }).costUsd;
+  for (const model of ["gemini-3.8-flash", "google/gemini-3.6-flash"]) {
+    assert.equal(cost(model, "2027-01-01T07:59:59.999Z"), 0.375 + 0.0375 + 3.75);
+    assert.equal(cost(model, "2027-01-01T08:00:00.000Z"), 0.75 + 0.075 + 7.5);
+  }
+  assert.equal(cost("gpt-4o", "2026-12-24T00:00:00Z"), cost("gpt-4o", "2027-02-01T00:00:00Z"));
+});
+
+test("suggested prices agree with the list prices before and after an announced change", () => {
+  for (const at of ["2027-01-01T07:59:59.999Z", "2027-01-01T08:00:00.000Z"]) {
+    const list = new Map(listPricesAt(at).map((item) => [item.pattern, item]));
+    for (const item of suggestedPricesAt(Date.parse(at))) {
+      const listed = list.get(item.pattern);
+      if (listed) assert.deepEqual([item.pattern, item.inputPerM, item.outputPerM], [listed.pattern, listed.inputPerM, listed.outputPerM]);
+    }
+  }
+  assert.equal(findPrice("gemini-3.8-flash", suggestedPricesAt(Date.parse("2027-01-02")))?.note, undefined);
+});
+
+test("Claude versions written with a dot get their own model's price, and an unlisted version gets none", () => {
+  const claude = LIST_PRICES.filter((item) => item.pattern.startsWith("claude-"));
+  assert.ok(claude.length > 10);
+  for (const { pattern } of claude) {
+    const dotted = `anthropic/${pattern.replace(/-(\d)-(\d)$/, "-$1.$2")}`;
+    assert.equal(findListPrice(dotted, LIST_PRICES)?.pattern, pattern);
+    assert.equal(findPrice(dotted, LIST_PRICES)?.pattern, pattern);
+  }
+  assert.equal(findListPrice("anthropic/claude-haiku-4.5-20251001", LIST_PRICES)?.pattern, "claude-haiku-4-5");
+  assert.equal(findPrice("anthropic/claude-3.5-sonnet", [price("claude-3-5-sonnet")])?.pattern, "claude-3-5-sonnet");
+  for (const unlisted of ["claude-haiku-4.6", "claude-opus-4.55", "claude-opus-5.9", "gpt-5.7", "gemini-2.6-flash"]) assert.equal(findListPrice(unlisted, LIST_PRICES), null, unlisted);
 });
 
 test("findListPrice takes date and version tags but never prices a newer model as an older one", () => {

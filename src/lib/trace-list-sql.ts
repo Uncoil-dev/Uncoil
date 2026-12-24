@@ -42,14 +42,22 @@ export const INTERNAL_PROMPT_PATTERN = "(generate|write|create|come up with|sugg
 /** A step the app marked as internal in its metadata, or whose prompt looks like a side call. */
 export const INTERNAL_CALL = `(JSONExtractBool(metadata, 'internal') OR match(lower(substring(input, 1, 400)), '${INTERNAL_PROMPT_PATTERN.replace(/\\/g, "\\\\")}'))`;
 
+/** Metadata key that keeps the milliseconds of a step's start, because the spans table stores createdAt in whole seconds. */
+export const START_MS = "uncoil.start_ms";
+/** Milliseconds within the second; 0 for steps stored without them. Reads the metadata column, so keep it out of lean queries. */
+export const START_MS_EXPR = `JSONExtractUInt(metadata, '${START_MS}')`;
+/** Sort key that puts a run's steps in the order they started. */
+export const STEP_ORDER = `tuple(createdAt, ${START_MS_EXPR}, spanId)`;
+
 /**
  * The spans that match `where`, each stored step once. The same span can be stored twice: the SDKs resend spans
  * they kept on disk after a crash, and a queue retry can repeat an insert that already landed. Ingest skips a span it
  * saw in the last day, but not while Redis is down, so cost, token and step totals read one copy. The identity is the
  * one the ingest check uses. The result is named spans, so columns written as spans.modelId still resolve.
+ * `columns` can add a value worked out per step, so a long text column does not have to travel further than this query.
  */
-export function uniqueSpans(where: string) {
-  return `(SELECT * FROM spans WHERE ${where} LIMIT 1 BY runId, spanId, streamSequence, createdAt) AS spans`;
+export function uniqueSpans(where: string, columns = "*") {
+  return `(SELECT ${columns} FROM spans WHERE ${where} LIMIT 1 BY runId, spanId, streamSequence, createdAt) AS spans`;
 }
 
 /**

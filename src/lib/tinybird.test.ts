@@ -456,6 +456,20 @@ test("subsecond step order survives whole-second storage for single and batch in
   assert.equal(JSON.parse(String(spans[0].metadata)).source, "test");
 });
 
+test("steps of the same millisecond show a parent before its children", async () => {
+  const row = (spanId: string, parentSpanId: string) => ({ spanId, parentSpanId, runId: "r", createdAt: "2026-01-01 12:00:00", metadata: '{"uncoil.start_ms":42}' });
+  // Broken data may hold two steps that name each other as parent; they must still come back once each.
+  reply = () => Response.json({ data: [row("a-leaf", "m-tool"), row("m-tool", "z-root"), row("z-root", ""), row("loop1", "loop2"), row("loop2", "loop1")] });
+  const ids = (await getSpansForRun("r", "p")).map((span) => span.spanId);
+  assert.deepEqual(ids.filter((id) => !id.startsWith("loop")), ["z-root", "m-tool", "a-leaf"]);
+  assert.equal(ids.length, 5);
+});
+
+test("a data export gives each step its exact start time and leaves out the storage key", async () => {
+  reply = () => Response.json({ data: [{ spanId: "s1", createdAt: "2026-01-01 12:00:00", metadata: '{"custom":7,"uncoil.start_ms":42}' }] });
+  assert.deepEqual(await exportAnalyticsPage("spans", "p", 0), [{ spanId: "s1", createdAt: "2026-01-01 12:00:00.042", metadata: '{"custom":7}' }]);
+});
+
 test("client metadata cannot override span timing or leak the storage key", async () => {
   const { ingestSpan, metadataKey } = await import("./tinybird.ts");
   assert.equal(metadataKey("uncoil.start_ms"), null);

@@ -72,6 +72,43 @@ def test_openai_stream_usage_and_close():
     assert len(llms(recorder))==2
     raw.close()
 
+def usage_transport(bodies):
+    """Answers like OpenAI: with counts asked for, `usage` is null on each chunk and one more chunk without choices has them."""
+    def answer(request):
+        bodies.append(json.loads(request.content)); text,usage=chat_events()
+        asked=(bodies[-1].get('stream_options') or {}).get('include_usage')
+        return httpx.Response(200,content=sse([dict(text,usage=None),usage] if asked else [text]),headers={'content-type':'text/event-stream'},request=request)
+    return httpx.MockTransport(answer)
+
+@pytest.mark.parametrize('setup',['wrap','init'])
+@pytest.mark.parametrize('own',[{},dict(stream_options=dict(include_usage=False)),dict(stream_options=dict(include_usage=True)),dict(stream_options=dict(include_obfuscation=False))])
+def test_openai_stream_gives_the_caller_the_same_chunks_as_without_uncoil(setup,own):
+    recorder=Recorder(); bodies=[]; raw=OpenAI(api_key='test',http_client=httpx.Client(transport=usage_transport(bodies)))
+    ask=lambda client: [chunk.to_dict() for chunk in client.chat.completions.create(model='test-model',messages=[],stream=True,**own)]
+    plain=ask(raw); client=set_up(setup,raw,recorder)
+    assert ask(client)==plain
+    wanted=(own.get('stream_options') or {}).get('include_usage')
+    assert len(plain)==(2 if wanted else 1) and bodies[1].get('stream_options')==(own['stream_options'] if wanted is not None else {**own.get('stream_options',{}),'include_usage':True})
+    assert llms(recorder)[0].get('inputTokens')==(None if wanted is False else 8)
+
+@pytest.mark.asyncio
+async def test_async_openai_stream_gives_the_caller_the_same_chunks_as_without_uncoil():
+    recorder=Recorder(); raw=AsyncOpenAI(api_key='test',http_client=httpx.AsyncClient(transport=usage_transport([])))
+    async def ask(client): return [chunk.to_dict() async for chunk in await client.chat.completions.create(model='test-model',messages=[],stream=True)]
+    assert await ask(raw)==await ask(uncoil.wrap_openai(raw,client=recorder))
+    assert llms(recorder)[0]['inputTokens']==8
+
+@pytest.mark.parametrize('setup',['wrap','init'])
+@pytest.mark.parametrize('kind',['with_raw_response','with_streaming_response'])
+def test_the_bytes_of_a_raw_openai_stream_are_the_same_as_without_uncoil(setup,kind):
+    recorder=Recorder(); bodies=[]; raw=OpenAI(api_key='test',http_client=httpx.Client(transport=usage_transport(bodies)))
+    def ask(client):
+        reply=getattr(client.chat.completions,kind).create(model='test-model',messages=[],stream=True)
+        if kind=='with_raw_response': return reply.http_response.read()
+        with reply as body: return body.read()
+    plain=ask(raw)
+    assert ask(set_up(setup,raw,recorder))==plain and bodies[0]==bodies[1]
+
 def test_openai_stream_records_tool_call_arguments():
     chunk=lambda calls,reason=None: dict(id='a',object='chat.completion.chunk',created=1,model='test-model',choices=[dict(index=0,delta=dict(tool_calls=calls),finish_reason=reason)])
     events=[chunk([dict(index=0,id='call_1',type='function',function=dict(name='lookup',arguments=''))]),chunk([dict(index=0,function=dict(arguments='{"city":'))]),chunk([dict(index=0,function=dict(arguments='"Oslo"}'))],'tool_calls')]

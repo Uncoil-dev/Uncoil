@@ -471,8 +471,9 @@ traced too, and you still get the raw response back. With `uncoil.init()`, `with
 and streams behind either are recorded as you read what `.parse()` returns. Other convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.
 
 For chat streams Uncoil asks the provider for token counts (`stream_options`). If the provider refuses that option, the call is
-sent once more exactly as you wrote it and recorded without tokens. A plain `create(stream=True)` hands you the extra last chunk
-with the counts, and its `choices` list is empty, so check `chunk.choices` before you read `chunk.choices[0]`.
+sent once more exactly as you wrote it and recorded without tokens. You get the same chunks as without Uncoil: the extra last
+chunk with the counts only reaches you when you ask for it with `stream_options={"include_usage": True}`. Nothing is added to
+calls through `with_raw_response` or `with_streaming_response`, so a stream there has token counts when you ask for them.
 
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and

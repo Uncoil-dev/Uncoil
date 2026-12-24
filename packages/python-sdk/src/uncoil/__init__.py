@@ -105,7 +105,9 @@ class UncoilError(ValueError):
 
 _PII_PATTERNS = [
     re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
-    re.compile(r"(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b"),
+    # A plus sign and 9 to 15 digits is a phone number in any grouping. Without the plus sign it can be an order number, so
+    # then only the usual groups count.
+    re.compile(r"(?<![\w.+])\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}(?!\w)|(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b"),
 ]
 
 

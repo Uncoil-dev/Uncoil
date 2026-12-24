@@ -309,3 +309,15 @@ def test_ordinary_ids_near_provider_prefixes_are_left_alone():
     ordinary = ["task_AIza" + "x" * 35, "AIza" + "x" * 36, "AIza-short-id", "xoxb-short", "npm_" + "z9Y8" * 10]
     text = json.dumps({"ids": ordinary})
     assert _payload(text) == text
+
+
+@pytest.mark.parametrize("text, masked", [
+    ("call +47 912 34 567 now", "call [redacted] now"),
+    ('{"to": "+4791234567"}', '{"to": "[redacted]"}'),
+    ("+44 20 7946 0958 or (+47) 91 23 45 67", "[redacted] or ([redacted]"),
+    ("+1 (415) 555-0100", "[redacted]"),
+    ("order 912 34 567, ref 4791234567, ORD-2026-0012345", "order 912 34 567, ref 4791234567, ORD-2026-0012345"),
+    ("balance +1234567.50, change +12 345, id a+4791234567", "balance +1234567.50, change +12 345, id a+4791234567"),
+])
+def test_a_number_with_a_country_code_is_masked_however_it_is_grouped(text, masked):
+    assert uncoil.build_redactor()(text) == masked

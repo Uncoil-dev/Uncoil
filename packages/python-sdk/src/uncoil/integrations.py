@@ -219,7 +219,7 @@ class _Stream:
         try:
             for value in self.raw:
                 self.observation.collect(value)
-                if self.observation.hide_usage and _is_usage_only(value): continue
+                if self.observation.hide_usage and _only_for_us(value): continue
                 yield value
             complete = True
         except GeneratorExit: raise
@@ -234,7 +234,7 @@ class _Stream:
         try:
             async for value in self.raw:
                 self.observation.collect(value)
-                if self.observation.hide_usage and _is_usage_only(value): continue
+                if self.observation.hide_usage and _only_for_us(value): continue
                 yield value
             complete = True
         except GeneratorExit: raise
@@ -336,9 +336,13 @@ class _HelperStreamManager:
         return await self.raw.__aexit__(typ, error, tb)
 
 
-def _is_usage_only(chunk):
-    """True for the extra last chunk a chat stream gets when usage is asked for: token counts and no choices."""
-    return getattr(chunk, "choices", None) == [] and getattr(chunk, "usage", None) is not None
+def _only_for_us(chunk):
+    """True for the extra last chunk a chat stream gets when usage is asked for: token counts and no choices. The caller did
+    not ask, and code that reads `choices[0]` of every chunk fails on it. The other chunks lose the empty `usage` they get."""
+    if getattr(chunk, "usage", None) is not None: return getattr(chunk, "choices", None) == []
+    fields = getattr(chunk, "model_fields_set", None)
+    if isinstance(fields, set): fields.discard("usage")
+    return False
 
 
 def _is_raw_response(result):
@@ -480,12 +484,13 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
     params = {key: item for key, item in kwargs.items() if type(item).__name__ not in ("Omit", "NotGiven")}
     hide_usage = False
     own_params = None  # The caller's request, kept while it can be sent again without the option added here.
+    # The caller can read the bytes of a raw response, where nothing can be hidden, so nothing is added to that request.
+    raw = "with_raw_response" in path or "X-Stainless-Raw-Response" in (params.get("extra_headers") or {})
     usage_key = _usage_key(resource, params.get("model"))
-    if provider == "openai" and path.startswith("chat.") and params.get("stream") and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage:
+    if provider == "openai" and path.startswith("chat.") and params.get("stream") and not raw and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage:
         if not params.get("stream_options"): own_params = dict(params)
         params["stream_options"] = dict(params.get("stream_options") or {}, include_usage=True)
-        # The `.stream()` helpers turn each chunk into events, so the usage chunk the caller did not ask for stays out of them.
-        hide_usage = "X-Stainless-Helper-Method" in (params.get("extra_headers") or {})
+        hide_usage = True
     input_data = params.get("messages", params.get("input", ""))
     if params.get("system"): input_data = [dict(role="system", content=params["system"])] + list(params.get("messages", []))
     if params.get("instructions"): input_data = dict(instructions=params["instructions"], input=params.get("input"))

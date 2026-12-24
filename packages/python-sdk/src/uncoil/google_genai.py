@@ -2,6 +2,7 @@
 import inspect
 import json
 import time
+import warnings
 from typing import Any
 from .integrations import Observation, _dict
 
@@ -142,6 +143,21 @@ class _GoogleProxy:
         return value
 
 
+def _can_record(provider_client):
+    # `aio` is only read when `models` has no generate_content, so a normal client is not asked for more than it needs.
+    return (hasattr(getattr(provider_client, "models", None), "generate_content")
+            or hasattr(getattr(getattr(provider_client, "aio", None), "models", None), "generate_content"))
+
+
 def wrap_google_genai(provider_client: Any, **options: Any) -> Any:
     """Wrap a `google.genai.Client`: `client.models` and `client.aio.models` record generate_content and generate_content_stream."""
-    return provider_client if isinstance(provider_client, _GoogleProxy) else _GoogleProxy(provider_client, options)
+    if isinstance(provider_client, _GoogleProxy):
+        return provider_client
+    if not _can_record(provider_client):
+        warnings.warn(
+            "uncoil.wrap_google_genai() records nothing for this object: it needs a google.genai.Client. "
+            "The older google-generativeai package (genai.GenerativeModel) is not supported. Move to google-genai, "
+            'or record each call with uncoil.span(..., type="llm"): https://uncoil.dev/docs/python',
+            stacklevel=2,
+        )
+    return _GoogleProxy(provider_client, options)

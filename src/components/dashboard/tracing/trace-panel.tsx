@@ -635,7 +635,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       </div>
 
       {firstError ? (
-        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#5A2A2A] bg-[#1E1314] px-3 py-2 text-xs">
+        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#5A2A2A] bg-[#1E1314] px-3 py-2 text-xs [overflow-wrap:anywhere]">
           <span className="rounded bg-[#3A1C1F] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#FF8A8A]">{firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
           <span className="font-medium text-[#FFB4B4]">{spanName(firstError)}</span>
           {firstError.errorType ? <span className="font-mono text-[#FF8A8A]">{firstError.errorType}</span> : null}
@@ -784,7 +784,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
       </div>
       {retiredNote ? <p className="-mt-2 text-xs text-[#8B93A1]">{retiredNote}</p> : null}
       {failed ? (
-        <div role="alert" className="rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm">
+        <div role="alert" className="min-w-0 rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm [overflow-wrap:anywhere]">
           <p className="font-medium text-[#FF8A8A]">{hidden ? hidden.label : span.errorType || "Error"}{span.timedOut ? " · timed out" : ""}</p>
           {span.errorMessage ? <p className="mt-1 text-[#E6C3C3]">{span.errorMessage}</p> : hidden?.note ? <p className="mt-1 text-[#C9A0A0]">{hidden.note}</p> : null}
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}

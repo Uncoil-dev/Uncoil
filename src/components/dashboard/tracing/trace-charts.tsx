@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { fillBuckets } from "@/lib/time-series";
 import { ActivityCalendar } from "./activity-calendar";
 import { compactNumber, formatCost, formatDuration } from "./format";
 
@@ -19,17 +20,6 @@ const BLUE = "#8AB4FF";
 const GRAY = "#8B93A1";
 const MAX_BAR = 28;
 const MARGIN = { left: 50, right: 8, top: 8, bottom: 22 };
-
-const bucketStart = (bucket: ChartBucket) => Date.parse(bucket.bucket.replace(" ", "T") + "Z");
-
-/** Every bucket across the range, including empty ones, so a quiet hour shows as a gap instead of being skipped. */
-function fillBuckets(histogram: Histogram, range?: { from: number; to: number }): Point[] {
-  const step = histogram.bucketSeconds * 1000;
-  const byStart = new Map(histogram.buckets.map((bucket) => [bucketStart(bucket), bucket]));
-  const starts = new Set(byStart.keys());
-  if (range) for (let at = Math.floor(range.from / step) * step; at <= range.to && starts.size < 500; at += step) starts.add(at);
-  return [...starts].sort((a, b) => a - b).map((start) => ({ start, data: byStart.get(start) ?? null }));
-}
 
 function niceMax(value: number) {
   if (!(value > 0)) return 1;

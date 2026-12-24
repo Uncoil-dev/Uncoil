@@ -20,6 +20,8 @@ export type GroupRow = {
   others: number; other: string; environment: string; topModel: string;
   /** Rule-based labels such as "Possible frustration" (sessions only). */
   labels: string[];
+  /** Which runs failed (true), oldest first. Set where the page draws one square per run. */
+  outcomes?: boolean[];
 };
 
 export type GroupStats = { groups: number; runs: number; failedRuns: number; groupsWithErrors: number; totalCostUsd: number; tokens: number };
@@ -104,6 +106,17 @@ function cleanRow(row: Record<string, unknown>): GroupRow {
   };
 }
 
+/** For each of these groups, whether each of its runs failed, in the order the runs started. */
+async function runOutcomes(projectId: string, kind: GroupKind, filters: ScopeFilters, failed: string, ids: string[]) {
+  const identity = `${KEYS[kind].key} IN (${ids.map((id) => `'${sqlString(id)}'`).join(",")})`;
+  const rows = await tinybirdRows<{ id: string; outcomes: unknown[] }>(`
+    SELECT id, arrayMap(run -> run.3, arraySort(groupArray((startedAt, runId, isFailed)))) AS outcomes
+    FROM (SELECT ${KEYS[kind].key} AS id, runId, min(createdAt) AS startedAt, ${failed} AS isFailed
+      FROM ${groupSpans(projectId, kind, filters, identity)} GROUP BY id, runId) AS groupRuns
+    GROUP BY id`);
+  return new Map(rows.map((row) => [String(row.id), (row.outcomes ?? []).map((value) => num(value) === 1)]));
+}
+
 /** One page of sessions or users, the totals over every match (not just the page), and the environments to filter by. */
 export async function listGroups(projectId: string, kind: GroupKind, filters: GroupFilters) {
   const failed = failedCondition(projectId, filters);
@@ -135,7 +148,12 @@ export async function listGroups(projectId: string, kind: GroupKind, filters: Gr
     groups: num(first.groups), runs: num(first.sumRuns), failedRuns: num(first.sumFailedRuns),
     groupsWithErrors: num(first.groupsWithErrors), totalCostUsd: num(first.sumCostUsd), tokens: num(first.sumTokens),
   };
-  return { rows: rows.map(cleanRow), total: totals.groups, stats: totals, untagged, environments: environments.map((item) => ({ value: item.environment, groups: num(item.groups) })), page: filters.page, pageSize: filters.pageSize };
+  const page = rows.map(cleanRow);
+  if (kind === "session" && page.length) {
+    const outcomes = await runOutcomes(projectId, kind, filters, failed, page.map((row) => row.id));
+    for (const row of page) row.outcomes = outcomes.get(row.id);
+  }
+  return { rows: page, total: totals.groups, stats: totals, untagged, environments: environments.map((item) => ({ value: item.environment, groups: num(item.groups) })), page: filters.page, pageSize: filters.pageSize };
 }
 
 const DETAIL_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
@@ -153,9 +171,10 @@ export async function groupDetail(projectId: string, kind: GroupKind, id: string
       SELECT ${other} AS id, uniqExact(runId) AS runs, uniqExactIf(runId, ${failed}) AS failedRuns, sum(costUsd) AS totalCostUsd, max(createdAt) AS lastSeenAt
       FROM ${groupSpans(projectId, kind, window, `${match} AND ${other} != ''`)} GROUP BY id ORDER BY lastSeenAt DESC LIMIT 25`),
   ]);
-  const row = rows[0];
+  const row = rows[0] ? cleanRow(rows[0]) : null;
+  if (row && kind === "user") row.outcomes = (await runOutcomes(projectId, kind, window, failed, [id])).get(row.id);
   return {
-    row: row ? cleanRow(row) : null,
+    row,
     siblings: siblings.map((item) => ({ id: String(item.id ?? ""), runs: num(item.runs), failedRuns: num(item.failedRuns), totalCostUsd: num(item.totalCostUsd), lastSeenAt: String(item.lastSeenAt ?? "") })),
   };
 }

@@ -244,7 +244,7 @@ export function TopicsExplorer({ projectId }: { projectId: string }) {
                   <ol className="mt-1.5 space-y-1.5">
                     {focus.issues.slice(0, 5).map((issue) => (
                       <li key={issue.id} className="flex items-start justify-between gap-2">
-                        <span className="min-w-0 break-words text-[#C9CED6]">{issue.message || "No error message (silent failure)"}</span>
+                        <span className="min-w-0 break-words text-[#C9CED6]">{issue.message || "No error message recorded"}</span>
                         <span className="font-mono text-[11px] text-[#FF8A8A]">{issue.count}</span>
                       </li>
                     ))}

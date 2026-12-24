@@ -64,6 +64,7 @@ scratch/uncoil-regional/
 # generated local artifacts and credentials
 **/__pycache__/
 **/*.pyc
+packages/python-sdk/build/
 packages/python-sdk/dist/
 packages/ts-sdk/dist/
 packages/python-sdk/src/*.egg-info/

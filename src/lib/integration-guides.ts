@@ -542,7 +542,7 @@ reply = llm.chat.completions.create(
 litellm.callbacks = ["otel"]
 
 reply = litellm.completion(
-    model="anthropic/claude-sonnet-4-5",
+    model="anthropic/${GUIDE_MODELS.claude}",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       verify("A request through LiteLLM"),

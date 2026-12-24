@@ -3,6 +3,7 @@
  * retired one fails on the reader's first call. Check the provider's deprecation page before changing a name.
  */
 export const GUIDE_MODELS = {
+  claude: "claude-sonnet-5-5",
   deepseek: "deepseek-flash",
   gemini: "gemini-3.8-flash",
   groq: "openai/gpt-oss-120b",

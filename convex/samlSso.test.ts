@@ -119,6 +119,9 @@ test("Free and Pro cannot turn it on, and it stops working when a workspace leav
   const pro = await setup("pro");
   expect((await pro.owner.as.query(api.samlSso.getSaml, { organizationId: pro.orgId }))?.planAllows).toBe(false);
   await expect(pro.owner.as.mutation(api.samlSso.setSaml, { ...pro.settings, enabled: true })).rejects.toThrow(/Team plan/);
+  // The owner's own Team plan counts even though none of the workspace's projects is on it.
+  await pro.t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: pro.owner.id, planTier: "team", updatedAt: 0 }));
+  expect((await pro.owner.as.query(api.samlSso.getSaml, { organizationId: pro.orgId }))?.planAllows).toBe(true);
 
   const { t, projectId, turnOn, signIn } = await setup();
   const connectionId = await turnOn();

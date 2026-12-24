@@ -28,7 +28,7 @@ export function buildAgentPrompt({ lang, region, projectId, apiKey, projectName 
         '- My own loop with openai or Anthropic: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent (it must return its answer, not yield it), and run each tool inside: with uncoil.span("tool_name", type="tool", input=args) as step: and call step.set_output(result) in it. Model calls inside join that run.',
         "- Gemini (google-genai): wrap the client once, client = uncoil.wrap_google_genai(genai.Client()), then do the same as for my own loop. Only client.models calls are recorded. For client.chats or the older google-generativeai, keep the client as it is and put each send_message or generate_content call in an llm span, as below. If the library runs the tools itself, the reply has only the last model call's tokens: tell me the cost shows too low.",
         "- LangGraph: uncoil.init() already groups the run. Change nothing.",
-        '- LangChain in my own loop: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, remove uncoil.init() so no model call is recorded twice, and pass config={"callbacks": [uncoil.langgraph_callback()]} to each model and tool call.',
+        '- LangChain in my own loop: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, remove uncoil.init() so no model call is recorded twice, and pass config={"callbacks": [uncoil.langgraph_callback()]} to each model and tool call. Put no span or observe on tools made with @tool: the callback records them.',
         "- OpenAI Agents SDK: remove uncoil.init() and call add_trace_processor(uncoil.openai_agents_processor()) once at startup, so no call is recorded twice.",
       ]
     : [

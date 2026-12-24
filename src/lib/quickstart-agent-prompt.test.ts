@@ -93,7 +93,7 @@ describe("buildAgentPrompt", () => {
     const python = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     const typescript = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
     expect(python).toContain("- LangGraph: uncoil.init() already groups the run. Change nothing.");
-    expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*remove uncoil\.init\(\) .*uncoil\.langgraph_callback\(\)/);
+    expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*remove uncoil\.init\(\) .*uncoil\.langgraph_callback\(\).*no span or observe on tools made with @tool/);
     expect(typescript).toMatch(/- LangChain or LangGraph: .*In my own loop, also use traceAgent\./);
     for (const prompt of [python, typescript]) expect(prompt).toContain("must return its answer, not yield it");
   });

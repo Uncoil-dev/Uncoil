@@ -15,7 +15,7 @@ const steps: Step[] = [
 
 const faqs: Faq[] = [
   { q: "Why do the same runs cost different amounts?", a: "Each tool counts something different. Langfuse bills traces, steps and scores as units. LangSmith bills traces and charges per seat. Helicone bills requests. Uncoil bills spans on a flat plan." },
-  { q: "Why does a bill say 'at least'?", a: "LangSmith and Helicone charge usage-based prices above their included amount, but their pricing pages do not say the rate. We show the part that is published and do not guess the rest." },
+  { q: "Why does a bill say 'at least'?", a: "LangSmith and Helicone charge usage-based prices above their included amount. LangSmith's pricing page does not say the rate. Helicone's page has its own estimator, so use that for the exact amount. We show the part that is published and do not guess the rest." },
   { q: "Where do the prices come from?", a: "Each vendor's public pricing page, read on the date shown under the result. Prices change, so check the vendor before you decide." },
   { q: "What is a span?", a: "One step inside a run: a model call, a tool call or the run itself. Uncoil counts one span for the run plus one for every model and tool call." },
   { q: "Is anything uploaded?", a: "No. The sums run in your browser. Nothing you enter leaves the page." },

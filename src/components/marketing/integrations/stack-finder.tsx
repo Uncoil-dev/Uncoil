@@ -120,7 +120,7 @@ export function StackFinder({ tiles: TILES }: { tiles: readonly Tile[] }) {
               {hits.length ? (
                 <>
                   <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]">{hits.length} of {TILES.length}</span>
-                  <span>Not listed? If it exports OpenTelemetry, it already works.</span>
+                  <span>Not listed? If it sends OpenTelemetry over HTTP, you can send it here.</span>
                 </>
               ) : (
                 <span>Nothing by that name yet. If it exports OpenTelemetry, it already works.</span>

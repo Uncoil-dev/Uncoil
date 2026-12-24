@@ -37,7 +37,7 @@ export function SiteFooter() {
             </div>
           </div>
           <div className="grid content-start gap-4 border-2 border-[#eceae3] bg-[#090909] p-6 shadow-[6px_6px_0_0_#f4d44d]">
-            <p className={LABEL}>The dispatch · one email a month</p>
+            <p className={LABEL}>The dispatch · at most one email a month</p>
             <p className="font-pixel text-[1.75rem] leading-none tracking-[-0.05em]">Notes on debugging agents, plus what shipped.</p>
             <NewsletterCapture />
           </div>

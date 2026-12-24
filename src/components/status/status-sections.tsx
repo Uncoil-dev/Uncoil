@@ -79,8 +79,8 @@ export function ProbePath() {
             <p className={`${LABEL} text-[#eceae3]/55`}>3 · One word back</p>
             <dl className="mt-4 grid gap-4">
               {[
-                ["Responding", "All four pass, from the right region."],
-                ["Degraded", "It answered, but a check failed."],
+                ["Responding", "App data, trace queries and the cache pass, from the right region."],
+                ["Degraded", "It answered, but app data, trace queries or the cache failed."],
                 ["Not responding", `No valid answer in ${BROWSER_LIMIT_SECONDS} seconds.`],
               ].map(([word, rule], i) => (
                 <div key={word}>

@@ -31,7 +31,7 @@ export default function Page() {
       toolTitle="From almost-JSON to valid JSON."
       steps={steps}
       faqs={faqs}
-      notes={<p>{"Repair never invents data. If the output was cut off, it ends where the original ended and open brackets are closed. Always check the result, because a model may have changed the meaning before the formatting broke. To prevent this at the source, use your provider's structured output or JSON mode."}</p>}
+      notes={<p>{"Repair does not make up values. An empty value becomes null, and a number like 1,000 can be split. If the output was cut off, it ends where the original ended and open brackets are closed. Always check the result, because a model may have changed the meaning before the formatting broke. To prevent this at the source, use your provider's structured output or JSON mode."}</p>}
     >
       <JsonFixer />
     </ToolPage>

@@ -89,7 +89,7 @@ def answer(question):
   },
   "cost-dashboard": {
     title: "Put a price on every call.",
-    lede: "Record cost where the call happens. Spend then rolls up by day, run, model and tool, with retries counted on their own.",
+    lede: "Record cost where the call happens. Spend then adds up by day, model, tool, agent and user.",
     ts: `import { traceAgent, llmCall } from "@uncoil.dev/sdk";
 
 export const answer = traceAgent(async (question: string) => {
@@ -200,7 +200,7 @@ def run_order(order):
   },
   "evaluation-engine": {
     title: "Score a trace in one line.",
-    lede: "Attach a typed score or end-user feedback to any run. The same score shows up in suites, monitors and the review queue.",
+    lede: "Attach a typed score or end-user feedback to any run. It shows on the run and on the Scores page.",
     ts: `import { UncoilClient } from "@uncoil.dev/sdk";
 
 const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });

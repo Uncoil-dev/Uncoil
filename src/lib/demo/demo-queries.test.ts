@@ -36,9 +36,10 @@ test("demoFilter status filters partition the runs", () => {
   const all = queries.demoFilter(WEEK, undefined, NOW).length;
   const failed = queries.demoFilter({ ...WEEK, status: "error" }, undefined, NOW);
   const healthy = queries.demoFilter({ ...WEEK, status: "healthy" }, undefined, NOW);
-  assert.ok(failed.every((run) => run.errorCount > 0));
+  assert.ok(failed.every((run) => run.errorCount > 0 && !run.recovered));
   assert.ok(healthy.every((run) => run.errorCount === 0));
-  assert.equal(failed.length + healthy.length, all);
+  // Like stored runs, the one run that a retry saved is neither failed nor free of errors.
+  assert.equal(failed.length + healthy.length + 1, all);
 });
 
 test("demoFilter applies facet, query and numeric filters", () => {
@@ -86,7 +87,8 @@ test("demoStats totals runs and returns zeros when empty", () => {
   const runs = queries.demoFilter(WEEK, undefined, NOW);
   const stats = queries.demoStats(runs);
   assert.equal(stats.traces, runs.length);
-  assert.equal(stats.errors, runs.filter((run) => run.errorCount > 0).length);
+  assert.equal(stats.errors, runs.filter((run) => run.errorCount > 0 && !run.recovered).length);
+  assert.equal(stats.recovered, 1);
   assert.ok(stats.p95DurationMs >= stats.p50DurationMs);
   assert.ok(stats.p99DurationMs >= stats.p95DurationMs);
   assert.ok(stats.p99DurationMs <= Math.max(...runs.map((run) => run.durationMs)));

@@ -487,10 +487,10 @@ Quickest start: call `init()` once at startup and every OpenAI and Anthropic cal
 
 ```ts
 import { init } from "@uncoil.dev/sdk";
-await init().ready;
+init();
 ```
 
-`init()` patches the installed `openai` and `@anthropic-ai/sdk`, both the CommonJS and ES-module builds. In CommonJS files, which have no top-level `await`, a plain `init()` is enough. In ES modules on Node before 20.19 a plain `init()` misses a call made right after it, so keep the `await`.
+`init()` patches the installed `openai` and `@anthropic-ai/sdk`, both the CommonJS and ES-module builds. In an ES module on Node before 20.19, use `await init().ready;` instead, or a call made right after it is missed.
 
 `init()` cannot reach packages that a bundler put inside your app, and prints a warning when it was bundled. Next.js bundles them by default, so list them in `next.config.ts`:
 

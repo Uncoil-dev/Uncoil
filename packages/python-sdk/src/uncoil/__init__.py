@@ -44,7 +44,7 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .images import extract_images, hide_image_data
+from .images import extract_images, hide_image_data, without_images
 from .privacy import resolve_capture_content, resolve_capture_images, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
@@ -163,17 +163,17 @@ def sample_bucket(run_id: str) -> float:
     return h / 4294967296
 
 
-def _payload(value: Any, keep_images: bool = True) -> str:
-    """Serialise an input or output, remove obvious secrets (and image data, unless images may be sent) and cap its size."""
+def _payload(value: Any) -> str:
+    """Serialise an input or output, remove obvious secrets and image data and cap its size. Images that may be sent travel as attachments."""
     if value is None:
         return ""
-    if not isinstance(value, str):
-        try:
-            value = json.dumps(value, default=str)
-        except Exception:
-            value = str(value)
-    if not keep_images:
+    if isinstance(value, str):
         value = hide_image_data(value)
+    else:
+        try:
+            value = json.dumps(without_images(value), default=str)
+        except Exception:
+            value = hide_image_data(str(value))
     value = _redact(value)
     if len(value) > MAX_PAYLOAD_CHARS:
         value = value[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(value) - MAX_PAYLOAD_CHARS} chars]"
@@ -181,10 +181,14 @@ def _payload(value: Any, keep_images: bool = True) -> str:
 
 
 def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
-    """Cut metadata values longer than the payload cap so one oversized value cannot push the span past the server's body limit."""
+    """Leave image data out of metadata and cut values longer than the payload cap so one oversized value cannot push the span past the server's body limit."""
     capped: Dict[str, Any] = {}
     for key, value in metadata.items():
         text: Optional[str] = None
+        try:
+            value = without_images(value)
+        except Exception:
+            value = hide_image_data(str(value))
         if isinstance(value, str):
             text = value
         elif isinstance(value, (dict, list, tuple)):
@@ -1041,6 +1045,10 @@ class UncoilClient:
         content_ok = self.capture_content
         if content_ok:
             try:
+                if span.get("attachments") and not self.capture_images:
+                    span["attachments"] = [{**{k: v for k, v in item.items() if k != "data"}, "omitted": "disabled"} if isinstance(item, dict) and "data" in item else item for item in span["attachments"]]
+                if isinstance(span.get("stackTrace"), str):
+                    span["stackTrace"] = hide_image_data(span["stackTrace"])
                 if "input" in span:
                     scanned, images = extract_images(span["input"], keep=self.capture_images)
                     if images:
@@ -1048,7 +1056,7 @@ class UncoilClient:
                         span["attachments"] = [*(span.get("attachments") or []), *images]
                 for key in ("input", "output", "errorMessage"):
                     if key in span:
-                        span[key] = _payload(span[key], keep_images=self.capture_images)
+                        span[key] = _payload(span[key])
                         if self._redactor and span[key]:
                             span[key] = self._redactor(span[key])
             except Exception as error:

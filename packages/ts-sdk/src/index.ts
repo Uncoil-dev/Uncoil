@@ -1,6 +1,6 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
-import { extractImages, hideImageData } from "./images";
+import { extractImages, hideImageData, IMAGE_NOTE, withoutImage } from "./images";
 import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -297,11 +297,12 @@ function langChainMessage(val: any): Record<string, unknown> | undefined {
   };
 }
 
-/** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, LangChain messages as chat messages, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
-function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown {
+/** JSON replacer that leaves out image data unless told to keep it, and writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, LangChain messages as chat messages, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
+function safeReplacer(keepImages = false): (this: unknown, key: string, value: unknown) => unknown {
   const originals: unknown[] = [];
   const emitted: unknown[] = [];
-  return function (this: unknown, _key, val) {
+  return function (this: unknown, key, original) {
+    const val = keepImages ? original : withoutImage(this, key, original);
     if (typeof val === 'bigint') return val.toString();
     if (typeof val !== 'object' || val === null) return val;
     while (emitted.length > 0 && emitted[emitted.length - 1] !== this) { emitted.pop(); originals.pop(); }
@@ -316,32 +317,31 @@ function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown
   };
 }
 
-/** Serialise an input or output, remove obvious secrets (and image data, unless images may be sent) and cap its size. */
-function payload(value: unknown, keepImages = true): string {
+/** Serialise an input or output, remove obvious secrets and image data and cap its size. Images that may be sent travel as attachments. */
+function payload(value: unknown): string {
   if (value === undefined || value === null) return '';
   let text: string;
-  if (typeof value === 'string') text = value;
+  if (typeof value === 'string') text = hideImageData(value);
   else {
-    try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = String(value); }
+    try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = hideImageData(String(value)); }
   }
-  if (!keepImages) text = hideImageData(text);
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
   text = text.replace(SECRET_FIELD, '$1[redacted]');
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 
-/** Cut metadata values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
+/** Leave image data out of metadata and cut values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
 function capMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
   const capped: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(metadata)) {
     let text: string | undefined;
-    if (typeof value === 'string') text = value;
+    if (typeof value === 'string') text = hideImageData(value);
     else if (value !== null && typeof value === 'object') {
       try { text = JSON.stringify(value, safeReplacer()); } catch { text = undefined; }
     }
     capped[key] = text !== undefined && text.length > MAX_PAYLOAD_CHARS
       ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]`
-      : value;
+      : text?.includes(IMAGE_NOTE) || text?.includes(' bytes not sent]') ? (typeof value === 'string' ? text : JSON.parse(text)) : value;
   }
   return capped;
 }
@@ -673,7 +673,7 @@ export class UncoilClient {
   }
 
   private clean(value: unknown) {
-    const text = payload(value, this.captureImages);
+    const text = payload(value);
     return this.redactor && text ? this.redactor(text) : text;
   }
 
@@ -808,9 +808,11 @@ export class UncoilClient {
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
     if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
+    const given = (data.attachments ?? []).map((item) => (this.captureImages || !item || typeof item !== "object" || !("data" in item) ? item : { ...item, data: undefined, omitted: "disabled" }));
+    const attachments = [...given, ...(imageScan?.images ?? [])];
     const built = {
       ...data,
-      ...(imageScan?.images.length ? { attachments: [...(data.attachments ?? []), ...imageScan.images] } : {}),
+      ...(attachments.length ? { attachments } : {}),
       spanId,
       runId: data.runId || currentRunId(),
       traceName: data.traceName ?? context?.traceName,
@@ -821,6 +823,7 @@ export class UncoilClient {
       input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
+      ...(typeof data.stackTrace === 'string' ? { stackTrace: hideImageData(data.stackTrace) } : {}),
       release: data.release ?? this.release,
       environment: data.environment ?? this.environment,
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
@@ -853,7 +856,7 @@ export class UncoilClient {
 
   private send(span: SpanData & { spanId: string }) {
     let body: string;
-    try { body = JSON.stringify(span, safeReplacer()); } catch { return; } // telemetry must never throw into the app
+    try { body = JSON.stringify(span, safeReplacer(true)); } catch { return; } // telemetry must never throw into the app
     this.spool?.write(span.spanId, body);
     if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);

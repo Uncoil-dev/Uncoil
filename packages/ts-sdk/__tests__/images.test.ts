@@ -124,4 +124,78 @@ describe("image capture in spans", () => {
     expect(hideImageData(JSON.stringify(wrapped))).not.toContain(wrapped.slice(0, 40));
     for (const text of ["see /9j/ and https://example.com/a.png", '{"ids":[137,80,12]}', file(ascii("%PDF-1.7")), "x".repeat(5000)]) expect(hideImageData(text)).toBe(text);
   });
+
+  const picture = (size: number, head = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) => {
+    let seed = size;
+    return Buffer.from([...head, ...Array.from({ length: size }, () => (seed = (seed * 1103515245 + 12345) % 2147483648) >>> 16 & 255)]);
+  };
+  const wrapped = (raw: Buffer) => raw.toString("base64").replace(/(.{76})/g, "$1\n");
+  /** Pieces of the image that are still in the text, in any of the ways it can be written. */
+  const leftOver = (text: string, raw: Buffer) => {
+    const base64 = raw.toString("base64");
+    return [base64, base64.replaceAll("/", "\\/"), base64.replaceAll("/", "\\\\/"), raw.toString("hex"), [...raw].join(","), JSON.stringify({ ...raw.subarray(0, 3000) }), wrapped(raw)]
+      .flatMap((way) => Array.from({ length: Math.floor(Math.min(way.length, 9000) / 24) - 1 }, (_, i) => way.slice((i + 1) * 24, (i + 2) * 24)))
+      .filter((piece) => piece.length === 24 && text.includes(piece));
+  };
+
+  it.each<[string, (raw: Buffer) => unknown]>([
+    ["Uint8Array", (raw) => new Uint8Array(raw)],
+    ["ArrayBuffer", (raw) => ({ image: new Uint8Array(raw).buffer })],
+    ["parsed Buffer", (raw) => JSON.parse(JSON.stringify(raw))],
+    ["JSON text of a Uint8Array", (raw) => JSON.stringify({ image: new Uint8Array(raw) })],
+    ["wrapped data URI", (raw) => `data:image/png;base64,${wrapped(raw)}`],
+    ["JSON text with a wrapped data URI", (raw) => JSON.stringify({ url: `data:image/png;base64,${wrapped(raw)}` })],
+    ["escaped slashes", (raw) => JSON.stringify(raw.toString("base64")).replaceAll("/", "\\/")],
+    ["pretty byte list", (raw) => JSON.stringify([...raw], null, 2)],
+    ["base64 in pieces", (raw) => raw.toString("base64").match(/.{1,76}/g)],
+    ["hex", (raw) => raw.toString("hex")],
+    ["an unknown file type", (raw) => ({ type: "image", mime_type: "image/x-icon", data: Buffer.concat([Buffer.from([0, 0, 1, 0]), raw]).toString("base64") })],
+    ["unknown bytes", (raw) => Buffer.concat([Buffer.from([7]), raw])],
+  ])("leaves no piece of a real image in any field: %s", async (_name, wrap) => {
+    for (const size of [100, 3000, 20000]) {
+      sent = [];
+      const raw = picture(size);
+      const client = make();
+      const text = typeof wrap(raw) === "string" ? String(wrap(raw)) : JSON.stringify(wrap(raw));
+      await client.ingest({
+        spanType: "tool", toolName: "look", runId: "run_1", input: { value: wrap(raw), note: "kept" }, output: wrap(raw), errorMessage: `400 bad image ${text}`, stackTrace: `Error: 400 bad image ${text}`,
+        metadata: { seen: wrap(raw), count: 3 }, attachments: [{ kind: "image", bytes: 4, data: "AAAA" }],
+      } as never);
+      await client.flush();
+      const body = spans()[0];
+      expect(JSON.parse(body.input).note).toBe("kept");
+      expect(body.metadata.count).toBe(3);
+      expect(body.attachments).toEqual([{ kind: "image", bytes: 4, omitted: "disabled" }]);
+      for (const field of ["input", "output"]) expect(body[field]).toContain("not sent]");
+      for (const field of ["input", "output", "errorMessage", "stackTrace"].slice(0, _name === "unknown bytes" || _name === "an unknown file type" ? 2 : 4)) expect(leftOver(body[field], raw)).toEqual([]);
+      expect(leftOver(JSON.stringify(body.metadata), raw)).toEqual([]);
+    }
+  });
+
+  it("does not crash on or lose a step with a very large image", async () => {
+    const large = Buffer.concat([picture(1000), Buffer.alloc(12_000_000, 7)]);
+    for (const value of [{ type: "image", image: new Uint8Array(large) }, large.toString("base64"), wrapped(large), JSON.stringify({ image: new Uint8Array(large.subarray(0, 3_000_000)) }), JSON.stringify([...large.subarray(0, 3_000_000)])]) {
+      sent = [];
+      const client = make();
+      await span("look", async () => "ok", { input: { note: "kept", value }, client });
+      await client.flush();
+      expect(spans()[0].input).toContain("[image not sent]");
+      expect(spans()[0].input.length).toBeLessThan(200);
+    }
+  }, 30_000);
+
+  it("leaves out images in SVG and URL-encoded addresses", () => {
+    const svg = `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width="9"><path d='M0 0h9'/></svg>`;
+    expect(hideImageData(`see ${svg} now`)).toBe("see [image not sent] now");
+    expect(hideImageData(`url=data%3Aimage%2Fpng%3Bbase64%2C${PNG.replaceAll("/", "%2F")}&x=1`)).toBe("url=[image not sent]&x=1");
+  });
+
+  it("keeps the text and data around images as they are", async () => {
+    const value = { messages: [{ role: "tool", content: "fine", mimeType: "image/png", data: `s3://bucket/${"a".repeat(120)}` }], vector: Array(60).fill(0.25), ids: Array.from({ length: 60 }, (_, i) => 137 + i), names: ["one", "two"], floats: new Float32Array([1, 2]), deep: { a: [1, null, true] } };
+    const client = make();
+    await client.ingest({ spanType: "tool", toolName: "look", runId: "run_1", input: value, output: "ok", metadata: { value: value.deep } } as never);
+    await client.flush();
+    expect(JSON.parse(spans()[0].input)).toEqual(JSON.parse(JSON.stringify(value)));
+    expect(spans()[0].metadata.value).toEqual(value.deep);
+  });
 });

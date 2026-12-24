@@ -1,5 +1,6 @@
 import base64
 import json
+import random
 import pytest
 import uncoil
 from uncoil import UncoilClient
@@ -124,3 +125,72 @@ def test_common_image_files_are_recognised_and_other_text_is_left_alone():
     assert wrapped[:40] not in hide_image_data(json.dumps(wrapped))
     for text in ("see /9j/ and https://example.com/a.png", '{"ids": [137, 80, 12]}', file(b"%PDF-1.7"), "x" * 5000):
         assert hide_image_data(text) == text
+
+
+def picture(size, head=b"\x89PNG\r\n\x1a\n"):
+    return head + random.Random(size).randbytes(size) if hasattr(random.Random, "randbytes") else head + bytes(random.Random(size).choices(range(256), k=size))
+
+
+def left_over(text, raw):
+    """Whether a piece of the image is still in the text, in any of the ways it can be written."""
+    encoded = base64.b64encode(raw).decode()
+    ways = (encoded, encoded.replace("/", "\\/"), raw.hex(), ", ".join(map(str, raw)), repr(raw), json.dumps(repr(raw)), json.dumps(encoded.replace("/", "\\/")))
+    return [way[at:at + 24] for way in ways for at in range(24, min(len(way), 9000) - 24, 24) if way[at:at + 24] in text]
+
+
+@pytest.mark.parametrize("size", [100, 3000, 20000])
+@pytest.mark.parametrize("wrap", [
+    lambda raw: raw,
+    lambda raw: bytearray(raw),
+    lambda raw: {"inline_data": {"mime_type": "image/png", "data": raw}},
+    lambda raw: Part(raw),
+    lambda raw: json.dumps({"part": repr(raw)}),
+    lambda raw: "data:image/png;base64," + base64.encodebytes(raw).decode(),
+    lambda raw: json.dumps({"url": "data:image/png;base64," + base64.encodebytes(raw).decode()}),
+    lambda raw: json.dumps(base64.b64encode(raw).decode()).replace("/", "\\/"),
+    lambda raw: json.dumps(list(raw), indent=2),
+    lambda raw: [base64.b64encode(raw).decode()[at:at + 76] for at in range(0, len(raw), 76)],
+    lambda raw: raw.hex(),
+    lambda raw: {"type": "image", "mime_type": "image/x-icon", "data": base64.b64encode(b"\0\0\1\0" + raw).decode()},
+    lambda raw: b"\x07" + raw,
+], ids=["bytes", "bytearray", "gemini", "object", "json with bytes text", "wrapped data uri", "json wrapped data uri", "escaped slashes", "pretty byte list", "pieces", "hex", "unknown file type", "unknown bytes"])
+def test_no_piece_of_a_real_image_is_left(requests_sent, request, wrap, size):
+    raw = picture(size)
+    client = make()
+    client.ingest(spanType="tool", toolName="look", runId="run_1", input={"value": wrap(raw), "note": "kept"}, output=wrap(raw),
+                  errorMessage=f"400 bad image {wrap(raw)}", metadata={"seen": wrap(raw), "count": 3}, attachments=[{"kind": "image", "bytes": 4, "data": "AAAA"}])
+    assert client.flush(30)
+    body = requests_sent[0][1]
+    assert json.loads(body["input"])["note"] == "kept"
+    assert body["metadata"]["count"] == 3
+    assert body["attachments"] == [{"kind": "image", "bytes": 4, "omitted": "disabled"}]
+    # In a plain sentence nothing shows that bytes of an unknown type are an image.
+    for name in ("input", "output") if "unknown" in request.node.name else ("input", "output", "errorMessage"):
+        assert "not sent]" in body[name] and left_over(body[name], raw) == []
+    assert left_over(json.dumps(body["metadata"]), raw) == []
+
+
+def test_svg_and_url_encoded_images_are_left_out():
+    svg = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width=\"9\"><path d='M0 0h9'/></svg>"
+    assert hide_image_data(f"see {svg} now") == "see [image not sent] now"
+    assert hide_image_data(f"url=data%3Aimage%2Fpng%3Bbase64%2C{PNG.replace('/', '%2F')}&x=1") == "url=[image not sent]&x=1"
+
+
+def test_text_and_data_around_images_stay_as_they_are(requests_sent):
+    code = 'Review:\nif data.startswith(b"GIF89a") or data[:4] == b\'\\x89PNG\':\n    pass\nIMPORTANT: also fix the login bug.'
+    value = {"messages": [{"role": "user", "content": code}, {"role": "tool", "content": "fine", "mime_type": "image/png", "data": "s3://bucket/" + "a" * 120}],
+             "vector": [0.25] * 60, "ids": list(range(137, 200)), "raw": b"plain text", "deep": {"a": [1, None, True, ("x", 2)]}}
+    client = make()
+    client.ingest(spanType="tool", toolName="look", runId="run_1", input=value, output=code, metadata={"value": value["deep"], "text": code})
+    assert client.flush(30)
+    body = requests_sent[0][1]
+    assert json.loads(body["input"]) == json.loads(json.dumps(value, default=str))
+    assert body["output"] == code
+    assert body["metadata"]["text"] == code and json.loads(json.dumps(body["metadata"]["value"])) == {"a": [1, None, True, ["x", 2]]}
+
+
+def test_a_circular_value_with_two_ways_round_is_still_quick(requests_sent):
+    value = {"image": PNG}
+    value["a"] = value["b"] = value
+    body = send(requests_sent, make(), value)
+    assert "[image not sent]" in body["input"] and PNG[:24] not in body["input"]

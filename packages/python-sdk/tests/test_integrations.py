@@ -368,3 +368,43 @@ async def test_google_genai_async_client_calls_are_traced():
     assert llms(recorder)[0]['output'] == 'a'
     seen = [c async for c in await client.aio.models.generate_content_stream(model='m', contents='x')]
     assert len(seen) == 2 and llms(recorder)[1]['output'] == 'ab'
+
+
+def test_google_genai_records_content_objects_as_plain_dicts():
+    import base64
+    from typing import List, Optional
+    from pydantic import BaseModel
+
+    class Blob(BaseModel):
+        mime_type: Optional[str] = None
+        data: Optional[bytes] = None
+        display_name: Optional[str] = None
+
+    class Part(BaseModel):
+        text: Optional[str] = None
+        inline_data: Optional[Blob] = None
+        thought: Optional[bool] = None
+
+    class Content(BaseModel):
+        role: Optional[str] = None
+        parts: Optional[List[Part]] = None
+
+    png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==')
+    contents = [Content(role='user', parts=[Part(text='Where is my order?'),
+                                            Part(inline_data=Blob(mime_type='image/png', data=png))])]
+    recorder = Recorder()
+    client = uncoil.wrap_google_genai(_FakeGenai(_FakeModels([_gemini_reply([dict(text='soon')])])), client=recorder)
+    client.models.generate_content(model='gemini-test', contents=contents)
+    span = llms(recorder)[0]
+    assert json.loads(span['input']) == [dict(role='user', parts=[dict(text='Where is my order?'),
+        dict(inline_data=dict(mime_type='image/png', data='uncoil-image:0'))])]
+    assert span['attachments'][0]['mediaType'] == 'image/png'
+    assert span['attachments'][0]['data'] == base64.b64encode(png).decode()
+    # The objects handed to Google are unchanged.
+    assert contents[0].parts[1].inline_data.data == png
+
+    # A plain string and a list of dicts are recorded as before.
+    client.models.generate_content(model='gemini-test', contents='hello')
+    assert llms(recorder)[1]['input'] == 'hello'
+    client.models.generate_content(model='gemini-test', contents=[dict(role='user', parts=[dict(text='hi')])])
+    assert json.loads(llms(recorder)[2]['input']) == [dict(role='user', parts=[dict(text='hi')])]

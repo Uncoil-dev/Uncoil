@@ -1,4 +1,5 @@
 """One-line tracing for the Google Gen AI SDK (`google-genai`). The provider library stays optional."""
+import base64
 import inspect
 import json
 import time
@@ -42,11 +43,36 @@ def _record(obs, value):
             obs.data["tags"] = [*(getattr(obs.client, "tags", None) or []), "truncated"]
 
 
+def _plain(value):
+    """Plain data for the trace: model objects become dicts without empty fields, image bytes become base64 text."""
+    if isinstance(value, (bytes, bytearray)):
+        return base64.b64encode(bytes(value)).decode("ascii")
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        try:
+            dumped = dump(exclude_none=True)
+        except TypeError:
+            try:
+                dumped = dump()
+            except Exception:
+                return value
+        except Exception:
+            return value
+        if isinstance(dumped, dict):
+            return {key: _plain(item) for key, item in dumped.items() if item is not None and item != [] and item != {}}
+        return _plain(dumped)
+    return value
+
+
 def _input(params):
     config = _dict(params.get("config"))
     system = config.get("system_instruction") or config.get("systemInstruction")
-    contents = params.get("contents", "")
-    return dict(systemInstruction=system, contents=contents) if system else contents
+    contents = _plain(params.get("contents", ""))
+    return dict(systemInstruction=_plain(system), contents=contents) if system else contents
 
 
 def _start(params, options):

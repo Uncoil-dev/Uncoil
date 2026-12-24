@@ -51,6 +51,14 @@ def test_extracts_anthropic_openai_and_gemini_images_without_touching_the_origin
     assert PNG in json.dumps(data)
 
 
+def test_extracts_gemini_python_spelling_without_touching_the_original():
+    data = [{"role": "user", "parts": [{"inline_data": {"mime_type": "image/png", "data": PNG}}]}]
+    value, images = extract_images(data)
+    assert images == [{"kind": "image", "bytes": len(PNG), "mediaType": "image/png", "data": PNG}]
+    assert value == [{"role": "user", "parts": [{"inline_data": {"mime_type": "image/png", "data": "uncoil-image:0"}}]}]
+    assert data[0]["parts"][0]["inline_data"]["data"] == PNG
+
+
 def test_oversized_images_send_only_their_size_and_the_count_is_capped():
     big = "A" * (MAX_IMAGE_CHARS + 1)
     parts = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG}}] * (MAX_IMAGES_PER_SPAN + 2)

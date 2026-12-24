@@ -25,7 +25,8 @@ def run_agent(question):
     ...  # your code, as it is today
 
 # LangGraph: init() is enough on its own.
-# LangChain in your own loop: leave out uncoil.init(), or model calls count twice.
+# LangChain in your own loop: leave out uncoil.init(), and observe on @tool functions,
+# or those steps count twice.
 # Add trace_agent, and pass this to each model and tool call:
 #   config={"callbacks": [uncoil.langgraph_callback()]}
 # Others: https://www.uncoil.dev/docs/provider-integrations`,
@@ -125,16 +126,20 @@ ${AGENT.python}
     {
       id: "langchain",
       label: "LangChain",
-      code: `${PYTHON_INIT}
+      code: `import atexit
+import uncoil
 
-# LangGraph: that is all.
-# LangChain in your own loop: delete uncoil.init(), or model calls count twice.
-# Then mark the function that runs your agent, and pass config=tracing
-# to each model and tool call in it, like llm.invoke(messages, config=tracing)
+${FLUSH.python}
+
+# Above the function that runs your agent. It must return its answer, not yield it
 @uncoil.trace_agent(name="my-agent")
 def run_agent(question):
     tracing = {"callbacks": [uncoil.langgraph_callback()]}
-    ...  # your code`,
+    ...  # your code. Give each model and tool call config=tracing,
+    #      like llm.invoke(messages, config=tracing)
+
+# Don't add uncoil.init() or observe to this, or steps count twice.
+# LangGraph: uncoil.init() at the top is enough, in place of all this.`,
     },
     { id: "claude", label: "Claude Agent SDK", code: `import uncoil\n\n${claudeAgent("python")}` },
     {

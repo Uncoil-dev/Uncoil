@@ -38,7 +38,7 @@ describe("quickstart instrument snippets", () => {
   it("says what differs for LangChain, Next.js and agents that yield their answer, because the plain code splits or breaks there", () => {
     const { python, typescript } = SNIPPETS;
     expect(python.code).toMatch(/^# LangGraph: init\(\) is enough on its own\.$/m);
-    expect(python.code).toMatch(/^# LangChain in your own loop: leave out uncoil\.init\(\), or model calls count twice\.\n# Add trace_agent, [^\n]*\n#   config=\{"callbacks": \[uncoil\.langgraph_callback\(\)\]\}$/m);
+    expect(python.code).toMatch(/^# LangChain in your own loop: leave out uncoil\.init\(\), and observe on @tool functions,\n# or those steps count twice\.\n# Add trace_agent, [^\n]*\n#   config=\{"callbacks": \[uncoil\.langgraph_callback\(\)\]\}$/m);
     expect(typescript.code).toMatch(/^\/\/ Next\.js: move init\(\) to instrumentation\.ts and delete both lines with tracing\./m);
     expect(typescript.code).toMatch(/LangGraph[^:\n]*: use its handler alone\. Delete both lines with tracing/);
     for (const { code } of [python, typescript]) expect(code).toContain("It must return its answer, not yield it");
@@ -93,6 +93,12 @@ describe("setup code for one model library", () => {
     for (const lang of ["python", "typescript"] as const) expect(code(lang, "gemini")).not.toMatch(/init\(\)|tracing\.ready/);
     expect(SNIPPETS.python.code).toContain("client = uncoil.wrap_google_genai(genai.Client())");
     expect(SNIPPETS.typescript.code).toContain("const ai = wrapGoogleGenAI(new GoogleGenAI(");
+  });
+
+  it("uses the LangChain callback without init() running, because both together record a model call twice", () => {
+    expect(code("python", "langchain")).not.toMatch(/^\s*uncoil\.init\(\)/m);
+    expect(code("python", "langchain")).toMatch(/^@uncoil\.trace_agent\([\s\S]*tracing = \{"callbacks": \[uncoil\.langgraph_callback\(\)\]\}/m);
+    expect(code("python", "langchain")).toContain("Don't add uncoil.init() or observe");
   });
 
   it.each(["openai", "gemini", "other"])("marks the agent and its tools and sends the last steps after a crash for %s", (id) => {

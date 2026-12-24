@@ -34,7 +34,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     lead: "Open any run and see what your agent actually did: each model call, tool call and retry in order, with its time, cost and what went in and out.",
     run: { key: "Each bar is how long a step took.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer is the slow step. It took longer than all the others together."] },
     demo: [TRACES, OVERVIEW],
-    story: "From a wrong answer to the step that caused it.",
+    story: "From a wrong answer to the steps behind it.",
     who: "For engineers chasing a wrong answer, a slow run, a tool that misbehaved or a release that made things worse.",
     inside: "Stop reading logs. Read the run.",
     items: [
@@ -47,7 +47,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
   "cost-dashboard": {
     name: "Cost dashboard",
     headline: "Know where the money went.",
-    lead: "Spend by day, run, model and tool, with retries and fallbacks counted on their own. Find the call that doubled the bill and open the run behind it.",
+    lead: "Spend by day, model, tool, agent and user. Find the call that doubled the bill and open the run behind it.",
     run: { key: "Each column is what a step cost.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer cost more than twice any other step."] },
     demo: [COSTS, TRACES],
     story: "From a bigger bill to the reason.",
@@ -57,18 +57,18 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
       ["bars", "Spend over time", "Daily spend and tokens for any date range, with the runs behind every bar."],
       ["chip", "Cost per model", "Calls, speed and total cost for each model, so an expensive default stands out."],
       ["wrench", "Cost per tool", "Tool activity next to model usage, for agents where outside calls take most of the time."],
-      ["retry", "Retries on their own", "What retries and fallbacks cost is kept apart from the first attempt."],
+      ["retry", "Repeated calls marked", "A run that calls a tool over and over with the same input and result says so at the top."],
     ],
   },
   failures: {
     name: "Failure analysis",
     headline: "Find the first crack.",
-    lead: "Errors, retry storms, slow runs and fallbacks, tied to the run behind them. Get the alert, open the run and land on the step where it first went wrong.",
+    lead: "Errors, retry storms, slow runs and fallbacks, tied to the run behind them. Get the alert, open the run and land on the first step that failed.",
     run: { key: "The run stops at the step that broke.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer failed with a timeout. The last two steps never ran."] },
     demo: [ALERTS, TRACES],
     story: "Failures start earlier than they show.",
     who: "For whoever is on call, and anyone who owns how an agent behaves when things go wrong.",
-    inside: "From an alert to a cause in minutes.",
+    inside: "From an alert to the failed step in minutes.",
     items: [
       ["error", "The step that failed", "The step, its error message and the stack, inside the whole run and not as one red status."],
       ["retry", "Every retry counted", "Repeated work and attempts that ran out are plain to see."],
@@ -105,7 +105,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
       ["dataset", "Test sets with versions", "Inputs, expected answers and real runs from production, kept as versions."],
       ["check", "Checks in code or by a model", "Each one returns a number, a yes or no, a label or text, with its reasoning."],
       ["flask", "Before release and live", "The same checks run over a test set and over live runs."],
-      ["bubble", "Review and alerts", "Failed cases queue up for a person to label, and alerts fire when scores cross a line."],
+      ["bubble", "Review and alerts", "Failed cases queue up for a person to label, and an alert shows in the project when scores cross a line."],
     ],
   },
 };

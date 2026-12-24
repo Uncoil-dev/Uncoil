@@ -928,7 +928,7 @@ class OrdersPlugin:
     ],
     doc: "python",
     faq: [
-      { q: "Does Uncoil read Semantic Kernel's OpenTelemetry output?", a: "Uncoil accepts OTLP over HTTP with JSON. Many OpenTelemetry exporters send protobuf by default, so check your exporter's protocol before relying on it." },
+      { q: "Does Uncoil read Semantic Kernel's OpenTelemetry output?", a: "Uncoil accepts OTLP over HTTP, as protobuf or JSON. gRPC is not accepted, so set your exporter to HTTP." },
       { q: "Can I trace planners and multi-step agents?", a: "Yes. Wrap the planner or agent call, and add a step to each plugin function it can call." },
       { q: "Does it work with async kernels?", a: "Yes. Concurrent invocations are kept in separate traces." },
     ],

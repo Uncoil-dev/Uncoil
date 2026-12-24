@@ -26,7 +26,7 @@ export function SiteFooter() {
         <div className="grid items-end gap-10 lg:grid-cols-[1.3fr_0.7fr]">
           <div>
             <h2 className={H2}>See every step<br />your agent takes.</h2>
-            <p className={`mt-5 max-w-xl text-[#eceae3]/75 ${BODY}`}>Every run recorded. When one fails, the step that caused it is marked.</p>
+            <p className={`mt-5 max-w-xl text-[#eceae3]/75 ${BODY}`}>Every run recorded. When one fails, the step that failed is marked, with its error.</p>
             <div className="mt-8 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap">
               <Link href={appHref("/sign-up")} className={primary("ink")}>
                 Start tracing free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />

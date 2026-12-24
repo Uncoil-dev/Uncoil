@@ -39,8 +39,8 @@ const [free, pro, team] = plans;
 
 export const uncoilPlans = [
   { name: free.name, price: "$0", includes: `${free.spans} spans a month, ${free.retention} of history, ${free.members} ${free.members === "1" ? "member" : "members"}, ${free.projects} projects` },
-  { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, evaluations, Slack alerts` },
-  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, release gates` },
+  { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, email and Slack alerts, remote kill switch` },
+  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, company sign-in, priority support` },
 ] as const;
 
 export const uncoilRows = {
@@ -152,7 +152,7 @@ export const comparisons: readonly Comparison[] = [
   },
   {
     slug: "helicone",
-    lastChecked: "2026-12-06",
+    lastChecked: "2026-12-22",
     name: "Helicone",
     oneLine: "Helicone is an open-source LLM observability platform and AI gateway, often set up by routing traffic through its proxy. Uncoil watches whole agent runs from instrumentation, with no proxy in your request path.",
     theirs: "Apache-2.0 licensed, self-hostable LLM observability with request logging and analytics, plus AI gateway routing and fallbacks.",
@@ -168,7 +168,7 @@ export const comparisons: readonly Comparison[] = [
     faq: [
       { q: "Does Uncoil sit in the request path?", a: "No. Uncoil receives traces after the work is done, so it cannot add latency or a failure point to your model calls." },
       { q: "Is Helicone still maintained?", a: "In maintenance mode. Mintlify acquired Helicone on 3 March 2026, and Helicone's own post says the service stays live in maintenance mode, with security updates, new models and bug fixes still shipping. Its site now shows a banner saying Helicone is part of Experiential Labs, with details to come." },
-      { q: "Can I keep a gateway and use Uncoil?", a: "Yes. A gateway handles routing and fallbacks. Uncoil records what the agent did with the results. Many teams use both." },
+      { q: "Can I keep a gateway and use Uncoil?", a: "Yes. A gateway handles routing and fallbacks. Uncoil records what the agent did with the results. You can run both." },
     ],
     plans: [
       { name: "Hobby", price: "Free", includes: "10,000 requests, 1 seat, 7 days of history, 10 logs a minute" },
@@ -189,7 +189,7 @@ export const comparisons: readonly Comparison[] = [
       "Keep Helicone as your gateway if you use its routing. Remove only the logging you no longer need.",
       "Check that tool calls now show inside each run.",
     ],
-    asOf: "6 December 2026",
+    asOf: "22 December 2026",
     sources: [
       { label: "Helicone joins Mintlify (3 March 2026)", href: "https://www.helicone.ai/blog/joining-mintlify" },
       { label: "Helicone pricing", href: "https://www.helicone.ai/pricing" },
@@ -249,7 +249,7 @@ export const comparisons: readonly Comparison[] = [
   },
   {
     slug: "braintrust",
-    lastChecked: "2026-12-09",
+    lastChecked: "2026-12-22",
     name: "Braintrust",
     post: "braintrust-vs-uncoil",
     oneLine: "Braintrust is centered on evaluation and experiments, with logging and tracing alongside. Uncoil starts from production traces and adds evaluation on top.",
@@ -260,7 +260,7 @@ export const comparisons: readonly Comparison[] = [
       ["Starting point", "Evaluation and experiments", "Production traces, then evaluation"],
       ["Tracing", "Logging and tracing through SDKs and OpenTelemetry", uncoilRows.tracing],
       ["Cost tracking", "Token cost per trace and experiment", uncoilRows.cost],
-      ["Alerts", "Log and threshold alerts to Slack, webhook or PagerDuty; the free plan needs a card on file", "Alerts by email or Slack on paid plans"],
+      ["Alerts", "Log and threshold alerts to Slack, webhook or PagerDuty; on the free plan they need on-demand usage", "Alerts by email or Slack on paid plans"],
       ["Hosting", "Braintrust's cloud; data plane in your own cloud on Enterprise", "Managed cloud; EU region available; self-hostable"],
     ],
     plans: [
@@ -279,7 +279,7 @@ export const comparisons: readonly Comparison[] = [
       "Run both for a week on the same traffic and check that runs, tool calls and cost look right.",
       "Export what you need from Braintrust before you turn it off, since history does not move across.",
     ],
-    asOf: "9 December 2026",
+    asOf: "22 December 2026",
     sources: [
       { label: "Braintrust pricing", href: "https://www.braintrust.dev/pricing" },
       { label: "Braintrust plans and limits", href: "https://docs.braintrust.dev/plans-and-limits" },
@@ -288,7 +288,7 @@ export const comparisons: readonly Comparison[] = [
   },
   {
     slug: "opik",
-    lastChecked: "2026-12-12",
+    lastChecked: "2026-12-22",
     name: "Opik",
     oneLine: "Opik is Comet's Apache-2.0 open-source platform for LLM tracing, evaluation and prompt management, free to self-host. Uncoil is a managed platform built around agent runs, with alerts and an EU region.",
     theirs: "Opik is built by Comet. Its README describes it as open-source LLM observability and evaluation for agent tracing, LLM evaluation, prompt management and production monitoring, Apache-2.0 licensed and free to self-host.",
@@ -303,7 +303,7 @@ export const comparisons: readonly Comparison[] = [
       ["Evaluation", "Datasets, experiments and LLM-as-a-judge metrics", uncoilRows.eval],
     ],
     faq: [
-      { q: "Is Uncoil an alternative to Opik?", a: "Yes. Both trace LLM apps and agents and help you evaluate quality. Both are open source and self-hostable. Uncoil also runs as a managed cloud, with alerts and an EU region built in." },
+      { q: "Is Uncoil an alternative to Opik?", a: "Yes. Both trace LLM apps and agents and help you evaluate quality. Both are open source and self-hostable. Opik has no span limit when you host it yourself, while a self-hosted Uncoil keeps the Free plan's limits. Uncoil also runs as a managed cloud with an EU region." },
       { q: "Can I send OpenTelemetry traces to Uncoil?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so OpenTelemetry-instrumented code can send traces without a proprietary SDK." },
       { q: "Can I move from Opik to Uncoil?", a: "Yes. Create a project, add the Uncoil SDK or OTLP exporter, and run both on the same traffic for a week. History does not move across, so export what you need first." },
     ],
@@ -314,12 +314,12 @@ export const comparisons: readonly Comparison[] = [
       { name: "Enterprise", price: "Custom", includes: "Custom volume and retention" },
     ],
     unitNote: "Opik and Uncoil both count spans. Opik Pro bills $5 for each extra 100k spans; Uncoil plans stop a little past their limit instead.",
-    asOf: "12 December 2026",
+    asOf: "22 December 2026",
     sources: [{ label: "Opik pricing", href: "https://www.comet.com/site/pricing/" }, { label: "Opik on GitHub", href: "https://github.com/comet-ml/opik" }],
   },
   {
     slug: "agentops",
-    lastChecked: "2026-12-09",
+    lastChecked: "2026-12-22",
     name: "AgentOps",
     oneLine: "AgentOps is an observability and developer tool platform for AI agents, with an MIT-licensed SDK and a source-available app. Uncoil is a platform for agent runs with alerts, evaluation and an EU region.",
     theirs: "AgentOps describes itself as an observability and DevTool platform for AI agents. Its README lists step-by-step execution graphs, LLM cost management and self-hosting. The Python SDK is MIT licensed; the app (dashboard and API) is under the Elastic License 2.0, which does not allow offering it as a hosted service. The latest Python SDK release on PyPI is 0.4.21, from August 2025.",
@@ -340,14 +340,21 @@ export const comparisons: readonly Comparison[] = [
       { q: "Does Uncoil work with the same agent frameworks?", a: "Uncoil has setup guides for LangChain, LangGraph, CrewAI, AutoGen, the OpenAI Agents SDK, Pydantic AI and more. It also takes OpenTelemetry spans from any other framework." },
       { q: "Can I try Uncoil for free?", a: "Yes. The Free plan needs no card. See the pricing page for the current limits." },
     ],
+    plans: [
+      { name: "Basic", price: "$0", includes: "Up to 5,000 events" },
+      { name: "Pro", price: "From $40 a month", includes: "Unlimited events and log retention, role-based permissions" },
+      { name: "Enterprise", price: "Custom", includes: "SSO, self-hosting, SOC 2, HIPAA" },
+    ],
+    unitNote: "AgentOps counts events and Uncoil counts spans. Compare using your own traffic.",
     switching: [
       "Create an Uncoil project and copy its API key.",
       "Replace the AgentOps SDK with the Uncoil Python or TypeScript SDK, using the setup guide for your framework.",
       "Run both for a week on the same traffic and check that runs, tool calls and cost look right.",
       "Export what you need from AgentOps before you turn it off, since history does not move across.",
     ],
-    asOf: "9 December 2026",
+    asOf: "22 December 2026",
     sources: [
+      { label: "AgentOps plans", href: "https://www.agentops.ai/" },
       { label: "AgentOps on GitHub", href: "https://github.com/AgentOps-AI/agentops" },
       { label: "AgentOps app license", href: "https://github.com/AgentOps-AI/agentops/blob/main/app/LICENSE" },
       { label: "AgentOps on PyPI", href: "https://pypi.org/project/agentops/" },
@@ -355,7 +362,7 @@ export const comparisons: readonly Comparison[] = [
   },
   {
     slug: "logfire",
-    lastChecked: "2026-12-12",
+    lastChecked: "2026-12-22",
     name: "Pydantic Logfire",
     oneLine: "Logfire is Pydantic's general observability platform built on OpenTelemetry, with a Python-first SDK and SQL queries. Uncoil is purpose-built for AI agent runs, cost and evaluation.",
     theirs: "Pydantic Logfire is an observability platform from the team behind Pydantic. Its README says it is an opinionated wrapper around OpenTelemetry, lets you query data with standard SQL, and gives Python-centric insights. The SDK is MIT licensed; the server application is closed source.",
@@ -371,30 +378,30 @@ export const comparisons: readonly Comparison[] = [
     ],
     faq: [
       { q: "Is Uncoil an alternative to Logfire?", a: "For AI agents, yes. Logfire watches a whole application. Uncoil focuses on agent runs, model and tool calls, cost and evaluation." },
-      { q: "Can I use Uncoil and Logfire together?", a: "Yes. Both speak OpenTelemetry, so many teams keep a general tool for the app and use Uncoil for agent behavior and cost." },
+      { q: "Can I use Uncoil and Logfire together?", a: "Yes. Both speak OpenTelemetry, so you can keep a general tool for the app and use Uncoil for agent behavior and cost." },
     ],
         plans: [
-      { name: "Personal", price: "Free", includes: "10M records a month, 30 days of history, 1 seat" },
+      { name: "Personal", price: "Free", includes: "10M records a month, 30 days of history, 1 admin and 2 read-only guests" },
       { name: "Team", price: "$49 a month", includes: "10M records a month, then $2 per extra million, 30 days of history, 5 seats" },
       { name: "Growth", price: "$249 a month", includes: "10M records a month, then $2 per extra million, up to 90 days of history, unlimited seats" },
       { name: "Enterprise", price: "Custom", includes: "Custom volume and retention" },
     ],
     unitNote: "Logfire counts records, which include logs and metrics as well as spans, so its numbers are not spans. Compare using your own traffic.",
-    asOf: "12 December 2026",
+    asOf: "22 December 2026",
     sources: [{ label: "Logfire pricing", href: "https://pydantic.dev/logfire/pricing" }, { label: "Logfire on GitHub", href: "https://github.com/pydantic/logfire" }],
   },
   {
     slug: "weave",
-    lastChecked: "2026-11-26",
+    lastChecked: "2026-12-22",
     name: "W&B Weave",
     oneLine: "Weave is Weights & Biases' Apache-2.0 toolkit for tracing and evaluating AI agents, priced by data ingested. Uncoil is a managed platform built around agent runs, priced by spans, with alerts and an EU region.",
     theirs: "Weave is built by Weights & Biases. Its README describes it as a toolkit for tracing and evaluating AI agents, with conversations, turns, model calls and tool calls shown in an Agents view. It has a Python SDK and a TypeScript SDK, both Apache-2.0, and accepts OpenTelemetry traces over OTLP HTTP with protobuf.",
-    pickThem: ["Your team already tracks models and experiments in Weights & Biases", "You want ready-made tracing for the OpenAI Agents SDK, Claude Agent SDK or Google ADK", "You send OTLP protobuf and want to keep that exporter as it is"],
+    pickThem: ["Your team already tracks models and experiments in Weights & Biases", "You want ready-made tracing for Google ADK", "You want up to 5 people on the free plan"],
     pickUncoil: ["You want pricing you can predict from a count of spans, not megabytes", "You want cost and failure alerts and release gates in the same product as traces", "You want an EU region and no wider ML platform to adopt"],
     rows: [
       ["Focus", "Tracing and evaluating AI agents, inside the W&B platform", "AI agent observability and evaluation"],
       ["SDKs", "Python and TypeScript (Apache-2.0)", "Python and TypeScript"],
-      ["OpenTelemetry", "OTLP HTTP with protobuf", "OTLP HTTP with JSON"],
+      ["OpenTelemetry", "OTLP HTTP with protobuf", "OTLP HTTP with protobuf or JSON"],
       ["Pricing unit", "Data ingested, in GB and MB", "Spans per month"],
       ["Cost tracking", "Check their docs for current cost features", uncoilRows.cost],
       ["Evaluation", "Evaluations of agents and LLM apps", uncoilRows.eval],
@@ -409,16 +416,16 @@ export const comparisons: readonly Comparison[] = [
     unitNote: "Weave counts megabytes of trace data; Uncoil counts spans. A span with long prompts and answers uses more of a Weave allowance than a short one, while on Uncoil every span counts the same. Estimate both from a day of your own traffic before you compare.",
     switching: [
       "Create an Uncoil project and copy its API key.",
-      "Add the Uncoil SDK next to Weave, or send OTLP spans with JSON encoding to Uncoil's endpoint.",
+      "Add the Uncoil SDK next to Weave, or send OTLP spans over HTTP to Uncoil's endpoint.",
       "Run both on the same traffic for a week and compare runs, cost and alerts.",
       "Export any Weave history you need first; it does not move across.",
     ],
     faq: [
       { q: "Is Uncoil an alternative to W&B Weave?", a: "Yes. Both trace agent runs and evaluate quality. Weave sits inside the Weights & Biases platform and prices by data ingested. Uncoil is a standalone agent product priced by spans, with alerts and an EU region." },
-      { q: "Can I keep my OpenTelemetry setup?", a: "Yes, with one change. Weave takes OTLP with protobuf; Uncoil takes OTLP HTTP with JSON, so set your exporter to JSON when you point it at Uncoil." },
+      { q: "Can I keep my OpenTelemetry setup?", a: "Yes. Uncoil takes OTLP over HTTP as protobuf or JSON, so change the endpoint and the key. gRPC is not accepted." },
       { q: "Can I try Uncoil for free?", a: "Yes. The Free plan needs no card. See the pricing page for the current limits." },
     ],
-    asOf: "26 November 2026",
+    asOf: "22 December 2026",
     sources: [
       { label: "Weave on GitHub", href: "https://github.com/wandb/weave" },
       { label: "Weave pricing", href: "https://www.coreweave.com/forge-pricing" },
@@ -627,7 +634,7 @@ researcher = Agent(role="Researcher", goal="Find facts", backstory="...", tools=
       { q: "Does tracing change what my crew does?", a: "No. The SDK records a copy of each call and passes your request and the answer through unchanged. If the SDK cannot reach Uncoil, your crew keeps running." },
       { q: "Do I need to change my agents or tasks?", a: "No. init() and one decorator are enough. Your agents, tasks and prompts stay as they are." },
       { q: "Is personal data in prompts sent to Uncoil?", a: "The SDK masks emails, phone numbers and card numbers in prompts and answers before it sends anything, unless you switch that off." },
-      { q: "Can I use it with the Uncoil cost view?", a: "Yes. Tokens are recorded for every traced call. Add your own prices with calculate_cost to see dollars per crew run." },
+      { q: "Can I use it with the Uncoil cost view?", a: "Yes. Tokens are recorded for every traced call. Well-known models are priced from public list prices. Use calculate_cost for your own rates." },
     ],
   },
   {

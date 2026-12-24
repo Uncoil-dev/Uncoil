@@ -1,5 +1,6 @@
 import { MAX_RESOLVED_IN_QUERY, unresolvedGroupCondition } from "./error-group-resolution";
-import { ERROR_GROUP_ID, errorEnds, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
+import { endingFailure } from "./ending-failure";
+import { ERROR_GROUP_ID, errorEnds, getStepsForRun, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
 import { ENDED_WITH_RUN_END, STEP_ORDER } from "./trace-list-sql";
 
 /** Fewer runs than this after the fix are too few to call it. */
@@ -162,16 +163,18 @@ const num = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) 
 const iso = (value: string) => new Date(`${value.replace(" ", "T")}Z`).toISOString();
 
 /**
- * Error group of a run's first failing step, or null when the run has none. A step that ended on the same error as a
- * step inside it (the agent around a tool) is skipped, since every run reaches the agent. An agent that handled the
- * tool error and then failed on one of its own is not.
+ * Error group of the step whose error ended a run, or null when no step failed. It is the step that the run page, the
+ * fix prompt and the saved fix note name, so a retry the run got past is not checked in its place. When that step
+ * can't be told, it is the first failing step that did not end on the same error as a step inside it.
  */
 export async function errorGroupOfRun(projectId: string, runId: string) {
   const run = `projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}'`;
+  const ending = endingFailure(await getStepsForRun(runId, projectId))?.step.spanId ?? "";
+  const isEnding = `spanId = '${sqlString(ending)}'`;
   const [row] = await tinybirdRows<{ id: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id FROM spans
-    WHERE ${run} AND ${IS_ERROR} AND (spanId, errorType, errorMessage) NOT IN (SELECT parentSpanId, errorType, errorMessage FROM spans WHERE ${run} AND ${IS_ERROR})
-    ORDER BY ${STEP_ORDER} LIMIT 1`);
+    WHERE ${run} AND ${IS_ERROR} AND (${isEnding} OR (spanId, errorType, errorMessage) NOT IN (SELECT parentSpanId, errorType, errorMessage FROM spans WHERE ${run} AND ${IS_ERROR}))
+    ORDER BY ${isEnding} DESC, ${STEP_ORDER} LIMIT 1`);
   return row?.id ?? null;
 }
 

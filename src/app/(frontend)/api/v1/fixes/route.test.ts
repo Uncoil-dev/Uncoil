@@ -55,7 +55,7 @@ describe("/api/v1/fixes", () => {
   });
 
   it("takes the fingerprint from a failed run when none is sent", async () => {
-    const failing = [{ spanId: "s1", parentSpanId: "", spanType: "tool", toolName: "search_orders", modelId: "", errorType: "TimeoutError", errorMessage: "timed out after 30 s" }];
+    const failing = [{ spanId: "s1", parentSpanId: "", spanType: "tool", toolName: "search_orders", modelId: "", errorType: "TimeoutError", errorMessage: "timed out after 30 s", createdAt: "2026-12-24 01:00:00.000" }];
     getSpansForRun.mockResolvedValue(failing);
     const { fingerprintOfFailure, summarizeFailure } = await import("@/lib/run-failure");
     const expected = fingerprintOfFailure(summarizeFailure(failing)!);
@@ -65,7 +65,7 @@ describe("/api/v1/fixes", () => {
   });
 
   it("refuses a run that did not fail", async () => {
-    getSpansForRun.mockResolvedValue([{ spanId: "s1", parentSpanId: "", spanType: "agent", toolName: "a", modelId: "", errorType: "", errorMessage: "" }]);
+    getSpansForRun.mockResolvedValue([{ spanId: "s1", parentSpanId: "", spanType: "agent", toolName: "a", modelId: "", errorType: "", errorMessage: "", createdAt: "2026-12-24 01:00:00.000" }]);
     expect((await post({ runId: "run_1", note: "x" })).status).toBe(404);
     expect(mutation).not.toHaveBeenCalled();
   });

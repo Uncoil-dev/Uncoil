@@ -27,7 +27,9 @@ const saysNothing = (step: StepLike) =>
 export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedRun: boolean } | undefined {
   const ids = new Set(spans.map((span) => span.spanId));
   const isRoot = (span: T) => !span.parentSpanId || !ids.has(span.parentSpanId);
-  const root = spans.filter((span) => isRoot(span) && failedOrTimedOut(span)).sort(byTime).at(-1);
+  const recovered = recoveredFailures(spans);
+  // In a run sent without parents every step looks like a root, so one that a retry got past did not end the run.
+  const root = spans.filter((span) => isRoot(span) && failedOrTimedOut(span) && !recovered.has(span.spanId)).sort(byTime).at(-1);
   if (!root || saysNothing(root)) {
     const actionable = actionableFailures(spans);
     const step = spans.filter((span) => actionable.has(span.spanId)).sort(byTime)[0];
@@ -35,7 +37,6 @@ export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedR
   }
   // A step whose parent is not stored yet only looks like the root, and a later root that worked means the run went on.
   const endedRun = !root.parentSpanId && !spans.some((span) => !span.parentSpanId && !failedOrTimedOut(span) && byTime(span, root) > 0);
-  const recovered = recoveredFailures(spans);
   const raised = spans.filter((span) => !isRoot(span) && failedOrTimedOut(span) && !recovered.has(span.spanId) && sameError(span, root));
   // The error passes up through each parent; the step furthest down raised it.
   const parents = new Set(raised.map((span) => span.parentSpanId));

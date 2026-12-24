@@ -41,7 +41,7 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
   {
     method: "GET",
     path: "/api/v1/runs/{runId}",
-    description: "One run's summary, with its first failing step and any saved fix note (known_fix) when the run failed.",
+    description: "One run's summary, with the step whose error ended it and any saved fix note (known_fix) when the run failed.",
     auth: "api-key",
     query: [],
   },

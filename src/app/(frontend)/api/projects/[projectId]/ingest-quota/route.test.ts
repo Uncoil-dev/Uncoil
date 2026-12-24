@@ -8,6 +8,9 @@ vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query }) }));
 vi.mock("@/lib/redis-cache", () => ({ peekRateLimit: (key: string, limit: number) => peekRateLimit(key, limit) }));
 
+const readDayUsage = vi.fn();
+vi.mock("@/lib/plan-limits-server", () => ({ readDayUsage: (project: unknown) => readDayUsage(project) }));
+
 import { GET } from "./route";
 
 const get = () => GET({} as NextRequest, { params: Promise.resolve({ projectId: "p1" }) });
@@ -18,6 +21,14 @@ describe("GET /api/projects/[projectId]/ingest-quota", () => {
   it("shows the Free per-minute limit the ingest route enforces, not the paid one", async () => {
     query.mockResolvedValueOnce({ _id: "p1", planTier: "free" });
     expect((await (await get()).json()).limit).toBe(300);
+  });
+
+  it("adds today's count for the project's account", async () => {
+    const day = { used: 9_600, limit: 10_000, refused: true };
+    query.mockResolvedValueOnce({ _id: "p1", planTier: "free", ownerId: "o1" });
+    readDayUsage.mockResolvedValueOnce(day);
+    expect((await (await get()).json()).day).toEqual(day);
+    expect(readDayUsage).toHaveBeenCalledWith(expect.objectContaining({ ownerId: "o1" }));
   });
 
   it("shows the full limit on paid plans", async () => {

@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query, type QueryCtx } from "./_generated/server";
+import { mutation, query, type QueryCtx } from "./functions";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import type { Id } from "./_generated/dataModel";

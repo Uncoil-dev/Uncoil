@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query, type MutationCtx } from "./_generated/server";
+import { mutation, query, type MutationCtx } from "./functions";
 import { validSurveyAnswers } from "../src/lib/signup-survey";
 
 const MAX_COMMENT = 500;

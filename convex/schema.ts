@@ -136,6 +136,12 @@ export default defineSchema({
     .index("by_userCode", ["userCode"])
     .index("by_expiresAt", ["expiresAt"]),
 
+  // People whose membership of a workspace ended at some point. They need a new invitation to come back, and their
+  // sign-in token's workspace is checked against their current membership.
+  endedMemberships: defineTable({
+    organizationId: v.string(), userId: v.string(), endedAt: v.number(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
+
   savedViews: defineTable({
     projectId: v.id("projects"), ownerId: v.string(), name: v.string(),
     target: v.union(v.literal("traces"), v.literal("steps")), shared: v.boolean(),

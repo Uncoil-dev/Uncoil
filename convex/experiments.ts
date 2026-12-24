@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
+import { roleCanChange } from "./memberRoles";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 
@@ -14,11 +15,13 @@ function canAccess(project: Doc<"projects">, identity: { subject: string; tokenI
 function canAccessDataset(dataset: Doc<"datasets">, identity: { subject: string }) {
   return dataset.access !== "restricted" || dataset.createdBy === identity.subject || Boolean(dataset.allowedUserIds?.includes(identity.subject));
 }
+/** For changes: viewers and annotators are refused. */
 async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
+  if (!roleCanChange(project, identity)) throw new Error("Developer access required");
   return { identity, project };
 }
 

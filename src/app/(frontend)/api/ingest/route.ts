@@ -9,7 +9,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, redactCredentialShapes, redactPayload, redactRecord } from "@/lib/redaction";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, shareRunCost } from "@/lib/redis-cache";
@@ -182,6 +182,7 @@ async function handlePost(request: NextRequest) {
     return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
+  const cleanError = (text: string) => redactionEnabled && redactionRules.includes("api_key") ? redactCredentialShapes(text) : text;
   const spanEvent: SpanEvent = {
         spanId: payload.spanId,
         runId: payload.runId,
@@ -207,13 +208,13 @@ async function handlePost(request: NextRequest) {
         outputTokens: payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0),
         ttftMs: payload.ttftMs ?? Number(payload.metadata?.ttftMs ?? payload.metadata?.timeToFirstTokenMs ?? 0),
         retryCount: payload.retryCount ?? Number(payload.metadata?.retryCount ?? payload.metadata?.attempt ?? 0),
-        errorType: payload.errorType ?? String(payload.metadata?.errorType ?? ""),
-        errorMessage: payload.errorMessage ?? String(payload.metadata?.errorMessage ?? ""),
+        errorType: cleanError(payload.errorType ?? String(payload.metadata?.errorType ?? "")),
+        errorMessage: cleanError(payload.errorMessage ?? String(payload.metadata?.errorMessage ?? "")),
         isStreamChunk: payload.isStreamChunk ?? Boolean(payload.metadata?.isStreamChunk),
         streamSequence: payload.streamSequence ?? Number(payload.metadata?.streamSequence ?? 0),
         streamFinal: payload.streamFinal ?? Boolean(payload.metadata?.streamFinal ?? true),
         payloadFormat: payload.payloadFormat ?? "json",
-        stackTrace: payload.stackTrace ?? String(payload.metadata?.stackTrace ?? ""),
+        stackTrace: cleanError(payload.stackTrace ?? String(payload.metadata?.stackTrace ?? "")),
         timedOut: payload.timedOut ?? Boolean(payload.metadata?.timedOut),
         timeoutMs: payload.timeoutMs ?? Number(payload.metadata?.timeoutMs ?? 0),
         createdAt: payload.createdAt,

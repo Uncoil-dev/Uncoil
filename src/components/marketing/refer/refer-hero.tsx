@@ -13,7 +13,7 @@ import { ReferralLinkBuilder } from "@/components/marketing/referral-link-builde
  */
 export function ReferHero({ handle, onHandle }: { handle: string; onHandle: (value: string) => void }) {
   const calm = useCalm();
-  const rise = (d: number, y = 18) => (calm ? {} : { initial: { opacity: 0, y }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const rise = (d: number, y = 18) => ({ initial: { opacity: 0, y }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="refer-title">
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />

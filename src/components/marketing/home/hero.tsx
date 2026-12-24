@@ -273,7 +273,7 @@ export function Hero() {
   const grow = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({ target: grow, offset: ["start end", "start 0.15"] });
   const scale = useTransform(scrollYProgress, [0, 1], [0.8, 1]);
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
 
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="hero-title">

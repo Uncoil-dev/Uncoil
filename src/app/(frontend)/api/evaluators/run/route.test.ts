@@ -32,12 +32,27 @@ describe("POST /api/evaluators/run", () => {
     const openAi = vi.fn();
     vi.stubGlobal("fetch", openAi);
     const mutation = vi.fn(async () => false);
-    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite" })), mutation });
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite", canChange: true })), mutation });
     const response = await post(valid);
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     expect(response.status).toBe(429);
     expect((await response.json()).error).toContain("Add your own AI key");
     expect(openAi).not.toHaveBeenCalled();
+  });
+
+  it("refuses a role that cannot edit before any model call", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    const mutation = vi.fn(async () => true);
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite", canChange: false })), mutation });
+    const response = await post(valid);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toContain("Your role");
+    expect(model).not.toHaveBeenCalled();
+    expect(mutation).not.toHaveBeenCalled();
   });
 });

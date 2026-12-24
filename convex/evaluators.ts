@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { readableResults } from "./evaluationEngine";
 import { roleCanChange } from "./memberRoles";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { internal } from "./_generated/api";
@@ -150,7 +151,7 @@ export const recentResults = query({
     if (!project || !canAccess(project, identity)) return [];
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!evaluator || evaluator.projectId !== args.projectId) return [];
-    return ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(30);
+    return readableResults(ctx, await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(30), identity);
   },
 });
 

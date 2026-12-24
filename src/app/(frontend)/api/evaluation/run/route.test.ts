@@ -50,4 +50,17 @@ describe("POST /api/evaluation/run", () => {
     expect(response.status).toBe(200);
     expect(mutation.mock.calls.map((call) => call[1])).toContainEqual(expect.objectContaining({ value: 1, status: "passed" }));
   });
+
+  it.each([[403, null], [503, { canChange: true }]])("makes no model call and answers %s when the run may not start", async (status, access) => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async (_name: unknown, args: object) => ("jobId" in args ? { job: { prompt: "Say hi" }, items: [{ _id: "i1", input: "hi" }], evaluators: [] } : access)), mutation: vi.fn(async () => { throw new Error("refused"); }) });
+    const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(status);
+    expect(model).not.toHaveBeenCalled();
+  });
 });

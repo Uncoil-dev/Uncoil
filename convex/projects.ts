@@ -8,6 +8,7 @@ import { api, components, internal } from "./_generated/api";
 import { action, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { roleCanChange } from "./memberRoles";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
@@ -802,6 +803,20 @@ export const getProjectById = query({
     if (!project || !canAccessProject(project, identity)) return null;
 
     return publicProject(project);
+  },
+});
+
+/** What the signed-in person may do here, so pages can leave out buttons the server would refuse. Every change still does its own check. */
+export const myAccess = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return null;
+    const canAdmin = canAdminProject(project, identity);
+    const owner = projectOwner(project);
+    // A plan lands on the payer's own account, so checkout only takes the person whose plan covers this project.
+    return { canChange: roleCanChange(project, identity), canAdmin, canPay: canAdmin && (!owner || owner === identity.subject) };
   },
 });
 

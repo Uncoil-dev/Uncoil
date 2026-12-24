@@ -4,6 +4,7 @@ import { internalAction, internalMutation, internalQuery, mutation, query } from
 import { escapeHtml, sendEmail } from "./notify";
 import { adminChange, requireAdmin } from "./adminGuard";
 import { inboxRows } from "../src/lib/browser-lead";
+import { leadInputError } from "../src/lib/lead-input";
 import { isReservedTestEmail, looksLikeSpam } from "./leadSpam";
 import { addNewsletterContact } from "./newsletterList";
 
@@ -25,7 +26,11 @@ export const submit = mutation({
     dedupeKey: v.optional(v.string()),
     sourceKey: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, input) => {
+    // The web route trims and checks this too, but this function can be called without it. The limits are for trimmed text.
+    const args = Object.fromEntries(Object.entries(input).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value])) as typeof input;
+    const problem = leadInputError(args);
+    if (problem || (args.dedupeKey ?? "").length > 64 || (args.sourceKey ?? "").length > 64) throw new ConvexError(problem ?? "Invalid request");
     if (args.dedupeKey) {
       const existing = await ctx.db.query("leadIdempotency").withIndex("by_key", (q) => q.eq("key", args.dedupeKey!)).unique();
       if (existing && Date.now() - existing.createdAt < 10 * 60 * 1000) return existing.leadId;

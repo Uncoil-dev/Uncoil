@@ -72,5 +72,5 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const explanation = readGroupExplanation(raw, group);
   if (!explanation) return NextResponse.json({ error: "Couldn't explain this error right now. Try again in a minute." }, { status: 502 });
-  return NextResponse.json(safeGroupExplanation(await convex.mutation(api.errorGroups.saveExplanation, { projectId: project, signature, ...explanation }), group));
+  return NextResponse.json(safeGroupExplanation(await convex.mutation(api.errorGroups.saveExplanation, { projectId: project, signature, ...explanation, serverSecret: process.env.EVALUATION_INTERNAL_SECRET }), group));
 }

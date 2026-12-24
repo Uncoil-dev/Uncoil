@@ -79,15 +79,15 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
   "runtime-control": {
     name: "Runtime control",
     headline: "Limits you chose on purpose.",
-    lead: "Set cost ceilings per run and per day, a time budget, an ordered list of fallback models and a retry rule. Watch what the limits would do first, then switch them on.",
-    run: { key: "Each column is what a step cost. The dashed line is your limit.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer hit the $0.25 limit and was stopped there."] },
+    lead: "Set a cost cap per run, a time budget, an ordered list of fallback models and a retry rule. Watch what the limits would do first, then switch them on.",
+    run: { key: "Each column is what a step cost. The dashed line is your limit.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer took the run to its $0.25 limit, so the next call is refused."] },
     demo: [COSTS, TRACES],
     story: "Watch the limit before it bites.",
     who: "For platform teams that want the same guardrails on every run without burying them in app code.",
     inside: "Limits and recovery, decided by you.",
     items: [
       ["eye", "Watch first, then enforce", "Try a rule without blocking any run, and enforce it once you trust the numbers."],
-      ["ceiling", "Cost ceilings", "A limit per run and a limit per day."],
+      ["ceiling", "Cost cap per run", "Spend Guard refuses the next call once a run reaches your dollar limit. It counts what your cost function returns."],
       ["fallback", "Fallback order", "Name the models to fall back to, in order, instead of leaving it to the provider."],
       ["retry", "Retries and time budget", "How many attempts, how long to wait between them, which errors to retry and how long a run may take."],
     ],

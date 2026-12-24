@@ -64,8 +64,8 @@ export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
     ...COSTS,
     line: "Before you set a limit, read what normal spend looks like.",
     notes: [
-      ["Price one run", "Cost per run and per day: the numbers your ceilings are set against.", [{ x: 252, y: 16, w: 469, h: 87 }]],
-      ["Measure a normal day", "Daily spend and its peak show where a daily ceiling would sit.", [COST_DAY]],
+      ["Price one run", "Cost per run and per day: the numbers to set your cap against.", [{ x: 252, y: 16, w: 469, h: 87 }]],
+      ["Measure a normal day", "Daily spend and its peak show what is usual and what is not.", [COST_DAY]],
       ["Pick the fallback order", "Spend per model shows which cheaper model to fall back to.", [BY_MODEL]],
     ],
   },

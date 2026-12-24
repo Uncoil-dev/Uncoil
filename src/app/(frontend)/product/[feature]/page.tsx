@@ -52,12 +52,12 @@ const productFeatures = {
   },
   "runtime-control": {
     title: "Runtime Control",
-    description: "Set per-run and daily cost ceilings, latency budgets, ordered model fallbacks and retry behavior in Uncoil. Start in observe mode, then enforce.",
+    description: "Set a cost cap per run, latency budgets, ordered model fallbacks and retry behavior in Uncoil. Start in observe mode, then enforce.",
     related: ["cost-dashboard", "failures"],
     faq: [
-      { q: "What is runtime control for AI agents?", a: "Runtime control lets teams set explicit execution policy, such as cost ceilings, latency budgets, model fallback chains, and retry behavior, instead of hardcoding those limits into application code." },
-      { q: "What is observe mode versus enforce mode?", a: "Observe mode applies your retry policy and fallback chain and records each attempt in the trace, but it does not stop calls at a cost ceiling or abort them at the latency budget. Enforce mode applies those limits too, so switch to it once the recorded numbers look right." },
-      { q: "How do I set a cost ceiling for an AI agent?", a: "Define a positive per-run and daily spend limit based on baseline traces, run it in observe mode first, then enable enforcement once the limit reflects real production behavior." },
+      { q: "What is runtime control for AI agents?", a: "Runtime control lets teams set explicit execution policy, such as cost caps, latency budgets, model fallback chains, and retry behavior, instead of hardcoding those limits into application code." },
+      { q: "What is observe mode versus enforce mode?", a: "Observe mode applies your retry policy and fallback chain and records each attempt in the trace, but it does not abort calls at the latency budget. Enforce mode does, so switch to it once the recorded numbers look right." },
+      { q: "How do I set a cost cap for an AI agent?", a: "Use Spend Guard. Set maxCostUsd (max_cost_usd in Python) on the traced run and pass a cost function to the wrapped OpenAI or Anthropic client: the cap counts what it returns, so without one it never stops a run. Try it with dryRun first. The first call can still go past the cap. Do not rely on the cost ceilings in orchestrate() yet: in SDK 0.8.1, the current version, they do not follow real spend." },
       { q: "What is a model fallback chain?", a: "A fallback chain is an ordered list of model identifiers used for recovery when a primary model call fails or times out, rather than relying on implicit provider behavior." },
       { q: "How do I set a retry policy for LLM calls?", a: "Configure attempt count, initial backoff, backoff multiplier, and which error classes are retryable, then monitor retry and fallback cost after enabling the policy." },
     ],

@@ -30,6 +30,12 @@ describe("summarizeFailure", () => {
     const post = span("post", "tool", { parentSpanId: "root", toolName: "post_invoice", ...refused, ...at(3) });
     expect(summarizeFailure([span("root", "error", { toolName: "billing-agent", ...refused, ...at(0) }), busy, again, post]))
       .toMatchObject({ stepId: "post", stepIndex: 3, errorMessage: refused.errorMessage });
+    // The same steps sent without parents, with the retried call after the refused one.
+    const flat = (spans: ReturnType<typeof span>[]) => spans.map((step) => ({ ...step, parentSpanId: "" }));
+    const notify = { toolName: "notify", input: '{"to":"ops"}' };
+    const late = span("late", "tool", { ...notify, errorType: "ApiError", errorMessage: "429 slow down", ...at(4) });
+    expect(summarizeFailure(flat([post, late, span("sent", "tool", { ...notify, ...at(5) }), span("end", "run_end", at(6))])))
+      .toMatchObject({ stepId: "post" });
     // The run got past its only error, so that one is all there is to name.
     expect(summarizeFailure([span("root", "run_end", at(0)), busy, again])).toMatchObject({ stepId: "busy" });
   });

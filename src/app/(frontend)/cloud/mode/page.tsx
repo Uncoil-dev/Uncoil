@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
 import { CloudFrame } from "@/components/cloud/region-pages";
-import { getUncoilRegion } from "@/lib/regions";
+import { getAvailableRegions, getUncoilRegion } from "@/lib/regions";
 
 export const metadata: Metadata = {
   title: "Explore or build with Uncoil",
@@ -16,8 +16,9 @@ const LINE = "mt-auto flex items-center gap-2 pt-8 font-mono text-[11px] upperca
 
 export default function CloudModePage() {
   const region = getUncoilRegion();
+  const canChangeRegion = getAvailableRegions().length > 1;
   return (
-    <CloudFrame step="Step 2 of 2" title="Choose your path" body={`Look around a filled-in demo first, or build a live project in ${region.location}.`}>
+    <CloudFrame step={canChangeRegion ? "Step 2 of 2" : undefined} title="Choose your path" body="Look around a filled-in demo first, or build a live project of your own.">
       <div className="grid gap-6 md:grid-cols-2 md:gap-8">
         <Link href="/demo/project" className={`${CARD} border-[#090909] bg-[#f4d44d] text-[#090909] shadow-[8px_8px_0_0_#eceae3] hover:shadow-[11px_11px_0_0_#eceae3]`}>
           <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#090909]/70">No account needed</span>
@@ -32,9 +33,11 @@ export default function CloudModePage() {
           <span className={`${LINE} text-[#f4d44d]`}>Start building <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" /></span>
         </Link>
       </div>
-      <Link href="/cloud" className="mt-10 inline-flex min-h-11 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] text-[#eceae3]/60 hover:text-[#eceae3]">
-        <ArrowLeft className="size-4" aria-hidden="true" /> Change region
-      </Link>
+      {canChangeRegion ? (
+        <Link href="/cloud" className="mt-10 inline-flex min-h-11 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] text-[#eceae3]/60 hover:text-[#eceae3]">
+          <ArrowLeft className="size-4" aria-hidden="true" /> Change region
+        </Link>
+      ) : null}
     </CloudFrame>
   );
 }

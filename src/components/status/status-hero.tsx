@@ -108,7 +108,7 @@ function Board({ region }: { region: UncoilRegion }) {
       </div>
       <ul className="px-5 py-1 md:px-7 md:py-2" aria-label={`Checks behind the ${region.shortName} region`}>
         {PROBE_CHECKS.map((c, i) => (
-          <CheckRow key={c.key} i={i} calm={calm} name={c.name} body={c.kind === "Live check" ? `Live call · ${c.key}` : `Configuration only · ${c.key}`} live={c.kind === "Live check"} result={done ? probe.checks[c.key] : undefined} />
+          <CheckRow key={c.key} i={i} calm={calm} name={c.name} body={`${c.kind === "Live check" ? "Live call" : "Configuration only"} · ${"label" in c ? c.label : c.key}`} live={c.kind === "Live check"} result={done ? probe.checks[c.key] : undefined} />
         ))}
       </ul>
     </div>

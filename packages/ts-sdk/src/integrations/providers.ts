@@ -125,6 +125,12 @@ function observeStream<T extends object>(
   }
   // Not a generator: `return()` on one waits for the read in progress, and does nothing before the first read.
   const follow = (source: AsyncIterator<Value>): AsyncIterableIterator<Value> => ({
+    async throw(error) {
+      obs.finish(text, error);
+      if (source.throw) return source.throw(error);
+      await source.return?.();
+      throw error;
+    },
     async next() {
       try {
         for (;;) {
@@ -208,9 +214,9 @@ function withoutAskedUsage(response: Response): Response {
   /** The complete messages so far, cleaned. Without a chunk, whatever is left. */
   const clean = (chunk?: Uint8Array): Uint8Array | undefined => {
     pending += chunk ? decoder.decode(chunk, { stream: true }) : decoder.decode();
-    // Messages end with an empty line. The last part may still be growing.
+    // Messages end with an empty line. A last part without one may still be growing.
     const parts = pending.split(/(?<=\r?\n\r?\n|\r\r)/);
-    pending = chunk ? parts.pop()! : "";
+    pending = chunk && !/(\r?\n\r?\n|\r\r)$/.test(pending) ? parts.pop()! : "";
     const out = parts.map(cleanMessage).join("");
     return out ? encoder.encode(out) : undefined;
   };

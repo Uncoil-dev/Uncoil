@@ -464,6 +464,37 @@ describe("OpenAI stream and tool-loop helpers", () => {
     };
     expect(await read(await traced("wrap", nodeFetch))).toEqual(await read(plain(nodeFetch)));
   });
+  it.each(["\n", "\r\n", "\r"])("passes each piece of a raw reply on before the next one comes (line end %j)", async (eol) => {
+    let send!: ReadableStreamDefaultController<Uint8Array>;
+    const fetch = async () => new Response(new ReadableStream({ start: (c) => { send = c; } }), { headers: { "content-type": "text/event-stream" } });
+    const ai = await traced("wrap", fetch);
+    const raw = (await ai.chat.completions.create({ ...body, stream: true }).asResponse()).body!.getReader();
+    const message = `data: ${JSON.stringify(textWithoutUsage)}${eol}${eol}`;
+    const read = async () => new TextDecoder().decode((await raw.read()).value);
+    const write = (piece: string) => send.enqueue(new TextEncoder().encode(piece));
+    for (let i = 0; i < 2; i++) {
+      const next = read();
+      write(message);
+      expect(await Promise.race([next, settled().then(() => "held back")])).toBe(message);
+    }
+    // A cut inside the empty line keeps the message whole.
+    const next = read();
+    write(message.slice(0, -1));
+    write(eol.slice(-1));
+    expect(await next).toBe(message);
+  });
+  it("stops the reply and records the error when the app throws into the iterator", async () => {
+    const outcome = async (ai: OpenAI) => {
+      const reply: any = await ai.chat.completions.create({ ...body, stream: true });
+      const iterator = reply[Symbol.asyncIterator]();
+      await iterator.next();
+      const error = await iterator.throw(new Error("app stopped")).catch((e: Error) => e.message);
+      return [error, reply.controller.signal.aborted, (await iterator.next()).done];
+    };
+    expect(await outcome(await traced("wrap", fromProvider))).toEqual(await outcome(plain(fromProvider)));
+    expect(llms()).toHaveLength(1);
+    expect(llms()[0].errorMessage).toBe("app stopped");
+  });
   it("leaves the usage in an OpenRouter stream, which always has it", async () => {
     const bodies: any[] = [];
     const fetch = async (_url: any, init: any) => { bodies.push(JSON.parse(init.body)); return eventStream([textWithoutUsage, usageOnly]); };

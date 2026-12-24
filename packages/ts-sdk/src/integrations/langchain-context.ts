@@ -38,7 +38,10 @@ export function lastText(messages: unknown): string {
 export function calledByChainModel(patched: Function, params: any): boolean {
   if (!openChainSteps.size || !Error.captureStackTrace) return false;
   const here: { stack?: string } = {};
+  const { stackTraceLimit } = Error;
+  Error.stackTraceLimit = 10;
   Error.captureStackTrace(here, patched);
+  Error.stackTraceLimit = stackTraceLimit;
   const caller = String(here.stack).split("\n").slice(1).find((line) => !/node_modules[\\/](openai|@anthropic-ai[\\/]sdk)[\\/]/.test(line));
   if (!caller || !/node_modules[\\/]@langchain[\\/]/.test(caller)) return false;
   if (currentChainId()) return true;

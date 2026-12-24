@@ -354,7 +354,9 @@ const isUsableNumber = (value: unknown): value is number => typeof value === 'nu
 /** Email lengths are capped at the address limits (64 local, 255 domain) so a long run of address characters cannot make the match quadratic. */
 const PII_PATTERNS: RegExp[] = [
   /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g,
-  /(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
+  // A plus sign and 9 to 15 digits is a phone number in any grouping. Without the plus sign it can be an order number, so
+  // then only the usual groups count.
+  /(?<![\w.+])\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}(?!\w)|(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
 ];
 
 /** Index where a run of trailing characters from `chars` begins; a single backwards scan, so it stays linear on any input. */

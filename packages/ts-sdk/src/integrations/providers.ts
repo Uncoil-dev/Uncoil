@@ -183,14 +183,17 @@ function onlyAskedByUs(event: Value): boolean {
   if (event?.usage === null) delete event.usage;
   return Boolean(event?.usage) && Array.isArray(event.choices) && event.choices.length === 0;
 }
-/** The raw reply of a streamed chat call, without what is only there because Uncoil asked for the token counts. */
+/**
+ * The raw reply of a streamed chat call, without what is only there because Uncoil asked for the token counts. The body is not
+ * touched before the app reads it, because the same call can also give the app its parsed stream.
+ */
 function withoutAskedUsage(response: Response): Response {
-  if (typeof response?.body?.getReader !== "function") return response;
-  const reader = response.body.getReader();
+  const original = response?.body as Value | null | undefined;
+  if (!original) return response;
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let pending = "";
-  const clean = (message: string) => {
+  const cleanMessage = (message: string) => {
     const data = /^data:(.*)$/m.exec(message)?.[1];
     if (!data?.includes('"usage"')) return message;
     try {
@@ -202,23 +205,46 @@ function withoutAskedUsage(response: Response): Response {
       return message;
     }
   };
+  /** The complete messages so far, cleaned. Without a chunk, whatever is left. */
+  const clean = (chunk?: Uint8Array): Uint8Array | undefined => {
+    pending += chunk ? decoder.decode(chunk, { stream: true }) : decoder.decode();
+    // Messages end with an empty line. The last part may still be growing.
+    const parts = pending.split(/(?<=\r?\n\r?\n|\r\r)/);
+    pending = chunk ? parts.pop()! : "";
+    const out = parts.map(cleanMessage).join("");
+    return out ? encoder.encode(out) : undefined;
+  };
+  if (typeof original.getReader !== "function") {
+    // A custom fetch can answer with a Node stream. The app gets another one of the same kind.
+    const from = (original.constructor as Value | undefined)?.from;
+    if (typeof from !== "function") return response;
+    const body = from.call(original.constructor, (async function* () {
+      for await (const chunk of original as AsyncIterable<Uint8Array>) {
+        const out = clean(chunk);
+        if (out) yield out;
+      }
+      const rest = clean();
+      if (rest) yield rest;
+    })(), { objectMode: false });
+    return withProperty(response, "body", body);
+  }
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const source = () => (reader ??= (original as ReadableStream<Uint8Array>).getReader());
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       for (;;) {
-        const { done, value } = await reader.read();
-        pending += done ? decoder.decode() : decoder.decode(value, { stream: true });
-        // Messages end with an empty line. The last part may still be growing.
-        const parts = pending.split(/(?<=\r?\n\r?\n)/);
-        pending = done ? "" : parts.pop()!;
-        const out = parts.map(clean).join("");
-        if (out) controller.enqueue(encoder.encode(out));
+        const { done, value } = await source().read();
+        const out = clean(done ? undefined : value);
+        if (out) controller.enqueue(out);
         if (done) return controller.close();
         if (out) return;
       }
     },
-    cancel: (reason) => reader.cancel(reason),
+    cancel: (reason) => source().cancel(reason),
   }, { highWaterMark: 0 });
   const cleaned = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  // It counted the bytes that are now left out.
+  cleaned.headers.delete("content-length");
   Object.defineProperty(cleaned, "url", { value: response.url, configurable: true });
   return cleaned;
 }
@@ -311,6 +337,9 @@ function observeResult(result: any, obs: Observation, provider: string, settings
 }
 function observePromise(promise: any, obs: Observation, consume: (value: any) => any, settings: CallSettings): any {
   let parsed: Promise<any> | undefined;
+  let raw: Response | undefined;
+  /** The raw reply for the app: the same object each time, as the provider's SDK does. */
+  const rawReply = (response: Response) => (settings.hideUsage ? (raw ??= withoutAskedUsage(response)) : response);
   const fail = (error: unknown) => {
     // Both provider SDKs reject with this error when the app stopped the request.
     const stopped = settings.signal?.aborted || (error as Value)?.constructor?.name === "APIUserAbortError";
@@ -343,7 +372,7 @@ function observePromise(promise: any, obs: Observation, consume: (value: any) =>
           return async (...args: any[]) => {
             try {
               const full = await target.withResponse(...args);
-              return { ...full, data: await parse() };
+              return { ...full, response: rawReply(full.response), data: await parse() };
             } catch (error) {
               fail(error);
               throw error;
@@ -354,7 +383,7 @@ function observePromise(promise: any, obs: Observation, consume: (value: any) =>
             try {
               const response = await target.asResponse(...args);
               obs.finish("[raw response not consumed]");
-              return settings.hideUsage ? withoutAskedUsage(response) : response;
+              return rawReply(response);
             } catch (error) {
               fail(error);
               throw error;

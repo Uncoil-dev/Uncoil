@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
@@ -376,11 +377,16 @@ describe("OpenAI stream and tool-loop helpers", () => {
     withResponse: async (ai, params) => collect((await ai.chat.completions.create(params).withResponse()).data),
     tee: async (ai, params) => Promise.all(((await ai.chat.completions.create(params)) as any).tee().map(collect)),
     toReadableStream: async (ai, params) => new Response(((await ai.chat.completions.create(params)) as any).toReadableStream()).text(),
-    asResponse: async (ai, params) => {
-      const text = await (await ai.chat.completions.create(params).asResponse()).text();
-      return text.split("\n\n").filter(Boolean).map((part) => (part.includes("[DONE]") ? part : JSON.parse(part.slice(5))));
+    asResponse: async (ai, params) => messages(await (await ai.chat.completions.create(params).asResponse()).text()),
+    rawBesideParsed: async (ai, params) => messages(await (await ai.chat.completions.create(params).withResponse()).response.text()),
+    parsedAfterRaw: async (ai, params) => {
+      const reply = ai.chat.completions.create(params);
+      const [first, second] = [await reply.asResponse(), await reply.asResponse()];
+      return [first === second, await collect(await reply)];
     },
   };
+  /** The messages of a raw reply. */
+  const messages = (text: string) => text.split("\n\n").filter(Boolean).map((part) => (part.includes("[DONE]") ? part : JSON.parse(part.slice(5))));
   const collect = async (stream: any) => { const seen = []; for await (const chunk of stream) seen.push(chunk); return seen; };
   /** Azure's first chunk has no choices either, and some providers send the usage on their last real chunk by themselves. */
   const azureFirst = { ...textWithoutUsage, choices: [], prompt_filter_results: [] };
@@ -396,8 +402,22 @@ describe("OpenAI stream and tool-loop helpers", () => {
       const expected = await readers[reader](plain(fromProvider), params);
       expect(await readers[reader](await traced(setup, fromProvider), params)).toEqual(expected);
     }
+    // The parsed stream is what gets recorded, and here the app leaves it unread.
+    if (reader === "rawBesideParsed") return;
     expect(llms()).toHaveLength(3);
-    if (reader !== "asResponse") for (const record of llms()) expect(record).toMatchObject({ output: "okok", inputTokens: 12, outputTokens: 4 });
+    if (!["asResponse", "parsedAfterRaw"].includes(reader)) for (const record of llms()) expect(record).toMatchObject({ output: "okok", inputTokens: 12, outputTokens: 4 });
+  });
+  it("keeps a raw reply that a custom fetch returns as a Node stream a clean Node stream", async () => {
+    const nodeFetch = async (url: any, init: any) => {
+      const { headers, body } = await fromProvider(url, init);
+      return { ok: true, status: 200, headers, body: Readable.fromWeb(body as any) };
+    };
+    const read = async (ai: OpenAI) => {
+      const { body: raw } = await ai.chat.completions.create({ ...body, stream: true }).asResponse();
+      expect(raw).toBeInstanceOf(Readable);
+      return messages((await collect(raw)).map(String).join(""));
+    };
+    expect(await read(await traced("wrap", nodeFetch))).toEqual(await read(plain(nodeFetch)));
   });
   it("leaves the usage in an OpenRouter stream, which always has it", async () => {
     const bodies: any[] = [];

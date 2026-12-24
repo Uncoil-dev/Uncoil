@@ -9,7 +9,7 @@ const tools = traceTools({ getWeather: async (city: string) => `Sunny in ${city}
 const run = traceAgent(async () => {
   const weather = await tools.getWeather("Oslo");
   const reply = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     contents: `Say this nicely: ${weather}`,
   });
   console.log(reply.text);

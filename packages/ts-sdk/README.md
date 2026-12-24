@@ -67,7 +67,7 @@ const agent = traceAgent(async (query: string) => {
   await llmCall({
     input: query,
     output: "Thinking...",
-    modelId: "gpt-4o",
+    modelId: "gpt-6-luna",
     costUsd: 0.002,
     latencyMs: 800
   });
@@ -507,7 +507,7 @@ With another bundler, mark the same packages as external. Or wrap your client wi
 import { wrapLanguageModel } from "ai";
 import { uncoilMiddleware, traceTools } from "@uncoil.dev/sdk";
 
-const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMiddleware() }); // Vercel AI SDK
+const model = wrapLanguageModel({ model: openai("gpt-6-luna"), middleware: uncoilMiddleware() }); // Vercel AI SDK
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
@@ -522,7 +522,7 @@ import { GoogleGenAI } from "@google/genai";
 import { wrapGoogleGenAI } from "@uncoil.dev/sdk";
 
 const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
-const reply = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: "Hello" });
+const reply = await ai.models.generateContent({ model: "gemini-3.8-flash", contents: "Hello" });
 ```
 
 Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).

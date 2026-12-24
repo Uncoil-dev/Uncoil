@@ -232,7 +232,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
       ) : empty ? (
         <div className="m-4"><EmptyNotice art="filtered" title="No spend in this window" description={activeFilters.length ? "No recorded steps match these filters in this time range." : "No model calls were recorded in this time range."}
           {...(activeFilters.length
-            ? { action: "Clear filters and show 90 days", onClick: () => update({ ...Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])), range: "90d", from: "", to: "" }) }
+            ? { action: "Clear filters and show 90 days", onClick: () => { writeTimeRange(projectId, { range: "90d" }); update({ ...Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])), range: "90d", from: "", to: "" }); } }
             : fixedWindow || range.ms < 30 * 86_400_000
             ? { action: "Show last 30 days", onClick: () => { setNow(Date.now()); writeTimeRange(projectId, { range: "30d" }); update({ range: "30d", from: "", to: "" }); } }
             : { action: "Open quickstart", href: `/dashboard/${encodeURIComponent(projectId)}/quickstart` })} /></div>

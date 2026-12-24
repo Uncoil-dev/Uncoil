@@ -108,7 +108,7 @@ function DaySpark({ hours, base }: { hours: HubHour[]; base: string }) {
         return (
           <li key={h.start} className="h-full">
             {h.runs ? (
-              <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}`} aria-label={label} title={label} className="flex h-full flex-col justify-end hover:opacity-70 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#E6E9EE]">
+              <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}&environment=all`} aria-label={label} title={label} className="flex h-full flex-col justify-end hover:opacity-70 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#E6E9EE]">
                 <span className="flex flex-col" style={{ height: `${Math.max(12, (100 * h.runs) / busiest)}%` }}>
                   <span className="flex-1 bg-[#6B7380]" />
                   {h.failed ? <span className="bg-[#FF6B5E]" style={{ height: `${Math.max(30, (100 * h.failed) / h.runs)}%` }} /> : null}
@@ -134,7 +134,7 @@ export function HourStrip({ hours, base }: { hours: HubHour[]; base: string }) {
         return (
           <li key={h.start} className="group relative">
             {h.runs ? (
-              <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}`} aria-label={label} className="block focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#E6E9EE] hover:outline hover:outline-2 hover:outline-[#E6E9EE]">{square}</Link>
+              <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}&environment=all`} aria-label={label} className="block focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#E6E9EE] hover:outline hover:outline-2 hover:outline-[#E6E9EE]">{square}</Link>
             ) : <span aria-label={label} role="img">{square}</span>}
             <span className={`pointer-events-none absolute bottom-full ${i < 12 ? "left-0" : "right-0"} z-20 mb-2 hidden whitespace-nowrap bg-[#E6E9EE] px-2 py-1 font-mono text-[11px] text-[#0B0D10] shadow-[3px_3px_0_#F4D44D] group-focus-within:block group-hover:block`}>{label}</span>
           </li>

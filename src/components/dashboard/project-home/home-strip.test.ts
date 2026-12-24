@@ -22,6 +22,9 @@ describe("home strip", () => {
     expect(tiles[4]).toMatchObject({ href: "/dashboard/p1/tracing?panel=errors&environment=all&range=7d", note: "1 new since you left" });
     expect(tiles[2].href).toBe("/dashboard/p1/costs?range=24h");
     expect(tiles[0].bad).toBeUndefined();
+    // A project without runs gets the page that explains how to send the first one.
+    const quiet = buildTiles({ projectId: "p1", stats: { ...stats, traces: 0 }, previous: null, openProblems: 0, newProblems: 0, lastRun: "never" });
+    expect(quiet[2].href).toBe("/dashboard/p1/costs");
   });
 
   it("says there may be more open problems when the list it counted was full", () => {

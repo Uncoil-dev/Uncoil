@@ -119,6 +119,26 @@ test("an increment that lands exactly on maxCost is allowed", async () => {
   expect(result).toEqual({ allowed: true, currentCost: 1 });
 });
 
+test("recordCost adds to every period, past any earlier total", async () => {
+  const { t, projectId } = await setup();
+  const record = (periods: string[], costUsd: number) =>
+    t.mutation(api.costCounters.recordCost, { serverSecret, projectId, periods, costUsd });
+
+  await record(["run:a"], 0.5);
+  await record(["run:a", "day:2025-01-15"], 20);
+
+  const rows = await readCounters(t, projectId);
+  expect(Object.fromEntries(rows.map((row) => [row.period, row.costUsd]))).toEqual({ "run:a": 20.5, "day:2025-01-15": 20 });
+});
+
+test("recordCost refuses a caller without the server secret", async () => {
+  const { t, projectId } = await setup();
+  await expect(
+    t.mutation(api.costCounters.recordCost, { serverSecret: "wrong", projectId, periods: ["run:a"], costUsd: 1 }),
+  ).rejects.toThrow();
+  expect(await readCounters(t, projectId)).toEqual([]);
+});
+
 test("getCostCounter returns 0 for an unknown period and the total for a known one", async () => {
   const { t, projectId } = await setup();
   await t.mutation(api.costCounters.checkAndIncrementCost, {

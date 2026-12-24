@@ -66,7 +66,7 @@ export function releaseLabel(group: Pick<ErrorGroup, "firstRelease" | "lastRelea
 
 const FIX_TONE: Record<FixCheck["status"], string> = {
   fixed: "text-[#5BE3A0]", better: "text-[#F4D44D]", still_failing: "text-[#FF8A8A]", too_early: "text-[#8B93A1]", no_baseline: "text-[#8B93A1]",
-  came_back: "text-[#FF8A8A]", weak_baseline: "text-[#8B93A1]", not_comparable: "text-[#8B93A1]", recovered: "text-[#5BE3A0]",
+  came_back: "text-[#FF8A8A]", weak_baseline: "text-[#8B93A1]", not_comparable: "text-[#8B93A1]", recovered: "text-[#5BE3A0]", error_gone: "text-[#F4D44D]",
 };
 
 const plural = (n: number, word: string) => `${compactNumber(n)} ${word}${n === 1 ? "" : "s"}`;
@@ -109,9 +109,13 @@ export function fixCheckLine(check: FixCheck, clock: number) {
   if (!check.runsAfter) {
     return `Not tested yet · no runs since resolution ${since}. Run the input that failed before to check the fix. Before: ${before} runs hit this error.${elsewhere(check)}${setup}`;
   }
+  if (check.status === "error_gone" && check.emptyStep) {
+    const { toolName, failedBefore, emptyBefore, runsAfter, emptyAfter } = check.emptyStep;
+    return `Error gone, check the cause · none of ${plural(check.runsAfter, "run")} since resolution ${since} failed the same way, previously ${before}. But ${shown(toolName)} still came back empty in ${compactNumber(emptyAfter)} of ${plural(runsAfter, "run")} where the step that failed did not go through, as it did in ${compactNumber(emptyBefore)} of the ${compactNumber(failedBefore)} that failed. Open one of those runs to see whether it did what was asked.${setup}`;
+  }
   const recent = check.recent ? ` Last ${check.recent.hours} hours: ${compactNumber(check.recent.failed)} of ${compactNumber(check.recent.runs)}.` : "";
   if (check.status === "too_early" || check.status === "weak_baseline") return `${unprovenLine(check, since, before)}${elsewhere(check)}${recent}${setup}`;
-  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", recovered: "Runs recover" }[check.status];
+  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", came_back: check.returned ? "Came back after a clean stretch" : "Came back in the last day", recovered: "Runs recover", error_gone: "Error gone" }[check.status];
   const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" && check.status !== "recovered" ? " The latest run failed this way." : "";
   const saved = check.recoveredAfter ? ` A retry saved ${check.recoveredAfter === check.failedAfter ? "every one" : compactNumber(check.recoveredAfter)} of the runs since, ${compactNumber(check.recoveredBefore ?? 0)} before.` : "";
   const returned = check.returned && check.cleanRunsAfter !== undefined && check.runsSinceReturn

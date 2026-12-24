@@ -527,7 +527,7 @@ def test_a_stack_trace_goes_through_redact_is_capped_and_left_out_with_capture_o
 
 def test_only_the_raising_frame_of_an_installed_package_is_kept(client):
     package = {}
-    source = "def request(send):\n    return retry(send)\ndef retry(send):\n    raise ConnectionError('no route')\n"
+    source = "def request(send):\n    return retry(send)\ndef retry(send, left=40):\n    if left:\n        return retry(send, left - 1)\n    raise ConnectionError('no route')\n"
     exec(compile(source, os.path.join(os.sep, "venv", "site-packages", "http_lib", "client.py"), "exec"), package)
     with pytest.raises(ConnectionError):
         with uncoil.span("call", type="tool", client=client):

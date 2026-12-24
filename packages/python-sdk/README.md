@@ -107,8 +107,8 @@ def answer(question):
 
 `type` is one of `agent`, `llm`, `tool`, `retrieval` or `span`. Errors are recorded with their type,
 message and stack trace: file, line and function of up to 30 frames, the one that raised first (inside installed
-packages only that one), without source
-lines, variable values or the text of the errors behind it. Concurrent runs (threads or asyncio tasks) stay in separate traces; for threads inside one run, see
+packages only that one), without source lines, variable values or the text of the errors behind it. Concurrent
+runs (threads or asyncio tasks) stay in separate traces; for threads inside one run, see
 [Tools that run in parallel](#tools-that-run-in-parallel). Inputs and outputs have obvious
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.

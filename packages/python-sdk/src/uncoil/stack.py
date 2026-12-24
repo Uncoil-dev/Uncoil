@@ -16,14 +16,18 @@ def _frames(error: BaseException) -> list:
 
     Of the frames inside installed packages only the one that raised is kept, so the caller's own code is near the top.
     """
-    frames: deque = deque(maxlen=_MAX_FRAMES)
+    frames: deque = deque(maxlen=_MAX_FRAMES - 1)
+    raised = None
     entry = error.__traceback__
     while entry is not None:
-        code = entry.tb_frame.f_code
-        if not code.co_filename.startswith(_SDK_DIR):
-            frames.append((code.co_filename, f'  File "{code.co_filename}", line {entry.tb_lineno}, in {code.co_name}'))
+        path = entry.tb_frame.f_code.co_filename
+        if not path.startswith(_SDK_DIR):
+            if raised and not any(part in raised[0] for part in _INSTALLED):
+                frames.append(raised)
+            raised = (path, entry.tb_lineno, entry.tb_frame.f_code.co_name)
         entry = entry.tb_next
-    return [text for index, (path, text) in enumerate(reversed(frames)) if index == 0 or not any(part in path for part in _INSTALLED)]
+    ordered = [raised, *reversed(frames)] if raised else []
+    return [f'  File "{path}", line {line}, in {name}' for path, line, name in ordered]
 
 
 def stack_trace(error: Optional[BaseException]) -> Optional[str]:

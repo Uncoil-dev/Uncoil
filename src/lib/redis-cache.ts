@@ -157,35 +157,46 @@ export async function returnRateLimit(key: string, amount: number) {
   );
 }
 
-const SHARE_RUN_COST_SCRIPT = `redis.call('HSETNX', KEYS[1], 'open', '1')
-     redis.call('EXPIRE', KEYS[1], ARGV[4])
+const SHARE_RUN_COST_SCRIPT = `local function answer(value)
+       redis.call('EXPIRE', KEYS[1], ARGV[4])
+       return value
+     end
      if ARGV[1] == 'total' then
-       redis.call('HSET', KEYS[1], 'open', '0')
+       local known = redis.call('HGET', KEYS[1], 'rest')
+       if known then return answer(known) end
        local rest = tonumber(ARGV[3])
        local fields = redis.call('HGETALL', KEYS[1])
        for i = 1, #fields, 2 do
          if string.sub(fields[i], 1, 5) == 'step:' then rest = rest - tonumber(fields[i + 1]) end
        end
-       return string.format('%.12f', math.max(0, rest))
+       local left = string.format('%.12f', math.max(0, rest))
+       redis.call('HSET', KEYS[1], 'rest', left, 'end', ARGV[6])
+       return answer(left)
      end
      local counted = redis.call('HGET', KEYS[1], 'step:' .. ARGV[2])
-     if counted then return redis.call('HGET', KEYS[1], 'at:' .. ARGV[2]) == ARGV[5] and counted or '0' end
-     if redis.call('HGET', KEYS[1], 'open') == '0' then return '0' end
+     if counted then return answer(redis.call('HGET', KEYS[1], 'at:' .. ARGV[2]) == ARGV[5] and counted or '0') end
+     local ended = redis.call('HGET', KEYS[1], 'end')
+     if ended and tonumber(ARGV[6]) <= tonumber(ended) then return answer('0') end
      redis.call('HSET', KEYS[1], 'step:' .. ARGV[2], ARGV[3], 'at:' .. ARGV[2], ARGV[5])
-     return ARGV[3]`;
+     return answer(ARGV[3])`;
+
+/** Start times and durations arrive cut to whole milliseconds, so a call inside a total can look this much later than its end. */
+const RUN_END_SLACK_MS = 5;
 
 /**
  * The cost to store for a span of a run whose steps arrive priced before the run reports a total that includes them.
  * A step keeps its cost, and the total becomes what the steps have not counted yet, never below zero. A step that arrives
- * after the total costs 0. One atomic Redis step, and a repeated span gets the same answer.
+ * after the total costs 0, unless it started after the total was reported (`latencyMs` past its `at`): a chat that goes on
+ * after its first answer is not in that total. One atomic Redis step, and a repeated span gets the same answer.
  * An id used again with another start time (`at`) is the same model call reported in parts, so only its first part costs. Throws without Redis.
  */
-export async function shareRunCost(key: string, span: { id: string; costUsd: number; isTotal: boolean; at?: string }, ttlSeconds: number) {
+export async function shareRunCost(key: string, span: { id: string; costUsd: number; isTotal: boolean; at?: string; latencyMs?: number }, ttlSeconds: number) {
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");
+  const startedAt = Date.parse(span.at ?? "") || 0;
   return Number(await client.eval(SHARE_RUN_COST_SCRIPT, {
     keys: [key],
-    arguments: [span.isTotal ? "total" : "step", span.id, String(span.costUsd), String(Math.max(1, Math.floor(ttlSeconds))), span.at ?? ""],
+    arguments: [span.isTotal ? "total" : "step", span.id, String(span.costUsd), String(Math.max(1, Math.floor(ttlSeconds))), span.at ?? "", String(span.isTotal ? startedAt + (span.latencyMs ?? 0) + RUN_END_SLACK_MS : startedAt)],
   }));
 }
 

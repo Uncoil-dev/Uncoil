@@ -238,7 +238,7 @@ async function handlePost(request: NextRequest) {
   if (runCost) {
     const costKey = `ingest-run-cost:${projectDocId}:${payload.runId}:${runCost === "total" ? payload.spanId : payload.parentSpanId ?? ""}`;
     try {
-      payload.costUsd = await shareRunCost(costKey, { id: payload.spanId, costUsd: payload.costUsd ?? 0, isTotal: runCost === "total", at: payload.createdAt }, SEEN_SPAN_TTL_SECONDS);
+      payload.costUsd = await shareRunCost(costKey, { id: payload.spanId, costUsd: payload.costUsd ?? 0, isTotal: runCost === "total", at: payload.createdAt, latencyMs: payload.latencyMs }, SEEN_SPAN_TTL_SECONDS);
       spanEvent.costUsd = payload.costUsd;
     } catch {
       // Redis is unavailable: keep both costs, so the run reads too high rather than losing its cost.

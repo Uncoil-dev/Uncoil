@@ -220,8 +220,8 @@ describe("POST /api/ingest rejections", () => {
     expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([0.014, 0.036, 0.05, 0, 0, expect.closeTo(0.014, 10)]);
     const [first, second] = vi.mocked(shareRunCost).mock.calls;
     expect(first[0]).toBe(second[0]);
-    expect(first[1]).toEqual({ id: "s1", costUsd: expect.closeTo(0.014, 10), isTotal: false, at: span.createdAt });
-    expect(second[1]).toEqual({ id: "root", costUsd: 0.05, isTotal: true, at: span.createdAt });
+    expect(first[1]).toEqual({ id: "s1", costUsd: expect.closeTo(0.014, 10), isTotal: false, at: span.createdAt, latencyMs: span.latencyMs });
+    expect(second[1]).toEqual({ id: "root", costUsd: 0.05, isTotal: true, at: span.createdAt, latencyMs: span.latencyMs });
     expect(shareRunCost).toHaveBeenCalledTimes(3);
   });
 

@@ -59,6 +59,17 @@ test("a run total adds only what its steps did not count, in any order and when 
   const part = (at: string) => shareRunCost(parts, { id: "a", costUsd: 0.02, isTotal: false, at }, 60);
   assert.deepEqual([await part("1"), await part("2"), await part("1")], [0.02, 0, 0.02]);
   assert.equal(await total(0.05, parts), 0.03);
+  // A chat that goes on after its first answer: calls that start after the total was reported keep their cost, late ones don't.
+  const chat = unique();
+  const call = (id: string, at: string) => shareRunCost(chat, { id, costUsd: 0.02, isTotal: false, at }, 60);
+  const answer = () => shareRunCost(chat, { id: "root", costUsd: 0.05, isTotal: true, at: "2026-12-24T08:00:00.000Z", latencyMs: 2000 }, 60);
+  assert.equal(await call("a", "2026-12-24T08:00:01.000Z"), 0.02);
+  assert.equal(await answer(), 0.03);
+  assert.equal(await call("late", "2026-12-24T08:00:01.500Z"), 0);
+  // Times are cut to whole milliseconds, so the last call can look a moment later than the total that includes it.
+  assert.equal(await call("last", "2026-12-24T08:00:02.001Z"), 0);
+  assert.equal(await call("next", "2026-12-24T08:00:05.000Z"), 0.02);
+  assert.equal(await answer(), 0.03);
 });
 
 test("the window starts with the first reservation and a refusal keeps it", { skip }, async () => {

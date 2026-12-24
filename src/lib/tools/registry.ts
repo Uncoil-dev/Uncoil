@@ -26,7 +26,7 @@ export const tools: readonly ToolEntry[] = [
     description: "Paste an AI agent log or trace and see where it failed, which steps were slow and where tokens were wasted. Free, runs in your browser, nothing is uploaded.",
     blurb: "Paste a log or trace. See where it failed, what was slow and what wasted tokens.",
     group: "Debug",
-    trackLine: "Pasting logs by hand works once. Uncoil finds failures, loops and wasted tokens on every run, as they happen.",
+    trackLine: "Pasting logs by hand works once. Uncoil records every run you trace and marks failed steps and repeated calls.",
   },
   {
     slug: "log-scrubber",

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ReceiptScene } from "./checkout-shell";
+import { PlanCheckoutView } from "./plan-checkout-view";
 
 describe("ReceiptScene", () => {
   it("prints the plan name, its lines and the total, and labels the figure", () => {
@@ -19,5 +20,16 @@ describe("ReceiptScene", () => {
     const props = { label: "l", heading: "h", rows: [{ text: "a" }], totalLabel: "t", total: "$1", caption: "c" };
     expect(renderToStaticMarkup(<ReceiptScene {...props} />)).not.toContain("receipt-stamp");
     expect(renderToStaticMarkup(<ReceiptScene {...props} stamp="Paid" />)).toMatch(/aria-hidden="true"[^>]*receipt-stamp/);
+  });
+});
+
+describe("PlanCheckoutView", () => {
+  it("says tax comes on top while Stripe opens and when the person has to press the button", () => {
+    for (const busy of [true, false]) {
+      const html = renderToStaticMarkup(
+        <PlanCheckoutView planName="Pro" interval="monthly" heading="h" total="$19" per="a month" spans="200k" projects="3" message="m" busy={busy} action={{ kind: "button", onClick: () => {}, label: "Pay $19 a month" }} />,
+      );
+      expect(html).toContain("a month, plus any tax");
+    }
   });
 });

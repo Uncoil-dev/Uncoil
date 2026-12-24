@@ -50,7 +50,7 @@ export const STACKS: readonly Stack[] = [
     id: "otel",
     name: "OpenTelemetry",
     href: TOOL_LINKS.OpenTelemetry,
-    gets: "Already emitting spans? Point an OTLP HTTP JSON exporter at Uncoil with your project key.",
+    gets: "Already emitting spans? Point an OTLP HTTP exporter at Uncoil with your project key.",
     code: {
       sh: 'curl -X POST https://eu.cloud.uncoil.dev/api/otel \\\n  -H "Authorization: Bearer $UNCOIL_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"resourceSpans":[...]}\'',
     },

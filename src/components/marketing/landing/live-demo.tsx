@@ -42,7 +42,7 @@ const steps: Step[] = [
   { name: "plan", kind: "LLM", start: 0, end: 700, tokens: 412, cost: 0.004, log: "Customer wants a refund for order 4821." },
   { name: "orders.lookup", kind: "Tool", start: 760, end: 1200, tokens: 0, cost: 0, log: "Order found · $64 · delivered 9 days ago." },
   { name: "policy.search", kind: "Tool", start: 1260, end: 1840, tokens: 0, cost: 0, tone: "warn", tag: "0 results", log: "Nothing found for “refund window”." },
-  { name: "fallback", kind: "LLM", start: 1900, end: 2800, tokens: 1180, cost: 0.006, tone: "root", tag: "Root cause", log: "No policy, so it guessed: refund approved." },
+  { name: "fallback", kind: "LLM", start: 1900, end: 2800, tokens: 1180, cost: 0.006, tone: "root", tag: "Guessed", log: "No policy, so it guessed: refund approved." },
   { name: "reply", kind: "LLM", start: 2860, end: 3400, tokens: 240, cost: 0.002, log: "“Your refund is on its way.” (it is not)" },
 ];
 const ROOT = steps.findIndex((s) => s.tone === "root");
@@ -166,7 +166,7 @@ export function LiveDemo() {
                 <ul className="hidden space-y-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-white/50 lg:block" aria-label="Legend">
                   <li className="flex items-center gap-2"><span className="h-2 w-4 bg-[#f4d44d]" />Step ok</li>
                   <li className="flex items-center gap-2"><span className="h-2 w-4 bg-[#f4d44d]/40" />Empty result</li>
-                  <li className="flex items-center gap-2"><span className="h-2 w-4 bg-[#eceae3] outline outline-2 outline-[#f4d44d]" />Root cause</li>
+                  <li className="flex items-center gap-2"><span className="h-2 w-4 bg-[#eceae3] outline outline-2 outline-[#f4d44d]" />Step to check</li>
                 </ul>
               </div>
 
@@ -221,7 +221,7 @@ export function LiveDemo() {
                 <div className="mt-6 min-h-[58px]">
                   {failed ? (
                     <div className="border border-[#f4d44d] p-3.5 font-mono text-[12px] leading-6 text-[#f4d44d]">
-                      <span className="bg-[#f4d44d] px-1.5 py-0.5 text-black">Root cause</span> Step 3 found no refund policy, so step 4 (<b>fallback</b>) guessed. Fix the search, not the reply.
+                      <span className="bg-[#f4d44d] px-1.5 py-0.5 text-black">What happened</span> Step 3 found no refund policy, so step 4 (<b>fallback</b>) guessed. Fix the search, not the reply.
                     </div>
                   ) : (
                     <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-white/35">Watching for the first bad step…</p>

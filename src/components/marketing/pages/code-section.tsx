@@ -253,7 +253,7 @@ reply = client.orchestrate(
   },
   coding: {
     title: "Record every edit and every test run.",
-    lede: "Wrap the plan, each edit and the test run in spans, and a failing change points straight back to the step that caused it.",
+    lede: "Wrap the plan, each edit and the test run in spans, and a failed run opens on the step that failed, with every edit before it.",
     ts: `import { span, traceAgent } from "@uncoil.dev/sdk";
 
 export const fixBug = traceAgent(async (task: string) => {

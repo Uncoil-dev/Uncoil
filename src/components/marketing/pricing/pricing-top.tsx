@@ -96,7 +96,7 @@ export function PricingTop({ interval, onInterval, t, founding }: { interval: Bi
           <PriceGrid on={calm || seen} interval={interval} className="mt-10 md:mt-12" listRef={ref} />
         </motion.div>
         <div className="mt-8 flex flex-wrap items-center gap-x-8 gap-y-3 text-[14px] text-black/70">
-          <span>Free covers {free.spans} spans a month. No card.</span>
+          <span>Free covers {free.spans} spans a month. No card. Prices are without VAT or sales tax.</span>
           {founding && (
             <span className="flex items-center gap-2">
               <span className="size-2 bg-[#090909]" aria-hidden="true" />

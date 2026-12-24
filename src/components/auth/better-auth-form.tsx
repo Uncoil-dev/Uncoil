@@ -9,6 +9,7 @@ import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { friendlyAuthError } from "@/lib/auth-errors";
 import { captureAnalytics } from "@/lib/analytics";
 import { CHECK_EMAIL_PATH } from "@/components/auth/confirm-email";
+import { checkoutChoice } from "@/lib/billing-links";
 import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 
 /** What went wrong on the way back from a company sign-in (SAML), by the reason the server sends. */
@@ -30,7 +31,12 @@ const SSO_PROBLEMS: Record<string, string> = {
  * sending everyone into the app, which handles older unconfirmed accounts itself.
  */
 export function signedInDestination(user: { emailVerified?: boolean | null }, appPath: string, mode: "sign-in" | "sign-up") {
-  return mode === "sign-up" && user.emailVerified === false ? CHECK_EMAIL_PATH : appPath;
+  return mode === "sign-up" && user.emailVerified === false ? checkEmailHref(appPath) : appPath;
+}
+
+/** The check-email page, with a picked paid plan in the address so the panel beside it keeps showing that plan. */
+export function checkEmailHref(returnPath: string) {
+  return checkoutChoice(returnPath) ? `${CHECK_EMAIL_PATH}?redirect_url=${encodeURIComponent(returnPath)}` : CHECK_EMAIL_PATH;
 }
 
 /** `titled={false}` leaves the heading to the page around the form. */
@@ -77,7 +83,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         const result = await authClient.signUp.email({ name: name.trim(), email: email.trim(), password, callbackURL: handoff.href });
         if (result.error) return setError(friendlyAuthError(result.error));
         captureAnalytics("sign_up", { method: "email" });
-        if (!result.data?.user.emailVerified) return window.location.assign(new URL(CHECK_EMAIL_PATH, window.location.origin));
+        if (!result.data?.user.emailVerified) return window.location.assign(new URL(checkEmailHref(callbackPath), window.location.origin));
       } else {
         const result = await authClient.signIn.email({ email: email.trim(), password, callbackURL: absolute(callbackPath) });
         if (result.error) return setError(friendlyAuthError(result.error));

@@ -165,6 +165,9 @@ test("the rate limits page quotes the numbers each route enforces", async () => 
   const ask = source("projects/[projectId]/runs/[runId]/ask/route.ts");
   assert.match(ask, new RegExp(`"UNCOIL_ASK_AI_PER_MINUTE", ${limits.ASK_AI_PER_MINUTE}\\)`));
   assert.match(ask, new RegExp(`"UNCOIL_ASK_AI_PER_DAY", ${limits.ASK_AI_PER_DAY}\\)`));
+  const assistant = source("assistant/route.ts");
+  assert.match(assistant, new RegExp(`"UNCOIL_ASSISTANT_ACTIONS_PER_MINUTE", ${limits.ASSISTANT_PER_MINUTE}\\)`));
+  assert.match(assistant, new RegExp(`"UNCOIL_ASSISTANT_ACTIONS_PER_DAY", ${limits.ASK_AI_PER_DAY}\\)`));
   assert.match(readFileSync(new URL("./api-key-auth.ts", import.meta.url), "utf8"), new RegExp(`V1_RATE_LIMIT_PER_MINUTE = ${limits.V1_API_PER_MINUTE};`));
   const meaning = await import("./meaning-search.ts");
   assert.equal(meaning.meaningSearchesPerDay("free"), limits.MEANING_SEARCHES_PER_DAY.free);

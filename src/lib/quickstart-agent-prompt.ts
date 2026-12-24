@@ -5,9 +5,10 @@ export type QuickstartLang = "python" | "typescript";
 
 /**
  * The prompt the in-app quickstart copies for a coding agent. Mirrors the steps on the agent setup docs page.
- * With the project's one-time key it hands that key over. Without one it signs in, which makes the project a new key.
+ * With the project's one-time key it hands that key over. Without one it signs in, which makes the project a new key,
+ * and `projectName` says which project to choose in the browser.
  */
-export function buildAgentPrompt({ lang, region, projectId, apiKey }: { lang: QuickstartLang; region: UncoilRegionId; projectId: string; apiKey?: string }): string {
+export function buildAgentPrompt({ lang, region, projectId, apiKey, projectName }: { lang: QuickstartLang; region: UncoilRegionId; projectId: string; apiKey?: string; projectName?: string }): string {
   const python = lang === "python";
   const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
   const login = `${loginCommand}${region === "us" ? " --region us" : ""}`;
@@ -37,10 +38,13 @@ export function buildAgentPrompt({ lang, region, projectId, apiKey }: { lang: Qu
         "- LangChain or LangGraph: remove init() and pass callbacks: [new UncoilLangGraphHandler()] when you invoke it. In my own loop, also use traceAgent.",
         "- OpenAI Agents SDK: remove init() and call addTraceProcessor(new UncoilTracingProcessor()) once at startup.",
       ];
+  // The sign-in page lets the person pick any project. A name is typed by people, so it stays quoted on one line.
+  const name = projectName?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 100);
+  const pick = name ? `\n   In the browser I have to choose the project ${JSON.stringify(name)}. Tell me that with the address. If the command then reports another project, stop and tell me.` : "";
   const signIn = apiKey
     ? `Save my key. Add this line to .env.local in the folder the app starts from, and keep what is already in that file:\n     UNCOIL_API_KEY=${apiKey}\n   Use the key nowhere else and do not repeat it to me.`
     : `Sign me in. Run: ${login}
-   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It waits for me, so run it in the background${python ? ", with PYTHONUNBUFFERED=1 set, or the address does not show up in a log" : ""}. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.`;
+   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It waits for me, so run it in the background${python ? ", with PYTHONUNBUFFERED=1 set, or the address does not show up in a log" : ""}. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.${pick}`;
   const traceUrl = `${UNCOIL_REGIONS[region].origin}/dashboard/${projectId}/tracing`;
 
   const { name: regionName, hostname } = UNCOIL_REGIONS[region];
@@ -117,7 +121,8 @@ export function agentPromptMarkdown(prompt: string): string {
       continue;
     }
     flush();
-    const text = line.replace(/Run: (.+)$/, "Run: `$1`");
+    // Only the numbered steps carry commands. Other lines can hold a project name, which must stay plain text.
+    const text = line.replace(/^(\d+\. .*?)Run: (.+)$/, "$1Run: `$2`");
     out.push(text);
   }
   flush();

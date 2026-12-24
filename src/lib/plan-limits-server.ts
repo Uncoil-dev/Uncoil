@@ -3,6 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth, utcDay, type DayUsage } from "@/lib/plan-limits";
+import type { EmailPriority } from "../../convex/emailProviders";
 import { consumeRateLimit, getStrings, peekRateLimit, reserveQuota, returnRateLimit, setStrings } from "@/lib/redis-cache";
 
 /** Which usage counters a request was really charged on. */
@@ -32,7 +33,8 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
       if (!daily.allowed) {
         // Lets the dashboard say that data was turned away, also when a big batch did not fit just under the cap. Never throws.
         await setStrings([[dayRefusedKey(counter, month), "1"]], DAY_COUNTER_SECONDS);
-        void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free account hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`);
+        void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free account hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`, "routine");
+        await reportDayLimit(project, counter, month, spanLimit);
         const retryAfterSeconds = secondsUntilNextDay(month);
         return Response.json(
           { error: `This Free account reached its daily limit of ${dayLimit.toLocaleString("en-US")} spans. New data is saved again after midnight UTC, or upgrade now: ${UPGRADE_URL}`, code: "daily_limit_reached", limit: dayLimit, retryAfterSeconds, upgradeUrl: UPGRADE_URL },
@@ -84,6 +86,23 @@ async function reportPausedAccount(project: { _id: unknown }, counter: string) {
   }
 }
 
+/**
+ * Asks Convex to email the owner that the daily limit turned data away. Asked at most once an hour per account; Convex sends one
+ * email a month. When the month's spans are used up too, saving does not start again at midnight, so the paused email goes out instead.
+ * Never throws.
+ */
+async function reportDayLimit(project: { _id: unknown }, counter: string, at: Date, monthLimit: number) {
+  try {
+    const first = await consumeRateLimit(`day-limit-notice:${counter}`, 1, 1, 3600);
+    if (!first.allowed) return;
+    const { used } = await peekRateLimit(`ingest-month:${counter}:${monthKey(at)}`, monthLimit);
+    if (used >= monthLimit) return await reportPausedAccount(project, counter);
+    await getConvexClient().mutation(api.usageNotices.reportDayLimit, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: project._id as Id<"projects">, at: at.getTime() });
+  } catch (error) {
+    console.warn("Daily limit email could not be requested:", error);
+  }
+}
+
 /** The shared usage counter for a project: its owner's account, or the project itself when it has no owner. */
 export function usageCounterKey(project: { _id: unknown; ownerId?: string | null; clerkUserId?: string }) {
   const owner = project.ownerId ?? project.clerkUserId;
@@ -121,8 +140,8 @@ export async function recordRateLimitStrike(project: { _id: unknown; planTier?: 
   }
 }
 
-/** Emails the Uncoil team once per project and event, so we notice a spike before the database does. Never throws. */
-async function alertUncoilOnce(project: { _id: unknown; name?: string }, event: string, what: string) {
+/** Emails the Uncoil team once per project and event, so we notice a spike before the database does. Routine ones leave the day's last sends to sign-in mail. Never throws. */
+async function alertUncoilOnce(project: { _id: unknown; name?: string }, event: string, what: string, priority: EmailPriority = "account") {
   try {
     const first = await consumeRateLimit(`abuse-alert:${String(project._id)}:${event}`, 1, 1, 2 * 24 * 3600);
     if (!first.allowed) return;
@@ -134,6 +153,7 @@ async function alertUncoilOnce(project: { _id: unknown; name?: string }, event: 
       text: `${what}.\n\nProject: ${label}\nTime: ${new Date().toISOString()}\n\nSee it in the admin page: https://eu.cloud.uncoil.dev/admin`,
       html: `<p>${what}.</p><p>Project: ${label}<br>Time: ${new Date().toISOString()}</p><p><a href="https://eu.cloud.uncoil.dev/admin">Open the admin page</a></p>`,
       idempotencyKey: `abuse-alert-${String(project._id)}-${event}`,
+      priority,
     });
   } catch (error) {
     console.warn("Abuse alert email could not be sent:", error);

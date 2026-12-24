@@ -321,7 +321,7 @@ function EmailPrefs() {
     void saveRemote(next);
   }
   const rows = [
-    { key: "operational" as const, title: "Setup help", text: "Welcome, setup, first-trace and important account messages." },
+    { key: "operational" as const, title: "Setup help", text: "Welcome, setup, first-trace and important account messages. This includes the email you get when the Free daily limit stops new data." },
     { key: "product" as const, title: "Product updates", text: "Occasional feature and release notes." },
   ];
   return (

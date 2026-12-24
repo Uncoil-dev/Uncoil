@@ -2,10 +2,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { DayUsage } from "@/lib/plan-limits";
+import { UsageTab } from "./account/usage-tab";
 import { UpgradeBanner } from "./upgrade-banner";
 import { UsageMeterView } from "./usage-meter";
 
 const usage = vi.hoisted(() => ({ month: { spans: 0, planTier: "free", trialAvailable: true }, day: null as DayUsage | null }));
+vi.mock("convex/react", async (original) => ({ ...(await original<object>()), useQuery: () => [{ _id: "p1", name: "Support bot", planTier: "free" }] }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard/p1", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ isAuthenticated: true }) }));
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => usage.month }));
@@ -78,4 +80,10 @@ describe("Free daily cap", () => {
     expect(banner(10_000, 10_000)).toContain("New data is paused until midnight UTC");
     expect(banner(50_000, 10_000)).toContain("New data is paused until next month");
   });
+});
+
+it("Account > Usage starts from the server's placeholder even when the projects are already loaded, so the two never differ", () => {
+  const html = renderToStaticMarkup(createElement(UsageTab));
+  expect(html).toContain("animate-pulse");
+  expect(html).not.toContain("Support bot");
 });

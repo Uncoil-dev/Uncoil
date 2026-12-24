@@ -89,6 +89,12 @@ export function secondsUntilNextMonth(now: Date) {
 /** Where a refused request tells people to go to upgrade. Plain link, no sign-in step in between. */
 export const UPGRADE_URL = "https://www.uncoil.dev/pricing";
 
+/** Splits a limit message from the upgrade address it ends with, for screens that show a button in its place. */
+export function splitUpgradeUrl(message: string): { text: string; upgrade: boolean } {
+  const upgrade = message.endsWith(`: ${UPGRADE_URL}`);
+  return { text: upgrade ? `${message.slice(0, -UPGRADE_URL.length - 2)}.` : message, upgrade };
+}
+
 export function planLimitMessage(limit: number, tier: string | undefined = "free") {
   const formatted = limit.toLocaleString("en-US");
   if (tier === "free") {

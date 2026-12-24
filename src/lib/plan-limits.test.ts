@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { plans } from "./pricing-plans.ts";
-import { FREE_MAX_SPAN_BYTES, memberLimit, memberLimitMessage, seatCounterLabel, planChangeRows, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, usageSentence } from "./plan-limits.ts";
+import { FREE_MAX_SPAN_BYTES, memberLimit, memberLimitMessage, seatCounterLabel, planChangeRows, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, usageSentence, splitUpgradeUrl, AI_CHECK_LIMIT_MESSAGE } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 50_000);
@@ -208,4 +208,12 @@ test("the notice names the daily cap only when it is more urgent than the monthl
   assert.equal(dayLimitComesFirst("warn", near), false);
   assert.equal(dayLimitComesFirst("blocked", full), false);
   assert.equal(dayLimitComesFirst("ok", null), false);
+});
+
+test("a limit message ending in the upgrade address reads as a full sentence without it", () => {
+  const { text, upgrade } = splitUpgradeUrl(AI_CHECK_LIMIT_MESSAGE);
+  assert.equal(upgrade, true);
+  assert.match(text, /or upgrade\.$/);
+  assert.ok(!text.includes("http"));
+  assert.deepEqual(splitUpgradeUrl("Too many messages. Wait a moment."), { text: "Too many messages. Wait a moment.", upgrade: false });
 });

@@ -4,6 +4,9 @@
  */
 import { FAILURE_EMAILS_PER_OWNER_PER_DAY } from "./failure-email-limits.ts";
 import { suggestGroupFix, type GroupFix } from "./error-group-fix.ts";
+import { TRIAL_DAYS } from "./checkout-trial.ts";
+import { FREE_DAILY_SPAN_LIMIT } from "./plan-limits.ts";
+import { planById } from "./pricing-plans.ts";
 
 const CREAM = "#eceae3";
 const INK = "#090909";
@@ -31,10 +34,15 @@ function codePanel(label: string, lines: string[], wrap = false) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${INK};margin:0 0 8px;"><tr><td style="padding:16px 18px 6px;font-family:${MONO};font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:${YELLOW};">${escapeHtml(label)}</td></tr><tr><td style="padding:0 18px 16px;font-family:${MONO};font-size:13px;line-height:21px;color:${CREAM};">${body}</td></tr></table>`;
 }
 
-/** The yellow "why it failed / fix" box, the same two lines the failing step shows in the dashboard. */
-function fixPanel(fix: GroupFix) {
+/** A yellow box with a small label above each line. */
+function notePanel(rows: [label: string, body: string][]) {
   const row = (label: string, body: string) => `<tr><td style="padding:14px 18px 0;font-family:${MONO};font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:${INK};">${escapeHtml(label)}</td></tr><tr><td style="padding:2px 18px 0;font-family:${SANS};font-size:15px;line-height:23px;color:${INK};">${escapeHtml(body)}</td></tr>`;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${YELLOW};margin:0 0 8px;">${row("Why it failed", fix.cause)}${row("Fix", fix.fix)}<tr><td style="height:16px;"></td></tr></table>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${YELLOW};margin:0 0 8px;">${rows.map(([label, body]) => row(label, body)).join("")}<tr><td style="height:16px;"></td></tr></table>`;
+}
+
+/** Why it failed and the fix, the same two lines the failing step shows in the dashboard. */
+function fixPanel(fix: GroupFix) {
+  return notePanel([["Why it failed", fix.cause], ["Fix", fix.fix]]);
 }
 
 function step(n: number, title: string, body: string) {
@@ -134,4 +142,31 @@ export function renderFailureEmail(args: { projectName: string; projectId: strin
   const html = shell({ tag: args.cameBack ? "Came back" : "Failed run", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: args.cameBack ? `An error ${mark("came back.")}` : `A run ${mark("failed.")}`, intro: `${lead} Here is what it said.`, content, footer: `You get at most one of these an hour per project you own, and ${FAILURE_EMAILS_PER_OWNER_PER_DAY} a day in total. <a href="${escapeHtml(args.unsubscribe)}" style="color:${YELLOW};">Stop failure emails</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
   const text = `${args.cameBack ? `An error you marked resolved came back in "${project}".` : `A run in "${project}" failed.`}\n\nError: ${error}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\nOpen the run: ${run}\n\nYou get at most one of these an hour per project you own, and ${FAILURE_EMAILS_PER_OWNER_PER_DAY} a day in total. Stop failure emails: ${args.unsubscribe}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: args.cameBack ? `Uncoil: an error came back in ${project}` : `Uncoil: a run failed in ${project}`, html, text };
+}
+
+/**
+ * Tells a Free account's owner that the daily limit turned data away: what is not saved, when saving starts again and how to
+ * upgrade. Sent at most once a month per account. `at` is when data was refused.
+ */
+export function renderDayLimitEmail(args: { projectName: string; projectId: string; projects: number; trial: boolean; at: number; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "Your project";
+  const limit = FREE_DAILY_SPAN_LIMIT.toLocaleString("en-US");
+  const pro = planById("pro");
+  const refused = new Date(args.at);
+  const reset = new Date(Date.UTC(refused.getUTCFullYear(), refused.getUTCMonth(), refused.getUTCDate() + 1)).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+  const billing = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/billing`;
+  const settings = `${args.origin}/dashboard/account?tab=email`;
+  const lead = `The Free plan saves ${limit} spans a day. A span is one step of a run. ${args.projects > 1 ? `Your ${args.projects} projects share that limit, and together they reached it.` : `"${project}" reached that limit.`}`;
+  const rows: [string, string][] = [
+    ["Not saved", "New steps that go over the limit, with their text, cost and errors. Runs from the rest of the day can be missing or incomplete."],
+    ["Saved again from", `${reset}, 00:00 UTC. Everything saved before the limit stays.`],
+  ];
+  const upgrade = `Pro has no daily limit. It is $${pro.monthly} a month for ${pro.spans} spans${args.trial ? `, and the first ${TRIAL_DAYS} days are free` : ""}. New data is saved again within about a minute of upgrading.`;
+  const leave = "If this was one busy day, you can leave it as it is.";
+  const often = "You get this at most once a month, even if you reach the limit again.";
+  const paragraph = (text: string) => `<p style="margin:24px 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${escapeHtml(text)}</p>`;
+  const content = `${notePanel(rows)}${paragraph(upgrade)}${button("Upgrade to Pro", billing)}${paragraph(leave)}${signoff()}`;
+  const html = shell({ tag: "Daily limit", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `You reached the ${mark("daily limit.")}`, intro: escapeHtml(lead), content, footer: `${often} To stop it, switch off Setup help in your <a href="${escapeHtml(settings)}" style="color:${YELLOW};">email settings</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${lead}\n\n${rows.map(([label, body]) => `${label}: ${body}`).join("\n")}\n\n${upgrade}\n\nUpgrade to Pro: ${billing}\n\n${leave}\n\n${often} To stop it, switch off Setup help in your email settings: ${settings}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: "You reached Uncoil's daily Free limit, so new data is not saved", html, text };
 }

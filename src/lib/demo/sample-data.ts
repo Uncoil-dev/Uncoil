@@ -1,9 +1,9 @@
 import { demoRuns, demoSpans, type DemoRun, type DemoSpan } from "./demo-project";
 import { DEMO_RETRY_RUN_ID } from "./retry-run";
 
-/** Every sample step is stored under this environment name, which is also how it is found again for removal. */
-export const SAMPLE_ENVIRONMENT = "sample";
-export const SAMPLE_TAG = "sample-data";
+import { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG } from "./sample-markers";
+
+export { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG };
 const SAMPLE_RUN_COUNT = 24;
 const RECENT_WINDOW_MS = 36 * 3_600_000;
 
@@ -32,10 +32,10 @@ export function buildSampleSpans(projectId: string, nowMs = Date.now()) {
         ...span,
         metadata: { ...(JSON.parse(metadata || "{}") as Record<string, unknown>), sample: true },
         projectId,
-        runId: `sample_${span.runId}`,
-        spanId: `sample_${span.spanId}`,
-        parentSpanId: span.parentSpanId ? `sample_${span.parentSpanId}` : "",
-        sessionId: span.sessionId ? `sample_${span.sessionId}` : "",
+        runId: `${SAMPLE_RUN_PREFIX}${span.runId}`,
+        spanId: `${SAMPLE_RUN_PREFIX}${span.spanId}`,
+        parentSpanId: span.parentSpanId ? `${SAMPLE_RUN_PREFIX}${span.parentSpanId}` : "",
+        sessionId: span.sessionId ? `${SAMPLE_RUN_PREFIX}${span.sessionId}` : "",
         environment: SAMPLE_ENVIRONMENT,
         tags: [...span.tags, SAMPLE_TAG],
       });

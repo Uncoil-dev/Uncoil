@@ -221,15 +221,19 @@ test("failureImpact compares with the period just before and reads latest labels
   assert.match(String(calls[1].init.body), /toStartOfDay\(createdAt\) AS bucket/);
 });
 
-test("failureImpact creates the missing labels table and reads again instead of failing", async () => {
-  let missing = true;
+test("failureImpact creates the missing labels table or column and reads again instead of failing", async () => {
+  let missing = true, oldLayout = true;
   reply = (call) => {
     if (/CREATE TABLE IF NOT EXISTS run_labels/.test(String(call.init.body))) { missing = false; return new Response(""); }
-    return missing ? new Response("Code: 60. DB::Exception: Unknown table run_labels. (UNKNOWN_TABLE)", { status: 404 }) : Response.json({ data: [] });
+    if (/^ALTER TABLE run_labels ADD COLUMN IF NOT EXISTS/.test(String(call.init.body))) { oldLayout = false; return new Response(""); }
+    if (missing) return new Response("Code: 60. DB::Exception: Unknown table run_labels. (UNKNOWN_TABLE)", { status: 404 });
+    return oldLayout ? new Response("Code: 47. DB::Exception: Unknown expression identifier `steps`. (UNKNOWN_IDENTIFIER)", { status: 404 }) : Response.json({ data: [] });
   };
   calls.length = 0;
-  const result = await failureImpact("p", 0, 86_400_000);
-  assert.deepEqual(result, { types: [], series: [] });
+  const empty = { types: [], series: [], pending: { runs: 0, failed: 0, ready: 0 } };
+  assert.deepEqual(await failureImpact("p", 0, 86_400_000), empty);
+  oldLayout = true;
+  assert.deepEqual(await failureImpact("p", 0, 86_400_000), empty);
 });
 
 test("daily costs turn the string counts ClickHouse sends into numbers", async () => {
@@ -263,6 +267,9 @@ test("insertRunLabels sends one JSON row per line and skips an empty batch", asy
   await insertRunLabels([row, { ...row, runId: "r2" }]);
   assert.match(String(calls[0].url), /INSERT\+INTO\+run_labels\+FORMAT\+JSONEachRow/);
   assert.deepEqual(String(calls[0].init.body).split("\n").map((line) => JSON.parse(line).runId), ["r1", "r2"]);
+  calls.length = 0;
+  await insertRunLabels([{ ...row, evidence: "half \uD83D whole 😀" }]);
+  assert.equal(JSON.parse(String(calls[0].init.body)).evidence, "half \uFFFD whole 😀");
   reply = () => new Response("", { status: 500 });
   await assert.rejects(insertRunLabels([row]), /Could not save run labels: 500/);
 });

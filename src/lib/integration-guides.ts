@@ -565,7 +565,7 @@ reply = litellm.completion(
     ],
     notes: [
       { title: "Pick one route per service", body: "Option A traces at the proxy and Option B in your app. Running both for the same calls records each call twice. Use the proxy route for apps you cannot change, and the wrapper where you want calls grouped into agent runs." },
-      { title: "What each proxy request becomes", body: "With Option A each request is its own short run, named litellm_request, with the model, provider, tokens, cost, prompt and reply on it. LiteLLM also sends a raw response span with no content, which Uncoil skips." },
+      { title: "What each proxy request becomes", body: "With Option A each request is its own short run, named litellm_request, with the model, provider, tokens, cost, prompt and reply on it. LiteLLM also sends a raw response span with no content, which Uncoil skips, and traces the health checks of your load balancer or Kubernetes, which Uncoil leaves out." },
       { title: "About cost", body: "LiteLLM sends its own price for each call, and Uncoil uses it. Calls without one are priced from public list prices, or from your own prices in the project settings." },
     ],
     doc: "provider-integrations",

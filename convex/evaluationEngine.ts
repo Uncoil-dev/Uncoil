@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";

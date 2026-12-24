@@ -1,6 +1,6 @@
 import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
-import { internalMutation, mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { requireServer } from "./serverAuth";

@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { cleanWidgetConfig, cleanWidgetLayout, MAX_WIDGETS, widgetConfigValidator, widgetLayoutValidator } from "./dashboardWidgetConfig";

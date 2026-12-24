@@ -1,4 +1,4 @@
-import { mutation } from "./_generated/server";
+import { mutation } from "./functions";
 import { authComponent } from "./betterAuth/auth";
 
 /** Only accounts created in the last two hours get a welcome, so signing in later never triggers one. */

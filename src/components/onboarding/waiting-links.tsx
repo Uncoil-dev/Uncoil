@@ -34,7 +34,7 @@ export const CHECKLIST_AFTER_SECONDS = 30;
 export const WAITING_CHECKLIST: { title: string; detail: string; href: string }[] = [
   { title: "Wrong or missing key", detail: "Set UNCOIL_API_KEY where the agent actually runs, not just in your shell.", href: "/docs/troubleshooting#the-run-never-appears" },
   { title: "Wrong region", detail: "A key only works in the region it was made in. Set UNCOIL_REGION to match.", href: "/docs/data-regions" },
-  { title: "Script ended before sending", detail: "Short scripts and serverless handlers should await flush() before they return.", href: "/docs/troubleshooting#the-run-never-appears" },
+  { title: "Script ended before sending", detail: "A script that crashes or ends quickly, or a serverless handler, can stop before its run is sent. Call flush() last, in a finally block.", href: "/docs/troubleshooting#the-run-never-appears" },
   { title: "Firewall or proxy", detail: "The process must be able to reach Uncoil over HTTPS. Check its logs for an Uncoil Warning line.", href: "/docs/troubleshooting#sdk-warning-codes" },
 ];
 

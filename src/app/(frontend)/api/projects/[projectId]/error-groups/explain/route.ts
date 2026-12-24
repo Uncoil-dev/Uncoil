@@ -5,7 +5,7 @@ import type { AskSpan } from "@/lib/ask-ai";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { GROUP_EXPLAIN_SYSTEM, groupExplainPrompt, readGroupExplanation, safeGroupExplanation } from "@/lib/group-explain";
 import { completeWithFallback } from "@/lib/llm-chain";
-import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { providerForKey } from "@/lib/openai-chat";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
@@ -58,16 +58,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const user = groupExplainPrompt(group, spans);
   let raw = "";
   if (own) {
-    const model = ownConnectionModel(own.provider, own.model, "gpt-4o-mini");
+    const model = ownConnectionModel(own.provider, own.model, DEFAULT_SMALL_MODEL);
     const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Error group explanation", keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000),
       headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
-      body: JSON.stringify({ model, temperature: 0.1, messages: [{ role: "system", content: GROUP_EXPLAIN_SYSTEM }, { role: "user", content: user }] }),
+      body: JSON.stringify(ownChatBody(model, [{ role: "system", content: GROUP_EXPLAIN_SYSTEM }, { role: "user", content: user }], { temperature: 0.1 })),
     })).catch(() => ({ response: null, data: null }));
     if (response && !response.ok) return NextResponse.json({ error: ownKeyErrorMessage(response.status) }, { status: 502 });
     raw = data?.choices?.[0]?.message?.content ?? "";
   } else {
-    raw = (await completeWithFallback("Error group explanation", keys, { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || "gpt-4o-mini" }, { system: GROUP_EXPLAIN_SYSTEM, user, temperature: 0.1, maxOutputTokens: 400, timeoutMs: 20_000 })).text;
+    raw = (await completeWithFallback("Error group explanation", keys, { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || DEFAULT_SMALL_MODEL }, { system: GROUP_EXPLAIN_SYSTEM, user, temperature: 0.1, maxOutputTokens: 400, timeoutMs: 20_000 })).text;
   }
 
   const explanation = readGroupExplanation(raw, group);

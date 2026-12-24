@@ -81,6 +81,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 - **Path aliases:** `@/*` → `./src/*`, `convex/*` → `./convex/*`
 - **Ingestion:** SDK → `POST /api/ingest` → Inngest → ClickHouse (raw spans) + Convex (run summaries). ClickHouse = time-series telemetry. Convex = app metadata (projects, agentRuns, alerts, comments). Redis = API cache between ClickHouse and dashboard.
 - **Auth:** Clerk Keyless mode for local dev. Convex authenticates via Clerk JWT template named `convex` with `aud: "convex"`. Clerk v7 uses `<Show>`, not deprecated `<SignedIn>`/`<SignedOut>`.
+- **Convex functions:** import `query`, `mutation` and their internal versions from `convex/functions.ts`, not `_generated/server`. They check the workspace in the caller's token against current membership. ESLint enforces it for the public ones.
 - **API keys:** HMAC-SHA256 with `UNCOIL_API_KEY_HASH_SECRET`. Prefix: `uncoil_sk_live_` (legacy `uncoil_sk_live_` accepted). Plaintext never stored server-side — shown once during onboarding.
 
 ## Conventions

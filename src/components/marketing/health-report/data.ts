@@ -1,5 +1,7 @@
 import { buildHealthReport, formatMs, formatUsd, HEALTH_REPORT_PRICE_USD, MAX_REPORT_SPANS, MIN_REPORT_SPANS, type HealthReport } from "@/lib/health-report";
 import { sampleSpans } from "@/lib/health-report-sample";
+import { FREE_DAILY_SPAN_LIMIT } from "@/lib/plan-limits";
+import { planById } from "@/lib/pricing-plans";
 
 /** The sample week, built once from the same code that builds a paid report. */
 export const SAMPLE_REPORT: HealthReport = buildHealthReport(sampleSpans(), { now: new Date("2026-11-16T00:00:00Z") });
@@ -51,5 +53,5 @@ export const KEPT = {
 export const FAQS = [
   { q: "How long until I have the report?", a: "A few seconds after you upload. You pay first, upload on the next page, and the report opens right away at a private link you can share or save as a PDF." },
   { q: "What if my data is the wrong shape?", a: "The page tells you what it could not read, and you can upload again with the same payment. If it still does not work, write to us and we will fix the report by hand." },
-  { q: "Is this a subscription?", a: "No. You pay once. If you later want the same numbers live, with alerts, send traces to Uncoil. Free covers 5,000 steps a day." },
+  { q: "Is this a subscription?", a: `No. You pay once. If you later want the same numbers live, send traces to Uncoil. Free covers ${planById("free").spanLimit.toLocaleString("en-US")} steps a month, up to ${FREE_DAILY_SPAN_LIMIT.toLocaleString("en-US")} a day.` },
 ] as const;

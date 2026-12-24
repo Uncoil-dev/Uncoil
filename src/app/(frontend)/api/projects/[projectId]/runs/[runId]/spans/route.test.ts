@@ -20,6 +20,7 @@ const { GET } = await import("./route");
 const { accessKey, rememberAccess } = await import("@/lib/access-cache");
 const { isAuthenticated } = await import("@/lib/auth-server");
 const { getSpansForRun } = await import("@/lib/tinybird");
+const { getJsonCache } = await import("@/lib/redis-cache");
 
 const request = (search = "") =>
   GET(new NextRequest(`https://uncoil.test/api/projects/p1/runs/r1/spans${search}`), {
@@ -111,4 +112,19 @@ test("opening a trace right after this session loaded the project's list reads s
   // Another session, with no recent project check of its own, still goes through the full check.
   vi.mocked(isAuthenticated).mockResolvedValue(false);
   expect((await open("other")).status).toBe(401);
+});
+
+test("cached steps are not served when the run check itself failed, and are when only analytics is down", async () => {
+  const cached = { spans: [span("secret", 1)], meta: { updatedAt: Date.now() - 48 * 60 * 60_000 } };
+  vi.mocked(getJsonCache).mockResolvedValue(cached);
+  try {
+    query.mockRejectedValue(new Error("access check failed"));
+    expect((await (await request()).json()).spans).toEqual([]);
+
+    query.mockReset().mockResolvedValueOnce({ status: "completed" }).mockResolvedValue(null);
+    vi.mocked(getSpansForRun).mockRejectedValue(new Error("down"));
+    expect((await (await request()).json()).spans).toHaveLength(1);
+  } finally {
+    vi.mocked(getJsonCache).mockResolvedValue(null);
+  }
 });

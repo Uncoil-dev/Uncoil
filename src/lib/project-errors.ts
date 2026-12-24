@@ -18,6 +18,11 @@ export function projectCreateError(err: unknown, fallback = "Project creation fa
   return { code: "", message: message && !isRawServerMessage(message) ? message : fallback };
 }
 
+/** The same link for a refused invitation, whose message comes from memberLimitMessage in plan-limits.ts. */
+export function memberLimitHint(message: string): ProjectCreateFailure["hint"] {
+  return /^Your plan allows \d+ members?\./.test(message) ? PLANS_HINT : undefined;
+}
+
 /** Matches the limit the project settings enforce when renaming. */
 export const MAX_PROJECT_NAME_LENGTH = 100;
 

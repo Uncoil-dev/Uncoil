@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  checkoutChoice,
   checkoutPageHref,
   claimableProjects,
   initialCheckoutProjectId,
@@ -26,6 +27,11 @@ test("builds checkout links for each plan and interval", () => {
     pricingCheckoutHref("team", "annual"),
     "/pricing/checkout?plan=team&interval=annual",
   );
+});
+
+test("reads the picked plan back from the checkout page a sign-up returns to, and nothing from any other page", () => {
+  assert.deepEqual(checkoutChoice(pricingCheckoutHref("team", "annual", "p1")), { plan: "team", interval: "annual" });
+  for (const path of [null, undefined, "/onboarding", "/pricing/checkout?plan=free&interval=monthly", "/pricing/checkout?plan=pro", "https://evil.test/pricing/checkout?plan=pro&interval=monthly"]) assert.equal(checkoutChoice(path), null);
 });
 
 test("links are relative and round-trip through URLSearchParams", () => {

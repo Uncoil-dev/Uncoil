@@ -15,6 +15,7 @@ import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId 
 import { keptRunsLine } from "@/lib/retention";
 import { trialDaysFor } from "@/lib/checkout-trial";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 type PlanCardData = {
@@ -75,14 +76,15 @@ export function subscriptionLine(planName: string, account: { stripeSubscription
 export function BillingPlan({ projectId }: { projectId: string }) {
   const [annual, setAnnual] = useState(false);
   const [dialogPlan, setDialogPlan] = useState<PickablePlan | null>(null);
-  const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
-    projectId: projectId as Id<"projects">,
-  } : "skip");
-
-  const usage = useMonthlyUsage(projectId);
-
   // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
   const account = useQuery(api.billing.getMyBillingAccount, {});
+
+  // A changed plan reloads the summary at once.
+  const { data: summary } = useRefreshedQuery(api.projects.getProjectManagementSummary, projectId ? {
+    projectId: projectId as Id<"projects">,
+  } : "skip", [projectId], account);
+
+  const usage = useMonthlyUsage(projectId);
 
   const kept = useQuery(api.keptRuns.keptRunUsage, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
 

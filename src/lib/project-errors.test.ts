@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ConvexError } from "convex/values";
-import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError } from "./project-errors.ts";
+import { MAX_PROJECT_NAME_LENGTH, memberLimitHint, projectCreateError, projectNameError } from "./project-errors.ts";
+import { memberLimitMessage } from "./plan-limits.ts";
 
 test("string ConvexError data becomes the message with an empty code", () => {
   assert.deepEqual(projectCreateError(new ConvexError("Plan limit reached")), {
@@ -44,6 +45,11 @@ test("project_limit errors carry a pricing hint and other codes do not", () => {
   const limit = projectCreateError(new ConvexError({ code: "project_limit", message: "Project limit reached" }));
   assert.deepEqual(limit.hint, { href: "/pricing", label: "See plans" });
   assert.equal(projectCreateError(new ConvexError({ code: "LIMIT", message: "x" })).hint, undefined);
+});
+
+test("a refused invitation gets the same pricing hint and other team messages do not", () => {
+  for (const limit of [1, 3]) assert.deepEqual(memberLimitHint(memberLimitMessage(limit, limit)!), { href: "/pricing", label: "See plans" });
+  assert.equal(memberLimitHint("Could not create the invitation."), undefined);
 });
 
 test("a project name over the length limit is refused before it is sent", () => {

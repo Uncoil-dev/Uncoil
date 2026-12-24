@@ -63,11 +63,12 @@ export const frameworkSetups = [
     slug: "mastra",
     name: "Mastra",
     language: "TypeScript",
-    line: "traceAgent()",
-    install: "npm install @uncoil.dev/sdk @mastra/core",
+    line: "UncoilMastraExporter",
+    install: "npm install @uncoil.dev/sdk @mastra/core @mastra/observability",
     sample: [
-      { label: "mastra-agent", kind: "agent", start: 0, width: 100 },
-      { label: "getOrder", kind: "tool", start: 33, width: 14 },
+      { label: "agent run: 'support'", kind: "agent", start: 0, width: 100 },
+      { label: "llm: 'gpt-4o-mini'", kind: "llm", start: 2, width: 94 },
+      { label: "tool: 'getOrder'", kind: "tool", start: 33, width: 14 },
     ],
   },
   {

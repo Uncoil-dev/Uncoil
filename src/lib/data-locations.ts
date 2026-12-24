@@ -44,7 +44,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "Our own Inngest server",
     place: OUR_SERVER,
     eu: "own",
-    note: "Spans wait here on the way in, after email, phone, card, SSN and API-key patterns are redacted.",
+    note: "Spans wait here on the way in, after email, phone, card, SSN and API-key patterns in inputs and outputs are redacted.",
   },
   {
     what: "Cache and rate limits",
@@ -86,7 +86,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "PostHog and Google Analytics",
     place: "United States",
     eu: "no",
-    note: "Page visits and clicks. Off until you accept it in the cookie banner.",
+    note: "Page visits and clicks. Microsoft Clarity also records scrolling and mouse movement. All of it is off until you accept it in the cookie banner.",
   },
   {
     what: "AI checks and AI answers",

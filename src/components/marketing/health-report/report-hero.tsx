@@ -20,7 +20,7 @@ const TERMS = ["Paid once, no subscription", "No account needed", "Opens seconds
  */
 export function ReportHero() {
   const calm = useCalm();
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="hr-title">
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />

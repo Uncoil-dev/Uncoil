@@ -216,7 +216,7 @@ client.feedback(run_id, True, kind="thumb", comment="Helpful answer")`,
   },
   "runtime-control": {
     title: "Run the model call through a policy.",
-    lede: "orchestrate wraps a call with your fallback chain, retry policy and ceilings. Start in observe mode and switch to enforce when the numbers look right.",
+    lede: "orchestrate wraps a call with your fallback chain, retry policy and time budget. Start in observe mode and switch to enforce when the numbers look right. To cap what a run spends, use Spend Guard: the cost ceilings in orchestrate do not follow real spend in SDK 0.8.1, the current version.",
     ts: `import { UncoilClient } from "@uncoil.dev/sdk";
 
 const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });
@@ -227,7 +227,6 @@ const reply = await client.orchestrate({
   call: (model, signal) => callModel(model, question, { signal }),
   policy: {
     enforcementMode: "observe",
-    maxCostPerRun: 0.25,
     fallbackChain: ["fast-model"],
     retryPolicy: { maxAttempts: 2, backoffMs: 1000, backoffMultiplier: 2, retryableErrors: ["timeout", "rate_limit"] },
     latencyBudgetMs: 8000,
@@ -243,7 +242,6 @@ reply = client.orchestrate(
     call=lambda model, token: call_model(model, question),
     policy=RuntimePolicy(
         enforcement_mode="observe",
-        max_cost_per_run=0.25,
         fallback_chain=["fast-model"],
         max_attempts=2,
         backoff_ms=1000,
@@ -255,7 +253,7 @@ reply = client.orchestrate(
   },
   coding: {
     title: "Record every edit and every test run.",
-    lede: "Wrap the plan, each edit and the test run in spans, and a failing change points straight back to the step that caused it.",
+    lede: "Wrap the plan, each edit and the test run in spans, and a failed run opens on the step that failed, with every edit before it.",
     ts: `import { span, traceAgent } from "@uncoil.dev/sdk";
 
 export const fixBug = traceAgent(async (task: string) => {

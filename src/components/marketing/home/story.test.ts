@@ -8,7 +8,7 @@ import { CASES, sparkTags, topSteps } from "./cases.ts";
 import { logLines } from "./logs.ts";
 import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
-import { promptFor } from "./prompt.ts";
+import { BY_HAND, promptFor } from "./prompt.ts";
 import { SETUP_STEPS } from "../landing/setup-prompt.ts";
 import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, signKeepOut, skySun } from "./sun.ts";
@@ -548,15 +548,15 @@ test("the fit check quotes the real plan prices and retention, and every screen 
   assert.equal(SPEND.filter((v) => v === Math.max(...SPEND)).length, 1, "one day stands out");
 });
 
-test("the hero's sparks name one failed step in red and its cause in yellow, without step numbers", () => {
+test("the hero's sparks name one failed step in red and its fix prompt in yellow, without step numbers", () => {
   for (const c of CASES) {
     const tags = sparkTags(c);
     const red = tags.filter((t) => t.color === "#ff4d3d");
     const yellow = tags.filter((t) => t.color === "#f4d44d");
     assert.equal(red.length, 1, `${c.id}: one failure`);
-    assert.equal(yellow.length, 1, `${c.id}: one cause`);
+    assert.equal(yellow.length, 1, `${c.id}: one fix prompt`);
     assert.match(red[0].text, new RegExp(`^${c.steps[5].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · `));
-    assert.match(yellow[0].text, new RegExp(`${c.steps[(c.cause === 6 ? 4 : c.cause) - 1].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+    assert.match(yellow[0].text, /^fix prompt/);
     for (const t of tags) assert.doesNotMatch(t.text, /\b0[1-6]\b/, `${c.id}: no step numbers in the hero`);
   }
 });
@@ -568,4 +568,13 @@ test("the price section draws each plan's allowance: more spans fill more blocks
   assert.ok(blocks[0] >= 1);
   assert.deepEqual(plans.map(retentionDays), [30, 90, 90]);
   for (const p of plans) assert.ok(retentionDays(p) <= 90, `${p.name} keeps more days than the strip shows`);
+});
+
+test("the by-hand TypeScript code points Next.js apps to their guide in one line that fits a phone", () => {
+  const code = (id: string) => BY_HAND.find((b) => b.id === id)!.code;
+  const lines = code("ts").split("\n").filter((l) => l.includes("Next.js"));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /uncoil\.dev\/integrations\/nextjs$/);
+  assert.ok(lines[0].length <= 44, `${lines[0].length} characters`);
+  assert.doesNotMatch(code("py"), /Next\.js/);
 });

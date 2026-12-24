@@ -3,7 +3,7 @@ import { spawn } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
-import { loadUncoilEnv } from "./env-file";
+import { decodeEnvFile, loadUncoilEnv } from "./env-file";
 
 export { loadUncoilEnv };
 
@@ -41,8 +41,8 @@ const MAX_SERVER_ERRORS = 5;
 
 /** Sets or replaces variables in an env file's text and keeps every other line, and the file's line endings, as they were. */
 export function upsertEnv(content: string, vars: Record<string, string | undefined>) {
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const lines = content === "" ? [] : content.replace(/\r\n/g, "\n").split("\n");
+  const eol = content.includes("\r\n") ? "\r\n" : content.includes("\n") || !content.includes("\r") ? "\n" : "\r";
+  const lines = content === "" ? [] : content.replace(/\r\n/g, "\n").split(eol === "\r" ? "\r" : "\n");
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
   for (const [name, value] of Object.entries(vars)) {
     const pattern = new RegExp(`^\\s*(export\\s+)?${name}\\s*=`);
@@ -168,9 +168,9 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
         return { ok: false, message: "Could not read the key Uncoil sent. Run the command again." };
       }
       const target = path.resolve(cwd, envFile);
-      const before = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
+      const before = fs.existsSync(target) ? decodeEnvFile(fs.readFileSync(target)) : { text: "", encoding: "utf8" as const };
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, upsertEnv(before, { [KEY_NAME]: apiKey, [PROJECT_ID_NAME]: String(polled.data.projectId), [REGION_NAME]: region === "us" ? "us" : undefined }), { mode: 0o600 });
+      fs.writeFileSync(target, upsertEnv(before.text, { [KEY_NAME]: apiKey, [PROJECT_ID_NAME]: String(polled.data.projectId), [REGION_NAME]: region === "us" ? "us" : undefined }), { mode: 0o600, encoding: before.encoding });
       const ignored = ensureGitignored(path.dirname(target), envFile);
       const projectName = String(polled.data.projectName ?? "");
       const message = `Connected to project "${projectName}" (${region.toUpperCase()}). Key saved to ${envFile}.${ignored ? ` Added ${path.basename(envFile)} to .gitignore.` : ""}`;

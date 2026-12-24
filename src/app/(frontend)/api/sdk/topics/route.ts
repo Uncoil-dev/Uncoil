@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     const projectId = String(project._id);
     if (await overLimit(`sdk-topics-project:${projectId}`, 10, 60)) return tooMany();
     const filters = await resolveTraceFlowFilters(projectId, parseTraceFilters(request.nextUrl.searchParams));
-    const { total: matched, traces } = await traceTopicInputs(projectId, filters);
+    const { total: matched, traces } = await traceTopicInputs(projectId, filters, { errors: true });
     const { total, topics } = groupTraceTopics(traces);
     return NextResponse.json({ total, sampled: matched > traces.length, topics }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

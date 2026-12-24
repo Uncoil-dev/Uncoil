@@ -23,7 +23,7 @@ lookup_order = function_tool(uncoil.trace_tools({"lookup_order": lookup_order})[
 agent = Agent(
     name="Support",
     instructions="Look up the order, then answer in one sentence.",
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     tools=[lookup_order],
 )
 

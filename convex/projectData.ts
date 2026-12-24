@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { PaginationOptions, PaginationResult } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./_generated/server";
+import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./functions";
 import { internal } from "./_generated/api";
 import { canAccessProject, canAdminProject } from "./projects";
 

@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { mutation, query, internalAction, internalMutation, internalQuery } from "./functions";
 import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";

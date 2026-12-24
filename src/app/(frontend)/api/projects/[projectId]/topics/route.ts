@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const filters = await resolveTraceFlowFilters(projectId, { ...parseTraceFilters(request.nextUrl.searchParams), topic: undefined });
-    const { total: matched, traces } = await traceTopicInputs(projectId, filters);
+    const { total: matched, traces } = await traceTopicInputs(projectId, filters, { errors: true });
     const { total, topics } = groupTraceTopics(traces);
     return NextResponse.json({ total, sampled: matched > traces.length, topics });
   } catch (error) {

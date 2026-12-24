@@ -218,7 +218,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
             Cost Ceilings
           </h3>
           <p className="text-[11px] text-black/55 mt-1">
-            Hard limits on spend per run, per day and per end user.
+            Limits on spend per run, per day and per end user.
           </p>
         </div>
 

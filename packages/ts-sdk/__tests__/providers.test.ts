@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { Readable } from "node:stream";
+import Anthropic from "@anthropic-ai/sdk";
 import { UncoilClient } from "../src/index";
 import { isInsideWrapped, traced, wrapAnthropic, wrapOpenAI } from "../src/integrations/providers";
+
+// These tests look at text that is only sent with this setting on. all-text.test.ts covers the default.
+process.env.UNCOIL_CAPTURE_ALL_TEXT = "true";
 
 function telemetry() {
   const sent: any[] = [];
@@ -160,6 +165,17 @@ describe("wrap clients", () => {
     expect(streamed.outputTokens).toBe(9);
   });
 
+  it("records the tool calls of a streamed Responses API reply", async () => {
+    const { sent, client } = telemetry();
+    async function* events() {
+      yield { type: "response.completed", response: { model: "m", usage: { input_tokens: 3, output_tokens: 2 }, output: [{ type: "reasoning" }, { type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: "{\"q\":1}" }] } };
+    }
+    const wrapped = wrapOpenAI({ responses: { create: async () => events() } }, { client });
+    const stream: any = await wrapped.responses.create({ model: "m", input: "hi", stream: true });
+    for await (const _ of stream) void _;
+    expect(sent[0].metadata.toolCalls).toEqual([{ id: "call_1", name: "lookup", arguments: "{\"q\":1}" }]);
+  });
+
   it("keeps the model reported at message_start when message_delta adds usage", async () => {
     const { sent, client } = telemetry();
     const costed: string[] = [];
@@ -223,5 +239,85 @@ describe("wrap clients", () => {
     const stream = (await wrapped.messages.create({ model: "c", messages: [], stream: true })) as AsyncIterable<unknown>;
     for await (const _ of stream) void _;
     expect(sent[0]).toMatchObject({ output: "Partial", errorType: "overloaded_error", errorMessage: "Overloaded" });
+  });
+});
+
+describe("the helpers of the Anthropic SDK", () => {
+  const reply = { id: "msg_1", type: "message", role: "assistant", model: "claude-test", content: [{ type: "text", text: "done" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 8, output_tokens: 3 } };
+  const events = [
+    { type: "message_start", message: { ...reply, content: [], stop_reason: null, usage: { input_tokens: 8, output_tokens: 1 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "done" } },
+    { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 3 } },
+    { type: "message_stop" },
+  ];
+  /** The real client on a fake network. `sentEvents` is how many events a streamed reply has before it stops. */
+  const real = (sentEvents = events.length) => new Anthropic({
+    apiKey: "fake", maxRetries: 0,
+    fetch: async (_url: any, request: any) => JSON.parse(request.body).stream
+      ? new Response(events.slice(0, sentEvents).map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } })
+      : new Response(JSON.stringify(reply), { headers: { "content-type": "application/json" } }),
+  });
+  const ask = { model: "claude-test", max_tokens: 5, messages: [{ role: "user" as const, content: "hi" }] };
+  const calls = (sent: any[]) => sent.filter((step) => step.spanType === "llm_call");
+  const right = { modelId: "claude-test", inputTokens: 8, outputTokens: 3 };
+
+  it.each<[string, (client: Anthropic) => PromiseLike<unknown>]>([
+    ["messages.parse", (claude) => claude.messages.parse(ask)],
+    ["beta.messages.parse", (claude) => claude.beta.messages.parse(ask)],
+    ["withOptions", (claude) => claude.withOptions({ timeout: 1000 }).messages.create(ask)],
+    ["beta.messages.toolRunner", (claude) => claude.beta.messages.toolRunner({ ...ask, tools: [] })],
+  ])("records %s once", async (_name, call) => {
+    const { sent, client } = telemetry();
+    await call(wrapAnthropic(real(), { client }));
+    expect(calls(sent)).toHaveLength(1);
+    expect(calls(sent)[0]).toMatchObject(right);
+  });
+
+  it("records a streamed tool runner without taking anything from its reader", async () => {
+    const { sent, client } = telemetry();
+    const seen: string[] = [];
+    for await (const turn of wrapAnthropic(real(), { client }).beta.messages.toolRunner({ ...ask, tools: [], stream: true }))
+      for await (const event of turn) seen.push(event.type);
+    expect(seen).toEqual(events.map((event) => event.type));
+    expect(calls(sent)).toHaveLength(1);
+    expect(calls(sent)[0]).toMatchObject({ ...right, output: "done" });
+    expect(calls(sent)[0].errorType).toBeUndefined();
+  });
+
+  it("follows a streamed reply that a custom fetch returns as a Node stream", async () => {
+    const { sent, client } = telemetry();
+    const claude = real();
+    const web = (claude as any).fetch;
+    (claude as any).fetch = async (...args: any[]) => {
+      const response = await web(...args);
+      return { ok: true, status: 200, headers: response.headers, body: Readable.from([Buffer.from(await response.text())]) };
+    };
+    const reply = await wrapAnthropic(claude, { client }).beta.messages.thread({ model: "claude-test", max_tokens: 5 }).stream({ role: "user", content: "hi" }).finalMessage();
+    expect(reply.content).toMatchObject([{ text: "done" }]);
+    expect(calls(sent)).toHaveLength(1);
+    expect(calls(sent)[0]).toMatchObject({ ...right, output: "done" });
+    expect(calls(sent)[0].errorType).toBeUndefined();
+  });
+
+  it("records a stream the app stops before the reply starts as cancelled", async () => {
+    const { sent, client } = telemetry();
+    const stream = wrapAnthropic(real(), { client }).beta.messages.thread({ model: "claude-test", max_tokens: 5 }).stream({ role: "user", content: "hi" });
+    stream.abort();
+    await stream.done().catch(() => {});
+    await vi.waitFor(() => expect(calls(sent)).toHaveLength(1));
+    expect(calls(sent)[0]).toMatchObject({ errorType: "AbortError", metadata: { cancelled: true } });
+  });
+
+  it("records a streamed tool runner turn that is cut off as failed, with the text so far", async () => {
+    const { sent, client } = telemetry();
+    const run = async () => {
+      for await (const turn of wrapAnthropic(real(3), { client }).beta.messages.toolRunner({ ...ask, tools: [], stream: true }))
+        for await (const _ of turn) void _;
+    };
+    await run().catch(() => {});
+    expect(calls(sent)).toHaveLength(1);
+    expect(calls(sent)[0]).toMatchObject({ output: "done", errorMessage: "The stream ended before the reply was complete" });
   });
 });

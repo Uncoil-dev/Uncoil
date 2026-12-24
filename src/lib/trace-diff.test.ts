@@ -53,6 +53,13 @@ describe("totals and winners", () => {
     expect(pickWinners([row("a", 50, 10, 0.5), row("b", 40, 2, 0.9), row("tiny", 2, 0, 0.01)])).toMatchObject({ cheapest: "a", mostReliable: "b" });
     expect(pickWinners([row("a", 50, 10, 0.5)]).cheapest).toBeNull();
   });
+  it("never calls a group with unknown costs the cheapest", () => {
+    const row = (key: string, runs: number, failedRuns: number, avgCostUsd: number): GroupRow => ({ key, runs, failedRuns, avgCostUsd, p50DurationMs: 100, p95DurationMs: 200, avgSteps: 3 });
+    const unpriced = { ...row("unpriced", 20, 1, 0), unknownCostSteps: 20 };
+    expect(pickWinners([row("a", 50, 10, 0.5), unpriced])).toMatchObject({ cheapest: null, costUnknown: true, mostReliable: "unpriced" });
+    // The missing part can only add to 0.9, so the known 0.5 is still the lowest.
+    expect(pickWinners([row("a", 50, 10, 0.5), { ...unpriced, avgCostUsd: 0.9 }])).toMatchObject({ cheapest: "a", costUnknown: false });
+  });
 });
 
 describe("pathLine", () => {

@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { compactNumber, formatCost } from "./format";
+import { compactNumber, costText, formatCost } from "./format";
 import { useLiveRefresh } from "@/hooks/use-live-refresh";
 
-type Day = { day: string; traces: number; errors: number; costUsd: number };
+type Day = { day: string; traces: number; errors: number; costUsd: number; unknownCostSteps?: number };
 type Metric = "traces" | "errors" | "cost";
 
 const CELL = 11;
@@ -158,7 +158,7 @@ export function ActivityCalendar({ projectId, params, onZoom }: { projectId: str
             <thead className="sticky top-0 bg-[#0E1115] text-[#8B93A1]"><tr>{["Day", "Traces", "Failed", "Cost"].map((head) => <th key={head} scope="col" className="px-3 py-1.5 font-medium">{head}</th>)}</tr></thead>
             <tbody className="font-mono text-[#C9CED6]">
               {activeDays.length === 0 ? <tr><td colSpan={4} className="px-3 py-2 text-[#8B93A1]">No activity in the last 12 months.</td></tr> : activeDays.map((day) => (
-                <tr key={day.day} className="border-t border-[#1F242C]"><td className="px-3 py-1">{prettyDay(parseKey(day.day))}</td><td className="px-3 py-1">{day.traces}</td><td className="px-3 py-1">{day.errors}</td><td className="px-3 py-1">{formatCost(day.costUsd)}</td></tr>
+                <tr key={day.day} className="border-t border-[#1F242C]"><td className="px-3 py-1">{prettyDay(parseKey(day.day))}</td><td className="px-3 py-1">{day.traces}</td><td className="px-3 py-1">{day.errors}</td><td className="px-3 py-1">{costText(day.costUsd, day.unknownCostSteps)}</td></tr>
               ))}
             </tbody>
           </table>
@@ -169,7 +169,7 @@ export function ActivityCalendar({ projectId, params, onZoom }: { projectId: str
           style={{ left: Math.min(hover.x + 14, (typeof window === "undefined" ? 9999 : window.innerWidth) - 190), top: Math.max(8, hover.y - 64) }}>
           <div className="mb-0.5 font-mono text-[10px] text-[#8B93A1]">{prettyDay(hover.date)}</div>
           <div className="font-mono font-semibold text-[#E6E9EE]">{hovered ? `${hovered.traces} ${hovered.traces === 1 ? "trace" : "traces"}` : "No traces"}</div>
-          {hovered ? <div className="font-mono text-[#8B93A1]">{hovered.errors} failed · {formatCost(hovered.costUsd)}</div> : null}
+          {hovered ? <div className="font-mono text-[#8B93A1]">{hovered.errors} failed · {costText(hovered.costUsd, hovered.unknownCostSteps)}</div> : null}
         </div>
       ) : null}
     </section>

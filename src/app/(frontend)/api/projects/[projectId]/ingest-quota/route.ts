@@ -7,6 +7,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { peekRateLimit } from "@/lib/redis-cache";
 import { ingestLimitPerMinute } from "@/lib/plan-limits";
+import { readDayUsage } from "@/lib/plan-limits-server";
 
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
@@ -31,7 +32,7 @@ export async function GET(
 
     // Same limit the ingest routes enforce: Free projects get a lower per-minute cap than paid ones.
     const quota = await peekRateLimit(`ingest:${projectId}`, ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE));
-    return privateJson({ ...quota, windowSeconds: 60, available: true });
+    return privateJson({ ...quota, windowSeconds: 60, available: true, day: await readDayUsage(project) });
   } catch (error) {
     console.error("Failed to read ingest quota:", error);
     return privateJson({
@@ -41,6 +42,7 @@ export async function GET(
       resetSeconds: 0,
       windowSeconds: 60,
       available: false,
+      day: null,
     });
   }
 }

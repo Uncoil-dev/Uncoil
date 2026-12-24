@@ -12,17 +12,17 @@ import { Band } from "./rounds/dark-field";
 import { PICK_AGENTS, startLabel, startPath, type PickAgent } from "./closing-agents";
 
 // The closing asks one thing: which agent are you running? Four cards, each with the way that kind
-// of agent usually breaks and a six-step strip with the failure and its cause marked. Picking one
+// of agent usually breaks and a six-step strip with the step that failed marked. Picking one
 // turns the main button into "Start free with your <agent> agent".
 
-/** Six small squares, one per step: the cause in yellow, step 06 (where it failed) in cream. */
-function Strip({ cause, on }: { cause: number; on: boolean }) {
+/** Six small squares, one per step: step 06, the one that failed, in yellow. */
+function Strip({ on }: { on: boolean }) {
   return (
     <span aria-hidden="true" className="flex gap-1">
       {[1, 2, 3, 4, 5, 6].map((n) => (
         <span
           key={n}
-          className={`size-3 ${n === cause ? "bg-[#f4d44d]" : n === 6 ? (on ? "bg-[#090909]" : "bg-[#eceae3]") : on ? "bg-[#090909]/20" : "bg-[#eceae3]/15"}`}
+          className={`size-3 ${n === 6 ? "bg-[#f4d44d]" : on ? "bg-[#090909]/20" : "bg-[#eceae3]/15"}`}
         />
       ))}
     </span>
@@ -47,7 +47,7 @@ function Card({ a, on, pick }: { a: PickAgent; on: boolean; pick: () => void }) 
         <span className={`mt-2 hidden text-[15px] leading-6 sm:block ${on ? "text-[#090909]/70" : "text-[#eceae3]/60"}`}>{a.does}</span>
       </span>
       <span className="mt-6 block">
-        <Strip cause={a.cause} on={on} />
+        <Strip on={on} />
         <span className={`mt-3 block font-mono text-[12px] leading-5 ${on ? "text-[#090909]/80" : "text-[#eceae3]/55"}`}>Breaks when: {a.breaks}</span>
       </span>
     </button>
@@ -73,7 +73,7 @@ export function Closing() {
             <span className="block text-[#eceae3]/45">See where it breaks.</span>
           </h2>
           <p className={`max-w-[30rem] text-[#eceae3]/75 ${BODY}`}>
-            Every kind of agent breaks its own way. Uncoil records each step and marks the one that caused it, whatever you run.
+            Every kind of agent breaks its own way. Uncoil records each step, marks the one that failed and keeps everything that led up to it.
           </p>
         </div>
 

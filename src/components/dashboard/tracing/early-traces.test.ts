@@ -15,13 +15,14 @@ function memoryStore(initial: Record<string, string> = {}) {
 }
 
 /** Runs the inline script against a stand-in window and returns what it left behind. */
-function runScript(options: { path?: string; search?: string; storage?: Record<string, string>; prerendering?: boolean; saveData?: boolean } = {}) {
+function runScript(options: { path?: string; search?: string; storage?: Record<string, string>; session?: Record<string, string>; prerendering?: boolean; saveData?: boolean } = {}) {
   const source = earlyTracesScript(ID);
   if (!source) throw new Error("no script");
   const fetch = vi.fn((url: string, init?: RequestInit) => Promise.resolve(new Response(JSON.stringify({ url, init }))));
   const win: Record<string, unknown> = {
     location: { pathname: options.path ?? `/dashboard/${ID}/tracing`, search: options.search ?? "" },
     localStorage: memoryStore(options.storage),
+    sessionStorage: memoryStore(options.session),
     navigator: { connection: { saveData: options.saveData ?? false } },
     fetch,
   };
@@ -46,6 +47,12 @@ describe("earlyTracesScript", () => {
     expect(/^[\x20-\x7e]*$/.test(source)).toBe(true);
     expect(source.toLowerCase()).not.toContain("</");
     expect(source).toContain(JSON.stringify(ID));
+  });
+
+  it("leaves the request to the explorer when a range picked on another page will be added", () => {
+    const session = { [`uncoil.timeRange.${ID}`]: JSON.stringify({ range: "7d" }) };
+    expect(runScript({ session }).fetch).not.toHaveBeenCalled();
+    expect(runScript({ session, search: "?range=90d" }).fetch).toHaveBeenCalledTimes(1);
   });
 
   it("starts the fresh profile request with no stored choices", () => {

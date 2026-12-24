@@ -4,6 +4,9 @@ import { NextRequest } from "next/server";
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 
+const ownConnection = vi.hoisted(() => ({ value: null as null | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));
+vi.mock("@/lib/project-llm", async (load) => ({ ...(await load<typeof import("@/lib/project-llm")>()), getProjectLlm: async () => ownConnection.value }));
+
 const { POST } = await import("./route");
 
 function post(raw: string) {
@@ -24,5 +27,27 @@ describe("POST /api/evaluation/run", () => {
     const response = await post(JSON.stringify({ projectId: "p1", jobId: 3 }));
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: "jobId must be a non-empty string" });
+  });
+
+  it("grades a test set on the project's own Claude key", async () => {
+    ownConnection.value = { apiKey: "own-key", baseUrl: "https://api.anthropic.com/v1", model: "claude-haiku-5-5", provider: "anthropic" };
+    // Answers like Claude: 400 for a temperature below 1 or JSON mode, and JSON only when the prompt asks for it.
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const sent = JSON.parse(String(init.body));
+      if ("temperature" in sent || "response_format" in sent) return Response.json({ error: { message: "invalid request" } }, { status: 400 });
+      const wantsJson = sent.messages.some((message: { content: string }) => message.content.includes("Return only JSON"));
+      return Response.json({ choices: [{ message: { content: wantsJson ? '{"score":1,"passed":true,"explanation":"ok"}' : "Thanks!" } }] });
+    }));
+    const mutation = vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => true);
+    getAuthedConvexClient.mockResolvedValueOnce({ mutation, query: vi.fn(async () => ({
+      job: { prompt: "Be kind" },
+      items: [{ _id: "i1", input: "Hi" }],
+      evaluators: [{ evaluator: { _id: "e1", type: "llm_judge", name: "Polite", criteria: "Answer is polite" }, version: { _id: "v1", config: { scoreType: "numeric" } } }],
+    })) });
+    const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    vi.unstubAllGlobals();
+    ownConnection.value = null;
+    expect(response.status).toBe(200);
+    expect(mutation.mock.calls.map((call) => call[1])).toContainEqual(expect.objectContaining({ value: 1, status: "passed" }));
   });
 });

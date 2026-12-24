@@ -12,5 +12,5 @@ export default async function CostsPage({
   const initialQuery = Object.fromEntries(
     Object.entries(raw).flatMap(([key, value]) => (typeof value === "string" && value ? [[key, value.slice(0, 4096)]] : [])),
   );
-  return <CostsExplorer projectId={projectId} initialQuery={initialQuery} />;
+  return <CostsExplorer key={projectId} projectId={projectId} initialQuery={initialQuery} />;
 }

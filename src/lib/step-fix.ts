@@ -73,3 +73,17 @@ export function actionableFailures<T extends StepLike>(spans: T[]): Set<string> 
   const recovered = recoveredFailures(spans);
   return new Set([...failedStepIds(spans, failedOrTimedOut)].filter((id) => !recovered.has(id)));
 }
+
+/**
+ * True when the run's closing step that ends last is run_end, not error: the run got past its failed steps.
+ * Follows ENDED_WITH_RUN_END, the rule behind the run list.
+ */
+export function runEndedWell(spans: Array<{ spanType: string; createdAt: string; latencyMs?: number }>): boolean {
+  let last: { spanType: string; end: number } | undefined;
+  for (const { spanType, createdAt, latencyMs } of spans) {
+    if (spanType !== "run_end" && spanType !== "error") continue;
+    const end = Date.parse(createdAt) + (Number(latencyMs) || 0);
+    if (!last || end > last.end) last = { spanType, end };
+  }
+  return last?.spanType === "run_end";
+}

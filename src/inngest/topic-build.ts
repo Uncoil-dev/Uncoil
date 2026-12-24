@@ -15,7 +15,7 @@ export const BATCH = 100;
 export const AVG_INPUT_TOKENS = 2000;
 export const AVG_OUTPUT_TOKENS = 100;
 /** Model used for summaries when the connection names none; the cost estimate uses the same one. */
-export const DEFAULT_MODEL = "gpt-4o-mini";
+export const DEFAULT_MODEL = "gpt-6-luna";
 export const DEFAULT_FACETS = ["intent", "sentiment", "outcome", "issues"];
 
 export type Summary = { runId: string; intent: string; sentiment: string; outcome: string; issues: string[] };

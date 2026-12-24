@@ -1,6 +1,12 @@
 /** Auto-scoring rules: which incoming steps an evaluator grades, and what an AI grade costs. Pure, so it is easy to test. */
 
 export const JUDGE_MODELS = [
+  { id: "gpt-6-luna", label: "GPT-6 Luna", inputPerToken: 0.0000001, outputPerToken: 0.0000005 },
+  { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", inputPerToken: 0.0000002, outputPerToken: 0.0000012 },
+] as const;
+
+/** Saved checks may still name these. They can't be picked for a new check, because OpenAI switches them off. */
+const OLD_JUDGE_MODELS = [
   { id: "gpt-4o-mini", label: "GPT-4o mini", inputPerToken: 0.00000015, outputPerToken: 0.0000006 },
   { id: "gpt-4.1-mini", label: "GPT-4.1 mini", inputPerToken: 0.0000004, outputPerToken: 0.0000016 },
 ] as const;
@@ -37,7 +43,7 @@ export const WHEN_LABELS: Record<RuleWhen, string> = {
 };
 
 export function judgeModel(id: string | undefined) {
-  return JUDGE_MODELS.find((model) => model.id === id?.trim());
+  return [...JUDGE_MODELS, ...OLD_JUDGE_MODELS].find((model) => model.id === id?.trim());
 }
 
 export function judgeCost(modelId: string, inputTokens: number, outputTokens: number) {

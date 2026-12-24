@@ -10,17 +10,18 @@ import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
-import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
-import { LIST_PRICES } from "@/lib/list-prices";
+import { cacheTokensFrom, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
+import { listPricesAt } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, redactCredentialShapes, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
+import { withoutHealthChecks } from "@/lib/otel-health-checks";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -255,6 +256,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   output?: string;
   costUsd?: number;
   modelId?: string;
+  namesModel?: boolean;
   toolName?: string;
   spanType?: string;
   sessionId?: string;
@@ -474,8 +476,9 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   if (!output && indexed.toolCalls.length > 0) output = indexed.toolCalls.join("\n");
 
   // The response model (the model version that answered) wins, then the request model, then the provider name.
+  const namesModel = Boolean(responseModelId || modelId);
   modelId = responseModelId || modelId || systemId;
-  return { input, output, costUsd, modelId, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
+  return { input, output, costUsd, modelId, namesModel, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 
 // ─── Route handler ────────────────────────────────────────────────
@@ -558,6 +561,7 @@ async function handlePost(request: NextRequest) {
   const denied = keyAccessError(project, "send");
   if (denied) return denied;
 
+  body.resourceSpans = withoutHealthChecks(body.resourceSpans);
   const requestedSpanCount = body.resourceSpans.reduce(
     (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
     0,
@@ -592,6 +596,11 @@ async function handlePost(request: NextRequest) {
   const now = Date.now();
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
+  // Some exporters send a number or an object here, and one such step must not stop the others in the request.
+  const cleanError = (value: unknown) => {
+    const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+    return redactionEnabled && redactionRules.includes("api_key") ? redactCredentialShapes(text) : text;
+  };
 
   // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
   const keyUse = await recordKeyUse(
@@ -637,14 +646,18 @@ async function handlePost(request: NextRequest) {
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
-        const runId = getAttr(otelSpan.attributes, "ai.run.id")
-          ?? `otel_${otelSpan.traceId}`;
+        const ownRunId = getAttr(otelSpan.attributes, "ai.run.id");
+        const runId = ownRunId ?? `otel_${otelSpan.traceId}`;
+        const closesRun = isRootSpan && !isErrorSpan && ownRunId === undefined;
 
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
-        const metadata = withCostSource(attrs.metadata, cost.source);
+        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, listPricesAt(nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano)), [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall({ spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } }));
+        // Token totals on a span that is not a model call and names no model usually repeat its child calls, so
+        // only a broken cost makes such a span unknown.
+        const totalsOnly = !attrs.namesModel && mappedSpanType !== "llm_call" && (attrs.costUsd === undefined || (Number.isFinite(attrs.costUsd) && attrs.costUsd >= 0));
+        const metadata = withCostSource(attrs.metadata, totalsOnly && cost.source === "unpriced" ? "none" : cost.source);
 
         const payload: SpanEvent = {
           spanId: otelSpan.spanId,
@@ -655,8 +668,10 @@ async function handlePost(request: NextRequest) {
           input: redactionEnabled ? redactPayload(input, redactionRules) : jsonString(input),
           output: redactionEnabled ? redactPayload(output, redactionRules) : jsonString(output),
           // A missing timestamp, or an end before the start (clock skew), gives 0 instead of a negative duration.
+          // A root that ends well is rounded up to the next millisecond: a failed step can end in the same one, also
+          // in an earlier export, and the run closes last.
           latencyMs: nanoToMs(otelSpan.endTimeUnixNano) && nanoToMs(otelSpan.startTimeUnixNano)
-            ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano))
+            ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano) + (closesRun ? 1 : 0))
             : 0,
           costUsd: cost.costUsd,
           modelId,
@@ -673,17 +688,18 @@ async function handlePost(request: NextRequest) {
           outputTokens,
           ttftMs: attrs.ttftMs ?? Number(attrs.metadata.ttftMs ?? 0),
           retryCount: attrs.retryCount ?? Number(attrs.metadata.retryCount ?? 0),
-          errorType: isErrorSpan ? exception?.type || "otel_error" : "",
-          errorMessage: isErrorSpan ? errorText : "",
+          errorType: isErrorSpan ? cleanError(exception?.type || "otel_error") : "",
+          errorMessage: isErrorSpan ? cleanError(errorText) : "",
           isStreamChunk: attrs.isStreamChunk ?? false,
           streamSequence: attrs.streamSequence ?? 0,
           streamFinal: attrs.streamFinal ?? true,
           payloadFormat: attrs.payloadFormat ?? "json",
-          stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
+          stackTrace: cleanError(attrs.stackTrace ?? exception?.stacktrace ?? ""),
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
-          // The root span is stamped with its end time, which becomes the run's finish time.
-          createdAt: isRootSpan
+          // Every step is stamped with its start; the run's finish time is start plus latency. A run id set by the
+          // sender can join several traces, so those roots keep their end time and the run stays open until the last one.
+          createdAt: isRootSpan && ownRunId !== undefined
             ? nanoToIso(otelSpan.endTimeUnixNano, otelSpan.startTimeUnixNano)
             : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };

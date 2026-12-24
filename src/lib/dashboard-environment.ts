@@ -81,9 +81,22 @@ export function environmentChoices(listed: readonly { value: string }[], current
   return current && !names.includes(current) ? [current, ...names] : names;
 }
 
+/** "all" in a link means no environment filter, whatever was picked before, so it is not sent as one. */
+export function withoutAllEnvironments<Q extends Record<string, string>>(query: Q): Q {
+  if (query.environment === undefined || normalizeEnvironment(query.environment)) return query;
+  const rest = { ...query };
+  delete rest.environment;
+  return rest;
+}
+
+/** The query as written to the address: "all" is kept while another environment is remembered, so a reload stays on all. */
+export function addressQuery(projectId: string, query: Record<string, string>, store: Storage | null = storage()): Record<string, string> {
+  return !query.environment && readEnvironment(projectId, store) ? { ...query, environment: "all" } : query;
+}
+
 /** Adds the remembered environment to a page's opening query when its link names none. */
 export function withRememberedEnvironment<Q extends Record<string, string>>(projectId: string, query: Q, store: Storage | null = storage()): Q {
-  if (query.environment !== undefined) return query;
+  if (query.environment !== undefined) return withoutAllEnvironments(query);
   const environment = readEnvironment(projectId, store);
   return environment ? { ...query, environment } : query;
 }

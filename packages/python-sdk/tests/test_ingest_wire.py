@@ -6,6 +6,12 @@ import pytest
 import uncoil
 from uncoil import UncoilClient
 
+
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
+
 KEY = "uncoil_sk_live_xxxxxxxxxxxx"
 MAX_ID = 200
 
@@ -154,8 +160,8 @@ def test_requests_fallback_waits_as_long_as_the_httpx_path(ingest_server, monkey
     uncoil.llm_call("hi", "hello", "test-model", 0.001, 50, client=client)
     assert client.flush(10)
 
-    assert len(received) == 1 and rejected == []
-    assert timeouts == [uncoil.INGEST_TIMEOUT_SECONDS] and uncoil.INGEST_TIMEOUT_SECONDS == 10
+    assert len(received) == 2 and rejected == []
+    assert timeouts == [uncoil.INGEST_TIMEOUT_SECONDS] * 2 and uncoil.INGEST_TIMEOUT_SECONDS == 10
 
 
 def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
@@ -180,7 +186,7 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
         probe.bind(("127.0.0.1", 0))
         dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
     offline = UncoilClient(api_key=KEY, host=dead_host, spool=str(tmp_path), on_error=lambda e: None)
-    uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=offline)
+    offline.ingest(spanType="tool_call", toolName="get_weather", runId="run-1", input={"city": "Oslo"}, output={"tempC": 4}, latencyMs=30, costUsd=0)
     assert offline.flush(10)
     files = os.listdir(tmp_path)
     assert len(files) == 1
@@ -197,18 +203,39 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
     assert os.listdir(tmp_path) == []
 
 
-def test_spool_false_writes_nothing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("env, spool, files", [
+    (None, None, 0), ("maybe", None, 0), ("off", None, 0), ("on", False, 0), ("on", " off ", 0), ("on", " ", 0),
+    ("on", None, 1), (None, True, 1), (None, "true", 1),
+])
+def test_spans_go_to_disk_only_when_the_app_asks_for_it(tmp_path, monkeypatch, env, spool, files):
     import os
     import socket
     monkeypatch.setenv("UNCOIL_SPOOL_DIR", str(tmp_path))
     monkeypatch.delenv("UNCOIL_SPOOL", raising=False)
+    if env:
+        monkeypatch.setenv("UNCOIL_SPOOL", env)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
-    client = UncoilClient(api_key=KEY, host=dead_host, spool=False, on_error=lambda e: None)
+    errors = []
+    client = UncoilClient(api_key=KEY, host=dead_host, spool=spool, on_error=errors.append)
     uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=client)
     assert client.flush(10)
-    assert os.listdir(tmp_path) == []
+    assert len(os.listdir(tmp_path)) == files
+    assert ("sent the next time it starts" if files else "these spans are dropped") in str(errors[0])
+
+
+def test_old_files_are_deleted_whatever_key_or_crash_left_them(tmp_path):
+    import os
+    from uncoil.spool import Spool
+    names = ["aaaaaaaaaaaa.1.1-0.jsonl", "aaaaaaaaaaaa.1.1-1.jsonl.claim-7", "aaaaaaaaaaaa.1.1-2.jsonl.tmp"]
+    new = [name.replace("a" * 12, "b" * 12) for name in names]
+    for name in [*names, *new, "notes.txt"]:
+        (tmp_path / name).write_text("{}")
+    for name in [*names, "notes.txt"]:
+        os.utime(tmp_path / name, (1, 1))
+    assert Spool.create(KEY, str(tmp_path)).take_abandoned()[0] == []
+    assert sorted(os.listdir(tmp_path)) == [*new, "notes.txt"]
 
 
 def test_a_forked_child_writes_its_own_spool_file(tmp_path, monkeypatch):
@@ -222,3 +249,247 @@ def test_a_forked_child_writes_its_own_spool_file(tmp_path, monkeypatch):
     spool.compact()
     assert spool.file != parent_file
     assert "parent-span" in open(parent_file).read() and "child-span" not in open(parent_file).read()
+
+
+EXIT_SCRIPT = """
+import time, uncoil, httpx
+class Slow:
+    left = {answers}
+    def post(self, *args, **kwargs):
+        if Slow.left <= 0:
+            time.sleep(60)
+        Slow.left -= 1
+        time.sleep({delay})
+        return httpx.Response({status}, headers={{"Retry-After": "30"}})
+client = uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", spool={spool!r})
+client._http = Slow()
+@uncoil.observe(client=client)
+def quick(i):
+    return i
+for i in range({steps}):
+    quick(i)
+"""
+
+
+def run_exit_script(**options):
+    import subprocess
+    import sys
+    import time
+    started = time.monotonic()
+    done = subprocess.run([sys.executable, "-c", EXIT_SCRIPT.format(**{"spool": False, "status": 202, "steps": 100, "delay": 0.03, **options})], capture_output=True, text=True, timeout=40)
+    assert done.returncode == 0, done.stderr
+    if options.get("status", 202) == 202:
+        assert done.stdout == ""  # a script's own output stays clean
+    return done.stderr, time.monotonic() - started
+
+
+def test_a_short_script_without_flush_sends_every_step_while_uncoil_keeps_answering():
+    out, _ = run_exit_script(answers=1000, steps=85)  # 85 steps of 30 ms: past the two seconds an unreachable server gets
+    assert "before" not in out
+
+
+def test_a_script_that_ends_with_unsent_steps_says_so_and_does_not_hang(tmp_path):
+    out, seconds = run_exit_script(answers=20)
+    assert "The program ended before 80 spans were sent. They are lost." in out
+    assert seconds < 8
+    out, _ = run_exit_script(answers=20, spool=str(tmp_path))
+    assert "80 spans were sent. They are saved on this machine" in out
+
+
+def test_refused_steps_do_not_hold_up_the_end_of_a_script():
+    out, _ = run_exit_script(answers=1000, status=401, steps=900)
+    assert "spans were sent" in out
+
+
+def test_a_quick_script_gets_199_steps_in_before_it_ends():
+    out, seconds = run_exit_script(answers=1000, steps=199, delay=0.08)  # one at a time this takes 16 seconds
+    assert "before" not in out
+    assert seconds < 6
+
+
+def test_a_script_does_not_wait_at_exit_for_a_pause_that_outlasts_it():
+    out, seconds = run_exit_script(answers=1000, status=429)
+    assert "The program ended before 100 spans were sent" in out
+    assert seconds < 2.5
+
+
+def test_a_long_queue_ends_well_before_a_container_is_killed():
+    out, seconds = run_exit_script(answers=1000, steps=900, delay=0.1)
+    assert "spans were sent" in out
+    assert seconds < 8
+
+
+class LimitedServer:
+    """Takes ``limit`` spans per window like the ingest route, then answers 429 until the window is over."""
+
+    def __init__(self, limit, window, code="rate_limit_exceeded", latency=0.0):
+        import time
+        self.pause, self.latency = time.sleep, latency
+        self.now, self.limit, self.window, self.code = time.monotonic, limit, window, code
+        self.lock, self.opened, self.used = threading.Lock(), 0.0, 0
+        self.ids, self.refused = [], 0
+
+    def post(self, url, headers=None, json=None, **kwargs):
+        import httpx
+        with self.lock:
+            now = self.now()
+            if now - self.opened >= self.window:
+                self.opened, self.used = now, 0
+            self.used += 1
+            if self.used <= self.limit:
+                self.ids.append(json["spanId"])
+                accepted = True
+            else:
+                accepted, self.refused = False, self.refused + 1
+            wait = self.window - (now - self.opened)
+        if accepted:
+            self.pause(self.latency)
+            return httpx.Response(202)
+        return httpx.Response(429, headers={"Retry-After": str(wait), "X-RateLimit-Limit": str(self.limit)}, json={"code": self.code})
+
+
+def limited_client(server, spool):
+    seen = []
+    client = UncoilClient(api_key=KEY, spool=spool, on_error=seen.append)
+    client._http = server
+    return client, seen
+
+
+def test_steps_over_the_per_minute_limit_wait_and_each_arrives_once(tmp_path):
+    server = LimitedServer(limit=60, window=1.0)
+    client, seen = limited_client(server, str(tmp_path))
+    ids = [f"s{i}" for i in range(200)]
+    for span_id in ids:
+        client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
+    assert client.flush(20)
+    assert sorted(server.ids) == sorted(ids)
+    # Waiting spans do not keep knocking, which would pause a Free key: one burst, then one request open at a time.
+    assert server.refused <= client.MAX_SENDERS + 4
+    assert [e.code for e in seen] == ["rate_limited"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_no_step_is_held_back_while_newer_ones_go_out_after_a_refusal(tmp_path):
+    server = LimitedServer(limit=60, window=1.0, latency=0.005)
+    client, _ = limited_client(server, str(tmp_path))
+    for i in range(200):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(20)
+    sent = [int(span_id[1:]) for span_id in server.ids]
+    overtaken = max(sum(later > step for later in sent[:place]) for place, step in enumerate(sent))
+    assert overtaken <= 4 * client.MAX_SENDERS
+
+
+def test_a_small_limit_leaves_one_request_open_at_a_time_after_a_refusal(tmp_path):
+    server = LimitedServer(limit=5, window=0.2)
+    client, _ = limited_client(server, str(tmp_path))
+    for i in range(10):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(20) and server.refused
+    assert client._max_open == 1
+
+
+def test_a_large_limit_keeps_all_senders_after_a_refusal(tmp_path):
+    from uncoil import SMALL_LIMIT_PER_MINUTE
+    server = LimitedServer(limit=5, window=0.2)
+    client, _ = limited_client(server, str(tmp_path))
+    post = server.post
+
+    def post_with_large_limit(*args, **kwargs):
+        response = post(*args, **kwargs)
+        if response.status_code == 429:
+            response.headers["X-RateLimit-Limit"] = str(SMALL_LIMIT_PER_MINUTE)
+        return response
+    server.post = post_with_large_limit
+    for i in range(10):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(20) and server.refused
+    assert client._max_open == client.MAX_SENDERS
+
+
+def test_flush_returns_at_once_when_the_pause_is_longer_than_its_timeout(tmp_path):
+    import time
+    server = LimitedServer(limit=4, window=4.0)
+    client, _ = limited_client(server, str(tmp_path))
+    ids = [f"s{i}" for i in range(5)]
+    for span_id in ids:
+        client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
+    started = time.monotonic()
+    assert client.flush(3) is False
+    assert time.monotonic() - started < 1
+    # A step left waiting would also make uncoil.flush(), which covers every client, return False in later tests.
+    assert client.flush(20)
+    assert server.ids == ids
+
+
+def test_a_used_up_plan_is_not_asked_again_for_the_same_step(tmp_path):
+    server = LimitedServer(limit=0, window=30.0, code="plan_limit_reached")
+    client, seen = limited_client(server, str(tmp_path))
+    client.ingest(spanId="s1", runId="r", spanType="tool", input="x")
+    assert client.flush(5)
+    assert server.refused == 1 and [e.code for e in seen] == ["plan_limit_reached"]
+
+
+def test_waiting_steps_are_not_sent_once_the_plan_is_used_up(tmp_path):
+    server = LimitedServer(limit=0, window=30.0, code="daily_limit_reached")
+    client, seen = limited_client(server, str(tmp_path))
+    for i in range(300):
+        client.ingest(spanId=f"s{i}", runId="r", spanType="tool", input="x")
+    assert client.flush(5)
+    client.ingest(spanId="later", runId="r", spanType="tool", input="x")
+    assert client.flush(5)
+    assert server.refused <= client.MAX_SENDERS
+    assert [e.code for e in seen] == ["daily_limit_reached"]
+    assert sum(len(path.read_text().splitlines()) for path in tmp_path.iterdir()) == 301  # kept for a later start
+
+
+def test_a_problem_that_many_senders_hit_at_once_is_reported_once():
+    class SlowSet(set):
+        def __contains__(self, item):
+            import time
+            found = super().__contains__(item)
+            time.sleep(0.02)
+            return found
+
+    seen = []
+    client = UncoilClient(api_key=KEY, spool=False, on_error=seen.append)
+    client._warned = SlowSet()
+    threads = [threading.Thread(target=client._check_response, args=(429,)) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert [e.code for e in seen] == ["rate_limited"]
+
+
+def test_a_full_spool_file_is_not_rewritten_for_every_step(tmp_path, monkeypatch):
+    from uncoil import spool as spool_module
+    spool = spool_module.Spool.create(KEY, str(tmp_path))
+    rewrites = []
+    compact = spool._compact
+    monkeypatch.setattr(spool, "_compact", lambda: (rewrites.append(1), compact()))
+
+    def line(span_id):
+        return json.dumps({"spanId": span_id, "input": "x" * 100_000})
+
+    fits = spool_module.MAX_SPOOL_FILE_BYTES // (len(line("s100")) + 1)
+    for i in range(fits + 200):
+        spool.write(f"s{100 + i}", line(f"s{100 + i}"))
+    assert rewrites == []
+    for i in range(fits // 2):
+        spool.done(f"s{100 + i}")
+    for i in range(20):
+        spool.write(f"n{i}", line(f"n{i}"))
+    assert len(rewrites) == 1
+    saved = next(tmp_path.iterdir()).read_text()
+    assert '"n19"' in saved and '"s100"' not in saved
+
+
+def test_a_few_steps_are_still_sent_in_order(tmp_path):
+    server = LimitedServer(limit=1000, window=30.0)
+    client, _ = limited_client(server, str(tmp_path))
+    ids = [f"s{i}" for i in range(9)]
+    for span_id in ids:
+        client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
+    assert client.flush(5)
+    assert server.ids == ids

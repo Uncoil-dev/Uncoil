@@ -14,7 +14,7 @@ function LiveSwitches() {
   return (
     <div className="p-4 md:p-6">
       <p className="font-pixel text-3xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Privacy</p>
-      <p className="mt-2 mb-5 max-w-xl text-sm text-[#8B93A1]">Secrets are hidden on our side before anything is saved. Flip a switch to choose what gets hidden.</p>
+      <p className="mt-2 mb-5 max-w-xl text-sm text-[#8B93A1]">Patterns in inputs and outputs are hidden on our side before they are saved. Flip a switch to choose what gets hidden.</p>
       <RedactionRuleTable enabled rules={rules} onChange={setRules} />
     </div>
   );

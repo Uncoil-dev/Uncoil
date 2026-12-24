@@ -22,12 +22,14 @@ function normalizeRules(rules: string[] | undefined): RedactionRule[] {
   return selected.length ? selected : [...DEFAULT_REDACTION_RULES];
 }
 
+// A sign-in value in a web address, found by the name in front of it.
+const hideAddressSecrets = (value: string) => value.replace(/([?&][\w-]{0,40}(?:token|password|passwd|secret|key|sig|signature|credential)[\w-]{0,40}=)[^&\s"'#]+/gi, "$1[REDACTED_SECRET]");
+
 function applyRule(value: string, rule: RedactionRule) {
   if (rule === "email" && !value.includes("@")) return value;
   const { pattern, replacement } = PATTERNS[rule];
   if (rule === "api_key") {
-    value = value.replace(/([?&][\w-]{0,40}(?:token|password|passwd|secret|key|sig|signature|credential)[\w-]{0,40}=)[^&\s"'#]+/gi, "$1[REDACTED_SECRET]");
-    value = value.replace(pattern, replacement);
+    value = hideAddressSecrets(value).replace(pattern, replacement);
     return value.replace(/(\b[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*["']?\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
   }
   return value.replace(pattern, replacement);
@@ -62,12 +64,17 @@ export function redactString(value: string, rules?: string[]) {
 }
 
 function redactText(value: string, selected: RedactionRule[], diagnostics: boolean) {
+  // Before the other rules, which could take a piece out of a credential and leave the rest readable. Web addresses go
+  // first, because a hidden name no longer tells that the value after it is a secret, and then the widest rule.
+  const text = selected.includes("api_key")
+    ? redactCredentialShapes(hideAddressSecrets(value).replace(PATTERNS.api_key.pattern, PATTERNS.api_key.replacement))
+    : value;
   return selected.reduce((current, rule) => {
     const apply = (part: string) => rule === "phone" ? redactPhones(part, selected) : applyRule(part, rule);
     return diagnostics && (rule === "phone" || rule === "credit_card" || rule === "ssn")
       ? redactNumericParts(current, apply)
       : apply(current);
-  }, value);
+  }, text);
 }
 
 export function redactRecord(value: Record<string, unknown>, rules?: string[], depth = 0): Record<string, unknown> {
@@ -106,13 +113,22 @@ const SHARE_MAX_DEPTH = 8;
 const SENSITIVE_KEY = /secret|token|password|passwd|api[_-]?key|authorization|cookie/i;
 const SECRET_MASK = "[REDACTED_SECRET]";
 
-const SHARE_PATTERNS: { pattern: RegExp; replacement: string }[] = [
+type Replacement = string | ((match: string, ...groups: string[]) => string);
+const replaceAll = (text: string, pattern: RegExp, by: Replacement) => typeof by === "string" ? text.replace(pattern, by) : text.replace(pattern, by);
+
+// A JWT can be glued to a name, as in tool_0_<token>. Each run of word characters is read once from its start and the
+// token is found inside it, so long text stays fast.
+const JWT = /(?<![\w-])(?=(?:[\w-]*[_-])?eyJ[\w-]{5})([\w-]+)\.[\w-]{5,}\.[\w-]*/g;
+const JWT_START = /(?<![A-Za-z0-9])eyJ[\w-]{5}/;
+const maskJwt: Replacement = (_, run) => `${run.slice(0, run.search(JWT_START))}[REDACTED_JWT]`;
+
+const SHARE_PATTERNS: { pattern: RegExp; replacement: Replacement }[] = [
   {
     pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
     replacement: "[REDACTED_PRIVATE_KEY]",
   },
-  { pattern: /\beyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]{5,}/g, replacement: "[REDACTED_JWT]" },
   { pattern: /\bBearer\s+[\w.~+/=-]{6,}/gi, replacement: "Bearer [REDACTED_TOKEN]" },
+  { pattern: JWT, replacement: maskJwt },
   {
     pattern:
       /\b(?:sk-ant-[\w-]{10,}|sk-[\w-]{16,}|uncoil_sk_[\w-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{20,}|AKIA[0-9A-Z]{16}|xox[bp]-[\w-]{10,}|whsec_[\w]{16,})/g,
@@ -132,7 +148,7 @@ const SHARE_PATTERNS: { pattern: RegExp; replacement: string }[] = [
 
 // Credential shapes scrubbed from text that is pasted into a coding agent. Each pattern matches a whole
 // credential, so scrubbing before clipping never leaves a usable prefix. Bounded quantifiers keep it linear.
-const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
+const CREDENTIAL_PATTERNS: Array<[RegExp, Replacement]> = [
   [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|$)/g, "[REDACTED_PRIVATE_KEY]"],
   [/\bBearer\s+(?!authentication failed\b)[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED_TOKEN]"],
   // The scheme check sits right after the separator so backtracking over spaces cannot skip it; Bearer values are handled above and keep their scheme word.
@@ -141,7 +157,7 @@ const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
   [/(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, "[REDACTED_GITHUB_TOKEN]"],
   [/(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g, "[REDACTED_AWS_KEY_ID]"],
   [/(?<![A-Za-z0-9])(?:gsk_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})/g, "[REDACTED_API_KEY]"],
-  [/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, "[REDACTED_JWT]"],
+  [JWT, maskJwt],
   // rk_live_ keys are labelled by the API key rule below.
   [/(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_test_[A-Za-z0-9]{16,})/g, "[REDACTED_STRIPE_SECRET]"],
   [/(?<![A-Za-z0-9])(?:sk-ant-[\w-]{10,}|sk-[\w-]{16,}|(?:sk|rk)_live_[A-Za-z0-9]{10,}|xox[abposr]-[\w-]{10,}|AIza[\w-]{30,})/g, "[REDACTED_API_KEY]"],
@@ -152,13 +168,61 @@ const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
   [/(\b[\w-]{0,40}(?:aws_?secret_?access_?key|passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?[ \t]*[:=][ \t]*["']?\d+(?!\w)))?|api[\s_-]?key|cookie)["']?[ \t]*[:=](?![ \t]*["'`]?\[REDACTED)[ \t]*(["'`]?))(?:(?<=")[^"\r\n]+|(?<=')[^'\r\n]+|(?<=`)[^`\r\n]+|[^\r\n&}\])"'`]+)/gi, "$1[REDACTED_SECRET]"],
 ];
 
+// Between two lines of a key: a line break (also an escaped one), a quote mark or list sign, or a line number.
+const KEY_GAP = String.raw`(?:[\s>|]|\\+[nrt]|\d{1,6}(?:\t|\\+t|→))`;
+const KEY_LINE = String.raw`(?:[A-Za-z0-9+/=]|\\+/){16,}(?!\.\w|[A-Za-z0-9+/=])`;
+const CUT_OFF_KEY = new RegExp(
+  String.raw`-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:${KEY_GAP}*(?:Proc-Type|DEK-Info):[^\r\n"\\]{0,100}(?=[\r\n"\\])){0,4}${KEY_GAP}*${KEY_LINE}(?:${KEY_GAP}+${KEY_LINE})*(?:${KEY_GAP}+[A-Za-z0-9+/=]{1,15}(?=["\\]|$))?`,
+  "g",
+);
+
+// Credentials that are recognised by their own shape, without a name next to them.
+const CREDENTIAL_SHAPES: Array<[RegExp, Replacement]> = [
+  [JWT, maskJwt],
+  // Keys with a fixed start. The wider api_key rule also takes names such as ApiKeyExpiredError and "pk_customers",
+  // which have to stay in error text.
+  [/(?:(?:uncoil|tracify)_sk_[\w.-]{8,}|(?<![A-Za-z0-9])(?:sk|pk|rk)[_-](?:live|test|proj|ant)[_-](?=[\w.-]{0,200}\d)[\w.-]{8,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-](?=[A-Za-z0-9]{0,200}\d)[A-Za-z0-9]{20,})/gi, "[REDACTED_API_KEY]"],
+  // A token has a digit or is long. Other words after "Bearer" or "Basic" are part of a sentence.
+  [/\b(Bearer\s+)(?=[\w.~+/=-]*\d|[\w.~+/=-]{20})(?![a-z_]+=["\s])[\w.~+/=-]+/gi, "$1[REDACTED_TOKEN]"],
+  [/\b(Authorization(?:\\*["'])?\s*[:=]\s*(?:\\*["'])?(?:Basic|Bearer)\s+)(?!auth|token)[\w.~+/=-]{6,}/gi, "$1[REDACTED_TOKEN]"],
+  // The user name and password in a web or database address. A password may hold "@", so it runs to the last one.
+  // "localhost:3000?by=ann@example.com" is a host and a port, not a user name and a password.
+  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)(?!git@|(?<=https?:\/\/)[^\s/@:?#"'<>\\]{1,100}:\d{1,5}[?#&;,)\]|])(?:[^\s/@:?#"'<>\\,;|)\]`]{1,100}(?::(?:[^\s/"'<>\\]|\\(?![nrt"])){0,200})?|:(?:[^\s/"'<>\\]|\\(?![nrt"])){1,200})@/gi, "$1[REDACTED_USERINFO]@"],
+  // These links are the credential: anyone who has one can post with it.
+  [/(\bhooks\.slack(?:-gov)?\.com\/)[^\s"'<>\\]+/gi, `$1${SECRET_MASK}`],
+  [/(\bdiscord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/)[\w-]+/gi, `$1${SECRET_MASK}`],
+  [/\bxapp-\d-[\w-]{10,}/g, "[REDACTED_SLACK_TOKEN]"],
+  // Tokens with a fixed start, at the length their makers use.
+  [/(?<![A-Za-z0-9])(?:pypi-[\w-]{50,}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|do[opr]_v1_[a-f0-9]{64}|hv[sb]\.[\w-]{24,}|lin_api_[A-Za-z0-9]{32,}|ntn_[A-Za-z0-9]{40,}|dapi[a-f0-9]{32}(?![a-f0-9])|sbp_[a-f0-9]{40}|tvly-(?:dev-|prod-)?[A-Za-z0-9]{24,}|pplx-[A-Za-z0-9]{40,}|r8_[A-Za-z0-9]{37}|figd_[\w-]{40,}|PMAK-[a-f0-9]{24}-?[a-f0-9]{34}|xai-[A-Za-z0-9]{60,}|pcsk_[A-Za-z0-9_]{40,}|nvapi-[\w-]{60,}|csk-[A-Za-z0-9]{40,}|lsv2_(?:pt|sk)_[a-f0-9]{32}_[a-f0-9]{10}|e2b_[a-f0-9]{40}|re_(?=\w{0,32}\d)[A-Za-z0-9]{8}_?[A-Za-z0-9]{24}(?!\w))/g, "[REDACTED_API_KEY]"],
+  // A Telegram bot token: the bot's number, then 35 characters that start with AA.
+  [/(?<!\d)\d{8,10}:AA[\w-]{33}(?![\w-])/g, "[REDACTED_API_KEY]"],
+  // Values with a fixed name in front: Azure connection strings, the AWS secret key, the X-API-Key header and sign-in values in a web address.
+  [/\b((?:Account|SharedAccess)Key=)[A-Za-z0-9+/]{20,}={0,2}/g, `$1${SECRET_MASK}`],
+  [/(aws_?secret_?access_?key(?:\\*["'])?\s{0,4}[:=]\s{0,4}(?:\\*["'])?)[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/])/gi, `$1${SECRET_MASK}`],
+  [/(\bx-api-key(?:\\*["'])?\s{0,4}[:=]\s{0,4}(?:\\*["'])?)(?=[\w.-]{0,200}\d)[\w.-]{16,}/gi, `$1${SECRET_MASK}`],
+  [/([?&](?:access_token|refresh_token|id_token|auth_token|token|api_?key|client_secret|password|x-amz-signature|x-amz-security-token)=)(?![$[{<])[^&\s"'#<>\\]{8,}/gi, `$1${SECRET_MASK}`],
+  // A whole key. It stops at a quote, so JSON stays valid.
+  [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:(?!-----BEGIN)[^"])*?-----END [A-Z ]{0,30}PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]"],
+  // A key that is cut off: only the header and the lines of key text after it (also with line numbers), so the rest of a
+  // file listing or a report stays. A header without a key after it, or with a file path after it, is left alone.
+  [CUT_OFF_KEY, "[REDACTED_PRIVATE_KEY]"],
+  // An "sk-" key has a digit. Names such as sk-learn-pipeline-version don't, and stay. Hugging Face tokens are letters only.
+  ...CREDENTIAL_PATTERNS.filter(([, label]) => typeof label === "string" && /^\[REDACTED_(?!PRIVATE_KEY)/.test(label))
+    .map(([pattern, label]): [RegExp, Replacement] => [pattern, (match) => /^sk-(?!ant-)\D*$/.test(match) ? match : label as string]),
+];
+
+/** Hides credentials that are recognised by their own shape and leaves all other text as it is. */
+export function redactCredentialShapes(value: string): string {
+  return CREDENTIAL_SHAPES.reduce((out, [pattern, label]) => replaceAll(out, pattern, label), value);
+}
+
 /** Scrubs known credential formats (tokens, keys, JWTs, auth headers, key=value secrets, private keys, URL userinfo). */
 export function redactCredentials(value: string): string {
-  return CREDENTIAL_PATTERNS.reduce((out, [pattern, label]) => out.replace(pattern, label), value);
+  return CREDENTIAL_PATTERNS.reduce((out, [pattern, label]) => replaceAll(out, pattern, label), value);
 }
 
 function redactShareString(value: string): string {
-  const specific = SHARE_PATTERNS.reduce((current, { pattern, replacement }) => current.replace(pattern, replacement), value);
+  const specific = SHARE_PATTERNS.reduce((current, { pattern, replacement }) => replaceAll(current, pattern, replacement), value);
   return redactString(specific);
 }
 

@@ -18,11 +18,11 @@ const OUT = ["............", ".....##.....", "....####....", "...#.##.#...", "..
 
 /** Facts taken from the security page; nothing here claims an audit or certificate we do not have. */
 const FACTS = [
-  { icon: LOCK, title: "Encrypted", text: "TLS 1.3 in transit, AES-256 at rest." },
+  { icon: LOCK, title: "Encrypted", text: "Everything you send travels over TLS. Account data and backups are encrypted at rest." },
   { icon: KEY, title: "Keys hashed", text: "A project key is shown once. We only keep its hash." },
   { icon: WALL, title: "Projects kept apart", text: "Every query is scoped to the key's project. No path across." },
-  { icon: ERASE, title: "Secrets redacted", text: "Emails, phones, cards, SSNs and API keys are removed before events leave the EU." },
-  { icon: ROLES, title: "Roles enforced", text: "Organization roles are checked where the data lives." },
+  { icon: ERASE, title: "Secrets redacted", text: "Email, phone, card, SSN and API-key patterns in inputs and outputs are masked before they are stored." },
+  { icon: ROLES, title: "Admin actions checked", text: "Only owners and admins can replace a project's key or delete it. The server checks, not only the page." },
   { icon: OUT, title: "Yours to take", text: "Export or delete your data yourself, on any plan. Or self-host the MIT code." },
 ] as const;
 

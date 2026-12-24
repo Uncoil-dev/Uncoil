@@ -2,7 +2,10 @@ import base64
 import json
 import os
 import stat
+import subprocess
+import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -84,6 +87,25 @@ def test_approved_login_saves_key_without_printing_it(run, tmp_path):
     assert opened == [f"http://{result_host(lines)}/cli/login?code=ABCD-1234"]
     if os.name == "posix":
         assert stat.S_IMODE(os.stat(tmp_path / ".env.local").st_mode) == 0o600
+
+
+def test_login_keeps_every_line_of_a_file_that_ends_its_lines_with_a_bare_cr():
+    assert login.upsert_env("UNCOIL_API_KEY=old\rA=1\r", {"UNCOIL_API_KEY": "new"}) == "UNCOIL_API_KEY=new\rA=1\r"
+
+
+def test_login_keeps_every_other_byte_of_a_file_in_an_unknown_encoding(run, tmp_path):
+    other = "A=\u00e9t\u00e9 \u65e5\u672c\n".encode() + b"# x\xe9 \x92 \x80 \x85 end\n"
+    (tmp_path / ".env.local").write_bytes(b"UNCOIL_API_KEY=old\n" + other)
+    assert run([approved])[0]["ok"]
+    assert (tmp_path / ".env.local").read_bytes() == f"UNCOIL_API_KEY={KEY}\n".encode() + other + b"UNCOIL_PROJECT_ID=proj_1\n"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
+def test_login_replaces_the_key_in_a_file_windows_wrote(run, tmp_path, encoding):
+    (tmp_path / ".env.local").write_text("UNCOIL_API_KEY=old\nOTHER=\u00e9t\u00e9\n", encoding=encoding)
+    result, _, _, _ = run([approved])
+    assert result["ok"]
+    assert (tmp_path / ".env.local").read_text(encoding="utf-8") == f"UNCOIL_API_KEY={KEY}\nOTHER=\u00e9t\u00e9\nUNCOIL_PROJECT_ID=proj_1\n"
 
 
 def result_host(lines):
@@ -183,3 +205,21 @@ def test_missing_cryptography_names_the_published_package(monkeypatch):
     result = login.run_login(out=lambda _text: None)
     assert not result["ok"]
     assert 'pip install "uncoil-sdk[login]"' in result["message"]
+
+
+def test_the_address_shows_at_once_when_output_goes_to_a_file(tmp_path):
+    server = FakeUncoil([(200, {"status": "pending"})] * 5)
+    script = "import sys, time\nfrom uncoil import login\nlogin.run_login(host=sys.argv[1], cwd=sys.argv[2], browser=False, sleep=lambda s: time.sleep(60))"
+    log = tmp_path / "login.log"
+    with log.open("w") as out:
+        waiting = subprocess.Popen([sys.executable, "-c", script, server.url, str(tmp_path)], stdout=out, env={k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"})
+        try:
+            deadline = time.monotonic() + 20
+            while server.url not in log.read_text() and time.monotonic() < deadline and waiting.poll() is None:
+                time.sleep(0.05)
+            assert waiting.poll() is None
+            assert server.url in log.read_text()
+        finally:
+            waiting.kill()
+            waiting.wait()
+            server.close()

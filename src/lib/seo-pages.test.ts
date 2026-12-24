@@ -158,3 +158,13 @@ test("compare rows describe Uncoil alerts with the channels on the pricing page"
     if (!/webhook/i.test(paid)) expect(ours, slug).not.toMatch(/webhook/i);
   }
 });
+
+test("setup guides name models a new reader can still call, and install what they import", () => {
+  // Shut down or closed to new users, from each provider's deprecation page.
+  const gone = /"(?:llama-3\.3-70b-versatile|llama-3\.1-8b-instant|deepseek-(?:chat|reasoner)|gemini-(?:1|2)\.[^"]*|anthropic\/claude-sonnet-4-5)"/;
+  for (const page of integrationPages) {
+    const code = [page.code, ...(page.steps ?? []).map((s) => s.code)].join("\n");
+    expect(code.match(gone)?.[0], page.slug).toBeUndefined();
+    if (code.includes("from google import genai")) expect(code, page.slug).toMatch(/pip install .*google-genai/);
+  }
+});

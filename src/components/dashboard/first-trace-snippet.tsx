@@ -1,14 +1,19 @@
 "use client";
 
 import { useState } from "react";
+import { CLAUDE_AGENT_CODE } from "@/lib/claude-agent-setup";
 import { agentLinks, buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
 
 export const FIRST_TRACE_SNIPPETS = {
   python: `import uncoil
-uncoil.init()  # reads UNCOIL_API_KEY`,
+uncoil.init()  # reads UNCOIL_API_KEY
+
+${CLAUDE_AGENT_CODE.python}`,
   typescript: `import { init } from "@uncoil.dev/sdk";
-await init().ready; // reads UNCOIL_API_KEY`,
+await init().ready; // reads UNCOIL_API_KEY
+
+${CLAUDE_AGENT_CODE.typescript}`,
 } as const;
 
 export type FirstTraceLang = keyof typeof FIRST_TRACE_SNIPPETS;

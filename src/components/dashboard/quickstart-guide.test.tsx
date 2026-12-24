@@ -14,7 +14,7 @@ vi.mock("convex/react", async () => {
   };
 });
 
-const { AgentPrompt, KeyStep, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
+const { AgentPrompt, asksForAgentPrompt, KeyStep, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
 
 const env = keyEnvLines("uncoil_sk_live_eu_••••••••abcd", "eu");
 
@@ -59,6 +59,17 @@ describe("quickstart coding agent prompt", () => {
     expect(html).toContain("Copy for Claude Code");
     expect(html).toContain("Copy as Markdown");
     for (const agent of ["Codex", "Cursor", "Grok"]) expect(html).toContain(`>${agent}</button>`);
+  });
+
+  it("puts the copy button before the long prompt text, so it is not below the screen", () => {
+    const html = renderToStaticMarkup(createElement(AgentPrompt, { prompt: "Set up Uncoil tracing in this project.", done: null, failed: null, onCopy: () => {} }));
+    expect(html.indexOf("Copy for Claude Code")).toBeLessThan(html.indexOf("Set up Uncoil tracing in this project.</pre>"));
+  });
+
+  it("brings the prompt up only for a link that asked for the coding agent", () => {
+    expect(asksForAgentPrompt("?with=agent")).toBe(true);
+    expect(asksForAgentPrompt("")).toBe(false);
+    expect(asksForAgentPrompt("?with=other")).toBe(false);
   });
 });
 

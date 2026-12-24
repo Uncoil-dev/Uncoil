@@ -133,7 +133,7 @@ export function CliLoginConfirm() {
       <>
         <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Code from your terminal</p>
         <p className="mt-2 bg-[#090909] px-4 py-3 font-mono text-3xl tracking-[0.16em] text-[#f4d44d] sm:text-4xl">{request.userCode}</p>
-        <p className="mt-3 border border-black bg-[#fff4b5] p-3 text-sm leading-6 text-black">Only continue if you just ran <Mono>npx @uncoil.dev/sdk login</Mono> yourself and the same code is on your screen. If someone sent you this link, close it.</p>
+        <p className="mt-3 border border-black bg-[#fff4b5] p-3 text-sm leading-6 text-black">Only continue if you, or a coding agent you are working with, just started this sign-in and the same code is on your screen. If someone sent you this link, close it.</p>
         <fieldset className="mt-6">
           <legend className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Send traces to</legend>
           <div className="mt-3 grid gap-2">

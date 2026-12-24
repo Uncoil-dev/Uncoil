@@ -77,6 +77,7 @@ import type * as sessions from "../sessions.js";
 import type * as batchActions from "../batchActions.js";
 import type * as batchRules from "../batchRules.js";
 import type * as llmConnections from "../llmConnections.js";
+import type * as memberAudit from "../memberAudit.js";
 import type * as modelDefinitions from "../modelDefinitions.js";
 import type * as monthlySpans from "../monthlySpans.js";
 import type * as modelPricing from "../modelPricing.js";
@@ -168,6 +169,7 @@ declare const fullApi: ApiFromModules<{
   batchActions: typeof batchActions;
   batchRules: typeof batchRules;
   llmConnections: typeof llmConnections;
+  memberAudit: typeof memberAudit;
   modelDefinitions: typeof modelDefinitions;
   monthlySpans: typeof monthlySpans;
   modelPricing: typeof modelPricing;

@@ -41,7 +41,7 @@ test("first visit shows consent and preference changes persist", async ({ page }
 test("headlines show for visitors who turned animations off", async ({ browser }) => {
   const context = await browser.newContext({ reducedMotion: "reduce" });
   const page = await context.newPage();
-  for (const route of ["/", "/pricing", "/contact", "/integrations", "/security"]) {
+  for (const route of ["/", "/pricing", "/contact", "/integrations", "/security", "/status"]) {
     await page.goto(route);
     await expect(page.locator("main h1").first(), `${route} should show its headline`).toHaveCSS("opacity", "1");
   }

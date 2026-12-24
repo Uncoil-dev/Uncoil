@@ -16,15 +16,12 @@ const DAYS = 90;
 
 /** Lights a stage once, in order, the first time the diagram scrolls into view, then holds. */
 function useStage(calm: boolean) {
-  return (i: number) =>
-    calm
-      ? {}
-      : {
-          initial: { opacity: 0.25, borderColor: "rgba(236,234,227,0.2)" },
-          whileInView: { opacity: 1, borderColor: "rgba(236,234,227,0.9)" },
-          viewport: { once: true, amount: 0.4 },
-          transition: { duration: 0.5, delay: 0.35 * i, ease: EASE },
-        };
+  return (i: number) => ({
+    initial: { opacity: 0.25, borderColor: "rgba(236,234,227,0.2)" },
+    whileInView: { opacity: 1, borderColor: "rgba(236,234,227,0.9)" },
+    viewport: { once: true, amount: 0.4 },
+    transition: calm ? { duration: 0 } : { duration: 0.5, delay: 0.35 * i, ease: EASE },
+  });
 }
 
 /** The arrow between two stages: across on wide screens, down when the stages stack. */

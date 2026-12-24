@@ -102,7 +102,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "Better Auth",
     place: "Can be in the United States",
     eu: "no",
-    note: "Browser details when you open a sign-in page. It can also receive sign-in activity with your email and IP address.",
+    note: "Browser details and the name of the page when you sign in, change your account or team, or open a project in another team. It can also receive account and team activity with names, email addresses and IP addresses.",
   },
 ];
 

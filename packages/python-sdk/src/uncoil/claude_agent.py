@@ -1,4 +1,5 @@
 """Optional Claude Agent SDK integration: tool hooks plus the message stream."""
+import json
 import time
 import uuid
 try:
@@ -36,6 +37,8 @@ class UncoilClaudeAgent:
         self.unheard = False  # a limit was reached, but there are no hooks to tell the Agent SDK
         self.turns = {}
         self.open = None
+        self.asked_at = 0.0  # when Claude last had everything it waited for: the prompt, or the last tool result
+        self.tool_at = 0.0  # when the first tool after that started
         self.streaming = {}  # the message being streamed, per subagent, when partial messages are on
 
     def _root(self, prompt=None):
@@ -74,10 +77,15 @@ class UncoilClaudeAgent:
             return {"continue_": False, "stopReason": str(stop)}
         return {}
 
+    def _tool_done(self, data):
+        if not data.get("agent_id") and not self.tools: self.asked_at = time.time()
+
     async def _prompt(self, data, tool_use_id, context):
+        self.asked_at = time.time()
         return self._next_turn(data)
 
     async def _pre(self, data, tool_use_id, context):
+        if not data.get("agent_id") and self.tool_at < self.asked_at: self.tool_at = time.time()
         await self._settle()
         self._root()
         key = tool_use_id or data.get("tool_use_id")
@@ -94,6 +102,7 @@ class UncoilClaudeAgent:
         await self._settle()
         step = self.tools.pop(tool_use_id or data.get("tool_use_id"), None)
         if step: step.finish(data.get("tool_response"))
+        self._tool_done(data)
         return self._next_turn(data)
 
     async def _failed(self, data, tool_use_id, context):
@@ -104,6 +113,7 @@ class UncoilClaudeAgent:
             # failing again counts as a repeat. An interrupt is the user stopping the tool, not the tool failing.
             if data.get("is_interrupt"): step.finish(cancelled=True)
             else: step.finish(error=RuntimeError(data.get("error") or "Tool failed"), vague_error=True)
+        self._tool_done(data)
         # Nothing is checked here: the Agent SDK ignores `continue_: False` after a failure. The next tool call is checked.
         return {}
 
@@ -114,6 +124,7 @@ class UncoilClaudeAgent:
     async def watch(self, messages, prompt=None):
         """Yield every message unchanged, recording each assistant turn as a model call and the result as the run."""
         self.watching = True
+        self.asked_at = time.time()
         self.guard = self.guard or _current_guard.get()
         root = self._root(prompt)
         failure = None
@@ -149,10 +160,13 @@ class UncoilClaudeAgent:
                 turn.step.data["metadata"]["costInRunTotal"] = True
                 self._close_turn()
                 self.open = turn
+                turn.step.began(min(self.asked_at or turn.step.started, turn.step.started))
                 if self.unheard and self.guard: self.guard.note_outran("Pass hooks=tracer.hooks() in ClaudeAgentOptions, so the Claude agent can be stopped.")
         # Already sent. The rest of its messages only repeat the same usage.
         if turn.closed: return
         turn.last_at = time.time()
+        for block in message.content:
+            if isinstance(block, ToolUseBlock): turn.step.data["metadata"].setdefault("toolCalls", []).append(dict(id=block.id, name=block.name, arguments=json.dumps(block.input, default=str)[:10000]))
         turn.text += "".join(block.text for block in message.content if isinstance(block, TextBlock))
         if message.error: turn.error = RuntimeError(str(message.error))
         self._add_usage(turn, message.usage, message.model, message.stop_reason, new)
@@ -185,17 +199,19 @@ class UncoilClaudeAgent:
         turn.cost, turn.tokens = cost, tokens
 
     def _close_turn(self):
-        """Send the open turn. Its latency ends at its last message, so it leaves out the tools that ran after it."""
+        """Send the open turn. It ends at its last message, or where its first tool started when that was earlier."""
         turn, self.open = self.open, None
         if turn is None: return
         turn.closed = True
+        ended_at = min(turn.last_at, self.tool_at) if self.tool_at > turn.step.started else turn.last_at
+        self.asked_at = max(self.asked_at, ended_at)
         # A server that does not know costInRunTotal would add the turn's cost to the run's total. A known zero stops that.
         # A server that knows the mark uses turnCostUsd, or prices the turn, and takes it off the total.
         data = turn.step.data
         if "costUsd" in data: data["metadata"]["turnCostUsd"] = data["costUsd"]
         data["costUsd"] = 0
         data["metadata"]["costKnown"] = True
-        turn.step.finish(turn.text, error=turn.error, ended_at=turn.last_at)
+        turn.step.finish(turn.text, error=turn.error, ended_at=ended_at)
 
     def _reason(self, message):
         """Why the query failed. A failed API call comes with the subtype "success" and its reason in the result text."""

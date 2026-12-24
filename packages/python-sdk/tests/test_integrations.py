@@ -91,6 +91,15 @@ def test_openai_stream_gives_the_caller_the_same_chunks_as_without_uncoil(setup,
     assert len(plain)==(2 if wanted else 1) and bodies[1].get('stream_options')==(own['stream_options'] if wanted is not None else {**own.get('stream_options',{}),'include_usage':True})
     assert llms(recorder)[0].get('inputTokens')==(None if wanted is False else 8)
 
+def test_openrouter_sends_the_counts_unasked_so_they_reach_the_caller():
+    recorder=Recorder(); bodies=[]
+    def answer(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200,content=sse(chat_events()),headers={'content-type':'text/event-stream'},request=request)
+    raw=OpenAI(api_key='test',base_url='https://openrouter.ai/api/v1',http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+    chunks=list(uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True))
+    assert chunks[-1].usage.total_tokens==11 and 'stream_options' not in bodies[0] and llms(recorder)[0]['inputTokens']==8
+
 @pytest.mark.asyncio
 async def test_async_openai_stream_gives_the_caller_the_same_chunks_as_without_uncoil():
     recorder=Recorder(); raw=AsyncOpenAI(api_key='test',http_client=httpx.AsyncClient(transport=usage_transport([])))

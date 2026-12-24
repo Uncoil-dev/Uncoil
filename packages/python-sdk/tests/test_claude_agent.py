@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 
@@ -124,6 +125,45 @@ def test_run_links_tool_and_model_spans_under_one_root_with_cost():
     assert root["toolName"] == "reader" and root["costUsd"] == 0.0123 and root["input"] == "read it" and root["output"] == "all done"
     assert tool["parentSpanId"] == llm["parentSpanId"] == root["spanId"]
     assert {s["runId"] for s in recorder.sent} == {tracer.run_id}
+
+
+def test_a_turn_lasts_from_when_claude_was_asked_until_its_tool_starts():
+    from datetime import datetime
+    recorder = Recorder()
+    tracer = UncoilClaudeAgent(client=recorder)
+    call, answer = turn("", tool=True), turn("done", message_id="msg_2")
+    call.content = call.content[1:]
+
+    async def messages():
+        await asyncio.sleep(0.05)
+        await tracer._prompt({}, None, None)
+        await asyncio.sleep(0.05)
+        # The hook runs before the message that holds the call is read.
+        await tracer._pre({"tool_name": "Read", "tool_input": {"path": "a.txt"}}, "tool_1", None)
+        await asyncio.sleep(0.03)
+        yield call
+        await tracer._post({"tool_response": "contents"}, "tool_1", None)
+        await asyncio.sleep(0.05)
+        yield answer
+        yield done()
+
+    run(drain(tracer, messages()))
+    span = lambda sent: (datetime.fromisoformat(sent["createdAt"].replace("Z", "+00:00")).timestamp(), sent["latencyMs"] / 1000)
+    (first, first_took), (second, second_took) = map(span, kinds(recorder, "llm_call"))
+    (tool, tool_took), = map(span, kinds(recorder, "tool_call"))
+    assert 0.04 < first_took < 0.08 and 0.04 < second_took < 0.08
+    assert first < first + first_took <= tool + 0.002 and tool + tool_took <= second + 0.002
+
+
+def test_a_turn_that_only_calls_a_tool_has_the_call_as_output():
+    def recorded(**options):
+        recorder, message = Recorder(), turn("", tool=True)
+        message.content = message.content[1:]
+        run(drain(UncoilClaudeAgent(client=recorder, **options), stream(message, done())))
+        return kinds(recorder, "llm_call")[0]
+
+    assert json.loads(recorded()["output"]) == [{"type": "tool_use", "id": "tool_1", "name": "Read", "input": {"path": "a.txt"}}]
+    assert "a.txt" not in json.dumps(recorded(capture_output=False))
 
 
 @pytest.mark.parametrize("options,fields,message", [

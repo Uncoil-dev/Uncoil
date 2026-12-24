@@ -39,7 +39,7 @@ uncoil.init()
 
 client = OpenAI()
 reply = client.chat.completions.create(
-    model="gpt-4o",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "Say hello"}],
 )
 print(reply.choices[0].message.content)
@@ -62,7 +62,7 @@ async def my_agent(query: str):
     llm_call(
         input_data=query,
         output_data="Thinking...",
-        model_id="gpt-4o",
+        model_id="gpt-6-luna",
         cost_usd=0.002,
         latency_ms=800
     )
@@ -517,7 +517,7 @@ import uncoil
 from google import genai
 
 client = uncoil.wrap_google_genai(genai.Client())   # reads GEMINI_API_KEY
-reply = client.models.generate_content(model="gemini-2.5-flash", contents="Hello")
+reply = client.models.generate_content(model="gemini-3.8-flash", contents="Hello")
 ```
 
 Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/python-sdk/templates).

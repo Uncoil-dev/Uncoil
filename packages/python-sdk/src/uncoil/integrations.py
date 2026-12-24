@@ -64,6 +64,11 @@ class Observation:
         except GuardStopError:
             if not self.report_only: raise
 
+    def began(self, at):
+        """Move the start of a step whose start only becomes known later."""
+        self.started = at
+        self.data["createdAt"] = __import__("datetime").datetime.fromtimestamp(at, __import__("datetime").timezone.utc).isoformat()
+
     def usage(self, raw, model=None, input_tokens=None):
         """Record a call's tokens. `input_tokens` is the full input with cached tokens, when a framework already worked it out."""
         usage = _dict(raw)
@@ -464,6 +469,11 @@ def _usage_key(resource, model):
     return (str(address), str(model)) if address else None
 
 
+def _counts_unasked(key):
+    """OpenRouter ends every stream with the counts, so there they belong to the caller."""
+    return key is not None and _provider_from_base_url(key[0]) == "openrouter"
+
+
 def _refused_usage(error):
     """True when the provider turned the request down because of the usage option, which some do not know."""
     if getattr(error, "status_code", None) not in (400, 422): return False
@@ -487,7 +497,7 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
     # The caller can read the bytes of a raw response, where nothing can be hidden, so nothing is added to that request.
     raw = "with_raw_response" in path or "X-Stainless-Raw-Response" in (params.get("extra_headers") or {})
     usage_key = _usage_key(resource, params.get("model"))
-    if provider == "openai" and path.startswith("chat.") and params.get("stream") and not raw and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage:
+    if provider == "openai" and path.startswith("chat.") and params.get("stream") and not raw and not _counts_unasked(usage_key) and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage:
         if not params.get("stream_options"): own_params = dict(params)
         params["stream_options"] = dict(params.get("stream_options") or {}, include_usage=True)
         hide_usage = True

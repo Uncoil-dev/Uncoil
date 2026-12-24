@@ -30,6 +30,26 @@ test("create links an experiment to a dataset and get returns it with the datase
   await expect(owner.mutation(api.experiments.create, { projectId, datasetId, name: "   " })).rejects.toThrow("name is required");
 });
 
+test("an experiment only takes and shows a prompt of its own project", async () => {
+  const { t, owner, projectId, otherProjectId, datasetId } = await setup();
+  const { promptId, promptVersionId } = await t.run(async (ctx) => {
+    const base = { projectId: otherProjectId, createdBy: "outsider", createdAt: 1 };
+    const promptId = await ctx.db.insert("prompts", { ...base, name: "Theirs", type: "text", updatedAt: 1 });
+    return { promptId, promptVersionId: await ctx.db.insert("promptVersions", { ...base, promptId, version: 1, content: "their text", variables: [], labels: [] }) };
+  });
+  await expect(owner.mutation(api.experiments.create, { projectId, datasetId, name: "Run", promptId })).rejects.toThrow("Prompt not found");
+  await expect(owner.mutation(api.experiments.create, { projectId, datasetId, name: "Run", promptVersionId })).rejects.toThrow("Prompt not found");
+  const saved = await t.run((ctx) => ctx.db.insert("experiments", { projectId, datasetId, promptVersionId, name: "Saved earlier", status: "draft", createdBy: "owner", createdAt: 1 }));
+  expect((await owner.query(api.experiments.get, { projectId, experimentId: saved }))?.promptVersion).toBeNull();
+});
+
+test("only people who may open a restricted test set can move its experiment", async () => {
+  const { t, owner, projectId, datasetId } = await setup();
+  const experimentId = await owner.mutation(api.experiments.create, { projectId, datasetId, name: "Run" });
+  await t.run((ctx) => ctx.db.patch(datasetId, { access: "restricted", createdBy: "someone else" }));
+  await expect(owner.mutation(api.experiments.setStatus, { projectId, experimentId, status: "running" })).rejects.toThrow("Experiment not found");
+});
+
 test("setStatus moves an experiment to running and completed", async () => {
   const { owner, projectId, datasetId } = await setup();
   const experimentId = await owner.mutation(api.experiments.create, { projectId, datasetId, name: "Run" });

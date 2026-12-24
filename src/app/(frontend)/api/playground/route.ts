@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { compilePrompt, MAX_PLAYGROUND_MODELS } from "@/lib/prompt-utils";
 import { readJson } from "@/lib/safe-json";
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL, friendlyOpenAiError } from "@/lib/openai-chat";
@@ -26,7 +27,7 @@ function configured(own: ProjectLlm | null) {
   return { openai: Boolean(process.env.OPENAI_API_KEY), anthropic: Boolean(process.env.ANTHROPIC_API_KEY) };
 }
 
-async function authorise(projectId: string): Promise<{ denied: Response; own?: never } | { denied?: never; own: ProjectLlm | null }> {
+async function authorise(projectId: string, toRun = false): Promise<{ denied: Response; own?: never } | { denied?: never; own: ProjectLlm | null }> {
   let convex;
   try { convex = await getAuthedConvexClient(); } catch (error) {
     console.error("Playground auth/configuration failed:", error);
@@ -35,6 +36,8 @@ async function authorise(projectId: string): Promise<{ denied: Response; own?: n
   try {
     const project = await convex.query(api.projects.getProject, { projectId: projectId as never });
     if (!project) return { denied: Response.json({ error: "Project not found or access denied" }, { status: 403 }) };
+    const denied = toRun ? await denyWithoutEditAccess(convex, projectId, "Your role can read prompts but not run them. Ask a developer or an admin in your workspace.") : null;
+    if (denied) return { denied };
   } catch (error) {
     console.error("Playground project lookup failed:", error);
     return { denied: Response.json({ error: "Project access could not be verified" }, { status: 403 }) };
@@ -83,7 +86,7 @@ export async function POST(request: NextRequest) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Request body must be a JSON object" }, { status: 422 });
   if (!body.projectId || !body.prompt?.trim()) return Response.json({ error: "projectId and prompt are required" }, { status: 422 });
   if (body.prompt.length > MAX_PROMPT) return Response.json({ error: "The prompt is too long for the playground." }, { status: 422 });
-  const access = await authorise(body.projectId);
+  const access = await authorise(body.projectId, true);
   if (access.denied) return access.denied;
   const own = access.own;
 

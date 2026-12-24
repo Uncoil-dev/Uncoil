@@ -9,8 +9,8 @@
  * rarely mean a second copy; a duplicate is better than a lost sign-in email.
  *
  * Resend's daily count is shared by every sender. "routine" mail (weekly summary, setup
- * nudge, first-trace note, crash note) leaves the last EMAIL_DAILY_RESERVE sends of
- * Resend's day and month to account mail (sign-up links, resets, invites, alerts): near
+ * nudge, first-trace note, crash note, failed-run emails) leaves the last EMAIL_DAILY_RESERVE
+ * sends of Resend's day and month to account mail (sign-up links, resets, invites, alert rules): near
  * the cap it goes straight to Brevo, or is skipped when Brevo is not set up.
  *
  * Plain module with no Convex imports, so the web app can share it.

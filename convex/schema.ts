@@ -525,11 +525,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
-  // Last failed-run email per project, so the owner gets at most one an hour.
+  // Last failed-run email per project, so the owner gets at most one an hour, and how many went out on `day` (UTC) for the owner's daily limit.
   failureEmails: defineTable({
     projectId: v.id("projects"),
     sentAt: v.number(),
-  }).index("by_projectId", ["projectId"]).index("by_sentAt", ["sentAt"]),
+    day: v.optional(v.string()),
+    sentToday: v.optional(v.number()),
+  }).index("by_projectId", ["projectId"]),
 
   // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
   emailOptOuts: defineTable({
@@ -726,8 +728,8 @@ export default defineSchema({
   // "Your setup broke" notices: one row per problem. Closed automatically when the problem goes away.
   setupNotices: defineTable({
     projectId: v.id("projects"),
-    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data")),
-    // Which thing is broken (automation or evaluator id); empty for the project-wide "no data" notice.
+    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data"), v.literal("feedback_dropped")),
+    // Which thing is broken (automation or evaluator id); empty for the project-wide notices.
     subject: v.string(),
     message: v.string(),
     createdAt: v.number(),
@@ -851,6 +853,7 @@ export default defineSchema({
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    runAt: v.optional(v.number()), // last step of the graded run; monitors leave out grades given to runs from before their window
     createdAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
@@ -976,6 +979,8 @@ export default defineSchema({
     breached: v.boolean(),
     measured: v.number(),
     sampleCount: v.number(),
+    told: v.optional(v.boolean()), // a message went out for the crossing that is open now
+    alertedAt: v.optional(v.number()), // last crossing message, for the cooldown
     updatedAt: v.number(),
   })
     .index("by_monitorId", ["monitorId"])
@@ -996,6 +1001,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_dedupeKey", ["dedupeKey"]),
+
+  // How much feedback of a project waits for its run. Split over many rows so parallel agents rarely write the same one.
+  waitingFeedback: defineTable({
+    projectId: v.id("projects"),
+    shard: v.number(),
+    count: v.number(),
+  }).index("by_projectId_and_shard", ["projectId", "shard"]),
 
   leadSubmissions: defineTable({
     name: v.string(),

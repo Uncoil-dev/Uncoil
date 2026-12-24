@@ -20,6 +20,20 @@ export async function ownedProjects(ctx: QueryCtx, ownerId: string) {
   return [...byOwner, ...legacy.filter((project) => !seen.has(project._id) && projectOwner(project) === ownerId)];
 }
 
+/**
+ * The projects that share one monthly span limit with this one, and the plan that sets it. Same rule as getProjectByApiKey,
+ * which decides what ingest counts: an account's projects share its plan, a person with no account row shares one Free limit
+ * across their Free projects, and a paid project without an account row counts alone.
+ */
+export async function spanPool(ctx: QueryCtx, project: Doc<"projects">, now: number) {
+  const ownerId = projectOwner(project);
+  const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
+  if (ownerId && account) return { tier: projectPlanTier(account, now), projects: await ownedProjects(ctx, ownerId) };
+  const tier = projectPlanTier(project, now);
+  if (!ownerId || tier !== "free") return { tier, projects: [project] };
+  return { tier, projects: (await ownedProjects(ctx, ownerId)).filter((owned) => projectPlanTier(owned, now) === "free") };
+}
+
 /** Plan fields every project of the account carries, so limits, gates and the billing page read one value per project. */
 export function planFields(account: Doc<"billingAccounts"> | null) {
   return {

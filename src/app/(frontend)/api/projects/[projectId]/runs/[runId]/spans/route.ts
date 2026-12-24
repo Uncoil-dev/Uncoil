@@ -73,6 +73,7 @@ async function readSpans(
   const convex = await getAuthedConvexClient();
   const convexProjectId = projectId as Id<"projects">;
   const redisKey = `analytics:spans:${projectId}:${runId}`;
+  let accessConfirmed = false;
 
   try {
     const run = await convex.query(api.agentRuns.getByRunIdForViewer, {
@@ -83,6 +84,7 @@ async function readSpans(
     if (!run) {
       return NextResponse.json({ error: "Run not found" }, { status: 404 });
     }
+    accessConfirmed = true;
     rememberAccess(key);
 
     const redisCache = await getJsonCache<SpansCachePayload>(redisKey);
@@ -193,7 +195,8 @@ async function readSpans(
       console.error("Failed to read span cache from Convex:", cacheError);
     }
 
-    const redisCache = await getJsonCache<SpansCachePayload>(redisKey);
+    // Redis has no access check of its own, so it only answers once the run check above has passed.
+    const redisCache = accessConfirmed ? await getJsonCache<SpansCachePayload>(redisKey) : null;
     if (redisCache) {
       return NextResponse.json(
         withCacheReason(redisCache, "tinybird_error", "stale"),

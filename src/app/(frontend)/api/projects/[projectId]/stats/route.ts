@@ -69,6 +69,7 @@ export async function GET(
   const convex = await getAuthedConvexClient();
   const convexProjectId = projectId as Id<"projects">;
   const redisKey = `analytics:stats:${projectId}:${days}`;
+  let accessConfirmed = false;
 
   try {
     const project = await convex.query(api.projects.getProjectById, {
@@ -80,6 +81,7 @@ export async function GET(
         { status: 404 },
       );
     }
+    accessConfirmed = true;
 
     const redisCache = await getJsonCache<StatsCachePayload>(redisKey);
     if (
@@ -168,7 +170,8 @@ export async function GET(
       console.error("Failed to read stats cache from Convex:", cacheError);
     }
 
-    const redisCache = await getJsonCache<StatsCachePayload>(redisKey);
+    // Redis has no access check of its own, so it only answers once the project check above has passed.
+    const redisCache = accessConfirmed ? await getJsonCache<StatsCachePayload>(redisKey) : null;
     if (redisCache) {
       return NextResponse.json(
         withCacheReason(redisCache, "tinybird_error", "stale"),

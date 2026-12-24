@@ -9,7 +9,7 @@ const stubs: Record<string, string> = {
   "convex/_generated/api": `export const api = { projects: { getProjectById: "getProjectById" }, analyticsCache: { reserveStatsRefresh: "reserve", upsertStatsCache: "upsert", getStatsCache: "getCache" } };`,
   "@/lib/auth-server": `export const isAuthenticated = async () => globalThis.__stats.authed;`,
   "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({
-    query: async (fn) => fn === "getCache" ? globalThis.__stats.convexCache : globalThis.__stats.project,
+    query: async (fn) => { if (globalThis.__stats.refuse) throw new Error("access check failed"); return fn === "getCache" ? globalThis.__stats.convexCache : globalThis.__stats.project; },
     mutation: async (fn, args) => fn === "upsert" ? { dailyCosts: args.dailyCosts, modelCosts: [], toolCosts: [], userCosts: [], meta: { updatedAt: Date.now(), ageMs: 0 } } : { allowed: true },
   })`,
   "@/lib/redis-cache": `
@@ -37,7 +37,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type State = { authed: boolean; project: unknown; redis: unknown; convexCache: unknown; fail: boolean; calls: string[]; stored: Array<{ key: string; value: unknown }> };
+type State = { authed: boolean; project: unknown; redis: unknown; convexCache: unknown; fail: boolean; refuse: boolean; calls: string[]; stored: Array<{ key: string; value: unknown }> };
 const g = globalThis as unknown as { __stats: State };
 const { GET } = await import("./route.ts");
 
@@ -47,7 +47,7 @@ const call = (query?: string) => GET(request(query), { params: Promise.resolve({
 const cached = (ageMs: number) => ({ dailyCosts: [], modelCosts: [], toolCosts: [], userCosts: [], meta: { source: "analytics", cacheStatus: "fresh", updatedAt: Date.now() - ageMs, ageMs } });
 
 beforeEach(() => {
-  g.__stats = { authed: true, project: { _id: "p1" }, redis: null, convexCache: null, fail: false, calls: [], stored: [] };
+  g.__stats = { authed: true, project: { _id: "p1" }, redis: null, convexCache: null, fail: false, refuse: false, calls: [], stored: [] };
 });
 
 test("signed-out requests are rejected before any analytics query runs", async () => {
@@ -102,4 +102,18 @@ test("an analytics failure serves a recent Convex cache entry as stale", async (
   assert.equal(res.body.unavailable, true);
   assert.equal(res.body.meta.cacheStatus, "stale");
   assert.equal(g.__stats.stored.length, 1);
+});
+
+test("cached costs are not served when the project check itself failed", async () => {
+  g.__stats.refuse = true;
+  g.__stats.redis = cached(60_000);
+  const res = await call();
+  assert.equal(res.body.meta.cacheStatus, "unavailable");
+  assert.equal(g.__stats.calls.length, 0);
+});
+
+test("cached costs still cover an analytics outage once the project check passed", async () => {
+  g.__stats.fail = true;
+  g.__stats.redis = cached(60 * 60_000);
+  assert.equal((await call()).body.meta.cacheStatus, "stale");
 });

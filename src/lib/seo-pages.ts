@@ -719,7 +719,7 @@ const { text, steps } = await generateText({
       { q: "Are streamed answers traced?", a: "Yes. streamText calls are recorded as the stream finishes, with the time to first token and the tokens the provider reports." },
       { q: "Does the middleware change my output?", a: "No. It watches the stream and passes every part through unchanged. If Uncoil is unreachable, your call still works." },
       { q: "Which provider packages work?", a: "Any provider that works with wrapLanguageModel, such as OpenAI, Anthropic and Google. The provider and model name are read from the model you wrap." },
-      { q: "Can I use OpenTelemetry instead?", a: "Yes, over HTTP. With AI SDK 7 and @ai-sdk/otel you get model calls and tool calls. AI SDK 5 and 6 give model calls with tokens and cost, but no text and no tool steps. The middleware records all of it in every version." },
+      { q: "Can I use OpenTelemetry instead?", a: "Only in part. AI SDK 7 with @ai-sdk/otel can send its model calls over HTTP. From AI SDK 5 and 6 you get much less, so use the middleware there. It records model calls and tool calls in all three versions." },
     ],
   },
   {
@@ -788,7 +788,7 @@ team = RoundRobinGroupChat([writer, critic], termination_condition=stop)`,
       },
     ],
     doc: "python",
-    faq: [{ q: "Can I use OpenTelemetry instead of the SDK?", a: "Only in part. AutoGen's own OpenTelemetry spans show agents and tool calls, without prompts, model calls or tokens, and one chat can be split over many runs. Use the SDK setup above to see the whole conversation." }],
+    faq: [{ q: "Can I use OpenTelemetry instead of the SDK?", a: "Only in part. AutoGen's own OpenTelemetry spans hold no prompts, model calls or tokens, and one chat is split over many runs. Use the SDK setup above to see the whole conversation." }],
   },
   {
     slug: "mastra",

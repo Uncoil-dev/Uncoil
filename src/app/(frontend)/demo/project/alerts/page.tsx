@@ -12,13 +12,13 @@ export default function DemoAlertsPage() {
   const now = demoNow();
   const rules = [
     { name: "Failing steps", rule: "failed steps > 5 in 1 hour", channel: "Slack #support-ops", status: "ok", href: tracingLink("toolName=issue_refund&status=error&range=30d") },
-    { name: "Failed runs above 20", rule: "any agent, production, 1 hour", channel: "Email · on-call", status: "ok", href: tracingLink("status=error&environment=production&range=7d") },
+    { name: "Failed runs above 5", rule: "any agent, production, 1 hour", channel: "Email · on-call", status: "ok", href: tracingLink("status=error&environment=production&range=7d") },
     { name: "Slow answers", rule: "p95 latency > 12 s over 1 hour", channel: "Email · on-call", status: "ok", href: tracingLink("range=24h&sort=latency&dir=desc") },
     { name: "Daily spend over $12", rule: "total cost > $12 per day", channel: "Webhook · finance", status: "ok", href: "/demo/project/costs" },
   ];
   const history = [
     { rule: "Failing steps", fired: now - 9 * DAY + 2 * 3_600_000, resolved: now - 3 * DAY - 5 * 3_600_000, detail: "issue_refund timeouts on release v1.14.0 (31% of refund runs)" },
-    { rule: "Failed runs above 20", fired: now - 8 * DAY, resolved: now - 8 * DAY + 5_400_000, detail: "179 failed runs in the last hour (limit 20)" },
+    { rule: "Failed runs above 5", fired: now - 8 * DAY, resolved: now - 8 * DAY + 5_400_000, detail: "9 failed runs in the last hour (limit 5)" },
     { rule: "Slow answers", fired: now - 21 * DAY, resolved: now - 21 * DAY + 2_700_000, detail: "p95 reached 14.2 s while a model was slow" },
   ];
   return (

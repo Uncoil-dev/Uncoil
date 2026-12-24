@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from typing import Any, Dict, List, Optional
+from urllib.error import URLError
 from urllib.parse import quote
 
 from .doctor import REGION_HOSTS, _key_region
@@ -56,7 +57,10 @@ def run_guard_simulate(max_cost_usd: Optional[float] = None, max_steps: Optional
     cursor = None
     while len(runs) < want:
         query = "limit=20&sinceMinutes=10080" + (f"&cursor={quote(cursor, safe='')}" if cursor else "")
-        status, text = _get(f"{target}/api/v1/runs?{query}", key, 15.0)
+        try:
+            status, text = _get(f"{target}/api/v1/runs?{query}", key, 15.0)
+        except (URLError, OSError):
+            raise RuntimeError(f"Could not reach {target}. Check your connection or UNCOIL_HOST.") from None
         try:
             body = json.loads(text)
         except ValueError:

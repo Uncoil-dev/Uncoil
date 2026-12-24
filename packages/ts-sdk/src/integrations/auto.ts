@@ -1,5 +1,5 @@
-import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import nodeModule, { createRequire } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
 import { traced, isInsideWrapped, providerFromBaseURL, withGuardSignal } from "./providers";
 import type { IntegrationOptions } from "./observation";
 
@@ -24,7 +24,28 @@ const esmImport = new Function("name", "return import(name)") as (name: string) 
 function requireEsmBuild(module: string, exportName: string): unknown {
   try {
     const path = require.resolve(module).replace(/\.js$/, ".mjs");
-    return existsSync(path) ? createRequire(__filename)(path)?.[exportName] : undefined;
+    if (!existsSync(path)) return undefined;
+    return loadBesideLoader(path)?.[exportName] ?? createRequire(__filename)(path)?.[exportName];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * tsx and loaders like it take over `require` of an ES module and return a converted copy, which is not the one the app
+ * imported. Node itself has no handler for `.mjs`, so one tells that such a loader is active. Compiling the file as an ES
+ * module then goes to Node's own loader, which gives the app's copy. Where Node cannot do that, the asynchronous import
+ * in `initTargets` still follows.
+ */
+function loadBesideLoader(path: string): Record<string, unknown> | undefined {
+  const Module = nodeModule as any;
+  if (!Module?._extensions?.[".mjs"]) return undefined;
+  try {
+    const loaded = new Module(path);
+    loaded.filename = path;
+    loaded.paths = Module._nodeModulePaths(path);
+    loaded._compile(readFileSync(path, "utf8"), path, "module");
+    return loaded.exports;
   } catch {
     return undefined;
   }
@@ -48,7 +69,7 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
  * One-line setup: call `init()` once at startup and every OpenAI and Anthropic call your app makes is traced.
  * It patches the installed `openai` and `@anthropic-ai/sdk` packages (skipping any that are missing), so no
  * client has to be wrapped by hand. Both the CommonJS and the ES-module build are patched; the ES-module one
- * is patched at once on Node 20.19+ and 22.12+. On older versions, and under tsx, it is patched a moment later, so use
+ * is patched at once on Node 20.19+ and 22.12+. On older versions it is patched a moment later, so use
  * `await init().ready` there or a call made right away is missed.
  *
  * It cannot reach packages that a bundler put inside the app. For Next.js list them, and this SDK, under

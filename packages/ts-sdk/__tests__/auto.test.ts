@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRequire } from "node:module";
+import nodeModule, { createRequire } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +47,22 @@ describe("init()", () => {
     await new EsmOpenAI({ apiKey: "fake", fetch: async () => json(completion) }).chat.completions.create({ model: "test-model", messages: [] });
     expect(llms()).toHaveLength(1);
     expect(llms()[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
+  });
+  it("traces the very first ES-module call when a loader such as tsx converts what is required", async () => {
+    const { _extensions: handlers, _cache: loaded } = nodeModule as any;
+    const path = cjs.resolve("openai/resources/chat/completions").replace(/\.js$/, ".mjs");
+    const { [path]: before } = loaded;
+    delete loaded[path];
+    handlers[".mjs"] = (module: any) => { module.exports = { Completions: class { create() {} } }; };
+    try {
+      init({ client: telemetry });
+      await new EsmOpenAI({ apiKey: "fake", fetch: async () => json(completion) }).chat.completions.create({ model: "test-model", messages: [] });
+      expect(llms()).toHaveLength(1);
+    } finally {
+      delete handlers[".mjs"];
+      delete loaded[path];
+      if (before) loaded[path] = before;
+    }
   });
   it("does not record a call twice when the client is also wrapped", async () => {
     await init({ client: telemetry }).ready;

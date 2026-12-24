@@ -72,7 +72,8 @@ test("the setup prompt covers plain fetch calls, the wait for sign-in and the ho
   assert.equal(step("UncoilClaudeAgent"), 4);
   assert.equal(step("Model calls with plain fetch or requests"), 4);
   assert.equal(step("must return its answer, not yield it"), 4);
-  assert.equal(step("LangChain in my own loop"), 4);
+  const langChain = /LangChain in my own loop: [^.]*remove init\(\)[^.]*UncoilLangGraphHandler\(\)\]` or [^.]*\.langgraph_callback\(\)/;
+  assert.match(SETUP_STEPS[3], langChain, "no init(), or each model call is recorded twice");
   for (const text of ["wrapGoogleGenAI(client)", "uncoil.wrap_google_genai(client)", ".finally(() => flush())", "atexit.register(uncoil.flush)"]) assert.equal(step(text), 4, text);
   assert.equal(step("where this app is hosted"), SETUP_STEPS.length);
 });

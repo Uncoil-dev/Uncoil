@@ -134,8 +134,8 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
     return () => window.clearInterval(id);
   }, [arrived, current]);
 
-  const shownEnv = keyEnvLines(`${project?.apiKeyPrefix || `uncoil_sk_live_${region.id}_`}••••••••${project?.apiKeyLast4 || "••••"}`, region.id);
-  const copyEnv = keyEnvLines(apiKey || "YOUR_API_KEY", region.id);
+  const shownEnv = keyEnvLines(`${project?.apiKeyPrefix || `uncoil_sk_live_${region.id}_`}••••••••${project?.apiKeyLast4 || "••••"}`, region.id, projectId);
+  const copyEnv = keyEnvLines(apiKey || "YOUR_API_KEY", region.id, projectId);
   const gatewayCode = (key: string) => gatewaySnippet(provider, lang === "python" ? "py" : "ts", region.origin, key);
   const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId, apiKey, projectName: project?.name });
   // The links that open a coding agent put the prompt in a web address, so they never get the key.

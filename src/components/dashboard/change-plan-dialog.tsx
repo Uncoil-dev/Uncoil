@@ -7,16 +7,15 @@ import { ArrowRight } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
-import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH, ingestLimitPerMinute } from "@/lib/plan-limits";
+import { ingestLimitPerMinute } from "@/lib/plan-limits";
 import { formatPrice, monthlyPrice, planById, plans, type PlanId } from "@/lib/pricing-plans";
-import { MEANING_SEARCHES_PER_DAY, PAID_INGEST_PER_MINUTE, V1_API_PER_MINUTE } from "@/lib/rate-limits";
+import { PAID_INGEST_PER_MINUTE, V1_API_PER_MINUTE } from "@/lib/rate-limits";
 import { requestCheckoutUrl } from "./billing-plan";
 
 export type PickablePlan = PlanId | "enterprise";
 export type PlanTile = { label: string; from: string; to: string };
 
 const n = (value: number) => value.toLocaleString("en-US");
-const aiChecks = (id: PlanId) => (id === "free" ? `${FREE_AI_CHECKS_PER_DAY} a day` : `${n(INCLUDED_AI_CHECKS_PER_MONTH[id])} a month`);
 
 /** Every limit that differs between two plans, as "from -> to" tiles. Numbers come from the same constants the limits use. */
 export function planTiles(fromId: PlanId, toId: PlanId): PlanTile[] {
@@ -27,17 +26,15 @@ export function planTiles(fromId: PlanId, toId: PlanId): PlanTile[] {
     { label: "History", from: a.retention, to: b.retention },
     { label: "Projects", from: a.projects, to: b.projects },
     { label: "People", from: a.members, to: b.members },
-    row("AI checks", aiChecks),
     row("Trace API calls a minute", (id) => n(ingestLimitPerMinute(id, PAID_INGEST_PER_MINUTE))),
-    row("Meaning searches a day", (id) => n(id === "free" ? MEANING_SEARCHES_PER_DAY.free : MEANING_SEARCHES_PER_DAY.paid)),
   ].filter((tile) => tile.from !== tile.to);
 }
 
-/** Features the higher plan adds on top of the lower one (AI checks are already a tile). */
+/** Features the higher plan adds on top of the lower one. */
 export function addedFeatures(fromId: PlanId, toId: PlanId): string[] {
   const upTo = (id: PlanId) => plans.slice(0, plans.findIndex((plan) => plan.id === id) + 1).flatMap((plan) => plan.features);
   const had = new Set(upTo(fromId));
-  return upTo(toId).filter((feature) => !had.has(feature) && !feature.includes("AI checks"));
+  return upTo(toId).filter((feature) => !had.has(feature));
 }
 
 /** "Due today" and "Then" lines for a paid plan. With a trial Stripe charges nothing today. */

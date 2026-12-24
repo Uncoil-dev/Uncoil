@@ -1,5 +1,5 @@
 import { plans } from "./pricing-plans.ts";
-import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_SPAN_LIMIT, INCLUDED_AI_CHECKS_PER_MONTH, MAX_SPANS_PER_REQUEST, PAID_GRACE, ingestLimitPerMinute } from "./plan-limits.ts";
+import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, FREE_DAILY_SPAN_LIMIT, MAX_SPANS_PER_REQUEST, PAID_GRACE, ingestLimitPerMinute } from "./plan-limits.ts";
 
 // Every number on the public rate limits page. Plan numbers come from the plan constants; numbers
 // that live in a route are repeated here and checked against that route's source by a test.
@@ -49,9 +49,8 @@ export const RATE_LIMIT_GROUPS: readonly RateLimitGroup[] = [
   {
     name: "AI features",
     limits: [
-      { what: "Ask AI questions", per: "project; Free asks the 4 ready-made ones", ...all(`${ASK_AI_PER_MINUTE} a minute, ${n(ASK_AI_PER_DAY)} a day`) },
-      { what: "Searches by meaning", per: "project, UTC day", free: n(MEANING_SEARCHES_PER_DAY.free), pro: n(MEANING_SEARCHES_PER_DAY.paid), team: n(MEANING_SEARCHES_PER_DAY.paid) },
-      { what: "AI checks on our model", per: "project; your own key is unlimited", free: `${n(FREE_AI_CHECKS_PER_DAY)} a day`, pro: `${n(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month`, team: `${n(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month` },
+      { what: "Ask AI questions", per: "project; the 4 ready-made questions", ...all(`${ASK_AI_PER_MINUTE} a minute, ${n(ASK_AI_PER_DAY)} a day`) },
+      { what: "AI checks", per: "project, with your own AI key", ...all("No limit from us") },
     ],
   },
 ];

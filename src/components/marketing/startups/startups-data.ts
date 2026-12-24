@@ -78,7 +78,7 @@ export const STEPS = [
 export function planAnswers() {
   return [
     { tag: "Limits", q: "Do I get the same limits?", a: `Yes. Pro keeps ${PRO.spans} spans a month for ${PRO.retention} with ${PRO.members} people. Team gets ${TEAM.spans} spans and ${TEAM.members} people. The same as full price.` },
-    { tag: "Features", q: "Is anything switched off?", a: "No. Alerts by email and Slack, Ask AI with any question, evaluations and prompt versions all come with the discounted Pro." },
+    { tag: "Features", q: "Is anything switched off?", a: "No. Alerts by email and Slack, the remote kill switch, evaluations and prompt versions all come with the discounted Pro." },
     { tag: "Free", q: "What if I stay on Free?", a: `Free stays free for everyone: ${FREE.spans} spans a month, the trace viewer and what each run costs.` },
   ] as const;
 }

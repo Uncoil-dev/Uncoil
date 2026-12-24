@@ -5,8 +5,10 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getStripe } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
 import { getPublicOrigin } from "@/lib/public-origin";
-import { AI_CHECK_LEVEL_PRICES, aiCheckLevelForCents, aiCheckPack } from "@/lib/ai-check-packs";
+import { AI_CHECK_LEVEL_PRICES, AI_CHECKS_ON_SALE, aiCheckLevelForCents, aiCheckPack } from "@/lib/ai-check-packs";
 import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
+
+const notForSale = () => NextResponse.json({ error: "AI checks aren't for sale right now. Add your own AI key in Project settings to run them." }, { status: 409 });
 
 const AI_TAX_CODE = "txcd_10105002"; // AI as a service, business use: a product tax code Managed Payments accepts.
 
@@ -42,6 +44,8 @@ export async function POST(request: Request) {
           // Higher: charged in full now and a new month starts, but only once that invoice is paid.
           // Lower: applies at once and bills at the lower price from the next month.
           if (level > aiCheckLevelForCents(item.price.unit_amount)) {
+            // Compared with the price Stripe charges, because our own copy of the level can be behind.
+            if (!AI_CHECKS_ON_SALE) return notForSale();
             await stripe.subscriptions.update(current.id, { items, proration_behavior: "none", billing_cycle_anchor: { type: "now" }, payment_behavior: "pending_if_incomplete" });
           } else {
             await stripe.subscriptions.update(current.id, { items, proration_behavior: "none" });
@@ -51,6 +55,8 @@ export async function POST(request: Request) {
       }
     }
     if (level === 0) return NextResponse.json({ ok: true });
+    // Never take money for checks that can't run. Lowering and stopping a running level is handled above.
+    if (!AI_CHECKS_ON_SALE) return notForSale();
 
     const region = getDeploymentRegion();
     // Payments go to the buyer's own Stripe customer, the same one their plan uses.

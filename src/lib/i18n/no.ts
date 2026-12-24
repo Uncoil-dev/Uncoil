@@ -121,7 +121,7 @@ export const no: Copy = {
         ["Spans per dag", "10 000", "Ingen dagsgrense", "Ingen dagsgrense", "På Gratis kan én løkke som går løpsk ikke bruke opp hele måneden på én dag."],
         ["Ved månedsgrensen", "Nye data stopper til neste måned", "10 % buffer, så stopp", "10 % buffer, så stopp", "Du får aldri ekstra regning. Data som allerede er lagret blir liggende."],
         ["Forespørsler per minutt", "300", "6 000", "6 000", "Per prosjekt."],
-        ["AI-sjekker per dag", "50", "Ingen dagsgrense", "Ingen dagsgrense", "AI-vurderinger og svar i testsett på vår modellnøkkel, per prosjekt. Kodesjekker, og sjekker på din egen modellnøkkel, telles ikke. Dagen starter ved midnatt UTC."],
+        ["AI-sjekker", "Med din egen AI-nøkkel", "Med din egen AI-nøkkel", "Med din egen AI-nøkkel", "AI-vurderinger og karakterer i testsett. Vi setter ingen grense, og AI-leverandøren din tar betalt for kallene. Sjekker på vår egen modell er ikke tilgjengelige akkurat nå. Kodesjekker trenger ingen nøkkel."],
         ["Span-størrelse", "256 KB, lengre tekst kortes ned", "1 MB per forespørsel", "1 MB per forespørsel", "Forkortede spans vises fortsatt, bare kortere."]
       ] },
       { title: "Folk og data", rows: [
@@ -137,7 +137,7 @@ export const no: Copy = {
         ["Ekstern nødbryter", "—", "Inkludert", "Inkludert", "Stopp en kjøring, en agent eller et helt prosjekt utenfra koden din. Kostnadstak og løkkestopp i SDK-en fungerer på alle planer."],
         ["Prompt-versjoner", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Varsler (e-post + Slack)", "—", "Inkludert", "Inkludert", ""],
-        ["Ask AI", "Ferdige spørsmål", "Alle spørsmål", "Alle spørsmål", ""],
+        ["Ask AI", "Ferdige spørsmål", "Ferdige spørsmål", "Ferdige spørsmål", "Fire spørsmål om en kjøring, for eksempel hva som gikk galt. Egne spørsmål er ikke tilgjengelige akkurat nå."],
         ["Lanseringsporter", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Samarbeid + gjennomgang", "Inkludert", "Inkludert", "Inkludert", "Kommentarer og gjennomganger for så mange som planen har medlemmer."],
         ["Støtte", "Fellesskap", "Standard", "Prioritert", ""]

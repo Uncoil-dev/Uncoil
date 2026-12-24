@@ -1,3 +1,6 @@
+/** Whether AI checks on Uncoil's own model can be bought. Off while that model isn't running, so nobody pays for checks that can't run. */
+export const AI_CHECKS_ON_SALE = false as boolean;
+
 /** Prepaid AI check packs sold on the Billing page. Prices in US cents; checks never bill after use. */
 export const AI_CHECK_PACKS = [
   { id: "10k", checks: 10_000, priceCents: 1_000 },

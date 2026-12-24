@@ -8,7 +8,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
-import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS } from "@/lib/ai-check-packs";
+import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS, AI_CHECKS_ON_SALE } from "@/lib/ai-check-packs";
 import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
 
 export type AiCheckSummary = FunctionReturnType<typeof api.aiChecks.summary>;
@@ -50,6 +50,8 @@ export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { su
   const [error, setError] = useState<string | null>(null);
   const paid = summary.planTier === "pro" || summary.planTier === "team";
   const { limit, used, ownLeft, fill, status } = aiCheckStatus(summary);
+  // With sales off, a level that is already running can still be lowered or stopped.
+  const levels = AI_CHECK_LEVELS.filter((level) => AI_CHECKS_ON_SALE || level <= summary.level);
   const peak = Math.max(1, ...summary.days.map((day) => day.judge + day.tests));
 
   async function buy(key: string, body: { pack: string } | { level: number }) {
@@ -98,19 +100,19 @@ export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { su
         ))}
       </dl>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      {AI_CHECKS_ON_SALE || summary.level > 0 ? <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
           <label htmlFor="ai-check-level" className={label}>Monthly AI check level</label>
           {paid ? (
             <select id="ai-check-level" value={summary.level} disabled={busy !== null} onChange={(event) => buy("level", { level: Number(event.target.value) })} className="mt-2 block w-full border border-[#262C35] bg-[#0B0D10] p-2.5 font-mono text-[12px] text-[#E6E9EE]">
-              {AI_CHECK_LEVELS.map((level) => <option key={level} value={level}>{level === 0 ? "None, plan only" : `+${n(level)} a month · ${dollars(AI_CHECK_LEVEL_PRICES[level])}/mo`}</option>)}
+              {levels.map((level) => <option key={level} value={level}>{level === 0 ? "None, plan only" : `+${n(level)} a month · ${dollars(AI_CHECK_LEVEL_PRICES[level])}/mo`}</option>)}
             </select>
           ) : (
             <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">Monthly levels come with Pro or Team. <Link href="/pricing" className="text-[#E6E9EE] underline">See plans</Link></p>
           )}
           <p className="mt-2 font-mono text-[11px] leading-relaxed text-[#8B93A1]">Paid up front each month. A higher level is charged in full and starts once paid; a lower one applies right away with no refund.</p>
         </div>
-        <div>
+        {AI_CHECKS_ON_SALE ? <div>
           <div className={label}>Top up, one-time</div>
           <div className="mt-2 grid grid-cols-3 gap-2">
             {AI_CHECK_PACKS.map((pack) => (
@@ -121,8 +123,9 @@ export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { su
             ))}
           </div>
           <p className="mt-2 font-mono text-[11px] leading-relaxed text-[#8B93A1]">Used after your plan&apos;s checks. Good for 12 months. No auto top-up.</p>
-        </div>
-      </div>
+        </div> : null}
+      </div> : null}
+      {AI_CHECKS_ON_SALE ? null : <p className="mt-6 text-sm text-[#E6E9EE]">AI checks on Uncoil&apos;s model aren&apos;t available right now. The ones shown here can&apos;t run until they are back, and you can&apos;t buy more. Packs you bought stay yours until they expire.</p>}
       {error ? <p role="alert" className="mt-3 font-mono text-[11px] text-[#F4D44D]">{error}</p> : null}
 
       <div className="mt-8">

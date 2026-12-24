@@ -75,14 +75,12 @@ describe("change plan popup", () => {
       { label: "History", from: "30 days", to: "90 days" },
       { label: "Projects", from: "2", to: "3" },
       { label: "People", from: "2", to: "3" },
-      { label: "AI checks", from: "50 a day", to: "2,000 a month" },
       { label: "Trace API calls a minute", from: "300", to: "6,000" },
-      { label: "Meaning searches a day", from: "20", to: "200" },
     ]);
   });
 
   it("leaves out limits that stay the same between Pro and Team", () => {
-    expect(planTiles("pro", "team").map((tile) => tile.label)).toEqual(["Spans a month", "Projects", "People", "AI checks"]);
+    expect(planTiles("pro", "team").map((tile) => tile.label)).toEqual(["Spans a month", "Projects", "People"]);
   });
 
   it("lists Pro and Team extras when jumping from Free to Team, without repeating AI checks", () => {

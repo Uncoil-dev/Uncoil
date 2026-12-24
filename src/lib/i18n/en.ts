@@ -75,7 +75,7 @@ export const en: Copy = {
     noCard: "No card needed for Free. Prices in USD.",
     plans: {
       free: { line: "Try it on a real agent.", features: ["Trace viewer", "Cost visibility", "Ready-made Ask AI questions", "Community support"] },
-      pro: { line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "Ask AI, any question", "Evaluations + datasets", "Prompt versions"] },
+      pro: { line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "Remote kill switch", "Evaluations + datasets", "Prompt versions"] },
       team: { line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "Priority support"] },
     },
     unlimited: "Unlimited",
@@ -121,7 +121,7 @@ export const en: Copy = {
         ["Spans per day", "10,000", "No daily cap", "No daily cap", "On Free, one runaway loop cannot burn the whole month in a day."],
         ["At the monthly limit", "New data stops until next month", "10% buffer, then stops", "10% buffer, then stops", "You are never billed extra. Data already saved stays."],
         ["Requests per minute", "300", "6,000", "6,000", "Per project."],
-        ["AI checks per day", "50", "No daily cap", "No daily cap", "AI judge grades and test-set answers on our model key, per project. Code checks, and checks on your own model key, are not counted. The day starts at midnight UTC."],
+        ["AI checks", "With your own AI key", "With your own AI key", "With your own AI key", "AI judges and AI test grades. We set no limit, and your AI provider bills you for the calls. Checks on our own model aren't available right now. Code checks need no key."],
         ["Span size", "256 KB, longer text is trimmed", "1 MB per request", "1 MB per request", "Trimmed spans still show up, just shortened."]
       ] },
       { title: "People and data", rows: [
@@ -137,7 +137,7 @@ export const en: Copy = {
         ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops in the SDK work on every plan."],
         ["Prompt versions", "Included", "Included", "Included", ""],
         ["Alerts (email + Slack)", "—", "Included", "Included", "Alerts stay off on Free."],
-        ["Ask AI", "Ready-made questions", "Any question", "Any question", ""],
+        ["Ask AI", "Ready-made questions", "Ready-made questions", "Ready-made questions", "Four questions about a run, such as what went wrong. Typing your own question isn't available right now."],
         ["Release gates", "Included", "Included", "Included", ""],
         ["Collaboration + reviews", "Included", "Included", "Included", "Comments and reviews reach as many people as the plan has members."],
         ["Support", "Community", "Standard", "Priority", ""]

@@ -1,7 +1,5 @@
 import { KEEP_DAYS, KEPT_RUN_LIMITS, PLAN_RETENTION_DAYS } from "@/lib/retention";
 import { plans } from "@/lib/pricing-plans";
-import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS } from "@/lib/ai-check-packs";
-import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
 
 type Entry = readonly [string, string];
 type FaqCopy = { faqs: readonly Entry[]; foundingFaq: Entry };
@@ -22,12 +20,10 @@ export const seatsFaq: Entry = [
     .join(", ")}.`,
 ];
 
-const count = (value: number) => value.toLocaleString("en-US");
-
-/** AI checks answer, with allowances and prices taken from the billing constants. */
+/** AI checks answer. Uncoil's own model isn't running, so it promises no included checks and names no price. */
 export const aiChecksFaq: Entry = [
   "How do AI checks work, and can they surprise me with a bill?",
-  `AI checks (AI judges and AI test grades) run on our model. Free includes ${FREE_AI_CHECKS_PER_DAY} a day, Pro ${count(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month and Team ${count(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month. On Pro or Team you can add a monthly level: ${Object.entries(AI_CHECK_LEVEL_PRICES).map(([checks, cents]) => `${count(Number(checks))} more for $${cents / 100}`).join(", ")}. Anyone can buy one-time top-ups: ${AI_CHECK_PACKS.map((pack) => `${count(pack.checks)} for $${pack.priceCents / 100}`).join(", ")}, good for 12 months. Everything is paid up front and never billed after use: when it runs out, AI checks pause. With your own AI key, checks are unlimited and cost nothing from us. See /docs/evaluation.`,
+  "Code checks run on every plan at no cost. AI checks (AI judges and AI test grades) need your own AI key right now: add it in Project settings. Your AI provider bills you for those calls and Uncoil adds nothing. AI checks on Uncoil's own model aren't available right now, so we don't sell them. See /docs/evaluation.",
 ];
 
 /** Single source for the pricing questions shown on the page and in its FAQ structured data. */
@@ -40,8 +36,8 @@ export function pricingFaqItems(copy: FaqCopy, founding: boolean) {
   return pricingFaqEntries(copy, founding).map(([q, a]) => ({ q, a }));
 }
 
-/** Questions the pricing page answers in its own sections (what counts, the calculator, the plan table, AI checks), so its FAQ leaves them out. */
-const ANSWERED_ON_PAGE = new Set(["What is a span?", "How many spans will I use?", "What happens when I reach my limit?", "How many people can join a project?", aiChecksFaq[0]]);
+/** Questions the pricing page answers in its own sections (what counts, the calculator, the plan table), so its FAQ leaves them out. */
+const ANSWERED_ON_PAGE = new Set(["What is a span?", "How many spans will I use?", "What happens when I reach my limit?", "How many people can join a project?"]);
 
 /** The questions the pricing page's FAQ shows, the same list its structured data describes. */
 export function pricingPageFaqEntries(copy: FaqCopy, founding: boolean) {

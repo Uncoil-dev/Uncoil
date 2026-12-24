@@ -16,7 +16,6 @@ import { PricingTop } from "./pricing-top";
 import { PricingCounts } from "./pricing-counts";
 import { PricingCalc } from "./pricing-calc";
 import { PricingTable } from "./pricing-table";
-import { PricingChecks } from "./pricing-checks";
 import { PricingClosing } from "./pricing-closing";
 
 const INK = "#090909";
@@ -36,8 +35,8 @@ const FACTS: readonly Fact[] = [
 
 /**
  * The /pricing page, built from the homepage's parts, top to bottom: the plans under the headline,
- * four facts, what counts toward a limit, the price at your volume, every plan side by side, what
- * AI checks cost on top, questions, and a last pick. Each section answers one question a buyer has
+ * four facts, what counts toward a limit, the price at your volume, every plan side by side,
+ * questions, and a last pick. Each section answers one question a buyer has
  * before paying, and neighbours differ in shape and ground.
  */
 export function PricingPage({ locale = "en", founding = false }: { locale?: Locale; founding?: boolean }) {
@@ -57,9 +56,6 @@ export function PricingPage({ locale = "en", founding = false }: { locale?: Loca
         <SeamBand from={{ backgroundColor: INK }} to={GRID} kind="scan" />
         <PaperGround marks="table">
           <PricingTable t={t} />
-        </PaperGround>
-        <PaperGround marks="checks">
-          <PricingChecks />
         </PaperGround>
         <PaperGround marks="pricefaq">
           <Faq items={pricingPageFaqEntries(t, founding)} title="Ask before you pay." eyebrow={false} />

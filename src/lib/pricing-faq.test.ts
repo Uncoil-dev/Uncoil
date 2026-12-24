@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { getCopy } from "@/lib/i18n";
 import { faqJsonLd } from "@/lib/seo";
 import { PLAN_RETENTION_DAYS } from "@/lib/retention";
-import { aiChecksFaq, pricingFaqEntries, pricingFaqItems } from "@/lib/pricing-faq";
+import { AI_CHECKS_ON_SALE } from "@/lib/ai-check-packs";
+import { aiChecksFaq, pricingFaqEntries, pricingFaqItems, pricingPageFaqEntries } from "@/lib/pricing-faq";
 import { plans, pricingPageTitle } from "@/lib/pricing-plans";
 
 describe("pricing FAQ structured data", () => {
@@ -81,9 +82,14 @@ describe("pricing page title", () => {
 });
 
 describe("AI checks question", () => {
-  it("states the included checks, levels and packs from the numbers billing uses", () => {
-    const [, answer] = aiChecksFaq;
-    for (const text of ["50 a day", "2,000", "5,000", "for $5", "for $15", "for $39", "10,000 for $10", "never billed after use"]) expect(answer).toContain(text);
-    expect(pricingFaqEntries(getCopy("en").pricing, false)).toContainEqual(aiChecksFaq);
+  it("promises no checks on Uncoil's model while they aren't sold, and is answered on the pricing page", () => {
+    expect(AI_CHECKS_ON_SALE).toBe(false);
+    expect(aiChecksFaq[1]).toContain("your own AI key");
+    expect(pricingPageFaqEntries(getCopy("en").pricing, false)).toContainEqual(aiChecksFaq);
+    for (const plan of plans) expect(plan.features.join()).not.toMatch(/\d AI checks|any question/);
+    for (const locale of ["en", "no", "de"] as const) {
+      const row = getCopy(locale).pricing.compareGroups.flatMap((group) => group.rows).find((r) => r[0] === "Ask AI")!;
+      expect(new Set(row.slice(1, 4)).size).toBe(1);
+    }
   });
 });

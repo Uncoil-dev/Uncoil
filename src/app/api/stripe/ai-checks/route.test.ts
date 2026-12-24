@@ -19,6 +19,9 @@ function post(body: unknown) {
   return new Request("https://uncoil.dev/api/stripe/ai-checks", { method: "POST", headers: { host: "uncoil.dev" }, body: JSON.stringify(body) });
 }
 
+const sale = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/ai-check-packs", async (original) => Object.defineProperty({ ...await original<object>() }, "AI_CHECKS_ON_SALE", { get: () => sale.on }));
+
 describe("POST /api/stripe/ai-checks", () => {
   beforeEach(() => {
     vi.stubEnv("STRIPE_SECRET_KEY", ["sk", "test", "placeholder"].join("_"));
@@ -29,6 +32,29 @@ describe("POST /api/stripe/ai-checks", () => {
     vi.unstubAllEnvs();
     vi.clearAllMocks();
     query.mockReset();
+    sale.on = true;
+  });
+
+  it("opens no checkout and raises no level while sales are off, but lowers and stops one", async () => {
+    sale.on = false;
+    query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "pro", aiCheckLevel: 20_000, aiCheckLevelSubscriptionId: "sub_level" });
+    subscriptionsRetrieve.mockResolvedValue({ id: "sub_level", status: "active", items: { data: [{ id: "si_1", price: { product: "prod_1", unit_amount: 1_500 } }] } });
+    for (const body of [{ pack: "10k" }, { level: 60_000 }]) expect((await POST(post({ projectId: "p1", ...body }))).status).toBe(409);
+    expect(sessionsCreate).not.toHaveBeenCalled();
+    expect(subscriptionsUpdate).not.toHaveBeenCalled();
+    for (const level of [5_000, 0]) expect((await POST(post({ projectId: "p1", level }))).status).toBe(200);
+    expect(subscriptionsCancel).toHaveBeenCalledWith("sub_level");
+  });
+
+  it("charges nothing while sales are off when the saved level is higher than what Stripe has", async () => {
+    sale.on = false;
+    query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "pro", aiCheckLevel: 20_000, aiCheckLevelSubscriptionId: "sub_level" });
+    subscriptionsRetrieve.mockResolvedValue({ id: "sub_level", status: "active", items: { data: [{ id: "si_1", price: { product: "prod_1", unit_amount: 500 } }] } });
+    expect((await POST(post({ projectId: "p1", level: 20_000 }))).status).toBe(409);
+    subscriptionsRetrieve.mockResolvedValue({ id: "sub_level", status: "canceled", items: { data: [] } });
+    expect((await POST(post({ projectId: "p1", level: 5_000 }))).status).toBe(409);
+    expect(subscriptionsUpdate).not.toHaveBeenCalled();
+    expect(sessionsCreate).not.toHaveBeenCalled();
   });
 
   it("rejects unknown packs, missing projects and projects the caller does not administer", async () => {

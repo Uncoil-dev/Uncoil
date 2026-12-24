@@ -22,7 +22,42 @@ describe("aiCheckStatus", () => {
   });
 });
 
+const sale = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/ai-check-packs", async (original) => Object.defineProperty({ ...await original<object>() }, "AI_CHECKS_ON_SALE", { get: () => sale.on }));
+
 describe("AiChecksBillingView", () => {
+  afterEach(() => { sale.on = true; });
+
+  it("shows nothing to buy while sales are off, but still lets a running level be lowered", () => {
+    sale.on = false;
+    const view = (level: number) => renderToStaticMarkup(createElement(AiChecksBillingView, { summary: { ...pro(0, 0), level }, projectId: "p1" }));
+    expect(view(0)).not.toMatch(/Top up, one-time|id="ai-check-level"/);
+    expect(view(0)).toContain("available right now");
+    expect(view(5_000)).toContain("+5,000 a month");
+    expect(view(5_000)).not.toContain("+20,000 a month");
+  });
+
+  it("keeps everything a customer with a bought pack sees while sales are off, on Pro and on Free", () => {
+    const topups = [
+      { checks: 10_000, remaining: 4_200, createdAt: Date.UTC(2026, 10, 3), expiresAt: Date.UTC(2027, 10, 3), expired: false },
+      { checks: 30_000, remaining: 100, createdAt: Date.UTC(2025, 9, 1), expiresAt: Date.UTC(2026, 9, 1), expired: true },
+    ];
+    const held: AiCheckSummary = { ...pro(7_000, 4_200), topups };
+    for (const summary of [held, { ...held, planTier: "free" as const, level: 0, monthlyLimit: null, dailyLimit: 50, usedToday: 50 }]) {
+      const view = () => renderToStaticMarkup(createElement(AiChecksBillingView, { summary, projectId: "p1" }));
+      sale.on = true;
+      const before = view();
+      sale.on = false;
+      const after = view();
+      for (const kept of ["Using top-ups", "4,200", "Nov 3, 2027", "Expired", "Top-up history", "Last 30 days", "add a key"]) {
+        expect(before).toContain(kept);
+        expect(after).toContain(kept);
+      }
+      expect(after.includes("when they run out")).toBe(before.includes("when they run out"));
+      expect(after).not.toContain("Top up, one-time");
+    }
+  });
+
   it("offers the monthly level dropdown only on paid plans", () => {
     const paid = renderToStaticMarkup(createElement(AiChecksBillingView, { summary: pro(0, 0), projectId: "p1" }));
     expect(paid).toContain('id="ai-check-level"');

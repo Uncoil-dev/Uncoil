@@ -42,7 +42,7 @@ describe("pricing page", () => {
     expect(asked).toContain("Can I change or cancel later?");
     expect(asked).toContain(t.foundingFaq[0]);
     expect(asked).not.toContain("What is a span?");
-    expect(asked).not.toContain(aiChecksFaq[0]);
+    expect(asked).toContain(aiChecksFaq[0]);
   });
 
   it("links site paths named in an answer", () => {

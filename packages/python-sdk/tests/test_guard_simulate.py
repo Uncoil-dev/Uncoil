@@ -1,4 +1,5 @@
 import json
+from urllib.error import URLError
 
 import pytest
 
@@ -49,6 +50,15 @@ def test_asks_for_a_rule_and_surfaces_a_rejected_key(monkeypatch):
     monkeypatch.setattr(guard_simulate, "_get", lambda *a: (401, json.dumps({"error": "Invalid API key"})))
     with pytest.raises(RuntimeError, match="Invalid API key"):
         guard_simulate.run_guard_simulate(max_steps=5, api_key=KEY)
+
+
+def test_reports_an_unreachable_host(monkeypatch):
+    def fail(*args):
+        raise URLError("connection refused")
+
+    monkeypatch.setattr(guard_simulate, "_get", fail)
+    with pytest.raises(RuntimeError, match="Could not reach https://example.test"):
+        guard_simulate.run_guard_simulate(max_steps=5, api_key=KEY, host="https://example.test")
 
 
 def test_cli_routes_guard_simulate_and_prints_the_summary(monkeypatch, capsys):

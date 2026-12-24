@@ -55,7 +55,7 @@ export function formatFix(result: FixResult): string {
 export interface VerifyResult {
   groupId: string;
   since: string;
-  status: "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable" | "recovered";
+  status: "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable" | "recovered" | "error_gone";
   runsBefore: number;
   failedBefore: number;
   runsAfter: number;
@@ -84,6 +84,8 @@ export interface VerifyResult {
   runningAfter?: number;
   /** came_back because the fix held for a clean stretch and the failure then returned. */
   returned?: boolean;
+  /** Only with error_gone: a tool that came back empty in the runs that failed and still does. */
+  emptyStep?: { toolName: string; failedBefore: number; emptyBefore: number; runsAfter: number; emptyAfter: number; lastRunId: string };
   /** The newest run since the fix failed this way, whatever the status. Missing from older servers. */
   latestRunFailed?: boolean;
   /** The last 24 hours of the after window, counted on its own. Only present when the fix is over two days old. */
@@ -149,6 +151,7 @@ export function formatVerify(result: VerifyResult): string {
     weak_baseline: "Cannot tell: the earlier rate rests on under 20 earlier runs or under 3 earlier failures, or is too low to expect 3 failures since the fix.",
     not_comparable: "Cannot compare: the failing step names no trace and no tool or model, so no runs can be matched to it.",
     recovered: "Runs recover: the error still happens, but a retry saved every run that hit it since.",
+    error_gone: "Error gone, but check the cause.",
   }[result.status];
   const latest = result.latestRunFailed && result.status !== "still_failing" && result.status !== "came_back" && result.status !== "recovered" ? "The latest run failed this way." : "";
   const returned = result.returned && result.cleanRunsAfter !== undefined && result.runsSinceReturn
@@ -158,9 +161,12 @@ export function formatVerify(result: VerifyResult): string {
   const elsewhere = result.failedElsewhere ? `${result.failedElsewhere} run${result.failedElsewhere === 1 ? "" : "s"} since failed this way in another setup.${result.recoveredElsewhere ? ` A retry saved ${result.recoveredElsewhere === result.failedElsewhere ? "all" : result.recoveredElsewhere} of those.` : ""}` : "";
   const other = result.otherErrorsAfter ? `${rate(result.otherErrorsAfter, result.runsAfter)} since failed at the same step with a different error.` : "";
   const recent = result.recent ? `Last ${result.recent.hours} hours: ${rate(result.recent.failed, result.recent.runs)} failed this way.` : "";
+  const empty = result.emptyStep
+    ? `${result.emptyStep.toolName} still came back empty in ${rate(result.emptyStep.emptyAfter, result.emptyStep.runsAfter)} since, as it did in ${result.emptyStep.emptyBefore} of the ${result.emptyStep.failedBefore} that failed. Read run ${result.emptyStep.lastRunId} to see whether it did what was asked.`
+    : "";
   const cohort = result.cohort;
   const setup = cohort
     ? `Checked ${[cohort.environment || "no environment", cohort.traceName || "unnamed trace", cohort.toolName && cohort.modelId ? `${cohort.toolName} (${cohort.modelId})` : cohort.toolName || cohort.modelId || "no tool or model"].join(" · ")}.${cohort.others > 0 ? ` Also seen in ${cohort.others} other ${cohort.others === 1 ? "setup" : "setups"}, not checked.` : ""}`
     : "";
-  return [verdict, elsewhere, latest, counts, returned, saved, other, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
+  return [verdict, empty, elsewhere, latest, counts, returned, saved, other, recent, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
 }

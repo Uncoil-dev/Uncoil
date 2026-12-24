@@ -1,5 +1,6 @@
 import { MAX_RESOLVED_IN_QUERY, unresolvedGroupCondition } from "./error-group-resolution";
 import { endingFailure } from "./ending-failure";
+import { stillEmptyStep, type EmptyStep } from "./fix-cause";
 import { ERROR_GROUP_ID, errorEnds, getStepsForRun, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
 import { closedEarlierSql, runState, STEP_ORDER } from "./trace-list-sql";
 
@@ -69,7 +70,7 @@ export function runsNeeded(counts: FixCounts) {
   return needed === null ? null : Math.max(0, needed - cleanRuns(counts));
 }
 
-export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable" | "recovered";
+export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable" | "recovered" | "error_gone";
 /** Runs that started in the last RECENT_HOURS, how many failed this way, and how many of those a retry saved. */
 export type RecentCounts = { runs: number; failed: number; recovered?: number };
 import type { FixCohort } from "./fix-cohort";
@@ -91,6 +92,8 @@ export type FixCheck = FixCounts & {
   failedElsewhere?: number;
   /** Of those, how many a retry saved. */
   recoveredElsewhere?: number;
+  /** Only with "error_gone": the tool that still comes back empty, as it did in the runs that failed. */
+  emptyStep?: EmptyStep;
   /**
    * The newest run since the fix (in the compared setup) failed this way. An observed fact that does not depend on the
    * verdict: a check can read "better" while this is true.
@@ -121,6 +124,9 @@ export type FixCheck = FixCounts & {
  * "recovered": the error still happens, but every run that hit it since the fix got past it, and the same
  * rules applied to runs that ended on the error would call it fixed. A retry added as the fix then reads as working
  * instead of "still failing", while a baseline of runs that also recovered gives no such verdict.
+ *
+ * "error_gone": it would read "fixed", but a tool that came back empty in the runs that failed still does (see
+ * stillEmptyStep). The error stopped; whether its cause did takes a look at one of those runs.
  *
  * A run that hit the error since the fix and is still running turns "fixed", "recovered" and "no_baseline" into
  * "too_early": the error did happen again, and only the end of that run says whether it failed.
@@ -218,6 +224,16 @@ function operationParts(operation: string) {
  * One setup is compared, but the same error since the fix in any other setup means it is not gone.
  */
 export async function checkFix(projectId: string, groupId: string, sinceMs: number, nowMs = Date.now()): Promise<FixCheck> {
+  const check = await countRepeats(projectId, groupId, sinceMs, nowMs);
+  if (check.status !== "fixed" || !check.cohort?.traceName) return check;
+  // quietRunsBefore is only there when the last 30 days were compared.
+  const beforeMs = check.quietRunsBefore === undefined ? Math.min(nowMs - sinceMs, MAX_BEFORE_DAYS * 86_400_000) : MAX_BEFORE_DAYS * 86_400_000;
+  const emptyStep = await stillEmptyStep(projectId, groupId, sinceMs, nowMs, beforeMs, check.cohort);
+  return emptyStep ? { ...check, status: "error_gone", emptyStep } : check;
+}
+
+/** The check from how often the error itself happened. */
+async function countRepeats(projectId: string, groupId: string, sinceMs: number, nowMs: number): Promise<FixCheck> {
   const check = await compareSetup(projectId, groupId, sinceMs, nowMs);
   // Without a setup to compare, every run in the project was counted already.
   if (!check.cohort) return { ...check, failedElsewhere: 0, recoveredElsewhere: 0 };

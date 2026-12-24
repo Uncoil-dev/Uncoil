@@ -107,6 +107,13 @@ describe("ErrorGroupsPanel", () => {
     expect(rowFor(still, "back")).toContain("Still failing · 30 of 140 runs in the checked setup");
   });
 
+  it("says the error is gone but its cause may not be, and names the tool that still comes back empty", () => {
+    const emptyStep = { toolName: "find_order", failedBefore: 8, emptyBefore: 8, runsAfter: 36, emptyAfter: 12, lastRunId: "r9" };
+    const line = fixCheckLine({ groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 24, failedBefore: 8, runsAfter: 24, failedAfter: 0, status: "error_gone", emptyStep, runsNeeded: 0, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null }, clock);
+    expect(line).toContain("Error gone, check the cause · none of 24 runs since resolution 2h ago failed the same way, previously 8 of 24.");
+    expect(line).toContain("find_order still came back empty in 12 of 36 runs, as it did in 8 of the 8 that failed.");
+  });
+
   it("names the setup a fix check compared", () => {
     const fixCheck = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, runsNeeded: null, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "", traceName: "agent", toolName: "search", modelId: "", others: 1 } };
     expect(fixCheckLine(fixCheck, clock)).toContain("previously 9 of 120. Checked no environment · agent");

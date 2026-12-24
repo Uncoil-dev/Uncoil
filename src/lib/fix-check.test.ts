@@ -145,9 +145,9 @@ async function sql(query: string) {
   if (!res.ok) throw new Error(await res.text());
 }
 
-type Step = { run: string; id?: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string; latencyMs?: number };
+type Step = { run: string; id?: string; hoursAgo?: number; at?: number; error?: string; output?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string; latencyMs?: number };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${s.id ?? `${s.run}-${i}`}','${s.run}','${project}','${s.spanType ?? "tool"}','','',${s.latencyMs ?? 1},0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
+  const values = steps.map((s, i) => `('${s.id ?? `${s.run}-${i}`}','${s.run}','${project}','${s.spanType ?? "tool"}','','${s.output ?? ""}',${s.latencyMs ?? 1},0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
   await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
 }
 
@@ -211,6 +211,38 @@ describe.skipIf(!url)("errorGroupOfRun", () => {
     ].flat(), project);
     const group = (await errorGroupOfRun(project, "before0"))!;
     expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ failedBefore: 5, runsAfter: 24, failedAfter: 0, status: "fixed", cohort: { toolName: "post_invoice" } });
+  });
+});
+
+describe.skipIf(!url)("a tool that still comes back empty", () => {
+  const nothing = '{"count":0,"orders":[]}', found = '{"count":1,"orders":[{"id":7}]}';
+  // `lookup` is what find_order returned. A run fails when refund does; a blocked refund is not called at all.
+  const run = (id: string, hoursAgo: number, lookup: string, refund: "ok" | "fails" | "blocked"): Step[] => [
+    { run: id, hoursAgo, operation: "find_order", output: lookup },
+    ...(refund === "blocked" ? [] : [{ run: id, hoursAgo: hoursAgo - 0.001, operation: "refund", ...(refund === "fails" && { error: "exceeds refundable balance" }) }]),
+  ];
+  const before = (goodLookup = found) => Array.from({ length: 24 }, (_, i) => (i % 3 ? run("b" + i, 15, goodLookup, "ok") : run("b" + i, 15, nothing, "fails")));
+  const check = async (name: string, runs: Step[][]) => {
+    const project = `${P}_${name}`;
+    await insert(runs.flat(), project);
+    return checkFix(project, (await errorGroupOfRun(project, "b0"))!, NOW - 10 * HOUR, NOW);
+  };
+  const since = (empty: (i: number) => boolean) => Array.from({ length: 36 }, (_, i) => run("a" + i, 5 - i / 100, empty(i) ? nothing : found, empty(i) ? "blocked" : "ok"));
+
+  it("reads error_gone when the failing step was only blocked, and fixed when the tool finds something again", async () => {
+    expect(await check("blocked", [...before(), ...since((i) => i % 3 === 0)])).toMatchObject({
+      status: "error_gone", failedAfter: 0, runsAfter: 24, emptyStep: { toolName: "find_order", failedBefore: 8, emptyBefore: 8, runsAfter: 36, emptyAfter: 12, lastRunId: "a33" },
+    });
+    const fixed = await check("cause_fixed", [...before(), ...since((i) => i === 0)]);
+    expect(fixed).toMatchObject({ status: "fixed" });
+    expect(fixed.emptyStep).toBeUndefined();
+  });
+
+  it("stays fixed when good runs came back empty too, or the result held something", async () => {
+    expect(await check("always_empty", [...before(nothing), ...since((i) => i % 3 === 0)])).toMatchObject({ status: "fixed" });
+    const partly = '{"items":[],"total":12}';
+    const swap = (runs: Step[][]) => runs.map((steps) => steps.map((step) => (step.output === nothing ? { ...step, output: partly } : step)));
+    expect(await check("not_empty", swap([...before(), ...since((i) => i % 3 === 0)]))).toMatchObject({ status: "fixed" });
   });
 });
 

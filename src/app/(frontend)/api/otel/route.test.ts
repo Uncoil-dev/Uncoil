@@ -226,6 +226,17 @@ test("cache reads and writes on a span are priced at the cache rates", async () 
   assert.equal(cached.costUsd, (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
 });
 
+test("a span is priced at the list price from when it started", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const attributes = [attr("gen_ai.request.model", "gemini-3.8-flash"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "1000"), attr("ai.input", "hi")];
+  const nano = (at: string) => `${Date.parse(at)}000000`;
+  await exportSpans([
+    span({ spanId: "old", parentSpanId: "root", kind: 3, attributes, startTimeUnixNano: nano("2027-01-01T07:59:59Z"), endTimeUnixNano: nano("2027-01-01T08:00:05Z") }),
+    span({ spanId: "new", parentSpanId: "root", kind: 3, attributes, startTimeUnixNano: nano("2027-01-01T08:00:00Z"), endTimeUnixNano: nano("2027-01-01T08:00:05Z") }),
+  ]);
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0045, 0.009]);
+});
+
 test("a span for a model the project has no price for is priced from public list prices and marked as such", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   await exportSpans([

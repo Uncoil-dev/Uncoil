@@ -28,6 +28,10 @@ export function diffPrices(ours, upstream) {
     const was = { input: model.input, output: model.output, ...(model.cached !== undefined ? { cached: model.cached } : {}) };
     const keys = Object.keys(next).filter((k) => Number.isFinite(next[k]));
     if (!keys.some((k) => next[k] !== was[k])) continue;
+    if (model.dated) {
+      rejected.push({ id: model.id, reason: "has a dated price change, check its line by hand" });
+      continue;
+    }
     const drop = keys.find((k) => was[k] > 0 && next[k] < was[k] * (1 - MAX_DROP));
     if (drop) {
       rejected.push({ id: model.id, reason: `${drop} price dropped more than ${MAX_DROP * 100}%` });
@@ -58,8 +62,8 @@ export function applyChanges(source, changes, date) {
 
 async function main() {
   const source = readFileSync(FILE, "utf8");
-  const ours = [...source.matchAll(/\{ id: "([^"]+)".*?\binput: ([0-9.]+), output: ([0-9.]+)(?:, cached: ([0-9.]+))?/g)].map((m) => ({
-    id: m[1], input: Number(m[2]), output: Number(m[3]), ...(m[4] !== undefined ? { cached: Number(m[4]) } : {}),
+  const ours = [...source.matchAll(/\{ id: "([^"]+)".*?\binput: ([0-9.]+), output: ([0-9.]+)(?:, cached: ([0-9.]+))?.*/g)].map((m) => ({
+    id: m[1], input: Number(m[2]), output: Number(m[3]), ...(m[4] !== undefined ? { cached: Number(m[4]) } : {}), dated: m[0].includes(", next: "),
   }));
   const res = await fetch(SOURCE_URL);
   if (!res.ok) throw new Error(`Price list request failed: ${res.status}`);

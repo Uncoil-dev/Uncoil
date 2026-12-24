@@ -187,6 +187,14 @@ describe("POST /api/ingest rejections", () => {
     expect(local.metadata).not.toHaveProperty("costSource");
   });
 
+  it("uses the list price from when the step ran, not from when it arrived", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const step = { ...span, modelId: "gemini-3.8-flash", inputTokens: 1000, outputTokens: 1000 };
+    await call(JSON.stringify({ ...step, createdAt: "2027-01-01T07:59:59.000Z" }));
+    await call(JSON.stringify({ ...step, spanId: "s2", createdAt: "2027-01-01T08:00:00.000Z" }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([0.0045, 0.009]);
+  });
+
   it("prices the cache reads and writes in the SDK's usage object at the cache rates", async () => {
     vi.mocked(persistSpan).mockClear();
     const usage = { input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 100, output_tokens: 500 };

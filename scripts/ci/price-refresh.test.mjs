@@ -26,3 +26,9 @@ test("rewrites only the changed fields on the model's own line", () => {
   assert.match(out, /id: "gpt-4o", name: "GPT-4o", input: 2, output: 8, cached: 1, context: 1/);
   assert.match(out, /id: "gpt-4o-mini", input: 2.5, output: 10,/);
 });
+
+test("leaves a model with a dated price change alone, so older runs keep their price", () => {
+  const { changes, rejected } = diffPrices([{ id: "dated", input: 0.75, output: 3.75, dated: true }], { dated: entry(1.5, 7.5) });
+  assert.deepEqual(changes, []);
+  assert.deepEqual(rejected.map((r) => r.id), ["dated"]);
+});

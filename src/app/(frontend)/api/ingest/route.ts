@@ -15,7 +15,7 @@ import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
-import { LIST_PRICES } from "@/lib/list-prices";
+import { listPricesAt } from "@/lib/list-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
@@ -154,7 +154,7 @@ async function handlePost(request: NextRequest) {
   const now = Date.now();
   // A cost the SDK sent always wins. A step with tokens but no cost is priced from the project's own prices, then from
   // public list prices; a list-priced step is marked so the dashboard can say the figure is a list price.
-  const cost = resolveCost(payload.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata));
+  const cost = resolveCost(payload.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, listPricesAt(payload.createdAt), payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata));
   payload.costUsd = cost.costUsd;
   if (payload.metadata || cost.source === "list" || cost.source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
   const redactionEnabled = project.redactionEnabled !== false;

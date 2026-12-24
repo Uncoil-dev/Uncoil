@@ -40,8 +40,8 @@ function clickhouseHeaders() {
 }
 
 /** Runs one read query and returns the raw response; the body is `{ data: [...] }`  */
-function analyticsSql(sql: string, init: { signal?: AbortSignal; format?: "JSON" | "JSONEachRow" } = {}) {
-  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, output_format_json_quote_64bit_integers: "1" });
+function analyticsSql(sql: string, init: { signal?: AbortSignal; format?: "JSON" | "JSONEachRow"; settings?: Record<string, string> } = {}) {
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, output_format_json_quote_64bit_integers: "1", ...init.settings });
   return fetch(`${requireClickhouseUrl()}/?${params}`, {
     method: "POST", headers: clickhouseHeaders(), body: `${sql.trimEnd()}\nFORMAT ${init.format ?? "JSON"}`, cache: "no-store", signal: init.signal,
   });
@@ -611,8 +611,8 @@ const TRACE_AGGREGATE = `
   ${INPUT_PREVIEW_EXPR} AS inputPreview,
   substring(if(countIf(parentSpanId = '' AND output != '') > 0, argMaxIf(output, ${STEP_ORDER}, parentSpanId = '' AND output != ''), argMaxIf(output, ${STEP_ORDER}, output != '' AND spanType NOT IN ('tool', 'retrieval'))), 1, 280) AS outputPreview`;
 
-export async function tinybirdRows<T>(sql: string): Promise<T[]> {
-  const res = await analyticsSql(sql);
+export async function tinybirdRows<T>(sql: string, settings?: Record<string, string>): Promise<T[]> {
+  const res = await analyticsSql(sql, { settings });
   if (!res.ok) throw new Error(`Analytics query failed: ${res.status} ${await res.text()}`);
   return (await res.json()).data as T[];
 }
@@ -904,8 +904,11 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
 /** Most traces whose first input is read for topic grouping; older matches are left out. */
 export const TOPIC_TRACE_LIMIT = 2000;
 
-/** The first input and error or timeout flag of the newest traces matching the filters, plus how many traces matched. */
-export async function traceTopicInputs(projectId: string, filters: TraceListFilters) {
+/**
+ * The first input and error or timeout flag of the newest traces matching the filters, plus how many traces matched.
+ * With `errors`, failed traces also carry their error text, which is raw: mask it before showing it.
+ */
+export async function traceTopicInputs(projectId: string, filters: TraceListFilters, { errors = false } = {}) {
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<{ runId: string; firstInput: string; errorCount: number; recovered: number; timeoutCount: number; matched: number }>(`
     SELECT runId, firstInput, errorCount, recovered, timeoutCount, count() OVER () AS matched FROM (
@@ -915,10 +918,25 @@ export async function traceTopicInputs(projectId: string, filters: TraceListFilt
       FROM ${uniqueSpans(where)} GROUP BY runId ${having})
     ORDER BY startedAt DESC, runId
     LIMIT ${TOPIC_TRACE_LIMIT}`);
+  const traces = rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0 && !Number(row.recovered), timedOut: Number(row.timeoutCount) > 0 }));
+  const messages = errors ? await traceErrorTexts(projectId, filters, traces.filter((trace) => trace.hasError).map((trace) => trace.runId)) : undefined;
   return {
     total: Number(rows[0]?.matched ?? 0),
-    traces: rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0 && !Number(row.recovered), timedOut: Number(row.timeoutCount) > 0 })),
+    traces: traces.map((trace) => ({ ...trace, errorMessage: trace.hasError ? messages?.get(trace.runId) : undefined })),
   };
+}
+
+/** Each run's latest error text among its deepest failed steps, the steps an error group counts. */
+async function traceErrorTexts(projectId: string, filters: TraceListFilters, runIds: string[]) {
+  if (!runIds.length) return new Map<string, string>();
+  const failed = `${rangeScope(projectId, filters)} AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(",")}) AND ${IS_ERROR}`;
+  // Two lists of up to 2,000 run ids of up to 200 characters pass ClickHouse's default 256 KiB query size.
+  const rows = await tinybirdRows<{ runId: string; errorText: string }>(`
+    SELECT runId, argMax(${errorEnds("if(errorMessage != '', errorMessage, errorType)")}, tuple(errorMessage != '', ${STEP_ORDER})) AS errorText
+    FROM ${uniqueSpans(failed)}
+    WHERE (runId, spanId) NOT IN (SELECT runId, parentSpanId FROM spans WHERE ${failed})
+    GROUP BY runId`, { max_query_size: "8388608" });
+  return new Map(rows.map((row) => [row.runId, dropCutWords(String(row.errorText ?? ""))]));
 }
 
 /** Newest traces matching the filters whose last span is over 5 minutes old, with their id and the time of the last span. */

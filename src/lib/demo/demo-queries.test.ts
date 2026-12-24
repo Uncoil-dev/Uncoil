@@ -208,6 +208,8 @@ test("demoTopics groups the filtered demo runs and is empty without runs", () =>
   assert.equal(sampled, runs.length > 2000);
   assert.ok(total > 0 && topics.length > 0);
   assert.ok(topics.reduce((sum, topic) => sum + topic.count, 0) <= runs.length);
+  const issues = topics.flatMap((topic) => topic.issues);
+  assert.ok(issues.length > 0 && issues.every((issue) => issue.message), "every demo issue shows its error");
   assert.deepEqual(queries.demoTopics([]), { total: 0, topics: [], sampled: false });
 });
 

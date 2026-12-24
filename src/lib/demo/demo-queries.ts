@@ -364,7 +364,7 @@ const DEMO_TOPIC_NAMES: Array<[RegExp, string]> = [
 export function demoTopics(runs: DemoRun[]) {
   const traces = [...runs].sort((a, b) => b.startMs - a.startMs).slice(0, TOPIC_TRACE_LIMIT);
   const inputs = new Map(traces.map((run) => [run.runId, run.input.toLowerCase()]));
-  const grouped = groupTraceTopics(traces.map((run) => ({ runId: run.runId, input: run.input, hasError: run.errorCount > 0, timedOut: run.timeouts > 0 })));
+  const grouped = groupTraceTopics(traces.map((run) => ({ runId: run.runId, input: run.input, hasError: run.errorCount > 0, timedOut: run.timeouts > 0, errorMessage: run.errors.at(-1)?.sample })));
   const topics = grouped.topics.map((topic) => {
     const votes = new Map<string, number>();
     for (const runId of topic.runIds) {
@@ -470,6 +470,7 @@ function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "
       totalCostUsd: runs.reduce((sum, run) => sum + run.totalCostUsd, 0), inputTokens: runs.reduce((sum, run) => sum + run.inputTokens, 0), outputTokens: runs.reduce((sum, run) => sum + run.outputTokens, 0),
       firstSeenAt: stamp(first), lastSeenAt: stamp(last), spanSeconds: Math.round((last - first) / 1000), others: others.size, other: runs[0][otherKey],
       environment: runs[0].environment, topModel: [...cost.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "",
+      outcomes: [...runs].sort((a, b) => a.startMs - b.startMs).map((run) => run.errorCount > 0),
       labels: kind === "session" ? findUnhappySignals([...runs].sort((a, b) => a.startMs - b.startMs).map((run) => previewText(run.input))).labels : [],
     };
   });

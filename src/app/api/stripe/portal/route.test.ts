@@ -38,8 +38,8 @@ describe("POST /api/stripe/portal", () => {
     expect(portalCreate).not.toHaveBeenCalled();
   });
 
-  it("answers 404 and opens no portal when the account has no customer", async () => {
-    query.mockResolvedValueOnce({ name: "A" }).mockResolvedValueOnce({ ownerId: "user_1", stripeCustomerId: null });
+  it("answers 404 and opens no portal when the account has no customer, even if someone else bought an older plan for the project", async () => {
+    query.mockResolvedValueOnce({ name: "A", stripeCustomerId: "cus_buyer" }).mockResolvedValueOnce({ ownerId: "user_1", stripeCustomerId: null });
     expect((await POST(post({ projectId: "p1" }))).status).toBe(404);
     expect(portalCreate).not.toHaveBeenCalled();
   });

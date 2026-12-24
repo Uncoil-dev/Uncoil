@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({ access: undefined as Access | null | undefined
 const answers: Record<string, unknown> = {
   "projects:getProjectManagementSummary": { project: { planTier: "free" }, totals: { totalCostUsd: 0, totalRuns: 0, totalSpans: 0, failedRuns: 0 } },
   "projects:getProjectById": { name: "Bot", planTier: "free" },
-  "billing:getMyBillingAccount": { stripeCustomerId: "cus_1", stripeSubscriptionId: null },
+  "billing:getMyPlan": { hasCustomer: true, hasSubscription: false },
   "aiChecks:summary": { planTier: "pro", monthlyLimit: 100, dailyLimit: null, usedThisMonth: 1, usedToday: 1, topupChecksLeft: 0, level: 0, alerts: true, freePaused: false, days: [], topups: [] },
   "budgets:overview": { now: 0, truncated: false, budgets: [{ _id: "b", name: "Monthly", period: "month", limitUsd: 5, warnAtPercent: 80, enabled: true, emailTo: [], spent: 1, unknownSteps: 0, level: "ok", projected: null, periodEnd: 1 }] },
   "weeklySummary:get": { enabled: true, emailTo: ["a•••@acme.com"], hasSlack: true, lastSentWeek: null, sendDay: 0, sendHour: 8, emailConfigured: true, truncated: false, preview: { title: "Week", lines: [], topRuns: [], totals: { runs: 1 } }, scanLimit: 1 },

@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { getStripe, isCancelling, planForSubscription } from "@/lib/stripe";
+import { planHeld } from "@/lib/plan-status";
+import { getStripe } from "@/lib/stripe";
+import { closeOpenCheckouts, runningPlan } from "@/lib/stripe-checkout";
+import { syncPlan } from "@/lib/stripe-sync";
 import { getDeploymentRegion } from "@/lib/regions";
 
 /** Pay-first checkout: link a paid, unclaimed Stripe session to the account of the person who just signed in. */
@@ -22,32 +25,35 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Payment is not finished yet. Try again in a moment." }, { status: 409 });
     }
     const subscription = session.subscription;
-    // Opening the link again after it worked is fine; anyone else gets refused.
-    if (subscription.metadata.ownerId === account.ownerId) return NextResponse.json({ ok: true });
-    if (subscription.metadata.ownerId || subscription.metadata.projectId) return NextResponse.json({ error: "This payment is already linked to an account" }, { status: 409 });
-    if (account.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled") return NextResponse.json({ error: "Your account already has a plan" }, { status: 409 });
     const customerId = String(session.customer);
     const syncSecret = process.env.STRIPE_SYNC_SECRET;
     const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
     if (!syncSecret || !convexUrl) return NextResponse.json({ error: "Billing sync not configured" }, { status: 503 });
+    const save = async (subscriptionId: string) => {
+      const result = await syncPlan({ stripe, client: new ConvexHttpClient(convexUrl), syncSecret }, subscriptionId);
+      if (result === "guest" || !result.synced) throw new Error(`Subscription ${subscriptionId} did not reach the account`);
+    };
+    // Opening the link again is fine, and finishes a first try that stopped halfway. Anyone else gets refused.
+    if (subscription.metadata.ownerId === account.ownerId) {
+      if (account.stripeSubscriptionId !== subscription.id) await save(subscription.id);
+      return NextResponse.json({ ok: true });
+    }
+    if (subscription.metadata.ownerId || subscription.metadata.projectId) return NextResponse.json({ error: "This payment is already linked to an account" }, { status: 409 });
+    if (account.stripeSubscriptionId && planHeld(account.stripeSubscriptionStatus)) return NextResponse.json({ error: "Your account already has a plan" }, { status: 409 });
+    if (account.stripeCustomerId) {
+      // The account may have a plan or an open checkout of its own at Stripe that we don't show yet.
+      await closeOpenCheckouts(stripe, account.stripeCustomerId);
+      const running = await runningPlan(stripe, account.stripeCustomerId);
+      if (running && planHeld(running.status)) {
+        await save(running.id);
+        return NextResponse.json({ error: "Your account already has a plan" }, { status: 409 });
+      }
+    }
 
-    // Read the plan before anything changes, so a failure here can simply be tried again.
-    const planTier = await planForSubscription(stripe, subscription);
     // Mark it claimed first so a second request cannot reuse the same payment.
     await stripe.subscriptions.update(subscription.id, { metadata: { ownerId: account.ownerId, guest: "" } });
     await stripe.customers.update(customerId, { metadata: { ownerId: account.ownerId, uncoilRegion: getDeploymentRegion() } });
-    const item = subscription.items.data[0];
-    await new ConvexHttpClient(convexUrl).mutation(api.billing.syncSubscription, {
-      syncSecret,
-      ownerId: account.ownerId,
-      stripeCustomerId: customerId,
-      stripeSubscriptionId: subscription.id,
-      status: subscription.status,
-      stripePriceId: item?.price.id,
-      planTier,
-      currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
-      cancelAtPeriodEnd: isCancelling(subscription),
-    });
+    await save(subscription.id);
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("Stripe claim failed", error);

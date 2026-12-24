@@ -2,15 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const retrieve = vi.fn();
 const subsUpdate = vi.fn();
+const subsRetrieve = vi.fn();
 const custUpdate = vi.fn();
 const query = vi.fn();
+const sessionsExpire = vi.fn();
+let ownPlans: { id: string; status: string; metadata: object }[] = [];
+async function* each<T>(items: T[]) { yield* items; }
 const syncMutation = vi.fn();
 
 vi.mock("@/lib/stripe", () => ({
-  getStripe: () => ({ checkout: { sessions: { retrieve } }, subscriptions: { update: subsUpdate }, customers: { update: custUpdate } }),
+  getStripe: () => ({ checkout: { sessions: { retrieve, expire: sessionsExpire, list: () => each([{ id: "cs_open", mode: "subscription", metadata: {} }]) } }, subscriptions: { update: subsUpdate, retrieve: subsRetrieve, list: () => each(ownPlans) }, customers: { update: custUpdate } }),
   planForSubscription: async (_stripe: unknown, subscription: { items: { data: { price: { id: string } }[] } }) => (subscription.items.data[0]?.price.id === "price_pro_m" ? "pro" : undefined),
   isCancelling: (subscription: { cancel_at_period_end: boolean; cancel_at?: number | null }) => subscription.cancel_at_period_end || subscription.cancel_at != null,
 }));
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query }) }));
 vi.mock("convex/browser", () => ({ ConvexHttpClient: class { mutation = syncMutation; } }));
 
@@ -40,6 +45,9 @@ describe("POST /api/stripe/claim", () => {
     vi.stubEnv("NEXT_PUBLIC_UNCOIL_REGION", "eu");
     query.mockResolvedValue({ ownerId: "user_1", stripeSubscriptionId: null, stripeSubscriptionStatus: null });
     retrieve.mockResolvedValue(paidGuestSession());
+    subsRetrieve.mockResolvedValue({ ...paidGuestSession().subscription, customer: "cus_1", metadata: { ownerId: "user_1" } });
+    syncMutation.mockResolvedValue({ synced: true, cancelAiCheckLevels: [] });
+    ownPlans = [];
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {
@@ -97,10 +105,32 @@ describe("POST /api/stripe/claim", () => {
     const s = paidGuestSession();
     (s.subscription as { metadata: Record<string, string> }).metadata = { ownerId: "user_1" };
     retrieve.mockResolvedValue(s);
+    query.mockResolvedValue({ ownerId: "user_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active" });
     const res = await POST(post({ sessionId: "cs_1" }));
     expect(res.status).toBe(200);
     expect(subsUpdate).not.toHaveBeenCalled();
     expect(syncMutation).not.toHaveBeenCalled();
+  });
+
+  it("finishes a claim that stopped after the payment was marked", async () => {
+    syncMutation.mockRejectedValueOnce(new Error("down"));
+    expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(502);
+    const s = paidGuestSession();
+    (s.subscription as { metadata: Record<string, string> }).metadata = { ownerId: "user_1" };
+    retrieve.mockResolvedValue(s);
+    syncMutation.mockClear();
+    expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(200);
+    expect(syncMutation.mock.calls[0][1]).toMatchObject({ ownerId: "user_1", stripeSubscriptionId: "sub_1", planTier: "pro" });
+  });
+
+  it("closes the account's own open checkout and refuses when Stripe already has a plan for it", async () => {
+    query.mockResolvedValue({ ownerId: "user_1", stripeCustomerId: "cus_own", stripeSubscriptionId: null, stripeSubscriptionStatus: null });
+    ownPlans = [{ id: "sub_own", status: "active", metadata: {} }];
+    expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(409);
+    expect(sessionsExpire).toHaveBeenCalledWith("cs_open");
+    expect(subsUpdate).not.toHaveBeenCalled();
+    ownPlans = [];
+    expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(200);
   });
 
   it("marks the payment claimed before syncing the subscription to the account", async () => {

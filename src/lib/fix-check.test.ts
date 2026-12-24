@@ -145,9 +145,9 @@ async function sql(query: string) {
   if (!res.ok) throw new Error(await res.text());
 }
 
-type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string; latencyMs?: number };
+type Step = { run: string; id?: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string; latencyMs?: number };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',${s.latencyMs ?? 1},0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
+  const values = steps.map((s, i) => `('${s.id ?? `${s.run}-${i}`}','${s.run}','${project}','${s.spanType ?? "tool"}','','',${s.latencyMs ?? 1},0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
   await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
 }
 
@@ -191,6 +191,26 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
     await insert([{ run: "a6", hoursAgo: 0.5, release: "v2", error: long, operation: "retry" }]);
     const traced = await errorGroupOfRun(P, "a6");
     expect(await cameBackGroups(P, { [traced!]: NOW - 10 * HOUR }, NOW)).toMatchObject([{ error: "retry · TimeoutError · RuntimeError: ran out of retries" }]);
+  });
+});
+
+describe.skipIf(!url)("errorGroupOfRun", () => {
+  it("checks the error that ended the run, not a busy server that a retry got past", async () => {
+    const project = P + "_ending";
+    const refused = "invoice total does not match";
+    // Before the fix, 5 of 20 runs end on a refused invoice. Every fourth run also hits a busy server, before and after.
+    const run = (id: string, hoursAgo: number, busy: boolean, fails: boolean): Step[] => [
+      ...(busy ? [{ run: id, hoursAgo, operation: "fetch_usage", error: "slow down", parent: id }] : []),
+      { run: id, hoursAgo: hoursAgo - 0.001, operation: "fetch_usage", parent: id },
+      { run: id, hoursAgo: hoursAgo - 0.002, operation: "post_invoice", parent: id, ...(fails && { error: refused }) },
+      { run: id, hoursAgo: hoursAgo - 0.003, id, operation: "", spanType: fails ? "error" : "run_end", ...(fails && { error: refused }) },
+    ];
+    await insert([
+      ...Array.from({ length: 20 }, (_, i) => run("before" + i, 15, i % 4 === 0, i % 4 === 0)),
+      ...Array.from({ length: 24 }, (_, i) => run("after" + i, 5, i % 4 === 0, false)),
+    ].flat(), project);
+    const group = (await errorGroupOfRun(project, "before0"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ failedBefore: 5, runsAfter: 24, failedAfter: 0, status: "fixed", cohort: { toolName: "post_invoice" } });
   });
 });
 

@@ -48,8 +48,8 @@ beforeEach(() => {
   listTraces.mockResolvedValue({ rows: [row], total: 1, page: 0, pageSize: 20 });
   getRunSummary.mockResolvedValue(row);
   getSpansForRun.mockResolvedValue([
-    { spanId: "a", spanType: "llm", modelId: "m", errorMessage: "" },
-    { spanId: "b", spanType: "tool", toolName: "search", errorType: "Timeout", errorMessage: "timed out using sk-abcdefghijklmnopqrstuvwxyz123456" },
+    { spanId: "a", spanType: "llm", modelId: "m", errorMessage: "", createdAt: "2026-01-01 00:00:00.000" },
+    { spanId: "b", spanType: "tool", toolName: "search", errorType: "Timeout", errorMessage: "timed out using sk-abcdefghijklmnopqrstuvwxyz123456", createdAt: "2026-01-01 00:00:01.000" },
   ]);
 });
 
@@ -117,13 +117,13 @@ describe("POST /api/mcp", () => {
     expect(missing.isError).toBe(true);
   });
 
-  it("get_run adds the first failing step and the newest fix note saved for the same failure", async () => {
+  it("get_run adds the step whose error ended the run and the newest fix note saved for the same failure", async () => {
     query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string; fingerprint?: string }) => {
       if (args.fingerprint) return [{ note: "raise the search timeout to 30s with sk-abcdefghijklmnopqrstuvwxyz123456", runId: "run_0", createdAt: 1 }];
       return { _id: "proj_A" };
     });
     const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
-    expect(output).toContain("first failure: step 2 search");
+    expect(output).toContain("failure to fix: step 2 search");
     expect(output).toContain("known fix: this failed before and was fixed by: raise the search timeout to 30s");
     expect(output).toContain("(run run_0)");
     expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
@@ -137,7 +137,7 @@ describe("POST /api/mcp", () => {
       return { _id: "proj_A" };
     });
     const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
-    expect(output).toContain("first failure: step 2 search");
+    expect(output).toContain("failure to fix: step 2 search");
     expect(output).not.toContain("known fix");
   });
 
@@ -239,7 +239,7 @@ describe("POST /api/mcp", () => {
     expect(output.match(/id id-1\b/g)).toHaveLength(1);
     expect(output).toContain("$0.0030");
     expect(output).toMatch(/^3\. search .*FAILED, the same call worked later/m);
-    expect(output).toContain("first failure: step 3 search");
+    expect(output).toContain("failure to fix: step 3 search");
   });
 
   it("get_span returns one redacted, trimmed step with its parent chain", async () => {

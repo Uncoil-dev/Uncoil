@@ -124,7 +124,7 @@ export const openApiV1 = {
         summary: "One run's summary",
         parameters: [{ name: "runId", in: "path", required: true, schema: { type: "string", maxLength: 200 } }],
         responses: {
-          "200": { description: "The run.", content: { "application/json": { schema: { type: "object", properties: { run: { $ref: "#/components/schemas/Run" }, failure: { oneOf: [{ $ref: "#/components/schemas/Failure" }, { type: "null" }], description: "The first failing step, also for a run that recovered; null when no step failed." }, known_fix: { type: ["object", "null"], description: "The newest fix note saved for the same failure in this project; null when there is none.", properties: { note: { type: "string" }, runId: { type: ["string", "null"] }, createdAt: { type: "string" } } } }, required: ["run", "failure", "known_fix"] }, example: { run: exampleRun, failure: exampleFailure, known_fix: null } } } },
+          "200": { description: "The run.", content: { "application/json": { schema: { type: "object", properties: { run: { $ref: "#/components/schemas/Run" }, failure: { oneOf: [{ $ref: "#/components/schemas/Failure" }, { type: "null" }], description: "The step whose error ended the run. For a run that recovered, its first failing step; null when no step failed." }, known_fix: { type: ["object", "null"], description: "The newest fix note saved for the same failure in this project; null when there is none.", properties: { note: { type: "string" }, runId: { type: ["string", "null"] }, createdAt: { type: "string" } } } }, required: ["run", "failure", "known_fix"] }, example: { run: exampleRun, failure: exampleFailure, known_fix: null } } } },
           "401": { $ref: "#/components/responses/Error" },
           "404": { $ref: "#/components/responses/Error" },
           "503": { $ref: "#/components/responses/Error" },
@@ -171,7 +171,7 @@ export const openApiV1 = {
         description: "Stores a short note about how a failure was fixed for the key's own project. Notes pass through the project's redaction rules.",
         requestBody: {
           required: true,
-          content: { "application/json": { schema: { type: "object", properties: { fingerprint: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 }, runId: { type: "string", maxLength: 200 }, release: { type: "string", maxLength: 200 } }, required: ["note"], description: "Send a fingerprint, or a runId that failed and the fingerprint is taken from its first failing step."  } } },
+          content: { "application/json": { schema: { type: "object", properties: { fingerprint: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 }, runId: { type: "string", maxLength: 200 }, release: { type: "string", maxLength: 200 } }, required: ["note"], description: "Send a fingerprint, or a runId that failed and the fingerprint is taken from the step whose error ended the run."  } } },
         },
         responses: {
           "201": { description: "The saved note.", content: { "application/json": { schema: { type: "object", properties: { fix: { $ref: "#/components/schemas/Fix" } }, required: ["fix"] }, example: { fix: exampleFix } } } },
@@ -287,7 +287,7 @@ export const openApiV1 = {
       },
       Failure: {
         type: "object",
-        description: "The first failing step of a run, with its error message trimmed to 500 characters and redacted. No payload bodies.",
+        description: "The step whose error ended a run, with its error message trimmed to 500 characters and redacted. No payload bodies.",
         properties: {
           stepId: { type: "string" },
           stepName: { type: "string", description: "Tool name, else model id, else span type." },

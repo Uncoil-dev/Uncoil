@@ -1,9 +1,11 @@
+import { endingFailure } from "./ending-failure";
 import { failedStepIds } from "./failed-steps";
 import { failureFingerprint } from "@/lib/failure-fingerprint";
 import { redactErrorText } from "@/lib/redaction";
 import type { SpanRow } from "@/lib/tinybird";
+import { isFailed } from "./trace-diff";
 
-type FailureSpan = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage">;
+type FailureSpan = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage" | "createdAt"> & Partial<Pick<SpanRow, "input" | "timedOut">>;
 
 const MESSAGE_LIMIT = 500;
 
@@ -12,11 +14,13 @@ function stepName(span: FailureSpan) {
 }
 
 /**
- * Names the first failing step of a run (spans in start order), the steps above it, and its position.
+ * Names the step whose error ended a run (spans in start order), the steps above it, and its position. An error the
+ * run got past, such as a busy server before a retry, is named only when nothing else failed.
  * Returns null when no span failed. Only a trimmed, redacted error message is included, never payload bodies.
  */
 export function summarizeFailure(spans: FailureSpan[], redactionRules?: string[]) {
-  const failures = failedStepIds(spans);
+  const ending = endingFailure(spans)?.step;
+  const failures = ending && isFailed(ending) ? new Set([ending.spanId]) : failedStepIds(spans);
   const index = spans.findIndex((span) => failures.has(span.spanId));
   if (index === -1) return null;
   const failed = spans[index];

@@ -168,7 +168,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
       for (const span of spans.filter(isFailed).slice(0, 5)) lines.push(`failed step: ${clip(span.toolName || span.modelId || span.spanType, rules)} | ${clip(span.errorType, rules, redactErrorText)} | ${clip(span.errorMessage, rules, redactErrorText)}`);
       const failure = summarizeFailure(spans, rules);
       if (failure) {
-        lines.push(`first failure: step ${failure.stepIndex + 1} ${clip(failure.stepName, rules)}${failure.parentChain.length ? ` (inside ${clip(failure.parentChain.join(" > "), rules)})` : ""}`);
+        lines.push(`failure to fix: step ${failure.stepIndex + 1} ${clip(failure.stepName, rules)}${failure.parentChain.length ? ` (inside ${clip(failure.parentChain.join(" > "), rules)})` : ""}`);
         const fix = await knownFixLine(request, fingerprintOfFailure(failure), rules);
         if (fix) lines.push(fix);
       }

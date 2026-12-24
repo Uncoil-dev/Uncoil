@@ -71,6 +71,17 @@ test("llms.txt links every public docs page", () => {
   for (const doc of getPublicDocs()) expect(llms, doc.slug).toContain(`(https://www.uncoil.dev/docs/${doc.slug})`);
 });
 
+test("the shared key step has a line for PowerShell, where export is not a command", () => {
+  expect(KEY_STEP.code).toContain('$env:UNCOIL_API_KEY="uncoil_sk_live_..."');
+});
+
+test("no setup guide sets the route runtime, which fails next build when Cache Components is on", () => {
+  for (const page of [...integrationPages, ...integrationGuides]) {
+    const code = [page.code, ...(page.steps ?? []).map((s) => s.code ?? "")].join("\n");
+    expect(code, page.slug).not.toContain("export const runtime");
+  }
+});
+
 test("every setup guide has a title and at least one step with code and a language", () => {
   for (const guide of integrationGuides) {
     expect(guide.title.trim(), guide.slug).not.toBe("");
@@ -82,17 +93,6 @@ test("every setup guide has a title and at least one step with code and a langua
 
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
-});
-
-test("the shared key step has a line for PowerShell, where export is not a command", () => {
-  expect(KEY_STEP.code).toContain('$env:UNCOIL_API_KEY="uncoil_sk_live_..."');
-});
-
-test("no setup guide sets the route runtime, which fails next build when Cache Components is on", () => {
-  for (const page of [...integrationPages, ...integrationGuides]) {
-    const code = [page.code, ...(page.steps ?? []).map((s) => s.code ?? "")].join("\n");
-    expect(code, page.slug).not.toContain("export const runtime");
-  }
 });
 
 test("Python integration pages that promise model calls switch on init() in their code", () => {

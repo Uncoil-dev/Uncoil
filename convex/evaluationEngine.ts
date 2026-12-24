@@ -1,7 +1,10 @@
-import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./functions";
+import { ConvexError, type Infer, v } from "convex/values";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./functions";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { recordAlert } from "./alerts";
 import { checkTrigger, judgeModel } from "./autoScoring";
+import { noteDroppedFeedback } from "./setupHealth";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
 
 type Identity = { subject: string; tokenIdentifier: string };
@@ -304,9 +307,8 @@ export const setMonitorActive = mutation({
   },
 });
 
-async function assertRunInProject(ctx: QueryCtx, projectId: Id<"projects">, traceId: string) {
-  const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", traceId)).first();
-  if (!run) throw new Error("Run not found in this project");
+async function projectHasRun(ctx: QueryCtx, projectId: Id<"projects">, traceId: string) {
+  return (await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", traceId)).first()) !== null;
 }
 
 function assertScoreValue(dataType: "numeric" | "boolean" | "categorical" | "text", value: number | boolean | string) {
@@ -321,7 +323,7 @@ export const recordFeedback = mutation({
     const { project, identity } = await getProject(ctx, args.projectId);
     if (!roleCanAnnotate(project, identity)) throw new Error("Annotator access required");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
-    await assertRunInProject(ctx, args.projectId, args.traceId.trim());
+    if (!(await projectHasRun(ctx, args.projectId, args.traceId.trim()))) throw new Error("Run not found in this project");
     assertScoreValue(args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text", args.value);
     const dedupeKey = args.dedupeKey?.trim();
     if (dedupeKey) {
@@ -334,25 +336,104 @@ export const recordFeedback = mutation({
   },
 });
 
+const apiFeedbackFields = { projectId: v.id("projects"), traceId: v.string(), spanId: v.optional(v.string()), kind: v.union(v.literal("thumb"), v.literal("star"), v.literal("text")), value: v.union(v.number(), v.boolean(), v.string()), dataType: v.optional(v.union(v.literal("numeric"), v.literal("boolean"), v.literal("categorical"), v.literal("text"))), scoreName: v.optional(v.string()), reason: v.optional(v.string()), comment: v.optional(v.string()), endUserId: v.optional(v.string()), dedupeKey: v.optional(v.string()) };
+const apiFeedbackArgs = v.object(apiFeedbackFields);
+
+const apiFeedbackType = (args: Infer<typeof apiFeedbackArgs>) => args.dataType ?? (args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text");
+
+/** Saves feedback for a run that is stored. `sentAt` is when it was sent, so results that waited for their run keep their order. */
+async function saveApiFeedback(ctx: MutationCtx, args: Infer<typeof apiFeedbackArgs>, sentAt: number): Promise<Id<"evaluationFeedback">> {
+  const traceId = args.traceId.trim();
+  const dedupeKey = args.dedupeKey?.trim();
+  if (dedupeKey) {
+    const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
+    if (existing) return existing._id;
+  }
+  const feedbackId = await ctx.db.insert("evaluationFeedback", { projectId: args.projectId, traceId, spanId: args.spanId?.trim() || undefined, kind: args.kind, value: args.value, reason: args.reason?.trim() || undefined, comment: args.comment?.trim() || undefined, endUserId: args.endUserId?.trim() || undefined, dedupeKey: dedupeKey || undefined, createdAt: sentAt });
+  await ctx.db.insert("scores", { projectId: args.projectId, traceId, spanId: args.spanId?.trim() || undefined, name: args.scoreName?.trim() || (args.kind === "thumb" ? "user_thumbs" : args.kind === "star" ? "user_rating" : "user_feedback"), value: args.value, dataType: apiFeedbackType(args), source: "user", comment: args.comment?.trim() || args.reason?.trim() || undefined, createdBy: args.endUserId?.trim() || "api", createdAt: sentAt });
+  return feedbackId;
+}
+
+/**
+ * An agent can score its own run before the run is stored, because its steps are sent in the background.
+ * Such feedback is tried again after each of these waits (about a day in total) and dropped if the run never arrives.
+ */
+export const EARLY_FEEDBACK_WAITS_MS = [5_000, 30_000, 5 * 60_000, 60 * 60_000, 23 * 60 * 60_000];
+
+/** Two writes to the same row at once make one of them start over, so a burst from many agents needs many rows. */
+export const WAITING_SHARDS = 50;
+const WAITING_PER_SHARD = 20;
+/** How much feedback of one project can wait for its runs at the same time. */
+export const MAX_WAITING_FEEDBACK = WAITING_SHARDS * WAITING_PER_SHARD;
+
+const waitingRow = (ctx: QueryCtx, projectId: Id<"projects">, shard: number) =>
+  ctx.db.query("waitingFeedback").withIndex("by_projectId_and_shard", (q) => q.eq("projectId", projectId).eq("shard", shard)).unique();
+
+/** Takes a place for one waiting item and returns its shard, or null when the project has none left. */
+async function takeWaitingPlace(ctx: MutationCtx, projectId: Id<"projects">): Promise<number | null> {
+  const start = Math.floor(Math.random() * WAITING_SHARDS);
+  for (let step = 0; step < WAITING_SHARDS; step++) {
+    const shard = (start + step) % WAITING_SHARDS;
+    const row = await waitingRow(ctx, projectId, shard);
+    if (!row) await ctx.db.insert("waitingFeedback", { projectId, shard, count: 1 });
+    else if (row.count < WAITING_PER_SHARD) await ctx.db.patch(row._id, { count: row.count + 1 });
+    else continue;
+    return shard;
+  }
+  return null;
+}
+
+async function freeWaitingPlace(ctx: MutationCtx, projectId: Id<"projects">, shard: number) {
+  const row = await waitingRow(ctx, projectId, shard);
+  if (row) await ctx.db.patch(row._id, { count: Math.max(0, row.count - 1) });
+}
+
+const FEEDBACK_TEXT_LIMITS = { traceId: 200, spanId: 200, scoreName: 200, endUserId: 200, dedupeKey: 500, reason: 10_000, comment: 10_000 } as const;
+
+function assertFeedbackLengths(args: Infer<typeof apiFeedbackArgs>) {
+  for (const [field, limit] of Object.entries(FEEDBACK_TEXT_LIMITS)) {
+    const text = args[field as keyof typeof FEEDBACK_TEXT_LIMITS];
+    // The API calls the score name "name".
+    if (text && text.length > limit) throw new ConvexError({ status: 422, message: `${field === "scoreName" ? "name" : field} can have at most ${limit.toLocaleString("en-US")} characters` });
+  }
+}
+
+/** Returns the feedback id, or null when the run is not stored yet and the feedback waits for it. */
 export const recordApiFeedback = mutation({
-  args: { projectId: v.id("projects"), internalSecret: v.string(), traceId: v.string(), spanId: v.optional(v.string()), kind: v.union(v.literal("thumb"), v.literal("star"), v.literal("text")), value: v.union(v.number(), v.boolean(), v.string()), dataType: v.optional(v.union(v.literal("numeric"), v.literal("boolean"), v.literal("categorical"), v.literal("text"))), scoreName: v.optional(v.string()), reason: v.optional(v.string()), comment: v.optional(v.string()), endUserId: v.optional(v.string()), dedupeKey: v.optional(v.string()) },
-  handler: async (ctx, args) => {
-    if (!process.env.EVALUATION_INTERNAL_SECRET || args.internalSecret !== process.env.EVALUATION_INTERNAL_SECRET) throw new Error("Unauthorized");
+  args: { ...apiFeedbackFields, internalSecret: v.string() },
+  handler: async (ctx, { internalSecret, ...args }): Promise<Id<"evaluationFeedback"> | null> => {
+    if (!process.env.EVALUATION_INTERNAL_SECRET || internalSecret !== process.env.EVALUATION_INTERNAL_SECRET) throw new Error("Unauthorized");
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
-    await assertRunInProject(ctx, args.projectId, args.traceId.trim());
-    const dataType = args.dataType ?? (args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text");
-    assertScoreValue(dataType, args.value);
-    const dedupeKey = args.dedupeKey?.trim();
-    if (dedupeKey) {
-      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
-      if (existing) return existing._id;
+    assertFeedbackLengths(args);
+    assertScoreValue(apiFeedbackType(args), args.value);
+    const sentAt = Date.now();
+    if (await projectHasRun(ctx, args.projectId, args.traceId.trim())) return saveApiFeedback(ctx, args, sentAt);
+    const shard = await takeWaitingPlace(ctx, args.projectId);
+    if (shard === null) throw new ConvexError({ status: 429, message: `No run with this traceId is stored, and ${MAX_WAITING_FEEDBACK.toLocaleString("en-US")} other scores or feedback of this project already wait for their runs. Check the traceId, or send this again once the run is stored.` });
+    await ctx.scheduler.runAfter(EARLY_FEEDBACK_WAITS_MS[0]!, internal.evaluationEngine.saveEarlyFeedback, { feedback: args, sentAt, attempt: 0, shard });
+    return null;
+  },
+});
+
+export const saveEarlyFeedback = internalMutation({
+  args: { feedback: apiFeedbackArgs, sentAt: v.number(), attempt: v.number(), shard: v.number() },
+  handler: async (ctx, { feedback, sentAt, attempt, shard }): Promise<null> => {
+    if (!(await ctx.db.get(feedback.projectId))) return null;
+    if (await projectHasRun(ctx, feedback.projectId, feedback.traceId.trim())) {
+      await saveApiFeedback(ctx, feedback, sentAt);
+      await freeWaitingPlace(ctx, feedback.projectId, shard);
+      return null;
     }
-    const now = Date.now();
-    const feedbackId = await ctx.db.insert("evaluationFeedback", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, kind: args.kind, value: args.value, reason: args.reason?.trim() || undefined, comment: args.comment?.trim() || undefined, endUserId: args.endUserId?.trim() || undefined, dedupeKey: args.dedupeKey?.trim() || undefined, createdAt: now });
-    await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, name: args.scoreName?.trim() || (args.kind === "thumb" ? "user_thumbs" : args.kind === "star" ? "user_rating" : "user_feedback"), value: args.value, dataType, source: "user", comment: args.comment?.trim() || args.reason?.trim() || undefined, createdBy: args.endUserId?.trim() || "api", createdAt: now });
-    return feedbackId;
+    const wait = EARLY_FEEDBACK_WAITS_MS[attempt + 1];
+    if (wait !== undefined) {
+      await ctx.scheduler.runAfter(wait, internal.evaluationEngine.saveEarlyFeedback, { feedback, sentAt, attempt: attempt + 1, shard });
+      return null;
+    }
+    await freeWaitingPlace(ctx, feedback.projectId, shard);
+    await noteDroppedFeedback(ctx, feedback.projectId, feedback.traceId.trim());
+    return null;
   },
 });
 
@@ -377,6 +458,94 @@ export const createOnlineJob = internalMutation({
   },
 });
 
+/** When the graded run last did something. Undefined while its summary is not stored yet, which only happens for a run that is arriving now. */
+async function runTime(ctx: MutationCtx, projectId: Id<"projects">, runId: string) {
+  const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId)).first();
+  const at = Date.parse(run?.lastSpanAt ?? run?.startedAt ?? "");
+  return Number.isNaN(at) ? undefined : at;
+}
+
+/** What a monitor measures over its window, or null when there are too few scores it can use. */
+function measure(monitor: Doc<"evaluationMonitors">, results: Doc<"evaluationResults">[]) {
+  if (monitor.aggregation === "average") {
+    // A yes/no check averages to the share that passed. A judge that broke gave no score, so it says nothing about the average.
+    const values = results.filter((item) => item.status !== "error").map((item) => Number(typeof item.value === "string" ? NaN : item.value)).filter(Number.isFinite);
+    if (!values.length || values.length < monitor.minSamples) return null;
+    return { measured: values.reduce((sum, value) => sum + value, 0) / values.length, samples: values.length };
+  }
+  if (!results.length || results.length < monitor.minSamples) return null;
+  const failed = results.filter((item) => item.status === "failed" || item.status === "error").length;
+  return { measured: monitor.aggregation === "count" ? failed : failed / results.length, samples: results.length };
+}
+
+/** Least time between two crossing messages of one monitor, the same as for alert rules. */
+const MONITOR_COOLDOWN_MS = 30 * 60_000;
+
+/** A crossing is forgotten when its monitor had too few scores for this long, so the next one is news again. */
+const MONITOR_FORGET_MS = 24 * 60 * 60_000;
+
+async function monitorsFor(ctx: MutationCtx, projectId: Id<"projects">, evaluatorId: Id<"evaluators">) {
+  const monitors = await ctx.db.query("evaluationMonitors").withIndex("by_projectId_and_active", (q) => q.eq("projectId", projectId).eq("active", true)).take(100);
+  return monitors.filter((monitor) => !monitor.evaluatorId || monitor.evaluatorId === evaluatorId);
+}
+
+/**
+ * Checks the monitors a new score can move. One message goes out when the scores cross the line, then nothing until they
+ * recover. A new crossing within the cooldown of the last message waits, and is sent by the first bad score after it.
+ */
+export const checkMonitors = internalMutation({
+  args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators") },
+  handler: async (ctx, { projectId, evaluatorId }) => {
+    const now = Date.now();
+    const monitors = await monitorsFor(ctx, projectId, evaluatorId);
+    if (!monitors.length) return;
+    const earliest = now - Math.max(...monitors.map((monitor) => monitor.windowMinutes)) * 60_000;
+    // Live scores only: test-set answers share this table, and leaving them out before the limit keeps a big set from crowding live scores out.
+    const recentResults = await ctx.db.query("evaluationResults")
+      .withIndex("by_projectId", (q) => q.eq("projectId", projectId).gte("_creationTime", earliest))
+      .order("desc")
+      .filter((q) => q.and(q.eq(q.field("datasetItemId"), undefined), q.neq(q.field("status"), "skipped"), q.or(q.eq(q.field("runAt"), undefined), q.gte(q.field("runAt"), earliest))))
+      .take(500);
+    const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(100);
+    const evaluatorNames = new Map(evaluators.map((item) => [item._id, item.name]));
+    for (const monitor of monitors) {
+      const windowStart = now - monitor.windowMinutes * 60_000;
+      const reading = measure(monitor, recentResults.filter((item) => item.createdAt >= windowStart && (item.runAt ?? item.createdAt) >= windowStart && (!monitor.evaluatorId || item.evaluatorId === monitor.evaluatorId) && (!monitor.scoreName || evaluatorNames.get(item.evaluatorId) === monitor.scoreName)));
+      if (!reading) continue;
+      const { measured, samples } = reading;
+      const average = monitor.aggregation === "average";
+      const over = average ? measured <= monitor.threshold : measured >= monitor.threshold;
+      const recoveryThreshold = monitor.recoveryThreshold ?? monitor.threshold;
+      const recovered = !over && (average ? measured >= recoveryThreshold : measured <= recoveryThreshold);
+
+      const prior = await ctx.db.query("evaluationMonitorState").withIndex("by_monitorId", (q) => q.eq("monitorId", monitor._id)).first();
+      const wasOver = prior?.breached === true && now - prior.updatedAt < MONITOR_FORGET_MS;
+      const wasTold = wasOver && prior.told === true;
+      const coolingDown = prior?.alertedAt !== undefined && now - prior.alertedAt < MONITOR_COOLDOWN_MS;
+      const tell = over && !wasTold && !coolingDown;
+      // Between the two lines a monitor that was over stays over until it reaches the recovery line.
+      const breached = over || (wasOver && !recovered);
+      const state = { projectId, monitorId: monitor._id, breached, told: breached && (wasTold || tell), alertedAt: tell ? now : prior?.alertedAt, measured, sampleCount: samples, updatedAt: now };
+      if (prior) await ctx.db.replace(prior._id, state);
+      else await ctx.db.insert("evaluationMonitorState", state);
+
+      // The alert of a crossing that is over is closed, like a rule's.
+      if (prior?.told && !(wasTold && breached)) {
+        const open = await ctx.db.query("alerts").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", `eval-monitor:${monitor._id}:${prior.alertedAt}`)).first();
+        if (open && (open.state ?? "active") === "active") await ctx.db.patch(open._id, { state: "resolved", resolvedAt: now });
+      }
+
+      // recordAlert saves the alert and sends it in the same transaction as the state above, so a retry finds it told.
+      const triggeredAt = new Date(now).toISOString();
+      if (tell) {
+        await recordAlert(ctx, { projectId, runId: `eval-monitor:${monitor._id}:${now}`, type: "evaluation_monitor", message: `${monitor.name} crossed ${monitor.threshold} with ${samples} samples (${measured.toFixed(3)}).`, triggeredAt });
+      } else if (wasTold && recovered) {
+        await recordAlert(ctx, { projectId, runId: `eval-monitor-recovery:${monitor._id}:${now}`, type: "evaluation_monitor_recovery", message: `${monitor.name} recovered at ${measured.toFixed(3)} with ${samples} samples.`, triggeredAt, state: "resolved" });
+      }
+    }
+  },
+});
+
 export const persistExecutionResult = internalMutation({
   args: {
     projectId: v.id("projects"),
@@ -396,10 +565,9 @@ export const persistExecutionResult = internalMutation({
   },
   handler: async (ctx, args) => {
     const duplicate = await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first();
-    if (duplicate) return { resultId: duplicate._id, alerts: [] };
+    if (duplicate) return { resultId: duplicate._id };
     const now = Date.now();
-    const notifications: Array<{ projectId: Id<"projects">; runId: string; type: string; message: string; triggeredAt: string }> = [];
-    const resultId = await ctx.db.insert("evaluationResults", { ...args, explanation: args.explanation?.slice(0, 4000), error: args.error?.slice(0, 2000), createdAt: now });
+    const resultId = await ctx.db.insert("evaluationResults", { ...args, explanation: args.explanation?.slice(0, 4000), error: args.error?.slice(0, 2000), runAt: await runTime(ctx, args.projectId, args.traceId), createdAt: now });
     const job = await ctx.db.get(args.jobId);
     if (job) await ctx.db.patch(args.jobId, { itemCount: Math.max(job.itemCount, job.completedCount + 1), completedCount: job.completedCount + 1, failedCount: job.failedCount + (args.status === "failed" || args.status === "error" ? 1 : 0), status: "completed", completedAt: now });
     const evaluator = await ctx.db.get(args.evaluatorId);
@@ -409,42 +577,9 @@ export const persistExecutionResult = internalMutation({
       if (!existingAnnotation) await ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, status: "queued", label: evaluator?.name ?? "evaluation_failure", notes: args.explanation?.slice(0, 2000) || args.error?.slice(0, 2000), createdBy: "system", createdAt: now, queuedAt: now });
     }
 
-    const monitors = await ctx.db.query("evaluationMonitors").withIndex("by_projectId_and_active", (q) => q.eq("projectId", args.projectId).eq("active", true)).take(100);
-    const recentResults = await ctx.db.query("evaluationResults").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).order("desc").take(500);
-    const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(100);
-    const evaluatorNames = new Map(evaluators.map((item) => [item._id, item.name]));
-    for (const monitor of monitors) {
-      if (monitor.evaluatorId && monitor.evaluatorId !== args.evaluatorId) continue;
-      const windowStart = now - monitor.windowMinutes * 60_000;
-      const matching = recentResults.filter((item) => item.createdAt >= windowStart && (!monitor.evaluatorId || item.evaluatorId === monitor.evaluatorId) && (!monitor.scoreName || evaluatorNames.get(item.evaluatorId) === monitor.scoreName));
-      if (matching.length < monitor.minSamples) continue;
-      const failedCount = matching.filter((item) => item.status === "failed" || item.status === "error").length;
-      const numericValues = matching.map((item) => typeof item.value === "number" ? item.value : null).filter((value): value is number => value !== null);
-      const measured = monitor.aggregation === "failure_rate" ? failedCount / matching.length : monitor.aggregation === "average" && numericValues.length ? numericValues.reduce((sum, value) => sum + value, 0) / numericValues.length : monitor.aggregation === "count" ? failedCount : failedCount / matching.length;
-      const breached = monitor.aggregation === "count" ? measured >= monitor.threshold : monitor.aggregation === "average" ? measured <= monitor.threshold : measured >= monitor.threshold;
-      const prior = await ctx.db.query("evaluationMonitorState").withIndex("by_monitorId", (q) => q.eq("monitorId", monitor._id)).first();
-      const stateId = prior?._id ?? await ctx.db.insert("evaluationMonitorState", { projectId: args.projectId, monitorId: monitor._id, breached, measured, sampleCount: matching.length, updatedAt: now });
-      await ctx.db.replace(stateId, { projectId: args.projectId, monitorId: monitor._id, breached, measured, sampleCount: matching.length, updatedAt: now });
-      const recoveryThreshold = monitor.recoveryThreshold ?? monitor.threshold;
-      const recovered = monitor.aggregation === "average" ? measured >= recoveryThreshold : measured <= recoveryThreshold;
-      if (!breached || recovered) {
-        if (recovered && breached) await ctx.db.patch(stateId, { breached: false, measured, sampleCount: matching.length, updatedAt: now });
-        if (prior?.breached && recovered) {
-          const alert = { projectId: args.projectId, runId: `eval-monitor-recovery:${monitor._id}:${now}`, type: "evaluation_monitor_recovery", message: `${monitor.name} recovered at ${measured.toFixed(3)} with ${matching.length} samples.`, triggeredAt: new Date(now).toISOString() };
-          await ctx.db.insert("alerts", alert);
-          notifications.push(alert);
-        }
-        continue;
-      }
-      const bucket = Math.floor(now / (monitor.windowMinutes * 60_000));
-      const runId = `eval-monitor:${monitor._id}:${bucket}`;
-      const existingAlert = await ctx.db.query("alerts").withIndex("by_runId", (q) => q.eq("runId", runId)).first();
-      if (!existingAlert) {
-        const alert = { projectId: args.projectId, runId, type: "evaluation_monitor", message: `${monitor.name} crossed ${monitor.threshold} with ${matching.length} samples (${measured.toFixed(3)}).`, triggeredAt: new Date(now).toISOString() };
-        await ctx.db.insert("alerts", alert);
-        notifications.push(alert);
-      }
-    }
-    return { resultId, alerts: notifications };
+    // The check reads every recent score, so it runs apart from the save. Inside it, scores saved at the same moment would
+    // collide, and one that ran out of tries would be stored as a check that broke.
+    if ((await monitorsFor(ctx, args.projectId, args.evaluatorId)).length) await ctx.scheduler.runAfter(0, internal.evaluationEngine.checkMonitors, { projectId: args.projectId, evaluatorId: args.evaluatorId });
+    return { resultId };
   },
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { retiredModelNote } from "@/lib/retired-models";
 import { callCost, getModel } from "@/lib/tools/models";
 import { modelWhatIf } from "./trace-model-what-if";
 
@@ -13,6 +14,12 @@ describe("modelWhatIf", () => {
     expect(rows[0].costUsd).toBeCloseTo(callCost(rows[0].model, 20_000, 4_000), 10);
     expect(rows.map((r) => r.costUsd)).toEqual([...rows.map((r) => r.costUsd)].sort((a, b) => a - b));
     expect(rows[0].savingsUsd).toBeCloseTo(currentUsd - rows[0].costUsd, 10);
+  });
+
+  it("never offers a retired model", () => {
+    const offered = modelWhatIf([call], 20).rows.map((row) => row.model.id);
+    expect(offered).toContain("gpt-6-luna");
+    expect(offered.filter((id) => retiredModelNote(id))).toEqual([]);
   });
 
   it("leaves out unknown models and counts them, and offers nothing when already cheapest", () => {

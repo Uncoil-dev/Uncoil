@@ -1,13 +1,30 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ConnectionCheck, probeFailureMessage } from "./connection-check";
+import { ConnectionCheck, OutageNotice, probeFailureMessage, readCloudHealth } from "./connection-check";
 
 describe("ConnectionCheck", () => {
   // A live region is only read out reliably when it is on the page before its text changes.
   it("has a status region for the test span result before any span is sent", () => {
     const html = renderToStaticMarkup(createElement(ConnectionCheck, { apiKey: "", projectReady: "pass", elapsed: 0, probeState: "idle", onProbeState: () => {} }));
     expect(html).toMatch(/role="status"/);
+  });
+});
+
+describe("when Uncoil itself is down", () => {
+  const notice = async (answer: () => Promise<Response>) =>
+    renderToStaticMarkup(createElement(OutageNotice, { health: await readCloudHealth(answer) }));
+
+  it("says the problem is ours when the health check answers with an error", async () => {
+    expect(await notice(async () => new Response("{}", { status: 503 }))).toContain("on our side");
+  });
+
+  it("stays quiet when Uncoil is up", async () => {
+    expect(await notice(async () => new Response("{}", { status: 200 }))).not.toContain("problem");
+  });
+
+  it("does not blame Uncoil when the browser could not reach it at all", async () => {
+    expect(await notice(async () => { throw new TypeError("Failed to fetch"); })).not.toContain("problem");
   });
 });
 

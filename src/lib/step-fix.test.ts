@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actionableFailures, laterSuccessAfterUncertain, recoveredFailures } from "./step-fix.ts";
+import { actionableFailures, laterSuccessAfterUncertain, recoveredFailures, runEndedWell } from "./step-fix.ts";
 
 const step = (spanId: string, at: number, extra: Record<string, string> = {}) => ({ spanId, spanType: "tool_call", toolName: "Bash", input: "command", createdAt: new Date(at * 1000).toISOString(), errorType: "", ...extra });
 
@@ -147,4 +147,12 @@ test("recovery is still proven for model calls and for writes the service reject
   const rejected = step("a", 1, { toolName: "issue_refund", input: '{"order":"A1"}', errorType: "tool_error", errorMessage: "400 invalid amount" });
   assert.deepEqual([...recoveredFailures([rejected, step("b", 2, { toolName: "issue_refund", input: '{"order":"A1"}' })])], ["a"]);
   assert.deepEqual([...laterSuccessAfterUncertain([rejected, step("b", 2, { toolName: "issue_refund", input: '{"order":"A1"}' })])], []);
+});
+
+test("runEndedWell goes by the closing step that ends last", () => {
+  const at = (spanType: string, second: number, latencyMs = 0) => ({ spanType, createdAt: new Date(second * 1000).toISOString(), latencyMs });
+  assert.equal(runEndedWell([at("llm", 1), at("llm", 2), at("run_end", 0, 3000)]), true);
+  assert.equal(runEndedWell([at("run_end", 0, 1000), at("error", 0, 3000)]), false);
+  assert.equal(runEndedWell([at("error", 1, 1000), at("run_end", 0, 5000)]), true);
+  assert.equal(runEndedWell([at("llm", 1)]), false);
 });

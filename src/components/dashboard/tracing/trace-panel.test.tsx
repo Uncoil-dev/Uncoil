@@ -119,6 +119,25 @@ describe("TracePanel navigation", () => {
     }
   });
 
+  it("does not call a run failed when a retry finished it but no input was recorded", () => {
+    const steps = (closing: string) => [
+      { spanId: "root", parentSpanId: "", spanType: closing, createdAt: "2026-01-01 00:00:00.000", latencyMs: 600, costUsd: 0, toolName: "generate" },
+      { spanId: "a", parentSpanId: "root", spanType: "llm", createdAt: "2026-01-01 00:00:00.000", latencyMs: 300, costUsd: 0.02, toolName: "model call", errorType: "ModelError", metadata: '{"contentRecorded":false}' },
+      { spanId: "b", parentSpanId: "root", spanType: "llm", createdAt: "2026-01-01 00:00:00.300", latencyMs: 300, costUsd: 0.03, toolName: "model call", metadata: '{"contentRecorded":false}' },
+    ];
+    const label = (runId: string, closing: string) => {
+      rememberSpans("p1", runId, steps(closing));
+      const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId, summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+      return html.match(/<div role="status"[^>]*><span [^>]*>([^<]*)</)?.[1];
+    };
+    try {
+      expect(label("run_recovered", "run_end")).toBe("1 failed step");
+      expect(label("run_failed", "error")).toMatch(/^Failed/);
+    } finally {
+      clearPrefetchedSpans();
+    }
+  });
+
   it("keeps the What if dropdown inside the viewport on phones", () => {
     rememberSpans("p1", "run_whatif", [{
       spanId: "s1", parentSpanId: "", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 100,

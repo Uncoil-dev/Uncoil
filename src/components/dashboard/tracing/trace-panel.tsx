@@ -25,7 +25,7 @@ import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-pref
 import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
-import { actionableFailures, failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures } from "@/lib/step-fix";
+import { actionableFailures, failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures, runEndedWell } from "@/lib/step-fix";
 import { FixBox, type StepFixActions } from "./fix-box";
 import { RunInvestigationPanel, StaticRunInvestigation } from "./run-investigation";
 import { useFeedback } from "./feedback";
@@ -440,6 +440,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const problemId = problem?.spanId ?? null;
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
+  // Without recorded inputs no single step can be proven retried, but the run itself still got past the failure.
+  const finishedAnyway = useMemo(() => firstReason === "error" && runEndedWell((spans ?? []).map((span) => ({ ...span, createdAt: toIso(span.createdAt) }))), [spans, firstReason]);
+  const tone = finishedAnyway ? "text-[#E6E9EE]" : "text-[#FFB4B4]";
+  const button = `${tone} ${finishedAnyway ? "border-[#262C35] hover:bg-[#1A1F27]" : "border-[#5A2A2A] hover:bg-[#2A1719]"}`;
   // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
   const { fixLinks, fixText, fixStepId, promptSpans, fixRepo } = useMemo(() => {
     const none = { fixLinks: [], fixText: "", fixStepId: null, promptSpans: [] as FixPromptSpan[], fixRepo: undefined as string | undefined };
@@ -599,7 +603,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         ) : null}
         {spans ? <span>{spans.length} step{spans.length === 1 ? "" : "s"}</span> : null}
         {deadEnds ? <span title="Tool calls that succeeded but returned nothing">{deadEnds} empty tool result{deadEnds === 1 ? "" : "s"}</span> : null}
-        {counts.error ? <button type="button" onClick={jumpToError} className="rounded bg-[#3A1C1F] px-1.5 py-0.5 text-[#FF8A8A] hover:bg-[#4A2226] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">{counts.error} error{counts.error === 1 ? "" : "s"} · jump</button> : null}
+        {counts.error ? <button type="button" onClick={jumpToError} className={`rounded px-1.5 py-0.5 ${finishedAnyway ? "bg-[#2A2616] text-[#F4D44D] hover:bg-[#3A341C]" : "bg-[#3A1C1F] text-[#FF8A8A] hover:bg-[#4A2226]"} max-sm:inline-flex max-sm:min-h-10 max-sm:items-center`}>{finishedAnyway ? STATUS_LABELS.failedSteps(counts.error) : `${counts.error} error${counts.error === 1 ? "" : "s"}`} · jump</button> : null}
         {loop ? (
           <button type="button" onClick={() => jumpToStep(loop.spanIds[0])} title={`${loop.toolName} was called ${loop.count} times with the same input and result`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">
             Looped x{loop.count} · {loop.toolName}
@@ -636,19 +640,19 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       </div>
 
       {firstError ? (
-        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#5A2A2A] bg-[#1E1314] px-3 py-2 text-xs [overflow-wrap:anywhere]">
-          <span className="rounded bg-[#3A1C1F] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#FF8A8A]">{firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
-          <span className="font-medium text-[#FFB4B4]">{spanName(firstError)}</span>
-          {firstError.errorType ? <span className="font-mono text-[#FF8A8A]">{firstError.errorType}</span> : null}
-          {firstError.errorMessage ? <span className="min-w-0 flex-1 truncate text-[#E6C3C3] max-sm:basis-full max-sm:whitespace-normal max-sm:break-words" title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
-          <button type="button" onClick={jumpToError} disabled={selectedId === problemId} className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] disabled:opacity-50 max-sm:h-10">{selectedId === problemId ? "Showing" : firstReason === "error" ? "Show failing step" : "Show first problem"}</button>
+        <div role="status" className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2 text-xs [overflow-wrap:anywhere] ${finishedAnyway ? "border-[#262C35] bg-[#12151A]" : "border-[#5A2A2A] bg-[#1E1314]"}`}>
+          <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide ${finishedAnyway ? "bg-[#2A2616] text-[#F4D44D]" : "bg-[#3A1C1F] text-[#FF8A8A]"}`}>{finishedAnyway ? STATUS_LABELS.failedSteps(counts.error) : firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
+          <span className={`font-medium ${tone}`}>{spanName(firstError)}</span>
+          {firstError.errorType ? <span className={`font-mono ${finishedAnyway ? "text-[#AEB5C0]" : "text-[#FF8A8A]"}`}>{firstError.errorType}</span> : null}
+          {firstError.errorMessage ? <span className={`min-w-0 flex-1 truncate max-sm:basis-full max-sm:whitespace-normal max-sm:break-words ${finishedAnyway ? "text-[#AEB5C0]" : "text-[#E6C3C3]"}`} title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
+          <button type="button" onClick={jumpToError} disabled={selectedId === problemId} className={`h-6 rounded-md border px-2 ${button} disabled:opacity-50 max-sm:h-10`}>{selectedId === problemId ? "Showing" : firstReason === "error" ? "Show failing step" : "Show first problem"}</button>
           {fixLinks.map((link) => (
             <a key={link.id} href={link.href} title="Opens the app with a prompt about this failure typed in. Secrets stay redacted; nothing runs until you press Enter."
-              className="flex h-6 items-center rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] max-sm:h-10">{link.label}</a>
+              className={`flex h-6 items-center rounded-md border px-2 ${button} max-sm:h-10`}>{link.label}</a>
           ))}
           {fixText ? (
             <button type="button" title="Copies the same prompt, for any coding agent or when the app link does nothing." onClick={() => void copyWithFlag(fixText, setFixCopied)}
-              className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] max-sm:h-10 max-sm:min-h-10">{fixCopied ? "Copied" : "Copy fix prompt"}</button>
+              className={`h-6 rounded-md border px-2 ${button} max-sm:h-10 max-sm:min-h-10`}>{fixCopied ? "Copied" : "Copy fix prompt"}</button>
           ) : null}
         </div>
       ) : null}

@@ -8,7 +8,8 @@ import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
 import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
-import { DEMO_CLASSIFY_PROMPT, DEMO_FALLBACK_PROMPT, demoGroupId, demoPromptVersion, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
+import { DEMO_CLASSIFY_PROMPT, DEMO_FALLBACK_PROMPT, demoGroupId, demoPromptVersion, demoRunFailed, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
+import { DEMO_RETRY_RUN_ID } from "./retry-run";
 import { agentRows, agentTableRange } from "@/lib/agent-table";
 import { dailyFailureDigest, dailyWindows, summarizeDay } from "@/lib/daily-failures";
 
@@ -63,7 +64,7 @@ export function demoFilter(filters: TraceListFilters, ownFacet?: FacetKey, nowMs
     const { runVersion } = demoVersionRuns(inRange);
     runs = runs.filter((run) => runVersion.get(run.runId)?.id === filters.version);
   }
-  if (filters.status === "error") runs = runs.filter((run) => run.errorCount > 0);
+  if (filters.status === "error") runs = runs.filter(demoRunFailed);
   if (filters.status === "healthy") runs = runs.filter((run) => run.errorCount === 0);
   if (filters.minLatencyMs !== undefined) runs = runs.filter((run) => run.durationMs >= filters.minLatencyMs!);
   if (filters.maxLatencyMs !== undefined) runs = runs.filter((run) => run.durationMs <= filters.maxLatencyMs!);
@@ -85,7 +86,7 @@ const TEXT_EXTRAS = ["firstErrorType", "firstErrorMessage"] as const;
 function sortValue(run: DemoRun, sort: string): number | string {
   switch (sort) {
     case "lastSeen": return run.startMs + run.durationMs;
-    case "status": return run.errorCount > 0 ? 1 : 0;
+    case "status": return demoRunFailed(run) ? 1 : 0;
     case "name": return run.traceName;
     case "traceId": return run.runId;
     case "input": return run.input.toLowerCase();
@@ -127,7 +128,7 @@ export function demoList(runs: DemoRun[], filters: TraceListFilters, options: { 
   const rows = sorted.slice(page * pageSize, page * pageSize + pageSize).map((run) => {
     const row: Record<string, unknown> = {
       runId: run.runId, traceName: run.traceName, startedAt: stamp(run.startMs), lastSeenAt: stamp(run.startMs + run.durationMs), durationMs: run.durationMs,
-      spanCount: run.spanCount, errorCount: run.errorCount, totalCostUsd: run.totalCostUsd, inputTokens: run.inputTokens, outputTokens: run.outputTokens,
+      spanCount: run.spanCount, errorCount: run.errorCount, recovered: run.recovered ? 1 : 0, totalCostUsd: run.totalCostUsd, inputTokens: run.inputTokens, outputTokens: run.outputTokens,
       modelId: run.modelId, endUserId: run.endUserId, sessionId: run.sessionId, environment: run.environment, release: run.release, tags: run.tags,
       inputPreview: run.input.slice(0, 280), outputPreview: run.output.slice(0, 280),
     };
@@ -166,7 +167,7 @@ export function demoHistogram(runs: DemoRun[], filters: TraceListFilters) {
     groups.set(key, list);
   }
   const buckets = [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([key, list]): HistogramBucket => ({
-    bucket: stamp(key), traces: list.length, errors: list.filter((run) => run.errorCount > 0).length,
+    bucket: stamp(key), traces: list.length, errors: list.filter(demoRunFailed).length,
     costUsd: list.reduce((sum, run) => sum + run.totalCostUsd, 0), tokens: list.reduce((sum, run) => sum + tokens(run), 0),
     p50DurationMs: percentile(list.map((run) => run.durationMs), 0.5), p95DurationMs: percentile(list.map((run) => run.durationMs), 0.95),
   }));
@@ -176,7 +177,7 @@ export function demoHistogram(runs: DemoRun[], filters: TraceListFilters) {
 export function demoStats(runs: DemoRun[]): TraceStats {
   const durations = runs.map((run) => run.durationMs);
   return {
-    traces: runs.length, recovered: 0, runningTraces: 0, errors: runs.filter((run) => run.errorCount > 0).length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95), p99DurationMs: percentile(durations, 0.99),
+    traces: runs.length, recovered: runs.filter((run) => run.recovered).length, runningTraces: 0, errors: runs.filter(demoRunFailed).length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95), p99DurationMs: percentile(durations, 0.99),
     totalCostUsd: runs.reduce((sum, run) => sum + run.totalCostUsd, 0), inputTokens: runs.reduce((sum, run) => sum + run.inputTokens, 0), outputTokens: runs.reduce((sum, run) => sum + run.outputTokens, 0),
   };
 }
@@ -195,21 +196,22 @@ export function demoFacets(filters: TraceListFilters, nowMs = Date.now()): Facet
 }
 
 export function demoErrorGroups(runs: DemoRun[]) {
-  const groups = new Map<string, ErrorGroup & { runs: Set<string>; people: Set<string>; sightings: Array<{ release: string; at: string }> }>();
+  const groups = new Map<string, ErrorGroup & { runs: Set<string>; recovered: Set<string>; people: Set<string>; sightings: Array<{ release: string; at: string }> }>();
   for (const run of runs) {
     for (const error of run.errors) {
       const id = demoGroupId(error.tool, error.type, error.message);
-      const group = groups.get(id) ?? { id, tool: error.tool, errorType: error.type, message: error.message, sample: error.sample, count: 0, traces: 0, firstSeen: stamp(run.startMs), lastSeen: stamp(run.startMs), users: 0, sampleRunId: run.runId, runs: new Set<string>(), people: new Set<string>(), sightings: [] };
+      const group = groups.get(id) ?? { id, tool: error.tool, errorType: error.type, message: error.message, sample: error.sample, count: 0, traces: 0, firstSeen: stamp(run.startMs), lastSeen: stamp(run.startMs), users: 0, sampleRunId: run.runId, runs: new Set<string>(), recovered: new Set<string>(), people: new Set<string>(), sightings: [] };
       group.count++;
       group.sightings.push({ release: run.release, at: stamp(run.startMs) });
       group.runs.add(run.runId);
+      if (run.recovered) group.recovered.add(run.runId);
       if (run.endUserId) group.people.add(run.endUserId);
       if (stamp(run.startMs) < group.firstSeen) group.firstSeen = stamp(run.startMs);
       if (stamp(run.startMs) > group.lastSeen) { group.lastSeen = stamp(run.startMs); group.sampleRunId = run.runId; }
       groups.set(id, group);
     }
   }
-  const sorted = [...groups.values()].map(({ runs: set, people, sightings, ...group }) => ({ ...group, ...groupReleases(sightings), traces: set.size, users: people.size })).sort((a, b) => b.count - a.count || b.traces - a.traces || a.id.localeCompare(b.id));
+  const sorted = [...groups.values()].map(({ runs: set, recovered, people, sightings, ...group }) => ({ ...group, ...groupReleases(sightings), traces: set.size, recoveredTraces: recovered.size, users: people.size })).sort((a, b) => b.count - a.count || b.traces - a.traces || a.id.localeCompare(b.id));
   return { total: sorted.length, groups: sorted.slice(0, 20) };
 }
 
@@ -248,7 +250,7 @@ export function demoPaths(runs: DemoRun[]) {
     const newest = members.reduce((best, run) => run.startMs > best.startMs ? run : best);
     return {
       id: path.id, agent: newest.traceName, steps: path.path, truncated: path.truncated, runs: members.length, share: members.length / counted,
-      successRate: members.filter((run) => run.errorCount === 0).length / members.length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95),
+      successRate: members.filter((run) => !demoRunFailed(run)).length / members.length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95),
       avgCostUsd: cost / members.length, totalCostUsd: cost, sampleRunId: newest.runId,
     };
   });
@@ -266,6 +268,12 @@ function demoRunPrompts(run: DemoRun) {
 }
 function runPrompts(run: DemoRun) {
   const steps = demoSteps(run).filter((span) => span.parentSpanId);
+  if (run.runId === DEMO_RETRY_RUN_ID) {
+    return steps.filter((span) => span.modelId).map((span) => {
+      const text = (JSON.parse(span.input) as Array<{ content: string }>)[0]!.content;
+      return { id: demoGroupId(run.traceName, "prompt", text), step: span.modelId, preview: text.slice(0, 240) };
+    });
+  }
   return steps.flatMap((span, index) => {
     if (span.spanType !== "llm") return [];
     const text = index === 0 && span.modelId === "gpt-4.1-mini" ? DEMO_CLASSIFY_PROMPT
@@ -339,7 +347,7 @@ export function demoVersions(rangeRuns: DemoRun[], runs: DemoRun[]): AgentVersio
       return {
         id, number: index + 1, startedAt: new Date(Math.floor(startMs / 1000) * 1000).toISOString(),
         prompts: (changes.get(agent)!.get(startMs) ?? []).map(({ id: promptId, step, preview }) => ({ id: promptId, step, preview })).sort((a, b) => a.step.localeCompare(b.step) || a.id.localeCompare(b.id)),
-        runs: group.length, successRate: group.length ? group.filter((run) => run.errorCount === 0).length / group.length : 0,
+        runs: group.length, successRate: group.length ? group.filter((run) => !demoRunFailed(run)).length / group.length : 0,
         p50DurationMs: group.length ? percentile(group.map((run) => run.durationMs), 0.5) : 0,
         avgCostUsd: group.length ? group.reduce((sum, run) => sum + run.totalCostUsd, 0) / group.length : 0, sampleRunId: newest?.runId ?? "",
       };
@@ -356,14 +364,14 @@ const DEMO_TOPIC_NAMES: Array<[RegExp, string]> = [
   [/csv/, "Export data"], [/two-factor/, "Two-factor sign in"], [/monthly limit/, "Monthly limit"], [/slack/, "Connect Slack"], [/key is invalid/, "Invalid API key"],
   [/resetting my password/, "Sign-in problem"], [/shipping address/, "Change address"], [/cancel my subscription/, "Cancel subscription"], [/charged after cancelling/, "Charged after cancelling"],
   [/speak to a person|third time/, "Talk to a person"], [/answer was wrong/, "Wrong answer"], [/outage credit/, "Outage credit"],
-  [/first trace/, "Send a first trace"], [/which sdk/, "Pick an SDK"], [/api key/, "Where to put the key"], [/first run shows/, "First run delay"],
+  [/first trace/, "Send a first trace"], [/which sdk/, "Pick an SDK"], [/api key/, "Where to put the key"], [/first run shows/, "First run delay"], [/open support tickets/, "Ticket report"],
 ];
 
 /** Topics of the demo runs, grouped by what each run was asked to do. */
 export function demoTopics(runs: DemoRun[]) {
   const traces = [...runs].sort((a, b) => b.startMs - a.startMs).slice(0, TOPIC_TRACE_LIMIT);
   const inputs = new Map(traces.map((run) => [run.runId, run.input.toLowerCase()]));
-  const grouped = groupTraceTopics(traces.map((run) => ({ runId: run.runId, input: run.input, hasError: run.errorCount > 0, timedOut: run.timeouts > 0 })));
+  const grouped = groupTraceTopics(traces.map((run) => ({ runId: run.runId, input: run.input, hasError: demoRunFailed(run), timedOut: run.timeouts > 0 })));
   const topics = grouped.topics.map((topic) => {
     const votes = new Map<string, number>();
     for (const runId of topic.runIds) {
@@ -384,7 +392,7 @@ export function demoActivity(filters: TraceListFilters, timeZone: string, nowMs 
   for (const run of demoFilter({ ...filters, fromMs: nowMs - 371 * 86_400_000, toMs: nowMs }, undefined, nowMs)) {
     const day = format.format(run.startMs);
     const entry = days.get(day) ?? { day, traces: 0, errors: 0, costUsd: 0 };
-    entry.traces++; entry.errors += run.errorCount > 0 ? 1 : 0; entry.costUsd += run.totalCostUsd;
+    entry.traces++; entry.errors += demoRunFailed(run) ? 1 : 0; entry.costUsd += run.totalCostUsd;
     days.set(day, entry);
   }
   return [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
@@ -415,10 +423,10 @@ export function demoSummary(days: number, nowMs = Date.now()) {
       models.set(model, entry);
     }
     const name = names.get(run.traceName) ?? { name: run.traceName, traces: 0, errors: 0, costUsd: 0, p95: [] };
-    name.traces++; name.errors += run.errorCount > 0 ? 1 : 0; name.costUsd += run.totalCostUsd; name.p95.push(run.durationMs); names.set(run.traceName, name);
+    name.traces++; name.errors += demoRunFailed(run) ? 1 : 0; name.costUsd += run.totalCostUsd; name.p95.push(run.durationMs); names.set(run.traceName, name);
     if (run.environment === "production") {
       const release = releases.get(run.release) ?? { release: run.release, traces: 0, errors: 0, costUsd: 0, durations: [], first: run.startMs };
-      release.traces++; release.errors += run.errorCount > 0 ? 1 : 0; release.costUsd += run.totalCostUsd; release.durations.push(run.durationMs); release.first = Math.min(release.first, run.startMs); releases.set(run.release, release);
+      release.traces++; release.errors += demoRunFailed(run) ? 1 : 0; release.costUsd += run.totalCostUsd; release.durations.push(run.durationMs); release.first = Math.min(release.first, run.startMs); releases.set(run.release, release);
     }
     const user = users.get(run.endUserId) ?? { user: run.endUserId, traces: 0, costUsd: 0 };
     user.traces++; user.costUsd += run.totalCostUsd; users.set(run.endUserId, user);
@@ -428,9 +436,9 @@ export function demoSummary(days: number, nowMs = Date.now()) {
     }
     const day = stamp(Math.floor(run.startMs / 86_400_000) * 86_400_000).slice(0, 10);
     const bucket = daily.get(day) ?? { day, costUsd: 0, traces: 0, errors: 0 };
-    bucket.costUsd += run.totalCostUsd; bucket.traces++; bucket.errors += run.errorCount > 0 ? 1 : 0; daily.set(day, bucket);
+    bucket.costUsd += run.totalCostUsd; bucket.traces++; bucket.errors += demoRunFailed(run) ? 1 : 0; daily.set(day, bucket);
   }
-  const failed = [...current].filter((run) => run.errorCount > 0).slice(-6).reverse();
+  const failed = [...current].filter(demoRunFailed).slice(-6).reverse();
   return {
     days, stats: demoStats(current), previous: demoStats(before), histogram: demoHistogram(current, filters), errorGroups: demoErrorGroups(current),
     models: [...models.values()].sort((a, b) => b.costUsd - a.costUsd),
@@ -465,7 +473,7 @@ function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "
     const cost = new Map<string, number>();
     for (const run of runs) cost.set(run.modelId, (cost.get(run.modelId) ?? 0) + run.totalCostUsd);
     return {
-      id, runs: runs.length, spanCount: runs.reduce((sum, run) => sum + run.spanCount, 0), failedRuns: runs.filter((run) => run.errorCount > 0).length,
+      id, runs: runs.length, spanCount: runs.reduce((sum, run) => sum + run.spanCount, 0), failedRuns: runs.filter(demoRunFailed).length,
       totalCostUsd: runs.reduce((sum, run) => sum + run.totalCostUsd, 0), inputTokens: runs.reduce((sum, run) => sum + run.inputTokens, 0), outputTokens: runs.reduce((sum, run) => sum + run.outputTokens, 0),
       firstSeenAt: stamp(first), lastSeenAt: stamp(last), spanSeconds: Math.round((last - first) / 1000), others: others.size, other: runs[0][otherKey],
       environment: runs[0].environment, topModel: [...cost.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "",
@@ -519,7 +527,7 @@ export function demoGroupDetail(kind: GroupKind, id: string, nowMs = Date.now())
   const siblings = new Map<string, { id: string; runs: number; failedRuns: number; totalCostUsd: number; lastMs: number }>();
   for (const run of runs) {
     const entry = siblings.get(run[otherKey]) ?? { id: run[otherKey], runs: 0, failedRuns: 0, totalCostUsd: 0, lastMs: 0 };
-    entry.runs++; entry.failedRuns += run.errorCount > 0 ? 1 : 0; entry.totalCostUsd += run.totalCostUsd; entry.lastMs = Math.max(entry.lastMs, run.startMs); siblings.set(entry.id, entry);
+    entry.runs++; entry.failedRuns += demoRunFailed(run) ? 1 : 0; entry.totalCostUsd += run.totalCostUsd; entry.lastMs = Math.max(entry.lastMs, run.startMs); siblings.set(entry.id, entry);
   }
   return { row, siblings: [...siblings.values()].sort((a, b) => b.lastMs - a.lastMs).slice(0, 25).map(({ lastMs, ...rest }) => ({ ...rest, lastSeenAt: stamp(lastMs) })) };
 }
@@ -568,5 +576,5 @@ export function demoDailyFailures(nowMs = Date.now()) {
 /** The demo project's agents over the last 7 days, worked out like the live table. */
 export function demoAgentTable(nowMs = Date.now()) {
   const { fromMs, toMs } = agentTableRange(nowMs);
-  return agentRows(demoRuns(nowMs).filter((run) => run.startMs >= fromMs && run.startMs <= toMs));
+  return agentRows(demoRuns(nowMs).filter((run) => run.startMs >= fromMs && run.startMs <= toMs).map((run) => ({ ...run, errorCount: demoRunFailed(run) ? run.errorCount : 0 })));
 }

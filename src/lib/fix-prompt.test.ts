@@ -334,7 +334,7 @@ describe("fixAgentLinks", () => {
       const text = decode(link.href);
       expect(text).toContain("HTTPError: 404 Not Found for /v1/docs/refunds");
       expect(text).toContain(target.url);
-      expect(text).toContain("get_run with this run id returns the run's totals and any failing steps");
+      expect(text).toContain("get_run with this run id lists the run's steps in order");
       expect(text).not.toContain(FAKE_KEY);
     }
   });
@@ -368,8 +368,9 @@ describe("fixPromptText", () => {
     const text = fixPromptText("Fix the timeout.", { runId: "run_1", url: "https://example.test/run_1" });
     expect(text.startsWith("Fix the timeout.")).toBe(true);
     expect(text).toContain("## The run in Uncoil\nhttps://example.test/run_1\nRun id: run_1\n");
-    // get_run lists failing steps only, so the prompt must not promise every step.
-    expect(text).toContain("not the other steps");
+    // get_run lists every step with the id get_span needs, so the prompt must not say it returns failing steps only.
+    expect(text).toContain("lists the run's steps in order, each with its step id, and marks the failed ones");
+    expect(text).not.toContain("not the other steps");
   });
 });
 
@@ -486,7 +487,7 @@ describe("How to check the fix", () => {
 
   it("replays a plain tool error with the step named, then points at a fix note and a check that work in any project", () => {
     const check = checkOf(buildFixPrompt(run)!);
-    expect(check).toContain("confirm search_docs no longer fails");
+    expect(check).toContain("Check that search_docs no longer fails and that the run now does what was asked");
     expect(check).toMatch(/npx @uncoil\.dev\/sdk fix <run id>.*call `check_fix`/);
     expect(check).not.toContain("Check fix");
     expect(check).not.toContain("did not go through");

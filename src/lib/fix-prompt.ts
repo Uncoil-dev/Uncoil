@@ -86,7 +86,7 @@ function howToCheck(failing: FixPromptSpan, loopSentence: boolean, ruleCheck?: s
   }
   if (loopSentence) lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
   if (ruleCheck) lines.push(clean(ruleCheck));
-  else if (!loopSentence) lines.push(`Repeat the same request with every call that changes data mocked, and confirm ${name} no longer fails.`);
+  else if (!loopSentence) lines.push(`Repeat the same request with every call that changes data mocked. Check that ${name} no longer fails and that the run now does what was asked: skipping ${name} would also hide the error.`);
   lines.push(`When the fix is live, save a note with the run id below: \`npx @uncoil.dev/sdk fix <run id> "what you changed"\`. This works in Python projects too. After ${RUNS_BEFORE_VERDICT} more runs, call \`check_fix\` with the same run id to compare the runs before and after it. It is one of the Uncoil trace tools: https://www.uncoil.dev/docs/coding-agent-trace-tool`);
   return lines.map((line) => `- ${line}`).join("\n");
 }
@@ -291,7 +291,7 @@ export function fixPromptText(prompt: string, run: { runId: string; url: string 
 
 // Says only what the MCP tools in src/app/(frontend)/api/mcp/route.ts return. Keep the two in step.
 const runSection = (run: { runId: string; url: string }) =>
-  `\n\n## The run in Uncoil\n${runUrlLabel(run.url)}\nRun id: ${runIdLabel(run.runId)}\nIf the Uncoil MCP tools are connected, get_run with this run id returns the run's totals and any failing steps (up to 5), not the other steps. get_span with this run id and a step id returns one step's input and output, each cut at 8 KB.`;
+  `\n\n## The run in Uncoil\n${runUrlLabel(run.url)}\nRun id: ${runIdLabel(run.runId)}\nIf the Uncoil MCP tools are connected, get_run with this run id lists the run's steps in order, each with its step id, and marks the failed ones. get_span with this run id and a step id returns that step's input and output, each cut at 8 KB.`;
 
 // The run id and address are trace-adjacent text too: one line, scrubbed and bounded, so neither can forge a heading.
 const runIdLabel = (runId: string) => sanitizePromptLabel(runId, 120);

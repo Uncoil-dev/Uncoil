@@ -97,7 +97,7 @@ function capture(obs: Observation, value: Value, partial = "") {
 }
 /** Settings of one observed call. */
 type CallSettings = {
-  /** Keep the usage chunk that was only asked for to count tokens away from the caller. */
+  /** Keep the usage that only Uncoil asked for, to count tokens, away from the app. An app that reads `choices[0]` of every chunk would crash on it. */
   hideUsage?: boolean;
   /** Aborted when the caller stopped the request, so its rejection counts as cancelled and not as a failure. */
   signal?: AbortSignal;
@@ -123,75 +123,172 @@ function observeStream<T extends object>(
     emitter.on("abort", () => obs.finish(text, undefined, true));
     return stream;
   }
+  // Not a generator: `return()` on one waits for the read in progress, and does nothing before the first read.
+  const follow = (source: AsyncIterator<Value>): AsyncIterableIterator<Value> => ({
+    async next() {
+      try {
+        for (;;) {
+          const read = await source.next();
+          if (read.done) {
+            // The OpenAI SDK ends iteration quietly when the request is aborted.
+            obs.finish(text, undefined, Boolean((stream as Value).controller?.signal?.aborted));
+            return read;
+          }
+          collect(read.value);
+          if (!settings.hideUsage || !onlyAskedByUs(read.value)) return read;
+        }
+      } catch (error) {
+        if (settings.signal?.aborted) obs.finish(text, undefined, true);
+        else obs.finish(text, error);
+        throw error;
+      }
+    },
+    async return(value) {
+      obs.finish(text, undefined, true);
+      return source.return ? source.return(value) : { value, done: true };
+    },
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+  });
+  const start = () => (stream as AsyncIterable<Value>)[Symbol.asyncIterator]();
+  // The stream of both provider SDKs is read through one of these, also by `tee()` and `toReadableStream()`. Which one depends
+  // on the version, and one can call the other, so the first that is used follows the stream.
+  const { iterator } = stream as Value;
+  if (typeof iterator === "function" && Object.isExtensible(stream)) {
+    const iterate = (stream as AsyncIterable<Value>)[Symbol.asyncIterator];
+    let followed = false;
+    const once = (read: () => AsyncIterator<Value>) => () => {
+      if (followed) return read.call(stream);
+      followed = true;
+      return follow(read.call(stream));
+    };
+    (stream as Value).iterator = once(iterator);
+    Object.defineProperty(stream, Symbol.asyncIterator, { value: once(iterate), configurable: true, writable: true });
+    return stream;
+  }
   return new Proxy(stream, {
     get(target, key) {
-      if (key === Symbol.asyncIterator)
-        return async function* () {
-          let complete = false;
-          try {
-            for await (const event of target as AsyncIterable<Value>) {
-              collect(event);
-              if (settings.hideUsage && "usage" in event) {
-                if (event.usage && event.choices?.length === 0) continue;
-                if (event.usage === null) delete event.usage;
-              }
-              yield event;
-            }
-            // The OpenAI SDK ends iteration quietly when the request is aborted.
-            complete = !(target as Value).controller?.signal?.aborted;
-          } catch (error) {
-            if (settings.signal?.aborted) obs.finish(text, undefined, true);
-            else obs.finish(text, error);
-            throw error;
-          } finally {
-            obs.finish(text, undefined, !complete);
-          }
-        };
+      if (key === Symbol.asyncIterator) return () => follow(start());
       const value = Reflect.get(target, key, target);
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
 }
 /**
+ * True for a chunk that is only there because Uncoil asked OpenAI for the token counts: it has the counts and no choices.
+ * With that option every other chunk says `usage: null`, which is taken out, so the app gets what it would get without Uncoil.
+ */
+function onlyAskedByUs(event: Value): boolean {
+  if (event?.usage === null) delete event.usage;
+  return Boolean(event?.usage) && Array.isArray(event.choices) && event.choices.length === 0;
+}
+/** The raw reply of a streamed chat call, without what is only there because Uncoil asked for the token counts. */
+function withoutAskedUsage(response: Response): Response {
+  if (typeof response?.body?.getReader !== "function") return response;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let pending = "";
+  const clean = (message: string) => {
+    const data = /^data:(.*)$/m.exec(message)?.[1];
+    if (!data?.includes('"usage"')) return message;
+    try {
+      const event: Value = JSON.parse(data);
+      const hadNull = event.usage === null;
+      if (onlyAskedByUs(event)) return "";
+      return hadNull ? message.replace(data, () => ` ${JSON.stringify(event)}`) : message;
+    } catch {
+      return message;
+    }
+  };
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      for (;;) {
+        const { done, value } = await reader.read();
+        pending += done ? decoder.decode() : decoder.decode(value, { stream: true });
+        // Messages end with an empty line. The last part may still be growing.
+        const parts = pending.split(/(?<=\r?\n\r?\n)/);
+        pending = done ? "" : parts.pop()!;
+        const out = parts.map(clean).join("");
+        if (out) controller.enqueue(encoder.encode(out));
+        if (done) return controller.close();
+        if (out) return;
+      }
+    },
+    cancel: (reason) => reader.cancel(reason),
+  }, { highWaterMark: 0 });
+  const cleaned = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  Object.defineProperty(cleaned, "url", { value: response.url, configurable: true });
+  return cleaned;
+}
+/**
  * Anthropic's message threads, and its tool runner on top of them, read a streamed reply from the raw response and not from
  * the stream the request returns. This follows the events in the body while they pass, at the reader's own pace.
  */
 function observeBody(response: Response, obs: Observation) {
-  const reader = response.body!.getReader();
+  const original: Value = response.body!;
   const decoder = new TextDecoder();
   let pending = "";
   let text = "";
   const follow = (chunk: Uint8Array) => {
-    const lines = (pending + decoder.decode(chunk, { stream: true })).split(/\r\n|\r|\n/);
-    pending = lines.pop()!;
-    for (const line of lines) {
-      if (!line.startsWith("data:")) continue;
-      const event: Value = JSON.parse(line.slice(5));
-      text = (text + capture(obs, event, text)).slice(0, 10000);
-      // Readers may let go of the body here, which is not a cancelled call.
-      if (event.type === "message_stop") obs.finish(text);
-    }
+    try {
+      const lines = (pending + decoder.decode(chunk, { stream: true })).split(/\r\n|\r|\n/);
+      pending = lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const event: Value = JSON.parse(line.slice(5));
+        text = (text + capture(obs, event, text)).slice(0, 10000);
+        // Readers may let go of the body here, which is not a cancelled call.
+        if (event.type === "message_stop") obs.finish(text);
+      }
+    } catch { /* An event this code cannot read must not break the reader. */ }
   };
+  const ended = () => obs.finish(text, new Error("The stream ended before the reply was complete"));
+  const cancelled = () => obs.finish(text, undefined, true);
+  const broke = (error: unknown) => ((error as Value)?.name === "AbortError" ? cancelled() : obs.finish(text, error));
+  // A custom fetch can answer with a Node stream, which is read by iterating it.
+  if (typeof original.getReader !== "function") {
+    const iterate = Symbol.asyncIterator as unknown as string;
+    const read = original[iterate].bind(original);
+    Object.defineProperty(original, Symbol.asyncIterator, {
+      configurable: true,
+      value: async function* () {
+        try {
+          for await (const chunk of { [Symbol.asyncIterator]: read }) {
+            follow(chunk);
+            yield chunk;
+          }
+          ended();
+        } catch (error) {
+          broke(error);
+          throw error;
+        } finally {
+          cancelled();
+        }
+      },
+    });
+    return;
+  }
+  const reader = original.getReader();
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       let read;
       try {
         read = await reader.read();
       } catch (error) {
-        const { name } = (error ?? {}) as Value;
-        if (name === "AbortError") obs.finish(text, undefined, true);
-        else obs.finish(text, error);
+        broke(error);
         return controller.error(error);
       }
       if (read.done) {
-        obs.finish(text, new Error("The stream ended before the reply was complete"));
+        ended();
         return controller.close();
       }
-      try { follow(read.value); } catch { /* An event this code cannot read must not break the reader. */ }
+      follow(read.value);
       controller.enqueue(read.value);
     },
     cancel(reason) {
-      obs.finish(text, undefined, true);
+      cancelled();
       return reader.cancel(reason);
     },
   }, { highWaterMark: 0 });
@@ -215,7 +312,9 @@ function observeResult(result: any, obs: Observation, provider: string, settings
 function observePromise(promise: any, obs: Observation, consume: (value: any) => any, settings: CallSettings): any {
   let parsed: Promise<any> | undefined;
   const fail = (error: unknown) => {
-    if (settings.signal?.aborted) obs.finish(undefined, undefined, true);
+    // Both provider SDKs reject with this error when the app stopped the request.
+    const stopped = settings.signal?.aborted || (error as Value)?.constructor?.name === "APIUserAbortError";
+    if (stopped) obs.finish(undefined, undefined, true);
     else obs.finish(undefined, error);
   };
   return new Proxy(promise, {
@@ -255,7 +354,7 @@ function observePromise(promise: any, obs: Observation, consume: (value: any) =>
             try {
               const response = await target.asResponse(...args);
               obs.finish("[raw response not consumed]");
-              return response;
+              return settings.hideUsage ? withoutAskedUsage(response) : response;
             } catch (error) {
               fail(error);
               throw error;
@@ -263,14 +362,17 @@ function observePromise(promise: any, obs: Observation, consume: (value: any) =>
           };
         if (key === "_responseProps" && typeof target._responseProps === "function")
           return async () => {
+            let props;
             try {
-              const props = await target._responseProps();
-              if (props?.options?.stream && props.response?.body) observeBody(props.response, obs);
-              return props;
+              props = await target._responseProps();
             } catch (error) {
               fail(error);
               throw error;
             }
+            try {
+              if (props?.options?.stream && props.response?.body) observeBody(props.response, obs);
+            } catch { obs.finish("[streamed reply not followed]"); }
+            return props;
           };
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
@@ -392,13 +494,14 @@ function observeCall(
     endpoint.startsWith("chat.") &&
     params.stream &&
     params.stream_options?.include_usage === undefined &&
-    !refusesUsage.has(usageKey)
+    !refusesUsage.has(usageKey) &&
+    // OpenRouter always sends the usage, so it is the app's own and stays in the stream.
+    providerFromBaseURL(client?.baseURL) !== "openrouter"
   ) {
     // A refusal of an option the caller set as well is the caller's own error.
     resendable = !params.stream_options;
     params.stream_options = { ...params.stream_options, include_usage: true };
-    // The helpers turn each chunk into events, so the usage chunk the caller did not ask for stays out of them.
-    settings.hideUsage = helper;
+    settings.hideUsage = true;
   }
   const before = insideWrapped;
   if (markWrapped) insideWrapped = true;

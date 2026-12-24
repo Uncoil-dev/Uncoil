@@ -460,13 +460,13 @@ Anthropic `messages.create`, `messages.parse`, `messages.stream` and their beta 
 `beta.messages.toolRunner` and `beta.messages.thread` with one step for each model call they make. A client made
 with `withOptions()` is recorded like the client it came from. Async iteration and
 helper event/final-result APIs are observed. OpenAI `.withResponse()` retains headers/request IDs;
-`.asResponse()` remains unparsed and records request timing only. Stream conversion helpers such as
-`.tee()` and `.toReadableStream()` are passed through and do not observe consumption: iterate the
-wrapped stream for complete usage/TTFT. Explicit `stream_options.include_usage: false` is respected.
-The `.stream()` and `runTools` helpers do not pass on the usage chunk Uncoil asks for, so your events stay the same.
-A plain `create` with `stream: true` does pass it on as an extra last chunk with an empty `choices` list, so read
-`chunk.choices[0]?.delta`. If a provider refuses `stream_options`, the call is sent once more exactly as you wrote it and
-recorded without tokens.
+`.asResponse()` remains unparsed and records request timing only. `.tee()` and `.toReadableStream()` are observed as they are read.
+
+Uncoil asks for the token counts of a streamed chat call (`stream_options.include_usage`) unless you set that option yourself.
+OpenAI then sends one extra last chunk with an empty `choices` list. Uncoil reads that chunk and takes it out of your stream, so your
+code gets the same chunks as without Uncoil. If you want the counts too, set `stream_options: { include_usage: true }` and the chunk
+is passed on. With `include_usage: false` nothing is asked for and the call is recorded without tokens. If a provider refuses
+`stream_options`, the call is sent once more exactly as you wrote it and recorded without tokens.
 Cancel/abort records partial output once; telemetry failure never replaces the provider's result or error.
 
 Payloads use the SDK's existing redaction and size caps. Disable capture with

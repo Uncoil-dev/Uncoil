@@ -53,8 +53,7 @@ describe("observe", () => {
     const error = new RangeError("too far");
     const wrapped = observe(async function move() { throw error; }, { client });
     await expect(wrapped()).rejects.toBe(error);
-    // The second one ends the run, because the function was not called inside an agent.
-    expect(sent.map((step) => step.spanType)).toEqual(["span", "error"]);
+    expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ toolName: "move", errorType: "RangeError", errorMessage: "too far" });
   });
 });

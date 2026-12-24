@@ -1441,6 +1441,9 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   let reserved = 0;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
+    // Without a model, tokens or cost of its own such a step can end its run itself. That saves a second step.
+    const endsOwnRun = ownRunRoot !== undefined && (step.type === 'span' || step.type === 'agent') && Object.keys(step.fields).length === 0;
+    const endsRun = options.root || endsOwnRun;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
@@ -1448,15 +1451,15 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       spanId: step.id,
       runId,
       // A step started under another run id has no parent there, so the trace tree never links across runs.
-      parentSpanId: ownRunRoot ?? (options.root || parent?.runId !== runId ? undefined : parent?.spanId),
-      spanType: options.root ? (failed ? 'error' : 'run_end') : step.type,
+      parentSpanId: endsRun ? undefined : ownRunRoot ?? (parent?.runId !== runId ? undefined : parent?.spanId),
+      spanType: endsRun ? (failed ? 'error' : 'run_end') : step.type,
       toolName: step.name,
       input: step.input,
       output: failed ? errorText(error) : step.output,
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: withErrorCode(options.root ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
+      metadata: withErrorCode(endsRun ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
@@ -1466,7 +1469,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     };
     client.ingest(sent);
     // Sent as the current step, or it would hang from the step it holds.
-    if (ownRunRoot) stepContext.run({ runId, spanId: ownRunRoot }, () => client.ingest({
+    if (ownRunRoot && !endsOwnRun) stepContext.run({ runId, spanId: ownRunRoot }, () => client.ingest({
       runId, spanId: ownRunRoot, spanType: failed ? 'error' : 'run_end', toolName: name, traceName: name,
       input: sent.input, output: sent.output, latencyMs: sent.latencyMs, costUsd: 0, createdAt: sent.createdAt,
       errorType: sent.errorType, errorMessage: sent.errorMessage, metadata: { implicitRoot: true },

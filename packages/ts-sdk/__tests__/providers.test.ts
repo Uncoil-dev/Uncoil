@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { Readable } from "node:stream";
 import Anthropic from "@anthropic-ai/sdk";
 import { UncoilClient } from "../src/index";
 import { isInsideWrapped, traced, wrapAnthropic, wrapOpenAI } from "../src/integrations/providers";
@@ -280,6 +281,30 @@ describe("the helpers of the Anthropic SDK", () => {
     expect(calls(sent)).toHaveLength(1);
     expect(calls(sent)[0]).toMatchObject({ ...right, output: "done" });
     expect(calls(sent)[0].errorType).toBeUndefined();
+  });
+
+  it("follows a streamed reply that a custom fetch returns as a Node stream", async () => {
+    const { sent, client } = telemetry();
+    const claude = real();
+    const web = (claude as any).fetch;
+    (claude as any).fetch = async (...args: any[]) => {
+      const response = await web(...args);
+      return { ok: true, status: 200, headers: response.headers, body: Readable.from([Buffer.from(await response.text())]) };
+    };
+    const reply = await wrapAnthropic(claude, { client }).beta.messages.thread({ model: "claude-test", max_tokens: 5 }).stream({ role: "user", content: "hi" }).finalMessage();
+    expect(reply.content).toMatchObject([{ text: "done" }]);
+    expect(calls(sent)).toHaveLength(1);
+    expect(calls(sent)[0]).toMatchObject({ ...right, output: "done" });
+    expect(calls(sent)[0].errorType).toBeUndefined();
+  });
+
+  it("records a stream the app stops before the reply starts as cancelled", async () => {
+    const { sent, client } = telemetry();
+    const stream = wrapAnthropic(real(), { client }).beta.messages.thread({ model: "claude-test", max_tokens: 5 }).stream({ role: "user", content: "hi" });
+    stream.abort();
+    await stream.done().catch(() => {});
+    await vi.waitFor(() => expect(calls(sent)).toHaveLength(1));
+    expect(calls(sent)[0]).toMatchObject({ errorType: "AbortError", metadata: { cancelled: true } });
   });
 
   it("records a streamed tool runner turn that is cut off as failed, with the text so far", async () => {

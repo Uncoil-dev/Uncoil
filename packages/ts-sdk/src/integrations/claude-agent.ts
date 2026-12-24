@@ -130,8 +130,8 @@ export class UncoilClaudeAgent {
         const m = message as Value;
         try {
           if (m?.type === "assistant") this.turn(m);
-          // The Agent SDK has started its process and connected its tools.
-          else if (m?.type === "system" && m.subtype === "init" && !this.turns.size) this.idleSince = Date.now();
+          // Claude starts on a prompt: its process is up, and the wait for the user's next message is over.
+          else if (m?.type === "system" && m.subtype === "init" && !this.open && !this.tools.size) this.idleSince = Date.now();
           else if (m?.type === "stream_event") this.partial(m);
           else if (m?.type === "result") this.result(m);
         } catch { /* Telemetry cannot change agent behavior. */ }

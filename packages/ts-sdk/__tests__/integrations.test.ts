@@ -84,16 +84,14 @@ describe("official SDK provider wrappers", () => {
       .asResponse();
     expect(await response.json()).toMatchObject(completion);
   });
-  it("records streaming usage and TTFT without changing chunks or mutating options", async () => {
-    const chunks = [
-      {
-        ...completion,
-        object: "chat.completion.chunk",
-        choices: [{ index: 0, delta: { content: "ok" }, finish_reason: null }],
-        usage: null,
-      },
-      { ...completion, choices: [] },
-    ];
+  it("records streaming usage and TTFT without mutating options, and keeps the usage it asked for to itself", async () => {
+    const { usage: _usage, ...rest } = completion;
+    const chunk = {
+      ...rest,
+      object: "chat.completion.chunk",
+      choices: [{ index: 0, delta: { content: "ok" }, finish_reason: null }],
+    };
+    const chunks = [{ ...chunk, usage: null }, { ...completion, choices: [] }];
     const fetcher = vi.fn(async () => eventStream(chunks));
     const ai = wrapOpenAI(new OpenAI({ apiKey: "fake", fetch: fetcher }), {
       client: telemetry,
@@ -102,7 +100,7 @@ describe("official SDK provider wrappers", () => {
     const stream = await ai.chat.completions.create(params);
     const seen = [];
     for await (const chunk of stream) seen.push(chunk);
-    expect(seen).toEqual(chunks);
+    expect(seen).toEqual([chunk]);
     expect(params).not.toHaveProperty("stream_options");
     expect(records[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
     expect(records[0].ttftMs).toBeGreaterThanOrEqual(0);
@@ -371,6 +369,43 @@ describe("OpenAI stream and tool-loop helpers", () => {
     expect(llms()).toHaveLength(1);
     expect(llms()[0]).toMatchObject({ modelId: "test-model", output: "ok", inputTokens: 12, outputTokens: 4 });
     expect(llms()[0].errorType).toBeUndefined();
+  });
+  /** Every way to read a streamed `create`, as the text the app ends up with. */
+  const readers: Record<string, (ai: OpenAI, params: any) => Promise<unknown>> = {
+    iterate: async (ai, params) => collect(await ai.chat.completions.create(params)),
+    withResponse: async (ai, params) => collect((await ai.chat.completions.create(params).withResponse()).data),
+    tee: async (ai, params) => Promise.all(((await ai.chat.completions.create(params)) as any).tee().map(collect)),
+    toReadableStream: async (ai, params) => new Response(((await ai.chat.completions.create(params)) as any).toReadableStream()).text(),
+    asResponse: async (ai, params) => {
+      const text = await (await ai.chat.completions.create(params).asResponse()).text();
+      return text.split("\n\n").filter(Boolean).map((part) => (part.includes("[DONE]") ? part : JSON.parse(part.slice(5))));
+    },
+  };
+  const collect = async (stream: any) => { const seen = []; for await (const chunk of stream) seen.push(chunk); return seen; };
+  /** Azure's first chunk has no choices either, and some providers send the usage on their last real chunk by themselves. */
+  const azureFirst = { ...textWithoutUsage, choices: [], prompt_filter_results: [] };
+  const fromProvider = async (_url: any, init: any) => {
+    const asked = JSON.parse(init.body).stream_options?.include_usage;
+    const nulls = asked ? { usage: null } : {};
+    return eventStream([{ ...azureFirst, ...nulls }, { ...textWithoutUsage, ...nulls }, text, ...(asked ? [usageOnly] : [])]);
+  };
+  it.each(setups.flatMap((setup) => Object.keys(readers).map((reader) => [setup, reader] as const)))("gives the app the chunks it would get without Uncoil (%s, %s)", async (setup, reader) => {
+    for (const own of [{}, { stream_options: { include_usage: true } }, { stream_options: { include_usage: false } }]) {
+      const params = { ...body, stream: true, ...own };
+      uninit();
+      const expected = await readers[reader](plain(fromProvider), params);
+      expect(await readers[reader](await traced(setup, fromProvider), params)).toEqual(expected);
+    }
+    expect(llms()).toHaveLength(3);
+    if (reader !== "asResponse") for (const record of llms()) expect(record).toMatchObject({ output: "okok", inputTokens: 12, outputTokens: 4 });
+  });
+  it("leaves the usage in an OpenRouter stream, which always has it", async () => {
+    const bodies: any[] = [];
+    const fetch = async (_url: any, init: any) => { bodies.push(JSON.parse(init.body)); return eventStream([textWithoutUsage, usageOnly]); };
+    const ai = wrapOpenAI(new OpenAI({ apiKey: "fake", fetch, baseURL: "https://openrouter.ai/api/v1" }), { client: telemetry });
+    expect(await collect(await ai.chat.completions.create({ ...body, stream: true }))).toEqual([textWithoutUsage, usageOnly]);
+    expect(bodies[0]).not.toHaveProperty("stream_options");
+    expect(llms()[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
   });
   it("passes on the usage chunk the caller asked for", async () => {
     const final = await (await traced("wrap")).chat.completions.stream({ ...body, stream_options: { include_usage: true } }).finalChatCompletion();

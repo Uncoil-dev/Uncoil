@@ -21,6 +21,12 @@ describe("integrationPayload", () => {
     expect(integrationPayload(`key ${key} done`)).toBe("key [redacted] done");
   });
 
+  it("masks the user name and password in an address", () => {
+    const login = ["app", "pw-1"].join(":");
+    expect(integrationPayload({ db: `postgres://${login}@db.example.com:5432/x` })).toBe('{"db":"postgres://[redacted]@db.example.com:5432/x"}');
+    for (const text of ["http://localhost:3000/a", "https://example.com:8080/@user", "https://example.com/a:b@c"]) expect(integrationPayload(text)).toBe(text);
+  });
+
   it("masks JWT-like strings", () => {
     // Built at runtime so no token-shaped literal sits in the source.
     const jwt = ["eyJ" + "a".repeat(17), "eyJ" + "b".repeat(30), "c".repeat(16)].join(".");

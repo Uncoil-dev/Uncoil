@@ -57,6 +57,16 @@ class TestCostCap:
         guard.before_step(tool(2))
         assert stop_of(lambda: guard.before_step(tool(3)))["reason"] == "max_cost_usd"
 
+    def test_warns_once_when_a_dollar_cap_gets_model_calls_without_a_cost(self, monkeypatch, capsys):
+        monkeypatch.setattr(guard_module, "_warned_no_cost", False)
+        run(SpendGuard(GuardPolicy(max_cost_usd=1)), LLM, cost_usd=0.1)
+        run(SpendGuard(GuardPolicy(max_steps=5)), LLM, input_tokens=10)
+        assert capsys.readouterr().err == ""
+        capped = SpendGuard(GuardPolicy(max_cost_usd=1, loop=False))
+        run(capped, LLM, input_tokens=10)
+        run(capped, LLM, input_tokens=10)
+        assert capsys.readouterr().err.count("calculate_cost") == 1
+
     def test_stops_on_token_step_and_time_ceilings(self, monkeypatch):
         tokens = SpendGuard(GuardPolicy(max_tokens=50))
         run(tokens, LLM, input_tokens=40, output_tokens=10)
@@ -553,11 +563,11 @@ def test_fingerprints_match_the_shared_cases(case):
 def _policy(spec):
     if spec == "safe":
         return uncoil.resolve_guard("safe")
-    names = {"maxCostUsd": "max_cost_usd", "maxTokens": "max_tokens", "maxSteps": "max_steps", "maxDurationMs": "max_duration_ms"}
+    names = {"maxCostUsd": "max_cost_usd", "maxTokens": "max_tokens", "maxSteps": "max_steps", "maxDurationMs": "max_duration_ms", "maxRepeats": "max_repeats", "maxToolRepeats": "max_tool_repeats"}
     kwargs = {names[k]: v for k, v in spec.items() if k in names}
     if "loop" in spec:
         loop = spec["loop"]
-        kwargs["loop"] = loop if loop is False else {"max_repeats": loop["maxRepeats"]}
+        kwargs["loop"] = loop if loop is False else {names[k]: v for k, v in loop.items()}
     if "estimateCostUsd" in spec:
         kwargs["estimate_cost_usd"] = lambda step, value=spec["estimateCostUsd"]: value
     return GuardPolicy(**kwargs)

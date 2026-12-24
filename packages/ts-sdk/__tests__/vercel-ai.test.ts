@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, uncoilMiddleware } from "../src/index";
+import { UncoilClient, traceAgent, uncoilMiddleware } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 const model = { provider: "openai.chat", modelId: "gpt-test" };
@@ -99,6 +99,71 @@ describe("uncoilMiddleware wrapStream", () => {
     await flush();
     expect(llmSpans()[0]).toMatchObject({ output: "half", errorType: "AbortError" });
     expect(llmSpans()[0].metadata).toMatchObject({ cancelled: true });
+  });
+});
+
+// streamText hands a model error to onError and ends its text stream normally, so the agent itself never throws.
+describe("a run whose streamed answer never came", () => {
+  const fails = async () => { throw new Error("model is down"); };
+  const breaks = streamOf([{ type: "error", error: new Error("model is down") }]);
+  const works = streamOf([{ type: "text-delta", delta: "hi" }]);
+  const stream = async (doStream: () => Promise<any>, params = {}) => {
+    try { await drain((await middleware().wrapStream({ model, params, doStream })).stream); } catch { /* as streamText does */ }
+  };
+  const root = async (agent: () => unknown) => {
+    const answer = await (traceAgent(agent as () => Promise<unknown>, { apiKey: KEY, name: "bot" })() as unknown);
+    if (answer instanceof Response) await answer.text();
+    else if (answer && typeof answer === "object") for await (const _ of answer as AsyncIterable<unknown>);
+    await flush();
+    return sent.find((s) => s.toolName === "bot")!;
+  };
+  const chat = (...parts: object[]) => new Response(parts.map((part) => `data: ${JSON.stringify(part)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } });
+
+  it.each([
+    ["the call fails and the text is empty", async () => { await stream(fails); return ""; }],
+    ["the call fails and nothing is returned", async () => { await stream(fails); }],
+    ["the stream breaks", async () => { await stream(breaks); return ""; }],
+    ["the provider sends its error as a plain object", async () => { await stream(streamOf([{ type: "error", error: { message: "model is down", type: "server_error" } }])); }],
+    ["a generator yields nothing", async function* () { await stream(fails); yield ""; }],
+    ["a chat response carries the error", async () => { await stream(fails); return chat({ type: "start" }, { type: "error", errorText: "An error occurred." }); }],
+  ])("is failed when %s", async (_name, agent) => {
+    expect(await root(agent)).toMatchObject({ spanType: "error", errorMessage: "model is down" });
+  });
+
+  it.each([
+    ["a retry worked", async () => { await stream(fails); await stream(works); return ""; }],
+    ["a generate call after it worked", async () => { await stream(fails); await middleware().wrapGenerate({ model, params: {}, doGenerate: async () => ({ text: "hi" }) }); }],
+    ["the user stopped it", async () => { await stream(fails, { abortSignal: AbortSignal.abort() }); return ""; }],
+    ["the agent has another answer", async () => { await stream(fails); return "Please try again later."; }],
+    ["a chat response has text", async () => { await stream(fails); return chat({ type: "text-delta", delta: "Please try again later." }); }],
+  ])("is not failed when %s", async (_name, agent) => {
+    expect((await root(agent)).spanType).toBe("run_end");
+  });
+});
+
+describe("uncoilMiddleware cached tokens", () => {
+  const anthropic = { anthropic: { cacheCreationInputTokens: 3 } };
+  it.each([
+    ["AI SDK v5 Claude", "anthropic.messages", { inputTokens: 8, outputTokens: 5, cachedInputTokens: 4 }, anthropic],
+    ["AI SDK v5 Claude on Vertex", "vertex.anthropic.messages", { inputTokens: 8, outputTokens: 5, cachedInputTokens: 4 }, anthropic],
+    ["AI SDK v5 Bedrock", "amazon-bedrock", { inputTokens: 8, outputTokens: 5, cachedInputTokens: 4 }, { bedrock: { usage: { cacheWriteInputTokens: 3 } } }],
+    ["AI SDK v4 Claude", "anthropic.messages", { promptTokens: 8, completionTokens: 5 }, { anthropic: { cacheCreationInputTokens: 3, cacheReadInputTokens: 4 } }],
+    ["AI SDK v6 Claude, total included", "anthropic.messages", { inputTokens: { total: 15, noCache: 8, cacheRead: 4, cacheWrite: 3 }, outputTokens: { total: 5 } }, anthropic],
+  ])("counts them once in the input: %s", async (_name, provider, usage, providerMetadata) => {
+    const claude = { provider, modelId: "claude-test" };
+    await middleware().wrapGenerate({ model: claude, params: {}, doGenerate: async () => ({ text: "hi", usage, providerMetadata }) });
+    const streamed = await middleware().wrapStream({ model: claude, params: {}, doStream: streamOf([{ type: "finish", usage, providerMetadata }]) });
+    await drain(streamed.stream);
+    await flush();
+    expect(llmSpans()).toHaveLength(2);
+    for (const span of llmSpans())
+      expect(span).toMatchObject({ inputTokens: 15, outputTokens: 5, metadata: { usage: { input_token_details: { cache_read: 4, cache_write: 3 } } } });
+  });
+
+  it("does not add them for OpenAI, whose input already has them", async () => {
+    await middleware().wrapGenerate({ model, params: {}, doGenerate: async () => ({ text: "hi", usage: { inputTokens: 15, outputTokens: 5, cachedInputTokens: 4 } }) });
+    await flush();
+    expect(llmSpans()[0]).toMatchObject({ inputTokens: 15, outputTokens: 5 });
   });
 });
 

@@ -5,7 +5,10 @@ import { Annotation, MessagesAnnotation, StateGraph, START, END } from "@langcha
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { z } from "zod";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createRequire } from "node:module";
+import OpenAI from "openai";
 import { UncoilLangGraphHandler, span, traceAgent } from "../src/index";
+import { initTargets } from "../src/integrations/auto";
 import { MockIngest, MockProvider, byType, isOneTree } from "./helpers";
 
 const provider = new MockProvider();
@@ -119,5 +122,29 @@ describe("LangGraph agent loop", () => {
     await expect(g.invoke({ messages: [new HumanMessage("x")] }, { callbacks: [handler()] })).rejects.toThrow(/db unreachable/);
     const spans = await ingest.collected();
     expect(spans.some((s) => s.errorType && /db unreachable/.test(s.errorMessage))).toBe(true);
+  });
+
+  it("records a LangChain model once and the app's own call too when init() is on", async () => {
+    provider.reset({ kind: "text", text: "from LangChain", input: 20, output: 6 }, { kind: "text", text: "from the app", input: 40, output: 3 }, { kind: "text", text: "streamed", input: 60, output: 9 });
+    // The lab has its own copy of openai, so init()'s target is given by path.
+    const module = createRequire(import.meta.url).resolve("openai/resources/chat/completions");
+    const off = initTargets([{ provider: "openai", endpoint: "chat.completions.create", module, exportName: "Completions" }], { client: ingest.client() });
+    try {
+      const openai = new OpenAI({ apiKey: "sk-lab", baseURL: `${provider.url}/v1`, maxRetries: 0 });
+      const g = new StateGraph(MessagesAnnotation)
+        .addNode("both", async (state) => {
+          const reply = await model().invoke(state.messages);
+          await openai.chat.completions.create({ model: "gpt-4o-mini", messages: [{ role: "user", content: "hi" }] });
+          for await (const _ of await model({ streamUsage: true }).stream("streamed question"));
+          return { messages: [reply] };
+        })
+        .addEdge(START, "both").addEdge("both", END).compile();
+      await g.invoke({ messages: [new HumanMessage("x")] }, { callbacks: [handler()] });
+    } finally {
+      off();
+    }
+    const spans = await ingest.collected();
+    expect(isOneTree(spans)).toBe(true);
+    expect(byType(spans, "llm_call").map((s) => s.inputTokens).sort()).toEqual([20, 40, 60]);
   });
 });

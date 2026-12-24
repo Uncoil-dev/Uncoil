@@ -193,10 +193,10 @@ class MockProvider:
         else:
             content = [{"type": "text", "text": step["text"]}]
             stop = "end_turn"
-        usage = {"input_tokens": step["in"], "output_tokens": step["out"]}
+        usage = {"input_tokens": step["in"], "output_tokens": step["out"], **step.get("usage", {})}
         if not stream:
             return self.send_json(handler, {"id": "msg_mock", "type": "message", "role": "assistant", "model": model, "content": content, "stop_reason": stop, "stop_sequence": None, "usage": usage})
-        events = [("message_start", {"type": "message_start", "message": {"id": "msg_mock", "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": step["in"], "output_tokens": 1}}})]
+        events = [("message_start", {"type": "message_start", "message": {"id": "msg_mock", "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": None, "stop_sequence": None, "usage": {**usage, "output_tokens": 1}}})]
         block = content[0]
         if block["type"] == "text":
             events.append(("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}))
@@ -206,6 +206,6 @@ class MockProvider:
             events.append(("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}}))
             events.append(("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}}))
         events.append(("content_block_stop", {"type": "content_block_stop", "index": 0}))
-        events.append(("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": step["out"]}}))
+        events.append(("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {key: value for key, value in usage.items() if key != "cache_creation"}}))
         events.append(("message_stop", {"type": "message_stop"}))
         self.send_events(handler, events)

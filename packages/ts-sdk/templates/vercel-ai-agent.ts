@@ -8,7 +8,7 @@ import { z } from "zod";
 import { traceAgent, traceTools, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 // Every call made with this model is recorded with its tokens, time and errors.
-const model = wrapLanguageModel({ model: openai("gpt-4o-mini"), middleware: uncoilMiddleware() });
+const model = wrapLanguageModel({ model: openai("gpt-6-luna"), middleware: uncoilMiddleware() });
 
 // traceTools records each tool call as its own step, with its input and output.
 const tools = traceTools({

@@ -352,6 +352,8 @@ export const mastra = new Mastra({
 });
 ```
 
+The next version adds `mastraGuard`, which applies the guard limits to a Mastra agent. It is not in 0.8.1.
+
 Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client }` for a custom
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks

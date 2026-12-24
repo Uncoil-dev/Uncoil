@@ -3,7 +3,6 @@
 // quickstarts in packages/ts-sdk/README.md and packages/python-sdk/README.md (`init()` traces
 // OpenAI and Anthropic calls with no wrapping).
 
-import { ONE_RUN_CODE } from "../../../lib/setup-snippets.ts";
 import { SETUP_STEPS } from "../landing/setup-prompt.ts";
 
 export { SETUP_STEPS };
@@ -36,6 +35,27 @@ export const BY_HAND = [
 
 /** The homepage's by-hand code. It also marks the agent and its tools, so one question shows up as one run. */
 export const HOME_BY_HAND = {
-  ts: `${ONE_RUN_CODE.typescript}\n\n// Next.js: use this code instead\n// uncoil.dev/integrations/nextjs`,
-  py: ONE_RUN_CODE.python,
+  ts: `import { init, observe, traceAgent } from "@uncoil.dev/sdk";
+
+await init().ready; // once, at startup
+const search = observe(searchOrders, { type: "tool" });
+const run = traceAgent(runAgent, { name: "my-agent" });
+
+// Next.js? uncoil.dev/integrations/nextjs`,
+  py: `import uncoil
+uncoil.init()  # once, at startup
+
+@uncoil.observe(type="tool")
+def search_orders(email): ...
+
+@uncoil.trace_agent(name="my-agent")
+def run_agent(question): ...`,
 };
+
+/** What the setup prompt has the coding agent do, for people. The prompt itself is written for the agent. */
+export const PROMPT_SUMMARY = [
+  "Installs the Uncoil SDK",
+  "Signs you in in the browser",
+  "Adds tracing to your agent and its tools",
+  "Runs your agent and checks it arrived",
+] as const;

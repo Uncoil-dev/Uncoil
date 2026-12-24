@@ -8,7 +8,7 @@ import { CASES, sparkTags, topSteps } from "./cases.ts";
 import { logLines } from "./logs.ts";
 import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
-import { BY_HAND, HOME_BY_HAND, promptFor } from "./prompt.ts";
+import { BY_HAND, HOME_BY_HAND, PROMPT_SUMMARY, promptFor } from "./prompt.ts";
 import { SETUP_STEPS } from "../landing/setup-prompt.ts";
 import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, signKeepOut, skySun } from "./sun.ts";
@@ -72,7 +72,7 @@ test("the setup prompt covers plain fetch calls, the wait for sign-in and the ho
   assert.equal(step("UncoilClaudeAgent"), 4);
   assert.equal(step("Model calls with plain fetch or requests"), 4);
   assert.equal(step("must return its answer, not yield it"), 4);
-  const langChain = /LangChain in my own loop: [^.]*remove init\(\)[^.]*UncoilLangGraphHandler\(\)\]` or [^.]*\.langgraph_callback\(\)/;
+  const langChain = /LangChain in my own loop: [^.]*remove init\(\)[^.]*UncoilLangGraphHandler\(\)\]` or [^.]*\.langgraph_callback\(\)[^.]*\. Put no span on tools made with LangChain/;
   assert.match(SETUP_STEPS[3], langChain, "no init(), or each model call is recorded twice");
   for (const text of ["wrapGoogleGenAI(client)", "uncoil.wrap_google_genai(client)", ".finally(() => flush())", "atexit.register(uncoil.flush)"]) assert.equal(step(text), 4, text);
   assert.equal(step("where this app is hosted"), SETUP_STEPS.length);
@@ -606,12 +606,12 @@ test("the by-hand TypeScript code points Next.js apps to their guide in one line
 
 test("the by-hand code marks the agent and its tools, so one question is one run", () => {
   assert.match(HOME_BY_HAND.py, /^uncoil\.init\(\)[\s\S]*^@uncoil\.observe\(type="tool"\)\ndef [\s\S]*^@uncoil\.trace_agent\(name="my-agent"\)\ndef /m);
-  assert.match(HOME_BY_HAND.ts, /= init\(\);[\s\S]*= observe\([\s\S]*\{ type: "tool" \}\)[\s\S]*= traceAgent\([\s\S]*\{ name: "my-agent" \}\)/);
+  assert.match(HOME_BY_HAND.ts, /^await init\(\)\.ready;[\s\S]*= observe\([^\n]*\{ type: "tool" \}\);\n[^\n]*= traceAgent\([^\n]*\{ name: "my-agent" \}\);/m);
 });
 
-test("the by-hand TypeScript code sends Next.js apps to their own code, in lines that fit a phone", () => {
-  const lines = HOME_BY_HAND.ts.split("\n").slice(-2);
-  assert.deepEqual(lines, ["// Next.js: use this code instead", "// uncoil.dev/integrations/nextjs"]);
-  for (const line of lines) assert.ok(line.length <= 44, `${line.length} characters`);
-  assert.doesNotMatch(HOME_BY_HAND.py, /Next\.js/);
+test("the setup box stays short: a few summary lines and by-hand code of at most nine lines", () => {
+  assert.ok(PROMPT_SUMMARY.length <= 4);
+  for (const line of PROMPT_SUMMARY) assert.ok(line.length <= 44, line);
+  for (const code of Object.values(HOME_BY_HAND)) assert.ok(code.split("\n").length <= 9);
+  assert.match(HOME_BY_HAND.ts, /\/\/ Next\.js\? uncoil\.dev\/integrations\/nextjs$/);
 });

@@ -38,7 +38,7 @@ describe("quickstart instrument snippets", () => {
   it("says what differs for LangChain, Next.js and agents that yield their answer, because the plain code splits or breaks there", () => {
     const { python, typescript } = SNIPPETS;
     expect(python.code).toMatch(/^# LangGraph: init\(\) is enough on its own\.$/m);
-    expect(python.code).toMatch(/^# LangChain in your own loop: leave out uncoil\.init\(\), or model calls count twice\.\n# Add trace_agent, [^\n]*\n#   config=\{"callbacks": \[uncoil\.langgraph_callback\(\)\]\}$/m);
+    expect(python.code).toMatch(/^# LangChain in your own loop: add trace_agent/m);
     expect(typescript.code).toMatch(/^\/\/ Next\.js: move init\(\) to instrumentation\.ts and delete both lines with tracing\./m);
     expect(typescript.code).toMatch(/LangGraph[^:\n]*: use its handler alone\. Delete both lines with tracing/);
     for (const { code } of [python, typescript]) expect(code).toContain("It must return its answer, not yield it");

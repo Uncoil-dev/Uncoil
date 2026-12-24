@@ -1,13 +1,13 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { ManualCopy, useCopy } from "./copy-prompt";
 import { Eyebrow } from "./eyebrow";
 import { SECTION_LINKS } from "./links";
 import { MoreLinks } from "./more-links";
 import { promptLines } from "./story";
-import { AGENTS, BY_HAND, promptFor, type Agent } from "./prompt";
+import { AGENTS, BY_HAND, PROMPT_SUMMARY, promptFor, type Agent } from "./prompt";
 import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION, WRAP } from "./ui";
 
 type Lang = (typeof BY_HAND)[number]["id"];
@@ -21,9 +21,9 @@ function ByHand({ start = "ts", code }: { start?: Lang; code?: SetupCode }) {
   const base = BY_HAND.find((b) => b.id === lang)!;
   const m = { ...base, code: code?.[lang] ?? base.code };
   const block = (id: "shell" | "code", text: string, body: ReactNode, label: string) => (
-    <div className="relative border-b border-[#eceae3]/15 last:border-b-0">
-      <pre className="overflow-x-auto p-4 pr-14 font-mono text-[12px] leading-6"><code>{body}</code></pre>
-      <button type="button" onClick={() => copy(id, text)} aria-label={label} className="absolute right-0 top-0 grid size-12 place-items-center hover:bg-[#f4d44d] hover:text-black focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
+    <div className="relative border-b border-[#eceae3]/15 last-of-type:border-b-0">
+      <pre className="overflow-x-auto px-4 py-3 pr-14 font-mono text-[12px] leading-5"><code>{body}</code></pre>
+      <button type="button" onClick={() => copy(id, text)} aria-label={label} className="absolute right-0 top-0 grid size-11 place-items-center bg-[#090909] hover:bg-[#f4d44d] hover:text-black focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
         {done === id ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
       </button>
       {manual === id && <ManualCopy text={text} onClose={closeManual} className="right-0 top-12" />}
@@ -46,35 +46,68 @@ function ByHand({ start = "ts", code }: { start?: Lang; code?: SetupCode }) {
   );
 }
 
-/** The setup prompt, a line at a time, its steps numbered in yellow. */
-function PromptText({ prompt }: { prompt: string }) {
+/** What the prompt does, in a few lines. The prompt is written for a coding agent, so it stays behind a link. */
+function PromptSummary({ prompt }: { prompt?: string }) {
   return (
-    <div tabIndex={0} role="region" aria-label="Setup prompt" className="h-0 min-h-[34rem] grow overflow-y-auto p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 focus-visible:outline-2 focus-visible:outline-[#f4d44d] md:p-6">
-      {promptLines(prompt).map(({ num, text }, i) =>
-        num ? (
-          <p key={i} className="grid grid-cols-[1.5rem_minmax(0,1fr)]">
-            <span className="text-[#f4d44d]">{num}.</span>
-            <span>{text}</span>
-          </p>
-        ) : text ? (
-          <p key={i}>{text}</p>
-        ) : (
-          <span key={i} className="block h-3" aria-hidden="true" />
-        ),
-      )}
+    <div className="px-5 pb-2 pt-5 md:px-6">
+      <ol className="grid gap-2 text-[15px] leading-6 text-[#eceae3]">
+        {PROMPT_SUMMARY.map((line, i) => (
+          <li key={line} className="grid grid-cols-[1.75rem_minmax(0,1fr)]">
+            <span aria-hidden="true" className="font-mono text-[13px] text-[#f4d44d]">{i + 1}</span>
+            {line}
+          </li>
+        ))}
+      </ol>
+      <FullPrompt prompt={prompt ?? ""} />
     </div>
   );
 }
 
+/** Opens the whole prompt in a dialog, for anyone who wants to read it before pasting it. */
+function FullPrompt({ prompt }: { prompt: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button type="button" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()} className={`mt-2 inline-flex min-h-11 items-center text-[#eceae3]/70 underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-[#f4d44d] ${LABEL}`}>
+        See the full prompt
+      </button>
+      <dialog
+        ref={dialog}
+        aria-label="The full setup prompt"
+        data-lenis-prevent
+        onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+        className="m-auto max-h-[80svh] w-[min(46rem,calc(100vw-2.5rem))] overflow-hidden border-2 border-[#eceae3] bg-[#090909] text-[#eceae3] backdrop:bg-black/70 open:flex open:flex-col"
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-[#eceae3]/20 pl-5">
+          <span className={LABEL}>The full prompt</span>
+          <button type="button" onClick={() => dialog.current?.close()} aria-label="Close" className="grid size-12 place-items-center hover:bg-[#f4d44d] hover:text-black focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div tabIndex={0} role="region" aria-label="Setup prompt" className="min-h-0 overflow-y-auto p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
+          {promptLines(prompt).map(({ num, text }, i) => (
+            <p key={i} className={num ? "mt-3 grid grid-cols-[1.5rem_minmax(0,1fr)]" : "mt-3 first:mt-0 empty:hidden"}>
+              {num && <span className="text-[#f4d44d]">{num}.</span>}
+              {num ? <span className="min-w-0 break-words">{text}</span> : text}
+            </p>
+          ))}
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+const COPY_NOTE = "Copies the full prompt. Sign in when the browser opens.";
+
 /** The copy bar's layout without its action, to hold its exact height under an unseen prompt. */
 function CopyBar() {
   return (
-    <div className="flex w-full items-center justify-between gap-4 px-5 py-5 font-mono md:px-6">
+    <div className="flex w-full items-center justify-between gap-4 px-5 py-4 font-mono md:px-6">
       <span className="min-w-0">
         <span className="block text-[13px] uppercase tracking-[0.14em] md:text-[15px]">Copy setup prompt</span>
-        <span className="mt-1 block text-[10px] uppercase tracking-[0.12em]">Sign in when the browser opens. No account? Make one there.</span>
+        <span className="mt-1 block text-[10px] uppercase tracking-[0.12em]">{COPY_NOTE}</span>
       </span>
-      <span className="size-12 shrink-0" />
+      <span className="size-11 shrink-0" />
     </div>
   );
 }
@@ -112,7 +145,7 @@ export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Past
 
         <div className="min-w-0">
           <div className="border-2 border-black bg-[#090909] text-[#eceae3]">
-            <div role="tablist" aria-label="How to set it up" className="grid grid-cols-2 border-b-2 border-black font-mono text-[10px] uppercase tracking-[0.12em] sm:grid-cols-4 sm:text-[11px]">
+            <div role="tablist" aria-label="How to set it up" className="grid grid-cols-[1.45fr_1fr_1fr_1.1fr] border-b-2 border-black font-mono text-[10px] uppercase tracking-[0.02em] sm:grid-cols-4 sm:text-[11px] sm:tracking-[0.12em]">
               {TABS.map((a, i) => (
                 <button
                   key={a}
@@ -127,7 +160,7 @@ export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Past
                   tabIndex={tab === a ? 0 : -1}
                   onClick={() => setTab(a)}
                   onKeyDown={(e) => onKey(e, i)}
-                  className={`relative min-h-12 px-2 py-3 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d] ${tab === a ? "bg-[#eceae3] text-black" : "text-[#eceae3]/60 hover:bg-[#eceae3]/10 hover:text-[#eceae3]"}`}
+                  className={`relative min-h-12 px-1 py-3 sm:px-2 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d] ${tab === a ? "bg-[#eceae3] text-black" : "text-[#eceae3]/60 hover:bg-[#eceae3]/10 hover:text-[#eceae3]"}`}
                 >
                   {a}
                   {tab === a && <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-[#f4d44d]" />}
@@ -146,7 +179,7 @@ export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Past
                   ))
                 ) : (
                   <div key={t} aria-hidden="true" inert className="invisible min-w-0">
-                    <PromptText prompt={promptFor(t)} />
+                    <PromptSummary />
                     <CopyBar />
                   </div>
                 ),
@@ -156,17 +189,17 @@ export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Past
               ) : (
                 <>
                   <div className="relative flex min-w-0 flex-col">
-                    <PromptText key={agent} prompt={prompt} />
+                    <PromptSummary prompt={prompt} />
                     <button
                       type="button"
                       onClick={() => copy("prompt", prompt)}
-                      className="group mt-auto flex w-full items-center justify-between gap-4 bg-[#f4d44d] px-5 py-5 text-left font-mono text-black transition-colors hover:bg-[#fff4b5] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#090909] md:px-6"
+                      className="group mt-auto flex w-full items-center justify-between gap-4 bg-[#f4d44d] px-5 py-4 text-left font-mono text-black transition-colors hover:bg-[#fff4b5] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#090909] md:px-6"
                     >
                       <span className="min-w-0">
                         <span className="block text-[13px] uppercase tracking-[0.14em] md:text-[15px]">{done === "prompt" ? `Copied. Paste it in ${agent}` : "Copy setup prompt"}</span>
-                        <span className="mt-1 block text-[10px] uppercase tracking-[0.12em] text-black/60">Sign in when the browser opens. No account? Make one there.</span>
+                        <span className="mt-1 block text-[10px] uppercase tracking-[0.12em] text-black/60">{COPY_NOTE}</span>
                       </span>
-                      <span className="grid size-12 shrink-0 place-items-center bg-black text-[#f4d44d]">
+                      <span className="grid size-11 shrink-0 place-items-center bg-black text-[#f4d44d]">
                         {done === "prompt" ? <Check className="size-5" aria-hidden="true" /> : <Copy className="size-5" aria-hidden="true" />}
                       </span>
                     </button>

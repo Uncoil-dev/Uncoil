@@ -70,6 +70,12 @@ test("withdrawing analytics denies Google storage and stops Clarity cookies", ()
   assert.deepEqual(clarityCalls, [["consent", false]]);
   applyAnalyticsConsent({}, { analytics: false, marketing: false });
 });
+test("withdrawing analytics removes Clarity cookies on pages where Clarity is not loaded", () => {
+  const written: string[] = [];
+  const document = { get cookie() { return ""; }, set cookie(value: string) { written.push(value); } };
+  applyAnalyticsConsent({ document, location: { hostname: "eu.cloud.uncoil.dev" } }, { analytics: false, marketing: false });
+  for (const name of ["_clck", "_clsk"]) assert.ok(written.includes(`${name}=; Max-Age=0; Path=/; Domain=.uncoil.dev`));
+});
 
 test("one answer is shared across uncoil.dev hosts through a parent-domain cookie", () => {
   assert.equal(consentCookieDomain("www.uncoil.dev"), ".uncoil.dev");

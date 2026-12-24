@@ -555,3 +555,27 @@ describe.skipIf(!url)("run order against ClickHouse", () => {
     expect((await groupDetail(project, "user", "u", NOW)).row?.outcomes).toEqual([false, true, false]);
   });
 });
+
+describe.skipIf(!url)("the question in the run list against ClickHouse", () => {
+  const Q = "proj_question_test";
+  const system = { role: "system", content: `You help customers. ${"Look things up first. ".repeat(40)}` };
+  const cases: Record<string, [unknown, string]> = {
+    openai: [[system, { role: "user", content: "Where is A1?" }], "Where is A1?"],
+    history: [[system, { role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }, { role: "user", content: "Where is B2?" }], "Where is B2?"],
+    vercel: [{ tools: [{ name: "lookupOrder", description: "x".repeat(400) }], prompt: [system, { role: "user", content: [{ type: "text", text: "Where is C3?" }] }] }, "Where is C3?"],
+    anthropic: [{ system: "s", messages: [{ role: "user", content: "Where is D4?" }] }, "Where is D4?"],
+    gemini: [{ contents: [{ role: "user", parts: [{ text: "Where is E5?" }] }] }, "Where is E5?"],
+    plain: ["Where is F6?", "Where is F6?"],
+    arguments: [{ order_id: "G7" }, '{"order_id":"G7"}'],
+    picture: [[{ role: "user", content: [{ type: "image_url" }] }], '[{"role":"user","content":[{"type":"image_url"}]}]'],
+  };
+  it("shows what the person asked, also behind a long system prompt or a list of tools", async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${Q}' SETTINGS mutations_sync = 2`);
+    await insert(Object.keys(cases).map((name) => ({ run: name, session: "", user: "", cost: 0, at: 5, name })), Q);
+    for (const [name, [input]] of Object.entries(cases)) {
+      await run(`ALTER TABLE spans UPDATE input = '${esc(typeof input === "string" ? input : JSON.stringify(input))}' WHERE projectId = '${Q}' AND runId = '${name}' SETTINGS mutations_sync = 2`);
+    }
+    const { rows } = await listTraces(Q, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW));
+    expect(Object.fromEntries(rows.map((row) => [row.runId, row.inputPreview]))).toEqual(Object.fromEntries(Object.entries(cases).map(([name, [, shown]]) => [name, shown])));
+  });
+});

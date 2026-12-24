@@ -595,8 +595,20 @@ function matchingRunIds(where: string, having: string) {
   return `SELECT runId FROM (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM ${uniqueSpans(where)} GROUP BY runId ${having})`;
 }
 
+/**
+ * What the person asked, from a recorded model input: the text of its last user message (a list of messages, or one
+ * under messages, prompt, contents or input). A long system prompt or tool list comes first there and would fill the
+ * preview. Anything else comes back unchanged.
+ */
+function questionText(input: string) {
+  const messages = `if(startsWith(raw, '['), JSONExtractArrayRaw(raw), arrayConcat(${["messages", "prompt", "contents", "input"].map((key) => `JSONExtractArrayRaw(raw, '${key}')`).join(", ")}))`;
+  const asked = `arrayLast(message -> JSONExtractString(message, 'role') = 'user', ${messages})`;
+  const parts = `arrayStringConcat(arrayFilter(text -> text != '', arrayMap(part -> JSONExtractString(part, 'text'), arrayConcat(JSONExtractArrayRaw(question, 'content'), JSONExtractArrayRaw(question, 'parts')))), ' ')`;
+  return `arrayMap(raw -> arrayMap(question -> multiIf(JSONType(question, 'content') = 'String', JSONExtractString(question, 'content'), ${parts} != '', ${parts}, raw), [${asked}])[1], [${input}])[1]`;
+}
+
 /** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. */
-export const INPUT_PREVIEW_EXPR = `substring(multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 280)`;
+export const INPUT_PREVIEW_EXPR = `substring(${questionText(`multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != ''))`)}, 1, 280)`;
 
 const TRACE_AGGREGATE = `
   runId,

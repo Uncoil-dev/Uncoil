@@ -226,6 +226,15 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.deepEqual(chatMessages({ messages: [{ role: "assistant", content: [{ text: "a" }, { text: "b" }] }] }), [{ role: "assistant", content: "a\nb" }]);
   assert.deepEqual(chatMessages([{ role: "user" }]), [{ role: "user", content: "" }]);
   assert.equal(chatMessages([]), null);
+  // The Vercel AI SDK keeps the messages under "prompt", after the tools.
+  assert.deepEqual(chatMessages({ tools: [{ type: "function", name: "lookupOrder" }], prompt: [
+    { role: "user", content: [{ type: "text", text: "Where is A1?" }] },
+    { role: "assistant", content: [{ type: "tool-call", toolCallId: "c1", toolName: "lookupOrder", input: { id: "A1" } }] },
+    { role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: "lookupOrder", output: { type: "text", value: "shipped" } }] },
+  ] }), [
+    { role: "user", content: "Where is A1?" }, { role: "assistant", content: 'tool_call lookupOrder({"id":"A1"})' }, { role: "tool", content: "tool_result lookupOrder: shipped" },
+  ]);
+  assert.equal(chatMessages({ prompt: "text" }), null);
   assert.equal(chatMessages([{ content: "no role" }]), null);
   assert.equal(chatMessages("text"), null);
   assert.equal(chatMessages(null), null);

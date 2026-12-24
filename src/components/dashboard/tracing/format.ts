@@ -414,10 +414,10 @@ function stringify(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
+/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, a Vercel AI SDK tool-call or tool-result part, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
 function partText(part: unknown): string {
   if (!part || typeof part !== "object") return "";
-  const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown; functionCall?: { name?: unknown; args?: unknown }; functionResponse?: { name?: unknown; response?: unknown } };
+  const p = part as { type?: unknown; text?: unknown; name?: unknown; toolName?: unknown; input?: unknown; output?: { value?: unknown }; content?: unknown; functionCall?: { name?: unknown; args?: unknown }; functionResponse?: { name?: unknown; response?: unknown } };
   if (p.functionCall) return `tool_call ${String(p.functionCall.name ?? "")}(${stringify(p.functionCall.args ?? {})})`;
   if (p.functionResponse) return `tool_result ${String(p.functionResponse.name ?? "")}: ${stringify(p.functionResponse.response ?? "")}`;
   if (p.type === "image" || p.type === "image_url" || p.type === "input_image") return "[image]";
@@ -426,6 +426,8 @@ function partText(part: unknown): string {
     const inner = Array.isArray(p.content) ? p.content.map(partText).filter(Boolean).join("\n") : p.content === undefined || p.content === null ? "" : stringify(p.content);
     return `tool_result: ${inner}`;
   }
+  if (p.type === "tool-call") return `tool_call ${String(p.toolName ?? "")}(${stringify(p.input ?? {})})`;
+  if (p.type === "tool-result") return `tool_result ${String(p.toolName ?? "")}: ${stringify(p.output?.value ?? p.output ?? "")}`;
   return "text" in p ? String(p.text) : "";
 }
 
@@ -458,11 +460,12 @@ function replyMessages(value: unknown, asReply: boolean): unknown {
   return value;
 }
 
-/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`), model replies and Gemini `contents` with `parts`. */
+/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`, or `prompt` as the Vercel AI SDK does), model replies and Gemini `contents` with `parts`. */
 export function chatMessages(input: unknown, options?: { reply?: boolean }): ChatMessage[] | null {
   const value = replyMessages(input, options?.reply === true);
   const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages
-    : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents : null;
+    : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents
+    : value && typeof value === "object" && Array.isArray((value as { prompt?: unknown }).prompt) ? (value as { prompt: unknown[] }).prompt : null;
   if (!list || !list.length) return null;
   const messages: ChatMessage[] = [];
   for (const item of list) {

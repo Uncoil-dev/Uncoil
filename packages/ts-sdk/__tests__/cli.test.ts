@@ -376,7 +376,7 @@ describe("formatVerify", () => {
 
   it("names the tool that still comes back empty when only the error is gone", () => {
     const text = formatVerify({ ...base, status: "error_gone", emptyStep: { toolName: "find_order", failedBefore: 8, emptyBefore: 8, runsAfter: 36, emptyAfter: 12, lastRunId: "run_9" } });
-    expect(text).toContain("Error gone, but check the cause.\nfind_order still came back empty in 12 of 36 runs since, as it did in 8 of the 8 that failed. Read run run_9");
+    expect(text).toContain("Error gone, but check the cause.\nfind_order still came back empty in 12 of 36 runs since where the step that failed did not go through, as it did in 8 of the 8 that failed. Read run run_9");
   });
 
   it("states a recurrence as a fact even when the verdict is better or too weak to judge", () => {

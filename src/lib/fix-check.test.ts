@@ -242,6 +242,9 @@ describe.skipIf(!url)("a tool that still comes back empty", () => {
   it("counts a step that returns an error as its result as blocked, and one that goes through as handled", async () => {
     const after = (refund: "ok" | "refused") => since((i) => i % 3 === 0).map((steps, i) => (i % 3 ? steps : run("a" + i, 5 - i / 100, nothing, refund)));
     expect(await check("refused", [...before(), ...after("refused")])).toMatchObject({ status: "error_gone", runsAfter: 36, emptyStep: { toolName: "find_order", emptyAfter: 12 } });
+    // A refund for another order that went through before the lookup came back empty says nothing about this one.
+    const earlier = after("refused").map((steps) => [{ ...steps[0], hoursAgo: steps[0].hoursAgo! + 0.001, operation: "refund", output: "" }, ...steps]);
+    expect(await check("earlier", [...before(), ...earlier])).toMatchObject({ status: "error_gone", emptyStep: { emptyAfter: 12 } });
     expect(await check("handled", [...before(), ...after("ok")])).toMatchObject({ status: "fixed", runsAfter: 36 });
   });
 

@@ -1,6 +1,6 @@
 import type { FixCohort } from "./fix-cohort";
 import { ERROR_GROUP_ID, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
-import { runState } from "./trace-list-sql";
+import { runState, START_MS_EXPR } from "./trace-list-sql";
 
 /** A tool that came back empty in the runs that failed, and still does since the fix. */
 export type EmptyStep = {
@@ -39,7 +39,8 @@ const quoted = (value: string) => `'${sqlString(value)}'`;
 /**
  * The error can stop while its cause stays, for example when a fix blocks the step that failed. When a tool came back
  * empty in the runs that failed, hardly ever in good ones, and still does at half the earlier rate or more, this names
- * it. A run where the step that failed now goes through is not counted: the agent handled the empty result there. For
+ * it. A run where the tool that failed goes through after the empty result is not counted: the agent handled it there.
+ * A model call says too little for that, since most runs make several. For
  * the others it can't tell whether the agent did the right thing; someone has to read a run for that.
  */
 export async function stillEmptyStep(projectId: string, groupId: string, sinceMs: number, nowMs: number, beforeMs: number, cohort: FixCohort): Promise<EmptyStep | null> {
@@ -55,7 +56,9 @@ export async function stillEmptyStep(projectId: string, groupId: string, sinceMs
     GROUP BY toolName HAVING uniqExact(runId) >= ${MIN_FAILED} ORDER BY uniqExact(runId) DESC, toolName LIMIT ${MAX_TOOLS}`)).map((row) => row.toolName);
   if (!tools.length) return null;
   const names = tools.map(quoted).join(", ");
-  const failedStep = `(toolName = ${quoted(cohort.toolName)} AND modelId = ${quoted(cohort.modelId)})`;
+  const failedStep = cohort.toolName ? `(toolName = ${quoted(cohort.toolName)} AND modelId = ${quoted(cohort.modelId)})` : "0";
+  const isEmpty = `(toolName IN (${names}) AND ${EMPTY})`;
+  const at = `(createdAt, ${START_MS_EXPR})`;
   // Results are read only for these tools and the step that failed; the other steps give the run's start and state.
   const rows = await tinybirdRows<Record<string, string | number>>(`
     SELECT tool, countIf(before AND failed) AS failedBefore, countIf(before AND failed AND has(empties, tool)) AS emptyBefore,
@@ -67,7 +70,8 @@ export async function stillEmptyStep(projectId: string, groupId: string, sinceMs
       FROM spans WHERE ${agent} GROUP BY runId HAVING NOT ${runState(undefined, nowMs).running}
     ) AS runs
     LEFT JOIN (
-      SELECT runId, groupUniqArrayIf(toolName, toolName IN (${names}) AND ${EMPTY}) AS empties, countIf(${failedStep} AND NOT ${RETURNED_ERROR}) > 0 AS wentThrough
+      SELECT runId, groupUniqArrayIf(toolName, ${isEmpty}) AS empties,
+        countIf(${failedStep} AND NOT ${RETURNED_ERROR}) > 0 AND maxIf(${at}, ${failedStep} AND NOT ${RETURNED_ERROR}) >= minIf(${at}, ${isEmpty}) AS wentThrough
       FROM spans WHERE ${agent} AND (toolName IN (${names}) OR ${failedStep}) AND NOT ${IS_ERROR} GROUP BY runId
     ) AS results USING (runId)
     ARRAY JOIN [${names}] AS tool

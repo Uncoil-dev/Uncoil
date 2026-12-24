@@ -162,7 +162,7 @@ export function formatVerify(result: VerifyResult): string {
   const other = result.otherErrorsAfter ? `${rate(result.otherErrorsAfter, result.runsAfter)} since failed at the same step with a different error.` : "";
   const recent = result.recent ? `Last ${result.recent.hours} hours: ${rate(result.recent.failed, result.recent.runs)} failed this way.` : "";
   const empty = result.emptyStep
-    ? `${result.emptyStep.toolName} still came back empty in ${rate(result.emptyStep.emptyAfter, result.emptyStep.runsAfter)} since, as it did in ${result.emptyStep.emptyBefore} of the ${result.emptyStep.failedBefore} that failed. Read run ${result.emptyStep.lastRunId} to see whether it did what was asked.`
+    ? `${result.emptyStep.toolName} still came back empty in ${rate(result.emptyStep.emptyAfter, result.emptyStep.runsAfter)} since where the step that failed did not go through, as it did in ${result.emptyStep.emptyBefore} of the ${result.emptyStep.failedBefore} that failed. Read run ${result.emptyStep.lastRunId} to see whether it did what was asked.`
     : "";
   const cohort = result.cohort;
   const setup = cohort

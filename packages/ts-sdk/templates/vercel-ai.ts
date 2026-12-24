@@ -3,7 +3,7 @@ import { openai } from "@ai-sdk/openai";
 import { uncoilMiddleware } from "@uncoil.dev/sdk";
 
 // One line: wrap the model once, and every call made with it is traced.
-const model = wrapLanguageModel({ model: openai("gpt-4o-mini"), middleware: uncoilMiddleware() });
+const model = wrapLanguageModel({ model: openai("gpt-6-luna"), middleware: uncoilMiddleware() });
 
 async function main() {
   const { text } = await generateText({ model, prompt: "Give me a one-line joke about logs." });

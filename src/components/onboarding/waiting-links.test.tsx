@@ -44,6 +44,8 @@ describe("WaitingLinks", () => {
     const shown = html(30);
     for (const title of ["Wrong or missing key", "Wrong region", "Script ended before sending", "Firewall or proxy"]) expect(shown).toContain(title);
     expect(shown).toContain("flush()");
+    expect(shown).toContain("crashes");
+    expect(shown).toContain("finally");
     expect(WAITING_CHECKLIST.every((item) => item.href.startsWith("/docs/"))).toBe(true);
   });
 });

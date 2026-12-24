@@ -59,5 +59,15 @@ describe("playground with a project model connection", () => {
     vi.unstubAllEnvs();
     ownConnection.value = null;
   });
-});
 
+  it("sends no temperature to Claude on the project's own key, because Claude refuses it", async () => {
+    ownConnection.value = { apiKey: "own-key", baseUrl: "https://api.anthropic.com/v1", model: "claude-haiku-5-5", provider: "anthropic" };
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => "temperature" in JSON.parse(String(init.body))
+      ? Response.json({ error: { message: "invalid request" } }, { status: 400 })
+      : Response.json({ choices: [{ message: { content: "hello" } }] })));
+    const response = await post(JSON.stringify({ projectId: "p1", prompt: "Say hi", models: ["claude-haiku-5-5"] }));
+    vi.unstubAllGlobals();
+    ownConnection.value = null;
+    expect((await response.json()).results[0]).toMatchObject({ output: "hello" });
+  });
+});

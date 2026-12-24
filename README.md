@@ -24,6 +24,11 @@ npm install @uncoil.dev/sdk            # or: pip install uncoil-sdk
 export UNCOIL_API_KEY=uncoil_sk_live_...   # free key, no card
 ```
 
+```powershell
+# Windows PowerShell
+$env:UNCOIL_API_KEY="uncoil_sk_live_..."
+```
+
 ```typescript
 import { init } from "@uncoil.dev/sdk";
 init(); // every OpenAI and Anthropic call is now a trace
@@ -154,7 +159,7 @@ Already using a framework or provider? One line of setup is usually enough. Each
 | OpenAI, Anthropic (Python) | `uncoil.init()` | [Provider setup](https://www.uncoil.dev/docs/provider-integrations) |
 | OpenAI, Anthropic (TypeScript) | `init()` | [Provider setup](https://www.uncoil.dev/docs/provider-integrations) |
 | LangChain, LangGraph | `uncoil.init()` (Python) or `callbacks: [new UncoilLangGraphHandler()]` (TypeScript) | [LangChain](https://www.uncoil.dev/integrations/langchain) · [LangGraph](https://www.uncoil.dev/integrations/langgraph) |
-| Vercel AI SDK | `wrapLanguageModel({ model, middleware: uncoilMiddleware() })` | [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk) |
+| Vercel AI SDK | `wrapLanguageModel({ model, middleware: uncoilMiddleware() as never })` | [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk) |
 | OpenAI Agents SDK, CrewAI, Pydantic AI | `uncoil.init()` plus `@uncoil.trace_agent` | [OpenAI Agents](https://www.uncoil.dev/integrations/openai-agents-sdk) · [CrewAI](https://www.uncoil.dev/integrations/crewai) · [Pydantic AI](https://www.uncoil.dev/integrations/pydantic-ai) |
 | Mastra | `traceAgent()` | [Mastra](https://www.uncoil.dev/integrations/mastra) |
 | Anything with OpenTelemetry | OTLP over HTTP (JSON) | [OpenTelemetry](https://www.uncoil.dev/docs/integrations) |
@@ -213,7 +218,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), including the rules for AI-assisted pull
 
 ## Security
 
-API keys are hashed on the server and shown once. Secrets are removed before traces are processed. Do not put secrets or personal data in trace metadata. See the [security page](https://www.uncoil.dev/security). To report a problem, email [security@uncoil.dev](mailto:security@uncoil.dev).
+API keys are hashed on the server and shown once. Common secret patterns in inputs and outputs are removed before traces are stored. Do not put secrets or personal data in trace metadata. See the [security page](https://www.uncoil.dev/security). To report a problem, email [security@uncoil.dev](mailto:security@uncoil.dev).
 
 ## License
 

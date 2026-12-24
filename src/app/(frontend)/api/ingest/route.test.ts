@@ -34,7 +34,9 @@ vi.mock("@/lib/redis-cache", () => ({
   claimOnce: vi.fn(async (key: string) => (state.seen.has(key) ? false : (state.seen.add(key), true))),
   releaseClaim: vi.fn(async (key: string) => { state.seen.delete(key); }),
   extendClaim: vi.fn(async () => {}),
+  shareRunCost: vi.fn(),
 }));
+import { shareRunCost } from "@/lib/redis-cache";
 vi.mock("@/lib/ingest-cache", () => ({
   apiKeyProjectCache: new Map(),
   noEvaluatorsCache: state.noEvaluators,
@@ -187,12 +189,77 @@ describe("POST /api/ingest rejections", () => {
     expect(local.metadata).not.toHaveProperty("costSource");
   });
 
+  it("uses the list price from when the step ran, not from when it arrived", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const step = { ...span, modelId: "gemini-3.8-flash", inputTokens: 1000, outputTokens: 1000 };
+    await call(JSON.stringify({ ...step, createdAt: "2027-01-01T07:59:59.000Z" }));
+    await call(JSON.stringify({ ...step, spanId: "s2", createdAt: "2027-01-01T08:00:00.000Z" }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([0.0045, 0.009]);
+  });
+
   it("prices the cache reads and writes in the SDK's usage object at the cache rates", async () => {
     vi.mocked(persistSpan).mockClear();
     const usage = { input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 100, output_tokens: 500 };
     await call(JSON.stringify({ ...span, modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, metadata: { usage } }));
     const [[event]] = vi.mocked(persistSpan).mock.calls;
     expect(event.costUsd).toBeCloseTo((100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6, 10);
+  });
+
+  it("charges the long prompt rate on one model call, not on steps that add up several, and never on a saved price", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const step = { ...span, spanType: "llm_call", modelId: "gpt-6.3-astra", inputTokens: 300_000, outputTokens: 1000 };
+    const usage = { input_tokens: 300_000, output_tokens: 1000 };
+    await call(JSON.stringify(step));
+    await call(JSON.stringify({ ...step, spanId: "s2", spanType: "run_end", metadata: { usage } }));
+    await call(JSON.stringify({ ...step, spanId: "s3", spanType: "run_end" }));
+    await call(JSON.stringify({ ...step, spanId: "s4", tags: ["codex"] }));
+    await call(JSON.stringify({ ...step, spanId: "s5", metadata: { provider: "mastra" } }));
+    await call(JSON.stringify({ ...step, spanId: "s7", tags: ["usage-import"], metadata: { source: "usage-csv" } }));
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), modelPrices: [{ pattern: "gpt-6.3-astra", inputPerM: 8, outputPerM: 40 }] };
+    await call(JSON.stringify({ ...step, spanId: "s6" }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([4.86, 4.86, 2.44, 2.44, 2.44, 2.44, 2.44]);
+  });
+
+  it("charges twice for a Claude call in fast mode", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const usage = { input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 100, output_tokens: 500 };
+    const step = { ...span, modelId: "claude-opus-5-5", inputTokens: 1000, outputTokens: 500 };
+    await call(JSON.stringify({ ...step, metadata: { usage: { ...usage, speed: "standard" } } }));
+    await call(JSON.stringify({ ...step, spanId: "s2", metadata: { usage: { ...usage, speed: "fast" } } }));
+    const [normal, fast] = vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd!);
+    expect(normal).toBeCloseTo((100 * 4 + 800 * 0.2 + 100 * 5 + 500 * 20) / 1e6, 10);
+    expect(fast).toBeCloseTo(normal * 2, 10);
+  });
+
+  it("shares a Claude Agent SDK run's cost between its model calls and the total it reports last", async () => {
+    const metadata = { provider: "claude-agent-sdk", costKnown: false };
+    const step = { ...span, parentSpanId: "root", modelId: "claude-opus-5-5", inputTokens: 1000, outputTokens: 500, metadata };
+    const total = { ...span, spanId: "root", spanType: "run_end", costUsd: 0.05, metadata: { ...metadata, costKnown: true } };
+    vi.mocked(shareRunCost).mockResolvedValueOnce(0.014).mockResolvedValueOnce(0.036).mockRejectedValueOnce(new Error("no Redis"));
+    await call(JSON.stringify(step));
+    await call(JSON.stringify(total));
+    await call(JSON.stringify({ ...total, spanId: "root2", runId: "r2" }));
+    // Tool calls, a run that was cut off without a total, and other providers keep the cost they have.
+    await call(JSON.stringify({ ...span, spanId: "tool", spanType: "tool_call", metadata }));
+    await call(JSON.stringify({ ...total, spanId: "root3", costUsd: undefined, metadata }));
+    await call(JSON.stringify({ ...step, spanId: "plain", metadata: { provider: "anthropic" } }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([0.014, 0.036, 0.05, 0, 0, expect.closeTo(0.014, 10)]);
+    const [first, second] = vi.mocked(shareRunCost).mock.calls;
+    expect(first[0]).toBe(second[0]);
+    expect(first[1]).toEqual({ id: "s1", costUsd: expect.closeTo(0.014, 10), isTotal: false, at: span.createdAt, latencyMs: span.latencyMs });
+    expect(second[1]).toEqual({ id: "root", costUsd: 0.05, isTotal: true, at: span.createdAt, latencyMs: span.latencyMs });
+    expect(shareRunCost).toHaveBeenCalledTimes(3);
+  });
+
+  it("prices a call that sent a zero because its run reports the total, so a run that never ends still has a cost", async () => {
+    vi.mocked(shareRunCost).mockImplementation(async (_key, { costUsd }) => costUsd);
+    const metadata = { provider: "claude-agent-sdk", costKnown: true, costInRunTotal: true };
+    const step = { ...span, parentSpanId: "root", modelId: "claude-opus-5-5", inputTokens: 1000, outputTokens: 500, costUsd: 0, metadata };
+    await call(JSON.stringify(step));
+    await call(JSON.stringify({ ...step, spanId: "s2", metadata: { ...metadata, turnCostUsd: 0.02 } }));
+    await call(JSON.stringify({ ...step, spanId: "s3", metadata: { ...metadata, turnCostUsd: 0 } }));
+    expect(vi.mocked(persistSpan).mock.calls.map(([event]) => event.costUsd)).toEqual([expect.closeTo(0.014, 10), 0.02, 0]);
+    vi.mocked(shareRunCost).mockReset();
   });
 
   it("rejects with 401 when the last-used write reports the key is revoked", async () => {

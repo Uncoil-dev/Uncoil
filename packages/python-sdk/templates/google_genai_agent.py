@@ -13,7 +13,7 @@ tools = uncoil.trace_tools({"get_weather": lambda city: f"Sunny in {city}"})
 def main():
     weather = tools["get_weather"]("Oslo")
     reply = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.8-flash",
         contents=f"Say this nicely: {weather}",
     )
     print(reply.text)

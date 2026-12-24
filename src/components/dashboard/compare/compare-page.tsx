@@ -152,7 +152,7 @@ function RunPicker({ label, hint, value, runs, onChange, clock }: { label: strin
         {runs && runs.length > 0 && !value ? <option value="">Pick a run</option> : null}
         {!runs ? <option value="">Loading runs…</option> : null}
         {value && !known ? <option value={value}>{value}</option> : null}
-        {runs?.map((run) => <option key={run.runId} value={run.runId}>{runEndedFailed(run) ? "Failed" : run.errorCount > 0 ? "Recovered" : "OK"} · {run.traceName || run.runId.slice(0, 8)} · {formatDuration(run.durationMs)} · {formatCost(run.totalCostUsd)} · {relativeTime(run.startedAt, clock)}</option>)}
+        {runs?.map((run) => <option key={run.runId} value={run.runId}>{runEndedFailed(run) ? "Failed" : run.errorCount > 0 ? "Failed steps" : "OK"} · {run.traceName || run.runId.slice(0, 8)} · {formatDuration(run.durationMs)} · {formatCost(run.totalCostUsd)} · {relativeTime(run.startedAt, clock)}</option>)}
       </select>
       <input type="text" aria-label={`Paste a run ID for ${label}`} placeholder="or paste a run ID and press Enter" maxLength={200}
         onKeyDown={(event) => { if (event.key === "Enter") { const id = event.currentTarget.value.trim(); if (id) { onChange(id); event.currentTarget.value = ""; } } }}

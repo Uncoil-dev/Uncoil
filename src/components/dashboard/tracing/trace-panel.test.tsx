@@ -10,6 +10,7 @@ import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
+import { questionStepId } from "./format";
 import { copyWithFlag, graphFixResolver, keepSpans, sameSpans, stepFixPrompt, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
 import { cardFixStep } from "./trace-views";
 
@@ -24,6 +25,7 @@ describe("traceStatusLabel", () => {
     expect(traceStatusLabel({ ...base, status: "completed" })).toBe("completed");
     expect(traceStatusLabel({ ...base, status: "timed_out" })).toBe("timed out");
     expect(traceStatusLabel({ ...base, errorCount: 2 })).toBe("2 errors");
+    expect(traceStatusLabel({ ...base, errorCount: 1, recovered: 1 })).toBe("1 failed step");
     expect(traceStatusLabel({ ...base, ok: false })).toBe("1 error");
     expect(traceStatusLabel({ ...base, ok: true })).toBe("completed");
     expect(traceStatusLabel(base)).toBe("completed");
@@ -117,6 +119,25 @@ describe("TracePanel navigation", () => {
     }
   });
 
+  it("does not call a run failed when a retry finished it but no input was recorded", () => {
+    const steps = (closing: string) => [
+      { spanId: "root", parentSpanId: "", spanType: closing, createdAt: "2026-01-01 00:00:00.000", latencyMs: 600, costUsd: 0, toolName: "generate" },
+      { spanId: "a", parentSpanId: "root", spanType: "llm", createdAt: "2026-01-01 00:00:00.000", latencyMs: 300, costUsd: 0.02, toolName: "model call", errorType: "ModelError", metadata: '{"contentRecorded":false}' },
+      { spanId: "b", parentSpanId: "root", spanType: "llm", createdAt: "2026-01-01 00:00:00.300", latencyMs: 300, costUsd: 0.03, toolName: "model call", metadata: '{"contentRecorded":false}' },
+    ];
+    const label = (runId: string, closing: string) => {
+      rememberSpans("p1", runId, steps(closing));
+      const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId, summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+      return html.match(/<div role="status"[^>]*><span [^>]*>([^<]*)</)?.[1];
+    };
+    try {
+      expect(label("run_recovered", "run_end")).toBe("1 failed step");
+      expect(label("run_failed", "error")).toMatch(/^Failed/);
+    } finally {
+      clearPrefetchedSpans();
+    }
+  });
+
   it("keeps the What if dropdown inside the viewport on phones", () => {
     rememberSpans("p1", "run_whatif", [{
       spanId: "s1", parentSpanId: "", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 100,
@@ -159,6 +180,25 @@ describe("TracePanel navigation", () => {
       useQuery.mockImplementation(() => undefined);
       clearPrefetchedSpans();
     }
+  });
+
+  it("points from an empty first step to the model call that holds the question", () => {
+    const step = { parentSpanId: "", latencyMs: 1, costUsd: 0, output: "Tomorrow" };
+    const root = { ...step, spanId: "root", spanType: "run_start", toolName: "my-agent", createdAt: "2026-01-01T00:00:00Z" };
+    const model = { ...step, spanId: "m1", parentSpanId: "root", spanType: "llm", modelId: "gpt-4o", input: '[{"role":"user","content":"Where is A1?"}]', createdAt: "2026-01-01T00:00:01Z" };
+    const render = (spans: unknown[]) => {
+      rememberSpans("p1", "run_q", spans as never);
+      try { return renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_q", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} })); }
+      finally { clearPrefetchedSpans(); }
+    };
+    expect(render([root, model])).toContain("Open that step");
+    // A side call that writes the chat title holds a question of its own, not the person's.
+    const title = { ...model, spanId: "t1", input: "Generate a short title for this chat", createdAt: "2026-01-01T00:00:00.500Z" };
+    expect(questionStepId(root, [root, title, model])).toBe("m1");
+    expect(questionStepId(root, [root, title])).toBeNull();
+    expect(render([{ ...root, input: "Where is A1?" }, model])).not.toContain("Open that step");
+    expect(render([root, { ...model, input: "" }])).not.toContain("Open that step");
+    expect(render([root, { ...model, input: "", metadata: '{"contentRecorded":false}' }])).not.toContain("Open that step");
   });
 
   it("offers a star toggle that starts unpressed", () => {
@@ -323,7 +363,7 @@ describe("stepFixPrompt", () => {
     const fix = stepFixPrompt(run, "send_email", "search_docs");
     expect(fix?.stepId).toBe("send_email");
     expect(fix?.prompt).toContain("SMTPError: mailbox full");
-    expect(fix?.prompt).not.toContain("404 on docs");
+    expect(fix?.prompt.split("## Error\n")[1].split("\n\n")[0]).toBe("SMTPError: mailbox full");
   });
 
   it("keeps the first problem when the selected step is recovered or did not fail", () => {
@@ -386,9 +426,10 @@ it("finishes demo status without a score query but waits for a real project", ()
   expect(renderToStaticMarkup(createElement(Row, { enabled: true }))).toContain("Loading check results");
 });
 
-it("shows a grey recovered chip, not a red failure count, for a run that finished after a retry", () => {
+it("counts the failed steps of a run that finished, in amber so it reads as neither failed nor clean", () => {
   const html = renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 1, recovered: 1 } }));
-  expect(html).toContain(">recovered<");
+  expect(html).toContain(">1 failed step<");
+  expect(html).toContain("#F4D44D");
   expect(html).toContain("1 step failed along the way");
   expect(html).not.toContain("#FF8A8A");
   expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 2 } }))).toContain("2 errors");

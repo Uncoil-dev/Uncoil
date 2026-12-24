@@ -12,10 +12,10 @@ import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/
 import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
-import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, shareRunCost } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
-import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
-import { LIST_PRICES } from "@/lib/list-prices";
+import { cacheTokensFrom, isFastMode, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
+import { listPricesAt } from "@/lib/list-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
@@ -41,8 +41,16 @@ function jsonString(value: unknown) {
 
 /** How long a stored span id is remembered for de-duplication. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
+
 /** A claim taken before storage lapses this fast, so a request killed mid-store does not block the retry for a day. */
 const PENDING_SPAN_TTL_SECONDS = 60;
+
+/** The part a Claude Agent SDK step plays in its run's cost: the last step reports a total that includes the model calls. */
+function runCostRole({ metadata, spanType, costUsd }: { metadata?: Record<string, unknown>; spanType: string; costUsd?: number }) {
+  if (metadata?.provider !== "claude-agent-sdk") return null;
+  if (spanType === "llm_call") return "step";
+  return metadata.costKnown === true && (costUsd ?? 0) > 0 && spanType !== "tool_call" ? "total" : null;
+}
 
 function rateLimitHeaders(limit: number, quota: { remaining: number; retryAfterSeconds: number }) {
   return {
@@ -154,7 +162,9 @@ async function handlePost(request: NextRequest) {
   const now = Date.now();
   // A cost the SDK sent always wins. A step with tokens but no cost is priced from the project's own prices, then from
   // public list prices; a list-priced step is marked so the dashboard can say the figure is a list price.
-  const cost = resolveCost(payload.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true, cacheTokensFrom(payload.metadata));
+  // A Claude Agent SDK call inside a run's total can send a zero with its own cost, if known, in turnCostUsd.
+  const sentCost = payload.metadata?.costInRunTotal === true ? { costUsd: payload.metadata.turnCostUsd as number | undefined, known: payload.metadata.turnCostUsd === 0 } : { costUsd: payload.costUsd, known: payload.metadata?.costKnown === true };
+  const cost = resolveCost(sentCost.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, listPricesAt(payload.createdAt), sentCost.known, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
   payload.costUsd = cost.costUsd;
   if (payload.metadata || cost.source === "list" || cost.source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
   const redactionEnabled = project.redactionEnabled !== false;
@@ -221,6 +231,18 @@ async function handlePost(request: NextRequest) {
     }
   } catch {
     // Redis is unavailable: store the span rather than risk dropping it.
+  }
+  // An agent can send its model calls as they happen and report a total that includes them when it ends. The calls keep
+  // their price, so a run that never ends still has a cost, and the total only adds what they did not count.
+  const runCost = runCostRole(payload);
+  if (runCost) {
+    const costKey = `ingest-run-cost:${projectDocId}:${payload.runId}:${runCost === "total" ? payload.spanId : payload.parentSpanId ?? ""}`;
+    try {
+      payload.costUsd = await shareRunCost(costKey, { id: payload.spanId, costUsd: payload.costUsd ?? 0, isTotal: runCost === "total", at: payload.createdAt, latencyMs: payload.latencyMs }, SEEN_SPAN_TTL_SECONDS);
+      spanEvent.costUsd = payload.costUsd;
+    } catch {
+      // Redis is unavailable: keep both costs, so the run reads too high rather than losing its cost.
+    }
   }
   try {
     await persistSpan(spanEvent);

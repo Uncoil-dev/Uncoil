@@ -1,8 +1,8 @@
 /** ISO dates the legal pages were last updated; the page header and the sitemap both read these. */
 export const LEGAL_UPDATED = {
-  "/privacy": "2026-12-19",
+  "/privacy": "2026-12-24",
   "/terms": "2026-05-16",
-  "/cookie-policy": "2026-12-19",
+  "/cookie-policy": "2026-12-23",
 } as const;
 
 export type LegalPath = keyof typeof LEGAL_UPDATED;

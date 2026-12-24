@@ -1,7 +1,7 @@
 "use client";
 
 import { useDeferredValue, useMemo, useState } from "react";
-import { callCost, formatTokens, models, money, PRICES_CHECKED_LABEL } from "@/lib/tools/models";
+import { formatTokens, models, money, oneCallCost, PRICES_CHECKED_LABEL } from "@/lib/tools/models";
 import { countFor, methodLabel } from "@/lib/tools/tokens";
 import { Bench, Badge, buttonClass, Caption, ghostClass, Metric, MetricGrid, NumberField, TableFrame, td, TextArea, th } from "./dark-ui";
 import { useTokenizer } from "./use-tokenizer";
@@ -29,8 +29,8 @@ export function TokenCounter() {
   const rows = useMemo(() => {
     const list = models.map((model) => {
       const count = countFor(model.family, body, openaiCount);
-      const inputCost = callCost(model, count.tokens, 0);
-      const total = callCost(model, count.tokens, reply);
+      const inputCost = oneCallCost(model, count.tokens, 0);
+      const total = oneCallCost(model, count.tokens, reply);
       return { model, count, inputCost, total, windowShare: count.tokens / model.context };
     });
     if (sort === "cheapest") list.sort((a, b) => a.total - b.total);

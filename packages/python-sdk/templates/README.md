@@ -9,6 +9,9 @@ Copy one file into your project, install what it needs, set your key, and run it
 | `google_genai_agent.py` | The same with Gemini | `pip install uncoil-sdk google-genai` | `python google_genai_agent.py` |
 | `langgraph_agent.py` | A small LangGraph graph | `pip install 'uncoil-sdk[langgraph]'` | `python langgraph_agent.py` |
 | `openai_agents_sdk.py` | An OpenAI Agents SDK agent with one function tool | `pip install uncoil-sdk openai-agents` | `python openai_agents_sdk.py` |
+| `crewai_agent.py` | A CrewAI crew with one agent and one task | `pip install uncoil-sdk crewai` | `python crewai_agent.py` |
+| `agno_agent.py` | An Agno agent with one tool | `pip install uncoil-sdk agno openai` | `python agno_agent.py` |
+| `pydantic_ai_agent.py` | A Pydantic AI agent with one tool and a typed result | `pip install uncoil-sdk pydantic-ai` | `python pydantic_ai_agent.py` |
 | `private_by_default.py` | Sampling and redaction turned on | `pip install uncoil-sdk` | `python private_by_default.py` |
 | `fastapi_agent.py` | A FastAPI endpoint that runs a traced OpenAI call with one tool; `init()` at startup, `flush()` on shutdown | `pip install uncoil-sdk openai fastapi uvicorn` | `uvicorn fastapi_agent:app` |
 
@@ -24,7 +27,7 @@ export UNCOIL_API_KEY=uncoil_sk_live_...
 $env:UNCOIL_API_KEY = "uncoil_sk_live_..."
 ```
 
-The OpenAI and Anthropic templates also call the provider, so set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` the same way.
+Templates that call a provider also need its key, so set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` the same way.
 
 ## 2. Check your setup
 

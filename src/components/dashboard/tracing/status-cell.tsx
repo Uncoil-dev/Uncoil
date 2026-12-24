@@ -3,14 +3,14 @@ import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
 import { failedStepsText, recoveredLabel } from "../recovered-badge";
 
 /**
- * The words the Status column uses. Execution outcome (completed, errors, recovered) is separate from the quality
+ * The words the Status column uses. Execution outcome (completed, errors, failed steps in a run that finished) is separate from the quality
  * check outcome (check failed, check partial, checks passed). "completed" means the run ran to the end with no
  * execution errors and no check recorded; it never means the answer was checked.
  */
 export const STATUS_LABELS = {
   completed: "completed",
   errors: (count: number) => `${count} error${count === 1 ? "" : "s"}`,
-  recovered: "recovered",
+  failedSteps: failedStepsText,
   checkFailed: "check failed",
   checkPartial: "check partial",
   checksPassed: "checks passed",
@@ -23,7 +23,7 @@ export function StatusCell({ row, failedCheck, passedChecks, checksLoaded = true
   /** The check read stopped at its limit, so a clean pass cannot be shown. */
   checksIncomplete?: boolean;
 }) {
-  if (runRecovered(row)) return <span title={recoveredLabel(Number(row.errorCount))} aria-label={`${STATUS_LABELS.recovered}. ${failedStepsText(Number(row.errorCount))}`} className="rounded bg-[#1B2027] px-2 py-0.5 font-mono text-xs text-[#C9CED6]">{STATUS_LABELS.recovered}</span>;
+  if (runRecovered(row)) return <span title={recoveredLabel(Number(row.errorCount))} className="rounded bg-[#2A2616] px-2 py-0.5 font-mono text-xs text-[#F4D44D]">{STATUS_LABELS.failedSteps(Number(row.errorCount))}</span>;
   if (Number(row.errorCount) > 0) return <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{STATUS_LABELS.errors(Number(row.errorCount))}</span>;
   if (failedCheck) return <span title={`Run completed. Failed check: ${failedCheck}${checksIncomplete ? `. ${OLDER_CHECKS_NOT_READ}.` : ""}`} className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{STATUS_LABELS.checkFailed}</span>;
   if (checksIncomplete) {

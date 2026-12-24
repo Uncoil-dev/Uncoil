@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { RANGES, TimeRangePicker } from "@/components/dashboard/tracing/time-range-picker";
+import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
 import { FailuresError } from "./failures-error";
 import { failureChart, failureImpactView, type FailureSort } from "@/lib/failure-impact-view";
@@ -34,17 +35,25 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
   const busy = useRef(false);
   const latest = useRef(0);
 
-  // The range is read from the URL after the first render, so server and client render the same markup.
+  // The range is read from the URL (or what was picked on another page) after the first render, so server and
+  // client render the same markup.
   useEffect(() => {
-    const timer = setTimeout(() => setRange(new URLSearchParams(window.location.search).get("range") ?? "24h"), 0);
+    const timer = setTimeout(() => {
+      const opened = withRememberedTimeRange(projectId, Object.fromEntries(new URLSearchParams(window.location.search)));
+      const from = Number(opened.from), to = Number(opened.to);
+      if (from > 0 && to > from) setCustom({ from, to });
+      setRange(opened.range ?? "24h");
+    }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [projectId]);
   useEffect(() => {
     if (!range) return;
     const params = new URLSearchParams(window.location.search);
     params.set("range", range);
+    if (custom) { params.set("from", String(custom.from)); params.set("to", String(custom.to)); }
+    else { params.delete("from"); params.delete("to"); }
     window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
-  }, [range]);
+  }, [range, custom]);
   useEffect(() => {
     const timer = setTimeout(() => setPaused(window.localStorage.getItem(LIVE_STORAGE) === "paused"), 0);
     return () => clearTimeout(timer);
@@ -104,8 +113,9 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
         <PageTitle>Failures</PageTitle>
         <span className="flex-1" />
         <TimeRangePicker range={range ?? "24h"} from={custom?.from} to={custom?.to} now={now}
-          onPreset={(id) => { setNow(Date.now()); setCustom(null); setRange(id); }}
-          onCustom={(from, to) => setCustom({ from, to: Math.min(to, Date.now()) })} onReset={() => setCustom(null)} />
+          onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); setCustom(null); setRange(id); }}
+          onCustom={(from, to) => { const picked = { from, to: Math.min(to, Date.now()) }; writeTimeRange(projectId, { from: String(picked.from), to: String(picked.to) }); setCustom(picked); }}
+          onReset={() => { clearTimeWindow(projectId); setCustom(null); }} />
         <button type="button" disabled={Boolean(custom)} aria-pressed={!paused && !custom} title={custom ? "A fixed time window does not update live" : paused ? "Resume live updates" : "Pause live updates"}
           onClick={() => { const next = !paused; setPaused(next); try { window.localStorage.setItem(LIVE_STORAGE, next ? "paused" : "live"); } catch {} }}
           className="flex h-7 max-sm:h-10 items-center gap-1.5 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-50">
@@ -120,9 +130,9 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
 
         {body ? (
           <dl className="flex flex-wrap gap-x-8 gap-y-2 border-b border-[#1F242C] pb-3 font-mono text-xs">
-            <div><dt className="text-[#6B7380]">Error rate</dt><dd className="text-sm">{pct(view.errorRate)} <span className="text-[#8B93A1]">({compactNumber(view.erroredRuns)} of {compactNumber(view.allRuns)} finished runs; runs saved by a retry are not counted)</span></dd></div>
+            <div><dt className="text-[#6B7380]">Error rate</dt><dd className="text-sm">{pct(view.errorRate)} <span className="text-[#8B93A1]">({compactNumber(view.erroredRuns)} of {compactNumber(view.allRuns)} finished runs; runs that finished although a step failed are not counted)</span></dd></div>
             <div><dt className="text-[#6B7380]">Runs with a failure type</dt><dd className="text-sm">{compactNumber(view.failedRuns)} <span className="text-[#8B93A1]">({pct(view.failedShare)} of {compactNumber(view.allRuns)})</span></dd></div>
-            <div><dt className="text-[#6B7380]">Recovered after a retry</dt><dd className="text-sm">{compactNumber(view.recoveredRuns)}</dd></div>
+            <div><dt className="text-[#6B7380]">Finished although a step failed</dt><dd className="text-sm">{compactNumber(view.recoveredRuns)}</dd></div>
             <div><dt className="text-[#6B7380]">Spent on these runs</dt><dd className="text-sm">{formatCost(view.costUsd)} <span className="text-[#8B93A1]">({formatCost(view.wastedAfterFailureUsd)} after the failing step)</span></dd></div>
             <div><dt className="text-[#6B7380]">Against the period before</dt><dd className={`text-sm ${view.trend !== null && view.trend > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>{view.failedRuns || view.trend !== null ? trendLabel(view.trend, view.trendSparse, view.failedRuns, view.previousFailed) : "–"}</dd></div>
           </dl>
@@ -130,8 +140,8 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
 
         {body && !view.types.length ? (
           <div className="flex flex-col items-center gap-2 border border-dashed border-[#262C35] py-16 text-center">
-            <p className="text-sm">No failed runs in this window</p>
-            <p className="max-w-sm text-[#8B93A1]">Each finished run gets a failure type a few minutes after it ends. Try a longer range.</p>
+            <p className="text-sm">{view.allRuns ? "No failed runs in this window" : "No runs sorted yet in this window"}</p>
+            <p className="max-w-sm text-[#8B93A1]">{view.allRuns ? "A run that just ended shows here after a few minutes." : "A run shows here a few minutes after it ends. Until then, find it on the Tracing page."}</p>
           </div>
         ) : null}
 
@@ -178,7 +188,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
                   <p className="mt-1 text-[#8B93A1]">{focus.definition}</p>
                   <dl className="mt-4 grid grid-cols-2 gap-px bg-[#1F242C] font-mono text-xs sm:grid-cols-3">
                     {[
-                      ["Runs", `${compactNumber(focus.runs)}`, `${pct(focus.share)} of failed runs${focus.recovered ? `, ${focus.recovered} recovered` : ""}`],
+                      ["Runs", `${compactNumber(focus.runs)}`, `${pct(focus.share)} of failed runs${focus.recovered ? `, ${focus.recovered} finished` : ""}`],
                       ["Users affected", focus.users ? compactNumber(focus.users) : "–", focus.users ? "distinct end users" : "no user ids sent"],
                       ["Frustrated", focus.replied ? `${focus.frustrated} of ${focus.replied}` : "–", focus.replied ? "runs where the user wrote again" : "no follow-up messages"],
                       ["Cost", formatCost(focus.costUsd), `${formatCost(focus.wastedAfterFailureUsd)} after the failing step`],

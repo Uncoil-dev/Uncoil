@@ -4,20 +4,27 @@ The Uncoil Playwright adapter captures browser-agent execution as ordinary Uncoi
 
 ## Install
 
+The package is not on npm yet. Clone this repository next to your project, build the reporter, then install it from your project folder:
+
 ```bash
-npm install @uncoil/playwright @playwright/test
+git clone --depth 1 https://github.com/Uncoil-dev/Uncoil.git ../uncoil
+npm ci --prefix ../uncoil/packages/playwright
+npm install ../uncoil/packages/playwright @playwright/test
 ```
+
+If Playwright refuses the reporter, name it by its file path in the config: `["./node_modules/@uncoil/playwright/dist/index.js", { environment: "ci" }]`.
 
 Set `UNCOIL_API_KEY`, then add the reporter to `playwright.config.ts`:
 
 ```ts
 import { defineConfig } from "@playwright/test";
-import UncoilReporter from "@uncoil/playwright";
 
 export default defineConfig({
-  reporter: [[UncoilReporter, { environment: "ci", release: process.env.GITHUB_SHA }]],
+  reporter: [["@uncoil/playwright", { environment: "ci", release: process.env.GITHUB_SHA }]],
 });
 ```
+
+Playwright loads the reporter by its package name, so do not import it in the config.
 
 The reporter emits test lifecycle and step spans automatically. Browser actions, network requests, console errors, assertions, screenshots, trace artifacts, and CI metadata are represented by the typed `PlaywrightEvent` contract and can be recorded through the reporter instance when a fixture or helper observes them.
 

@@ -1,3 +1,4 @@
+import { UncoilError, defaultClient } from "../index";
 import { observation, type Observation, type IntegrationOptions } from "./observation";
 
 type Value = Record<string, any>; // Response objects vary between @google/genai versions, so they are read defensively.
@@ -79,6 +80,14 @@ async function generateStream(call: (params: Value) => Promise<AsyncIterable<Val
   })();
 }
 
+/** Chats keep their own reference to the unwrapped models, so their calls never pass through the wrapper. */
+function warnAboutChats(options: IntegrationOptions) {
+  try {
+    (options.client ?? defaultClient()).report(new UncoilError("gemini_chat_not_recorded", "Calls through ai.chats of a wrapped Gemini client are not recorded.",
+      'Use ai.models.generateContent, or put chat.sendMessage in span("gemini", fn, { type: "llm" }) and set model, inputTokens and outputTokens.'));
+  } catch { /* a warning must never break the app */ }
+}
+
 /**
  * One-line tracing for the Google Gen AI SDK (`@google/genai`). Wrap the client once:
  *
@@ -86,6 +95,7 @@ async function generateStream(call: (params: Value) => Promise<AsyncIterable<Val
  *
  * `ai.models.generateContent` and `ai.models.generateContentStream` then record model, input, output, latency,
  * tokens (reasoning tokens count as output), tool calls and errors. Results, streams and errors are returned unchanged.
+ * Calls through `ai.chats` are not recorded, and a warning says so.
  */
 export function wrapGoogleGenAI<T extends object>(client: T, options: IntegrationOptions = {}): T {
   const models = (client as Value).models;
@@ -100,5 +110,12 @@ export function wrapGoogleGenAI<T extends object>(client: T, options: Integratio
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
-  return new Proxy(client, { get: (target, key) => (key === "models" ? traced : Reflect.get(target, key, target)) });
+  return new Proxy(client, {
+    get: (target, key) => {
+      if (key === "models") return traced;
+      const value = Reflect.get(target, key, target);
+      if (key === "chats" && value) warnAboutChats(options);
+      return value;
+    },
+  });
 }

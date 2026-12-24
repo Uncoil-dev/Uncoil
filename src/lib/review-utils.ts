@@ -1,6 +1,6 @@
 export type DigestSpan = { parentSpanId?: string; input?: string; output?: string; errorMessage?: string; errorType?: string; modelId?: string; costUsd?: number; latencyMs?: number; isStreamChunk?: boolean };
 export type TraceDigest = { input: string; output: string; error: string; model: string; steps: number; costUsd: number; latencyMs: number };
-export type QueueItem = { _id: string; status: "queued" | "in_review" | "completed"; assignee?: string; createdAt: number; completedAt?: number; label?: string };
+export type QueueItem = { _id: string; status: "queued" | "in_review" | "completed"; assignee?: string; createdAt: number; queuedAt?: number; completedAt?: number; label?: string };
 
 const MAX_SHOWN = 6000;
 const clip = (value: string) => (value.length > MAX_SHOWN ? `${value.slice(0, MAX_SHOWN)}\n… (cut, ${value.length - MAX_SHOWN} more characters)` : value);
@@ -27,6 +27,11 @@ export function traceDigest(spans: DigestSpan[]): TraceDigest {
 export function currentFor<T extends QueueItem>(items: T[], me: string | undefined): T | null {
   if (!me) return null;
   return items.filter((item) => item.status === "in_review" && item.assignee === me).sort((a, b) => a.createdAt - b.createdAt)[0] ?? null;
+}
+
+/** The waiting line in the order it is handed out: longest wait first. Items without a queue time predate it and come first. */
+export function waitingLine<T extends QueueItem>(items: T[]): T[] {
+  return items.filter((item) => item.status === "queued").sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0) || a.createdAt - b.createdAt);
 }
 
 export function queueStats(items: Array<Pick<QueueItem, "status" | "assignee" | "completedAt">>, me: string | undefined, now: number) {

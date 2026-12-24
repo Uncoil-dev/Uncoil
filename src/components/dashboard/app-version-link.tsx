@@ -44,7 +44,8 @@ export function AppVersionLink({
       </a>
       <span
         title="Uncoil is in beta"
-        className={`bg-[#f4d44d] px-1 font-mono text-[9px] uppercase leading-[14px] tracking-[0.11em] text-black`}
+        // The sidebar greys any class containing "text-black", so the tag names its ink colour.
+        className="bg-[#f4d44d] px-1 font-mono text-[9px] uppercase leading-[14px] tracking-[0.11em] text-[#090909]"
       >
         Beta
       </span>

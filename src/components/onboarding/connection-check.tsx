@@ -17,6 +17,35 @@ export function probeFailureMessage(status: number, reason?: string): string {
   return reason ? `The test span was not accepted: ${reason}` : "The test span was not accepted. Try again, or contact support if it keeps happening.";
 }
 
+export type CloudHealth = "checking" | "healthy" | "down" | "unreachable";
+
+/** How often the waiting page asks again whether Uncoil itself is up. */
+const HEALTH_RECHECK_MS = 30_000;
+
+/** "down" is our own answer that something is broken; "unreachable" is no answer at all, which can be the person's network. */
+export async function readCloudHealth(fetcher: typeof fetch = fetch): Promise<CloudHealth> {
+  try {
+    const response = await fetcher("/api/health/region", { cache: "no-store" });
+    return response.ok ? "healthy" : "down";
+  } catch {
+    return "unreachable";
+  }
+}
+
+/** Shown while Uncoil is down, so nobody hunts for a mistake in their own setup. */
+export function OutageNotice({ health }: { health: CloudHealth }) {
+  return (
+    <div role="status">
+      {health === "down" ? (
+        <div className="mb-4 border border-[#f4d44d] bg-[#0E1115] p-4">
+          <p className="font-sans text-[13px] font-medium leading-5 text-[#E6E9EE]">Uncoil is having a problem right now, on our side.</p>
+          <p className="mt-1 font-sans text-[13px] leading-5 text-[#8B93A1]">Runs may not arrive until we fix it, even if your setup is right. When this message goes away, run your agent again. <a href="https://www.uncoil.dev/status" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">See the status page</a>.</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** Sends one test span so people can tell "Uncoil is broken" from "my agent is not sending". */
 export function ConnectionCheck({
   apiKey,
@@ -31,17 +60,17 @@ export function ConnectionCheck({
   probeState: ProbeState;
   onProbeState: (state: ProbeState) => void;
 }) {
-  const [health, setHealth] = useState<"checking" | "healthy" | "unavailable">("checking");
+  const [health, setHealth] = useState<CloudHealth>("checking");
   const [message, setMessage] = useState("");
   const region = getUncoilRegion(getDeploymentRegion());
   const wrongRegion = useMemo(() => getWrongRegion(apiKey, region.id), [apiKey, region.id]);
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/health/region", { cache: "no-store" })
-      .then((response) => { if (!cancelled) setHealth(response.ok ? "healthy" : "unavailable"); })
-      .catch(() => { if (!cancelled) setHealth("unavailable"); });
-    return () => { cancelled = true; };
+    const check = () => void readCloudHealth().then((next) => { if (!cancelled) setHealth(next); });
+    check();
+    const id = window.setInterval(check, HEALTH_RECHECK_MS);
+    return () => { cancelled = true; window.clearInterval(id); };
   }, []);
 
   async function sendProbe() {
@@ -85,22 +114,25 @@ export function ConnectionCheck({
   }
 
   return (
-    <details className="group border border-[#1F242C] bg-[#0E1115]" open={elapsed >= 60 ? true : undefined}>
-      <summary className="cursor-pointer list-none px-4 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#B8BEC9] marker:hidden hover:text-[#E6E9EE]">+ Not seeing anything? Check the connection</summary>
-      <div className="border-t border-[#1F242C] p-4">
-        <div className="grid gap-3">
-          <Row label="Project access" state={projectReady} detail={projectReady === "pass" ? "Project is ready" : projectReady === "fail" ? "Project is not available" : "Checking project access"} />
-          <Row label="Cloud reachability" state={health === "checking" ? "checking" : health === "healthy" ? "pass" : "fail"} detail={health === "healthy" ? `${region.shortName} health endpoint responded` : health === "checking" ? "Checking dependencies" : "Cloud health check failed"} />
-          <Row label="API key region" state={wrongRegion ? "fail" : apiKey ? "pass" : "fail"} detail={wrongRegion ? `Key belongs to ${wrongRegion.shortName}, not ${region.shortName}` : apiKey ? `${region.shortName} key is present` : "Key unavailable in this session"} />
-          <Row label="Last request" state={probeState === "accepted" ? "pass" : probeState === "failed" ? "fail" : "checking"} detail={probeState === "accepted" ? "Test span accepted" : probeState === "failed" ? "Test span failed" : "No test span sent yet"} />
+    <div>
+      <OutageNotice health={health} />
+      <details className="group border border-[#1F242C] bg-[#0E1115]" open={elapsed >= 60 ? true : undefined}>
+        <summary className="cursor-pointer list-none px-4 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#B8BEC9] marker:hidden hover:text-[#E6E9EE]">+ Not seeing anything? Check the connection</summary>
+        <div className="border-t border-[#1F242C] p-4">
+          <div className="grid gap-3">
+            <Row label="Project access" state={projectReady} detail={projectReady === "pass" ? "Project is ready" : projectReady === "fail" ? "Project is not available" : "Checking project access"} />
+            <Row label="Cloud reachability" state={health === "checking" ? "checking" : health === "healthy" ? "pass" : "fail"} detail={health === "healthy" ? `${region.shortName} health endpoint responded` : health === "checking" ? "Checking dependencies" : "Cloud health check failed"} />
+            <Row label="API key region" state={wrongRegion ? "fail" : apiKey ? "pass" : "fail"} detail={wrongRegion ? `Key belongs to ${wrongRegion.shortName}, not ${region.shortName}` : apiKey ? `${region.shortName} key is present` : "Key unavailable in this session"} />
+            <Row label="Last request" state={probeState === "accepted" ? "pass" : probeState === "failed" ? "fail" : "checking"} detail={probeState === "accepted" ? "Test span accepted" : probeState === "failed" ? "Test span failed" : "No test span sent yet"} />
+          </div>
+          <button type="button" onClick={sendProbe} disabled={probeState === "sending" || Boolean(wrongRegion)} className="mt-5 inline-flex min-h-10 items-center gap-2 border border-[#262C35] px-4 font-mono text-[10px] uppercase tracking-[0.12em] text-[#E6E9EE] transition-colors hover:border-[#f4d44d] disabled:cursor-not-allowed disabled:opacity-45">
+            {probeState === "sending" ? <Loader2 className="size-3 animate-spin" /> : <Send className="size-3" />}
+            {probeState === "sending" ? "Sending test span" : "Send test span"}
+          </button>
+          <div role="status">{message ? <p className={`mt-3 text-sm leading-6 ${probeState === "failed" ? "text-[#FF8A8A]" : "text-[#B8BEC9]"}`}>{message}</p> : null}</div>
         </div>
-        <button type="button" onClick={sendProbe} disabled={probeState === "sending" || Boolean(wrongRegion)} className="mt-5 inline-flex min-h-10 items-center gap-2 border border-[#262C35] px-4 font-mono text-[10px] uppercase tracking-[0.12em] text-[#E6E9EE] transition-colors hover:border-[#f4d44d] disabled:cursor-not-allowed disabled:opacity-45">
-          {probeState === "sending" ? <Loader2 className="size-3 animate-spin" /> : <Send className="size-3" />}
-          {probeState === "sending" ? "Sending test span" : "Send test span"}
-        </button>
-        <div role="status">{message ? <p className={`mt-3 text-sm leading-6 ${probeState === "failed" ? "text-[#FF8A8A]" : "text-[#B8BEC9]"}`}>{message}</p> : null}</div>
-      </div>
-    </details>
+      </details>
+    </div>
   );
 }
 

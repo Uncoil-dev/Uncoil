@@ -181,7 +181,7 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
       </Panel>
 
       <Panel title="Use it" hint="The SDK reads the key from the environment, so your code never holds it.">
-        <pre className="overflow-x-auto border border-[#262C35] bg-[#0B0D10] p-4 font-mono text-[12px] leading-6 text-[#E6E9EE]"><span className="text-[#6B7380]">$ </span>export UNCOIL_API_KEY=uncoil_sk_live_...</pre>
+        <pre className="overflow-x-auto border border-[#262C35] bg-[#0B0D10] p-4 font-mono text-[12px] leading-6 text-[#E6E9EE]"><span className="text-[#6B7380]"># macOS and Linux{"\n"}</span>export UNCOIL_API_KEY=uncoil_sk_live_...{"\n\n"}<span className="text-[#6B7380]"># Windows PowerShell{"\n"}</span>{'$env:UNCOIL_API_KEY="uncoil_sk_live_..."'}</pre>
       </Panel>
 
       <Panel title="Keep it safe">

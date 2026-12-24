@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
+import { costBreakdown, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -109,6 +109,53 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     const missing = await groupDetail(P, "user", "nobody", NOW);
     expect(missing.row).toBeNull();
     expect(missing.siblings).toEqual([]);
+  });
+
+  it("reads each failed run's error for topics from its deepest failed step", async () => {
+    const project = "proj_topic_errors";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const row = (id: string, runId: string, parent: string, type: string, message: string, minutesAgo: number) =>
+      `('${id}','${runId}','${project}','llm','in','${parent}','${type}','${message}',${ts(minutesAgo)})`;
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,parentSpanId,errorType,errorMessage,createdAt) VALUES ${[
+      row("a", "nested", "", "Error", "Agent gave up", 9), row("b", "nested", "a", "Error", "Order not found", 8),
+      // The wrapper step is written last but its child is where the run broke.
+      row("c", "late-parent", "", "Error", "Agent gave up", 3), row("d", "late-parent", "c", "Error", "Card declined", 4),
+      row("e", "type-only", "", "TimeoutError", "", 5), row("f", "clean", "", "", "", 2),
+      row("g", "trace", "", "ValueError", `Traceback (most recent call last):\\n${"  frame\\n".repeat(600)}ValueError: no rooms\\n`, 6),
+      row("h", "long", "", "Error", `Rejected ${"word ".repeat(797)}for jane.doe@example.com ${"word ".repeat(900)}`, 7),
+    ].join(",")}`);
+    const { traces } = await traceTopicInputs(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) })), { errors: true });
+    const errors = Object.fromEntries(traces.map((t) => [t.runId, t.errorMessage]));
+    expect(errors).toMatchObject({ nested: "Order not found", "late-parent": "Card declined", "type-only": "TimeoutError", clean: undefined, trace: expect.stringContaining("ValueError: no rooms") });
+    // The limit falls inside the address, so none of it is kept.
+    expect(errors.long).not.toContain("jane");
+  });
+
+  it("reads topic errors for as many runs and as long ids as a project can have", async () => {
+    const project = "proj_topic_long_ids";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,errorType,errorMessage,createdAt)
+      SELECT 's', concat(leftPad(toString(number), 20, '0'), repeat('a', 180)), '${project}', 'llm', 'in', 'Error', 'no rooms', ${ts(5)} FROM numbers(2000)`);
+    const { traces } = await traceTopicInputs(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) })), { errors: true });
+    expect(traces.filter((t) => t.errorMessage === "no rooms")).toHaveLength(2000);
+  });
+});
+
+describe.skipIf(!url)("the end of an OpenTelemetry run against ClickHouse", () => {
+  it("gives the root back the second that whole-second start times lose", async () => {
+    const project = "otel_end_fixture";
+    const second = Math.floor(NOW / 1000) - 30;
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    // The root really runs from .900 to 4.900 and the tool inside it fails at 4.600, stored as 4.000 and 4.500.
+    const steps = ["otel_t1", "sdk-run"].flatMap((runId) => [
+      `('${runId}-root','${runId}','${project}','run_end',4000,'',toDateTime(${second}))`,
+      `('${runId}-tool','${runId}','${project}','error',500,'${runId}-root',toDateTime(${second + 4}))`,
+    ]);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,parentSpanId,createdAt) VALUES ${steps.join(",")}`);
+
+    const failed = await listTraces(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3600_000), to: String(NOW), failedOnly: "1" }), NOW));
+    // A run from our SDKs keeps its result.
+    expect(failed.rows.map((row) => row.runId)).toEqual(["sdk-run"]);
   });
 });
 
@@ -491,5 +538,47 @@ describe.skipIf(!url)("Costs page totals against ClickHouse", () => {
     const { codingAgentSummary } = await import("./coding-agents");
     const claudeCode = await codingAgentSummary(project, 7);
     expect([cents(claudeCode.totals.costUsd), claudeCode.totals.sessions]).toEqual([200, 1]);
+  });
+});
+
+describe.skipIf(!url)("run order against ClickHouse", () => {
+  it("says which runs failed in the order they started", async () => {
+    const project = "order_fixture";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await insert([
+      { run: "o3", session: "s", user: "u", cost: 0, at: 10 },
+      { run: "o1", session: "s", user: "u", cost: 0, at: 30 },
+      { run: "o2", session: "s", user: "u", cost: 0, at: 20, err: "x" },
+    ], project);
+    const window = parseGroupFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW);
+    expect((await listGroups(project, "session", window)).rows[0]?.outcomes).toEqual([false, true, false]);
+    expect((await groupDetail(project, "user", "u", NOW)).row?.outcomes).toEqual([false, true, false]);
+  });
+});
+
+describe.skipIf(!url)("the question in the run list against ClickHouse", () => {
+  const Q = "proj_question_test";
+  const system = { role: "system", content: `You help customers. ${"Look things up first. ".repeat(40)}` };
+  const cases: Record<string, [unknown, string, string?]> = {
+    openai: [[system, { role: "user", content: "Where is A1?" }], "Where is A1?"],
+    history: [[system, { role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }, { role: "user", content: "Where is B2?" }], "Where is B2?"],
+    vercel: [{ tools: [{ name: "lookupOrder", description: "x".repeat(400) }], prompt: [system, { role: "user", content: [{ type: "text", text: "Where is C3?" }] }] }, "Where is C3?"],
+    anthropic: [{ system: "s", messages: [{ role: "user", content: "Where is D4?" }] }, "Where is D4?"],
+    gemini: [{ contents: [{ role: "user", parts: [{ text: "Where is E5?" }] }] }, "Where is E5?"],
+    plain: ["Where is F6?", "Where is F6?"],
+    // The arguments of the person's own function: messages in there are an older part of the talk.
+    ownStep: [{ question: "Hi", messages: [{ role: "user", content: "old question" }] }, '{"question":"Hi","messages":[{"role":"user","content":"old question"}]}', "agent"],
+    ownList: [[system, { role: "user", content: "Where is H8?" }], "Where is H8?", "agent"],
+    arguments: [{ order_id: "G7" }, '{"order_id":"G7"}'],
+    picture: [[{ role: "user", content: [{ type: "image_url" }] }], '[{"role":"user","content":[{"type":"image_url"}]}]'],
+  };
+  it("shows what the person asked, also behind a long system prompt or a list of tools", async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${Q}' SETTINGS mutations_sync = 2`);
+    await insert(Object.entries(cases).map(([name, [, , type]]) => ({ run: name, session: "", user: "", cost: 0, at: 5, name, type })), Q);
+    for (const [name, [input]] of Object.entries(cases)) {
+      await run(`ALTER TABLE spans UPDATE input = '${esc(typeof input === "string" ? input : JSON.stringify(input))}' WHERE projectId = '${Q}' AND runId = '${name}' SETTINGS mutations_sync = 2`);
+    }
+    const { rows } = await listTraces(Q, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW));
+    expect(Object.fromEntries(rows.map((row) => [row.runId, row.inputPreview]))).toEqual(Object.fromEntries(Object.entries(cases).map(([name, [, shown]]) => [name, shown])));
   });
 });

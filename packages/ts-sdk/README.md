@@ -143,9 +143,8 @@ in your code *before* it runs. The model never decides whether to stop. Model an
 If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
 
 - **Cost cap:** `maxCostUsd`, `maxTokens`, `maxSteps` and `maxDurationMs`. Before each step the guard
-  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`) and counts calls still in flight.
-  A call that costs more than any before it can still take the run past the cap, and so can the first calls of a
-  run when they start together, because there is nothing to reserve from yet. Set `estimateCostUsd` to close that gap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
+  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`), so one more turn cannot
+  carry the run past the cap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
 - **Per-user and per-session caps:** `maxCostPerUserUsd` (rolling `userWindowMs`, 24 hours by default) and
   `maxCostPerSessionUsd` stop new steps once the client's `endUserId` or `sessionId` has spent that much across
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited. Call
@@ -201,21 +200,7 @@ each call it asks Uncoil once, and the shared counters on the server check `maxC
 and `maxCostPerUserPerDay`. The per-user cap applies to the `endUserId` passed to `orchestrate`, or the
 client's `endUserId`; calls without one are not limited per user. A refused call throws `CostCeilingError`
 with `reason` set to `cost_ceiling`, `daily_cost_ceiling` or `user_cap`, and a blocked step is added to the
-trace. If the project has its own cap too, the lower one applies.
-
-Caps count what `calculateCost` returns, so pass it: a call without it counts as $0, and so does a call that
-fails or times out. Once spend reaches a cap, the next call is refused. A call already running can go past it, and
-calls started at the same moment can all pass the check, so set the cap below the most you can afford to lose. If
-Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy. A server that hangs
-adds up to 5 seconds before each call and 5 after it.
-
-Two warnings tell you when the shared count is off, each once per client: `cost_check_failed` when a check got no
-answer, and `cost_record_failed` when the cost of a finished call may not have been counted. In our load test every cost was
-counted with 100 calls finishing at the same moment in one project; with 200, about 4 in 10 were lost.
-
-Only calls made through `orchestrate` use these caps. Calls through `wrapOpenAI`, `wrapAnthropic` and `init()` do not;
-the Spend Guard checks those. A cap set only on the project is checked only when the policy in your code also lists a
-cap that applies to the call, so put the caps in the policy.
+trace. If Uncoil cannot be reached, the call goes ahead (fail open).
 
 ## Features
 
@@ -366,6 +351,8 @@ export const mastra = new Mastra({
   }),
 });
 ```
+
+The next version adds `mastraGuard`, which applies the guard limits to a Mastra agent. It is not in 0.8.1.
 
 Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client }` for a custom
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider

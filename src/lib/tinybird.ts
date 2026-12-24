@@ -5,9 +5,11 @@ import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, L
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
+import { START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
+import { dropCutWords, readableError } from "./readable-error";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
 import type { RunLabelRow } from "./run-labels";
 /**
@@ -39,8 +41,8 @@ function clickhouseHeaders() {
 }
 
 /** Runs one read query and returns the raw response; the body is `{ data: [...] }`  */
-function analyticsSql(sql: string, init: { signal?: AbortSignal; format?: "JSON" | "JSONEachRow" } = {}) {
-  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, output_format_json_quote_64bit_integers: "1" });
+function analyticsSql(sql: string, init: { signal?: AbortSignal; format?: "JSON" | "JSONEachRow"; settings?: Record<string, string> } = {}) {
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, output_format_json_quote_64bit_integers: "1", ...init.settings });
   return fetch(`${requireClickhouseUrl()}/?${params}`, {
     method: "POST", headers: clickhouseHeaders(), body: `${sql.trimEnd()}\nFORMAT ${init.format ?? "JSON"}`, cache: "no-store", signal: init.signal,
   });
@@ -127,11 +129,8 @@ export function clampDays(days: number, fallback = 30, maxDays = 365) {
   return Math.min(Math.max(whole, 1), maxDays);
 }
 
-// The spans table stores DateTime at second precision. Keep the fractional part
+// The spans table stores DateTime at second precision. Keep the fractional part (START_MS)
 // alongside the row so two steps in one second can still be read in start order.
-const START_MS = "uncoil.start_ms";
-const STEP_ORDER = `tuple(createdAt, JSONExtractUInt(metadata, '${START_MS}'), spanId)`;
-
 function encodeSpan(span: Parameters<typeof ingestSpan>[0]) {
   const ms = new Date(span.createdAt).getUTCMilliseconds();
   if (!ms && !Object.hasOwn(span.metadata ?? {}, START_MS)) return JSON.stringify(span);
@@ -246,8 +245,18 @@ export async function getSpansForRun(runId: string, projectId: string) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return (data.data as SpanRow[]).map(restorePrecision)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
+  return inStartOrder((data.data as SpanRow[]).map(restorePrecision));
+}
+
+/** Steps by start time. Steps of the same millisecond go parent first, then by id so the order never changes between loads. */
+function inStartOrder(spans: SpanRow[]) {
+  const byId = new Map(spans.map((span) => [span.spanId, span]));
+  const depth = (span: SpanRow) => {
+    const seen = new Set([span.spanId]);
+    for (let parent = byId.get(span.parentSpanId); parent && !seen.has(parent.spanId); parent = byId.get(parent.parentSpanId)) seen.add(parent.spanId);
+    return seen.size;
+  };
+  return spans.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || depth(a) - depth(b) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
 }
 
 /** Input, output and metadata of one stored span, for background jobs whose event carries only ids. */
@@ -586,8 +595,24 @@ function matchingRunIds(where: string, having: string) {
   return `SELECT runId FROM (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM ${uniqueSpans(where)} GROUP BY runId ${having})`;
 }
 
-/** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. */
-export const INPUT_PREVIEW_EXPR = `substring(multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 280)`;
+/**
+ * What the person asked, from a recorded model input: the text of its last user message (a list of messages, or one
+ * under messages, prompt, contents or input). A long system prompt or tool list comes first there and would fill the
+ * preview. Anything else comes back unchanged.
+ */
+function questionText(input: string) {
+  const messages = `if(startsWith(raw, '['), JSONExtractArrayRaw(raw), arrayConcat(${["messages", "prompt", "contents", "input"].map((key) => `JSONExtractArrayRaw(raw, '${key}')`).join(", ")}))`;
+  const asked = `arrayLast(message -> JSONExtractString(message, 'role') = 'user', ${messages})`;
+  const parts = `arrayStringConcat(arrayFilter(text -> text != '', arrayMap(part -> JSONExtractString(part, 'text'), arrayConcat(JSONExtractArrayRaw(question, 'content'), JSONExtractArrayRaw(question, 'parts')))), ' ')`;
+  return `arrayMap(raw -> arrayMap(question -> multiIf(JSONType(question, 'content') = 'String', JSONExtractString(question, 'content'), ${parts} != '', ${parts}, raw), [${asked}])[1], [${input}])[1]`;
+}
+
+const ROOT_INPUT = `argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != '')`;
+/** The root step is the person's own function and its input is an object of arguments, not a call to a model. */
+const ROOT_ARGUMENTS = `argMinIf(${STEP_TYPE} != 'llm' AND startsWith(input, '{'), ${STEP_ORDER}, parentSpanId = '' AND input != '')`;
+
+/** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. Arguments of the root step are shown as they are. */
+export const INPUT_PREVIEW_EXPR = `substring(if(${ROOT_ARGUMENTS}, ${ROOT_INPUT}, ${questionText(`multiIf(countIf(parentSpanId = '' AND input != '') > 0, ${ROOT_INPUT}, countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != ''))`)}), 1, 280)`;
 
 const TRACE_AGGREGATE = `
   runId,
@@ -610,8 +635,8 @@ const TRACE_AGGREGATE = `
   ${INPUT_PREVIEW_EXPR} AS inputPreview,
   substring(if(countIf(parentSpanId = '' AND output != '') > 0, argMaxIf(output, ${STEP_ORDER}, parentSpanId = '' AND output != ''), argMaxIf(output, ${STEP_ORDER}, output != '' AND spanType NOT IN ('tool', 'retrieval'))), 1, 280) AS outputPreview`;
 
-export async function tinybirdRows<T>(sql: string): Promise<T[]> {
-  const res = await analyticsSql(sql);
+export async function tinybirdRows<T>(sql: string, settings?: Record<string, string>): Promise<T[]> {
+  const res = await analyticsSql(sql, { settings });
   if (!res.ok) throw new Error(`Analytics query failed: ${res.status} ${await res.text()}`);
   return (await res.json()).data as T[];
 }
@@ -629,8 +654,8 @@ const EXTRA_COLUMNS: Record<string, { sql: string; numeric?: boolean }> = {
   ttftMs: { sql: `minIf(ttftMs, ttftMs > 0)`, numeric: true },
   retries: { sql: `sum(retryCount)`, numeric: true },
   timeouts: { sql: `countIf(timedOut)`, numeric: true },
-  firstErrorType: { sql: `argMinIf(errorType, createdAt, ${IS_ERROR})` },
-  firstErrorMessage: { sql: `substring(argMinIf(errorMessage, createdAt, ${IS_ERROR}), 1, 200)` },
+  firstErrorType: { sql: `argMinIf(errorType, ${STEP_ORDER}, ${IS_ERROR})` },
+  firstErrorMessage: { sql: `substring(argMinIf(errorMessage, ${STEP_ORDER}, ${IS_ERROR}), 1, 200)` },
   tools: { sql: `arrayStringConcat(arraySlice(arraySort(groupUniqArrayIf(toolName, toolName != '')), 1, 6), ', ')` },
   models: { sql: `arrayStringConcat(arraySlice(arraySort(groupUniqArrayIf(spans.modelId, spans.modelId != '')), 1, 4), ', ')` },
   rootType: { sql: `anyIf(${STEP_TYPE}, parentSpanId = '')` },
@@ -646,7 +671,7 @@ export function metadataKey(value: string) {
 
 function metadataValueSql(key: string) {
   const value = `substring(replaceRegexpAll(JSONExtractRaw(metadata, '${sqlString(key)}'), '^"|"$', ''), 1, 200)`;
-  return `argMinIf(${value}, tuple(createdAt, spanId), JSONExtractRaw(metadata, '${sqlString(key)}') != '')`;
+  return `argMinIf(${value}, ${STEP_ORDER}, JSONExtractRaw(metadata, '${sqlString(key)}') != '')`;
 }
 
 export type ListOptions = { extras?: string[]; meta?: string[] };
@@ -859,6 +884,9 @@ export type ErrorGroup = {
   cameBack?: boolean;
 };
 
+/** SQL for both ends of a long error text: a JSON body starts it and a traceback names its error last. */
+export const errorEnds = (text: string) => `if(lengthUTF8(${text}) > 8000, concat(substringUTF8(${text}, 1, 4000), '\\n', substringUTF8(${text}, -4000)), ${text})`;
+
 export const ERROR_GROUP_DEFAULT_LIMIT = 20;
 /** Most error groups one request can return, however many are asked for. */
 export const ERROR_GROUP_MAX_LIMIT = 100;
@@ -879,7 +907,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,
-      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, tuple(NOT runRecovered, createdAt)) AS sampleRunId,
+      ${errorEnds("argMaxIf(errorMessage, createdAt, errorMessage != '')")} AS sample, argMax(runId, tuple(NOT runRecovered, createdAt)) AS sampleRunId,
       count() AS count, uniqExact(runId) AS traces, uniqExactIf(runId, runRecovered) AS recoveredTraces, uniqExactIf(endUserId, endUserId != '') AS users,
       min(createdAt) AS firstSeen, max(createdAt) AS lastSeen,
       argMinIf(release, createdAt, release != '') AS firstRelease, argMaxIf(release, createdAt, release != '') AS lastRelease, count() OVER () AS totalGroups
@@ -889,8 +917,9 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     LIMIT ${errorGroupLimit(limit)}`);
   return {
     total: Number(rows[0]?.totalGroups ?? 0),
-    groups: rows.map((row): ErrorGroup => ({
-      id: row.id, tool: row.tool, errorType: row.errorType, message: row.message, sample: row.sample, sampleRunId: row.sampleRunId || undefined,
+    groups: rows.map((row) => ({ ...row, sample: dropCutWords(String(row.sample ?? "")) })).map((row): ErrorGroup => ({
+      id: row.id, tool: row.tool, errorType: row.errorType, // `message` was the grouping key; people get the newest example in words. The id stays built from the key.
+      message: readableError(row.sample) || row.message, sample: row.sample.slice(0, 300), sampleRunId: row.sampleRunId || undefined,
       count: Number(row.count), traces: Number(row.traces), recoveredTraces: Number(row.recoveredTraces ?? 0), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
     })),
   };
@@ -899,8 +928,11 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
 /** Most traces whose first input is read for topic grouping; older matches are left out. */
 export const TOPIC_TRACE_LIMIT = 2000;
 
-/** The first input and error or timeout flag of the newest traces matching the filters, plus how many traces matched. */
-export async function traceTopicInputs(projectId: string, filters: TraceListFilters) {
+/**
+ * The first input and error or timeout flag of the newest traces matching the filters, plus how many traces matched.
+ * With `errors`, failed traces also carry their error text, which is raw: mask it before showing it.
+ */
+export async function traceTopicInputs(projectId: string, filters: TraceListFilters, { errors = false } = {}) {
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<{ runId: string; firstInput: string; errorCount: number; recovered: number; timeoutCount: number; matched: number }>(`
     SELECT runId, firstInput, errorCount, recovered, timeoutCount, count() OVER () AS matched FROM (
@@ -910,10 +942,25 @@ export async function traceTopicInputs(projectId: string, filters: TraceListFilt
       FROM ${uniqueSpans(where)} GROUP BY runId ${having})
     ORDER BY startedAt DESC, runId
     LIMIT ${TOPIC_TRACE_LIMIT}`);
+  const traces = rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0 && !Number(row.recovered), timedOut: Number(row.timeoutCount) > 0 }));
+  const messages = errors ? await traceErrorTexts(projectId, filters, traces.filter((trace) => trace.hasError).map((trace) => trace.runId)) : undefined;
   return {
     total: Number(rows[0]?.matched ?? 0),
-    traces: rows.map((row) => ({ runId: row.runId, input: row.firstInput, hasError: Number(row.errorCount) > 0 && !Number(row.recovered), timedOut: Number(row.timeoutCount) > 0 })),
+    traces: traces.map((trace) => ({ ...trace, errorMessage: trace.hasError ? messages?.get(trace.runId) : undefined })),
   };
+}
+
+/** Each run's latest error text among its deepest failed steps, the steps an error group counts. */
+async function traceErrorTexts(projectId: string, filters: TraceListFilters, runIds: string[]) {
+  if (!runIds.length) return new Map<string, string>();
+  const failed = `${rangeScope(projectId, filters)} AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(",")}) AND ${IS_ERROR}`;
+  // Two lists of up to 2,000 run ids of up to 200 characters pass ClickHouse's default 256 KiB query size.
+  const rows = await tinybirdRows<{ runId: string; errorText: string }>(`
+    SELECT runId, argMax(${errorEnds("if(errorMessage != '', errorMessage, errorType)")}, tuple(errorMessage != '', ${STEP_ORDER})) AS errorText
+    FROM ${uniqueSpans(failed)}
+    WHERE (runId, spanId) NOT IN (SELECT runId, parentSpanId FROM spans WHERE ${failed})
+    GROUP BY runId`, { max_query_size: "8388608" });
+  return new Map(rows.map((row) => [row.runId, dropCutWords(String(row.errorText ?? ""))]));
 }
 
 /** Newest traces matching the filters whose last span is over 5 minutes old, with their id and the time of the last span. */
@@ -938,7 +985,8 @@ export type BackfillRun = { runId: string; spanId: string; spanType: string; mod
  */
 export async function backfillRuns(projectId: string, fromMs: number, toMs: number, limit: number, runIds?: string[]) {
   const where = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(toMs / 1000)})${runIds ? ` AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(",")})` : ""}`;
-  const last = `tuple(spanType = 'run_end', createdAt)`;
+  // spans.x is the stored column: plain spanType and spanId would mean the results of the same name below, which ClickHouse refuses.
+  const last = `tuple(spans.spanType = 'run_end', createdAt, ${START_MS_EXPR}, spans.spanId)`;
   const text = runIds ? `substring(argMax(input, ${last}), 1, 8000) AS input, substring(argMax(output, ${last}), 1, 8000) AS output` : `'' AS input, '' AS output`;
   const [rows, total] = await Promise.all([
     tinybirdRows<BackfillRun>(`SELECT runId, argMax(spanId, ${last}) AS spanId, argMax(spanType, ${last}) AS spanType, argMax(modelId, ${last}) AS modelId, ${text}
@@ -1026,7 +1074,7 @@ type FlowRow = { runId: string; steps: Array<[string, string, string, string, nu
 /** Stream one run at a time: no raw span payloads or whole-range arrays are held in the server. */
 async function* flowRuns(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);
-  const sql = `SELECT runId, groupArray(tuple(spanId, parentSpanId, spanType, ${STEP_NAME}, latencyMs, costUsd, toUnixTimestamp(createdAt) * 1000, toUInt8(${IS_ERROR}))) AS steps
+  const sql = `SELECT runId, groupArray(tuple(spanId, parentSpanId, spanType, ${STEP_NAME}, latencyMs, costUsd, toUnixTimestamp(createdAt) * 1000 + ${START_MS_EXPR}, toUInt8(${IS_ERROR}))) AS steps
     FROM spans WHERE ${where} AND runId IN (${matchingRunIds(where, having)}) GROUP BY runId ORDER BY min(createdAt), runId`;
   const convert = (row: FlowRow) => ({ runId: row.runId, steps: row.steps.map(([id, parentSpanId, type, name, latencyMs, costUsd, startedAt, failed]): FlowStep => ({ id, parentSpanId, type, name, latencyMs: Number(latencyMs), costUsd: Number(costUsd), startedAt: Number(startedAt), failed: Boolean(failed) })) });
   if (!CLICKHOUSE_URL) {
@@ -1135,17 +1183,26 @@ export type AgentPath = {
 };
 
 /**
- * One row per run with its path: the steps in start order (steps in the same second ordered by name so a run always
- * gets the same path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
+ * Batch number of each step in `ordered`. Steps that ran side by side share one: same parent, started within a second
+ * of each other, and the step before had not finished. They have no fixed order, so the path lists them by name.
+ * Pushing before popping keeps both lists the same length for a run with no steps to order.
+ */
+const PATH_BATCHES = `arrayCumSum(arrayMap((x, before) -> NOT (x.4 = before.4 AND x.1 < before.1 + greatest(1, least(1000, before.5))), ordered, arrayPopBack(arrayPushFront(ordered, ordered[1]))))`;
+
+/**
+ * One row per run with its path: the steps in start order (parallel steps by name, so a run always gets the same
+ * path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
  */
 function pathRunsSql(where: string, having = "") {
   return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, totalCostUsd FROM (
-      SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
-        ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
-        arraySort(groupArrayIf(tuple(createdAt, ${NODE_KEY}, parentSpanId = ''), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
-        arrayCompact(arrayMap(x -> x.2, if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw))) AS full,
+      SELECT * EXCEPT (ordered), arrayCompact(arrayMap(x -> x.2, arraySort((x, batch) -> (batch, x.2), ordered, ${PATH_BATCHES}))) AS full,
         arraySlice(full, 1, ${PATH_MAX_STEPS}) AS path, length(full) > ${PATH_MAX_STEPS} AS truncated
-      FROM ${uniqueSpans(where)} GROUP BY runId ${having})`;
+      FROM (
+        SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
+          ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
+          arraySort(groupArrayIf(tuple(toUnixTimestamp(createdAt) * 1000 + startMs, ${NODE_KEY}, parentSpanId = '', cityHash64(parentSpanId), latencyMs), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
+          if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw) AS ordered
+        FROM ${uniqueSpans(where, `*, ${START_MS_EXPR} AS startMs`)} GROUP BY runId ${having}))`;
 }
 
 /** Path id of one run, the same id the Tracing path filter uses, or null when the run has no steps. */
@@ -1583,12 +1640,16 @@ export async function traceSteps(projectId: string, filters: TraceListFilters, g
   return {rows:rows.map(row=>({...row,...Object.fromEntries(["latencyMs","costUsd","inputTokens","outputTokens","calls","errors","p50LatencyMs","p95LatencyMs"].map(key=>[key,Number(row[key as keyof StepListRow]??0)]))})),total:Number(totals[0]?.total??0),stats:Object.fromEntries(Object.entries(stats[0]??{}).map(([k,v])=>[k,Number(v)])),facets,page,pageSize,grouped};
 }
 
-/** One page of raw rows for a project data export, oldest first. */
+/**
+ * One page of raw rows for a project data export, oldest first. Steps are put in exact start order within the page only:
+ * sorting by the milliseconds in the query would read the whole project's metadata for every page.
+ */
 export async function exportAnalyticsPage(table: "spans" | "evaluation_scores", projectId: string, offset: number, limit = 2000) {
   const order = table === "spans" ? "createdAt, spanId" : "createdAt, scoreId";
   const res = await analyticsSql(`SELECT * FROM ${table} WHERE projectId = '${sqlString(projectId)}' ORDER BY ${order} LIMIT ${Math.floor(limit)} OFFSET ${Math.floor(offset)}`);
   if (!res.ok) throw new Error(`Analytics export failed: ${res.status}`);
-  return ((await res.json()).data ?? []) as Record<string, unknown>[];
+  const rows = ((await res.json()).data ?? []) as Record<string, unknown>[];
+  return table === "spans" ? inStartOrder((rows as unknown as SpanRow[]).map(restorePrecision)) as unknown as typeof rows : rows;
 }
 
 /** Permanently removes every analytics row that belongs to a project. */

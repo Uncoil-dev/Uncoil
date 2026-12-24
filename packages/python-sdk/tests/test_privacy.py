@@ -84,6 +84,14 @@ def test_off_provider_calls_send_no_content(requests_sent, monkeypatch, stream):
     failing.close()
 
 
+def test_off_drops_the_arguments_of_tool_calls_and_keeps_their_names(requests_sent):
+    client = make(capture_content=False)
+    client.ingest(runId="r1", spanType="llm_call", metadata={"toolCalls": [{"id": "c1", "name": "lookup", "arguments": SECRET}]})
+    sent = spans(requests_sent, client)
+    assert all(span["metadata"]["toolCalls"] == [{"id": "c1", "name": "lookup"}] for span in sent if "toolCalls" in span["metadata"])
+    assert "lookup" in json.dumps(sent) and SECRET not in json.dumps(sent)
+
+
 def test_off_feedback_and_scores_send_no_text(requests_sent):
     client = make(capture_content=False)
     client.feedback("t1", SECRET, comment=SECRET, reason=SECRET)
@@ -113,7 +121,7 @@ def test_option_overrides_env_and_env_is_read_at_creation(requests_sent, monkeyp
     monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "true")
     uncoil.llm_call(SECRET, "a", "m", 0, 1, client=later)
     assert later.flush(30)
-    kept_span, later_span = spans(requests_sent, kept)
+    kept_span, later_span = [s for s in spans(requests_sent, kept) if s["spanType"] == "llm_call"]
     assert SECRET in kept_span["input"] and later_span["input"] == ""
 
 
@@ -181,7 +189,7 @@ def test_off_keeps_a_safe_error_code_without_the_message(requests_sent):
     assert SECRET not in json.dumps(sent)
     codes = sorted((s["errorType"], str(s["metadata"].get("errorCode"))) for s in sent if s.get("errorType"))
     # The failed call and the run it opened both keep the status; an error without a code gets none.
-    assert codes == [("ConnectionResetError", errno.errorcode[errno.ECONNRESET]), ("RateLimitError", "429"), ("RateLimitError", "429"), ("ValueError", "None")]
+    assert codes == [("ConnectionResetError", errno.errorcode[errno.ECONNRESET]), ("RateLimitError", "429"), ("RateLimitError", "429"), ("ValueError", "None"), ("ValueError", "None")]
     limited.close()
 
 def test_deterministic_diagnostic_corpus_and_mixed_values():
@@ -301,3 +309,15 @@ def test_ordinary_ids_near_provider_prefixes_are_left_alone():
     ordinary = ["task_AIza" + "x" * 35, "AIza" + "x" * 36, "AIza-short-id", "xoxb-short", "npm_" + "z9Y8" * 10]
     text = json.dumps({"ids": ordinary})
     assert _payload(text) == text
+
+
+@pytest.mark.parametrize("text, masked", [
+    ("call +47 912 34 567 now", "call [redacted] now"),
+    ('{"to": "+4791234567"}', '{"to": "[redacted]"}'),
+    ("+44 20 7946 0958 or (+47) 91 23 45 67", "[redacted] or ([redacted]"),
+    ("+1 (415) 555-0100", "[redacted]"),
+    ("order 912 34 567, ref 4791234567, ORD-2026-0012345", "order 912 34 567, ref 4791234567, ORD-2026-0012345"),
+    ("balance +1234567.50, change +12 345, id a+4791234567", "balance +1234567.50, change +12 345, id a+4791234567"),
+])
+def test_a_number_with_a_country_code_is_masked_however_it_is_grouped(text, masked):
+    assert uncoil.build_redactor()(text) == masked

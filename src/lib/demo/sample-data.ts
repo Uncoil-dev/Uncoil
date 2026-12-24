@@ -1,4 +1,5 @@
 import { demoRuns, demoSpans, type DemoRun, type DemoSpan } from "./demo-project";
+import { DEMO_RETRY_RUN_ID } from "./retry-run";
 
 /** Every sample step is stored under this environment name, which is also how it is found again for removal. */
 export const SAMPLE_ENVIRONMENT = "sample";
@@ -8,7 +9,7 @@ const RECENT_WINDOW_MS = 36 * 3_600_000;
 
 /** A mix of the cases people want to see: failed runs, retried runs, cost spikes, then ordinary healthy runs. */
 export function pickSampleRuns(runs: DemoRun[], nowMs: number, count = SAMPLE_RUN_COUNT): DemoRun[] {
-  const recent = runs.filter((run) => run.startMs >= nowMs - RECENT_WINDOW_MS).sort((a, b) => b.startMs - a.startMs);
+  const recent = runs.filter((run) => run.startMs >= nowMs - RECENT_WINDOW_MS && run.runId !== DEMO_RETRY_RUN_ID).sort((a, b) => b.startMs - a.startMs);
   const chosen = new Set<DemoRun>();
   const take = (candidates: DemoRun[], limit: number) => {
     for (const run of candidates) { if (limit <= 0 || chosen.size >= count) return; if (!chosen.has(run)) { chosen.add(run); limit -= 1; } }

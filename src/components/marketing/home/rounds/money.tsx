@@ -41,7 +41,7 @@ const VIEWS: readonly ReactNode[] = [
 const QUESTIONS = [
   { tag: "Per run", q: "What did this run cost?", a: "Every model call is priced as it happens and added to its run, so a run's cost sits next to its steps." },
   { tag: "Per agent", q: "Which agent eats the bill?", a: "Split spend by agent, model or day, with what one run costs in each." },
-  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "One option turns on the guard: a run that reaches its cap or repeats itself is stopped before its next step. A spend rule tells you when a day costs too much." },
+  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "One option turns on the guard: a run that passes its cap or repeats itself ends before it spends more. A spend rule tells you when a day costs too much." },
 ] as const;
 
 /** Drafting dots on the dark block behind the window, fading toward the left. */

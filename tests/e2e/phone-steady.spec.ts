@@ -37,6 +37,15 @@ for (const path of ["/"]) {
   });
 }
 
+// Wide tables and code scroll inside the article. They must not widen it, because the page cuts off
+// everything past the screen edge.
+test("comparison articles fit the screen on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/compare/datadog");
+  const right = await page.locator("#full-comparison article").evaluate((el) => Math.round(el.getBoundingClientRect().right));
+  expect(right).toBeLessThanOrEqual(390);
+});
+
 // Links inside a sentence are exempt; every other footer link needs a 24px tall tap area.
 test("footer links are big enough to tap on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

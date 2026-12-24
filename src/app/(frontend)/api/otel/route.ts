@@ -10,8 +10,8 @@ import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
-import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
-import { LIST_PRICES } from "@/lib/list-prices";
+import { cacheTokensFrom, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
+import { listPricesAt } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
@@ -21,6 +21,7 @@ import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
+import { withoutHealthChecks } from "@/lib/otel-health-checks";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -558,6 +559,7 @@ async function handlePost(request: NextRequest) {
   const denied = keyAccessError(project, "send");
   if (denied) return denied;
 
+  body.resourceSpans = withoutHealthChecks(body.resourceSpans);
   const requestedSpanCount = body.resourceSpans.reduce(
     (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
     0,
@@ -637,13 +639,14 @@ async function handlePost(request: NextRequest) {
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
-        const runId = getAttr(otelSpan.attributes, "ai.run.id")
-          ?? `otel_${otelSpan.traceId}`;
+        const ownRunId = getAttr(otelSpan.attributes, "ai.run.id");
+        const runId = ownRunId ?? `otel_${otelSpan.traceId}`;
+        const closesRun = isRootSpan && !isErrorSpan && ownRunId === undefined;
 
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
+        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, listPricesAt(nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano)), [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall({ spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } }));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
         const payload: SpanEvent = {
@@ -655,8 +658,10 @@ async function handlePost(request: NextRequest) {
           input: redactionEnabled ? redactPayload(input, redactionRules) : jsonString(input),
           output: redactionEnabled ? redactPayload(output, redactionRules) : jsonString(output),
           // A missing timestamp, or an end before the start (clock skew), gives 0 instead of a negative duration.
+          // A root that ends well is rounded up to the next millisecond: a failed step can end in the same one, also
+          // in an earlier export, and the run closes last.
           latencyMs: nanoToMs(otelSpan.endTimeUnixNano) && nanoToMs(otelSpan.startTimeUnixNano)
-            ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano))
+            ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano) + (closesRun ? 1 : 0))
             : 0,
           costUsd: cost.costUsd,
           modelId,
@@ -682,8 +687,9 @@ async function handlePost(request: NextRequest) {
           stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
-          // The root span is stamped with its end time, which becomes the run's finish time.
-          createdAt: isRootSpan
+          // Every step is stamped with its start; the run's finish time is start plus latency. A run id set by the
+          // sender can join several traces, so those roots keep their end time and the run stays open until the last one.
+          createdAt: isRootSpan && ownRunId !== undefined
             ? nanoToIso(otelSpan.endTimeUnixNano, otelSpan.startTimeUnixNano)
             : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };

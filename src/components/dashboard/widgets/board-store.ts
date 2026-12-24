@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { effectiveRetentionDays } from "@/lib/retention";
 import { moveWidget } from "@/lib/widget-utils";
 import type { WidgetConfig, WidgetLayout } from "../../../../convex/dashboardWidgetConfig";
 
@@ -15,6 +16,8 @@ export type Board = { id: string; name: string; isDefault: boolean; updatedAt: n
 export type BoardStore = {
   boards: Board[] | undefined;
   scores: Scores;
+  /** How many days of runs the project keeps, when limited. Charts draw no zeros for anything older. */
+  historyDays?: number | null;
   create: (name: string, isDefault: boolean) => Promise<string>;
   addWidget: (boardId: string, widgetType: string, layout?: WidgetLayout, config?: WidgetConfig) => Promise<void>;
   updateWidget: (boardId: string, widgetId: string, config: WidgetConfig) => Promise<void>;
@@ -30,6 +33,7 @@ export function useConvexBoards(projectId: string): BoardStore {
   const typed = projectId as Id<"projects">;
   const dashboards = useQuery(api.dashboards.list, { projectId: typed });
   const scores = useQuery(api.evaluation.scoreMetrics, { projectId: typed });
+  const project = useQuery(api.projects.getProject, { projectId: typed });
   const create = useMutation(api.dashboards.create);
   const addWidget = useMutation(api.dashboards.addWidget);
   const removeWidget = useMutation(api.dashboards.removeWidget);
@@ -45,6 +49,7 @@ export function useConvexBoards(projectId: string): BoardStore {
       widgets: dashboard.widgets.map((widget) => ({ id: widget._id, widgetType: widget.widgetType, position: widget.position, layout: widget.layout, config: widget.config as WidgetConfig | undefined })),
     })),
     scores,
+    historyDays: project ? effectiveRetentionDays(project.planTier, project.retentionDays) : null,
     create: (name, isDefault) => create({ projectId: typed, name, isDefault }),
     addWidget: async (boardId, widgetType, layout, config) => { await addWidget({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetType, layout, config }); },
     updateWidget: async (boardId, widgetId, config) => { await updateWidget({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetId: widgetId as Id<"dashboardWidgets">, config }); },

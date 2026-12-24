@@ -104,6 +104,10 @@ Every pull request description has a Changelog section: one ticked category and 
 - "Answered after an empty search" flags a run where every lookup said it found nothing (an empty list or "0 results"), yet the answer still gives two or more figures that appear nowhere in the run. Answers that say nothing was found are left alone.
 
 ### Fixes
+- Analytics tags now follow the type of page. The dashboard and shared run pages load without Google Tag Manager, and sign-in, setup, checkout and free tool pages count visits and sign-up steps only.
+- Of the page's address, the bot check on sign-in now receives only our site and the name of the page, such as `/sign-in`. Signing in, invitations, password resets and terminal sign-in work as before.
+- The fix prompt you copy from a failed run now has the steps before the failure with short inputs and outputs, and the request in the user's own words. It no longer shows the agent's name as the request or says the Uncoil tools return every step.
+- Steps that start within the same second now keep their real order in Common paths, the agent map, the first error columns and evaluators run on past runs, and project data exports give each step's exact start time. A step that starts in the same millisecond as its parent is listed after it. "Run on past runs" for evaluators no longer fails with an error.
 - A run that finished without errors but failed a quality check now opens a "Check failed" panel in the trace view, instead of looking fine. When a run is recorded as failed and its step errors were followed by a successful retry, the panel says those errors do not explain the failed status and lists what is missing.
 - Billing and quota advice now depends on the kind of step. A tool call such as `charge_card` or `gpt4_invoice` no longer gets "top up your model provider" advice just because it carries a model id or has gpt or gemini in its name. The step box and the copied prompt now give the same advice, and rate limit, server error and timeout advice follows the same rule.
 - Copied fix prompts keep their instructions and verification steps when the trace data is long, mask webhook secrets, restricted keys and values named pwd, passphrase, credential or private_key, and stop trace text from posing as a prompt heading. An unnamed tool step no longer gets model retry advice, and a "command not found" error no longer tells the agent to install a package named in the error text.
@@ -135,10 +139,9 @@ Every pull request description has a Changelog section: one ticked category and 
 - In the Developers menu, the "Open the quickstart" card now opens the quickstart guide instead of the docs home.
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
+- Health checks of a LiteLLM proxy (`/health/liveliness`, `/health/liveness` and `/health/readiness`) no longer show up as runs or count toward your plan. Model calls through the proxy are kept as before, and so is LiteLLM's `/health`, because it sends paid test calls to your models. Health checks of your own services on the same addresses are kept.
 
 ### SDK changes
-- Cost caps in `orchestrate()` (`enforcementMode: "enforce"`) now follow real spend. A cap written in your code works without a project setting, a call that goes past the cap is counted so the next one is refused, and cheap calls no longer use up the cap early. If Uncoil cannot be reached, calls go ahead until the client alone has spent the cap in your policy. Upgrade both SDKs to get this: version 0.8.1 and older keep the old behavior.
-- Both SDKs warn once when a dollar cap cannot work because the model calls report no cost.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs 0.8.0: `test-trace` sends a sample run and prints its link, so you can check setup in one step.
@@ -163,6 +166,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - None.
 
 ### Security and operations
+- The homepage, security page and privacy policy now describe encryption, masking and admin checks the same way.
 - Emails no longer stop when the main email provider hits its daily limit or is down: sign-up, password reset, invite and alert emails go out through a second provider (Brevo) instead.
 - Near the daily email limit, weekly summaries, setup reminders and other routine emails step aside so sign-up, password reset, invite and alert emails still go out.
 

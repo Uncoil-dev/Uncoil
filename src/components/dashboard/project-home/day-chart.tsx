@@ -1,11 +1,12 @@
 import Link from "next/link";
-import { formatCost, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
+import { formatCost, formatDuration, relativeTime, runRecovered } from "@/components/dashboard/tracing/format";
+import { failedStepsText } from "@/components/dashboard/recovered-badge";
 import { attentionHref } from "@/components/dashboard/hub/attention-items";
 import type { AgentVersions } from "@/lib/tinybird";
 
 type Hour = { start: number; runs: number; failed: number };
 export type ChartPin = { at: number; label: string };
-export type LatestRun = { runId: string; traceName: string; startedAt: string; durationMs: number; totalCostUsd: number; errorCount: number; inputPreview?: string };
+export type LatestRun = { runId: string; traceName: string; startedAt: string; durationMs: number; totalCostUsd: number; errorCount: number; recovered?: number | boolean | string; inputPreview?: string };
 
 const HOUR = 3_600_000;
 const dim = "text-[#9BA3AF]";
@@ -49,7 +50,7 @@ export function DayChart({ hours, windowStart, since, pins, base }: { hours: Hou
             const label = `${new Date(h.start).getHours()}:00 · ${h.runs} run${h.runs === 1 ? "" : "s"}${h.failed ? `, ${h.failed} failed` : ""}`;
             return (
               <li key={h.start} className="flex h-full items-end">
-                <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}`} aria-label={label} title={label}
+                <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}&environment=all`} aria-label={label} title={label}
                   className="flex h-full w-full flex-col justify-end hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#E6E9EE]">
                   <span className="flex w-full flex-col" style={{ height: `${Math.max(height, h.runs ? 3 : 1)}%` }}>
                     <span className="block w-full flex-1 bg-[#6B7380]" />
@@ -86,7 +87,7 @@ export function LatestRuns({ rows, projectId, now }: { rows: LatestRun[]; projec
           <Link href={attentionHref(projectId, row.runId)} className="grid grid-cols-[56px_minmax(0,1fr)_auto] items-baseline gap-x-3 px-3 py-2 text-[12.5px] hover:bg-[#13171C] focus-visible:bg-[#13171C] focus-visible:outline-none sm:grid-cols-[56px_minmax(0,1fr)_auto_64px_64px]">
             <span className={`font-mono text-[11px] ${dim}`}>{relativeTime(row.startedAt, now)}</span>
             <span className="min-w-0 truncate">{row.traceName || "run"}{row.inputPreview ? <span className={dim}> · {row.inputPreview}</span> : null}</span>
-            <span className={`font-mono text-[11px] ${row.errorCount ? "text-[#FF6B5E]" : dim}`}>{row.errorCount ? "failed" : "ok"}</span>
+            <span className={`font-mono text-[11px] ${runRecovered(row) ? "text-[#F4D44D]" : row.errorCount ? "text-[#FF6B5E]" : dim}`}>{runRecovered(row) ? failedStepsText(Number(row.errorCount)) : row.errorCount ? "failed" : "ok"}</span>
             <span className="hidden text-right font-mono sm:block">{formatDuration(row.durationMs)}</span>
             <span className="hidden text-right font-mono sm:block">{formatCost(row.totalCostUsd)}</span>
           </Link>

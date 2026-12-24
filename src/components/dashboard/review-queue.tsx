@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { authClient } from "@/lib/auth-client";
 import { api } from "@/../convex/_generated/api";
+import { roleCanChange } from "@/../convex/memberRoles";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Link from "next/link";
@@ -17,6 +18,9 @@ export function ReviewQueue({ projectId }: { projectId: string }) {
   const assignNext = useMutation(api.annotations.assignNext);
   const claim = useMutation(api.annotations.claim);
   const submitReview = useMutation(api.annotations.submitReview);
+  const identity = useQuery(api.auth.getCurrentIdentity);
+  const project = useQuery(api.projects.getProject, { projectId: projectId as never });
+  const canHandOut = Boolean(identity && project && roleCanChange(project, identity));
   const { data: organization } = authClient.useActiveOrganization();
   const [traceId, setTraceId] = useState("");
   const [label, setLabel] = useState("");
@@ -44,7 +48,7 @@ export function ReviewQueue({ projectId }: { projectId: string }) {
 
   return <div className="space-y-6">
     <section className="border border-black/15 bg-white p-5">
-      <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="font-mono text-[10px] uppercase tracking-widest text-black/55">Annotation queue</p><h2 className="mt-2 text-xl text-black">Review production traces</h2><p className="mt-2 text-xs text-black/55">Assign work by rotation, claim an item, and capture independent labels for agreement analysis.</p></div><div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => void assign("round_robin")} disabled={!organization?.members?.length}>Round-robin</Button><Button size="sm" variant="outline" onClick={() => void assign("least_loaded")} disabled={!organization?.members?.length}>Least-loaded</Button></div></div>
+      <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="font-mono text-[10px] uppercase tracking-widest text-black/55">Annotation queue</p><h2 className="mt-2 text-xl text-black">Review production traces</h2><p className="mt-2 text-xs text-black/55">Assign work by rotation, claim an item, and capture independent labels for agreement analysis.</p></div>{canHandOut ? <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => void assign("round_robin")} disabled={!organization?.members?.length}>Round-robin</Button><Button size="sm" variant="outline" onClick={() => void assign("least_loaded")} disabled={!organization?.members?.length}>Least-loaded</Button></div> : null}</div>
       <div className="mt-4 grid gap-3 md:grid-cols-[1fr_180px_2fr_auto]"><Input value={traceId} onChange={(event) => setTraceId(event.target.value)} placeholder="Trace ID" /><Input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Label" /><Input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Review notes" /><Button onClick={add} disabled={!traceId.trim()}>Queue</Button></div>
     </section>
     {message ? <p className="border border-black/15 p-3 text-xs text-black/60">{message}</p> : null}

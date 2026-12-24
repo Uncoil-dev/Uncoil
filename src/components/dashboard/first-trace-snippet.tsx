@@ -3,12 +3,11 @@
 import { useState } from "react";
 import { agentLinks, buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
+import { SETUP_SNIPPETS } from "@/lib/setup-snippets";
 
 export const FIRST_TRACE_SNIPPETS = {
-  python: `import uncoil
-uncoil.init()  # reads UNCOIL_API_KEY`,
-  typescript: `import { init } from "@uncoil.dev/sdk";
-await init().ready; // reads UNCOIL_API_KEY`,
+  python: SETUP_SNIPPETS.python.code,
+  typescript: SETUP_SNIPPETS.typescript.code,
 } as const;
 
 export type FirstTraceLang = keyof typeof FIRST_TRACE_SNIPPETS;

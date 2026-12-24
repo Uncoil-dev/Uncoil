@@ -71,7 +71,51 @@ test("preview reports how often a rule would have fired", async () => {
   await addRuns(t, projectId as never, "failed", 4);
   const result = await owner.query(api.alertRules.preview, { projectId, metric: "failed_runs", threshold: 2, windowMinutes: 60 });
   expect(result?.fires).toBeGreaterThanOrEqual(1);
-  expect(result?.series).toHaveLength(70);
+  expect(result?.series).toHaveLength(84);
+});
+
+test("preview finds every breach in the last 7 days and tells no runs apart from no breach", async () => {
+  const { t, projectId, owner } = await setup();
+  const ask = (threshold: number) => owner.query(api.alertRules.preview, { projectId, metric: "failed_runs", threshold, windowMinutes: 60 });
+  expect(await ask(0)).toMatchObject({ runs: 0, fires: 0 });
+
+  // Three separate failures, each visible to a one hour window for only one hour, at awkward times.
+  await t.run(async (ctx) => {
+    for (const hoursAgo of [20.7, 77.3, 131.9]) {
+      const startedAt = new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+      await ctx.db.insert("agentRuns", { runId: `f-${hoursAgo}`, status: "failed", spanCount: 1, totalCostUsd: 0, startedAt, createdAt: startedAt, projectId: projectId as never });
+    }
+  });
+  const breached = await ask(0);
+  expect(breached).toMatchObject({ runs: 3, fires: 3, peak: 1, truncated: false });
+  expect(breached?.series.filter((value) => value > 0).length).toBeGreaterThanOrEqual(3);
+  expect(await ask(5)).toMatchObject({ runs: 3, fires: 0, peak: 1 });
+});
+
+test("preview does not count a run that failed after its window had passed", async () => {
+  const { t, projectId, owner } = await setup();
+  const ask = (windowMinutes: number) => owner.query(api.alertRules.preview, { projectId, metric: "failed_runs", threshold: 0, windowMinutes });
+  await t.run(async (ctx) => {
+    const startedAt = new Date(Date.now() - 30 * 3_600_000).toISOString();
+    const finishedAt = new Date(Date.now() - 28 * 3_600_000).toISOString();
+    await ctx.db.insert("agentRuns", { runId: "slow", status: "failed", spanCount: 1, totalCostUsd: 0, startedAt, finishedAt, createdAt: startedAt, projectId: projectId as never });
+  });
+  expect(await ask(60)).toMatchObject({ runs: 1, fires: 0 });
+  expect(await ask(180)).toMatchObject({ runs: 1, fires: 1 });
+});
+
+test("preview covers only the time the newest 2,000 runs reach", async () => {
+  const { t, projectId, owner } = await setup();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 2_001; i += 1) {
+      const startedAt = new Date(Date.now() - i * 60_000).toISOString();
+      await ctx.db.insert("agentRuns", { runId: `r-${i}`, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt, createdAt: startedAt, projectId: projectId as never });
+    }
+  });
+  const result = await owner.query(api.alertRules.preview, { projectId, metric: "failed_runs", threshold: 0, windowMinutes: 60 });
+  expect(result?.truncated).toBe(true);
+  // 1,999 minutes back to the oldest run read, minus one window and a minute.
+  expect((Date.now() - result!.from) / 60_000).toBeCloseTo(1_938, -1);
 });
 
 test("Slack and webhook destinations are validated, hidden from the page and returned when a rule fires", async () => {

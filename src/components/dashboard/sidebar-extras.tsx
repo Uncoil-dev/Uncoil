@@ -231,6 +231,16 @@ export function markFailedRunSeen(projectId: string) {
   if (read(failedSeenKey(projectId)) !== "1") write(failedSeenKey(projectId), "1");
 }
 
+/**
+ * Tracing keeps its filters and open run in its own state and only reads the address when it loads. A link to
+ * another view of the page someone is already on would change the address and leave the old run open, so load it.
+ */
+export function loadIfSamePage(event: { preventDefault: () => void }, href: string, location: Pick<Location, "href" | "pathname" | "assign">) {
+  if (new URL(href, location.href).pathname !== location.pathname) return;
+  event.preventDefault();
+  location.assign(href);
+}
+
 export function FinishSetupCard({
   projectId,
   tracingHref,
@@ -322,8 +332,9 @@ export function FinishSetupView({
             <li key={step.id}>
               <Link
                 href={step.href}
-                onClick={() => {
+                onClick={(event) => {
                   if (step.id === "broke") write(failedSeenKey(projectId), "1");
+                  loadIfSamePage(event, step.href, window.location);
                   onNavClick();
                 }}
                 className={cn(

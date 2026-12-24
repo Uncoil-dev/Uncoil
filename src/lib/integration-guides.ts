@@ -1067,9 +1067,7 @@ import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
-export const runtime = "nodejs";
-
-const model = wrapLanguageModel({ model: openai("gpt-4o-mini"), middleware: uncoilMiddleware() });
+const model = wrapLanguageModel({ model: openai("gpt-4o-mini"), middleware: uncoilMiddleware() as never });
 
 const handle = traceAgent(async (prompt: string) => {
   const result = streamText({ model, prompt });
@@ -1081,19 +1079,17 @@ export async function POST(request: Request) {
   return handle(prompt);
 }`,
     steps: [
-      { title: "Install", body: "The Uncoil SDK plus the Vercel AI SDK and a provider.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai` },
+      { title: "Install", body: "The Uncoil SDK plus the Vercel AI SDK and a provider.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai zod` },
       { title: "Add your key", body: "Put the key in .env.local for development and in your Vercel project settings for production.", language: "bash", code: `UNCOIL_API_KEY=uncoil_sk_live_...` },
-      { title: "Use the Node.js runtime", body: "The SDK needs Node.js to keep concurrent requests in separate traces, so set the route to the Node.js runtime. It will not run on the edge runtime.", language: "typescript", code: `export const runtime = "nodejs";` },
-      { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run.", language: "typescript", code: `// app/api/chat/route.ts
+      { title: "Keep the route on Node.js", body: "Route handlers run on Node.js by default, so there is nothing to set. If the file has a line that sets runtime to edge, remove it: the SDK needs Node.js to keep concurrent requests in separate traces. Leave out a line that sets it to nodejs too, because a Next.js app with Cache Components switched on does not build with it." },
+      { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run. In TypeScript, SDK 0.8.1 and older need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `// app/api/chat/route.ts
 import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
-export const runtime = "nodejs";
-
 const model = wrapLanguageModel({
   model: openai("gpt-4o-mini"),
-  middleware: uncoilMiddleware(),
+  middleware: uncoilMiddleware() as never,
 });
 
 const handle = traceAgent(async (prompt: string) => {
@@ -1113,9 +1109,44 @@ const tools = traceTools({
   getOrder: tool({
     description: "Look up an order",
     inputSchema: z.object({ id: z.string() }),
-    execute: async ({ id }) => fetchOrder(id),
+    execute: async ({ id }) => ({ id, status: "shipped" }),
   }),
 });` },
+      { title: "OpenAI or Anthropic library instead", body: "If your route calls the OpenAI or Anthropic library directly, init() records each call. Wrap the function that answers with traceAgent, so one request is one run. Next.js needs two things for it. List the libraries in next.config, or no call is recorded. Call init() in instrumentation.ts, which runs once before the first request, so no call is missed and every route is covered. Put that file in the folder that holds your app folder. If serverExternalPackages is already there, add the names to it.", language: "typescript", code: `// next.config.ts
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],
+};
+
+export default nextConfig;
+
+// instrumentation.ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { init } = await import("@uncoil.dev/sdk");
+    await init().ready;
+  }
+}
+
+// app/api/ask/route.ts
+import OpenAI from "openai";
+import { traceAgent } from "@uncoil.dev/sdk";
+
+const openai = new OpenAI();
+
+const ask = traceAgent(async (question: string) => {
+  const reply = await openai.chat.completions.create({
+    model: "gpt-4o-mini",
+    messages: [{ role: "user", content: question }],
+  });
+  return reply.choices[0].message.content;
+}, { name: "ask-route" });
+
+export async function POST(request: Request) {
+  const { question } = await request.json();
+  return Response.json({ answer: await ask(question) });
+}` },
       verify("Your route"),
     ],
     notes: [
@@ -1124,7 +1155,7 @@ const tools = traceTools({
     ],
     doc: "typescript",
     faq: [
-      { q: "Does it work on the edge runtime?", a: "No. The SDK uses Node.js async context, so set the route to the Node.js runtime." },
+      { q: "Does it work on the edge runtime?", a: "No. The SDK uses Node.js async context. Route handlers run on Node.js unless the file sets runtime to edge, so leave that line out." },
       { q: "Do I need the Vercel AI SDK?", a: "No. You can use traceAgent with any model client, and wrap OpenAI or Anthropic clients directly. The AI SDK middleware is the shortest route when you already use it." },
       { q: "Does it work with the App Router and Server Actions?", a: "Yes. Both run on Node.js, so wrap the function they call with traceAgent." },
       { q: "Will it slow down my route?", a: "The TypeScript SDK sends data in the background and does not wait for Uncoil. If Uncoil cannot be reached, it logs a warning and your route keeps running." },

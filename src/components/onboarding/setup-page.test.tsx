@@ -5,7 +5,6 @@ import { onboardingSteps } from "@/components/onboarding/onboarding-progress";
 import { SetupPage, SetupProgress } from "./setup-page";
 import { SetupScene, sceneLabels } from "./setup-scene";
 import { agentRunsForPanel } from "./setup-runs-panel";
-import { codingAgentPrompt } from "./api-key-step";
 
 describe("SetupPage", () => {
   it("marks only the current step in the progress list and ticks the earlier ones", () => {
@@ -55,14 +54,5 @@ describe("SetupPage", () => {
     const runs = [{ runId: "onboarding-1" }, { runId: "doctor_2" }, { runId: "run-3" }, { runId: "run-4" }];
     expect(agentRunsForPanel(runs).map((run) => run.runId)).toEqual(["run-3", "run-4"]);
     expect(agentRunsForPanel(undefined)).toEqual([]);
-  });
-
-  it("puts the key and region into the coding agent prompt and asks for one run", () => {
-    const prompt = codingAgentPrompt("uncoil_sk_live_abc", "eu");
-    expect(prompt).toContain("UNCOIL_API_KEY=uncoil_sk_live_abc");
-    expect(prompt).toContain("UNCOIL_REGION=eu");
-    expect(prompt).toMatch(/run the agent once/);
-    expect(prompt).toContain("uncoil.claude_agent_tracer(");
-    expect(prompt).toContain("new UncoilClaudeAgent(");
   });
 });

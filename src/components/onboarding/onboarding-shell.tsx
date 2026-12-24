@@ -15,7 +15,7 @@ import { SetupRunsPanel } from "@/components/onboarding/setup-runs-panel";
 
 const stepPresentation = {
   project: { label: "Name your project", note: "One project per agent or product. Every run, tool call and cost lands in it." },
-  "api-key": { label: "Grab your key", note: "Your agent uses this key to talk to Uncoil. It is shown once, so save it now." },
+  "api-key": { label: "Grab your key", note: "Your agent uses this key to talk to Uncoil. The next step has it ready to copy." },
   install: { label: "Send your first run", note: "Follow the steps, then run your agent once. This page lights up the moment Uncoil hears it." },
   waiting: { label: "Send your first run", note: "Run your agent once. This page lights up the moment Uncoil hears it." },
   success: { label: "You're live", note: "Your first run arrived. Open it and see every step as a map." },

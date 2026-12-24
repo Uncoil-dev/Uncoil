@@ -170,6 +170,22 @@ test("compare rows describe Uncoil alerts with the channels on the pricing page"
   }
 });
 
+test("the Next.js guide shows what init() needs: the next.config line and one call at startup in instrumentation.ts", () => {
+  const code = integrationGuides.find((g) => g.slug === "nextjs")?.steps?.map((step) => step.code ?? "").join("\n");
+  expect(code).toMatch(/serverExternalPackages: \["@uncoil\.dev\/sdk", "openai", "@anthropic-ai\/sdk"\]/);
+  expect(code).toMatch(/\/\/ instrumentation\.ts\nexport async function register\(\)[\s\S]*NEXT_RUNTIME === "nodejs"[\s\S]*await init\(\)\.ready;/);
+});
+
+test("AI SDK samples build in a new Next.js app with the published SDK", () => {
+  // Up to SDK 0.8.1 the return type of uncoilMiddleware() does not fit wrapLanguageModel, so a sample without the cast fails `next build`.
+  const samples = integrationPages.flatMap((p) => [p.code, ...(p.steps ?? []).map((s) => s.code)]).filter((c) => c?.includes("middleware: uncoilMiddleware("));
+  expect(samples.length).toBeGreaterThan(0);
+  for (const code of samples) expect(code).toMatch(/middleware: uncoilMiddleware\([^)]*\) as never/);
+  // A new Next.js app has cacheComponents on, and then a route that sets `runtime` stops the build.
+  const next = integrationPages.find((p) => p.slug === "nextjs");
+  expect([next?.code, ...(next?.steps ?? []).map((s) => s.code)].join("\n")).not.toContain("export const runtime");
+});
+
 test("setup guides name models a new reader can still call, and install what they import", () => {
   // Shut down or closed to new users, from each provider's deprecation page.
   const gone = /"(?:llama-3\.3-70b-versatile|llama-3\.1-8b-instant|deepseek-(?:chat|reasoner)|gemini-(?:1|2)\.[^"]*|anthropic\/claude-sonnet-4-5)"/;

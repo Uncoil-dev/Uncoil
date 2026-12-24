@@ -83,7 +83,9 @@ def test_reads_key_from_environment(calls, monkeypatch):
 
 def test_missing_or_odd_key_makes_no_request(calls):
     calls.fake()
-    assert status(doctor.run_doctor(), "key") == "fail"
+    missing = doctor.run_doctor()
+    assert status(missing, "key") == "fail"
+    assert "`uncoil login`" in missing["checks"][-1]["hint"]
     odd = doctor.run_doctor(api_key="sk-openai-1234567890123")
     assert "API keys page" in odd["checks"][-1]["hint"]
     assert not calls

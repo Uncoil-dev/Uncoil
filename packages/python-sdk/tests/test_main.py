@@ -691,3 +691,10 @@ def test_fix_reports_rejected_key_unknown_run_and_bad_notes(monkeypatch, capsys,
     assert run_module(monkeypatch, "fix", "run_1", "a" * 501, "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", host) == 1
     assert seen == []
     assert "limit is 500" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("args", [["check", "--since", "1h"], ["tail"], ["topics"], ["guard", "simulate", "--max-steps", "5"]])
+def test_commands_without_a_key_point_to_the_python_login(monkeypatch, capsys, args):
+    assert run_module(monkeypatch, *args) != 0
+    printed = capsys.readouterr()
+    assert "run `uncoil login`" in printed.out + printed.err

@@ -127,7 +127,7 @@ def test_unreachable_custom_host_points_at_the_host_setting(calls):
     assert "UNCOIL_HOST" in hint and "--region" in hint
 
 
-@pytest.mark.parametrize("code,word", [(401, "revoked"), (403, "disabled"), (429, "limit"), (503, "status page"), (422, "latest version")])
+@pytest.mark.parametrize("code,word", [(401, "revoked"), (403, "paused"), (429, "limit"), (503, "status page"), (422, "latest version")])
 def test_http_errors_are_explained(calls, code, word):
     calls.fake(ingest=code)
     result = doctor.run_doctor(api_key=KEY)

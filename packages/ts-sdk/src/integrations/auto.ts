@@ -1,6 +1,7 @@
-import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import nodeModule, { createRequire } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
 import { traced, isInsideWrapped, providerFromBaseURL, withGuardSignal } from "./providers";
+import { calledByChainModel } from "./langchain-context";
 import type { IntegrationOptions } from "./observation";
 
 type Target = { provider: string; endpoint: string; module: string; exportName: string };
@@ -24,7 +25,28 @@ const esmImport = new Function("name", "return import(name)") as (name: string) 
 function requireEsmBuild(module: string, exportName: string): unknown {
   try {
     const path = require.resolve(module).replace(/\.js$/, ".mjs");
-    return existsSync(path) ? createRequire(__filename)(path)?.[exportName] : undefined;
+    if (!existsSync(path)) return undefined;
+    return loadBesideLoader(path)?.[exportName] ?? createRequire(__filename)(path)?.[exportName];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * tsx and loaders like it take over `require` of an ES module and return a converted copy, which is not the one the app
+ * imported. Node itself has no handler for `.mjs`, so one tells that such a loader is active. Compiling the file as an ES
+ * module then goes to Node's own loader, which gives the app's copy. Where Node cannot do that, the asynchronous import
+ * in `initTargets` still follows.
+ */
+function loadBesideLoader(path: string): Record<string, unknown> | undefined {
+  const Module = nodeModule as any;
+  if (!Module?._extensions?.[".mjs"]) return undefined;
+  try {
+    const loaded = new Module(path);
+    loaded.filename = path;
+    loaded.paths = Module._nodeModulePaths(path);
+    loaded._compile(readFileSync(path, "utf8"), path, "module");
+    return loaded.exports;
   } catch {
     return undefined;
   }
@@ -35,8 +57,8 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
   if (typeof original !== "function") return false;
   if (original.__uncoil) return true;
   const patched = function (this: unknown, ...args: any[]) {
-    if (isInsideWrapped()) return original.apply(this, args);
-    return traced(target.provider, target.endpoint, (params) => original.apply(this, [params, ...withGuardSignal(args.slice(1))]), args[0], options, false, target.provider === "openai" ? providerFromBaseURL((this as any)?._client?.baseURL) : target.provider);
+    if (isInsideWrapped() || calledByChainModel(patched, args[0])) return original.apply(this, args);
+    return traced(target.provider, target.endpoint, (params) => original.apply(this, [params, ...withGuardSignal(args.slice(1))]), args[0], options, false, target.provider === "openai" ? providerFromBaseURL((this as any)?._client?.baseURL) : target.provider, args[1], (this as any)?._client);
   };
   (patched as any).__uncoil = true;
   cls.prototype.create = patched;
@@ -48,19 +70,37 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
  * One-line setup: call `init()` once at startup and every OpenAI and Anthropic call your app makes is traced.
  * It patches the installed `openai` and `@anthropic-ai/sdk` packages (skipping any that are missing), so no
  * client has to be wrapped by hand. Both the CommonJS and the ES-module build are patched; the ES-module one
- * is patched at once on Node 20.19+ and 22.12+, and a moment later on older versions, where `await init().ready` covers a first call that happens at once.
+ * is patched at once on Node 20.19+ and 22.12+. On older versions it is patched a moment later, so use
+ * `await init().ready` there or a call made right away is missed.
+ *
+ * It cannot reach packages that a bundler put inside the app. For Next.js list them, and this SDK, under
+ * `serverExternalPackages` in next.config, or wrap the client.
+ *
  * Call the returned function to switch it off again.
  *
  * For LangChain / LangGraph add `new UncoilLangGraphHandler()` to `callbacks`; for the Vercel AI SDK use
- * `uncoilMiddleware()`. Use these OR `init()` for the same model calls, not both, or they are recorded twice.
+ * `uncoilMiddleware()`. With the LangChain handler, a LangChain model is recorded once even when `init()` is on too.
  */
 export function init(options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
   return initTargets(TARGETS, options);
 }
 
+/**
+ * True when a bundler put this file inside the app's own files. The app's model library is then bundled as well, and
+ * that copy cannot be reached from here, only the one in node_modules that the app does not use.
+ */
+function isBundled(): boolean {
+  if (typeof __filename !== "string" || !/[\\/]integrations[\\/]auto\.[cm]?[jt]s$/.test(__filename)) return true;
+  // Next.js keeps the original file name, but only a file loaded by Node itself is in Node's module cache.
+  const { _cache: loaded } = (process.getBuiltinModule?.("node:module") ?? {}) as { _cache?: Record<string, unknown> };
+  return Boolean(process.env.NEXT_RUNTIME && loaded && !loaded[__filename]);
+}
+
 /** Patches the given targets and warns once, after both builds were tried, if none of them was found. */
 export function initTargets(targets: Target[], options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
   uninit();
+  const bundled = isBundled();
+  if (bundled) console.warn('Uncoil Warning: init() was bundled into your app. If openai or @anthropic-ai/sdk was bundled too, init() cannot see their calls and does not record them. In Next.js, add serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"] to next.config. With another bundler, mark these packages as external. Or wrap your client with wrapOpenAI or wrapAnthropic: https://uncoil.dev/docs/typescript');
   let found = false;
   const pending: Promise<void>[] = [];
   for (const target of targets) {
@@ -71,7 +111,7 @@ export function initTargets(targets: Target[], options: IntegrationOptions = {})
     );
   }
   const ready = Promise.all(pending).then(() => {
-    if (!found) console.warn("Uncoil Warning: init() found no supported model library (openai, @anthropic-ai/sdk), so nothing is traced. Install one, or record calls yourself with wrapOpenAI/wrapAnthropic, or traceAgent + span: https://uncoil.dev/docs/typescript");
+    if (!found && !bundled) console.warn("Uncoil Warning: init() found no supported model library (openai, @anthropic-ai/sdk), so nothing is traced. Install one, or record calls yourself with wrapOpenAI/wrapAnthropic, or traceAgent + span: https://uncoil.dev/docs/typescript");
   });
   return Object.assign(() => uninit(), { ready });
 }

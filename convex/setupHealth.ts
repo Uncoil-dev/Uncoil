@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, query } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, query } from "./functions";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { isInternalProject } from "../src/lib/internal-test";
@@ -140,7 +140,7 @@ export const listOpen = query({
     if (!identity) return [];
     const project = await ctx.db.get(projectId);
     const org = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id;
-    const allowed = project && (project.clerkUserId === identity.subject || project.ownerId === identity.subject || (typeof org === "string" && project.clerkOrgId === org));
+    const allowed = project && (project.clerkUserId === identity.subject || (typeof org === "string" && project.clerkOrgId === org));
     if (!allowed) return [];
     const rows = await ctx.db.query("setupNotices").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(50);
     const open = rows.filter((row) => row.resolvedAt === undefined);

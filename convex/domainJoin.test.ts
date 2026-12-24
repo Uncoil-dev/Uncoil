@@ -116,3 +116,47 @@ test("joining closes when the admin who opened it is no longer an admin", async 
   expect(await teammate.as.query(api.domainJoin.listJoinable, {})).toEqual([]);
   await expect(teammate.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId })).rejects.toThrow();
 });
+
+const DAY = 86_400_000;
+
+test.each(["viewer", "annotator", "member", "admin", "owner"])("a teammate invited as %s keeps that role when they join by domain", async (role) => {
+  const { t, orgId, admin, user, create, members, now } = await setup("free");
+  await admin.as.mutation(api.domainJoin.setDomainJoin, { organizationId: orgId, enabled: true });
+  const inviteId = await create("invitation", { organizationId: orgId, email: "dev@acme.com", role, status: "pending", expiresAt: now + DAY, createdAt: now, inviterId: admin.id });
+  const teammate = await user("dev@acme.com");
+  await teammate.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId });
+  // One row for them, so the invitation and the membership take a single seat of Free's two.
+  expect((await members()).page.filter((m) => m.userId === teammate.id).map((m) => m.role)).toEqual([role]);
+  const invite = (await t.query(components.betterAuth.adapter.findOne, { model: "invitation", where: [{ field: "_id", value: inviteId }] } as never)) as { status: string };
+  expect(invite.status).toBe("accepted");
+  // Joining again changes nothing, even with a newer invitation waiting.
+  await create("invitation", { organizationId: orgId, email: "dev@acme.com", role: role === "admin" ? "viewer" : "admin", status: "pending", expiresAt: now + DAY, createdAt: now, inviterId: admin.id });
+  expect(await teammate.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId })).toEqual({ joined: false });
+  expect((await members()).page.filter((m) => m.userId === teammate.id).map((m) => m.role)).toEqual([role]);
+});
+
+test("an expired, cancelled, declined, other-workspace or other-address invitation gives a domain joiner no role", async () => {
+  const { orgId, admin, user, create, members, now } = await setup();
+  await admin.as.mutation(api.domainJoin.setDomainJoin, { organizationId: orgId, enabled: true });
+  const otherOrg = await create("organization", { name: "Other", slug: "other", createdAt: now });
+  const invite = { organizationId: orgId, email: "dev@acme.com", role: "admin", status: "pending", expiresAt: now + DAY, createdAt: now, inviterId: admin.id };
+  for (const change of [{ expiresAt: now - 1 }, { status: "canceled" }, { status: "rejected" }, { organizationId: otherOrg }, { email: "someone@acme.com" }]) {
+    await create("invitation", { ...invite, ...change });
+  }
+  const teammate = await user("dev@acme.com");
+  await teammate.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId });
+  expect((await members()).page.find((m) => m.userId === teammate.id)?.role).toBe("member");
+});
+
+test("with several open invitations the newest one sets the role, and all of them are used up", async () => {
+  const { t, orgId, admin, user, create, members, now } = await setup();
+  await admin.as.mutation(api.domainJoin.setDomainJoin, { organizationId: orgId, enabled: true });
+  for (const [role, createdAt] of [["admin", now - 2000], ["viewer", now], ["member", now - 1000]] as const) {
+    await create("invitation", { organizationId: orgId, email: "dev@acme.com", role, status: "pending", expiresAt: now + DAY, createdAt, inviterId: admin.id });
+  }
+  const teammate = await user("dev@acme.com");
+  await teammate.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId });
+  expect((await members()).page.find((m) => m.userId === teammate.id)?.role).toBe("viewer");
+  const invites = (await t.query(components.betterAuth.adapter.findMany, { model: "invitation", where: [], paginationOpts: { cursor: null, numItems: 10 } } as never)) as { page: { status: string }[] };
+  expect(invites.page.map((invite) => invite.status)).toEqual(["accepted", "accepted", "accepted"]);
+});

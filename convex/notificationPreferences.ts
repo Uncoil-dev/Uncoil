@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
-import { internalAction, internalQuery, mutation, query } from "./_generated/server";
+import { internalAction, internalQuery, mutation, query } from "./functions";
 import { setNewsletterMembership } from "./newsletterList";
 
 function key(identity: { tokenIdentifier: string }) { return identity.tokenIdentifier; }

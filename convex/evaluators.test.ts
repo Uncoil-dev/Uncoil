@@ -311,3 +311,17 @@ test("the looks-wrong check grades only runs that finished without an error, wit
     process.env.OPENAI_API_KEY = env.key;
   }
 });
+
+test.each(["viewer", "annotator"])("the %s role reads evaluators and cannot add, switch or edit one", async (role) => {
+  const { t, owner, projectId } = await setup();
+  const evaluatorId = await owner.mutation(api.evaluators.create, { projectId, ...draft });
+  const as = t.withIdentity({ subject: "teammate", org_id: "org", org_role: role });
+  const edit = { projectId, evaluatorId, name: "Changed", criteria: "Changed", scoreType: "boolean" as const, model: "gpt-6-luna", sampleRate: 1, enabledOnline: false };
+  await expect(as.mutation(api.evaluators.create, { projectId, ...draft, name: "Mine" })).rejects.toThrow("Developer access required");
+  await expect(as.mutation(api.evaluators.setActive, { projectId, evaluatorId, active: false })).rejects.toThrow("Developer access required");
+  await expect(as.mutation(api.evaluators.update, edit)).rejects.toThrow("Developer access required");
+  expect(await as.query(api.evaluators.list, { projectId })).toMatchObject([{ _id: evaluatorId, name: draft.name, active: true }]);
+  // A developer who did not create the project still can.
+  await t.withIdentity({ subject: "teammate", org_id: "org", org_role: "member" }).mutation(api.evaluators.update, edit);
+  expect(await as.query(api.evaluators.list, { projectId })).toMatchObject([{ name: "Changed" }]);
+});

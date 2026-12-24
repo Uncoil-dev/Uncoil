@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failureChart, failureImpactView } from "./failure-impact-view";
+import { failureChart, failureImpactView, pendingNotice } from "./failure-impact-view";
 import { errorRateShare } from "@/components/dashboard/tracing/format";
 import type { FailureImpactRow } from "./tinybird";
 
@@ -58,4 +58,10 @@ describe("failureChart", () => {
       ["looped", 2], ["timed_out", 2], ["tool_error", 2], ["gave_up", 2], ["model_call_failed", 2], ["other", 4],
     ]);
   });
+});
+
+it("says which runs are still waiting instead of claiming there are none", () => {
+  expect(pendingNotice({ runs: 0, failed: 0, ready: 0 })).toBeNull();
+  expect(pendingNotice({ runs: 3, failed: 1, ready: 3 })?.title).toBe("1 failed run still being sorted");
+  expect(pendingNotice({ runs: 1200, failed: 0, ready: 1200 })?.title).toBe("Still checking 1,200 runs");
 });

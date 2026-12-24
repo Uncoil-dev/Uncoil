@@ -808,7 +808,7 @@ export class UncoilClient {
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
     if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
-    const given = (data.attachments ?? []).map((item) => (this.captureImages || !item || typeof item !== "object" || !("data" in item) ? item : { ...item, data: undefined, omitted: "disabled" }));
+    const given = (Array.isArray(data.attachments) ? data.attachments : []).map((item) => (this.captureImages || !item || typeof item !== "object" || !("data" in item) ? item : { ...item, data: undefined, omitted: "disabled" }));
     const attachments = [...given, ...(imageScan?.images ?? [])];
     const built = {
       ...data,

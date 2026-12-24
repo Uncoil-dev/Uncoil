@@ -190,6 +190,17 @@ describe("image capture in spans", () => {
     expect(hideImageData(`url=data%3Aimage%2Fpng%3Bbase64%2C${PNG.replaceAll("/", "%2F")}&x=1`)).toBe("url=[image not sent]&x=1");
   });
 
+  it("keeps JSON text valid when a byte list in it is left out", () => {
+    const raw = picture(300);
+    const inner = { f: raw, g: new Uint8Array(raw), after: 1 };
+    const kept = { f: { type: "Buffer", data: ["[image not sent]"] }, g: "[image not sent]", after: 1 };
+    expect(JSON.parse(hideImageData(JSON.stringify(inner)))).toEqual(kept);
+    expect(JSON.parse(hideImageData(JSON.stringify([...raw])))).toEqual(["[image not sent]"]);
+    const twice = JSON.parse(hideImageData(JSON.stringify({ text: JSON.stringify(inner), list: JSON.stringify([...raw]) })));
+    expect(JSON.parse(twice.text)).toEqual(kept);
+    expect(JSON.parse(twice.list)).toEqual(["[image not sent]"]);
+  });
+
   it("keeps the text and data around images as they are", async () => {
     const value = { messages: [{ role: "tool", content: "fine", mimeType: "image/png", data: `s3://bucket/${"a".repeat(120)}` }], vector: Array(60).fill(0.25), ids: Array.from({ length: 60 }, (_, i) => 137 + i), names: ["one", "two"], floats: new Float32Array([1, 2]), deep: { a: [1, null, true] } };
     const client = make();

@@ -194,3 +194,25 @@ def test_a_circular_value_with_two_ways_round_is_still_quick(requests_sent):
     value["a"] = value["b"] = value
     body = send(requests_sent, make(), value)
     assert "[image not sent]" in body["input"] and PNG[:24] not in body["input"]
+
+
+def test_json_text_stays_valid_when_a_byte_list_in_it_is_left_out():
+    raw = list(picture(300))
+    for indent in (None, 2):
+        inner = json.dumps({"b": raw, "after": 1}, indent=indent)
+        assert json.loads(hide_image_data(inner)) == {"b": ["[image not sent]"], "after": 1}
+        twice = json.loads(hide_image_data(json.dumps({"text": inner, "list": json.dumps(raw)})))
+        assert json.loads(twice["text"])["after"] == 1 and json.loads(twice["list"]) == ["[image not sent]"]
+
+
+def test_metadata_with_an_object_that_cannot_be_printed_does_not_break_the_call(requests_sent):
+    class Detached:
+        def __repr__(self):
+            raise RuntimeError("not bound to a session")
+
+    client = make(metadata={"team": Detached()})
+    with uncoil.span("look", metadata={"user": Detached(), "nested": {"user": Detached()}, "count": 3}, client=client):
+        result = "app result"
+    assert result == "app result" and client.flush(30)
+    assert requests_sent[0][1]["metadata"]["count"] == 3
+    assert requests_sent[0][1]["metadata"]["user"] == "[Detached could not be read]"

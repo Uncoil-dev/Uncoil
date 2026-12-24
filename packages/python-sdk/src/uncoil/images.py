@@ -32,6 +32,7 @@ _SHAPES = (
     (re.compile(r"\[" + _GAP + "(?:" + "|".join((_list(137, 80, 78, 71), _list(255, 216, 255), _list(71, 73, 70, 56), _list(82, 73, 70, 70))) + r")(?=\D)", re.ASCII), re.compile(r"(?:[\d,\s]|\\{1,4}[nrt])+", re.ASCII), None, "]", 40),
     (re.compile("89504e470d0a1a0a|ffd8ff[cde][0-9a-f]|474946383[79]61|52494646[0-9a-f]{8}57454250", re.IGNORECASE), re.compile("[0-9a-f]+", re.IGNORECASE), None, "", 100),
 )
+_LAST_QUOTE = re.compile(r'(?<!\\)(\\{0,16})"([^"\\]*)$')
 _SVG_START = re.compile(r"\s*(?:<|%3c)", re.IGNORECASE)
 _SVG_END = re.compile(r"<\\{0,4}/svg>|%3c(?:/|%2f)svg(?:>|%3e)", re.IGNORECASE)
 _BYTES_TEXT = re.compile(r"""b(\\{0,8})(['"])(?=\\{1,8}x89PNG|\\{1,8}xff\\{1,8}xd8\\{1,8}xff|GIF8|RIFF)""")
@@ -132,13 +133,26 @@ def hide_image_data(text: str) -> str:
                 end = more.end()
             if end - start < shortest:
                 continue
-            if close and text.startswith(close, end):
-                end += 1
-            parts += (text[last:match.start()], IMAGE_NOTE)
+            note = IMAGE_NOTE
+            if close:
+                # Keep the brackets and quote the note like the text around it, so JSON stays valid.
+                quote = _json_quote(text, match.start())
+                note = match.group()[0] + quote + IMAGE_NOTE + quote
+            parts += (text[last:match.start()], note)
             last = position = end
         if parts:
             text = "".join(parts) + text[last:]
     return _hide_bytes_text(text)
+
+
+def _json_quote(text: str, at: int) -> str:
+    """The quote mark that JSON uses at this place, with the backslashes it has when the JSON is inside other JSON."""
+    before = _LAST_QUOTE.search(text[max(0, at - 200):at])
+    if not before:
+        return '"'
+    level = len(before.group(1))
+    # Right after an opening quote the list is the start of a text, so its own quotes are one level deeper.
+    return "\\" * (level * 2 + 1 if not before.group(2).strip() else level) + '"'
 
 
 def _hide_bytes_text(text: str) -> str:

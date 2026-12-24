@@ -72,13 +72,23 @@ export function hideImageData(text: string): string {
         end = next.lastIndex;
       }
       if (end - start < min) continue;
-      if (close && text[end] === close) end++;
-      out += text.slice(last, match.index) + IMAGE_NOTE;
+      // Keep the brackets and quote the note like the text around it, so JSON stays valid.
+      const quote = close ? /\\{0,4}"/.exec(match[0])?.[0] ?? jsonQuote(text, match.index) : "";
+      if (close === "}" && text[end] === close) end++;
+      out += text.slice(last, match.index) + (close === "]" ? "[" : "") + quote + IMAGE_NOTE + quote;
       last = head.lastIndex = end;
     }
     if (last) text = out + text.slice(last);
   }
   return text;
+}
+
+/** The quote mark that JSON uses at this place, with the backslashes it has when the JSON is inside other JSON. */
+function jsonQuote(text: string, at: number): string {
+  const before = /(?<!\\)(\\{0,16})"([^"\\]*)$/.exec(text.slice(Math.max(0, at - 200), at));
+  if (!before) return '"';
+  // Right after an opening quote the list is the start of a text, so its own quotes are one level deeper.
+  return "\\".repeat(before[2].trim() ? before[1].length : before[1].length * 2 + 1) + '"';
 }
 
 const isImageStart = (bytes: ArrayLike<unknown>) => {

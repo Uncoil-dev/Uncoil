@@ -188,7 +188,10 @@ def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
         try:
             value = without_images(value)
         except Exception:
-            value = hide_image_data(str(value))
+            try:
+                value = hide_image_data(str(value))
+            except Exception:  # an object whose own repr fails must not break the caller's agent
+                value = f"[{type(value).__name__} could not be read]"
         if isinstance(value, str):
             text = value
         elif isinstance(value, (dict, list, tuple)):

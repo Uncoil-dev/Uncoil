@@ -9,6 +9,7 @@ vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query }) }));
 vi.mock("@/lib/tinybird", async (actual) => ({
   ...(await actual<typeof import("@/lib/tinybird")>()),
   getSpansForRun: (...args: unknown[]) => getSpansForRun(...args),
+  getStepsForRun: (...args: unknown[]) => getSpansForRun(...args),
   tinybirdRows: (sql: string) => tinybirdRows(sql),
 }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
@@ -33,7 +34,7 @@ function answer({ group, release }: { group: string | null; release: string | nu
     return [{ runsSameLength: 120, runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, lastFailedRunId: "", lastFailedAt: "1970-01-01 00:00:00" }];
   });
 }
-const failing = [{ spanId: "s1", parentSpanId: "", spanType: "tool", toolName: "search", modelId: "", errorType: "TimeoutError", errorMessage: "timed out" }];
+const failing = [{ spanId: "s1", parentSpanId: "", spanType: "tool", toolName: "search", modelId: "", errorType: "TimeoutError", errorMessage: "timed out", createdAt: "2026-12-24 01:00:00.000" }];
 
 beforeEach(() => {
   for (const fn of [query, getSpansForRun, tinybirdRows]) fn.mockReset();

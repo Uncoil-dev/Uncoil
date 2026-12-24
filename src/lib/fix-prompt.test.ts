@@ -334,7 +334,7 @@ describe("fixAgentLinks", () => {
       const text = decode(link.href);
       expect(text).toContain("HTTPError: 404 Not Found for /v1/docs/refunds");
       expect(text).toContain(target.url);
-      expect(text).toContain("get_run with this run id returns the run's totals and any failing steps");
+      expect(text).toContain("get_run with this run id lists the run's steps in order");
       expect(text).not.toContain(FAKE_KEY);
     }
   });
@@ -368,8 +368,9 @@ describe("fixPromptText", () => {
     const text = fixPromptText("Fix the timeout.", { runId: "run_1", url: "https://example.test/run_1" });
     expect(text.startsWith("Fix the timeout.")).toBe(true);
     expect(text).toContain("## The run in Uncoil\nhttps://example.test/run_1\nRun id: run_1\n");
-    // get_run lists failing steps only, so the prompt must not promise every step.
-    expect(text).toContain("not the other steps");
+    // get_run lists every step with the id get_span needs, so the prompt must not say it returns failing steps only.
+    expect(text).toContain("lists the run's steps in order, each with its step id, and marks the failed ones");
+    expect(text).not.toContain("not the other steps");
   });
 });
 
@@ -385,6 +386,15 @@ it("omits recovered requests and selects the remaining failure", () => {
   const other = span({ spanId: "c", spanType: "tool_call", toolName: "refund", input: "order", errorType: "Denied", createdAt: "2026-01-01T00:00:02.000Z" });
   expect(buildFixPrompt([first, retry])).toBeNull();
   expect(buildFixPrompt([first, retry, other])).toContain("## First failing step\nrefund");
+});
+
+it("covers the error that ended the run, not an earlier one the agent handled", () => {
+  const root = span({ spanId: "agent", parentSpanId: "", spanType: "error", toolName: "billing", errorType: "Denied", errorMessage: "refund not allowed", createdAt: "2026-01-01T00:00:03.000Z" });
+  const handled = span({ spanId: "a", parentSpanId: "agent", spanType: "tool_call", toolName: "search", errorType: "Unavailable", errorMessage: "search is down" });
+  const fatal = span({ spanId: "b", parentSpanId: "agent", spanType: "tool_call", toolName: "refund", errorType: "Denied", errorMessage: "refund not allowed", createdAt: "2026-01-01T00:00:02.000Z" });
+  expect(buildFixPrompt([root, handled, fatal])).toContain("## Step that ended the run\nrefund");
+  // The other way round, the handled error comes last and the prompt still names the one that ended the run.
+  expect(buildFixPrompt([root, { ...handled, createdAt: "2026-01-01T00:00:02.500Z" }, fatal])).toContain("## First failing step\nrefund");
 });
 
 it("redacts recorded tool and model names in the prompt", () => {
@@ -486,7 +496,7 @@ describe("How to check the fix", () => {
 
   it("replays a plain tool error with the step named, then points at a fix note and a check that work in any project", () => {
     const check = checkOf(buildFixPrompt(run)!);
-    expect(check).toContain("confirm search_docs no longer fails");
+    expect(check).toContain("Check that search_docs no longer fails and that the run now does what was asked");
     expect(check).toMatch(/npx @uncoil\.dev\/sdk fix <run id>.*call `check_fix`/);
     expect(check).not.toContain("Check fix");
     expect(check).not.toContain("did not go through");

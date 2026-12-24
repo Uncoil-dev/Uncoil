@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { memberLimitHint } from "@/lib/project-errors";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { useCallback, useEffect, useState } from "react";
 import { Copy, Shield, Trash2, UserPlus, X } from "lucide-react";
@@ -104,6 +106,7 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
   if (!organization) return <PersonalMember name={session?.user.name || "You"} email={session?.user.email || ""} />;
 
   const people = organization.members?.length ?? 0;
+  const limitHint = memberLimitHint(status);
   const inviteForm = <>
     <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-9 !w-52 !py-0 text-[10px]`} />
     <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)} aria-label="Role" className={selectClass}><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
@@ -137,7 +140,7 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
         </div>)}
       </div>
     </div> : null}
-    {status ? <p role="status" className="border border-[#262C35] bg-[#0E1115] p-3 font-mono text-[10px] text-[#8B93A1]">{status}</p> : null}
+    {status ? <p role="status" className="border border-[#262C35] bg-[#0E1115] p-3 font-mono text-[10px] text-[#8B93A1]">{status}{limitHint ? <> <Link href={limitHint.href} className="!text-[#E6E9EE] underline underline-offset-4">{limitHint.label}</Link></> : null}</p> : null}
     <RoleStrip />
     <div className="flex items-start gap-4 border border-[#262C35] bg-[#0E1115] p-4"><Shield className="mt-0.5 size-5 shrink-0 text-[#8B93A1]" /><p className="font-mono text-[10px] leading-relaxed text-[#8B93A1]">Access is checked on the server for every request. Removing someone ends their access right away.</p></div>
   </div>;

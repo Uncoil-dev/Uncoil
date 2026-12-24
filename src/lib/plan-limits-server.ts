@@ -2,11 +2,15 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
-import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
-import { consumeRateLimit, reserveQuota, returnRateLimit } from "@/lib/redis-cache";
+import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth, utcDay, type DayUsage } from "@/lib/plan-limits";
+import { consumeRateLimit, getStrings, peekRateLimit, reserveQuota, returnRateLimit, setStrings } from "@/lib/redis-cache";
 
 /** Which usage counters a request was really charged on. */
 export type PlanReservation = { day: boolean; month: boolean };
+
+const DAY_COUNTER_SECONDS = 2 * 24 * 3600;
+const dayCounterKey = (counter: string, at: Date) => `ingest-day:${counter}:${utcDay(at.getTime())}`;
+const dayRefusedKey = (counter: string, at: Date) => `ingest-day-refused:${counter}:${utcDay(at.getTime())}`;
 
 /**
  * Counts incoming spans against the owner's monthly plan limit. One plan covers all of a person's projects,
@@ -23,9 +27,11 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
   try {
     const dayLimit = dailySpanLimit(project.planTier);
     if (dayLimit !== null) {
-      const daily = await reserveQuota(`ingest-day:${counter}:${month.toISOString().slice(0, 10)}`, spans, dayLimit, 2 * 24 * 3600);
+      const daily = await reserveQuota(dayCounterKey(counter, month), spans, dayLimit, DAY_COUNTER_SECONDS);
       if (daily.allowed) reserved.day = true;
       if (!daily.allowed) {
+        // Lets the dashboard say that data was turned away, also when a big batch did not fit just under the cap. Never throws.
+        await setStrings([[dayRefusedKey(counter, month), "1"]], DAY_COUNTER_SECONDS);
         void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free account hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`);
         const retryAfterSeconds = secondsUntilNextDay(month);
         return Response.json(
@@ -59,7 +65,7 @@ export async function refundPlanUsage(project: { _id: unknown; planTier?: string
   if (enforcedSpanLimit(project.planTier) === null || spans < 1) return;
   const counter = usageCounterKey(project);
   try {
-    if (reserved.day) { reserved.day = false; await returnRateLimit(`ingest-day:${counter}:${countedAt.toISOString().slice(0, 10)}`, spans); }
+    if (reserved.day) { reserved.day = false; await returnRateLimit(dayCounterKey(counter, countedAt), spans); }
     if (reserved.month) { reserved.month = false; await returnRateLimit(`ingest-month:${counter}:${monthKey(countedAt)}`, spans); }
   } catch (error) {
     console.warn("Could not give back uncounted spans:", error);
@@ -67,9 +73,18 @@ export async function refundPlanUsage(project: { _id: unknown; planTier?: string
 }
 
 /** The shared usage counter for a project: its owner's account, or the project itself when it has no owner. */
-export function usageCounterKey(project: { _id: unknown; ownerId?: string; clerkUserId?: string }) {
+export function usageCounterKey(project: { _id: unknown; ownerId?: string | null; clerkUserId?: string }) {
   const owner = project.ownerId ?? project.clerkUserId;
   return owner ? `acct:${owner}` : String(project._id);
+}
+
+/** Today's spans on the counter that `planLimitResponse` enforces, or null for plans with no daily cap. Throws when Redis is unavailable. */
+export async function readDayUsage(project: Parameters<typeof usageCounterKey>[0] & { planTier?: string }, now = new Date()): Promise<DayUsage | null> {
+  const limit = dailySpanLimit(project.planTier);
+  if (limit === null) return null;
+  const counter = usageCounterKey(project);
+  const [{ used }, [refused]] = await Promise.all([peekRateLimit(dayCounterKey(counter, now), limit), getStrings([dayRefusedKey(counter, now)])]);
+  return { used, limit, refused: refused !== null };
 }
 
 /**

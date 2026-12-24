@@ -27,7 +27,7 @@ vi.mock("@/lib/api-keys", () => ({
   isUncoilApiKey: (key: string) => key.startsWith("uncoil_sk_live_"),
 }));
 vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: vi.fn(async () => null), refundPlanUsage: vi.fn(async () => {}), recordRateLimitStrike: vi.fn() }));
-import { refundPlanUsage } from "@/lib/plan-limits-server";
+import { planLimitResponse, refundPlanUsage } from "@/lib/plan-limits-server";
 // Redis stand-in for the span de-duplication keys.
 vi.mock("@/lib/redis-cache", () => ({
   consumeRateLimit: vi.fn(async () => state.quota),
@@ -121,6 +121,18 @@ describe("POST /api/ingest rejections", () => {
     const body = await res.json();
     expect(body.code).toBe("rate_limit_exceeded");
     expect(body.error).toMatch(/Wait 42 seconds/);
+  });
+
+  it.each([[1_209_600, "60"], [20, "20"]])("asks a client over its plan to look again within a minute, with the limit resetting in %i s", async (untilReset, retryAfter) => {
+    vi.mocked(planLimitResponse).mockResolvedValueOnce(Response.json(
+      { code: "plan_limit_reached", retryAfterSeconds: untilReset },
+      { status: 429, headers: { "Retry-After": String(untilReset) } },
+    ));
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe(retryAfter);
+    expect(await res.json()).toMatchObject({ code: "plan_limit_reached", retryAfterSeconds: untilReset });
+    expect(persistSpan).not.toHaveBeenCalled();
   });
 
   it("422 names the field when nesting is too deep to serialize instead of a server error", async () => {

@@ -30,6 +30,13 @@ const stubs: Record<string, string> = {
       globalThis.__counters.set(key, current + amount);
       return { allowed: true, used: current + amount, remaining: limit - current - amount };
     };
+    export const peekRateLimit = async (key, limit) => {
+      if (globalThis.__redisDown) throw new Error("redis down");
+      const used = globalThis.__counters.get(key) ?? 0;
+      return { used, limit, remaining: limit - used, resetSeconds: 60 };
+    };
+    export const setStrings = async (entries) => { for (const [key, value] of entries) globalThis.__strings.set(key, value); };
+    export const getStrings = async (keys) => keys.map((key) => globalThis.__strings.get(key) ?? null);
     export const returnRateLimit = async (key, amount) => {
       globalThis.__returned.push({ key, amount });
       if (globalThis.__counters.has(key)) globalThis.__counters.set(key, Math.max(0, globalThis.__counters.get(key) - amount));
@@ -58,8 +65,9 @@ const g = globalThis as unknown as {
   __emails: { subject: string; to: string }[];
   __returned: { key: string; amount: number }[];
   __counters: Map<string, number>;
+  __strings: Map<string, string>;
 };
-const { planLimitResponse, recordRateLimitStrike, refundPlanUsage, usageCounterKey } = await import("./plan-limits-server.ts");
+const { planLimitResponse, readDayUsage, recordRateLimitStrike, refundPlanUsage, usageCounterKey } = await import("./plan-limits-server.ts");
 const { FREE_DAILY_SPAN_LIMIT, ABUSE_STRIKE_LIMIT } = await import("./plan-limits.ts");
 
 const free = { _id: "p1", planTier: "free", name: "Demo" };
@@ -72,6 +80,7 @@ beforeEach(() => {
   g.__emails = [];
   g.__returned = [];
   g.__counters = new Map();
+  g.__strings = new Map();
 });
 
 test("refundPlanUsage gives spans back to the counters that were charged, once", async () => {
@@ -294,4 +303,21 @@ test("usage 100 with the counter down for a request, then refunds, stays 100", a
   assert.equal(g.__counters.get(monthKeyFor), 100);
   await refundPlanUsage(quotaOwner, 1, quotaAt, reserved);
   assert.equal(g.__counters.get(monthKeyFor), 100, "a duplicate refund changes nothing");
+});
+
+test("readDayUsage reports the count that ingest enforces, shared by the owner's projects, for that UTC day only", async () => {
+  const at = new Date("2026-12-22T10:00:00Z");
+  const first = { ...free, ownerId: "o9" };
+  const second = { ...free, _id: "p2", clerkUserId: "o9", ownerId: null };
+  assert.equal(await planLimitResponse(first, 9_600, at), null);
+  assert.deepEqual(await readDayUsage(second, at), { used: 9_600, limit: FREE_DAILY_SPAN_LIMIT, refused: false });
+
+  // A batch that does not fit is refused whole: the count stays under the cap, and the refusal is remembered.
+  assert.equal((await planLimitResponse(first, 500, at))?.status, 429);
+  assert.deepEqual(await readDayUsage(second, at), { used: 9_600, limit: FREE_DAILY_SPAN_LIMIT, refused: true });
+  assert.deepEqual(await readDayUsage(first, new Date("2026-12-23T00:00:01Z")), { used: 0, limit: FREE_DAILY_SPAN_LIMIT, refused: false });
+});
+
+test("readDayUsage has nothing to report on plans without a daily cap", async () => {
+  for (const planTier of ["pro", "team", "enterprise"]) assert.equal(await readDayUsage({ _id: "p1", planTier, ownerId: "o9" }), null);
 });

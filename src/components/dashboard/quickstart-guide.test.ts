@@ -47,7 +47,7 @@ describe("Claude Agent SDK, which init() cannot see", () => {
     ["typescript", "new UncoilClaudeAgent("],
   ] as const)("gets its own working %s code wherever a setup snippet calls init()", (lang, tracer) => {
     for (const code of [SNIPPETS[lang].code, SETUP_PAGE_SNIPPETS[lang].code, FIRST_TRACE_SNIPPETS[lang]]) {
-      expect(code).toContain("Claude Agent SDK: init() does not see it. Use this instead:");
+      expect(code).toContain("Claude Agent SDK: init() does not see it. Use this for it:");
       expect(code).toContain(tracer);
       expect(code).toContain("tracer.hooks()");
       expect(code).toContain("tracer.watch(run");

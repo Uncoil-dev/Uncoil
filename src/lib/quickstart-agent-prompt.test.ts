@@ -26,11 +26,12 @@ describe("buildAgentPrompt", () => {
   it.each([
     ["python", "uncoil.claude_agent_tracer("],
     ["typescript", "new UncoilClaudeAgent("],
-  ] as const)("tells a %s project on the Claude Agent SDK to use the tracer instead of init()", (lang, tracer) => {
+  ] as const)("tells a %s project on the Claude Agent SDK to use the tracer and keep its own hooks", (lang, tracer) => {
     const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
-    expect(prompt).toMatch(/uses the Claude Agent SDK, leave (uncoil\.)?init\(\) out/);
+    expect(prompt).toMatch(/uses the Claude Agent SDK, (uncoil\.)?init\(\) does not record it/);
     expect(prompt).toContain(tracer);
     expect(prompt).toContain("tracer.watch(query(");
+    expect(prompt).toContain("append them to the lists in tracer.hooks()");
   });
 
   it("signs in to the US region when the dashboard runs there", () => {

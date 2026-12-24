@@ -52,6 +52,12 @@ export function rangeLabel(range: string | undefined, from: number | undefined, 
   return `${short(start, withYear)}, ${clock(start)} – ${short(end, withYear)}, ${clock(end)}`;
 }
 
+/** A fixed window in the space a phone has: "Dec 21", or "Nov 30 – Dec 2". */
+export function shortWindowLabel(from: number, to: number) {
+  const start = new Date(from), end = new Date(to);
+  return sameDay(startOfDay(start), startOfDay(end)) ? short(start, false) : `${short(start, false)} – ${short(end, false)}`;
+}
+
 function Calendar({ month, onMonth, start, end, min, max, onPick }: {
   month: Date; onMonth: (month: Date) => void; start: Date | null; end: Date | null; min: Date; max: Date; onPick: (day: Date) => void;
 }) {
@@ -169,7 +175,7 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
         className={`${button} flex items-center gap-2 font-mono max-sm:min-w-10 max-sm:flex-1 max-sm:justify-center max-sm:gap-1 max-sm:overflow-hidden max-sm:px-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] ${custom ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>
         <svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><rect x="2" y="3" width="12" height="11" rx="1.5" /><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" /></svg>
         <span className="max-w-[min(46vw,260px)] truncate max-sm:hidden">{rangeLabel(range, from, to)}</span>
-        {custom ? null : <span aria-hidden="true" className="truncate sm:hidden">{range}</span>}
+        <span aria-hidden="true" className="truncate sm:hidden">{from === undefined ? range : shortWindowLabel(from, to ?? now)}</span>
         <span aria-hidden="true" className="text-[10px] text-[#6B7380] max-sm:hidden">▾</span>
       </button>
       {custom ? <button type="button" aria-label="Reset to the last 24 hours" title="Back to a relative range" onClick={() => { onReset(); close(); }} className={`${button} px-2 max-sm:w-10 max-sm:shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]`}>×</button> : null}

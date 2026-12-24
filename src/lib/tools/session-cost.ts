@@ -3,8 +3,8 @@
  * works out what each prompt cost at API list prices. Runs in the browser.
  */
 
-import { cacheWritePrices, costFromTokens } from "../../../convex/modelPricing.ts";
-import { models, type Model } from "./models.ts";
+import { cacheWritePrices, costFromTokens, fastModeRates, longPromptRates } from "../../../convex/modelPricing.ts";
+import { models, money, type Model } from "./models.ts";
 
 export type Agent = "claude-code" | "codex" | "unknown";
 
@@ -19,6 +19,9 @@ export type Call = {
   cacheWriteLong?: number;
   output: number;
   subagent: boolean;
+  /** Ran in fast mode, which costs more. */
+  fast?: boolean;
+  at?: number;
 };
 
 export type Turn = {
@@ -71,6 +74,8 @@ function num(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+type ClaudeUsage = Record<string, unknown>;
+
 type Line = Record<string, unknown> & { type?: string };
 
 function readLines(text: string): { lines: Line[]; skipped: number } {
@@ -87,6 +92,25 @@ function readLines(text: string): { lines: Line[]; skipped: number } {
     }
   }
   return { lines, skipped };
+}
+
+const sessionIdOf = (text: string) => /"sessionId"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+
+/**
+ * Files of the session that is already open, such as its subagents or a newer copy of it, are added to it, without the lines
+ * that are there already. When none of the files belong to that session, they replace it.
+ */
+export function addFiles(open: string, files: string[]): string {
+  const id = sessionIdOf(open);
+  const kept = files.some((file) => id !== undefined && sessionIdOf(file) === id) || files.every((file) => !file.trim()) ? [open] : [];
+  const known = new Set(kept.flatMap((text) => text.split("\n")));
+  for (const file of files) {
+    const lines = file.split("\n");
+    const added = lines.filter((line) => line.trim() && !known.has(line));
+    if (added.length) kept.push(added.join("\n"));
+    for (const line of lines) known.add(line);
+  }
+  return kept.join("\n");
 }
 
 export function detectAgent(lines: Line[]): Agent {
@@ -110,37 +134,71 @@ function newTurn(turns: Turn[], prompt: string, at?: number): Turn {
   return turn;
 }
 
+function setUsage(call: Call, usage: ClaudeUsage) {
+  call.freshInput = num(usage.input_tokens);
+  call.cacheRead = num(usage.cache_read_input_tokens);
+  call.cacheWrite = num(usage.cache_creation_input_tokens);
+  call.cacheWriteLong = num((usage.cache_creation as Record<string, unknown> | undefined)?.ephemeral_1h_input_tokens);
+  call.output = num(usage.output_tokens);
+  call.fast = usage.speed === "fast";
+}
+
+/** The prompt that was being worked on at this time. */
+const turnAt = (turns: Turn[], at = 0) => turns.findLast((turn) => (turn.startedAt ?? 0) <= at);
+
+type ModelCallRecord = { type?: string; sent?: { model?: string; from?: { runs?: { agentId?: string }[] } }; came?: { usage?: ClaudeUsage | null } };
+
+/**
+ * The calls that summarize a conversation are in a file apart (subagents/model-calls/calls.jsonl.record), as a line with what
+ * was sent, the request, and a line with the usage that came back. Each line names the one before it.
+ */
+function addSummaries(turns: Turn[], lines: Line[]) {
+  const seen = new Set<unknown>();
+  const sentBy = new Map<unknown, { model: string; subagent: boolean; at?: number }>();
+  for (const line of lines) {
+    const record = line.attachment as ModelCallRecord | undefined;
+    const isRecord = record?.type === "model_call";
+    const model = isRecord ? record.sent?.model : undefined;
+    const sent = model ? { model, subagent: Boolean(record?.sent?.from?.runs?.[0]?.agentId), at: ms(line.timestamp) } : sentBy.get(line.parentUuid);
+    if (!sent) continue;
+    sentBy.set(line.uuid, sent);
+    if (!isRecord || !record.came?.usage || seen.has(line.uuid)) continue;
+    seen.add(line.uuid);
+    const turn = turnAt(turns, sent.at) ?? turns[0] ?? newTurn(turns, "(before the first prompt)", sent.at);
+    const call: Call = { id: String(line.uuid), model: sent.model, freshInput: 0, cacheRead: 0, cacheWrite: 0, output: 0, subagent: sent.subagent, at: ms(line.timestamp) };
+    setUsage(call, record.came.usage);
+    turn.calls.push(call);
+  }
+}
+
 function parseClaude(lines: Line[]): Turn[] {
   const turns: Turn[] = [];
   const calls = new Map<string, Call>();
   const toolTurn = new Map<string, Turn>();
-  let turn: Turn | undefined;
+  let current: Turn | undefined;
   for (const line of lines) {
+    if (line.agentId === "model-calls") continue;
     const at = ms(line.timestamp);
     if (isClaudePrompt(line)) {
-      turn = newTurn(turns, textOf((line.message as { content?: unknown }).content), at);
+      current = newTurn(turns, textOf((line.message as { content?: unknown }).content), at);
       continue;
     }
-    turn ??= newTurn(turns, "(before the first prompt)", at);
-    if (at !== undefined) turn.endedAt = at;
+    current ??= newTurn(turns, "(before the first prompt)", at);
+    // A subagent's own file is read after the session, so its time says which prompt it worked for.
+    const turn = (line.isSidechain ? turnAt(turns, at) : undefined) ?? current;
+    if (at !== undefined) turn.endedAt = Math.max(turn.endedAt ?? at, at);
     const message = line.message as { id?: string; model?: string; usage?: Record<string, unknown>; content?: unknown } | undefined;
     if (line.type === "assistant" && message) {
       if (message.model === "<synthetic>") continue;
       const id = message.id ?? `line-${calls.size}`;
       let call = calls.get(id);
       if (!call) {
-        call = { id, model: message.model, freshInput: 0, cacheRead: 0, cacheWrite: 0, output: 0, subagent: Boolean(line.isSidechain) };
+        call = { id, model: message.model, freshInput: 0, cacheRead: 0, cacheWrite: 0, output: 0, subagent: Boolean(line.isSidechain), at };
         calls.set(id, call);
         turn.calls.push(call);
       }
       // Claude Code writes one line per content block and repeats the usage on each, so the last line wins.
-      if (message.usage) {
-        call.freshInput = num(message.usage.input_tokens);
-        call.cacheRead = num(message.usage.cache_read_input_tokens);
-        call.cacheWrite = num(message.usage.cache_creation_input_tokens);
-        call.cacheWriteLong = num((message.usage.cache_creation as Record<string, unknown> | undefined)?.ephemeral_1h_input_tokens);
-        call.output = num(message.usage.output_tokens);
-      }
+      if (message.usage) setUsage(call, message.usage);
       for (const part of Array.isArray(message.content) ? message.content : []) {
         if (part?.type === "tool_use" && typeof part.name === "string") {
           turn.tools.push(part.name);
@@ -153,7 +211,26 @@ function parseClaude(lines: Line[]): Turn[] {
       }
     }
   }
+  addSummaries(turns, lines);
   return turns;
+}
+
+/**
+ * What Claude Code itself says the session had cost when it last wrote that down, and when. It counts every call, so it shows
+ * what the open files miss. Undefined when it says nothing, had a model without a price, or several sessions are open.
+ */
+function claudeOwnTotal(lines: Line[]): { cost: number; at: number } | undefined {
+  const sessions = new Set<unknown>();
+  let total: { cost: number; at: number } | undefined;
+  let at = 0;
+  for (const line of lines) {
+    if (line.type === "cost-state") {
+      sessions.add(line.sessionId);
+      if (line.hasUnknownModelCost) return undefined;
+      total = { cost: num(line.totalCostUSD), at };
+    } else at = Math.max(at, ms(line.timestamp) ?? 0);
+  }
+  return sessions.size === 1 ? total : undefined;
 }
 
 function parseCodex(lines: Line[]): Turn[] {
@@ -226,10 +303,10 @@ export function priceFor(raw: string | undefined): Model | undefined {
 
 export function callPrice(call: Call): number | undefined {
   const m = priceFor(call.model);
-  if (!m) return undefined;
-  const price = { pattern: m.id, inputPerM: m.input, outputPerM: m.output, cacheReadPerM: m.cached, ...cacheWritePrices(m.id, m.input) };
+  if (!m || (call.fast && !fastModeRates(m.id).fastMode)) return undefined;
+  const price = { pattern: m.id, inputPerM: m.input, outputPerM: m.output, cacheReadPerM: m.cached, ...cacheWritePrices(m.id, m.input), ...longPromptRates(m.id), ...fastModeRates(m.id) };
   const input = call.freshInput + call.cacheRead + call.cacheWrite;
-  return costFromTokens(price, input, call.output, { read: call.cacheRead, write: call.cacheWrite, writeLong: call.cacheWriteLong });
+  return costFromTokens(price, input, call.output, { read: call.cacheRead, write: call.cacheWrite, writeLong: call.cacheWriteLong }, true, call.fast);
 }
 
 function pct(part: number, whole: number) {
@@ -288,9 +365,18 @@ export function analyzeSession(text: string): SessionReport {
     totals,
     models: [...byModel.values()].sort((a, b) => b.cost - a.cost || b.calls - a.calls),
     toolCounts: [...tools.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
-    findings: findingsFor(turns, totals),
+    findings: [...findingsFor(turns, totals), ...(agent === "claude-code" ? missingFrom(turns, totals, claudeOwnTotal(lines)) : [])],
     skippedLines: skipped,
   };
+}
+
+/** Says how much of the session's cost is not in the open files. */
+function missingFrom(turns: PricedTurn[], t: SessionReport["totals"], own: { cost: number; at: number } | undefined): Finding[] {
+  if (!own || !turns.length || t.unpricedCalls) return [];
+  const counted = turns.flatMap((turn) => turn.calls).reduce((sum, call) => sum + ((call.at ?? 0) <= own.at ? callPrice(call) ?? 0 : 0), 0);
+  const missing = own.cost - counted;
+  if (missing < 0.01 || missing < own.cost * 0.01) return [];
+  return [{ id: "missing", title: `Another ${money(missing)} is not in this file`, detail: `Claude Code itself counted ${money(own.cost)} for this session. The calls behind subagents, conversation summaries (/compact), web searches and session titles are not in the session file, and a forked session's total includes the session it came from. Subagents and summaries are in the folder next to it with the same name. Open those files here too and they are added.` }];
 }
 
 function findingsFor(turns: PricedTurn[], t: SessionReport["totals"]): Finding[] {

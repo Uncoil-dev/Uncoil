@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeSession, priceFor } from "./session-cost.ts";
+import { addFiles, analyzeSession, priceFor } from "./session-cost.ts";
 import { getModel } from "./models.ts";
 
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join("\n");
@@ -117,4 +117,59 @@ test("text that is not a session file reads as nothing, with bad lines counted",
   assert.equal(r.agent, "unknown");
   assert.equal(r.turns.length, 0);
   assert.equal(r.skippedLines, 3);
+});
+
+test("the long prompt rate goes by the size of each call, not by the session total", () => {
+  const call = (id: string, cacheRead: number) => ({ type: "assistant", timestamp: "2026-12-01T10:00:02Z", message: { id, model: "claude-haiku-5-5", content: [], usage: { input_tokens: 10_000, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: 10_000, output_tokens: 1000 } } });
+  const prompt = { type: "user", timestamp: "2026-12-01T10:00:00Z", message: { role: "user", content: "Go" } };
+  const small = (10_000 * 0.1 + 80_000 * 0.01 + 10_000 * 0.125 + 1000 * 0.5) / 1e6;
+  const large = ((10_000 * 0.1 + 90_000 * 0.01 + 10_000 * 0.125 + 1000 * 0.5) * 5) / 1e6;
+  assert.ok(Math.abs(analyzeSession(jsonl([prompt, call("a", 80_000), call("b", 80_000)])).totals.cost - small * 2) < 1e-12);
+  assert.ok(Math.abs(analyzeSession(jsonl([prompt, call("a", 80_000), call("b", 90_000)])).totals.cost - small - large) < 1e-12);
+});
+
+// Usage numbers and totals as Claude Code 2.1.356 wrote them.
+const usage = (input: number, output: number, speed = "standard") => ({ input_tokens: input, output_tokens: output, cache_read_input_tokens: 10, cache_creation_input_tokens: 300, cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 200 }, speed });
+const reply = (time: string, id: string, model: string, tokens: object, extra = {}) => ({ type: "assistant", sessionId: "s", timestamp: `2026-12-22T10:${time}Z`, message: { id, model, content: [], usage: tokens }, ...extra });
+const ask = (time: string, content: string, extra = {}) => ({ type: "user", sessionId: "s", timestamp: `2026-12-22T10:${time}Z`, message: { role: "user", content }, ...extra });
+const summary = (time: string, id: string, model: string, tokens: object | null) => [
+  { type: "attachment", agentId: "model-calls", isSidechain: true, sessionId: "s", uuid: `${id}1`, timestamp: `2026-12-22T10:${time}Z`, attachment: { type: "model_call", source: "compact", sent: { model, from: { runs: [{ count: 4 }] } } } },
+  { ...ask(time, "Summarize", { isMeta: true }), agentId: "model-calls", isSidechain: true, uuid: `${id}2`, parentUuid: `${id}1` },
+  { type: "attachment", agentId: "model-calls", isSidechain: true, sessionId: "s", uuid: `${id}3`, parentUuid: `${id}2`, timestamp: `2026-12-22T10:${time}Z`, attachment: { type: "model_call", source: "compact", came: { usage: tokens } } },
+];
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
+
+test("Claude Code: fast mode costs what Claude Code itself reports, and is unknown on a model without a fast price", () => {
+  near(analyzeSession(jsonl([ask("00:00", "Go"), reply("00:01", "a", "claude-opus-5-5", usage(1008, 108, "fast"))])).totals.cost, 0.016588);
+  near(analyzeSession(jsonl([ask("00:00", "Go"), reply("00:01", "a", "claude-fable-5-2", usage(1010, 110, "fast"))])).totals.cost, 0.033364);
+  near(analyzeSession(jsonl([ask("00:00", "Go"), reply("00:01", "a", "claude-opus-5-6", usage(1009, 109))])).totals.cost, 0.008318);
+  assert.equal(analyzeSession(jsonl([ask("00:00", "Go"), reply("00:01", "a", "claude-sonnet-5-6", usage(1009, 109, "fast"))])).totals.unpricedCalls, 1);
+});
+
+test("Claude Code: says what the session file misses, and adds it when the files next to it are opened", () => {
+  const model = "claude-opus-5-6";
+  const own = (cost: number) => ({ type: "cost-state", sessionId: "s", totalCostUSD: cost, hasUnknownModelCost: false });
+  const main = [ask("00:00", "First"), reply("00:01", "a", model, usage(100_000, 100)), ask("05:00", "Second"), reply("05:01", "b", model, usage(1000, 100))];
+  const costOf = (...rows: object[]) => analyzeSession(jsonl([ask("00:00", "Go"), ...rows])).totals.cost;
+  const compact = summary("00:30", "c", model, usage(200_000, 5000));
+  const agent = [ask("00:05", "Look", { isSidechain: true, agentId: "x" }), reply("00:06", "d", model, usage(50_000, 10), { isSidechain: true, agentId: "x" })];
+  const parts = [costOf(main[1], main[3]), costOf(...compact), costOf(agent[1])];
+  const full = parts[0] + parts[1] + parts[2];
+  // The last reply came after Claude Code wrote its total down.
+  const session = jsonl([...main, own(full), ask("09:00", "Third"), reply("09:01", "e", model, usage(900_000, 100))]);
+  const missing = analyzeSession(session).findings.find((f) => f.id === "missing");
+  assert.match(missing!.title, /^Another \$1\.1/);
+  const all = addFiles(addFiles(session, [jsonl(agent)]), [jsonl(compact)]);
+  const r = analyzeSession(all);
+  assert.equal(r.findings.find((f) => f.id === "missing"), undefined);
+  assert.deepEqual(r.turns.map((turn) => turn.calls.length), [3, 1, 1], "both belong to the prompt they ran for");
+  near(r.totals.subagentCost, parts[2]);
+  assert.equal(addFiles(all, [jsonl(main).replaceAll('"s"', '"other"')]), jsonl(main).replaceAll('"s"', '"other"'), "another session replaces the open one");
+  assert.equal(addFiles(session, [session]), session);
+  assert.equal(addFiles(session, [""]), session, "an empty file changes nothing");
+  assert.equal(addFiles(addFiles(session, [jsonl(agent)]), [jsonl(agent), jsonl(compact), ""]), all, "a file that is open already is not added again");
+  const longer = analyzeSession(addFiles(all, [`${session}\n${jsonl([ask("10:00", "Fourth"), reply("10:01", "f", model, usage(1000, 100))])}`]));
+  assert.deepEqual(longer.turns.map((turn) => turn.calls.length), [3, 1, 1, 1], "a newer copy adds only what is new");
+  assert.equal(analyzeSession(jsonl([...main, own(0.001)])).findings.find((f) => f.id === "missing"), undefined);
+  assert.equal(analyzeSession(jsonl([ask("00:00", "Go"), ...summary("00:30", "c", model, null)])).turns.length, 0, "an interrupted summary has no usage");
 });

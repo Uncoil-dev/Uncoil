@@ -226,6 +226,20 @@ test("cache reads and writes on a span are priced at the cache rates", async () 
   assert.equal(cached.costUsd, (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
 });
 
+test("the long prompt rate covers single model calls, not agent steps that add up several", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const base = [attr("gen_ai.request.model", "claude-haiku-5-5"), attr("gen_ai.usage.input_tokens", "200000"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "call", parentSpanId: "root", kind: 3, attributes: base }),
+    span({ spanId: "chat", parentSpanId: "root", kind: 1, attributes: [...base, attr("gen_ai.operation.name", "chat")] }),
+    span({ spanId: "agent", parentSpanId: "root", kind: 3, attributes: [...base, attr("gen_ai.operation.name", "invoke_agent")] }),
+    span({ spanId: "generate", parentSpanId: "root", kind: 1, attributes: [...base, attr("ai.operationId", "ai.generateText")] }),
+    span({ spanId: "generate-call", parentSpanId: "root", kind: 1, attributes: [...base, attr("ai.operationId", "ai.generateText.doGenerate")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.1, 0.1, 0.02, 0.02, 0.1]);
+});
+
 test("a span is priced at the list price from when it started", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   const attributes = [attr("gen_ai.request.model", "gemini-3.8-flash"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "1000"), attr("ai.input", "hi")];

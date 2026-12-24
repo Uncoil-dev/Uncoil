@@ -87,7 +87,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
           ))}
         </div>
 
-        <p className="mt-2 text-[12px] leading-5 text-[#8B93A1]">Leave a cache price blank to charge those tokens at the input price. A long cache write is one kept for 12 hours at OpenAI or 1 hour at Anthropic.</p>
+        <p className="mt-2 text-[12px] leading-5 text-[#8B93A1]">Leave a cache price blank to charge those tokens at the input price. A long cache write is one kept for 12 hours at OpenAI or 1 hour at Anthropic. A saved price is one rate for every prompt size; list prices also cover the higher rate some models charge for long prompts.</p>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button onClick={() => addRow()}><Plus className="size-3.5" />Add price</Button>

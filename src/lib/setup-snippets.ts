@@ -181,7 +181,24 @@ ${FLUSH.typescript}
     {
       id: "vercel",
       label: "Vercel AI SDK",
-      code: "// The Vercel AI SDK has its own short setup:\n// https://www.uncoil.dev/integrations/vercel-ai-sdk",
+      code: `import { wrapLanguageModel } from "ai";
+import { flush, traceAgent, traceTools, uncoilMiddleware } from "@uncoil.dev/sdk";
+
+// Wrap the model you have
+const model = wrapLanguageModel({
+  model: openai("gpt-4o-mini"),
+  middleware: uncoilMiddleware() as never,
+});
+
+// Wrap the tools you have
+const tools = traceTools({ searchOrders });
+
+// Around the function that runs your agent
+const runAgent = traceAgent(async (question: string) => {
+  // your generateText or streamText call, as it is today, with this model and these tools
+}, { name: "my-agent" });
+
+${FLUSH.typescript}`,
     },
     {
       id: "langchain",

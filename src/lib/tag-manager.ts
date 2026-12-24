@@ -64,6 +64,9 @@ function guardMoves(win: TagManagerWindow, loaded: AnalyticsScope) {
       const stricter = isStricter(scopeOf(win, next.href), loaded);
       // The new page can already be on screen and tidy up the address, which is still the old page's. The load goes on.
       if (leaving && method === "replaceState" && (!stricter || next.pathname === win.location.pathname)) return;
+      // A run opened on that new page is added to the old page's address too, where the tags would read its id.
+      // A clicked link comes from the Next.js router, which marks its state with __NA, and is followed.
+      if (leaving && next.pathname === win.location.pathname && !(state as { __NA?: boolean } | null)?.__NA) return;
       if (stricter) {
         // A redirect right after a move continues that move, so it keeps the page being left in the history.
         const load = method === "pushState" || leaving ? "assign" : "replace";
@@ -80,6 +83,7 @@ function guardMoves(win: TagManagerWindow, loaded: AnalyticsScope) {
   win.addEventListener("popstate", (event) => {
     if (!isStricter(scopeOf(win, win.location.href), loaded)) {
       leaving = false;
+      setPageAddress(win);
       return;
     }
     event.stopImmediatePropagation();

@@ -131,6 +131,31 @@ describe("tag manager", () => {
     expect(win.location.reload).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["/demo/project/tracing", "/demo/project/tracing?trace=run_secret"],
+    ["/demo/project/sessions?range=7d", "/demo/project/sessions?id=run_secret"],
+    ["/onboarding/install", "/onboarding/install?trace=run_secret"],
+  ])("keeps an item opened during the load off the address of the page being left, %s", (from, opened) => {
+    const { win, runIdle } = browser(from);
+    const { pushState, replaceState } = win.history;
+    runIdle();
+    win.history.pushState(null, "", "/dashboard/p1/tracing");
+    win.history.pushState(null, "", opened);
+    win.history.replaceState(null, "", opened);
+    expect(pushState).not.toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
+    expect(win.location.assign.mock.calls).toEqual([[`${ORIGIN}/dashboard/p1/tracing`]]);
+    expect(win.location.replace).not.toHaveBeenCalled();
+    expect(JSON.stringify(win.dataLayer)).not.toContain("run_secret");
+  });
+
+  it("follows a second link while the first is loading, also back to the page being left", () => {
+    const { win, runIdle } = browser("/demo/project/tracing?range=7d");
+    runIdle();
+    for (const link of ["/dashboard/p1/tracing", "/dashboard/p1/costs", "/demo/project/tracing"]) win.history.pushState({ __NA: true }, "", link);
+    expect(win.location.assign.mock.calls.map(([url]) => url)).toEqual([`${ORIGIN}/dashboard/p1/tracing`, `${ORIGIN}/dashboard/p1/costs`, `${ORIGIN}/demo/project/tracing`]);
+  });
+
   it.each(["push", "back"])("lets a page change its own address again after a stopped load and a %s", (move) => {
     const { win, runIdle, back } = browser("/onboarding/install");
     const { replaceState } = win.history;
@@ -208,6 +233,19 @@ describe("tag manager", () => {
     back("/dashboard/p1");
     expect(tag).not.toHaveBeenCalled();
     expect(win.location.reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("back to an address with an id in it", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("gives the tags the clean address before they see the page", () => {
+    const { win, runIdle, back } = browser("/sign-in?redirect_url=%2Fdashboard%2Fp1%2Fruns%2Fr1");
+    win.history.pushState({}, "", "/sign-up");
+    runIdle();
+    win.dataLayer.length = 0;
+    back("/sign-in?redirect_url=%2Fdashboard%2Fp1%2Fruns%2Fr1");
+    expect(win.dataLayer).toContainEqual({ gtag: ["set", expect.objectContaining({ page_location: `${ORIGIN}/sign-in` })] });
   });
 });
 

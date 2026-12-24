@@ -16,7 +16,7 @@ const rule = { name: "Failed runs per hour", metric: "failed_runs" as const, thr
 async function addRuns(t: ReturnType<typeof convexTest>, projectId: never, status: "failed" | "completed", count: number) {
   await t.run(async (ctx) => {
     for (let i = 0; i < count; i += 1) {
-      await ctx.db.insert("agentRuns", { runId: `${status}-${i}-${Math.random()}`, status, spanCount: 1, totalCostUsd: 0.5, startedAt: new Date(Date.now() - 60_000).toISOString(), projectId });
+      await ctx.db.insert("agentRuns", { runId: `${status}-${i}-${Math.random()}`, status, spanCount: 1, totalCostUsd: 0.5, startedAt: new Date(Date.now() - 60_000).toISOString(), createdAt: new Date(Date.now() - 60_000).toISOString(), projectId });
     }
   });
 }
@@ -230,12 +230,12 @@ test("a rule that flaps does not open a new alert until its cooldown has passed"
 
   await setStatus("failed");
   vi.setSystemTime(new Date("2026-01-01T10:10:00Z"));
-  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString() }); });
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString(), createdAt: new Date().toISOString() }); });
   expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toEqual({ fired: false });
   expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(1);
 
   vi.setSystemTime(new Date("2026-01-01T10:31:00Z"));
-  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString() }); });
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString(), createdAt: new Date().toISOString() }); });
   expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
   expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(2);
 });
@@ -244,7 +244,7 @@ test("the scheduled check reaches every enabled rule, not just the first 500", a
   const { t, projectId } = await setup();
   const now = Date.now();
   await t.run(async (ctx) => {
-    await ctx.db.insert("agentRuns", { runId: "failed-1", status: "failed", spanCount: 1, totalCostUsd: 0, startedAt: new Date(now - 60_000).toISOString(), projectId });
+    await ctx.db.insert("agentRuns", { runId: "failed-1", status: "failed", spanCount: 1, totalCostUsd: 0, startedAt: new Date(now - 60_000).toISOString(), createdAt: new Date(now - 60_000).toISOString(), projectId });
     for (let i = 0; i < 520; i += 1) {
       await ctx.db.insert("alertRules", { projectId, name: `Rule ${i}`, metric: "failed_runs", threshold: 0, windowMinutes: 60, emailTo: [], enabled: true, state: "ok", createdBy: "owner", createdAt: now, updatedAt: now });
     }
@@ -262,4 +262,17 @@ test("annotators and viewers cannot create alert rules; developers can", async (
   expect(await t.run((ctx) => ctx.db.query("alertRules").collect())).toHaveLength(0);
   await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.alertRules.create, { projectId, ...rule });
   expect(await t.run((ctx) => ctx.db.query("alertRules").collect())).toHaveLength(1);
+});
+
+test("a rule still sees today's failures after a large import of old runs", async () => {
+  const { t, projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  await addRuns(t, projectId as never, "failed", 3);
+  const old = new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 2000; i += 1) await ctx.db.insert("agentRuns", { runId: `old-${i}`, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: old, createdAt: old, projectId });
+  });
+
+  expect((await owner.query(api.alertRules.overview, { projectId }))?.rules[0].value).toBe(3);
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
 });

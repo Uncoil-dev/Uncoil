@@ -1,5 +1,6 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { workspaceOwners } from "./membership";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 /** The person a project's usage and plan count against: its creator. */
@@ -56,6 +57,19 @@ export async function copyPlanToProjects(ctx: MutationCtx, account: Doc<"billing
   const projects = await ownedProjects(ctx, account.ownerId);
   for (const project of projects) await ctx.db.patch(project._id, { ...fields, updatedAt: Date.now() });
   return projects;
+}
+
+/**
+ * The plans a workspace can draw on: those of its projects and those of its owners' accounts. The accounts count so
+ * that someone who pays before creating a project in the workspace still gets the plan's seats and company sign-in.
+ * A plan whose payment is past the grace period counts as Free, as it does for every other limit.
+ */
+export async function workspaceTiers(ctx: QueryCtx, organizationId: string) {
+  const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).take(200);
+  const owners = await workspaceOwners(ctx, organizationId);
+  const accounts = await Promise.all(owners.map((owner) => billingAccountFor(ctx, owner)));
+  const now = Date.now();
+  return [...projects, ...accounts].map((row) => projectPlanTier({ planTier: row?.planTier, pastDueSince: row?.pastDueSince }, now));
 }
 
 /** The person's account, made on first use. */

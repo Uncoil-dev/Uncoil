@@ -119,9 +119,21 @@ test("Free and Pro cannot turn it on, and it stops working when a workspace leav
   const pro = await setup("pro");
   expect((await pro.owner.as.query(api.samlSso.getSaml, { organizationId: pro.orgId }))?.planAllows).toBe(false);
   await expect(pro.owner.as.mutation(api.samlSso.setSaml, { ...pro.settings, enabled: true })).rejects.toThrow(/Team plan/);
+  // The owner's own Team plan counts even though none of the workspace's projects is on it.
+  await pro.t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: pro.owner.id, planTier: "team", updatedAt: 0 }));
+  expect((await pro.owner.as.query(api.samlSso.getSaml, { organizationId: pro.orgId }))?.planAllows).toBe(true);
 
   const { t, projectId, turnOn, signIn } = await setup();
   const connectionId = await turnOn();
+  // A late payment keeps it for the same 7 days as every other limit.
+  const lateBy = (days: number) => t.run((ctx) => ctx.db.patch(projectId, { pastDueSince: days ? Date.now() - days * 86_400_000 : undefined }));
+  const works = async () => (await t.query(api.samlSso.connectionForCheck, { serverSecret: SECRET, connectionId: connectionId as never })) !== null;
+  await lateBy(6);
+  expect(await works()).toBe(true);
+  await lateBy(8);
+  expect(await works()).toBe(false);
+  await lateBy(0);
+  expect(await works()).toBe(true);
   await t.run((ctx) => ctx.db.patch(projectId, { planTier: "pro" }));
   expect(await t.query(api.samlSso.connectionForCheck, { serverSecret: SECRET, connectionId: connectionId as never })).toBeNull();
   await expect(signIn("dev@acme.com")).rejects.toThrow(/not covered/);

@@ -15,8 +15,8 @@ export function enforcedSpanLimit(tier: string | undefined): number | null {
 }
 
 /**
- * People a workspace may hold, counting open invitations, taken from the best plan among its projects.
- * A workspace with no paid project gets the Free limit; Enterprise is never limited.
+ * People a workspace may hold, counting open invitations, taken from the best plan it can draw on.
+ * A workspace with no paid plan gets the Free limit; Enterprise is never limited.
  */
 export function memberLimit(tiers: readonly (string | undefined)[]): number | null {
   if (tiers.includes("enterprise")) return null;
@@ -24,7 +24,7 @@ export function memberLimit(tiers: readonly (string | undefined)[]): number | nu
   return Number(planById(best).members);
 }
 
-/** Company sign-in (SAML) is a Team and Enterprise feature: true when any project of the workspace is on one of those. */
+/** Company sign-in (SAML) is a Team and Enterprise feature: true when the workspace can draw on one of those. */
 export function allowsCompanySignIn(tiers: readonly (string | undefined)[]): boolean {
   return tiers.includes("team") || tiers.includes("enterprise");
 }

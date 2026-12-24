@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { getStripe, isCancelling, planForPrice } from "@/lib/stripe";
+import { getStripe, isCancelling, planForSubscription } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
 
 /** Pay-first checkout: link a paid, unclaimed Stripe session to the account of the person who just signed in. */
@@ -31,6 +31,8 @@ export async function POST(request: Request) {
     const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
     if (!syncSecret || !convexUrl) return NextResponse.json({ error: "Billing sync not configured" }, { status: 503 });
 
+    // Read the plan before anything changes, so a failure here can simply be tried again.
+    const planTier = await planForSubscription(stripe, subscription);
     // Mark it claimed first so a second request cannot reuse the same payment.
     await stripe.subscriptions.update(subscription.id, { metadata: { ownerId: account.ownerId, guest: "" } });
     await stripe.customers.update(customerId, { metadata: { ownerId: account.ownerId, uncoilRegion: getDeploymentRegion() } });
@@ -42,7 +44,7 @@ export async function POST(request: Request) {
       stripeSubscriptionId: subscription.id,
       status: subscription.status,
       stripePriceId: item?.price.id,
-      planTier: planForPrice(item?.price.id),
+      planTier,
       currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
       cancelAtPeriodEnd: isCancelling(subscription),
     });

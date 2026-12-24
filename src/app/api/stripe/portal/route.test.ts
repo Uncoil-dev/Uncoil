@@ -27,15 +27,22 @@ describe("POST /api/stripe/portal", () => {
     expect((await POST(post({ projectId: "p1" }))).status).toBe(503);
   });
 
-  it("requires a project id", async () => {
-    expect((await POST(post({}))).status).toBe(400);
+  it("opens the caller's own portal without a project and returns to the Projects page", async () => {
+    query.mockResolvedValueOnce({ ownerId: "user_1", stripeCustomerId: "cus_account" });
+    expect((await POST(post({}))).status).toBe(200);
+    expect(portalCreate).toHaveBeenCalledWith({ customer: "cus_account", return_url: "https://uncoil.dev/dashboard/projects" });
+  });
+
+  it("opens no portal without a project when nobody is signed in", async () => {
+    query.mockResolvedValueOnce(null);
+    expect((await POST(post({}))).status).toBe(404);
     expect(portalCreate).not.toHaveBeenCalled();
   });
 
-  it("answers 403 and opens no portal when the caller has no admin access to the project", async () => {
-    query.mockResolvedValueOnce(null);
-    expect((await POST(post({ projectId: "p1" }))).status).toBe(403);
-    expect(portalCreate).not.toHaveBeenCalled();
+  it("opens the caller's own portal from a project they can't manage and returns to the Projects page", async () => {
+    query.mockResolvedValueOnce(null).mockResolvedValueOnce({ ownerId: "user_1", stripeCustomerId: "cus_account" });
+    expect((await POST(post({ projectId: "p1" }))).status).toBe(200);
+    expect(portalCreate).toHaveBeenCalledWith({ customer: "cus_account", return_url: "https://uncoil.dev/dashboard/projects" });
   });
 
   it("answers 404 and opens no portal when the account has no customer, even if someone else bought an older plan for the project", async () => {

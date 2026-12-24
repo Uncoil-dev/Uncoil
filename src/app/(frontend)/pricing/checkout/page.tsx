@@ -80,7 +80,8 @@ function PricingCheckout() {
   const per = interval === "annual" ? "a year" : "a month";
   const trialDays = account && !account.trialAvailable ? 0 : TRIAL_DAYS;
   const busy = !cancelled && !error && !alreadyPaid;
-  const heading = alreadyPaid ? "You already have a plan." : cancelled ? "No charge made." : error ? "Stripe didn't open." : "Opening Stripe…";
+  const late = account?.stripeSubscriptionStatus === "past_due" || account?.stripeSubscriptionStatus === "unpaid";
+  const heading = late ? "Your last payment failed." : alreadyPaid ? "You already have a plan." : cancelled ? "No charge made." : error ? "Stripe didn't open." : "Opening Stripe…";
 
   return (
     <PlanCheckoutView
@@ -91,7 +92,9 @@ function PricingCheckout() {
       per={per}
       spans={planInfo.spans}
       projects={planInfo.projects}
-      message={alreadyPaid
+      message={late
+        ? "You already have a plan, so there is no need to buy it again. Open Billing, update your card and pay the open invoice to get it back."
+        : alreadyPaid
         ? "Your account is already on a paid plan. Change or cancel it from Billing."
         : cancelled
           ? "Nothing was charged. Open Stripe again when you're ready."

@@ -108,7 +108,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
         </p>
 
         <div className="grid gap-3 lg:grid-cols-2">
-          <ShareBars loading={!summaries} title="Spend by project, 24h" href={(id) => `/dashboard/${id}/costs`}
+          <ShareBars loading={!summaries} title="Spend by project, 24h" href={(id) => `/dashboard/${id}/costs?range=24h`}
             rows={projects.map((p) => { const v = summaries?.get(p._id)?.cost24h ?? 0; return { id: p._id, name: p.name, value: v, label: formatCost(v) }; })} />
           <ShareBars loading={!summaries} title="Spans this month by project" href={(id) => `/dashboard/${id}/billing`}
             rows={projects.map((p) => { const v = summaries?.get(p._id)?.monthSpans ?? 0; return { id: p._id, name: p.name, value: v, label: `${monthSpans ? Math.max(1, Math.round((100 * v) / monthSpans)) : 0}% of spans` }; })} />

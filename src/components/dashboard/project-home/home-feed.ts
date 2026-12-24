@@ -1,6 +1,6 @@
 import { formatCost, formatDuration, parseTime } from "@/components/dashboard/tracing/format";
 import { attentionHref } from "@/components/dashboard/hub/attention-items";
-import { tracingHref } from "@/lib/tracing-href";
+import { homeTracingHref } from "@/lib/tracing-href";
 import type { AgentVersions } from "@/lib/tinybird";
 
 export type FeedGroup = {
@@ -35,7 +35,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firstVis
   firstVisit?: boolean;
 }): FeedItem[] {
   const items: FeedItem[] = [];
-  const runs = (filters: Record<string, string>) => tracingHref(projectId, FEED_DAYS, filters);
+  const runs = (filters: Record<string, string>) => homeTracingHref(projectId, FEED_DAYS, filters);
   const older: FeedGroup[] = [];
 
   for (const g of groups) {

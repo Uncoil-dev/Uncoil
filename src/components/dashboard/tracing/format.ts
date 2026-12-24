@@ -129,7 +129,7 @@ export function listPaging(query: { page?: string; pageSize?: string }) {
 }
 
 /** URL keys that only change the open trace panel or the table layout, never which traces the list shows. */
-const PANEL_ONLY_KEYS = new Set(["trace", "view", "step", "ask", "savedView", "columns"]);
+const PANEL_ONLY_KEYS = new Set(["trace", "view", "step", "ask", "savedView", "columns", "panel"]);
 
 /** The part of the Tracing URL that decides the list request, so opening, closing or moving between traces does not reload the list. */
 export function listQuery<T extends Record<string, string>>(query: T): Record<string, string> {

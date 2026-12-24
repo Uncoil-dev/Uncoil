@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { RANGES, TimeRangePicker } from "@/components/dashboard/tracing/time-range-picker";
+import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
 import { FailuresError } from "./failures-error";
 import { failureChart, failureImpactView, type FailureSort } from "@/lib/failure-impact-view";
@@ -34,17 +35,25 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
   const busy = useRef(false);
   const latest = useRef(0);
 
-  // The range is read from the URL after the first render, so server and client render the same markup.
+  // The range is read from the URL (or what was picked on another page) after the first render, so server and
+  // client render the same markup.
   useEffect(() => {
-    const timer = setTimeout(() => setRange(new URLSearchParams(window.location.search).get("range") ?? "24h"), 0);
+    const timer = setTimeout(() => {
+      const opened = withRememberedTimeRange(projectId, Object.fromEntries(new URLSearchParams(window.location.search)));
+      const from = Number(opened.from), to = Number(opened.to);
+      if (from > 0 && to > from) setCustom({ from, to });
+      setRange(opened.range ?? "24h");
+    }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [projectId]);
   useEffect(() => {
     if (!range) return;
     const params = new URLSearchParams(window.location.search);
     params.set("range", range);
+    if (custom) { params.set("from", String(custom.from)); params.set("to", String(custom.to)); }
+    else { params.delete("from"); params.delete("to"); }
     window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
-  }, [range]);
+  }, [range, custom]);
   useEffect(() => {
     const timer = setTimeout(() => setPaused(window.localStorage.getItem(LIVE_STORAGE) === "paused"), 0);
     return () => clearTimeout(timer);
@@ -104,8 +113,9 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
         <PageTitle>Failures</PageTitle>
         <span className="flex-1" />
         <TimeRangePicker range={range ?? "24h"} from={custom?.from} to={custom?.to} now={now}
-          onPreset={(id) => { setNow(Date.now()); setCustom(null); setRange(id); }}
-          onCustom={(from, to) => setCustom({ from, to: Math.min(to, Date.now()) })} onReset={() => setCustom(null)} />
+          onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); setCustom(null); setRange(id); }}
+          onCustom={(from, to) => { const picked = { from, to: Math.min(to, Date.now()) }; writeTimeRange(projectId, { from: String(picked.from), to: String(picked.to) }); setCustom(picked); }}
+          onReset={() => { clearTimeWindow(projectId); setCustom(null); }} />
         <button type="button" disabled={Boolean(custom)} aria-pressed={!paused && !custom} title={custom ? "A fixed time window does not update live" : paused ? "Resume live updates" : "Pause live updates"}
           onClick={() => { const next = !paused; setPaused(next); try { window.localStorage.setItem(LIVE_STORAGE, next ? "paused" : "live"); } catch {} }}
           className="flex h-7 max-sm:h-10 items-center gap-1.5 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-50">

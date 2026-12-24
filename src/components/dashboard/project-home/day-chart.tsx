@@ -50,7 +50,7 @@ export function DayChart({ hours, windowStart, since, pins, base }: { hours: Hou
             const label = `${new Date(h.start).getHours()}:00 · ${h.runs} run${h.runs === 1 ? "" : "s"}${h.failed ? `, ${h.failed} failed` : ""}`;
             return (
               <li key={h.start} className="flex h-full items-end">
-                <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}`} aria-label={label} title={label}
+                <Link href={`${base}/tracing?from=${h.start}&to=${h.start + HOUR - 1}&environment=all`} aria-label={label} title={label}
                   className="flex h-full w-full flex-col justify-end hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#E6E9EE]">
                   <span className="flex w-full flex-col" style={{ height: `${Math.max(height, h.runs ? 3 : 1)}%` }}>
                     <span className="block w-full flex-1 bg-[#6B7380]" />

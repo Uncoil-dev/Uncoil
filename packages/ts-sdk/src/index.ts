@@ -263,6 +263,8 @@ export function currentSpanId() {
 export const MAX_PAYLOAD_CHARS = 10_000;
 export const MAX_STACK_TRACE_CHARS = 4_000;
 const SECRET_PATTERNS: RegExp[] = [
+  // The user name and password in an address, such as postgres://user:password@host.
+  /(?<=:\/\/)[^\s/@:"'\\]{0,200}:[^\s/@"'\\]{1,300}(?=@)/g,
   /\bbearer\s+[a-z0-9._~+/=-]{12,}/gi,
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,

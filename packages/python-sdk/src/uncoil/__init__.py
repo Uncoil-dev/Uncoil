@@ -75,6 +75,8 @@ MAX_PAYLOAD_CHARS = 10_000
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 64
 _SECRET_PATTERNS = [
+    # The user name and password in an address, such as postgres://user:password@host.
+    re.compile(r"(?<=://)[^\s/@:\"'\\]{0,200}:[^\s/@\"'\\]{1,300}(?=@)"),
     re.compile(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{12,}"),
     re.compile(r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),

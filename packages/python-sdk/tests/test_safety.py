@@ -866,3 +866,10 @@ def agent():
 agent()
 print(uncoil.flush(), len(client.sent))
 """, first="from gevent import monkey; monkey.patch_all()") == ["True", "1"]
+
+
+def test_the_user_name_and_password_in_an_address_are_masked():
+    login = ":".join(("app", "pw-1"))
+    assert uncoil._payload({"db": f"postgres://{login}@db.example.com:5432/x"}) == '{"db": "postgres://[redacted]@db.example.com:5432/x"}'
+    for text in ("http://localhost:3000/a", "https://example.com:8080/@user", "https://example.com/a:b@c"):
+        assert uncoil._payload(text) == text

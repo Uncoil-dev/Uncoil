@@ -348,6 +348,45 @@ describe("TracePanel repeat chip", () => {
   });
 });
 
+describe("TracePanel failure banner", () => {
+  const at = (n: number) => ({ createdAt: `2026-01-01 00:00:0${n}.000`, latencyMs: 5, costUsd: 0 });
+  const root = { ...at(0), spanId: "root", parentSpanId: "", spanType: "agent", traceName: "refund-agent", input: '{"order":1}', output: "" };
+  const lookup = { ...at(1), spanId: "lookup", parentSpanId: "root", spanType: "tool", toolName: "lookup_customer", input: '{"id":9}', errorType: "NotFound", errorMessage: "customer cus_9 not found" };
+  const refund = { ...at(2), spanId: "refund", parentSpanId: "root", spanType: "tool", toolName: "issue_refund", input: '{"id":1}', errorType: "ApiError", errorMessage: "order_id is required" };
+  const open = (spans: object[]) => {
+    rememberSpans("p1", "run_end", spans);
+    try {
+      const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_end", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+      const banner = html.match(/<div role="status" class="[^"]*bg-\[#1E1314\][^"]*">([\s\S]*?)<button/)?.[1].replace(/<[^>]+>/g, "|") ?? "";
+      return { banner, detail: html.match(/<h3 [^>]*>([^<]*)<\/h3>/)?.[1] };
+    } finally {
+      clearPrefetchedSpans();
+    }
+  };
+
+  it("names and opens the step that ended the run, not an earlier error the agent caught", () => {
+    const { banner, detail } = open([{ ...root, errorType: "ApiError", errorMessage: "order_id is required" }, lookup, refund]);
+    expect(banner).toContain("Failed · ended the run");
+    expect(banner).toContain("issue_refund");
+    expect(banner).not.toContain("lookup_customer");
+    expect(detail).toBe("issue_refund");
+  });
+
+  it("names the agent when its own code crashed after a caught error", () => {
+    const { banner, detail } = open([{ ...root, errorType: "KeyError", errorMessage: "'total'" }, lookup]);
+    expect(banner).toContain("Failed · ended the run");
+    expect(banner).toContain("KeyError");
+    expect(detail).toBe("refund-agent");
+  });
+
+  it("does not claim a step ended a run whose agent finished or has not reported yet", () => {
+    for (const spans of [[root, lookup, refund], [{ ...lookup, parentSpanId: "" }, { ...refund, parentSpanId: "" }, { ...root, ...at(3) }]]) expect(open(spans).banner).not.toContain("ended the run");
+    expect(open([root, lookup, refund]).banner).toContain("Failed · first of 2");
+    expect(open([lookup, refund]).banner).toContain("Failed · 1 of 2");
+    expect(open([root, lookup]).banner).toMatch(/\|Failed\|/);
+  });
+});
+
 describe("stepFixPrompt", () => {
   const step = (spanId: string, at: number, over: Record<string, string> = {}) => ({
     spanId, spanType: "tool_call", input: "q", output: "", modelId: "", toolName: spanId, parentSpanId: "root",
@@ -370,6 +409,13 @@ describe("stepFixPrompt", () => {
     const retried = [...run, step("send_email_retry", 3, { toolName: "send_email" })];
     expect(stepFixPrompt(retried, "send_email", "search_docs")?.stepId).toBe("search_docs");
     expect(stepFixPrompt(run, "root", "search_docs")?.stepId).toBe("search_docs");
+  });
+
+  it("covers the agent's own crash after a caught error", () => {
+    const crashed = [{ ...run[0], errorType: "KeyError", errorMessage: "'total'" }, run[1]];
+    const fix = stepFixPrompt(crashed, "root", "root");
+    expect(fix?.stepId).toBe("root");
+    expect(fix?.prompt).toContain("KeyError: 'total'");
   });
 
   it("gives each failed graph card the prompt for its own step, built only when the link is used", () => {

@@ -105,3 +105,47 @@ test("a long trace opens with its failed step on screen on a small phone", async
   await expect(page.getByRole("button", { name: "Close trace" })).toBeInViewport();
   expect(box!.y + box!.height).toBeLessThanOrEqual(Math.min(640, list!.y + list!.height));
 });
+
+// Checked without scrolling: these are the first things a visitor on a phone can tap.
+async function coveredParts(page: Page, name: string) {
+  const link = page.getByRole("link", { name }).first();
+  await expect(link).toBeVisible();
+  return link.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return [0.1, 0.5, 0.9].filter((part) => {
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height * part);
+      return !hit || !el.contains(hit);
+    });
+  });
+}
+
+for (const size of [{ width: 360, height: 640 }, { width: 390, height: 664 }]) {
+  test(`the privacy banner leaves Start free clear on a ${size.width}px phone`, async ({ page }) => {
+    await page.setViewportSize(size);
+    // No slide-in, so the banner is measured where it comes to rest.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    const banner = page.getByRole("dialog", { name: "Privacy" });
+    await expect(banner).toBeVisible({ timeout: 30_000 });
+    // Both answers stay on the banner's first view, at the same size.
+    const refuse = banner.getByRole("button", { name: "Only necessary" });
+    const accept = banner.getByRole("button", { name: "Accept all" });
+    await expect(refuse).toBeInViewport({ ratio: 1 });
+    await expect(accept).toBeInViewport({ ratio: 1 });
+    const [refuseBox, acceptBox] = [await refuse.boundingBox(), await accept.boundingBox()];
+    expect(refuseBox?.height).toBe(acceptBox?.height);
+    expect(refuseBox?.width).toBe(acceptBox?.width);
+    expect(await coveredParts(page, "Start free")).toEqual([]);
+  });
+}
+
+test("the demo's sign-up links leave its next step clear on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto("/demo/project");
+  // The cloud app never asks by itself, so answer the banner a local server shows.
+  const refuse = page.getByRole("button", { name: "Only necessary" });
+  await refuse.click({ timeout: 30_000 });
+  await expect(refuse).toBeHidden();
+  expect(await coveredParts(page, "See the failing traces")).toEqual([]);
+  expect(await coveredParts(page, "Start your own free")).toEqual([]);
+});

@@ -10,7 +10,7 @@ import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
-import { getUncoilRegion } from "@/lib/regions";
+import { getAvailableRegions, getUncoilRegion } from "@/lib/regions";
 import { cn } from "@/lib/utils";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 import {
@@ -121,12 +121,14 @@ export function SidebarAccountMenu({
             </Link>
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem asChild>
-          <a href={`${MARKETING_ORIGIN}/cloud`}>
-            <Globe2 className="size-4" />
-            <span>{region.shortName} cloud · switch region</span>
-          </a>
-        </DropdownMenuItem>
+        {getAvailableRegions().length > 1 ? (
+          <DropdownMenuItem asChild>
+            <a href={`${MARKETING_ORIGIN}/cloud`}>
+              <Globe2 className="size-4" />
+              <span>{region.shortName} cloud · switch region</span>
+            </a>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuSeparator />
         {synthetic ? (
           <DropdownMenuItem asChild>

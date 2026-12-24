@@ -10,6 +10,12 @@ describe("status page probe checks", () => {
     expect(new Set(PROBE_CHECKS.map((c) => c.key))).toEqual(new Set(reported));
   });
 
+  it("shows the database in use, not the old name of the health response key", () => {
+    const hero = readFileSync(new URL("./status-hero.tsx", import.meta.url), "utf8");
+    expect(PROBE_CHECKS.find((c) => c.key === "tinybird")).toMatchObject({ label: "clickhouse" });
+    expect(hero).toContain('"label" in c ? c.label : c.key');
+  });
+
   it("states the same per-check deadline as the route", () => {
     expect(route).toContain(`CHECK_DEADLINE_MS = ${CHECK_DEADLINE_SECONDS * 1000}`.replace("4500", "4_500"));
   });

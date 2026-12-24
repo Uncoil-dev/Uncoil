@@ -644,18 +644,18 @@ import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 const model = wrapLanguageModel({
   model: openai("gpt-4o-mini"),
-  middleware: uncoilMiddleware(),
+  middleware: uncoilMiddleware() as never,
 });`,
     steps: [
       { title: "Install", body: "The Uncoil SDK sits next to the AI SDK and the provider you already use.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai zod`, time: "1 min" },
       KEY_STEP,
-      { title: "Wrap the model", body: "wrapLanguageModel is part of the AI SDK. uncoilMiddleware records every generateText, streamText and generateObject call made with the wrapped model: input, output, tokens and errors.", language: "typescript", code: `import { openai } from "@ai-sdk/openai";
+      { title: "Wrap the model", body: "wrapLanguageModel is part of the AI SDK. uncoilMiddleware records every generateText, streamText and generateObject call made with the wrapped model: input, output, tokens and errors. In TypeScript, SDK 0.8.1 and older need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `import { openai } from "@ai-sdk/openai";
 import { wrapLanguageModel } from "ai";
 import { uncoilMiddleware } from "@uncoil.dev/sdk";
 
 export const model = wrapLanguageModel({
   model: openai("gpt-4o-mini"),
-  middleware: uncoilMiddleware(),
+  middleware: uncoilMiddleware() as never,
 });`, time: "1 min" },
       { title: "Wrap the call in a run", body: "traceAgent turns one call into one run, so the model calls of a multi-step generation sit together in the trace.", language: "typescript", code: `import { generateText } from "ai";
 import { traceAgent } from "@uncoil.dev/sdk";
@@ -670,12 +670,13 @@ console.log(await answer("Where is order A1?"));`, time: "1 min" },
       { title: "Trace your tools", body: "traceTools wraps each tool's execute function, so every tool call is its own step with input, output and time.", language: "typescript", code: `import { generateText, stepCountIs, tool } from "ai";
 import { z } from "zod";
 import { traceAgent, traceTools } from "@uncoil.dev/sdk";
+import { model } from "./model";
 
 const tools = traceTools({
   getOrder: tool({
     description: "Look up an order",
     inputSchema: z.object({ id: z.string() }),
-    execute: async ({ id }) => fetchOrder(id),
+    execute: async ({ id }) => ({ id, status: "shipped" }),
   }),
 });
 
@@ -709,12 +710,12 @@ const { text, steps } = await generateText({
       },
     ],
     notes: [
-      { title: "Next.js route handlers", body: "The same three pieces work inside a route handler or Server Action. Set the route to the Node.js runtime. The full route example is on the Next.js page." },
+      { title: "Next.js route handlers", body: "The same three pieces work inside a route handler or Server Action. Routes run on Node.js by default; do not set the runtime to edge. The full route example is on the Next.js page." },
       { title: "Needs Node.js", body: "The SDK keeps concurrent requests in separate runs with Node.js features, so it does not run on the edge runtime." },
     ],
     doc: "typescript",
     faq: [
-      { q: "Does it work with Next.js route handlers?", a: "Yes. The TypeScript SDK traces server-side code including route handlers and Server Actions. Use the Node.js runtime." },
+      { q: "Does it work with Next.js route handlers?", a: "Yes. The TypeScript SDK traces server-side code including route handlers and Server Actions. Both run on Node.js by default. The edge runtime is not supported." },
       { q: "Are streamed answers traced?", a: "Yes. streamText calls are recorded as the stream finishes, with the time to first token and the tokens the provider reports." },
       { q: "Does the middleware change my output?", a: "No. It watches the stream and passes every part through unchanged. If Uncoil is unreachable, your call still works." },
       { q: "Which provider packages work?", a: "Any provider that works with wrapLanguageModel, such as OpenAI, Anthropic and Google. The provider and model name are read from the model you wrap." },

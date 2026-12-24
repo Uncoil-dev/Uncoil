@@ -14,28 +14,36 @@ vi.mock("convex/react", async () => {
   };
 });
 
-const { AgentPrompt, asksForAgentPrompt, KeyStep, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
+const { AgentPrompt, asksForAgentPrompt, KeyStep, METHODS, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
 
 const env = keyEnvLines("uncoil_sk_live_eu_••••••••abcd", "eu");
 
 describe("quickstart key step", () => {
-  it("leaves the key step out of coding agent setup, because the agent's sign-in makes the project a new key", () => {
+  it("leaves the key step out of coding agent setup, because the prompt brings the key itself", () => {
     expect(quickstartSteps("agent")).toEqual(["method", "verify"]);
     expect(quickstartSteps("manual")).toContain("key");
   });
 
-  it("leads with the one-line gateway setup, which needs no install and no key step", () => {
-    expect(quickstartSteps("gateway")).toEqual(["method", "gateway", "verify"]);
+  it("starts on the coding agent setup and offers only ways that record the whole run, with the one-line gateway as a link", () => {
     runIds.current = [];
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
-    expect(html.indexOf("Change one line")).toBeLessThan(html.indexOf("Use my coding agent"));
+    const pressed = html.match(/<button[^>]*aria-pressed="true"[\s\S]*?<\/button>/g) ?? [];
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0]).toContain("Use my coding agent");
+    expect(html).toContain("Prompt for your coding agent");
+    expect(METHODS.map((method) => method.id)).toEqual(["agent", "manual"]);
+    expect(html).toContain("without tools? <button");
+    expect(quickstartSteps("gateway")).toEqual(["method", "gateway", "verify"]);
   });
 
-  it("shows on the gateway choice which address the one line changes, from the provider to Uncoil", () => {
+  it("puts the one-time key in the copied prompt but not on the screen or in a link", () => {
     runIds.current = [];
-    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
-    expect(html).toContain("https://api.openai.com/v1");
-    expect(html).toMatch(/cloud\.uncoil\.dev\/api\/gateway\/openai\/v1/);
+    const hidden = "x".repeat(24);
+    const apiKey = `uncoil_sk_live_eu_${hidden}`;
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1", apiKey }));
+    expect(html).toContain("UNCOIL_API_KEY=uncoil_sk_live_eu_••••");
+    expect(html).not.toContain(hidden);
+    expect(html).toMatch(/href="claude-cli:[^"]*uncoil%20login/);
   });
 
   it("offers to copy the key while the one-time key is still available", () => {
@@ -112,7 +120,7 @@ describe("quickstart progress counter", () => {
     runIds.current = [];
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
     expect(html).not.toContain("Setup · step");
-    expect(html).toContain("Part 1 of 3 · ");
+    expect(html).toContain("Part 1 of 2 · ");
     expect(html).toContain('aria-current="step"');
   });
 });

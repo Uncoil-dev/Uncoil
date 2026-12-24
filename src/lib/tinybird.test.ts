@@ -164,12 +164,14 @@ test("deleteProjectAnalytics issues one delete per table and surfaces failures",
 });
 
 test("findSubjectRuns lists one end user's or one session's runs with their step counts", async () => {
-  reply = () => Response.json({ data: [{ runId: "r1", sessionId: "s1", steps: "3" }, { runId: "r2", sessionId: "", steps: "2" }, { runId: "r3", sessionId: "s1", steps: "1" }] });
+  reply = () => Response.json({ data: [{ runId: "r1", runSession: "s1", steps: "3" }, { runId: "r2", runSession: "", steps: "2" }, { runId: "r3", runSession: "s1", steps: "1" }] });
   const found = await findSubjectRuns("p'1", { kind: "endUser", value: "user'7" });
-  assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId = 'user''7' GROUP BY runId/);
+  assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId = 'user''7'\)/);
   assert.deepEqual(found, { runIds: ["r1", "r2", "r3"], sessionIds: ["s1"], steps: 6 });
   await findSubjectRuns("p", { kind: "session", value: "s1" });
-  assert.match(String(calls[1].init.body), /WHERE projectId = 'p' AND sessionId = 's1' GROUP BY runId/);
+  assert.match(String(calls[1].init.body), /WHERE projectId = 'p' AND sessionId = 's1'\)/);
+  // ClickHouse reads a result column named like a filtered column as that result, and refuses the whole query.
+  for (const call of calls) assert.doesNotMatch(String(call.init.body), /AS (sessionId|endUserId)\b/);
   await assert.rejects(findSubjectRuns("p", { kind: "endUser", value: "" }), /needs a value/);
 });
 

@@ -30,7 +30,12 @@ const answers: Record<string, unknown> = {
   "batchActions:preview": { matched: 1, scanned: 1, capped: false, problem: null, sample: [] },
 };
 vi.mock("convex/react", () => ({
-  useQuery: (ref: FunctionReference<"query">) => (getFunctionName(ref) === "projects:myAccess" ? state.access : answers[getFunctionName(ref)]),
+  useQuery: (ref: FunctionReference<"query">, args?: object | "skip") => {
+    if (getFunctionName(ref) !== "projects:myAccess") return answers[getFunctionName(ref)];
+    // The server refuses the demo's id, and a refused query breaks the page.
+    if (typeof args === "object" && "projectId" in args && args.projectId === "demo") throw new Error("not a project id");
+    return args === "skip" ? undefined : state.access;
+  },
   useMutation: () => async () => null,
   useAction: () => async () => null,
 }));
@@ -54,6 +59,7 @@ import { EvaluationEngineDashboard } from "./evaluation-engine-dashboard";
 import { EvaluatorsWorkspace, PastRuns } from "./evaluators/evaluators-workspace";
 import { ExperimentsWorkspace } from "./experiments/experiments-workspace";
 import { FoundingCard } from "./founding-card";
+import { useProjectAccess } from "./project-access";
 import { ProjectDataControls } from "./project-data-controls";
 import { PromptManagement } from "./prompt-management";
 import { PlaygroundWorkspace } from "./prompts/playground-workspace";
@@ -177,6 +183,8 @@ describe("pages leave out what the person may not do", () => {
   });
 
   it("keeps every control in the public demo", () => {
+    const Asks = () => <p>{String(useProjectAccess("demo").known)}</p>;
+    expect(show(<Asks />, creator)).toBe("<p>false</p>");
     expect(show(<PlaygroundWorkspace projectId="demo" demo />, undefined)).toContain(">Run<");
     const Demo = () => <DashboardsBoard projectId="demo" store={useDemoBoards()} demo basePath="/demo" />;
     const page = show(<Demo />, undefined);

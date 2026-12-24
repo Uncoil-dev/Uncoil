@@ -28,7 +28,7 @@ export function UpgradePrompt({ feature, plan = "pro", from = "free", trial = fa
         <dl aria-label={`${planById(from).name} to ${target.name}`} className="mt-4 divide-y divide-[#292929] border border-[#292929] font-mono text-[11px]">
           {planChangeRows(from, plan).map((row) => <div key={row.label} className="flex items-center justify-between px-3 py-2"><dt>{row.label}</dt><dd><span className="text-[#8b8b8b]">{row.from}</span> <span aria-hidden>to</span> <span className="font-semibold">{row.to}</span></dd></div>)}
         </dl>
-        <p className="mt-3 font-mono text-[11px]">{target.name} is ${target.monthly} a month. {trial ? `${trialLine()}. ` : ""}Tracing, costs and the trace viewer stay free.</p>
+        <p className="mt-3 font-mono text-[11px]">{target.name} is ${target.monthly} a month. {trial && !hideUpgrade ? `${trialLine()}. ` : ""}Tracing, costs and the trace viewer stay free.</p>
         {hideUpgrade && known ? <RoleNote need="pay" className="mt-5" /> : null}
         <div className="mt-5 flex flex-wrap items-center gap-3">
           {hideUpgrade ? null : <Link href={pricingCheckoutHref(plan, "monthly", projectId)} className={adminButtonPrimary}>Upgrade to {target.name} <ArrowRight className="size-3.5" /></Link>}

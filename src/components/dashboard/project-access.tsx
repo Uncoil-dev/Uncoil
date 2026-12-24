@@ -3,13 +3,15 @@
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
+import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
 /**
  * What the signed-in person may do in this project, so pages leave out buttons the server would refuse.
- * Everything is false until the answer arrives, and `known` tells that apart from a real no.
+ * Everything is false until the answer arrives, and `known` tells that apart from a real no. The public demo is no real
+ * project, so it never asks: the server refuses its id, which would break the page.
  */
 export function useProjectAccess(projectId: string) {
-  const access = useQuery(api.projects.myAccess, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
+  const access = useQuery(api.projects.myAccess, projectId && projectId !== DEMO_PROJECT_ID ? { projectId: projectId as Id<"projects"> } : "skip");
   return { canChange: access?.canChange ?? false, canAdmin: access?.canAdmin ?? false, canPay: access?.canPay ?? false, known: Boolean(access) };
 }
 

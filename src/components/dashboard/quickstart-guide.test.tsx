@@ -31,7 +31,7 @@ describe("quickstart key step", () => {
     expect(pressed).toHaveLength(1);
     expect(pressed[0]).toContain("Use my coding agent");
     expect(html).toContain("Prompt for your coding agent");
-    expect(METHODS.map((method) => method.id)).toEqual(["agent", "manual", "gateway"]);
+    expect(METHODS.map((method) => method.id)).toEqual(["agent", "manual", "voice", "gateway"]);
   });
 
   it("shows no sign-in prompt to someone who starts on the steps for the key they copied", () => {
@@ -54,6 +54,15 @@ describe("quickstart key step", () => {
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
     expect(html).toContain("https://api.openai.com/v1");
     expect(html).toMatch(/cloud\.uncoil\.dev\/api\/gateway\/openai\/v1/);
+  });
+
+  it("sets up Retell and Vapi with an address and a test call, without code or a language", () => {
+    runIds.current = [];
+    expect(quickstartSteps("voice")).toEqual(["method", "voice", "verify"]);
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1", startOn: "voice" }));
+    expect(html).toContain("Step 3: First call");
+    expect(html).not.toContain('aria-label="Language"');
+    expect(html).not.toContain("Prompt for your coding agent");
   });
 
   it("offers to copy the key while the one-time key is still available", () => {

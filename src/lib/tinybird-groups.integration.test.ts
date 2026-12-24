@@ -6,6 +6,7 @@ import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
 import { costBreakdown, findSubjectRuns, getCostByUser, getDailyCosts, getRunSummary, listTraces, traceActivity, traceAgentPaths, traceAgentTable, traceGroupComparison, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
+import { suggestGroupFix } from "./error-group-fix";
 import { redactString } from "./redaction";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -63,6 +64,31 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     expect(await findSubjectRuns(project, { kind: "session", value: "s1" })).toEqual({ runIds: ["a1", "a2"], sessionIds: ["s1"], steps: 3 });
     expect(await findSubjectRuns(project, { kind: "endUser", value: "anna" })).toEqual({ runIds: ["a1", "a3", "a4"], sessionIds: ["s1", "s2"], steps: 4 });
     expect(await findSubjectRuns(project, { kind: "session", value: "nobody" })).toEqual({ runIds: [], sessionIds: [], steps: 0 });
+  });
+
+  it("counts a cause once, whether or not the phone agent claimed it had worked", async () => {
+    const project = "proj_one_cause_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const messages = ["Calendar token expired", "Calendar token expired. It never went through.", "Calendar token expired. The agent told the caller it was done.", "Slot taken. It never went through."];
+    await insert(messages.map((err, i) => ({ run: `c${i}`, session: "", user: "", cost: 0, at: [2, 3, 5, 6][i], type: "error", tool: "book_slot", err })), project);
+    for (const [i, message] of messages.entries()) await run(`ALTER TABLE spans UPDATE errorMessage = '${message}' WHERE projectId = '${project}' AND runId = 'c${i}' SETTINGS mutations_sync = 2`);
+    const { groups, total } = await traceErrorGroups(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 86_400_000), to: String(NOW + 60_000) }), NOW));
+    expect(total).toBe(2);
+    expect(groups.map((group) => group.traces)).toEqual([3, 1]);
+    // The newest calls made no claim, but one caller still believes it is booked.
+    expect(groups[0]).toMatchObject({ sampleRunId: "c2", sample: messages[2] });
+    expect(suggestGroupFix(groups[0])?.fix).toContain("Contact each affected caller");
+  });
+
+  it("keeps what the agent claimed when the reason before it is long", async () => {
+    const project = "proj_long_reason_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const message = `${"The calendar did not answer ".repeat(12).slice(0, 290)}. The agent told the caller it was done.`;
+    await insert([{ run: "l1", session: "", user: "", cost: 0, at: 2, type: "error", tool: "book_slot", err: "x" }], project);
+    await run(`ALTER TABLE spans UPDATE errorMessage = '${message}' WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const { groups } = await traceErrorGroups(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 86_400_000), to: String(NOW + 60_000) }), NOW));
+    expect(groups[0]!.sample.length).toBeLessThanOrEqual(300);
+    expect(suggestGroupFix(groups[0])?.fix).toContain("Contact each affected caller");
   });
 
   const filters = (extra: Record<string, string> = {}) => parseGroupFilters(new URLSearchParams({ from: String(NOW - 90 * 86_400_000), to: String(NOW), ...extra }), NOW);

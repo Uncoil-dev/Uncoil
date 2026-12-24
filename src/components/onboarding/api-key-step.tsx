@@ -7,7 +7,7 @@ import { captureAnalytics } from "@/lib/analytics";
 
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
-import { CODING_AGENT_SETUP_PATH, getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
+import { CODING_AGENT_SETUP_PATH, VOICE_SETUP_PATH, getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { copyText } from "@/lib/clipboard";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion } from "@/lib/regions";
@@ -139,6 +139,13 @@ export function ApiKeyStep() {
             <p className="mt-1 font-sans text-[12px] leading-5 text-[#8B93A1]">You don&apos;t need to copy this key. The next page has one prompt for your coding agent. It signs you in and saves a key for you.</p>
             <button type="button" onClick={() => goToInstall(CODING_AGENT_SETUP_PATH)} className={`mt-3 ${secondary}`}>
               Use my coding agent →
+            </button>
+          </div>
+          <div className="mt-3 border border-[#1F242C] bg-[#0E1115] p-4">
+            <p className="font-mono text-[12px] text-[#E6E9EE]">Phone agents on Retell or Vapi?</p>
+            <p className="mt-1 font-sans text-[12px] leading-5 text-[#8B93A1]">You don&apos;t need this key either. The next page makes one web address to paste in Retell or Vapi.</p>
+            <button type="button" onClick={() => goToInstall(VOICE_SETUP_PATH)} className={`mt-3 ${secondary}`}>
+              Connect Retell or Vapi →
             </button>
           </div>
           <div className="mt-6 flex flex-wrap items-center gap-3">

@@ -20,6 +20,19 @@ describe("shared trace view", () => {
   });
 });
 
+it("reads a phone call as what was said", () => {
+  const html = renderToStaticMarkup(createElement(SharedTraceView, { run, spans: [span({ spanType: "internal", label: "agent reply", spoken: [{ who: "Caller", text: "Tuesday at ten?" }, { who: "Agent", text: "You are booked." }] })], unavailable: false }));
+  expect(html).toContain("Tuesday at ten?");
+  expect(html).toContain("You are booked.");
+  expect(html).not.toContain(">internal<");
+});
+
+it("leaves the cost out when the link hides it", () => {
+  const html = renderToStaticMarkup(createElement(SharedTraceView, { run: { ...run, totalCost: "" }, spans: [span({ cost: "" })], unavailable: false }));
+  expect(html).not.toContain("Total cost");
+  expect(html).not.toContain("$");
+});
+
 it("counts a propagated failure once and opens its originating step", () => {
   const spans = [span({ spanType: "error" }), span({ spanId: "s2", parentSpanId: "s1", spanType: "tool", errorMessage: "timeout" })];
   const html = renderToStaticMarkup(createElement(SharedTraceView, { run, spans, unavailable: false }));

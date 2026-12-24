@@ -26,7 +26,9 @@ import { TRACE_ID_KEY, takeOffUsageInside } from "@/lib/otel-agent-usage";
 import { type CallReport, countCallsOnce, forgetSteps } from "@/lib/otel-repeated-calls";
 import { getStoredUsage } from "@/lib/tinybird";
 import { withoutHealthChecks } from "@/lib/otel-health-checks";
-import { idleShutdowns, liveKitTraces, readLiveKitCalls } from "@/lib/otel-livekit";
+import { failUnanswered, rememberCalls } from "@/lib/otel-call-memory";
+import { idleJobSteps, liveKitTraces, readLiveKitCalls } from "@/lib/otel-livekit";
+import { pipecatTraces, readPipecatCalls } from "@/lib/otel-pipecat";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -41,6 +43,8 @@ const PAID_RETRIES = 20;
 const PAID_RETRY_TTL_SECONDS = 10 * 60;
 /** How long the model calls of a trace are remembered, to recognize a second report of the same call. */
 const REPORTED_CALLS_TTL_SECONDS = 60 * 60;
+/** How long a voice call is remembered after its last export with a model request. */
+const VOICE_CALL_TTL_SECONDS = 2 * 60 * 60;
 /**
  * Spans this server stored while Redis could not remember them, oldest first. An exporter that sends them again
  * soon after is still recognized; the list is bounded and is lost on a restart.
@@ -128,7 +132,8 @@ function getAttr(attrs: OtlpKeyValue[] | undefined, key: string): string | undef
 
 // OTLP JSON omits unset timestamps, so a missing or unparsable value is 0 instead of an error.
 function nanoToMs(nano: string | number | undefined): number {
-  const ms = Math.floor(Number(nano ?? 0) / 1_000_000);
+  // A number can't hold every nanosecond time, and rounding it moves some steps a millisecond back. Whole digits are cut as text instead.
+  const ms = typeof nano === "string" && /^\d{7,}$/.test(nano) ? Number(nano.slice(0, -6)) : Math.floor(Number(nano ?? 0) / 1_000_000);
   return Number.isFinite(ms) ? ms : 0;
 }
 
@@ -524,6 +529,16 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
 
 // ─── Route handler ────────────────────────────────────────────────
 
+const countSpans = (resourceSpans: OtlpTracesExportRequest["resourceSpans"]) => resourceSpans.reduce(
+  (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
+  0,
+);
+
+const tooManySpans = () => Response.json(
+  { error: `A request can carry at most ${MAX_SPANS_PER_REQUEST} spans. Send smaller batches.`, code: "too_many_spans" },
+  { status: 413 },
+);
+
 async function handlePost(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
@@ -599,17 +614,12 @@ async function handlePost(request: NextRequest) {
   const denied = keyAccessError(project, "send");
   if (denied) return denied;
 
-  body.resourceSpans = readLiveKitCalls(withoutHealthChecks(body.resourceSpans));
-  const requestedSpanCount = body.resourceSpans.reduce(
-    (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
-    0,
-  );
-  if (requestedSpanCount > MAX_SPANS_PER_REQUEST) {
-    return Response.json(
-      { error: `A request can carry at most ${MAX_SPANS_PER_REQUEST} spans. Send smaller batches.`, code: "too_many_spans" },
-      { status: 413 },
-    );
-  }
+  body.resourceSpans = withoutHealthChecks(body.resourceSpans);
+  if (countSpans(body.resourceSpans) > MAX_SPANS_PER_REQUEST) return tooManySpans();
+  const calls = await rememberCalls(body.resourceSpans, (traceId, change) => updateString(`otel-voice:${project._id}:${traceId}`, VOICE_CALL_TTL_SECONDS, change));
+  body.resourceSpans = failUnanswered(readPipecatCalls(readLiveKitCalls(body.resourceSpans), calls), calls);
+  // The tool steps made from a call's messages count like any other step.
+  const requestedSpanCount = countSpans(body.resourceSpans);
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
   /** Set when storage failed on this exact export, so only spans that already counted can use it. */
   const paidKey = `ingest-paid:${project._id}:${bodyHash}`;
@@ -657,13 +667,13 @@ async function handlePost(request: NextRequest) {
   let everyStepHasTime = true;
   const traceBySpan = new Map<unknown, string>();
   const modelCalls = new Map<SpanEvent, { traceId: string; report: CallReport }>();
-  const voiceCalls = liveKitTraces(body.resourceSpans);
-  const shutdowns = idleShutdowns(body.resourceSpans);
-  if (shutdowns.size > 0) {
+  const voiceCalls = new Set([...liveKitTraces(body.resourceSpans), ...pipecatTraces(body.resourceSpans)]);
+  const idle = idleJobSteps(body.resourceSpans);
+  if (idle.size > 0) {
     // A run that has steps from an earlier export needs this one to end. When that cannot be looked up, it is kept.
-    const runIds = [...shutdowns].map((traceId) => `otel_${traceId}`);
+    const runIds = [...idle].map((traceId) => `otel_${traceId}`);
     const earlier = await getStoredUsage(projectDocId, runIds).catch(() => runIds.map((runId) => ({ runId })));
-    for (const { runId } of earlier) shutdowns.delete(runId.slice("otel_".length));
+    for (const { runId } of earlier) idle.delete(runId.slice("otel_".length));
   }
 
   for (const resourceSpans of body.resourceSpans) {
@@ -671,7 +681,7 @@ async function handlePost(request: NextRequest) {
     const defaultServiceName = getAttr(resourceSpans.resource?.attributes, "service.name") ?? "";
     for (const scopeSpans of resourceSpans.scopeSpans ?? []) {
       for (const otelSpan of scopeSpans.spans ?? []) {
-        if (shutdowns.has(otelSpan.traceId)) continue;
+        if (idle.has(otelSpan.traceId)) continue;
         const attrs = mapSpanAttributes(otelSpan.attributes);
         parentsInRequest.push([otelSpan.spanId, otelSpan.parentSpanId ?? ""]);
         // A failed span (status code 2) is sent as "error" and its original type is kept in metadata.

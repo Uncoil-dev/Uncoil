@@ -356,3 +356,19 @@ it("masks deeply nested metadata before persistence and honors disabled redactio
   await call(body);
   expect(vi.mocked(persistSpan).mock.calls[1][0].metadata).toEqual(metadata);
 });
+
+it("hides a password in the error message and stack trace, unless the project turned redaction off", async () => {
+  const madeUp = "Zq8Lm3Rt7Xw2Kc9" + "Vb4Nj6Hd1Pf5";
+  const errorMessage = `could not reach postgres://admin:${madeUp}@db:5432/app`;
+  const failed = { ...span, spanType: "error", errorType: errorMessage, errorMessage, stackTrace: `Error: ${errorMessage}` };
+  for (const redactionEnabled of [true, false]) {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled };
+    state.quota = { allowed: true, remaining: 5, retryAfterSeconds: 42 };
+    state.seen.clear();
+    vi.mocked(persistSpan).mockReset();
+    expect((await call(JSON.stringify(failed))).status).toBe(202);
+    const event = vi.mocked(persistSpan).mock.calls[0][0];
+    const stored = redactionEnabled ? "could not reach postgres://[REDACTED_USERINFO]@db:5432/app" : errorMessage;
+    expect(event).toMatchObject({ errorType: stored, errorMessage: stored, stackTrace: `Error: ${stored}` });
+  }
+});

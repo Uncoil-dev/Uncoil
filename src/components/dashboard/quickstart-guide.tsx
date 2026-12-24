@@ -8,6 +8,7 @@ import { ArrowRight, BookOpen, Check, Copy, ExternalLink } from "lucide-react";
 
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
+import { CLAUDE_AGENT_CODE } from "@/lib/claude-agent-setup";
 import { copyText } from "@/lib/clipboard";
 import { AGENT_TARGETS, agentLinks, agentPromptMarkdown, buildAgentPrompt, type AgentTarget } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
@@ -46,7 +47,9 @@ export const SNIPPETS: Record<Lang, { install: string; doctor: string; code: str
 uncoil.init()  # reads UNCOIL_API_KEY, traces OpenAI, Anthropic and LangChain
 
 # Your agent code stays as it is. Run it once to send your first trace.
-# To record your own steps instead: https://www.uncoil.dev/docs/python`,
+# To record your own steps instead: https://www.uncoil.dev/docs/python
+
+${CLAUDE_AGENT_CODE.python}`,
   },
   typescript: {
     install: "npm install @uncoil.dev/sdk",
@@ -62,7 +65,9 @@ async function main() {
 }
 
 main(); // run it once to send your first trace
-// To record your own steps instead: https://www.uncoil.dev/docs/quickstart`,
+// To record your own steps instead: https://www.uncoil.dev/docs/quickstart
+
+${CLAUDE_AGENT_CODE.typescript}`,
   },
 };
 

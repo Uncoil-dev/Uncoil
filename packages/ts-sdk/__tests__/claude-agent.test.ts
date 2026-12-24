@@ -97,6 +97,51 @@ describe("UncoilClaudeAgent", () => {
     expect(turn.parentSpanId).toBe(root.spanId);
   });
 
+  it("starts a model turn when Claude began it, before the tool it asked for", async () => {
+    vi.useFakeTimers();
+    try {
+      const agent = new UncoilClaudeAgent({ client: telemetry });
+      const hooks = agent.hooks();
+      const asks = (id: string, content: any[]) => ({ type: "assistant", parent_tool_use_id: null, message: { id, model: "claude-sonnet", content, usage: { input_tokens: 1, output_tokens: 1 } } });
+      async function* messages() {
+        vi.advanceTimersByTime(500);
+        yield { type: "system", subtype: "init" };
+        vi.advanceTimersByTime(100);
+        // The hook of a tool can come in before the message that asked for it.
+        await hooks.PreToolUse[0].hooks[0]({ tool_name: "Read", tool_input: {}, tool_use_id: "toolu_1" }, "toolu_1");
+        yield asks("msg_1", [{ type: "tool_use", id: "toolu_1", name: "Read", input: {} }]);
+        vi.advanceTimersByTime(30);
+        await hooks.PostToolUse[0].hooks[0]({ tool_response: "text", tool_use_id: "toolu_1" }, "toolu_1");
+        vi.advanceTimersByTime(200);
+        yield asks("msg_2", [{ type: "text", text: "done" }]);
+        yield { type: "result", subtype: "success", result: "done" };
+      }
+      await drain(agent.watch(messages(), "go"));
+      const steps = ["msg_1", "toolu_1", "msg_2"].map((id) => records.find((r) => r.spanId === id));
+      expect(steps.map((step) => step.latencyMs)).toEqual([100, 30, 200]);
+      const [first, tool, second] = steps.map((step) => Date.parse(step.createdAt));
+      expect([tool - first, second - tool]).toEqual([100, 30]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("never records a negative duration when the app reads a turn after its tools have run", async () => {
+    vi.useFakeTimers();
+    try {
+      const agent = new UncoilClaudeAgent({ client: telemetry });
+      const hooks = agent.hooks();
+      const [text, call] = twoBlockRun();
+      async function* messages() {
+        await hooks.PreToolUse[0].hooks[0]({ tool_name: "Read", tool_input: {}, tool_use_id: "x" }, "x");
+        vi.advanceTimersByTime(30);
+        await hooks.PostToolUse[0].hooks[0]({ tool_response: "text", tool_use_id: "x" }, "x");
+        yield text;
+        yield call;
+      }
+      await drain(agent.watch(messages(), "go"));
+      expect(records.find((r) => r.spanId === "msg_1").latencyMs).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("marks interrupted tools cancelled, failed tools errored and error results as run errors", async () => {
     const agent = new UncoilClaudeAgent({ client: telemetry });
     const hooks = agent.hooks();

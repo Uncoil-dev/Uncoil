@@ -456,7 +456,9 @@ provider for each model call to avoid recording that call twice. The OpenAI Agen
 
 Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their `.parse()` and `.stream()` helpers, and
 `chat.completions.runTools` with one step for each model call it makes (record the tools yourself with `span` or `observe`);
-Anthropic `messages.create`, `messages.stream`, and beta messages equivalents. Async iteration and
+Anthropic `messages.create`, `messages.parse`, `messages.stream` and their beta versions, and
+`beta.messages.toolRunner` and `beta.messages.thread` with one step for each model call they make. A client made
+with `withOptions()` is recorded like the client it came from. Async iteration and
 helper event/final-result APIs are observed. OpenAI `.withResponse()` retains headers/request IDs;
 `.asResponse()` remains unparsed and records request timing only. Stream conversion helpers such as
 `.tee()` and `.toReadableStream()` are passed through and do not observe consumption: iterate the
@@ -485,10 +487,21 @@ Quickest start: call `init()` once at startup and every OpenAI and Anthropic cal
 
 ```ts
 import { init } from "@uncoil.dev/sdk";
-init();
+await init().ready;
 ```
 
-`init()` patches the installed `openai` and `@anthropic-ai/sdk` (both the CommonJS and ES-module builds; `await init().ready` if your first call happens instantly). Call the function it returns to switch it off. Use it or the per-framework options below for the same calls, not both. LangChain / LangGraph need `callbacks: [new UncoilLangGraphHandler()]`, and the Vercel AI SDK needs the middleware shown here.
+`init()` patches the installed `openai` and `@anthropic-ai/sdk`, both the CommonJS and ES-module builds. In CommonJS files, which have no top-level `await`, a plain `init()` is enough. In ES modules run with tsx, or on Node before 20.19, a plain `init()` misses a call made right after it, so keep the `await`.
+
+`init()` cannot reach packages that a bundler put inside your app, and prints a warning when it was bundled. Next.js bundles them by default, so list them in `next.config.ts`:
+
+```ts
+const nextConfig = {
+  serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],
+};
+export default nextConfig;
+```
+
+With another bundler, mark the same packages as external. Or wrap your client with `wrapOpenAI` or `wrapAnthropic`, which works in every bundle. Call the function that `init()` returns to switch it off. Use it or the per-framework options below for the same calls, not both. LangChain / LangGraph need `callbacks: [new UncoilLangGraphHandler()]`, and the Vercel AI SDK needs the middleware shown here.
 
 ```ts
 import { wrapLanguageModel } from "ai";

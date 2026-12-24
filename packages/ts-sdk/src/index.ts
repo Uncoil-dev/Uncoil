@@ -1,7 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage } from "./images";
-import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { mapToolArguments, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
 import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
@@ -811,6 +811,9 @@ export class UncoilClient {
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
     if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
     const given = (Array.isArray(data.attachments) ? data.attachments : []).map((item) => (this.captureImages || !item || typeof item !== "object" || !("data" in item) ? item : { ...item, data: undefined, omitted: "disabled" }));
+    const metadata: Record<string, unknown> = { ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) };
+    // Written by the model, like the output, so they are cleaned like it.
+    if (this.captureContent && Array.isArray(metadata.toolCalls)) metadata.toolCalls = mapToolArguments(metadata.toolCalls, (args) => this.clean(args));
     const attachments = [...given, ...(imageScan?.images ?? [])];
     const built = {
       ...data,
@@ -821,7 +824,7 @@ export class UncoilClient {
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
       ...(badCost ? { costUsd: undefined } : {}),
-      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) }),
+      metadata: capMetadata(metadata),
       input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
@@ -1308,9 +1311,9 @@ export class UncoilClient {
             // An `error` step ends the run as failed, so it is only right when no model is left to try.
             spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
             errorType: error instanceof Error ? error.name : "Error",
-            errorMessage: payload(error instanceof Error ? error.message : String(error)),
+            errorMessage: payload(errorText(error)),
             input,
-            output: error instanceof Error ? error.message : String(error),
+            output: errorText(error),
             modelId: currentModel,
             costUsd: 0,
             latencyMs,
@@ -1389,6 +1392,11 @@ export class Step {
   }
 }
 
+/** What went wrong, in words. An error without a message still gives its name, so a failed step is never blank. */
+function errorText(error: unknown): string {
+  return (error instanceof Error && error.message) || String(error);
+}
+
 export interface StepOptions {
   type?: StepType;
   input?: unknown;
@@ -1422,6 +1430,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const step = new Step(name, options.type ?? 'span', options.input, options.metadata, (error) => client.report(error));
   const inheritedRun = options.runId || parent?.runId || currentRunId();
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
+  // A step outside any run gets a run of its own, which has to end with it.
+  const ownRunRoot = !options.root && inheritedRun === "unknown" ? createId() : undefined;
   const started = Date.now();
   const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
   const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
@@ -1434,15 +1444,15 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
-    client.ingest({
+    const sent: SpanData = {
       spanId: step.id,
       runId,
       // A step started under another run id has no parent there, so the trace tree never links across runs.
-      parentSpanId: options.root || parent?.runId !== runId ? undefined : parent?.spanId,
+      parentSpanId: ownRunRoot ?? (options.root || parent?.runId !== runId ? undefined : parent?.spanId),
       spanType: options.root ? (failed ? 'error' : 'run_end') : step.type,
       toolName: step.name,
       input: step.input,
-      output: failed ? (error instanceof Error ? error.message : String(error)) : step.output,
+      output: failed ? errorText(error) : step.output,
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
@@ -1450,12 +1460,19 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
-        errorMessage: payload(error instanceof Error ? error.message : String(error)),
+        errorMessage: payload(errorText(error)),
         ...(error instanceof Error && error.stack ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
-    });
+    };
+    client.ingest(sent);
+    // Sent as the current step, or it would hang from the step it holds.
+    if (ownRunRoot) stepContext.run({ runId, spanId: ownRunRoot }, () => client.ingest({
+      runId, spanId: ownRunRoot, spanType: failed ? 'error' : 'run_end', toolName: name, traceName: name,
+      input: sent.input, output: sent.output, latencyMs: sent.latencyMs, costUsd: 0, createdAt: sent.createdAt,
+      errorType: sent.errorType, errorMessage: sent.errorMessage, metadata: { implicitRoot: true },
+    }));
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream }, async () => {
     if (!options.root) {
       try { countStep(stepLimit); } catch (limitError) {
         // Record why the run stopped before the error unwinds, so the trace shows the cause.

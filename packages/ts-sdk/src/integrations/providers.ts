@@ -60,6 +60,12 @@ function capture(obs: Observation, value: Value, partial = "") {
     obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
   }
   captureAnthropicTools(obs, value, result);
+  // The Responses API repeats the whole reply at the end of a stream. Without it a reply that only calls tools looks empty.
+  if (value.type === "response.completed" && Array.isArray(result.output)) {
+    const calls = result.output.filter((item: Value) => item?.type === "function_call");
+    if (calls.length)
+      obs.data.metadata = { ...obs.data.metadata, toolCalls: calls.map((item: Value) => ({ id: item.call_id, name: item.name, arguments: String(item.arguments ?? "").slice(0, 10000) })) };
+  }
   if (value.type === "message_start")
     obs.usage(value.message?.usage, value.message?.model);
   if (value.type === "message_delta" && value.usage)
@@ -146,6 +152,51 @@ function observeStream<T extends object>(
     },
   });
 }
+/**
+ * Anthropic's message threads, and its tool runner on top of them, read a streamed reply from the raw response and not from
+ * the stream the request returns. This follows the events in the body while they pass, at the reader's own pace.
+ */
+function observeBody(response: Response, obs: Observation) {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let text = "";
+  const follow = (chunk: Uint8Array) => {
+    const lines = (pending + decoder.decode(chunk, { stream: true })).split(/\r\n|\r|\n/);
+    pending = lines.pop()!;
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const event: Value = JSON.parse(line.slice(5));
+      text = (text + capture(obs, event, text)).slice(0, 10000);
+      // Readers may let go of the body here, which is not a cancelled call.
+      if (event.type === "message_stop") obs.finish(text);
+    }
+  };
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let read;
+      try {
+        read = await reader.read();
+      } catch (error) {
+        const { name } = (error ?? {}) as Value;
+        if (name === "AbortError") obs.finish(text, undefined, true);
+        else obs.finish(text, error);
+        return controller.error(error);
+      }
+      if (read.done) {
+        obs.finish(text, new Error("The stream ended before the reply was complete"));
+        return controller.close();
+      }
+      try { follow(read.value); } catch { /* An event this code cannot read must not break the reader. */ }
+      controller.enqueue(read.value);
+    },
+    cancel(reason) {
+      obs.finish(text, undefined, true);
+      return reader.cancel(reason);
+    },
+  }, { highWaterMark: 0 });
+  Object.defineProperty(response, "body", { value: body, configurable: true });
+}
 /** Preserve APIPromise helpers and stream/controller identity. Do not eagerly parse raw HTTP responses. */
 function observeResult(result: any, obs: Observation, provider: string, settings: CallSettings = {}): any {
   const consume = (value: any) => {
@@ -205,6 +256,17 @@ function observePromise(promise: any, obs: Observation, consume: (value: any) =>
               const response = await target.asResponse(...args);
               obs.finish("[raw response not consumed]");
               return response;
+            } catch (error) {
+              fail(error);
+              throw error;
+            }
+          };
+        if (key === "_responseProps" && typeof target._responseProps === "function")
+          return async () => {
+            try {
+              const props = await target._responseProps();
+              if (props?.options?.stream && props.response?.body) observeBody(props.response, obs);
+              return props;
             } catch (error) {
               fail(error);
               throw error;
@@ -429,6 +491,8 @@ export function providerFromBaseURL(baseURL: unknown): string {
   const match = OPENAI_COMPATIBLE_HOSTS.find(([suffix]) => host === suffix || host.endsWith(`.${suffix}`));
   return match?.[1] ?? "openai";
 }
+/** Anthropic helpers that hold a conversation: the tool runner, message threads, and how the runner starts its thread. */
+const ANTHROPIC_LOOPS = ["beta.messages.toolRunner", "beta.messages.thread", "beta.messages._toolRunnerThread"];
 function wrap<T extends object>(
   client: T,
   provider: string,
@@ -459,8 +523,10 @@ function wrap<T extends object>(
               ]
             : [
                 "messages.create",
+                "messages.parse",
                 "messages.stream",
                 "beta.messages.create",
+                "beta.messages.parse",
                 "beta.messages.stream",
               ];
         if (
@@ -472,6 +538,15 @@ function wrap<T extends object>(
             args[0]?.response_id === undefined
               ? tracedHelper(obj, value, endpoint, args, options, label)
               : traced(provider, endpoint, (params) => value.apply(obj, [params, ...withGuardSignal(args.slice(1))]), args[0], options, true, label);
+        // These send one request for each turn through the client they are given, so they get the recorded one.
+        if (typeof value === "function" && provider === "anthropic" && ANTHROPIC_LOOPS.includes(endpoint))
+          return (...args: any[]) => value.apply(withProperty(obj, "_client", proxy(client, [])), args);
+        // A copy of the client with other settings is recorded like the client itself.
+        if (typeof value === "function" && endpoint === "withOptions")
+          return (...args: any[]) => {
+            const copy = value.apply(obj, args);
+            return wrap(copy, provider, options, provider === "openai" ? providerFromBaseURL(copy?.baseURL) : label);
+          };
         if (typeof value === "function" && allowed.includes(endpoint))
           return (...args: any[]) =>
             traced(provider, endpoint, (params) => value.apply(obj, [params, ...withGuardSignal(args.slice(1))]), args[0], options, true, label, args[1], (obj as Value)._client);

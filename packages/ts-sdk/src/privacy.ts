@@ -27,6 +27,16 @@ export function resolveEnabled(option?: boolean): boolean {
   return !TRUE_VALUES.has((readEnv("UNCOIL_DISABLED") ?? "").trim().toLowerCase());
 }
 
+/** The tool calls that provider wrappers note in metadata, with each call's arguments changed, or left out when `change` returns nothing. */
+export function mapToolArguments(toolCalls: unknown[], change: (args: unknown) => unknown): unknown[] {
+  return toolCalls.map((call) => {
+    if (!call || typeof call !== "object" || !("arguments" in call)) return call;
+    const { arguments: args, ...rest } = call as Record<string, unknown>;
+    const changed = change(args);
+    return changed === undefined ? rest : { ...rest, arguments: changed };
+  });
+}
+
 /** Return the span without message text. Ingestion needs input or output present, so both stay as empty strings. */
 export function stripSpanContent<T extends object>(span: T): T {
   const copy: Record<string, unknown> = { ...span } as Record<string, unknown>;
@@ -34,14 +44,8 @@ export function stripSpanContent<T extends object>(span: T): T {
   delete copy.stackTrace;
   delete copy.attachments;
   const metadata: Record<string, unknown> = { ...(copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {}) };
-  // Provider wrappers record streamed tool calls here; the arguments are model-written content, the names are not.
-  if (Array.isArray(metadata.toolCalls)) {
-    metadata.toolCalls = metadata.toolCalls.map((call) => {
-      if (!call || typeof call !== "object") return call;
-      const { arguments: _arguments, ...rest } = call as Record<string, unknown>;
-      return rest;
-    });
-  }
+  // The arguments are model-written content, the names are not.
+  if (Array.isArray(metadata.toolCalls)) metadata.toolCalls = mapToolArguments(metadata.toolCalls, () => undefined);
   return { ...copy, input: "", output: "", metadata: { ...metadata, contentRecorded: false } } as unknown as T;
 }
 

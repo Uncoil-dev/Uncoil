@@ -7,7 +7,7 @@ import {
   type SpanData,
 } from "../index";
 import type { GuardStep } from "../guard";
-import { withErrorCode } from "../privacy";
+import { mapToolArguments, withErrorCode } from "../privacy";
 /** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
 function randomUUID(): string {
   return globalThis.crypto.randomUUID();
@@ -53,6 +53,8 @@ export function observation(
     context?: ReturnType<typeof currentTraceContext>;
     /** The integration checks and counts this step with the guard itself. */
     ownGuard?: boolean;
+    /** When the step began, for frameworks that only report it later. */
+    startedAt?: number;
   },
 ) {
   const context = scope?.context ?? currentTraceContext(),
@@ -78,7 +80,7 @@ export function observation(
   } catch (stop) {
     if (!scope?.reportOnly) throw stop;
   }
-  const start = Date.now();
+  const start = scope?.startedAt ?? Date.now();
   let ended = false;
   const data: SpanData = {
     runId,
@@ -151,6 +153,7 @@ export function observation(
         );
       }
       data.metadata = { ...withErrorCode(data.metadata, error), cancelled };
+      if (options.captureOutput === false && Array.isArray(data.metadata.toolCalls)) data.metadata.toolCalls = mapToolArguments(data.metadata.toolCalls, () => undefined);
       if (facts.input !== undefined) guardStep.input = facts.input;
       if (scope?.reportOnly && error === undefined && !cancelled) guard?.noteOutran(guardStep.type);
       guard?.afterStep(guardStep, {

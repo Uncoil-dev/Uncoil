@@ -40,6 +40,23 @@ describe("Step.set", () => {
     expect(s.metadata).not.toHaveProperty("ttftMs");
   });
 
+  it.each([
+    [async () => "hi", { spanType: "run_end", output: "hi" }],
+    [async () => { throw new TypeError(""); }, { spanType: "error", errorType: "TypeError", errorMessage: "TypeError" }],
+  ])("ends the run of a step outside any run (%#)", async (work, ending) => {
+    const c = client();
+    await span<unknown>("lone", () => span<unknown>("inner", work, { client: c }), { client: c, input: "q" }).catch(() => {});
+    await flush();
+    const [inner, lone, root] = sent;
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
+    expect([inner.parentSpanId, lone.parentSpanId]).toEqual([lone.spanId, root.spanId]);
+    expect(root).toMatchObject({ ...ending, toolName: "lone", input: "q", costUsd: 0 });
+    expect(root).not.toHaveProperty("parentSpanId");
+    const { spanType: _type, ...facts } = ending;
+    expect(inner).toMatchObject(facts);
+  });
+
   it("drops non-finite or negative numbers, reports bad_number once, and still sends the span", async () => {
     const errors: string[] = [];
     const c = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", onError: (e) => errors.push(e.code) });

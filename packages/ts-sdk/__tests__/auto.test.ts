@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
 import { initTargets } from "../src/integrations/auto";
 import * as sdk from "../src/index";
 import EsmOpenAI from "openai";
@@ -60,6 +65,18 @@ describe("init()", () => {
     uninit();
     await new OpenAI({ apiKey: "fake", fetch: async () => json(completion) }).chat.completions.create({ model: "test-model", messages: [] });
     expect(records).toHaveLength(0);
+  });
+  it("warns when a bundler put it inside the app, where it cannot reach the app's model library", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "uncoil-bundle-"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await build({ configFile: false, logLevel: "silent", build: { ssr: fileURLToPath(new URL("../src/integrations/auto.ts", import.meta.url)), outDir, rollupOptions: { output: { format: "cjs", entryFileNames: "app.cjs" } } } });
+      const app = cjs(join(outDir, "app.cjs"));
+      await app.init({ client: telemetry }).ready;
+      app.uninit();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain('serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"]');
+    } finally { warn.mockRestore(); rmSync(outDir, { recursive: true, force: true }); }
   });
   it("warns once when no supported library is installed, and not when one is found", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

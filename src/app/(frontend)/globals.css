@@ -993,4 +993,5 @@ html,html *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
   @media (min-width: 768px) { .blog-read .markdoc-blog-richtext { font-size: 1.125rem; } }
 }
 
-
+/* The page behind an open dialog stays still. */
+html:has(dialog[data-scroll-lock][open]) { overflow: hidden; }

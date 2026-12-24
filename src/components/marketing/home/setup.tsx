@@ -26,7 +26,7 @@ function ByHand({ start = "ts", code }: { start?: Lang; code?: SetupCode }) {
       <button type="button" onClick={() => copy(id, text)} aria-label={label} className="absolute right-0 top-0 grid size-11 place-items-center bg-[#090909] hover:bg-[#f4d44d] hover:text-black focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
         {done === id ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
       </button>
-      {manual === id && <ManualCopy text={text} onClose={closeManual} className="right-0 top-12" />}
+      {manual === id && <ManualCopy text={text} onClose={closeManual} className="bottom-full right-0 mb-2" />}
     </div>
   );
   return (
@@ -66,6 +66,7 @@ function PromptSummary({ prompt }: { prompt?: string }) {
 /** Opens the whole prompt in a dialog, for anyone who wants to read it before pasting it. */
 function FullPrompt({ prompt }: { prompt: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
   return (
     <>
       <button type="button" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()} className={`mt-2 inline-flex min-h-11 items-center text-[#eceae3]/70 underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-[#f4d44d] ${LABEL}`}>
@@ -75,7 +76,11 @@ function FullPrompt({ prompt }: { prompt: string }) {
         ref={dialog}
         aria-label="The full setup prompt"
         data-lenis-prevent
-        onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+        data-scroll-lock
+        onPointerDown={(e) => {
+          pressedBackdrop.current = e.target === e.currentTarget;
+        }}
+        onClick={(e) => pressedBackdrop.current && e.target === e.currentTarget && e.currentTarget.close()}
         className="m-auto max-h-[80svh] w-[min(46rem,calc(100vw-2.5rem))] overflow-hidden border-2 border-[#eceae3] bg-[#090909] text-[#eceae3] backdrop:bg-black/70 open:flex open:flex-col"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#eceae3]/20 pl-5">
@@ -84,7 +89,7 @@ function FullPrompt({ prompt }: { prompt: string }) {
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
-        <div tabIndex={0} role="region" aria-label="Setup prompt" className="min-h-0 overflow-y-auto p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
+        <div tabIndex={0} role="region" aria-label="Setup prompt" className="min-h-0 overflow-y-auto overscroll-contain p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
           {promptLines(prompt).map(({ num, text }, i) => (
             <p key={i} className={num ? "mt-3 grid grid-cols-[1.5rem_minmax(0,1fr)]" : "mt-3 first:mt-0 empty:hidden"}>
               {num && <span className="text-[#f4d44d]">{num}.</span>}

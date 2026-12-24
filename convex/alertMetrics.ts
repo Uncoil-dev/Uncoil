@@ -1,10 +1,13 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type AlertMetric = Doc<"alertRules">["metric"];
-type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "environment">;
+type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "environment"> & { startedMs?: number };
 export type SpikeRun = { runId: string; costUsd: number; status: string };
 
 const MINUTE = 60_000;
+
+/** The preview checks the same runs thousands of times, so it passes the parsed start time along. */
+const startOf = (run: Run) => run.startedMs ?? Date.parse(run.startedAt);
 
 function percentile95(values: number[]) {
   if (values.length === 0) return 0;
@@ -30,7 +33,7 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
   if (metric === "cost_change_pct") return changePct(runs, "cost_usd", windowMinutes, at, environment);
   const from = at - windowMinutes * MINUTE;
   const scoped = runs.filter((run) => !environment || run.environment === environment);
-  const times = scoped.map((run) => ({ run, t: Date.parse(run.startedAt) })).filter((entry) => Number.isFinite(entry.t) && entry.t <= at);
+  const times = scoped.map((run) => ({ run, t: startOf(run) })).filter((entry) => Number.isFinite(entry.t) && entry.t <= at);
   if (metric === "minutes_without_runs") {
     const latest = times.reduce((max, entry) => Math.max(max, entry.t), 0);
     return latest ? Math.max(0, Math.round((at - latest) / MINUTE)) : windowMinutes;
@@ -41,7 +44,7 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
   if (metric === "failed_runs") return inWindow.filter((run) => run.status === "failed").length;
   if (metric === "cost_usd") return Math.round(inWindow.reduce((sum, run) => sum + (Number.isFinite(run.totalCostUsd) ? run.totalCostUsd : 0), 0) * 100) / 100;
   const seconds = inWindow.flatMap((run) => {
-    const ms = run.finishedAt ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : NaN;
+    const ms = run.finishedAt ? Date.parse(run.finishedAt) - startOf(run) : NaN;
     return Number.isFinite(ms) && ms >= 0 ? [ms / 1000] : [];
   });
   return Math.round(percentile95(seconds) * 10) / 10;
@@ -51,7 +54,7 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
 export function runCountAt(runs: Run[], windowMinutes: number, at: number, environment?: string) {
   const from = at - windowMinutes * MINUTE;
   return runs.filter((run) => {
-    const t = Date.parse(run.startedAt);
+    const t = startOf(run);
     return (!environment || run.environment === environment) && Number.isFinite(t) && t > from && t <= at;
   }).length;
 }
@@ -86,6 +89,52 @@ export function metricSeries(runs: Run[], metric: AlertMetric, windowMinutes: nu
     const at = points > 1 ? now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1) : now;
     return metricAt(runs, metric, windowMinutes, at, environment);
   });
+}
+
+/** After a rule fires it cannot open another alert for this long. */
+export const ALERT_COOLDOWN_MS = 30 * MINUTE;
+/** How often rules are checked (convex/crons.ts). */
+const CHECK_EVERY_MS = 5 * MINUTE;
+
+export type ReplayRule = { metric: AlertMetric; threshold: number; windowMinutes: number; minRuns?: number; environment?: string };
+
+/**
+ * Runs the scheduled check over `from` to `to` as if the rule had existed: same values, floor, firing state and cooldown.
+ * `series` holds the highest value checked in each of `buckets` equal slices, so a short spike is never skipped.
+ * `from` must leave the rule's full lookback of runs before it.
+ */
+export function replayRule(allRuns: Run[], rule: ReplayRule, from: number, to: number, buckets = 84) {
+  const { metric, threshold, windowMinutes, minRuns, environment } = rule;
+  const runs = allRuns
+    .filter((run) => !environment || run.environment === environment)
+    .map((run) => ({ ...run, startedMs: Date.parse(run.startedAt) }))
+    .filter((run) => Number.isFinite(run.startedMs))
+    .sort((a, b) => a.startedMs - b.startedMs);
+  // The scheduled check reads this far back, plus a minute.
+  const lookbackMs = ((isChangeMetric(metric) ? 2 : 1) * windowMinutes + 1) * MINUTE;
+  const series: number[] = from < to ? new Array(buckets).fill(0) : [];
+  let recent: typeof runs = [];
+  let high = 0;
+  let fires = 0;
+  let peak = 0;
+  let firing = false;
+  let lastFiredAt = -Infinity;
+  for (let at = to - Math.floor((to - from) / CHECK_EVERY_MS) * CHECK_EVERY_MS; series.length && at <= to; at += CHECK_EVERY_MS) {
+    while (high < runs.length && runs[high].startedMs <= at) recent.push(runs[high++]);
+    recent = recent.filter((run) => run.startedMs >= at - lookbackMs);
+    const value = metricAt(recent, metric, windowMinutes, at);
+    const over = value > threshold && meetsRunFloor(recent, minRuns, windowMinutes, at);
+    const bucket = Math.min(buckets - 1, Math.floor(((at - from) / (to - from)) * buckets));
+    series[bucket] = Math.max(series[bucket], value);
+    peak = Math.max(peak, value);
+    if (!over) firing = false;
+    else if (!firing && at - lastFiredAt >= ALERT_COOLDOWN_MS) {
+      firing = true;
+      lastFiredAt = at;
+      fires += 1;
+    }
+  }
+  return { series, fires, peak, runs: runs.filter((run) => run.startedMs > from && run.startedMs <= to).length };
 }
 
 export function describeBreach(rule: Pick<Doc<"alertRules">, "name" | "metric" | "threshold" | "windowMinutes">, value: number) {

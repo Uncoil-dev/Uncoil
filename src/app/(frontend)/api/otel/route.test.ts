@@ -181,7 +181,7 @@ test("a root span without an error is stored as run_end", async () => {
     ["child", "llm_call"],
     ["root", "run_end"],
   ]);
-  assert.equal(g.__sent[1].data.createdAt, "2023-11-14T22:13:21.000Z");
+  assert.equal(g.__sent[1].data.createdAt, "2023-11-14T22:13:20.000Z");
 });
 
 test("a root span with status code 2 is stored as error", async () => {

@@ -8,6 +8,7 @@ import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
+import { currentChainId, openChainSteps } from "./integrations/langchain-context";
 import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
@@ -245,19 +246,27 @@ function hasNoAnswer(output: unknown): boolean {
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream; chainId?: string }>();
 
-export function currentRunId() {
-  return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
+/** The innermost step in progress: one of ours, or the LangChain or LangGraph step that was started inside it. */
+function activeStep() {
+  const context = stepContext.getStore();
+  const chainId = currentChainId();
+  const chain = chainId && chainId !== context?.chainId ? openChainSteps.get(chainId) : undefined;
+  return chain ? { ...context, ...chain, chainId } : context;
 }
 
-export function currentTraceContext() { return stepContext.getStore(); }
+export function currentRunId() {
+  return activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
+}
+
+export function currentTraceContext() { return activeStep(); }
 /** The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or pass `signal` to your own calls. */
 export function currentGuard() { return stepContext.getStore()?.guard; }
 export function integrationPayload(value: unknown) { return payload(value); }
 
 export function currentSpanId() {
-  return stepContext.getStore()?.spanId;
+  return activeStep()?.spanId;
 }
 
 export const MAX_PAYLOAD_CHARS = 10_000;
@@ -802,7 +811,7 @@ export class UncoilClient {
     if (!data.runId && currentRunId() === 'unknown') return this.ingestAlone(data);
     if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
 
-    const context = stepContext.getStore();
+    const context = activeStep();
     const spanId = data.spanId || createId();
     if (this.sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
@@ -1164,7 +1173,7 @@ export class UncoilClient {
   }
 
   async orchestrate<T>(options: OrchestrateOptions<T>): Promise<T> {
-    const runId = options.runId || stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID'));
+    const runId = options.runId || activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID'));
     if (runId) return this.callModels(options, runId);
     // Outside a run this call is the whole run, so it gets a root step that ends it as completed or failed.
     return span("orchestrate", () => this.callModels(options, currentRunId()), { client: this, runId: createId(), root: true, input: options.input });
@@ -1175,7 +1184,7 @@ export class UncoilClient {
     const endUserId = options.endUserId ?? this.endUserId;
     const allModels = [model, ...policy.fallbackChain.filter((m) => m !== model)];
     // Only a root step has a trace name. Its end says how the run went, so a failed try inside it is an ordinary failed step.
-    const context = stepContext.getStore();
+    const context = activeStep();
     const rootEndsRun = context?.runId === runId && context.traceName !== undefined;
 
     let lastError: unknown = null;
@@ -1427,7 +1436,7 @@ export function defaultClient() {
  *     const docs = await span("search-docs", (step) => search(query), { type: "tool", input: query });
  */
 export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, options: StepOptions = {}): Promise<T> {
-  const parent = stepContext.getStore();
+  const parent = activeStep();
   const client = options.client ?? parent?.client ?? defaultClient();
   const step = new Step(name, options.type ?? 'span', options.input, options.metadata, (error) => client.report(error));
   const inheritedRun = options.runId || parent?.runId || currentRunId();
@@ -1471,13 +1480,13 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     };
     client.ingest(sent);
     // Sent as the current step, or it would hang from the step it holds.
-    if (ownRunRoot && !endsOwnRun) stepContext.run({ runId, spanId: ownRunRoot }, () => client.ingest({
+    if (ownRunRoot && !endsOwnRun) stepContext.run({ runId, spanId: ownRunRoot, chainId: currentChainId() }, () => client.ingest({
       runId, spanId: ownRunRoot, spanType: failed ? 'error' : 'run_end', toolName: name, traceName: name,
       input: sent.input, output: sent.output, latencyMs: sent.latencyMs, costUsd: 0, createdAt: sent.createdAt,
       errorType: sent.errorType, errorMessage: sent.errorMessage, metadata: { implicitRoot: true },
     }));
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream, chainId: currentChainId() }, async () => {
     if (!options.root) {
       try { countStep(stepLimit); } catch (limitError) {
         // Record why the run stopped before the error unwinds, so the trace shows the cause.

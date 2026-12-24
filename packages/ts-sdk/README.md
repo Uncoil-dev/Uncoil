@@ -451,7 +451,8 @@ export const mastra = new Mastra({
 Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client }` for a custom
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks
-record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. Use either framework model callbacks or a wrapped
+record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. A model call, `span` or
+`toolCall` that your own code makes inside a node is recorded under that node. Use either framework model callbacks or a wrapped
 provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, named after the trace or, without a workflow name, its first agent, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message and its cause, and a trace is a failed run when an agent run failed and none started after it worked. With `traceIncludeSensitiveData: false` the cause is left out. The trace's `groupId` becomes the session, and `user_id` or `end_user_id` in its metadata becomes the user.
 
 Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their `.parse()` and `.stream()` helpers, and
@@ -501,7 +502,7 @@ const nextConfig = {
 export default nextConfig;
 ```
 
-With another bundler, mark the same packages as external. Or wrap your client with `wrapOpenAI` or `wrapAnthropic`, which works in every bundle. Call the function that `init()` returns to switch it off. Use it or the per-framework options below for the same calls, not both. LangChain / LangGraph need `callbacks: [new UncoilLangGraphHandler()]`, and the Vercel AI SDK needs the middleware shown here.
+With another bundler, mark the same packages as external. Or wrap your client with `wrapOpenAI` or `wrapAnthropic`, which works in every bundle. Call the function that `init()` returns to switch it off. Use it or the per-framework options below for the same calls, not both. The LangChain handler is the exception: with `init()` on as well, a LangChain model is still recorded once. LangChain / LangGraph need `callbacks: [new UncoilLangGraphHandler()]`, and the Vercel AI SDK needs the middleware shown here.
 
 ```ts
 import { wrapLanguageModel } from "ai";

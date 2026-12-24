@@ -1,6 +1,7 @@
 import nodeModule, { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import { traced, isInsideWrapped, providerFromBaseURL, withGuardSignal } from "./providers";
+import { calledByChainModel } from "./langchain-context";
 import type { IntegrationOptions } from "./observation";
 
 type Target = { provider: string; endpoint: string; module: string; exportName: string };
@@ -56,7 +57,7 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
   if (typeof original !== "function") return false;
   if (original.__uncoil) return true;
   const patched = function (this: unknown, ...args: any[]) {
-    if (isInsideWrapped()) return original.apply(this, args);
+    if (isInsideWrapped() || calledByChainModel(patched, args[0])) return original.apply(this, args);
     return traced(target.provider, target.endpoint, (params) => original.apply(this, [params, ...withGuardSignal(args.slice(1))]), args[0], options, false, target.provider === "openai" ? providerFromBaseURL((this as any)?._client?.baseURL) : target.provider, args[1], (this as any)?._client);
   };
   (patched as any).__uncoil = true;
@@ -78,7 +79,7 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
  * Call the returned function to switch it off again.
  *
  * For LangChain / LangGraph add `new UncoilLangGraphHandler()` to `callbacks`; for the Vercel AI SDK use
- * `uncoilMiddleware()`. Use these OR `init()` for the same model calls, not both, or they are recorded twice.
+ * `uncoilMiddleware()`. With the LangChain handler, a LangChain model is recorded once even when `init()` is on too.
  */
 export function init(options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
   return initTargets(TARGETS, options);

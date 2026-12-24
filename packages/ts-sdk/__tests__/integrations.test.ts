@@ -269,6 +269,51 @@ describe("real LangGraph callbacks", () => {
   });
 });
 
+describe("the app's own calls inside a LangGraph node", () => {
+  const State = Annotation.Root({ value: Annotation<string>({ reducer: (_, next) => next, default: () => "" }) });
+  const ask = (ai: OpenAI) => ai.chat.completions.create({ model: "test-model", messages: [{ role: "user", content: "hi" }] });
+  const ai = () => new OpenAI({ apiKey: "fake", fetch: async () => json(completion) });
+  const parentOf = (record: any) => records.find((r) => r.runId === record.runId && r.spanId === record.parentSpanId)?.toolName;
+  const named = (name: string) => records.find((r) => r.toolName === name);
+
+  it("records a wrapped call and a span under their own node, also in parallel nodes", async () => {
+    const client = wrapOpenAI(ai(), { client: telemetry });
+    const graph = new StateGraph(State)
+      .addNode("asks", async () => { await ask(client); return {}; })
+      .addNode("looks", async () => { await span("lookup", () => ask(client), { type: "tool", client: telemetry }); return {}; })
+      .addEdge("__start__", "asks").addEdge("__start__", "looks")
+      .compile();
+    await graph.invoke({ value: "x" }, { callbacks: [new UncoilLangGraphHandler({ client: telemetry })] });
+    expect(new Set(records.map((r) => r.runId)).size).toBe(1);
+    expect(records.filter((r) => r.spanType === "run_end")).toHaveLength(1);
+    expect(records.filter((r) => r.spanType === "llm_call").map(parentOf).sort()).toEqual(["asks", "lookup"]);
+    expect(parentOf(named("lookup"))).toBe("looks");
+  });
+
+  it("keeps the graph under an enclosing span and the call under its node", async () => {
+    const client = wrapOpenAI(ai());
+    const graph = new StateGraph(State).addNode("asks", async () => { await ask(client); return {}; }).addEdge("__start__", "asks").compile();
+    await span("outer", async () => {
+      await graph.invoke({ value: "x" }, { callbacks: [new UncoilLangGraphHandler()] });
+      await ask(client);
+    }, { client: telemetry, root: true });
+    expect(new Set(records.map((r) => r.runId)).size).toBe(1);
+    expect(records.filter((r) => r.spanType === "llm_call").map(parentOf)).toEqual(["asks", "outer"]);
+  });
+
+  it("leaves a call outside the graph in a run of its own", async () => {
+    const client = wrapOpenAI(ai(), { client: telemetry });
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    const graph = new StateGraph(State).addNode("waits", async () => { await waiting; return {}; }).addEdge("__start__", "waits").compile();
+    const running = graph.invoke({ value: "x" }, { callbacks: [new UncoilLangGraphHandler({ client: telemetry })] });
+    await ask(client);
+    release();
+    await running;
+    expect(named("openai.test-model").runId).not.toBe(named("waits").runId);
+  });
+});
+
 describe("LangGraph inside a manual root",()=>{it("inherits the enclosing run and parent",async()=>{const handler=new UncoilLangGraphHandler({client:telemetry});await span("outer",()=>{handler.handleChainStart({}, {}, "graph-id");handler.handleChainEnd({},"graph-id");},{client:telemetry,root:true});expect(records).toHaveLength(2);expect(records[0].runId).toBe(records[1].runId);expect(records[0].parentSpanId).toBe(records[1].spanId);expect(records[0].spanType).toBe("agent");});});
 
 describe("Anthropic cache token accounting",()=>{it("includes cache reads/writes in total input while preserving raw usage",async()=>{const usage={input_tokens:8,output_tokens:3,cache_creation_input_tokens:20,cache_read_input_tokens:30};const client=wrapAnthropic(new Anthropic({apiKey:"fake",fetch:async()=>json({id:"msg",type:"message",role:"assistant",model:"test-model",content:[{type:"text",text:"ok"}],stop_reason:"end_turn",stop_sequence:null,usage})}),{client:telemetry});await client.messages.create({model:"test-model",max_tokens:20,messages:[]});expect(records[0].inputTokens).toBe(58);expect(records[0].metadata.usage).toMatchObject(usage);});});

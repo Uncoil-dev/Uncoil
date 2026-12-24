@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 
-import { DEFAULT_REDACTION_RULES, redactCredentials, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
+import { DEFAULT_REDACTION_RULES, redactCredentials, redactForShare, redactPayload, redactRecord, redactCredentialShapes, redactString } from "./redaction.ts";
 
 test("redactCredentials hides more token shapes and whole label values", () => {
   const shapes = [
@@ -176,6 +176,10 @@ test("redactForShare masks bearer tokens and JWTs", () => {
   assert.equal(redactForShare("Authorization: Bearer abc.def-123_xyz=="), "Authorization: Bearer [REDACTED_TOKEN]");
   const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTYifQ", "c2lnbmF0dXJlMTIz"].join(".");
   assert.equal(redactForShare(`t=${jwt}`), "t=[REDACTED_JWT]");
+  // An encrypted token has five parts, and none of them may be left.
+  assert.equal(redactForShare(`Bearer ${jwt}.${"part4"}.${"part5"}`), "Bearer [REDACTED_TOKEN]");
+  // Glued to a name, after another dotted word, and twice in one text.
+  assert.equal(redactForShare(`tool_0_${jwt} a.b-${jwt}, eyJshort.x`), "tool_0_[REDACTED_JWT] a.b-[REDACTED_JWT], eyJshort.x");
 });
 
 test("redactForShare masks PEM private key blocks", () => {
@@ -241,6 +245,8 @@ test("redactForShare handles long adversarial tokens in linear time", () => {
     "x-secret".repeat(125_000),
     `?${"token".repeat(200_000)}`,
     `${"password-".repeat(110_000)} = `,
+    "-eyJ".repeat(250_000),
+    "eyJhbGciOi-".repeat(90_000) + ".",
   ];
   for (const input of inputs) {
     const start = performance.now();
@@ -426,4 +432,155 @@ test("retains ordinary structure and masks leaves at previously supported depths
     }
     assert.deepEqual(redactRecord({ value }), { value: expected });
   }
+});
+
+// Built in pieces so that secret scanners do not take these made-up values for real ones.
+const MADE_UP = "Zq8Lm3Rt7Xw2Kc9" + "Vb4Nj6Hd1Pf5";
+const KEY_START = "-----BEGIN " + "PRIVATE KEY-----";
+const MADE_UP_HEX = "5e1f00d5" + "0123456789abcdef89abcdef";
+const CREDENTIAL_TEXTS: Record<string, string> = {
+  "database password": `postgres://admin:${MADE_UP}@db:5432/app`,
+  "database password before an IP address": `postgres://admin:${MADE_UP}@10.0.0.5/app`,
+  "database password with special characters": `postgres://admin:x$${MADE_UP}!y@db.example.com/app`,
+  "database password with an encoded sign": `mysql://root:p%40${MADE_UP}@db/app`,
+  "database password with an @": `mysql://root:p@${MADE_UP}@db/app`,
+  "password without a user name": `redis://:${MADE_UP}@cache:6379/0`,
+  "bearer token": `curl -H 'Authorization: Bearer ${MADE_UP}'`,
+  "GitHub token": `ghp_${MADE_UP}`,
+  "GitHub token with a long number in it": `ghp_${MADE_UP}4155550100123`,
+  "Slack token": `xoxb-${MADE_UP}`,
+  "database password that starts like a port": `postgres://admin:2024,${MADE_UP}@db/app`,
+  "basic sign-in header inside JSON inside JSON": JSON.stringify(JSON.stringify({ Authorization: `Basic ${MADE_UP}==` })),
+  "Slack app token": `xapp-1-${MADE_UP}`,
+  "basic sign-in header": `Authorization: Basic ${MADE_UP}==`,
+  "Slack webhook": `https://hooks.slack.com/services/T0/B0/${MADE_UP}`,
+  "Google key": `AIza${MADE_UP}${MADE_UP}`,
+  JWT: `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.${MADE_UP}`,
+  "PyPI token": `pypi-AgEIcHlwaS5vcmc${MADE_UP}${MADE_UP}`,
+  "Shopify token": `shpat_${MADE_UP_HEX}`,
+  "DigitalOcean token": `dop_v1_${MADE_UP_HEX}${MADE_UP_HEX}`,
+  "Vault token": `hvs.${MADE_UP}`,
+  "Linear key": `lin_api_${MADE_UP}${MADE_UP}`,
+  "Notion token": `ntn_${MADE_UP}${MADE_UP}`,
+  "Databricks token": `dapi${MADE_UP_HEX}`,
+  "Supabase token": `sbp_${MADE_UP_HEX}0a1b2c3d`,
+  "Tavily key": `tvly-dev-${MADE_UP}`,
+  "Perplexity key": `pplx-${MADE_UP}${MADE_UP}`,
+  "Replicate token": `r8_${MADE_UP}${MADE_UP}`.slice(0, 40),
+  "Figma token": `figd_${MADE_UP}${MADE_UP}`,
+  "Postman key": `PMAK-${MADE_UP_HEX.slice(0, 24)}-${MADE_UP_HEX}0a`,
+  "Resend key": `re_${MADE_UP.slice(0, 8)}_${MADE_UP.slice(8)}Gs3Ty`,
+  "xAI key": `xai-${MADE_UP}${MADE_UP}${MADE_UP}`,
+  "Pinecone key": `pcsk_${MADE_UP}_${MADE_UP}`,
+  "NVIDIA key": `nvapi-${MADE_UP}-${MADE_UP}_${MADE_UP}`,
+  "Cerebras key": `csk-${MADE_UP}${MADE_UP}`,
+  "LangSmith key": `lsv2_pt_${MADE_UP_HEX}_5e1f00d5ab`,
+  "E2B key": `e2b_${MADE_UP_HEX}5e1f00d5`,
+  "Telegram bot token": `https://api.telegram.org/bot123456789:AA${MADE_UP}Gs3Ty8/sendMessage`,
+  "Azure storage key": `AccountName=shop;AccountKey=${MADE_UP}==;EndpointSuffix=core.windows.net`,
+  "AWS secret key": `AWS_SECRET_ACCESS_KEY=${MADE_UP}/a1b2c3d4e5f6`,
+  "X-API-Key header": `{'X-API-Key': '${MADE_UP}'}`,
+  "key in a web address": `401 for url: https://api.example.com/v1?api_key=${MADE_UP}&page=2`,
+  "private key": `${KEY_START}\n${MADE_UP}\n${KEY_START.replace("BEGIN", "END")}`,
+};
+
+for (const [name, text] of Object.entries(CREDENTIAL_TEXTS)) {
+  test(`hides a ${name} in a prompt and in metadata`, () => {
+    for (const stored of [redactString(`Check ${text} please`), redactPayload([{ role: "user", content: `Check ${text} please` }]), JSON.stringify(redactRecord({ note: `Check ${text} please` }))]) {
+      assert.ok(!/Zq8Lm3Rt|Pf5|5e1f00d5/.test(stored), stored);
+      assert.match(stored, /Check [^]* please/);
+    }
+  });
+}
+
+test("credentials stay when a project does not hide keys", () => {
+  assert.equal(redactString(`ghp_${MADE_UP}`, ["ssn"]), `ghp_${MADE_UP}`);
+});
+
+test("text around credentials and text that only looks like one is kept", () => {
+  for (const text of [
+    "postgres://localhost:5432/app and http://localhost:3000/a?b=c",
+    "https://medium.com/@someone and https://example.com?by=@someone",
+    "ssh://git@github.com/acme/app",
+    "The Bearer token is missing, use Bearer authentication",
+    "Bearer tokens are sent in a header, and the bearer of this letter may enter",
+    "Unsupported Bearer format, expected Bearer JWT. token_type: bearer expires_in: 3600",
+    "http://localhost:3000?email=ann@example.com and http://localhost:3000,ann@example.com",
+    "Acme,https://acme.com,ann@acme.com and (see https://acme.com)ann@acme.com",
+    "the xapp-installation-guide page, Authorization: Basic authentication is required",
+    `Paste the ${KEY_START} header first. Then run the build.`,
+    "skipping task-runner, version eyJ, AKIA",
+    "model pplx-70b-online, dapi_client and lin_api_client failed, r8_model, re_ranker_v2, tvly-search",
+    "commit 5e1f00d50123456789abcdef89abcdef01234567, job 12345678:AABB",
+  ]) assert.equal(redactString(text, ["api_key"]), text);
+});
+
+test("JSON stays valid when a private key in it is cut off", () => {
+  const start = `${KEY_START}\n${MADE_UP}`;
+  for (const text of [start, `${KEY_START.replace("PRIVATE", "RSA PRIVATE")}\nProc-Type: 4,ENCRYPTED\n\n${MADE_UP}`, `${start}\\`, `${start}\\\\`, `startsWith("${start}") || "x"`, `"${start}\\"`, `startsWith("${KEY_START}")`]) {
+    const stored = redactPayload({ a: text, nested: JSON.stringify({ text, deeper: JSON.stringify({ text }) }), b: "kept" });
+    assert.ok(!stored.includes("Pf5"), stored);
+    const parsed = JSON.parse(stored);
+    assert.equal(parsed.b, "kept");
+    assert.doesNotThrow(() => JSON.parse(JSON.parse(parsed.nested).deeper), text);
+  }
+});
+
+test("a bearer token without digits is hidden", () => {
+  assert.equal(redactString(`Bearer token-${"Zqx".repeat(8)}`), "Bearer [REDACTED_TOKEN]");
+  assert.equal(redactString("Authorization: Bearer QwErTyUiOpAsDf"), "Authorization: Bearer [REDACTED_TOKEN]");
+});
+
+test("a secret in a web address is hidden when its name looks like a key", () => {
+  const stored = redactString(`https://example.com/a?api_key_2_password=${MADE_UP}&sk_client_secret=${MADE_UP}`);
+  assert.ok(!/Zq8Lm3Rt|Pf5/.test(stored), stored);
+});
+
+test("the same credentials are hidden in error text", () => {
+  for (const [name, text] of Object.entries(CREDENTIAL_TEXTS)) assert.ok(!/Zq8Lm3Rt|Pf5|5e1f00d5/.test(redactCredentialShapes(`failed at ${text} today`)), name);
+});
+
+test("error text keeps everything but the credential", () => {
+  for (const text of [
+    "the x-api-key header is missing, x-api-key: missing-or-invalid-value",
+    "https://example.com/list?page_token=abcdefghijkl&token=short&sort=api_key",
+    "AccountKey=missing, set AWS_SECRET_ACCESS_KEY=your-secret-here",
+    "TypeError at step 12345678:12, password= was empty",
+    "fetch(`/verify-email?token=${newToken}&next=1`) and /oauth?client_secret=[CLIENT_SECRET]",
+    "ApiKeyExpiredError", "API_KEY_INVALID", "sk_client_error", 'violates unique constraint "pk_orders_2024"',
+    'constraint "sk_orders_customer_id_fkey" on "pk_live_orders_table_name"', "SK_CUSTOMERS, sk-learn-pipeline-version-mismatch, task-sk-learn-pipeline-long-name",
+    "at getApiKeyFromHeader (/app/src/lib/api-key-auth-v2.ts:42:11)",
+  ]) assert.equal(redactCredentialShapes(text), text);
+  assert.equal(redactCredentialShapes(`could not reach postgres://admin:${MADE_UP}@db:5432/app, order 4155550100 at 2026-12-24`), "could not reach postgres://[REDACTED_USERINFO]@db:5432/app, order 4155550100 at 2026-12-24");
+});
+
+test("long text made of credential starts is cleaned in time that grows with its length", () => {
+  for (const unit of ["-eyJaaaaaaaa", "a://b:", "a://", "Bearer ", KEY_START, `${KEY_START}aaaaaaaaaaaaaaaa"`, KEY_START + "\\".repeat(500), "-sk-ant-aa", "SG.aaaaaaaaaaaaaaaaa", "hooks.slack.com/", "pypi-", "hvs.", "tvly-", "12345678:AA", "x-api-key:", "x-api-key: a", "?token=", "AccountKey=", "aws_secret_access_key=", "re_a1", `${KEY_START}\nProc-Type: `]) {
+    const took = (length: number) => { const text = unit.repeat(Math.ceil(length / unit.length)); const start = performance.now(); redactCredentialShapes(text); return performance.now() - start; };
+    took(100_000);
+    assert.ok(took(1_000_000) < 1_500, unit);
+  }
+});
+
+test("a private key that is cut off is hidden and the text after it is kept", () => {
+  const line = `${MADE_UP}/${MADE_UP}+x`;
+  for (const [text, stored] of [
+    [`${KEY_START}\n${line}\n${line}...\nThe other 3 files are fine.`, "[REDACTED_PRIVATE_KEY]...\nThe other 3 files are fine."],
+    [`+${KEY_START}\r\n+${line}\r\nrest of the diff`, "+[REDACTED_PRIVATE_KEY]\r\nrest of the diff"],
+    [`     1\t${KEY_START}\n     2\t${line}\n     3\t${line}`, "     1\t[REDACTED_PRIVATE_KEY]"],
+    [`     1→${KEY_START}\n     2→${line}\n     3→all done`, "     1→[REDACTED_PRIVATE_KEY]\n     3→all done"],
+  ]) assert.equal(redactString(text, ["api_key"]), stored);
+  const listing = `a.pem:${KEY_START}\nconfig/production/server.pem: a certificate\n214 orders were checked`;
+  assert.equal(redactString(listing, ["api_key"]), listing);
+});
+
+test("a key with a fixed start is hidden when it has no digits", () => {
+  const letters = "QwErTyUiOpAsDfGhJk" + "LzXcVbNmQwErTyUiOp";
+  // Hugging Face tokens are letters only. Shorter keys of other makers have no digit now and then.
+  for (const key of [`hf_${letters.slice(0, 34)}`, `glpat-${letters.slice(0, 20)}`, `AKIA${letters.slice(0, 16).toUpperCase()}`, `rk_live_${letters.slice(0, 24)}`]) {
+    for (const stored of [redactString(`401 for ${key}, retry`), redactCredentialShapes(`401 for ${key}, retry`)]) {
+      assert.match(stored, /^401 for \[REDACTED_[A-Z_]+\], retry$/);
+    }
+  }
+  assert.equal(redactCredentialShapes("sk-learn-pipeline-version failed"), "sk-learn-pipeline-version failed");
 });

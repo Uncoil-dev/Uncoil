@@ -15,7 +15,7 @@ import { listPricesAt } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, redactCredentialShapes, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
@@ -594,6 +594,11 @@ async function handlePost(request: NextRequest) {
   const now = Date.now();
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
+  // Some exporters send a number or an object here, and one such step must not stop the others in the request.
+  const cleanError = (value: unknown) => {
+    const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+    return redactionEnabled && redactionRules.includes("api_key") ? redactCredentialShapes(text) : text;
+  };
 
   // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
   const keyUse = await recordKeyUse(
@@ -678,13 +683,13 @@ async function handlePost(request: NextRequest) {
           outputTokens,
           ttftMs: attrs.ttftMs ?? Number(attrs.metadata.ttftMs ?? 0),
           retryCount: attrs.retryCount ?? Number(attrs.metadata.retryCount ?? 0),
-          errorType: isErrorSpan ? exception?.type || "otel_error" : "",
-          errorMessage: isErrorSpan ? errorText : "",
+          errorType: isErrorSpan ? cleanError(exception?.type || "otel_error") : "",
+          errorMessage: isErrorSpan ? cleanError(errorText) : "",
           isStreamChunk: attrs.isStreamChunk ?? false,
           streamSequence: attrs.streamSequence ?? 0,
           streamFinal: attrs.streamFinal ?? true,
           payloadFormat: attrs.payloadFormat ?? "json",
-          stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
+          stackTrace: cleanError(attrs.stackTrace ?? exception?.stacktrace ?? ""),
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
           // Every step is stamped with its start; the run's finish time is start plus latency. A run id set by the

@@ -99,7 +99,7 @@ async function handle(request: NextRequest, { params }: Context) {
         costUsd: gatewayCostUsd(usage, project.modelPrices, suggestedPricesAt(started)),
         ...(stream ? { ttftMs: firstByteMs } : {}),
         ...(ok ? {} : { errorType: `http_${upstream.status}`, errorMessage: clip(raw).slice(0, 2_000) }),
-        metadata: { gateway: provider, status: upstream.status, cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens },
+        metadata: { gateway: provider, status: upstream.status, cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens, ...(usage.fast || usage.cacheWriteLongTokens ? { usage: { ...(usage.fast ? { speed: "fast" } : {}), cache_creation: { ephemeral_1h_input_tokens: usage.cacheWriteLongTokens ?? 0 } } } : {}) },
       });
       if (ok) await ingestSpan(key, { ...common, spanId: rootId, spanType: "run_end", input: traceName, output: usage.model || provider });
     } catch (error) {

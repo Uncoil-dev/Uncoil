@@ -1,11 +1,15 @@
 /** Model prices a project defines for itself, and the maths that turns tokens into dollars. Pure, so ingest and the settings page share it. */
 
+/** Some models cost more when one call's prompt is over a size. The whole call is then charged at these multiples of the normal rates. */
+export type LongPrompt = { over: number; input: number; output: number };
+
 /**
  * Prices in US dollars per million tokens. Cache prices are optional: without one, cached input tokens cost the normal input
  * price. cacheWriteLongPerM is for writes kept longer than the default (12 hours at OpenAI, 1 hour at Anthropic); without it
- * they cost the normal cache write price.
+ * they cost the normal cache write price. longPrompt and fastMode (what a call in fast mode multiplies every rate by) are set
+ * only on the built-in list prices: a price a project saved is one rate for every call.
  */
-export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number; cacheWriteLongPerM?: number; note?: string };
+export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number; cacheWriteLongPerM?: number; longPrompt?: LongPrompt; fastMode?: number; note?: string };
 
 /**
  * Input tokens a provider served from (read) or wrote to (write) its prompt cache. Both are part of the step's input tokens.
@@ -21,6 +25,49 @@ export function cacheWritePrices(model: string, inputPerM: number): Pick<ModelPr
   if (model.startsWith("claude-")) return { cacheWritePerM: inputPerM * 1.25, cacheWriteLongPerM: inputPerM * 2 };
   if (/^gpt-(?:5\.[6-9]|[6-9])/.test(model)) return { cacheWritePerM: inputPerM * 1.25, cacheWriteLongPerM: inputPerM * 2.5 };
   return {};
+}
+
+/**
+ * Long prompt rates the providers publish. The size counts every prompt token, cached ones included, and the higher rate
+ * covers the whole call: input, cache reads, cache writes and output. xAI's starts at 200,000 tokens, the others above their limit.
+ */
+export function longPromptRates(model: string): Pick<ModelPrice, "longPrompt"> {
+  if (model === "claude-haiku-5-5") return { longPrompt: { over: 100_000, input: 5, output: 5 } };
+  if (/^gpt-(?:6(?:\.\d)?-(?:astra|sol|terra|luna)|5\.6(?:-(?:sol|terra|luna|cyber))?|5\.5(?:-pro)?|5\.4(?:-pro)?)$/.test(model)) return { longPrompt: { over: 272_000, input: 2, output: 1.5 } };
+  if (model === "gemini-3.1-pro-preview" || model === "gemini-2.5-pro") return { longPrompt: { over: 200_000, input: 2, output: 1.5 } };
+  if (/^grok-4\.[3567]$/.test(model)) return { longPrompt: { over: 199_999, input: 2, output: 2 } };
+  return {};
+}
+
+/** Claude models with a published fast mode price. It is twice every normal rate, cached tokens included. */
+export function fastModeRates(model: string): Pick<ModelPrice, "fastMode"> {
+  return /^claude-(?:(?:fable|mythos)-5-2|opus-5(?:-[56])?)$/.test(model) ? { fastMode: 2 } : {};
+}
+
+/** Whether Anthropic ran the call in fast mode. Its usage says so, and the SDKs and the Claude Code plugin keep it in metadata.usage. */
+export function isFastMode(metadata: unknown): boolean {
+  return pick(metadata, "usage", "speed") === "fast";
+}
+
+/** What to multiply the normal input and output rates by for one call with a prompt of this many tokens. */
+export function longPromptFactors(longPrompt: LongPrompt | undefined, promptTokens: number): { input: number; output: number } {
+  return longPrompt && promptTokens > longPrompt.over ? longPrompt : { input: 1, output: 1 };
+}
+
+/**
+ * Some steps add up the tokens of several model calls, so only the steps of a single call can get a long prompt rate.
+ * The Codex integrations send a whole turn as one model step, Mastra sends every step of a generation as one, and a row of an
+ * imported usage CSV can be a whole day. OpenTelemetry steps name their operation, which tells an agent or a generation from
+ * a call. A run's closing step counts as one call when it carries that call's own usage.
+ */
+export function isOneModelCall({ spanType, tags, metadata }: { spanType?: string; tags?: string[]; metadata?: unknown }): boolean {
+  if (tags?.includes("codex") || pick(metadata, "provider") === "mastra" || pick(metadata, "source") === "usage-csv") return false;
+  const aiSdkOperation = pick(metadata, "ai.operationId");
+  if (aiSdkOperation) return /\.do(?:Generate|Stream)$/.test(String(aiSdkOperation));
+  const operation = pick(metadata, "gen_ai.operation.name");
+  if (operation) return ["chat", "text_completion", "generate_content"].includes(String(operation));
+  const type = pick(metadata, "otelSpanType") ?? spanType;
+  return type === "llm_call" || type === "error" || pick(metadata, "usage") !== undefined;
 }
 
 export const MAX_MODEL_PRICES = 100;
@@ -84,7 +131,7 @@ export const SUGGESTED_PRICES: ModelPrice[] = [
   { pattern: "gemini-3.8-flash", inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, note: "Launch price until 31 December 2026" },
   { pattern: "gemini-3.5-flash-lite", inputPerM: 0.3, outputPerM: 2.5, cacheReadPerM: 0.03 },
   { pattern: "gemini-2.5-flash-lite", inputPerM: 0.1, outputPerM: 0.4, cacheReadPerM: 0.01 },
-].map((price) => ({ ...price, ...cacheWritePrices(price.pattern, price.inputPerM) }));
+].map((price) => ({ ...price, ...cacheWritePrices(price.pattern, price.inputPerM), ...longPromptRates(price.pattern), ...fastModeRates(price.pattern) }));
 
 /** Announced changes to the suggested prices. Google gives no time zone, so the change starts when the Gemini API's day does: midnight Pacific. */
 const SUGGESTED_CHANGES = [{ pattern: "gemini-3.8-flash", from: Date.parse("2027-01-01T00:00:00-08:00"), inputPerM: 1.5, outputPerM: 7.5, cacheReadPerM: 0.15 }];
@@ -228,8 +275,10 @@ const count = (value: unknown) => {
 /**
  * Cached input tokens are priced at the cache rates and the rest at the input rate. Most sources count cached tokens inside
  * inputTokens; when the cache counts are larger than inputTokens, the source counted them apart, so they are added on top.
+ * oneCall says the tokens belong to a single model call. Only then can the long prompt rate apply: tokens added up over
+ * several calls say nothing about the size of any one prompt. fast says the call ran in fast mode.
  */
-export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number, cache?: CacheTokens) {
+export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number, cache?: CacheTokens, oneCall = false, fast = false) {
   const output = count(outputTokens);
   const read = count(cache?.read);
   const write = count(cache?.write);
@@ -237,7 +286,9 @@ export function costFromTokens(price: ModelPrice, inputTokens: number, outputTok
   const writePerM = price.cacheWritePerM ?? price.inputPerM;
   const reported = count(inputTokens);
   const input = read + write > reported ? reported + read + write : reported;
-  return ((input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + (write - writeLong) * writePerM + writeLong * (price.cacheWriteLongPerM ?? writePerM) + output * price.outputPerM) / 1_000_000;
+  const long = longPromptFactors(oneCall ? price.longPrompt : undefined, input);
+  const inputCost = (input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + (write - writeLong) * writePerM + writeLong * (price.cacheWriteLongPerM ?? writePerM);
+  return ((inputCost * long.input + output * price.outputPerM * long.output) * (fast ? price.fastMode ?? 1 : 1)) / 1_000_000;
 }
 
 const pick = (source: unknown, ...path: string[]): unknown =>
@@ -291,6 +342,8 @@ export type CostSource = "reported" | "project" | "list" | "none" | "unpriced";
 /**
  * Like resolveCostUsd, and also says where the cost came from. Order: a positive reported cost, a zero the caller marked
  * as known (costKnown, e.g. a local model), the project's own prices, then public list prices, then 0.
+ * Set oneCall when the tokens belong to a single model call, so a long prompt gets the provider's higher rate. Set fast for a
+ * call in fast mode: a listed model without a fast mode price has no known price then.
  */
 export function resolveCost(
   reported: number | undefined,
@@ -301,14 +354,16 @@ export function resolveCost(
   listPrices: ModelPrice[],
   reportedKnown = false,
   cache?: CacheTokens,
+  oneCall = false,
+  fast = false,
 ): { costUsd: number; source: CostSource } {
   if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) return { costUsd: reported, source: "reported" };
   if (reportedKnown && reported === 0) return { costUsd: 0, source: "reported" };
   if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: "none" };
   const own = findPrice(modelId, projectPrices);
-  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache), source: "project" };
+  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache, oneCall), source: "project" };
   const list = findListPrice(modelId, listPrices);
-  if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens, cache), source: "list" };
+  if (list && (!fast || list.fastMode)) return { costUsd: costFromTokens(list, inputTokens, outputTokens, cache, oneCall, fast), source: "list" };
   return { costUsd: 0, source: "unpriced" };
 }
 

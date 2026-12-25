@@ -384,6 +384,7 @@ def test_google_genai_records_content_objects_as_plain_dicts():
         text: Optional[str] = None
         inline_data: Optional[Blob] = None
         thought: Optional[bool] = None
+        thought_signature: Optional[bytes] = None
 
     class Content(BaseModel):
         role: Optional[str] = None
@@ -403,8 +404,21 @@ def test_google_genai_records_content_objects_as_plain_dicts():
     # The objects handed to Google are unchanged.
     assert contents[0].parts[1].inline_data.data == png
 
+    # Non-image bytes are replaced, not base64-encoded, wherever they appear.
+    pdf = b'%PDF-1.4 fake'
+    signature = b'signature-bytes'
+    client.models.generate_content(
+        model='gemini-test',
+        contents=[Content(role='user', parts=[
+            Part(inline_data=Blob(mime_type='application/pdf', data=pdf),
+                 thought_signature=signature)])])
+    assert json.loads(llms(recorder)[1]['input']) == [dict(role='user', parts=[
+        dict(inline_data=dict(mime_type='application/pdf',
+                              data=f'[{len(pdf)} bytes not sent]'),
+             thought_signature=f'[{len(signature)} bytes not sent]')])]
+
     # A plain string and a list of dicts are recorded as before.
     client.models.generate_content(model='gemini-test', contents='hello')
-    assert llms(recorder)[1]['input'] == 'hello'
+    assert llms(recorder)[2]['input'] == 'hello'
     client.models.generate_content(model='gemini-test', contents=[dict(role='user', parts=[dict(text='hi')])])
-    assert json.loads(llms(recorder)[2]['input']) == [dict(role='user', parts=[dict(text='hi')])]
+    assert json.loads(llms(recorder)[3]['input']) == [dict(role='user', parts=[dict(text='hi')])]

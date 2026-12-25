@@ -14,7 +14,7 @@ const STAGES = [
   { name: "Grouped", tags: ["one line per error", "ids ignored", "biggest first"] },
   { name: "Alert", tags: ["Slack, email", "or a webhook", "sent once"] },
   { name: "You fix it", tags: ["open the run", "ask why", "change one step"] },
-  { name: "All clear", tags: ["rate drops", "one message", "group closes"] },
+  { name: "All clear", tags: ["failures drop", "one message", "group closes"] },
 ] as const;
 
 const TRACING = "/images/product-screens/tracing-2.webp";
@@ -27,8 +27,8 @@ function Slack({ clear = false }: { clear?: boolean }) {
   return (
     <div className="w-[min(100%,22rem)] border-2 border-[#090909] bg-[#eceae3] p-4 text-[#090909] shadow-[8px_8px_0_0_#f4d44d]">
       <p className="font-mono text-[12px] text-black/55">#support-ops · Uncoil</p>
-      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Error rate above 8%" : "Alert: Error rate above 8%"}</p>
-      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "1.2% of runs failed in the last 15 minutes." : "9.4% of runs failed in production."}</p>
+      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Failed runs above 5" : "Alert: Failed runs above 5"}</p>
+      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "1 failed run in the last hour (limit 5)." : "9 failed runs in the last hour (limit 5)."}</p>
     </div>
   );
 }
@@ -65,9 +65,9 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
     body: <Shot src={ASK} w={2000} h={814} crop={{ x: 0, y: 0, w: 2000, h: 814 }} mark={{ x: 1098, y: 382, w: 874, h: 312 }} alt="A failed run: the lookup_order step is marked and Ask AI says it was the first thing to fail." />,
   },
   {
-    at: "02:41",
+    at: "03:21",
     title: "One more message when it clears",
-    text: "When the rate drops back, the alert resolves and says so. Not one message per run.",
+    text: "When failures drop back, the alert resolves and says so. Not one message per run.",
     body: (
       <div className="relative pb-10">
         <Shot src={ALERTS} w={2000} h={952} crop={{ x: 0, y: 466, w: 2000, h: 270 }} mark={{ x: 28, y: 624, w: 1944, h: 55 }} alt="Recent alerts: when each rule fired, when it resolved, and what happened." />

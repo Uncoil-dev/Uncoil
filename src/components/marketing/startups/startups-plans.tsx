@@ -21,7 +21,7 @@ const VIEWS: readonly ReactNode[] = [
     </div>
   </div>,
   <div key="features" className="relative">
-    <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 108, w: 1948, h: 332 }} mark={{ x: 1330, y: 216, w: 400, h: 218 }} alt="Alert rules that send to Slack, email and a webhook." className="border-2 border-[#eceae3]/25" />
+    <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 108, w: 1948, h: 332 }} mark={{ x: 1268, y: 216, w: 400, h: 218 }} alt="Alert rules that send to Slack, email and a webhook." className="border-2 border-[#eceae3]/25" />
     <div className={FRONT}>
       <Shot src={ASK} w={2000} h={814} crop={{ x: 1072, y: 280, w: 928, h: 420 }} mark={{ x: 1098, y: 382, w: 874, h: 312 }} alt="Ask AI on a failed run: it names lookup_order as the first step to fail." />
     </div>

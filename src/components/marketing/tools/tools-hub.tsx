@@ -35,7 +35,7 @@ const SCREENS: Record<ToolEntry["group"], { src: string; w: number; h: number; a
   Debug: { src: "/images/product-screens/tracing-2.webp", w: 2000, h: 985, alt: "Uncoil Tracing page listing agent runs with failed runs marked", name: "Tracing" },
   Cost: { src: "/images/product-screens/costs-2.webp", w: 2000, h: 1101, alt: "Uncoil Costs page with spend per model and per day", name: "Costs" },
   Build: { src: "/images/product-screens/trace-2.webp", w: 2000, h: 958, alt: "Uncoil trace view showing every step of one agent run", name: "Trace view" },
-  Live: { src: "/images/product-screens/alerts-2.webp", w: 2000, h: 952, alt: "Uncoil Alerts page with error rate and cost alerts", name: "Alerts" },
+  Live: { src: "/images/product-screens/alerts-2.webp", w: 2000, h: 952, alt: "Uncoil Alerts page with failed run and cost alerts", name: "Alerts" },
 };
 
 export function tilesFor(list: readonly ToolEntry[]): Tile[] {

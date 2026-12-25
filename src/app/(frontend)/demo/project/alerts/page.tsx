@@ -12,7 +12,7 @@ export default function DemoAlertsPage() {
   const now = demoNow();
   const rules = [
     { name: "Failing steps", rule: "failed steps > 5 in 1 hour", channel: "Slack #support-ops", status: "ok", href: tracingLink("toolName=issue_refund&status=error&range=30d") },
-    { name: "Failed runs above 5", rule: "failed runs > 5 in 1 hour, production", channel: "Email · on-call", status: "ok", href: tracingLink("status=error&environment=production&range=7d") },
+    { name: "Failed runs above 5", rule: "failed runs > 5 in 1 hour, production", channel: "Slack #support-ops, email", status: "ok", href: tracingLink("status=error&environment=production&range=7d") },
     { name: "Slow answers", rule: "p95 latency > 12 s over 1 hour", channel: "Email · on-call", status: "ok", href: tracingLink("range=24h&sort=latency&dir=desc") },
     { name: "Daily spend over $12", rule: "total cost > $12 per day", channel: "Webhook · finance", status: "ok", href: "/demo/project/costs" },
   ];

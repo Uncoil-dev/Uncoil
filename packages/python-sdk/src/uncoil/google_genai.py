@@ -46,10 +46,13 @@ def _record(obs, value):
 def _plain(value):
     """Plain data for the trace: model objects become dicts without empty fields, image bytes become base64 text."""
     if isinstance(value, (bytes, bytearray)):
-        return base64.b64encode(bytes(value)).decode("ascii")
+        return f"[{len(value)} bytes not sent]"
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     if isinstance(value, dict):
+        mime = value.get("mime_type") or value.get("mimeType")
+        if isinstance(value.get("data"), (bytes, bytearray)) and isinstance(mime, str) and mime.lower().startswith("image/"):
+            value = {**value, "data": base64.b64encode(bytes(value["data"])).decode("ascii")}
         return {key: _plain(item) for key, item in value.items()}
     dump = getattr(value, "model_dump", None)
     if callable(dump):
@@ -63,7 +66,7 @@ def _plain(value):
         except Exception:
             return value
         if isinstance(dumped, dict):
-            return {key: _plain(item) for key, item in dumped.items() if item is not None and item != [] and item != {}}
+            return _plain({key: item for key, item in dumped.items() if item is not None and item != [] and item != {}})
         return _plain(dumped)
     return value
 

@@ -187,9 +187,11 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
     def redact(text: str) -> str:
         if pii:
             text = redact_numeric_parts(text, lambda part: _CARD_GROUPS.sub(_card, _CARD_NUMBER.sub(_card, part)))
-            text = _PII_PATTERNS[0].sub(replacement, text)
+            if "@" in text:  # the email rules are slow on a long word, such as an encoded file
+                text = _PII_PATTERNS[0].sub(replacement, text)
             text = redact_numeric_parts(text, lambda part: _PII_PATTERNS[1].sub(replacement, part))
-            text = _MORE_EMAILS.sub(replacement, text)
+            if "@" in text:
+                text = _MORE_EMAILS.sub(replacement, text)
             text = redact_numeric_parts(text, lambda part: _MORE_PHONES.sub(replacement, part))
             text = redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
         text = own_rules(text)

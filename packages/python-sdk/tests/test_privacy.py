@@ -329,6 +329,13 @@ def test_common_provider_token_formats_are_masked_in_free_text():
     assert all(token not in masked for token in tokens) and masked.startswith("deploy with")
 
 
+@pytest.mark.parametrize("start", ["Bearer ", "sk-", "sk_", "pk-", "pk_", "rk-", "rk_", "eyJ", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "AKIA", "xoxb-", "AIza", "npm_"])
+def test_every_kind_of_key_is_masked_after_a_line_break(start):
+    from uncoil import _payload
+    rest = {"eyJ": ".".join(["a1B2c3D4"] * 3), "AKIA": "A1B2" * 4, "AIza": "a1B2c" * 7}.get(start, "a1B2" * 9)
+    assert _payload([{"content": "the key\n" + start + rest}]) == '[{"content": "the key\\n[redacted]"}]'
+
+
 # Fixtures are assembled at runtime so the repository secret scanner does not flag them.
 # The Slack format allows a trailing hyphen but not an underscore.
 _TOKENS_ENDING_IN_SEPARATOR = [

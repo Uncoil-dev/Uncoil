@@ -62,6 +62,12 @@ test("a paid project's cost cap is returned by the check, and removing it leaves
   expect((await t.query(api.guardHalts.check, { apiKeyHash: "mine" }))?.maxCostUsd).toBeNull();
 });
 
+test("a paid project whose payment is late can still set a cost cap with its key", async () => {
+  const t = await setup();
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Late", clerkOrgId: "org4", clerkUserId: "late", apiKeyHash: "late", apiKeyStatus: "active", planTier: "pro", pastDueSince: Date.now() - 30 * 24 * 60 * 60_000 }));
+  expect(await t.mutation(api.guardHalts.setCap, { apiKeyHash: "late", maxCostUsd: 2 })).toEqual({ maxCostUsd: 2 });
+});
+
 test("a Free project cannot set a cost cap but can always remove one", async () => {
   const t = await setup();
   expect(await t.mutation(api.guardHalts.setCap, { apiKeyHash: "other", maxCostUsd: 1 })).toEqual({ upgradeRequired: true });

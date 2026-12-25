@@ -1,7 +1,7 @@
 import { api } from "convex/_generated/api";
 import { notFound, redirect } from "next/navigation";
 import { fetchAuthQuery } from "@/lib/auth-server";
-import { DASHBOARD_ADMIN_EMAILS } from "@/lib/admin-access";
+import { builtInAdminEmails } from "convex/adminAccess";
 
 function values(name: string) {
   return new Set(
@@ -10,6 +10,14 @@ function values(name: string) {
       .map((value) => value.trim())
       .filter(Boolean),
   );
+}
+
+async function emailConfirmed() {
+  try {
+    return (await fetchAuthQuery(api.auth.isEmailConfirmed, {})) === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function getLibraryAccess() {
@@ -33,7 +41,7 @@ export async function getLibraryAccess() {
     ...values("UNCOIL_LIBRARY_USER_IDS"),
   ]);
   const allowedEmails = new Set([
-    ...DASHBOARD_ADMIN_EMAILS,
+    ...builtInAdminEmails(),
     ...values("UNCOIL_LIBRARY_ADMIN_EMAILS"),
   ]);
   const accessConfigured =
@@ -41,7 +49,8 @@ export async function getLibraryAccess() {
     allowedUsers.size > 0 ||
     allowedEmails.size > 0;
   const approvedOrganization = orgId ? allowedOrganizations.has(orgId) : false;
-  const emailAuthorized = typeof identity.email === "string" && allowedEmails.has(identity.email.toLowerCase());
+  // Anyone can type an address at sign-up, so a listed address counts only once its owner has confirmed it.
+  const emailAuthorized = typeof identity.email === "string" && allowedEmails.has(identity.email.toLowerCase()) && (await emailConfirmed());
   const authorized =
     allowedUsers.has(userId) ||
     emailAuthorized ||

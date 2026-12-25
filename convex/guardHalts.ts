@@ -121,7 +121,7 @@ export const setCap = mutation({
       return { maxCostUsd: null };
     }
     if (!(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) throw new Error("The cap must be a number above 0.");
-    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
+    if (projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
     await saveCap(ctx, project, API_KEY, maxCostUsd);
     return { maxCostUsd };
   },

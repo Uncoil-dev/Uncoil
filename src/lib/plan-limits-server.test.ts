@@ -46,6 +46,7 @@ const stubs: Record<string, string> = {
 };
 const real: Record<string, string> = {
   "@/lib/plan-limits": new URL("./plan-limits.ts", import.meta.url).href,
+  "@/lib/self-hosted": new URL("./self-hosted.ts", import.meta.url).href,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};

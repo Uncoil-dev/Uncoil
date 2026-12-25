@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, components } from "./_generated/api";
+import authSchema from "./betterAuth/schema";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { isAllowedAdminEmail } from "./adminAccess";
@@ -10,6 +11,64 @@ import { ADMIN_TABS, attentionItems, followUpLists } from "./adminAttention";
 import { CAP, loadCustomerData } from "./adminCustomers";
 
 const modules = import.meta.glob("./**/*.ts");
+
+const site = (SITE_URL?: string, NEXT_PUBLIC_SITE_URL?: string) => { vi.stubEnv("SITE_URL", SITE_URL); vi.stubEnv("NEXT_PUBLIC_SITE_URL", NEXT_PUBLIC_SITE_URL); };
+beforeEach(() => site("https://eu.cloud.uncoil.dev"));
+afterEach(() => vi.unstubAllEnvs());
+
+const UNCOIL_ADMINS = ["admin@uncoil.dev", "kristoffer.bon@gmail.com", "kristofferbon@gmail.com"];
+
+/** What the backend answers for an account with this email. */
+async function adminAccess(email: string, emailVerified = true) {
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const user = (await t.mutation(components.betterAuth.adapter.create, { input: { model: "user", data: { name: email, email, emailVerified, createdAt: now, updatedAt: now } } as never })) as { _id: string };
+  return (await t.withIdentity({ subject: user._id, email }).query(api.admin.access, {})).allowed;
+}
+
+describe("who is an admin on which copy", () => {
+  test.each([["https://eu.cloud.uncoil.dev", undefined], ["https://www.uncoil.dev", undefined], ["https://eu.cloud.uncoil.dev", "https://eu.cloud.uncoil.dev"]])("Uncoil's cloud at %s keeps its own admins, confirmed ones only", async (a, b) => {
+    site(a, b);
+    for (const email of UNCOIL_ADMINS) {
+      expect(await adminAccess(email), email).toBe(true);
+      expect(await adminAccess(email, false), email).toBe(false);
+    }
+    expect(await adminAccess("someone@acme.example")).toBe(false);
+  });
+
+  test.each([
+    ["its own address", "https://traces.acme.example", undefined],
+    ["no address", undefined, undefined],
+    ["a blank address", " ", undefined],
+    ["an address that is not a URL", "eu.cloud.uncoil.dev", undefined],
+    ["one address of its own and one of Uncoil's", "https://traces.acme.example", "https://eu.cloud.uncoil.dev"],
+    ["a lookalike address", "https://uncoil.dev.acme.example", undefined],
+  ])("a copy with %s has no admin until its owner names one", async (_name, a, b) => {
+    site(a, b);
+    for (const setting of [undefined, "", " , ,"]) {
+      vi.stubEnv("UNCOIL_LIBRARY_ADMIN_EMAILS", setting);
+      vi.stubEnv("UNCOIL_ADMIN_USER_IDS", setting);
+      for (const email of [...UNCOIL_ADMINS, "owner@acme.example"]) expect(await adminAccess(email), `${email} with ${JSON.stringify(setting)}`).toBe(false);
+    }
+    vi.stubEnv("UNCOIL_LIBRARY_ADMIN_EMAILS", "owner@acme.example");
+    expect(await adminAccess("owner@acme.example")).toBe(true);
+    expect(await adminAccess("owner@acme.example", false)).toBe(false);
+    for (const email of UNCOIL_ADMINS) expect(await adminAccess(email), email).toBe(false);
+  });
+});
+
+test("only the account's own confirmed email counts as confirmed", async () => {
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const add = async (email: string, emailVerified: boolean) => ((await t.mutation(components.betterAuth.adapter.create, { input: { model: "user", data: { name: email, email, emailVerified, createdAt: now, updatedAt: now } } as never })) as { _id: string })._id;
+  const confirmed = await add("a@acme.example", true);
+  const unconfirmed = await add("b@acme.example", false);
+  expect(await t.withIdentity({ subject: confirmed }).query(api.auth.isEmailConfirmed, {})).toBe(true);
+  expect(await t.withIdentity({ subject: unconfirmed, email: "a@acme.example" }).query(api.auth.isEmailConfirmed, {})).toBe(false);
+  expect(await t.query(api.auth.isEmailConfirmed, {})).toBe(false);
+});
 
 test("only the exact admin list passes the admin rule", () => {
   for (const ok of ["admin@uncoil.dev", "Admin@Uncoil.dev", " admin@uncoil.dev ", "kristoffer.bon@gmail.com", "kristofferbon@gmail.com"]) {

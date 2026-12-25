@@ -22,7 +22,6 @@
     "test:coding-agents-sql": "vitest run src/lib/coding-agents.integration.test.ts",
     "test:run-labels-sql": "vitest run src/lib/run-labels.integration.test.ts",
     "test:versions-sql": "vitest run src/lib/prompt-versions.integration.test.ts",
-    "test:overview-sql": "vitest run src/lib/projects-overview.integration.test.ts",
     "test:ask-ai": "node --test --experimental-strip-types src/lib/ask-ai.test.ts src/lib/openai-chat.test.ts src/lib/llm-chain.test.ts src/lib/llm-trace.test.ts src/lib/site-assistant.test.ts src/lib/assistant.test.ts",
     "test:activation": "node scripts/activation-contract.test.mjs",
     "test:seo": "node --test scripts/seo-contract.test.mjs scripts/indexnow.test.mjs",

@@ -374,6 +374,18 @@ describe("formatVerify", () => {
     expect(formatVerify(base)).not.toContain("Checked");
   });
 
+  it("names the tool that still comes back empty when only the error is gone", () => {
+    const result = { ...base, status: "error_gone" as const, emptyStep: { toolName: "find_order", failedBefore: 8, emptyBefore: 8, runsAfter: 36, emptyAfter: 12, lastRunId: "run_9" } };
+    const text = formatVerify({ ...result, cohort: { environment: "prod", traceName: "agent", toolName: "refund", modelId: "", others: 0 } });
+    expect(text).toContain("Error gone, but check the cause.\nfind_order still came back empty in 12 of 36 runs since where the step that failed did not go through, as it did in 8 of the 8 that failed. Read run run_9");
+    // For a failing model call the server does not look at whether it went through.
+    expect(formatVerify(result)).toContain("in 12 of 36 runs since, as it did in 8 of the 8");
+  });
+
+  it("says so when a newer server gives an answer it does not know", () => {
+    expect(formatVerify({ ...base, status: "brand_new" as never })).toContain('Uncoil answered "brand_new", which this version of the SDK does not know.');
+  });
+
   it("states a recurrence as a fact even when the verdict is better or too weak to judge", () => {
     expect(formatVerify({ ...base, status: "better", latestRunFailed: true })).toContain("The latest run failed this way.");
     expect(formatVerify({ ...base, status: "weak_baseline", latestRunFailed: true })).toContain("The latest run failed this way.");

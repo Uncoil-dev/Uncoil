@@ -1742,15 +1742,18 @@ export async function deleteProjectAnalytics(projectId: string) {
 export type ErasureSubject = { kind: "endUser" | "session"; value: string };
 const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId" } as const;
 
-/** Every run one end user or one session appears in, with the sessions those runs belong to and how many steps they hold. */
+/** Every run one end user or one session appears in, with the sessions those runs belong to and how many steps they hold in all, since whole runs are deleted. */
 export async function findSubjectRuns(projectId: string, subject: ErasureSubject) {
   if (!subject.value) throw new Error("A deletion request needs a value");
-  const rows = await tinybirdRows<{ runId: string; sessionId: string; steps: string | number }>(
-    `SELECT runId, anyIf(sessionId, sessionId != '') AS sessionId, count() AS steps FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${SUBJECT_COLUMNS[subject.kind]} = '${sqlString(subject.value)}' GROUP BY runId ORDER BY runId`,
+  const project = `projectId = '${sqlString(projectId)}'`;
+  const isSubject = `${SUBJECT_COLUMNS[subject.kind]} = '${sqlString(subject.value)}'`;
+  // The result column must not be called sessionId: ClickHouse would then read the session filter as the result and refuse the query.
+  const rows = await tinybirdRows<{ runId: string; runSession: string; steps: string | number }>(
+    `SELECT runId, anyIf(sessionId, sessionId != '' AND ${isSubject}) AS runSession, count() AS steps FROM spans WHERE ${project} AND runId IN (SELECT runId FROM spans WHERE ${project} AND ${isSubject}) GROUP BY runId ORDER BY runId`,
   );
   return {
     runIds: rows.map((row) => row.runId),
-    sessionIds: [...new Set(rows.map((row) => row.sessionId).filter(Boolean))],
+    sessionIds: [...new Set(rows.map((row) => row.runSession).filter(Boolean))],
     steps: rows.reduce((sum, row) => sum + Number(row.steps), 0),
   };
 }

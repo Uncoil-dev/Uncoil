@@ -85,7 +85,7 @@ export const buildTopicMap = inngest.createFunction(
         callModel: await projectModel(projectId, secret),
         saveSummaries: (summaries) => convex.mutation(api.topics.jobSaveSummaries, { jobSecret: secret, projectId, summaries }),
         getSummaries: (runIds) => convex.query(api.topics.jobGetSummaries, { jobSecret: secret, projectId, runIds }),
-        replaceTopics: (topics) => convex.mutation(api.topics.jobReplaceTopics, { jobSecret: secret, projectId, topics }),
+        replaceTopics: (topics, runIds) => convex.mutation(api.topics.jobReplaceTopics, { jobSecret: secret, projectId, topics, runIds }),
         saveMap: (fields) => convex.mutation(api.topics.jobSaveMap, { jobSecret: secret, projectId, ...fields }),
         now: Date.now,
       };

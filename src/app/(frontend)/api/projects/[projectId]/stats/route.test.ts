@@ -32,6 +32,7 @@ const stubs: Record<string, string> = {
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};
   export async function resolve(specifier, context, next) {
+    if (specifier === "@/lib/run-cache-keys") return next(${JSON.stringify(new URL("../../../../../../lib/run-cache-keys.ts", import.meta.url).href)}, context);
     if (specifier in stubs) return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
     return next(specifier, context);
   }`;

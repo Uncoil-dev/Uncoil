@@ -604,7 +604,8 @@ export default defineSchema({
     release: v.optional(v.string()),
     createdAt: v.number(),
   })
-    .index("by_projectId_and_fingerprint", ["projectId", "fingerprint"]),
+    .index("by_projectId_and_fingerprint", ["projectId", "fingerprint"])
+    .index("by_projectId_and_runId", ["projectId", "runId"]),
 
   prompts: defineTable({
     projectId: v.id("projects"),
@@ -1031,6 +1032,7 @@ export default defineSchema({
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
+    .index("by_projectId_and_endUserId", ["projectId", "endUserId"])
     .index("by_dedupeKey", ["dedupeKey"]),
 
   // How much feedback of a project waits for its run. Split over many rows so parallel agents rarely write the same one.

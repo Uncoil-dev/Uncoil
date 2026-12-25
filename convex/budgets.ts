@@ -10,7 +10,7 @@ import { recordAudit } from "./settingsAccess";
 import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
-import { budgetLevel, describeBudget, periodBounds, projectSpend, spendBetween } from "./spendMetrics";
+import { budgetLevel, describeBudget, describeSpender, periodBounds, projectSpend, spendBetween } from "./spendMetrics";
 import { isInternalProject } from "../src/lib/internal-test";
 import { maskEmail } from "../src/lib/mask-address";
 
@@ -203,8 +203,8 @@ async function spendBehind(ctx: QueryCtx, projectId: Id<"projects">, runs: Doc<"
   };
 }
 
-function describeBehind(behind: Behind) {
-  if (behind.user) return ` Most of it came from ${behind.user.id} ($${behind.user.costUsd.toFixed(2)})${behind.run ? `; their costliest run was $${behind.run.costUsd.toFixed(2)}` : ""}.`;
+function describeBehind(behind: Behind, spent: number) {
+  if (behind.user) return ` ${describeSpender(behind.user.id, behind.user.costUsd, spent)}${behind.run ? `; their costliest run was $${behind.run.costUsd.toFixed(2)}` : ""}.`;
   return behind.run ? ` The costliest run was $${behind.run.costUsd.toFixed(2)}.` : "";
 }
 
@@ -235,7 +235,7 @@ export const evaluate = internalMutation({
     // Jumping straight past the limit counts as both, so a late "80% warning" never follows an "over" message.
     await ctx.db.patch(budgetId, level === "over" ? { overPeriod: bounds.key, warnedPeriod: bounds.key } : { warnedPeriod: bounds.key });
     const behind = await spendBehind(ctx, budget.projectId, scoped, bounds.start, bounds.end);
-    const message = describeBudget(budget.name, level, spent, budget.limitUsd, budget.period) + describeBehind(behind);
+    const message = describeBudget(budget.name, level, spent, budget.limitUsd, budget.period) + describeBehind(behind, spent);
     await ctx.db.insert("alerts", { projectId: budget.projectId, runId: `budget:${budgetId}:${bounds.key}:${level}`, type: "cost_budget", message, triggeredAt: new Date(now).toISOString(), state: "active" });
     return { message, level, name: budget.name, emailTo: budget.emailTo, slackUrl: budget.slackUrl, webhookUrl: budget.webhookUrl, projectId: budget.projectId, spent, limitUsd: budget.limitUsd, period: budget.period, periodKey: bounds.key, behind };
   },

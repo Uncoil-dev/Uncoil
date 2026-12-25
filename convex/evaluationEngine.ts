@@ -401,7 +401,7 @@ export const recordFeedback = mutation({
       const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
       if (existing) return existing._id;
     }
-    const feedbackId = await ctx.db.insert("evaluationFeedback", { ...args, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, reason: args.reason?.trim() || undefined, comment: args.comment?.trim() || undefined, dedupeKey: args.dedupeKey?.trim() || undefined, createdAt: Date.now() });
+    const feedbackId = await ctx.db.insert("evaluationFeedback", { ...args, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, reason: args.reason?.trim() || undefined, comment: args.comment?.trim() || undefined, endUserId: args.endUserId?.trim() || undefined, dedupeKey: args.dedupeKey?.trim() || undefined, createdAt: Date.now() });
     await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, name: args.scoreName?.trim() || (args.kind === "thumb" ? "user_thumbs" : args.kind === "star" ? "user_rating" : "user_feedback"), value: args.value, dataType: args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text", source: "user", comment: args.comment?.trim() || args.reason?.trim() || undefined, createdBy: args.endUserId?.trim() || "user", createdAt: Date.now() });
     return feedbackId;
   },

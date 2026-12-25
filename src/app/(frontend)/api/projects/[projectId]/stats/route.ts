@@ -10,6 +10,7 @@ import {
   setJsonCache,
   withCacheReason,
 } from "@/lib/redis-cache";
+import { STATS_DAYS, statsKey } from "@/lib/run-cache-keys";
 import { analyticsBackend, getCostByModel, getCostByTool, getCostByUser, getDailyCosts } from "@/lib/tinybird";
 
 type StatsCachePayload = {
@@ -67,10 +68,10 @@ export async function GET(
   const refreshParam = req.nextUrl.searchParams.get("refresh");
   const refresh = refreshParam === "manual" ? "manual" : "normal";
   const parsedDays = daysParam ? parseInt(daysParam, 10) : 30;
-  const days = [1, 7, 30, 90].includes(parsedDays) ? parsedDays : 30;
+  const days = STATS_DAYS.includes(parsedDays) ? parsedDays : 30;
   const convex = await getAuthedConvexClient();
   const convexProjectId = projectId as Id<"projects">;
-  const redisKey = `analytics:stats:${projectId}:${days}`;
+  const redisKey = statsKey(projectId, days);
   let accessConfirmed = false;
 
   try {

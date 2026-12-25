@@ -11,6 +11,7 @@ import {
   setJsonCache,
   withCacheReason,
 } from "@/lib/redis-cache";
+import { spansKey } from "@/lib/run-cache-keys";
 import { analyticsBackend, getSpansForRun, type SpanRow } from "@/lib/tinybird";
 import { normalizeSpan } from "./normalize-span";
 
@@ -72,7 +73,7 @@ async function readSpans(
     : "normal";
   const convex = await getAuthedConvexClient();
   const convexProjectId = projectId as Id<"projects">;
-  const redisKey = `analytics:spans:${projectId}:${runId}`;
+  const redisKey = spansKey(projectId, runId);
   let accessConfirmed = false;
 
   try {

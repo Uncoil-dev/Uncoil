@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, findSubjectRuns, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
+import { costBreakdown, deleteRunAnalytics, findSubjectErrorGroups, findSubjectRuns, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { suggestGroupFix } from "./error-group-fix";
 import { traceCsv } from "./trace-csv";
@@ -79,14 +79,41 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     await insert([
       { run: "a1", session: "s1", user: "anna", cost: 0, at: 5 },
       { run: "a1", session: "", user: "", cost: 0, at: 5 },
-      { run: "a2", session: "s1", user: "bo", cost: 0, at: 5 },
-      { run: "a3", session: "s2", user: "anna", cost: 0, at: 5 },
+      { run: "a2", session: "s1", user: "bo", cost: 0.25, at: 5, tags: ["b"], name: "Booking" },
+      { run: "a3", session: "s2", user: "anna", cost: 0, at: 15, err: "x" },
       { run: "a4", session: "", user: "anna", cost: 0, at: 5 },
       { run: "a5", session: "s3", user: "cy", cost: 0, at: 5 },
     ], project);
-    expect(await findSubjectRuns(project, { kind: "session", value: "s1" })).toEqual({ runIds: ["a1", "a2"], sessionIds: ["s1"], steps: 3 });
-    expect(await findSubjectRuns(project, { kind: "endUser", value: "anna" })).toEqual({ runIds: ["a1", "a3", "a4"], sessionIds: ["s1", "s2"], steps: 4 });
-    expect(await findSubjectRuns(project, { kind: "session", value: "nobody" })).toEqual({ runIds: [], sessionIds: [], steps: 0 });
+    const ids = async (kind: "session" | "endUser", values: string[]) => {
+      const found = await findSubjectRuns(project, { kind, values });
+      return { runs: found.runs.map((r) => `${r.runId}:${r.steps}:${r.subjects.sort().join("+")}`), recent: found.runs.map((r) => r.recent), empty: found.sessionIds.sort(), shared: found.sharedSessions };
+    };
+    expect(await ids("session", ["s1"])).toEqual({ runs: ["a1:2:s1", "a2:1:s1"], recent: [true, true], empty: ["s1"], shared: [] });
+    // Bo's run is in the same session as one of Anna's, so the session stays with only Bo's run in it.
+    expect(await ids("endUser", ["anna"])).toEqual({
+      runs: ["a1:2:anna", "a3:1:anna", "a4:1:anna"], recent: [true, false, true], empty: ["s2"],
+      shared: [{ sessionId: "s1", endUserId: "bo", traceName: "Booking", tags: ["b"], traceCount: 1, spanCount: 1, totalCostUsd: 0.25 }],
+    });
+    expect((await ids("endUser", ["anna", "cy"])).runs).toEqual(["a1:2:anna", "a3:1:anna", "a4:1:anna", "a5:1:cy"]);
+    expect(await ids("session", ["nobody"])).toEqual({ runs: [], recent: [], empty: [], shared: [] });
+
+    const errors = await findSubjectErrorGroups(project, { kind: "endUser", values: ["anna"] });
+    expect(errors).toHaveLength(1);
+    const groups = (await traceErrorGroups(project, parseTraceFilters(new URLSearchParams({ from: String(NOW - 86_400_000), to: String(NOW) }), NOW))).groups;
+    expect(groups.map((group) => group.id)).toContain(errors[0]);
+  });
+  it("deletes only the listed runs from storage: not a longer id, not another project", async () => {
+    const [project, other] = ["proj_erase_test2", "proj_erase_other"];
+    await run(`ALTER TABLE spans DELETE WHERE projectId IN ('${project}','${other}') SETTINGS mutations_sync = 2`);
+    const steps = [{ run: "b1", session: "s1", user: "u1", cost: 0, at: 5 }, { run: "b10", session: "s10", user: "u10", cost: 0, at: 5 }, { run: "b2", session: "s1 ", user: "U1", cost: 0, at: 5 }];
+    await insert(steps, project);
+    await insert(steps, other);
+    const found = await findSubjectRuns(project, { kind: "endUser", values: ["u1"] });
+    await deleteRunAnalytics(project, found.runs.map((r) => r.runId));
+    // No waiting: the deletion has finished when it returns.
+    const left = async (p: string) => (await findSubjectRuns(p, { kind: "endUser", values: ["u1", "u10", "U1"] })).runs.map((r) => r.runId);
+    expect(await left(project)).toEqual(["b10", "b2"]);
+    expect(await left(other)).toEqual(["b1", "b10", "b2"]);
   });
 
   const filters = (extra: Record<string, string> = {}) => parseGroupFilters(new URLSearchParams({ from: String(NOW - 90 * 86_400_000), to: String(NOW), ...extra }), NOW);

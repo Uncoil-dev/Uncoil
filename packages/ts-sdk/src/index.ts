@@ -685,12 +685,7 @@ export class UncoilClient {
           const { spans, release } = spool.takeAbandoned();
           if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
           // send() writes each span to this client's spool first, so the old files can go once the loop ends.
-          for (const saved of spans) {
-            // The run that saved it may have had other settings; what may be sent is decided by the ones in force now.
-            const allowed = !this.captureContent ? stripSpanContent(saved)
-              : Array.isArray(saved.attachments) && !this.captureImages ? { ...saved, attachments: saved.attachments.map(withoutImageData) } : saved;
-            this.send(allowed as unknown as SpanData & { spanId: string });
-          }
+          for (const saved of spans) this.send(this.allowed(saved as unknown as SpanData & { spanId: string }, true));
           release();
         } catch {
           // Replay is best effort and must never throw into the app.
@@ -699,9 +694,37 @@ export class UncoilClient {
     }
   }
 
-  private clean(value: unknown) {
-    const text = payload(value);
-    return this.redactor && text ? this.redactor(text) : text;
+  /**
+   * The step as the settings in force allow it to be sent. New steps go through here, and so do `saved` ones, which an earlier
+   * run left on disk: that run may have had other settings. Their text was cleaned and cut to size then, so it only gets the
+   * caller's own redaction.
+   */
+  private allowed<T extends SpanData>(span: T, saved = false): T {
+    if (!this.captureContent) return stripSpanContent(span);
+    const mask = (value: unknown) => {
+      const text = saved && typeof value === 'string' ? value : payload(value);
+      return this.redactor && text ? this.redactor(text) : text;
+    };
+    try {
+      const scan = extractImages(span.input, { keep: this.captureImages });
+      const given = Array.isArray(span.attachments) ? span.attachments : [];
+      const attachments = [...(this.captureImages ? given : given.map(withoutImageData)), ...scan.images];
+      const toolCalls = span.metadata?.toolCalls;
+      return {
+        ...span,
+        ...(attachments.length ? { attachments } : {}),
+        // Written by the model, like the output, so they are cleaned like it. A long list was saved as one text.
+        ...(toolCalls ? { metadata: { ...span.metadata, toolCalls: Array.isArray(toolCalls) ? mapToolArguments(toolCalls, mask) : mask(toolCalls) } } : {}),
+        input: mask(scan.value),
+        output: mask(span.output),
+        errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
+        stackTrace: span.stackTrace === undefined ? undefined : mask(span.stackTrace),
+      };
+    } catch (error) {
+      // A failing redaction hook must not break the caller's agent or let unredacted text through.
+      this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this span was sent without its content.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+      return stripSpanContent(span);
+    }
   }
 
   /** One line to the console when `debug` is on; never prints span content. */
@@ -831,38 +854,28 @@ export class UncoilClient {
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
-    const imageScan = this.captureContent ? extractImages(data.input, { keep: this.captureImages }) : undefined;
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
     if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
-    const given = (Array.isArray(data.attachments) ? data.attachments : []).map((item) => (this.captureImages ? item : withoutImageData(item)));
     const metadata: Record<string, unknown> = { ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) };
-    // Written by the model, like the output, so they are cleaned like it.
-    if (this.captureContent && Array.isArray(metadata.toolCalls)) metadata.toolCalls = mapToolArguments(metadata.toolCalls, (args) => this.clean(args));
-    const attachments = [...given, ...(imageScan?.images ?? [])];
-    const built = {
+    const span = this.allowed({
       ...data,
-      ...(attachments.length ? { attachments } : {}),
       spanId,
       runId: data.runId || currentRunId(),
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
       ...(badCost ? { costUsd: undefined } : {}),
-      metadata: capMetadata(metadata),
-      input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
-      output: this.captureContent ? this.clean(data.output) : '',
-      errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
-      ...(typeof data.stackTrace === 'string' ? { stackTrace: hideImageData(data.stackTrace) } : {}),
+      metadata,
       release: data.release ?? this.release,
       environment: data.environment ?? this.environment,
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
       tags: this.limitTags(data.tags ?? this.tags),
-    };
-    const span = this.captureContent ? built : stripSpanContent(built);
-    this.send(span);
+    });
+    // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
+    this.send({ ...span, metadata: capMetadata(span.metadata ?? {}) });
   }
 
   private async ingestAlone(data: SpanData) {

@@ -149,6 +149,16 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(JSON.stringify(step)).not.toMatch(/sk-xxxx|ana@example/);
   });
 
+  it.each([10, 12_000])("sends no tool call arguments, also when they are %s characters long", async (length) => {
+    const client = make({ captureContent: false });
+    const reply = { model: "c", content: [{ type: "tool_use", id: "t1", name: "write_file", input: { text: SECRET + "x".repeat(length) } }] };
+    await wrapAnthropic({ messages: { create: async () => reply } }, { client }).messages.create({ model: "c", messages: [] } as never);
+    await client.flush();
+    const llm = spansSent().find((s) => s.spanType === "llm_call") as any;
+    expect(llm.metadata.toolCalls).toEqual([{ id: "t1", name: "write_file" }]);
+    expect(JSON.stringify(spansSent())).not.toContain(SECRET);
+  });
+
   it("leaves tool call arguments out when an integration does not record output", async () => {
     const client = make();
     const reply = { model: "c", content: [{ type: "tool_use", id: "t1", name: "lookup", input: { q: SECRET } }] };

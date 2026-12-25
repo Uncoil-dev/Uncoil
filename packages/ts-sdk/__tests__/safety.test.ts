@@ -434,6 +434,23 @@ describe("redaction", () => {
     expect(sent[0].input).toBe("hi from [redacted]");
     expect(sent[0].output).not.toContain("bob@");
   });
+  it("covers the stack trace, which repeats the error message", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { patterns: ["ACME-7788"] } });
+    await expect(span("load", () => { throw new Error("ACME-7788 has no account for bob@example.com"); }, { client })).rejects.toThrow();
+    await client.flush();
+    expect(sent[0].stackTrace).toMatch(/^Error: \[redacted\] has no account for \[redacted\]\n\s+at /);
+    expect(JSON.stringify(sent)).not.toMatch(/ACME-7788|bob@example/);
+  });
+  it("sends the step without its text when the redact function throws, and leaves the agent running", async () => {
+    mockFetch();
+    const codes: string[] = [];
+    const client = new UncoilClient({ apiKey: KEY, redact: { fn: () => { throw new TypeError("bad rule"); } }, onError: (error) => codes.push(error.code) });
+    await expect(client.ingest({ spanType: "llm_call", runId: "r", input: "private text", output: "private text", inputTokens: 4 })).resolves.toBeUndefined();
+    expect(sent.map((step) => [step.inputTokens, step.metadata.contentRecorded])).toEqual([[4, false]]);
+    expect(JSON.stringify(sent)).not.toContain("private text");
+    expect(codes).toEqual(["redact_failed"]);
+  });
   it("masks emails, phones and cards by default", async () => {
     mockFetch();
     await new UncoilClient({ apiKey: KEY }).ingest({ spanType: "llm_call", runId: "r", input: "bob@example.com paid with 4242 4242 4242 4242" });

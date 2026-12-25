@@ -692,12 +692,7 @@ class UncoilClient:
                 if saved:
                     self._log(f"sending {len(saved)} spans left on disk by an earlier run")
                 for item in saved:
-                    # The run that saved it may have had other settings; what may be sent is decided by the ones in force now.
-                    if not self.capture_content:
-                        item = strip_span_content(item)
-                    elif item.get("attachments") and not self.capture_images:
-                        item["attachments"] = without_image_data(item["attachments"])
-                    self._send_span(item)
+                    self._send_span(self._allowed(item, saved=True))
                 release_claimed()  # _send_span wrote each one to this client's spool first
             except Exception:
                 pass  # replay is best effort and must never break the app
@@ -1052,10 +1047,37 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
-    def _masked(self, value: Any) -> str:
-        """Text to send: without obvious secrets and image data, cut to size, and passed through the caller's own redaction."""
-        text = _payload(value)
-        return self._redactor(text) if self._redactor and text else text
+    def _allowed(self, span: Dict[str, Any], saved: bool = False) -> Dict[str, Any]:
+        """The step as the settings in force allow it to be sent. New steps go through here, and so do ``saved`` ones, which an
+        earlier run left on disk: that run may have had other settings. Their text was cleaned and cut to size then, so it only
+        gets the caller's own redaction."""
+        if not self.capture_content:
+            return strip_span_content(span)
+
+        def mask(value: Any) -> str:
+            text = value if saved and isinstance(value, str) else _payload(value)
+            return self._redactor(text) if self._redactor and text else text
+
+        allowed = dict(span)
+        try:
+            if allowed.get("attachments") and not self.capture_images:
+                allowed["attachments"] = without_image_data(allowed["attachments"])
+            if "input" in allowed:
+                allowed["input"], images = extract_images(allowed["input"], keep=self.capture_images)
+                if images:
+                    allowed["attachments"] = [*(allowed.get("attachments") or []), *images]
+            calls = (allowed.get("metadata") or {}).get("toolCalls")
+            if calls:
+                # The arguments of a tool call are model-written content, like the output. A long list was saved as one text.
+                allowed["metadata"] = {**allowed["metadata"], "toolCalls": [{**call, "arguments": mask(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls] if isinstance(calls, (list, tuple)) else mask(calls)}
+            for key in ("input", "output", "errorMessage", "stackTrace"):
+                if key in allowed:
+                    allowed[key] = mask(allowed[key])
+            return allowed
+        except Exception as error:
+            # A failing redaction hook must not break the caller's agent or let unredacted text through.
+            self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this span was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
+            return strip_span_content(span)
 
     def _ingest_alone(self, span: Dict[str, Any]):
         # The pieces of one stream share their step id, so that id keeps them in one run. The final piece closes it.
@@ -1098,31 +1120,7 @@ class UncoilClient:
         parent = current_span_id()
         if not span.get("parentSpanId") and parent and parent != span["spanId"]:
             span["parentSpanId"] = parent
-        content_ok = self.capture_content
-        if content_ok:
-            try:
-                if span.get("attachments") and not self.capture_images:
-                    span["attachments"] = without_image_data(span["attachments"])
-                if isinstance(span.get("stackTrace"), str):
-                    span["stackTrace"] = hide_image_data(span["stackTrace"])
-                if "input" in span:
-                    scanned, images = extract_images(span["input"], keep=self.capture_images)
-                    if images:
-                        span["input"] = scanned
-                        span["attachments"] = [*(span.get("attachments") or []), *images]
-                calls = (span.get("metadata") or {}).get("toolCalls")
-                if isinstance(calls, list):
-                    # The arguments of a tool call are model-written content, like the output.
-                    span["metadata"] = {**span["metadata"], "toolCalls": [{**call, "arguments": self._masked(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls]}
-                for key in ("input", "output", "errorMessage"):
-                    if key in span:
-                        span[key] = self._masked(span[key])
-            except Exception as error:
-                # A failing redaction hook must not break the caller's agent or let unredacted text through.
-                content_ok = False
-                self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this span was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
-        if not content_ok:
-            span = strip_span_content(span)
+        span = self._allowed(span)
         if self.metadata:
             span["metadata"] = {**self.metadata, **(span.get("metadata") or {})}
         if isinstance(span.get("metadata"), dict):

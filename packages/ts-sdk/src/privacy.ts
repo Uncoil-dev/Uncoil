@@ -55,8 +55,9 @@ export function stripSpanContent<T extends object>(span: T): T {
   delete copy.stackTrace;
   delete copy.attachments;
   const metadata: Record<string, unknown> = { ...(copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {}) };
-  // The arguments are model-written content, the names are not.
+  // The arguments are model-written content, the names are not. A list too long to send was cut to one text, arguments included, so that goes whole.
   if (Array.isArray(metadata.toolCalls)) metadata.toolCalls = mapToolArguments(metadata.toolCalls, () => undefined);
+  else delete metadata.toolCalls;
   return { ...copy, input: "", output: "", metadata: { ...metadata, contentRecorded: false } } as unknown as T;
 }
 

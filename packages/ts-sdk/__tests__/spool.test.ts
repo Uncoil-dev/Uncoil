@@ -35,27 +35,33 @@ describe("crash-safe spool", () => {
     expect(readdirSync(dir)).toEqual([]);
   }, 10_000);
 
-  it.each([false, true])("sends saved spans by the settings of the run that sends them (captureContent %s)", async (captureContent) => {
+  it.each([
+    ["captureContent: false", { captureContent: false }, false],
+    ["a redact rule", { redact: { patterns: ["SECRETTEXT"] } }, false],
+    ["no settings", {}, true],
+  ])("sends saved spans by the settings of the run that sends them (%s)", async (_name, settings, sendsText) => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
-    const first = new UncoilClient({ apiKey: KEY, spool: dir, captureImages: true, onError: () => {} });
-    await first.ingest({
-      runId: "r1", spanId: "saved", spanType: "llm_call", inputTokens: 7, input: "SECRETTEXT", output: "SECRETTEXT", errorMessage: "SECRETTEXT",
-      attachments: [{ type: "image", mediaType: "image/png", data: "SECRETIMAGE" }], metadata: { toolCalls: [{ name: "search", arguments: "SECRETTEXT" }] },
-    } as unknown as Parameters<typeof first.ingest>[0]);
+    const first = new UncoilClient({ apiKey: KEY, spool: dir, captureImages: true, redact: { pii: false }, onError: () => {} });
+    const text = "SECRETTEXT of bob@example.com";
+    for (const args of [text, text + "x".repeat(12_000)]) await first.ingest({
+      runId: "r1", spanType: "llm_call", inputTokens: 7, input: text, output: "y".repeat(10_050), errorMessage: text, stackTrace: text,
+      attachments: [{ type: "image", mediaType: "image/png", data: "SECRETIMAGE" }], metadata: { toolCalls: [{ name: "search", arguments: args }] },
+    });
     await first.flush(5_000);
-    expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toContain("SECRETIMAGE");
+    expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toMatch(/SECRETIMAGE.*bob@example/);
 
     pretendWriterDied(dir);
     const bodies: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response("{}", { status: 200 }); }));
-    const next = new UncoilClient({ apiKey: KEY, spool: dir, captureContent });
+    const next = new UncoilClient({ apiKey: KEY, spool: dir, ...settings });
     await tick();
     await next.flush();
 
-    expect(bodies.map((body) => JSON.parse(body).inputTokens)).toEqual([7]);
-    expect(bodies[0]).not.toContain("SECRETIMAGE");
-    expect(bodies[0].includes("SECRETTEXT")).toBe(captureContent);
+    expect(bodies.map((body) => JSON.parse(body).inputTokens)).toEqual([7, 7]);
+    expect(bodies.join()).not.toMatch(/SECRETIMAGE|bob@example/); // pictures are off and emails are masked by default
+    for (const body of bodies) expect(body.includes("SECRETTEXT")).toBe(sendsText);
+    if (sendsText) expect(JSON.parse(bodies[0]).output).toMatch(/y… \[truncated 50 chars\]$/); // cut once, not again
   }, 10_000);
 
   it("leaves nothing on disk once Uncoil has every span, and skips other keys and live writers", async () => {

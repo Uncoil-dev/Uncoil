@@ -401,8 +401,10 @@ def test_masking_can_be_turned_off():
 
 def test_redaction_applies_to_error_messages():
     client = Recorder(redact={"pii": True})
-    client.ingest(spanType="error", runId="x", errorType="ValueError", errorMessage="no account for jane.doe@example.com")
-    assert "jane.doe" not in client.sent[0]["errorMessage"]
+    message = "no account for jane.doe@example.com"
+    client.ingest(spanType="error", runId="x", errorType="ValueError", errorMessage=message, stackTrace=f"ValueError: {message}")
+    assert client.sent[0]["errorMessage"] == "no account for [redacted]"
+    assert client.sent[0]["stackTrace"] == "ValueError: no account for [redacted]"
 
 
 def test_redaction_applies_to_what_is_sent():

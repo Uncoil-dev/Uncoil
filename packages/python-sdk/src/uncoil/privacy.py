@@ -81,9 +81,10 @@ def with_error_code(metadata: Optional[Dict[str, Any]], error: BaseException) ->
 
 
 def _without_arguments(metadata: Dict[str, Any]) -> Dict[str, Any]:
-    """The arguments of a tool call are model-written content, the names are not."""
+    """The arguments of a tool call are model-written content, the names are not. A list too long to send was cut to one text,
+    arguments included, so that goes whole."""
     calls = metadata.get("toolCalls")
-    if not isinstance(calls, (list, tuple)): return metadata
+    if not isinstance(calls, (list, tuple)): return {key: value for key, value in metadata.items() if key != "toolCalls"}
     return {**metadata, "toolCalls": [{key: value for key, value in call.items() if key != "arguments"} if isinstance(call, dict) else call for call in calls]}
 
 

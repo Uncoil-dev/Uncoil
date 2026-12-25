@@ -63,21 +63,25 @@ export function MonthNumbers({ overview, usage }: { overview: ProjectsOverview; 
   const plan = usage && plans.some((item) => item.id === usage.planTier) ? planById(usage.planTier as PlanId) : null;
   const share = plan && usage ? Math.min(1, usage.spans / plan.spanLimit) : 0;
   const billing = plan?.id === "free" ? "/pricing" : usage?.billingProjectId ? `/dashboard/${usage.billingProjectId}/billing` : "/pricing";
-  const cell = "flex min-w-0 flex-col justify-center px-[18px] py-3 max-sm:px-4";
+  // On a phone the number stands to the right of its two lines of words, and the bar runs below them.
+  const cell = "flex min-w-0 flex-col justify-center px-[18px] py-3 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center max-sm:gap-x-3 max-sm:px-4";
+  const month = `${value} max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1 max-sm:mt-0`;
+  const bar = plan ? <span className={`block h-full ${share >= 1 ? "bg-[#FF6B6B]" : "bg-[#9BA3AF]"}`} style={{ width: `${Math.max(1, share * 100)}%` }} /> : null;
   return (
     <dl className={`grid ${usage ? "sm:grid-cols-2" : ""}`}>
       <div className={cell} title={costNote(unknown) ?? "Since the first of the month, UTC."}>
         <dt className={label}>Cost this month</dt>
-        <dd className={value}>{costText(cost, unknown, monthMoney)}</dd>
+        <dd className={month}>{costText(cost, unknown, monthMoney)}</dd>
         {heading && cost > 0 ? <dd className={label}>heading for {monthMoney(heading)}</dd> : null}
       </div>
       {usage ? (
         <div className={`${cell} max-sm:border-t sm:border-l ${line}`} title="Spans on your account since the first of the month, UTC.">
           <dt className={label}>Spans this month</dt>
-          <dd className={`${value} !flex items-center gap-3.5`}>{count(usage.spans)}{usage.truncated ? "+" : ""}
-            {plan ? <span className="h-2 flex-1 bg-[#262C35]" aria-hidden><span className={`block h-full ${share >= 1 ? "bg-[#FF6B6B]" : "bg-[#9BA3AF]"}`} style={{ width: `${Math.max(1, share * 100)}%` }} /></span> : null}
+          <dd className={`${month} sm:!flex sm:items-center sm:gap-3.5`}>{count(usage.spans)}{usage.truncated ? "+" : ""}
+            {bar ? <span className="h-2 flex-1 bg-[#262C35] max-sm:hidden" aria-hidden>{bar}</span> : null}
           </dd>
           {plan ? <dd className={label}>of {count(plan.spanLimit)} in your <Link href={billing} className="underline decoration-[#6B7380] underline-offset-[3px] hover:text-white">{plan.name} plan</Link></dd> : null}
+          {bar ? <dd className="col-span-2 mt-2.5 h-2 bg-[#262C35] sm:hidden" aria-hidden>{bar}</dd> : null}
         </div>
       ) : null}
     </dl>

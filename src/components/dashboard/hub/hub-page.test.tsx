@@ -63,5 +63,7 @@ describe("All projects page", () => {
     page.error = new Error("down");
     expect(text()).toContain("Could not load the numbers.");
     expect(text()).toContain('href="/dashboard/p1"');
+    // The shell hides its own menu row on this page, so the way to the menu has to be there in every state.
+    expect(text()).toContain('aria-label="Open menu"');
   });
 });

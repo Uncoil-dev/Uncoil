@@ -123,7 +123,7 @@ function Actions({ className, runHref, children }: { className: string; runHref:
 
 const BOX = {
   ran: "bg-[#1C222B] text-[#E6E9EE] [&_i]:text-[#9BA3AF]",
-  failed: "min-w-0 bg-[#FF6B6B] text-[#090909] sm:flex-[1_1_280px] max-sm:min-h-[42px] [&_b]:font-semibold [&_i]:font-medium [&_svg]:stroke-[#090909]",
+  failed: "min-w-0 bg-[#FF6B6B] text-[#090909] sm:flex-[1_1_280px] max-sm:min-h-[42px] max-sm:gap-1.5 max-sm:!px-2.5 max-sm:tracking-[-0.06em] [&_b]:font-semibold [&_i]:font-medium [&_svg]:stroke-[#090909]",
   never: "border border-dashed border-[#38404C] text-[#8B93A1] [&_svg]:stroke-[#8B93A1]",
 };
 
@@ -134,8 +134,8 @@ function Steps({ boxes, reason }: { boxes: StepBox[]; reason: string }) {
       {boxes.map((box, i) => (
         <li key={i} className={`flex min-h-10 items-center gap-2 whitespace-nowrap px-[13px] max-sm:min-h-9 max-sm:py-1.5 ${box.state === "failed" ? "max-sm:flex-wrap" : ""} ${BOX[box.state]}`}>
           <TypeIcon type={box.kind} failed={box.state === "failed"} />
-          <b className="max-w-[220px] truncate font-medium" title={box.name}>{box.name}{box.times > 1 ? ` x${box.times}` : ""}</b>
-          <i className="ml-auto truncate pl-1 not-italic sm:min-w-0" title={box.state === "failed" ? reason : undefined}>{box.state === "failed" ? reason : box.state === "never" ? "never ran" : runTime(box.ms)}</i>
+          <b className={`max-w-[220px] truncate font-medium ${box.state === "failed" ? "max-sm:max-w-full max-sm:grow" : ""}`} title={box.name}>{box.name}{box.times > 1 ? ` x${box.times}` : ""}</b>
+          <i className={`ml-auto truncate not-italic sm:min-w-0 sm:pl-1 ${box.state === "failed" ? "max-sm:!ml-0" : ""}`} title={box.state === "failed" ? reason : undefined}>{box.state === "failed" ? reason : box.state === "never" ? "never ran" : runTime(box.ms)}</i>
         </li>
       ))}
     </ol>

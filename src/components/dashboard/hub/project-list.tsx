@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { costNote, costText } from "@/components/dashboard/tracing/format";
@@ -60,9 +60,12 @@ export function ProjectList({ overview, active, quiet, total, alerts, notes, sor
     <section aria-label="Projects" className="border border-[#262C35] bg-[#0E1115]">
       <div className={`flex h-11 items-center justify-between bg-[#111418] px-4 text-[15px] ${narrow}`}>
         <h2 className="font-semibold text-white">{searching ? `${found} of ${total}` : count(total)} project{total === 1 ? "" : "s"}</h2>
-        <select aria-label="Sort projects" value={sort} onChange={(event) => onSort(event.target.value as ProjectSort, event.target.value === "name" ? "asc" : "desc")} className="h-10 bg-[#111418] text-right text-[14px] text-[#C9CED6] max-[700px]:text-[16px]">
-          {(Object.keys(SORT_WORDS) as ProjectSort[]).map((item) => <option key={item} value={item}>{SORT_WORDS[item]}</option>)}
-        </select>
+        <div className="relative flex items-center">
+          <select aria-label="Sort projects" value={sort} onChange={(event) => onSort(event.target.value as ProjectSort, event.target.value === "name" ? "asc" : "desc")} className="h-10 cursor-pointer appearance-none bg-[#111418] pr-[22px] text-right text-[14px] text-[#C9CED6] max-[700px]:text-[16px]">
+            {(Object.keys(SORT_WORDS) as ProjectSort[]).map((item) => <option key={item} value={item}>{SORT_WORDS[item]}</option>)}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-0 size-3.5 text-[#9BA3AF]" aria-hidden />
+        </div>
       </div>
       <div role="table" aria-label="Projects">
         <div role="row" className={`h-9 border-b border-[#262C35] bg-[#111418] text-[13px] ${dim} max-[1179px]:!hidden ${grid}`}>
@@ -136,9 +139,9 @@ function ProjectRow({ project, numbers: own, overview, sentence, tight }: { proj
           {bad ? <Link href={failedHref} className={`shrink-0 font-mono text-[15px] font-medium tracking-[-0.02em] text-[#FF8A8A] ${narrow}`}>{count(own.failed)} failed</Link> : null}
         </div>
         <p title={title} className={`truncate ${bad ? "text-[#FF8A8A]" : dim} ${tight ? "mt-px text-[12.5px] leading-4" : "mt-0.5 text-[13.5px] leading-[18px]"} max-[1179px]:text-[14px] max-[1179px]:leading-5`}>{text}</p>
-        <p className={`mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-3 font-mono text-[14px] leading-5 tracking-[-0.02em] text-[#E6E9EE] ${narrow}`}>
+        <p className={`mt-2 grid grid-cols-[34%_26%_minmax(0,1fr)] gap-3 font-mono text-[14px] leading-5 tracking-[-0.02em] text-[#E6E9EE] ${narrow}`}>
           <span className="truncate">{count(own.runs)} run{own.runs === 1 ? "" : "s"}</span><span className="truncate">{cost}</span>
-          {last && state ? <Link href={attentionHref(project._id, last.runId)} className={`flex items-center gap-2 ${dim}`}><i className={`size-[7px] ${state.color}`} aria-hidden /><span className="sr-only">{state.word}</span>{last.state === "running" ? "running" : ago(last.at, now)}</Link> : <span />}
+          {last && state ? <Link href={attentionHref(project._id, last.runId)} className={`flex items-center justify-self-end gap-2 whitespace-nowrap ${dim}`}><i className={`size-[7px] ${state.color}`} aria-hidden /><span className="sr-only">{state.word}</span>{last.state === "running" ? "running" : ago(last.at, now)}</Link> : <span />}
         </p>
       </div>
       <div role="cell" className={wide}><RunBars range={range} slots={slots} runs={own.slots} failed={own.failedSlots} now={now} projectId={project._id} /></div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, Plus, Search } from "lucide-react";
+import { ChevronDown, Clock, PanelLeftOpen, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -18,6 +18,7 @@ import { WhatBroke } from "./what-broke";
 type HubProject = { _id: string; name: string; ownerId: string | null };
 
 const control = "flex h-8 items-center gap-2 border border-[#38404C] bg-[#0B0D10] px-[11px] text-[12.5px] font-medium text-[#C9CED6] hover:border-[#6B7380] focus-within:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none max-sm:h-10 max-sm:flex-1 max-sm:justify-center max-sm:text-[14px]";
+const iconButton = "flex size-10 shrink-0 items-center justify-center text-[#9BA3AF] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55";
 /** Notes need reads per project, so only this many projects get one. */
 const MAX_NOTES = 10;
 
@@ -44,6 +45,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
   const viewer = useAuthIdentity()?.split(":")[0];
   // Kept here as well as in the address, which updates too late for someone who types fast.
   const [query, setQuery] = useState(params.get("q") ?? "");
+  const [finding, setFinding] = useState(Boolean(query));
   const picked = parseRange(params.get("range"));
   const { sort, direction } = parseProjectSort(params.get("sort"));
 
@@ -95,20 +97,25 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
   const range = overview?.range ?? picked ?? "24h";
   return (
     <main className="w-full font-sans text-[#E6E9EE]" data-testid="projects-hub">
-      <header className="flex min-h-[51px] flex-wrap items-center gap-x-3 gap-y-2.5 border-b border-[#1F242C] px-5 py-2 max-sm:px-4 max-sm:py-3">
-        <h1 className="flex items-center gap-2.5 font-pixel text-[22px] uppercase leading-none text-white before:h-[17px] before:w-[5px] before:bg-[#F4D44D]">All projects</h1>
-        <p className="mr-auto font-mono text-[12px] text-[#9BA3AF]">{!overview ? "" : overview.quietDay && !picked ? "no runs in the last 24 hours" : overview.totals.before ? `compared with ${RANGE_BEFORE[overview.range]}` : RANGE_NAME[overview.range].toLowerCase()}</p>
+      <header className="flex min-h-[51px] flex-wrap items-center gap-x-3 gap-y-2.5 border-b border-[#1F242C] px-5 py-2 max-sm:px-4 max-[700px]:pt-2">
+        <button type="button" data-page-menu aria-label="Open menu" onClick={() => window.dispatchEvent(new Event("uncoil:toggle-sidebar"))} className={`${iconButton} -ml-3 min-[701px]:hidden`}><PanelLeftOpen className="size-[18px]" aria-hidden /></button>
+        <div className="mr-auto flex flex-wrap items-center gap-x-3 gap-y-1 max-[700px]:flex-col max-[700px]:items-start">
+          <h1 className="flex items-center gap-2.5 font-pixel text-[22px] uppercase leading-none text-white before:h-[17px] before:w-[5px] before:bg-[#F4D44D]">All projects</h1>
+          <p className="font-mono text-[12px] text-[#9BA3AF]">{!overview ? "" : overview.quietDay && !picked ? "no runs in the last 24 hours" : overview.totals.before ? `compared with ${RANGE_BEFORE[overview.range]}` : RANGE_NAME[overview.range].toLowerCase()}</p>
+        </div>
+        <button type="button" aria-label="Find a project" aria-expanded={finding} onClick={() => { if (finding) onSearch(""); setFinding(!finding); }} className={`${iconButton} -mr-3 sm:hidden`}><Search className="size-[18px]" aria-hidden /></button>
         <div className="flex flex-wrap gap-2.5 max-sm:w-full">
-          <label className={`${control} w-[228px] cursor-text max-sm:w-full max-sm:flex-none max-sm:justify-start`}>
+          <label className={`${control} w-[228px] cursor-text max-sm:w-full max-sm:flex-none max-sm:justify-start ${finding ? "" : "max-sm:hidden"}`}>
             <Search className="size-3.5 shrink-0 text-[#9BA3AF]" aria-hidden />
-            <input ref={search} type="search" value={query} onChange={(event) => onSearch(event.target.value)} placeholder="Find a project" aria-label="Find a project" className="min-w-0 flex-1 bg-transparent text-[13px] font-normal text-[#E6E9EE] outline-none placeholder:text-[#9BA3AF] max-sm:text-[16px]" />
+            <input ref={search} key={String(finding)} autoFocus={finding && !params.get("q")} type="search" value={query} onChange={(event) => onSearch(event.target.value)} placeholder="Find a project" aria-label="Find a project" className="min-w-0 flex-1 bg-transparent text-[13px] font-normal text-[#E6E9EE] outline-none placeholder:text-[#9BA3AF] max-sm:text-[16px]" />
             <kbd className="border border-[#262C35] px-[5px] font-mono text-[11px] leading-4 text-[#9BA3AF] max-sm:hidden" aria-hidden>/</kbd>
           </label>
-          <label className={control}>
-            <Clock className="size-3.5 shrink-0" aria-hidden />
-            <select value={range} onChange={(event) => setParam("range", event.target.value)} aria-label="Time" className="bg-[#0B0D10] outline-none">
+          <label className={`${control} relative !p-0`}>
+            <Clock className="pointer-events-none absolute left-[11px] size-3.5" aria-hidden />
+            <select value={range} onChange={(event) => setParam("range", event.target.value)} aria-label="Time" className="h-full cursor-pointer appearance-none bg-[#0B0D10] pl-[33px] pr-[31px] outline-none max-sm:w-full max-sm:pl-7 max-sm:pr-6 max-sm:text-center">
               {OVERVIEW_RANGES.map((item) => <option key={item} value={item}>{RANGE_NAME[item]}</option>)}
             </select>
+            <ChevronDown className="pointer-events-none absolute right-[11px] size-3.5" aria-hidden />
           </label>
           <Link href="/onboarding/project" className={control}><Plus className="size-3.5" aria-hidden />New project</Link>
         </div>

@@ -101,6 +101,18 @@ test("a project whose name is taken in the workspace has to be renamed first", a
   expect((await s.read())?.clerkOrgId).toBe(s.orgId);
 });
 
+test("a project with extra monthly AI checks on the owner's card stays until they are stopped", async () => {
+  const s = await setup();
+  await s.t.run((ctx) => ctx.db.patch(s.projectId, { aiCheckLevel: 10_000, aiCheckLevelSubscriptionId: "sub_1" }));
+  const args = { projectId: s.projectId, organizationId: s.orgId };
+  expect(await s.me.query(api.projectMoves.review, args)).toMatchObject({ paysForChecks: true });
+  await expect(s.me.mutation(api.projectMoves.move, args)).rejects.toThrow(/extra monthly AI checks/);
+  expect((await s.read())?.clerkOrgId).toBeUndefined();
+  await s.t.run((ctx) => ctx.db.patch(s.projectId, { aiCheckLevel: 0 }));
+  await s.me.mutation(api.projectMoves.move, args);
+  expect((await s.read())?.clerkOrgId).toBe(s.orgId);
+});
+
 test("the review lists everyone in the workspace who would gain access", async () => {
   const s = await setup();
   const review = await s.me.query(api.projectMoves.review, { projectId: s.projectId, organizationId: s.orgId });

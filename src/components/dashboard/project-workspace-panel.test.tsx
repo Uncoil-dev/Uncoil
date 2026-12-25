@@ -19,7 +19,7 @@ const moveButton = (html: string) => /<button[^>]*>Move to Acme<\/button>/.exec(
 
 describe("moving a project into a workspace", () => {
   it("names everyone who gains access and says it can't be undone, before the button", () => {
-    const html = review({ people: [{ userId: "u2", name: "Bo", email: "bo@acme.com", role: "viewer" }], more: false, nameTaken: false });
+    const html = review({ people: [{ userId: "u2", name: "Bo", email: "bo@acme.com", role: "viewer" }], more: false, nameTaken: false, paysForChecks: false });
     for (const text of ["bo@acme.com", "Viewer", "it still uses your plan and counts toward your limits until an owner or admin of Acme deletes it", "You can&#x27;t move it back"]) expect(html.indexOf(text)).toBeGreaterThan(0);
     expect(html.indexOf("You can&#x27;t move it back")).toBeLessThan(html.indexOf("Move to Acme"));
     expect(moveButton(html)).not.toContain('disabled=""');
@@ -28,7 +28,10 @@ describe("moving a project into a workspace", () => {
   it("offers no move until the people are known, and blocks one when the name is taken", () => {
     expect(moveButton(review(undefined))).toBeUndefined();
     expect(moveButton(review(null))).toBeUndefined();
-    expect(moveButton(review({ people: [], more: false, nameTaken: true }))).toContain('disabled=""');
+    expect(moveButton(review({ people: [], more: false, nameTaken: true, paysForChecks: false }))).toContain('disabled=""');
+    const paying = review({ people: [], more: false, nameTaken: false, paysForChecks: true });
+    expect(moveButton(paying)).toContain('disabled=""');
+    expect(paying).toContain("extra monthly AI checks under Billing first");
   });
 
   it("points to workspace settings for a project that is already in a workspace", () => {

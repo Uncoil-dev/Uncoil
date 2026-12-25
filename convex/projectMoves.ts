@@ -39,6 +39,11 @@ async function nameTaken(ctx: QueryCtx, organizationId: string, project: Doc<"pr
   return there.some((other) => other.name.trim().toLowerCase() === wanted);
 }
 
+/** Extra monthly AI checks are paid by the owner's card. After a move other admins could raise that charge, so they have to be stopped first. The subscription id stays after a stop, so only the level tells. */
+function paysForChecks(project: Doc<"projects">) {
+  return (project.aiCheckLevel ?? 0) > 0;
+}
+
 /** Workspaces the project can move to. Null when the project is not the caller's to move. */
 export const targets = query({
   args: { projectId: v.id("projects") },
@@ -74,7 +79,7 @@ export const review = query({
       const user = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "_id", value: member.userId }] })) as AuthRow | null;
       return { userId: member.userId, name: user?.name ?? "", email: user?.email ?? "", role: member.role ?? "member" };
     }));
-    return { people, more: !isDone, nameTaken: await nameTaken(ctx, organizationId, found.project) };
+    return { people, more: !isDone, nameTaken: await nameTaken(ctx, organizationId, found.project), paysForChecks: paysForChecks(found.project) };
   },
 });
 
@@ -88,6 +93,9 @@ export const move = mutation({
     const name = isOrgAdmin(await membership(ctx, organizationId, identity.subject)) ? await workspaceName(ctx, organizationId) : null;
     if (name === null) {
       throw new ConvexError({ code: "forbidden", message: "You need to be an owner or admin of that workspace." });
+    }
+    if (paysForChecks(project)) {
+      throw new ConvexError({ code: "stop_ai_checks", message: "Stop the project's extra monthly AI checks under Billing first. They are charged to your card, and other admins could change them after the move." });
     }
     if (await nameTaken(ctx, organizationId, project)) {
       throw new ConvexError({ code: "project_name_taken", message: `${name} already has a project called "${project.name.trim()}". Rename this one first.` });

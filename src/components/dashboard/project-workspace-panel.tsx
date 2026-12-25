@@ -100,12 +100,13 @@ export function MoveReview({ projectId, projectName, target }: { projectId: Id<"
       <li>Your agents keep working. The API key, alerts and shared links stay the same.</li>
       <li>The project still uses your plan and counts toward your limits.</li>
       <li>AI features in the project use the AI keys you saved in it, for teammates too. Nobody can read the keys.</li>
-      <li>Owners and admins of {target.name} can change its settings, replace the API key or delete it.</li>
+      <li>Owners and admins of {target.name} can change its settings, replace the API key or delete it. Developers can change prompts and alerts, and make public links to runs.</li>
       <li>If you leave {target.name}, the project stays there. You can&apos;t open or delete it then, but it still uses your plan and counts toward your limits until an owner or admin of {target.name} deletes it.</li>
       <li className="text-[#E6E9EE]">You can&apos;t move it back.</li>
     </ul>
     {review.nameTaken ? <div className="mt-4"><Notice text={`${target.name} already has a project called "${projectName}". Rename this one under General first.`} bad /></div> : null}
+    {review.paysForChecks ? <div className="mt-4"><Notice text={`Stop this project's extra monthly AI checks under Billing first. They are charged to your card, and other admins of ${target.name} could change them after the move.`} bad /></div> : null}
     {problem ? <div className="mt-4"><Notice text={problem} bad /></div> : null}
-    <Button tone="primary" className="mt-5" disabled={busy || review.nameTaken} onClick={() => void move()}>{busy ? "Moving…" : `Move to ${target.name}`}</Button>
+    <Button tone="primary" className="mt-5" disabled={busy || review.nameTaken || review.paysForChecks} onClick={() => void move()}>{busy ? "Moving…" : `Move to ${target.name}`}</Button>
   </section>;
 }

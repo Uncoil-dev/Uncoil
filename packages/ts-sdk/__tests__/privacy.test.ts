@@ -33,6 +33,45 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const eventStream = (events: unknown[]) =>
   new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
 
+describe("text that callers and errors bring along", () => {
+  it("sends only the names of tool calls when content is off, whatever shape they have", async () => {
+    const client = make({ captureContent: false, metadata: { toolCalls: [{ name: "lookup", arguments: SECRET }] } });
+    await client.ingest({ runId: "r1", spanType: "llm_call" });
+    await client.ingest({ runId: "r1", spanType: "llm_call", metadata: { toolCalls: ["byName", { id: "c1", function: { name: "f", arguments: SECRET } }, { name: "g", args: SECRET }, [SECRET], { name: "h", toJSON: () => SECRET }] } });
+    await client.ingest({ runId: "r1", spanType: "error", errorType: SECRET + " was not found" });
+    client.feedback("t1", { text: SECRET } as never);
+    client.feedback("t1", true);
+    await client.flush();
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+    expect(spansSent().map((s: any) => s.metadata.toolCalls)).toEqual([[{ name: "lookup" }], ["byName", { id: "c1" }, { name: "g" }, { name: "h" }], [{ name: "lookup" }]]);
+    expect(spansSent()[2]!.errorType).toBe("Error");
+    expect(sent.slice(3).map((r) => r.body.value)).toEqual(["[not recorded]", true]);
+  });
+
+  it.each([true, false])("survives a tool call that throws when read (captureContent %s)", async (captureContent) => {
+    const client = make({ captureContent, onError: () => {} });
+    const call = { get name(): string { throw new Error("boom"); }, get arguments(): string { throw new Error("boom"); } };
+    await expect(client.ingest({ runId: "r1", spanType: "llm_call", input: SECRET, metadata: { toolCalls: [call] } })).resolves.toBeUndefined();
+    await client.flush();
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
+  it("handles the rejection of an async redact function, which would end the process", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const client = make({ redact: { fn: (async () => { throw new Error("masking service is down"); }) as never }, onError: () => {} });
+      await client.ingest({ runId: "r1", spanType: "llm_call", input: SECRET });
+      client.feedback("t1", true, { comment: SECRET });
+      await client.flush();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally { process.off("unhandledRejection", unhandled); }
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+});
+
 describe("UNCOIL_CAPTURE_CONTENT", () => {
   it("is found in a file saved as UTF-16, and .env.local wins without changing the environment", () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-privacy-"));
@@ -278,4 +317,40 @@ it("keeps diagnostics in serialized spans without exposing credentials", async (
   expect(String(span.input).includes(secret)).toBe(false);
   expect(String(span.output).includes("a@example.test")).toBe(false);
   expect(String(span.output).includes("2026-12-16T12:34:56Z")).toBe(true);
+});
+
+describe("masking next to other text", () => {
+  const cases: [string, string][] = [
+    ["제 번호 010 1234 5678로 전화 주세요", "5678"],
+    ["カード4242 4242 4242 4242です", "4242"],
+    ["to=alice@example.com+bob@example.org", "bob"],
+    ["mail josé@example.com", "example.com"],
+    ["card:\n4242 4242 4242 4242", "4242"],
+    ["phone:\n+1 415 555 1234", "415"],
+    ["my key\nsk-proj-abcdefghijklmnop1234", "abcdefgh"],
+    ["header\nBearer abcdefghijklmnop1234", "abcdefgh"],
+    ["id card\n12 4242424242424242", "4242424"],
+    ["Payments:\n1 4242 4242 4242 4242", "4242"],
+    ["Order\n1234 415 555 1234", "555"],
+    ["card 4242 4242 4242 4242 12/27", "4242"],
+    ["항목12 4242424242424242", "4242424"],
+    ["Row\n7 378282246310005입니다", "378282"],
+  ];
+  it.each(cases)("hides the value in %j as text, in a message list and in tool arguments", async (text, hidden) => {
+    const client = make({});
+    for (const input of [text, [{ role: "user", content: text }], [{ arguments: JSON.stringify({ q: text }) }]]) {
+      await client.ingest({ runId: "r1", spanType: "llm_call", input, latencyMs: 1 } as never);
+    }
+    await client.flush();
+    const sent = JSON.stringify(spansSent().map((s) => s.input));
+    expect(sent.split("[redacted]").length).toBeGreaterThan(3);
+    expect(sent).not.toContain(hidden);
+  });
+  it("hides a password in tool arguments inside a message list", async () => {
+    const client = make({});
+    await client.ingest({ runId: "r1", spanType: "llm_call", input: [{ tool_calls: [{ arguments: JSON.stringify({ password: "hunter2222" }) }] }], latencyMs: 1 } as never);
+    await client.ingest({ runId: "r1", spanType: "llm_call", input: [{ body: JSON.stringify([{ arguments: JSON.stringify({ password: "hunter2222" }) }]) }], latencyMs: 1 } as never);
+    await client.flush();
+    expect(JSON.stringify(spansSent())).not.toContain("hunter");
+  });
 });

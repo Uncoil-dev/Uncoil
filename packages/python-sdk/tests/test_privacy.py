@@ -377,3 +377,96 @@ def test_ordinary_ids_near_provider_prefixes_are_left_alone():
 ])
 def test_a_number_with_a_country_code_is_masked_however_it_is_grouped(text, masked):
     assert uncoil.build_redactor()(text) == masked
+
+
+def test_off_keeps_only_the_names_of_tool_calls_from_any_source(requests_sent):
+    client = make(capture_content=False, metadata={"toolCalls": [{"name": "lookup", "arguments": SECRET}], "team": "a"})
+    client.ingest(runId="r1", spanType="llm_call")
+    client.ingest(runId="r1", spanType="llm_call", metadata={"toolCalls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": SECRET}}, {"name": "g", "args": {"q": SECRET}}, [SECRET]]})
+    client.ingest(runId="r1", spanType="error", errorType=f"{SECRET} was not found")
+    sent = spans(requests_sent, client)
+    assert SECRET not in json.dumps(sent)
+    assert [span["metadata"]["toolCalls"] for span in sent] == [[{"name": "lookup"}], [{"id": "c1", "type": "function"}, {"name": "g"}], [{"name": "lookup"}]]
+    assert sent[0]["metadata"]["team"] == "a" and sent[2]["errorType"] == "Error"
+
+
+def test_off_sends_no_feedback_value_that_can_hold_text(requests_sent):
+    client = make(capture_content=False)
+    client.feedback("t1", {"text": SECRET})
+    client.feedback("t1", True)
+    assert client.flush(30)
+    assert [body["value"] for body in feedback_bodies(requests_sent)] == ["[not recorded]", True]
+
+
+@pytest.mark.parametrize("content", [True, False])
+def test_metadata_that_is_not_an_object_does_not_reach_the_caller_as_an_error(requests_sent, content):
+    client = make(capture_content=content)
+    uncoil.tool_call("t", "a", "b", 1, client=client, metadata="batch-7")
+    uncoil.llm_call("a", "b", "m", 0, 1, client=client, metadata=["x"])
+    sent = [span for span in spans(requests_sent, client) if span["spanType"] in ("tool_call", "llm_call")]
+    assert len(sent) == 2 and all("a" == span["input"] for span in sent) is content
+
+
+def test_redaction_rules_match_letters_outside_ascii_in_structured_text(requests_sent):
+    client = make(redact={"patterns": ["Müller", "東京"]})
+    client.ingest(runId="r1", spanType="llm_call", input=[{"role": "user", "content": "Müller in 東京 \ud83d"}], metadata={"toolCalls": [{"name": "f", "arguments": {"who": "Müller"}}]})
+    span = spans(requests_sent, client)[0]
+    assert span["input"] == '[{"role": "user", "content": "[redacted] in [redacted] \\ud83d"}]'
+    assert span["metadata"]["toolCalls"] == [{"name": "f", "arguments": '{"who": "[redacted]"}'}]
+
+
+def test_masking_long_unbroken_text_is_quick():
+    import time
+    redact = uncoil.build_redactor()
+    started = time.perf_counter()
+    for _ in range(20):
+        redact("A" * 10_000)
+    assert time.perf_counter() - started < 0.5  # over a second when the time grows with the square of the length
+
+
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ("제 번호 010 1234 5678로 전화 주세요", "5678"),
+        ("カード4242 4242 4242 4242です", "4242"),
+        ("to=alice@example.com+bob@example.org", "bob"),
+        ("mail josé@example.com", "example.com"),
+        ("card:\n4242 4242 4242 4242", "4242"),
+        ("phone:\n+1 415 555 1234", "415"),
+        ("my key\nsk-proj-abcdefghijklmnop1234", "abcdefgh"),
+        ("header\nBearer abcdefghijklmnop1234", "abcdefgh"),
+        ("id card\n12 4242424242424242", "4242424"),
+        ("Payments:\n1 4242 4242 4242 4242", "4242"),
+        ("Order\n1234 415 555 1234", "555"),
+        ("card 4242 4242 4242 4242 12/27", "4242"),
+        ("항목12 4242424242424242", "4242424"),
+        ("Row\n7 378282246310005입니다", "378282"),
+    ],
+)
+@pytest.mark.parametrize("wrap", ids=["text", "messages", "tool arguments"], argvalues=[lambda t: t, lambda t: [{"role": "user", "content": t}], lambda t: [{"arguments": json.dumps({"q": t})}]])
+def test_masking_does_not_depend_on_what_stands_next_to_the_value(requests_sent, text, hidden, wrap):
+    client = make()
+    client.ingest(span_type="llm_call", input=wrap(text), latency_ms=1)
+    sent = "".join(span.get("input") or "" for span in spans(requests_sent, client))
+    assert "[redacted]" in sent
+    assert hidden not in sent
+
+
+def test_a_short_password_with_letters_outside_ascii_is_masked_in_structured_text(requests_sent):
+    client = make()
+    client.ingest(span_type="llm_call", input={"password": "비밀번호"}, latency_ms=1)
+    (span,) = spans(requests_sent, client)[:1]
+    assert json.loads(span["input"]) == {"password": "[redacted]"}
+
+
+def test_a_password_in_tool_arguments_inside_a_message_list_is_masked(requests_sent):
+    client = make()
+    client.ingest(span_type="llm_call", input=[{"tool_calls": [{"arguments": json.dumps({"password": "hunter2222"})}]}], latency_ms=1)
+    assert "hunter" not in spans(requests_sent, client)[0]["input"]
+
+
+def test_own_rules_and_functions_see_each_text_once_and_in_the_form_they_were_written_for():
+    escaped = json.dumps([{"content": "Herr Müller"}])
+    assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("M\\u00fcller", "X"))(escaped)
+    assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("Müller", "X"))(escaped)
+    assert uncoil.build_redactor(patterns=["red"])("red car") == "[redacted] car"

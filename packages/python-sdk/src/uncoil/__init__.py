@@ -4,6 +4,7 @@ import sys
 import time
 import atexit
 import collections
+import collections.abc
 import queue
 import weakref
 import json
@@ -87,10 +88,21 @@ _SECRET_PATTERNS = [
     # Backslashes (at any nesting depth) let it match JSON that was serialised into a string first, such as model tool call arguments.
     re.compile(r"(?i)((?:api[_-]?key|password|secret|token)\\*[\"']?\s*[:=]\s*(?:\\*[\"'])?)(?:[^\s\"',}\\]|\\+(?![\"'\\])){6,}"),
 ]
+# The patterns below look again for values that stand right after something else. Text is mostly masked as JSON, where a line break
+# is written as a backslash and an "n", and a letter can be "\u" and four digits: those are not part of the value after them.
+# Letters outside ASCII can stand straight before and after a value, as in Korean and Japanese.
+_START = r"(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))"
+_END = r"(?![A-Za-z0-9_])"
+_MORE_SECRET_PATTERNS = [
+    re.compile(r"(?i)" + _START + r"bearer\s+[a-z0-9._~+/=-]{12,}"),
+    re.compile(_START + r"(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
+    re.compile(_START + r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    re.compile(_START + r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})" + _END),
+]
 
 
 def _redact(text: str) -> str:
-    for pattern in _SECRET_PATTERNS:
+    for pattern in _SECRET_PATTERNS + _MORE_SECRET_PATTERNS:
         text = pattern.sub(lambda m: (m.group(1) if m.lastindex else "") + "[redacted]", text)
     return text
 
@@ -114,6 +126,24 @@ _PII_PATTERNS = [
 
 
 _CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){13,19}\b")
+# These run beside the ones above and hide more. See _START.
+_MORE_EMAILS = re.compile(r"[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}")
+_MORE_PHONES = re.compile(_START + r"(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})" + _END)
+_MORE_CARDS = re.compile(_START + r"(?:\d[ -]?){13,19}" + _END)
+# The usual groups of a card number, so it is also found beside another number, such as its expiry date.
+_CARD_GROUPS = re.compile(_START + r"(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})" + _END)
+_ESCAPED_LETTER = re.compile(r"\\+u(?:([dD][89abAB][0-9a-fA-F]{2})\\+u([dD][c-fC-F][0-9a-fA-F]{2})|(?![dD][89a-fA-F])([0-9a-fA-F]{4}))")
+
+
+def _with_letters(text: str) -> str:
+    """The text with letters outside ASCII written as themselves, the way they stand in a customer's own rules, and not as JSON escapes."""
+
+    def letter(match: "re.Match[str]") -> str:
+        high, low, single = match.groups()
+        code = int(single, 16) if single else 0x10000 + ((int(high, 16) - 0xD800) << 10) + int(low, 16) - 0xDC00
+        return chr(code) if code > 127 else match.group(0)
+
+    return _ESCAPED_LETTER.sub(letter, text) if "\\u" in text else text
 
 
 def _passes_luhn(digits: str) -> bool:
@@ -131,7 +161,7 @@ def _passes_luhn(digits: str) -> bool:
 
 def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: Optional[Callable[[str], str]] = None, replacement: str = "[redacted]") -> Optional[Callable[[str], str]]:
     """Build the clean-up applied to prompts and answers. Emails, phone numbers and card numbers are masked unless pii=False."""
-    compiled = list(_PII_PATTERNS) if pii else []
+    compiled: List[Any] = []
     for pattern in patterns or []:
         if isinstance(pattern, str):
             if pattern:
@@ -149,13 +179,29 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
         # The pattern can end on a separator; keep it so the next word stays apart.
         return replacement + text[len(text.rstrip(" -")):]
 
+    def own_rules(text: str) -> str:
+        for pattern in compiled:
+            text = pattern.sub(replacement, text)
+        return text
+
     def redact(text: str) -> str:
         if pii:
-            text = redact_numeric_parts(text, lambda part: _CARD_NUMBER.sub(_card, part))
+            text = redact_numeric_parts(text, lambda part: _CARD_GROUPS.sub(_card, _CARD_NUMBER.sub(_card, part)))
             text = _PII_PATTERNS[0].sub(replacement, text)
             text = redact_numeric_parts(text, lambda part: _PII_PATTERNS[1].sub(replacement, part))
-        for pattern in compiled[len(_PII_PATTERNS) if pii else 0:]:
-            text = pattern.sub(replacement, text)
+            text = _MORE_EMAILS.sub(replacement, text)
+            text = redact_numeric_parts(text, lambda part: _MORE_PHONES.sub(replacement, part))
+            text = redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
+        text = own_rules(text)
+        letters = _with_letters(text)
+        if letters == text:
+            return fn(text) if fn else text
+        masked = own_rules(letters)
+        if fn:
+            masked = fn(masked)
+        if masked != letters:
+            return masked
+        # Nothing matched the letters. A function can also be written for the escaped form.
         return fn(text) if fn else text
 
     return redact
@@ -180,6 +226,8 @@ def _payload(value: Any) -> str:
             value = json.dumps(without_images(value), default=str)
         except Exception:
             value = hide_image_data(str(value))
+    if not value.isascii():
+        value = value.encode("utf-8", "replace").decode("utf-8")  # half of a character pair cannot be sent
     value = _redact(value)
     if len(value) > MAX_PAYLOAD_CHARS:
         value = value[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(value) - MAX_PAYLOAD_CHARS} chars]"
@@ -1122,6 +1170,9 @@ class UncoilClient:
             "metadata": {},
             **kwargs
         }
+        # Only an object can be metadata; the server refuses anything else.
+        given = span.get("metadata")
+        span["metadata"] = {**(self.metadata or {}), **(given if isinstance(given, collections.abc.Mapping) else {})}
         self._clean_numbers(span)
         if not span.get("runId"):
             span["runId"] = current_run_id()
@@ -1130,10 +1181,7 @@ class UncoilClient:
         if not span.get("parentSpanId") and parent and parent != span["spanId"]:
             span["parentSpanId"] = parent
         span = self._allowed(span)
-        if self.metadata:
-            span["metadata"] = {**self.metadata, **(span.get("metadata") or {})}
-        if isinstance(span.get("metadata"), dict):
-            span["metadata"] = _cap_metadata(span["metadata"])
+        span["metadata"] = _cap_metadata(span["metadata"])
         for key, value in _trace_fields.get().items():
             span.setdefault(key, value)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
@@ -1997,7 +2045,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
         costUsd=cost if cost is not None else 0,
         latencyMs=latency_ms,
         **_overrides(session_id, end_user_id, environment, release, tags, trace_name),
-        metadata={**(metadata or {}), **({"costUnknown": True} if cost is None else {})},
+        metadata={**(metadata if isinstance(metadata, dict) else {}), **({"costUnknown": True} if cost is None else {})},
         **extra,
     )
 

@@ -22,7 +22,7 @@ Requires Node 20 or newer. CI runs the full test suite on Node 24 and checks tha
 npx @uncoil.dev/sdk login
 ```
 
-   When `UNCOIL_API_KEY` is not set in the environment, the client reads `UNCOIL_*` lines from `.env.local` and then `.env` in the current folder. Values already in the environment always win.
+   When `UNCOIL_API_KEY` is not set in the environment, the client reads `UNCOIL_*` lines from `.env.local` and then `.env` in the current folder. Values already in the environment always win. `UNCOIL_CAPTURE_CONTENT` in those files is followed wherever the key comes from. Reading the files needs Node.js 20.16 or 22.3 and newer; on older versions, set the variables in the shell.
 
 2. Or copy a key from the [API keys page](https://www.uncoil.dev/dashboard/api-keys) and set it as an environment variable:
 

@@ -283,8 +283,20 @@ const SECRET_PATTERNS: RegExp[] = [
   // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
   /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])/g,
 ];
+/**
+ * The patterns with MORE in their name look again for values that stand right after something else. Text is mostly masked as JSON, where a
+ * line break is written as a backslash and an "n", and a letter can be "\u" and four digits: those are not part of the value after them.
+ */
+const START = String.raw`(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))`;
+const END = String.raw`(?![A-Za-z0-9_])`;
+const MORE_SECRET_PATTERNS: RegExp[] = [
+  new RegExp(START + String.raw`bearer\s+[a-z0-9._~+/=-]{12,}`, "gi"),
+  new RegExp(START + String.raw`(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}`, "g"),
+  new RegExp(START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
+];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
-const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\?["']?\s*[:=]\s*(?:\\?["'])?)(?:\\(?!["'])|[^\s"',}\\]){6,}/gi;
+const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,}/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
 
 const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMessage: 'user', SystemMessage: 'system', ToolMessage: 'tool', FunctionMessage: 'tool' };
@@ -341,6 +353,7 @@ function payload(value: unknown): string {
   }
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
   text = text.replace(SECRET_FIELD, '$1[redacted]');
+  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 
@@ -379,6 +392,12 @@ function trailingEnd(text: string, chars: string): number {
 }
 
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
+// These run beside the ones above and hide more. See START.
+const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})` + END, "g");
+const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
+/** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
+const CARD_GROUPS = new RegExp(START + String.raw`(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})` + END, "g");
 
 /** Card-number check, so long ids and timestamps are left alone. */
 function passesLuhn(digits: string): boolean {
@@ -396,7 +415,6 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   const replacement = options?.replacement ?? "[redacted]";
   const patterns: RegExp[] = [];
   const maskPii = options?.pii !== false;
-  if (maskPii) patterns.push(...PII_PATTERNS);
   if (!options) options = {};
   for (const pattern of options.patterns ?? []) {
     if (typeof pattern === "string") {
@@ -404,14 +422,17 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
     } else patterns.push(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`));
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
+  const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
   return (text: string) => {
     if (maskPii) {
-      text = redactNumericParts(text, (part) => part
-        .replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; }));
+      text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
       text = text.replace(PII_PATTERNS[0], replacement);
       text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
+      text = text.replace(MORE_EMAILS, replacement);
+      text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
+      text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
     }
-    for (const pattern of patterns.slice(maskPii ? PII_PATTERNS.length : 0)) text = text.replace(pattern, replacement);
+    for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options.fn(text) : text;
   };
 }
@@ -698,7 +719,11 @@ export class UncoilClient {
   private mask(value: unknown, cleaned = false): string {
     const text = cleaned && typeof value === 'string' ? value : payload(value);
     const masked = this.redactor && text ? this.redactor(text) : text;
-    if (typeof masked !== 'string') throw new TypeError("redact did not return a string");
+    if (typeof masked !== 'string') {
+      // An async function: its promise is not used, and nobody else would handle its rejection, which ends the process.
+      Promise.resolve(masked).catch(() => {});
+      throw new TypeError("redact did not return a string");
+    }
     return masked;
   }
 

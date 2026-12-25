@@ -81,11 +81,15 @@ def with_error_code(metadata: Optional[Dict[str, Any]], error: BaseException) ->
 
 
 def _without_arguments(metadata: Dict[str, Any]) -> Dict[str, Any]:
-    """The arguments of a tool call are model-written content, the names are not. A list too long to send was cut to one text,
-    arguments included, so that goes whole."""
+    """Of a tool call only the id, name and type are kept: the rest is model-written content, under whatever key a provider puts it.
+    Anything but a list of calls may hold that content too, so it goes whole."""
     calls = metadata.get("toolCalls")
     if not isinstance(calls, (list, tuple)): return {key: value for key, value in metadata.items() if key != "toolCalls"}
-    return {**metadata, "toolCalls": [{key: value for key, value in call.items() if key != "arguments"} if isinstance(call, dict) else call for call in calls]}
+    return {**metadata, "toolCalls": [{key: call[key] for key in ("id", "name", "type") if isinstance(call.get(key), str)} for call in calls if isinstance(call, dict)]}
+
+
+# The shape of a class name. An error can carry any text as its name.
+_ERROR_NAME = re.compile(r"[^\W\d][\w.:$-]{0,99}")
 
 
 def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
@@ -93,6 +97,8 @@ def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
     stripped = {key: value for key, value in span.items() if key not in ("errorMessage", "stackTrace", "attachments")}
     stripped["input"] = ""
     stripped["output"] = ""
+    if "errorType" in stripped and not _ERROR_NAME.fullmatch(str(stripped["errorType"])):
+        stripped["errorType"] = "Error"
     stripped["metadata"] = _without_arguments({**(span.get("metadata") or {}), "contentRecorded": False})
     return stripped
 
@@ -135,9 +141,10 @@ def mask_feedback_content(payload: Dict[str, Any], mask: Callable[[str], str]) -
 def strip_feedback_content(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Keep only the known content-free feedback fields, so any text field added later is left out by default.
 
-    A string value is replaced unless the score is categorical, because only categories are content-free.
+    A value that is not a number or a yes or no is replaced unless the score is categorical, because only categories are content-free.
     """
     stripped = {key: payload[key] for key in _FEEDBACK_KEYS if key in payload}
-    if isinstance(stripped.get("value"), str) and stripped.get("dataType") != "categorical":
+    value = stripped.get("value")
+    if value is not None and not isinstance(value, (bool, int, float)) and not (isinstance(value, str) and stripped.get("dataType") == "categorical"):
         stripped["value"] = _NOT_RECORDED
     return stripped

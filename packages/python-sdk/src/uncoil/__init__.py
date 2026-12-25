@@ -36,7 +36,7 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
+from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
@@ -400,20 +400,36 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_clients_after_fork)
 
 
-def load_uncoil_env(cwd: Optional[str] = None) -> None:
-    """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read."""
+def _decode_env_file(raw: bytes) -> str:
+    """The text of an env file, also one saved as UTF-16 (PowerShell's `>`), with a byte order mark (Notepad) or in an older encoding."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    # A byte that is not UTF-8 only changes its own character.
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def load_uncoil_env(cwd: Optional[str] = None, only_content_off: bool = False) -> None:
+    """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read.
+    `only_content_off` copies just UNCOIL_CAPTURE_CONTENT, and only when it turns content off."""
+    found: Dict[str, str] = {}
     for name in (".env.local", ".env"):
         try:
-            with open(os.path.join(cwd or os.getcwd(), name), encoding="utf-8") as handle:
-                lines = handle.read().splitlines()
-        except (OSError, UnicodeDecodeError):
+            path = os.path.join(cwd or os.getcwd(), name)
+            # Reading a pipe can wait for ever, so one is only read when the key is expected in it.
+            if only_content_off and not os.path.isfile(path): continue
+            with open(path, "rb") as handle:
+                lines = re.split(r"\r\n|\r|\n", _decode_env_file(handle.read()).replace("\0", ""))
+        except OSError:
             continue
         for line in lines:
             match = re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
-            if match and not os.environ.get(match.group(1)):
+            if match and not found.get(match.group(1)):
                 value = match.group(2)
                 quoted = re.match(r"^([\"'])(.*?)\1(?:\s+#.*)?$", value)
-                os.environ[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
+                found[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
+    for name, value in found.items():
+        if not os.environ.get(name) and (not only_content_off or turns_content_off(name, value)):
+            os.environ[name] = value
 
 
 def _retry_after_seconds(response: Any, cap: float = 5.0) -> float:
@@ -442,10 +458,12 @@ class UncoilClient:
         self.on_error = on_error
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
+        # Before the first setting is read: the switches below can be saved in an env file. With a key from elsewhere, the project
+        # and address in the file may belong to another key, so only UNCOIL_CAPTURE_CONTENT=false is taken from it.
+        has_key = bool(api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY"))
+        load_uncoil_env(only_content_off=has_key)
         self.capture_content = resolve_capture_content(capture_content)
         self._warned: set = set()
-        if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
-            load_uncoil_env()
         enabled = resolve_enabled(enabled)
         self.enabled = enabled
         # A disabled client behaves like one without a key: every send path already returns early.

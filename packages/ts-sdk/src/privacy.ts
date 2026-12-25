@@ -15,6 +15,11 @@ export function resolveCaptureContent(option?: boolean): boolean {
 
 const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);
 
+/** Whether this setting keeps message content from being sent. */
+export function turnsContentOff(name: string, value: string): boolean {
+  return name === "UNCOIL_CAPTURE_CONTENT" && FALSE_VALUES.has(value.trim().toLowerCase());
+}
+
 /** An explicit option wins; otherwise UNCOIL_DISABLED decides. Unset or unknown values leave the SDK on. */
 export function resolveEnabled(option?: boolean): boolean {
   if (option !== undefined) return option;

@@ -35,6 +35,11 @@ def resolve_enabled(option: Optional[bool] = None) -> bool:
     return (os.environ.get("UNCOIL_DISABLED") or "").strip().lower() not in _TRUE_VALUES
 
 
+def turns_content_off(name: str, value: str) -> bool:
+    """Whether this setting keeps message content from being sent."""
+    return name == "UNCOIL_CAPTURE_CONTENT" and value.strip().lower() in _FALSE_VALUES
+
+
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,40}$")
 
 

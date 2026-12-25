@@ -1,4 +1,5 @@
 import json
+import os
 import httpx2 as httpx
 import pytest
 from openai import OpenAI
@@ -101,6 +102,58 @@ def test_other_values_keep_capturing(requests_sent, monkeypatch, value):
     uncoil.llm_call(SECRET, "answer", "m", 0, 1, client=client)
     sent = spans(requests_sent, client)
     assert SECRET in sent[0]["input"] and "contentRecorded" not in sent[0]["metadata"]
+
+
+@pytest.mark.parametrize("name", [".env.local", ".env"])
+@pytest.mark.parametrize("key_in", ["file", "shell", "code"])
+def test_switch_saved_in_an_env_file_is_used_wherever_the_key_is(requests_sent, tmp_path, monkeypatch, name, key_in):
+    monkeypatch.chdir(tmp_path)
+    # Set first, so that what the client reads from the file is undone after the test.
+    for setting in ("UNCOIL_CAPTURE_CONTENT", "UNCOIL_API_KEY", "UNCOIL_PROJECT_ID", "UNCOIL_HOST"):
+        monkeypatch.setenv(setting, "")
+    if key_in == "shell": monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    key_line = f"UNCOIL_API_KEY={KEY}\n" if key_in == "file" else "UNCOIL_HOST=https://other.example\n"
+    (tmp_path / name).write_text(f"UNCOIL_CAPTURE_CONTENT=false\n{key_line}", encoding="utf-8-sig")
+    client = UncoilClient(project_id="proj_1", **({"api_key": KEY} if key_in == "code" else {}))
+    client._http = None
+    uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client)
+    sent = spans(requests_sent, client)
+    assert sent and SECRET not in json.dumps(sent)
+    assert all(s["metadata"]["contentRecorded"] is False for s in sent)
+    # The address in the file may belong to another key.
+    assert client.host == "https://eu.cloud.uncoil.dev"
+
+
+@pytest.mark.parametrize("raw", ["# caf\u00e9\nUNCOIL_CAPTURE_CONTENT=false\n".encode("utf-16"), b"# caf\xe9\nUNCOIL_CAPTURE_CONTENT=false\n", b"\xef\xbb\xbfUNCOIL_CAPTURE_CONTENT=false\n# caf\xe9\n"])
+def test_switch_is_found_in_a_file_that_is_not_utf_8(tmp_path, monkeypatch, raw):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")
+    (tmp_path / ".env").write_bytes(raw)
+    assert make().capture_content is False
+
+
+def test_a_file_that_allows_text_leaves_room_for_a_later_setting(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")
+    (tmp_path / ".env.local").write_text("UNCOIL_CAPTURE_CONTENT=true\n")
+    (tmp_path / ".env").write_text("UNCOIL_CAPTURE_CONTENT=false\n")
+    assert make().capture_content is True  # .env.local wins
+    assert os.environ["UNCOIL_CAPTURE_CONTENT"] == ""
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_pipe_does_not_hold_up_a_client_that_has_its_key(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    os.mkfifo(tmp_path / ".env")
+    assert make().enabled
+
+
+def test_an_env_file_does_not_turn_recording_off_for_a_key_from_code(tmp_path, monkeypatch):
+    """A developer's file can end up on a server, where the key is set by the platform."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_DISABLED", "")
+    (tmp_path / ".env").write_text("UNCOIL_DISABLED=true\n")
+    assert make().enabled
 
 
 def test_option_overrides_env_and_env_is_read_at_creation(requests_sent, monkeypatch):

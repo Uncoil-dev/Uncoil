@@ -471,7 +471,10 @@ export class UncoilClient {
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
-    if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
+    // With a key from elsewhere, the project and address in the file may belong to another key, so only
+    // UNCOIL_CAPTURE_CONTENT=false is taken from it.
+    const hasKey = Boolean(config.apiKey || readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY'));
+    if (cwd) loadUncoilEnv(cwd, undefined, hasKey);
     const enabled = resolveEnabled(config.enabled);
     this.disabled = !enabled;
     // A disabled client behaves like one without a key: every send path already returns early.

@@ -361,3 +361,10 @@ def test_a_password_in_tool_arguments_inside_a_message_list_is_masked(requests_s
     client = make()
     client.ingest(span_type="llm_call", input=[{"tool_calls": [{"arguments": json.dumps({"password": "hunter2222"})}]}], latency_ms=1)
     assert "hunter" not in spans(requests_sent, client)[0]["input"]
+
+
+def test_own_rules_and_functions_see_each_text_once_and_in_the_form_they_were_written_for():
+    escaped = json.dumps([{"content": "Herr Müller"}])
+    assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("M\\u00fcller", "X"))(escaped)
+    assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("Müller", "X"))(escaped)
+    assert uncoil.build_redactor(patterns=["red"])("red car") == "[redacted] car"

@@ -343,6 +343,7 @@ describe("masking next to other text", () => {
   it("hides a password in tool arguments inside a message list", async () => {
     const client = make({});
     await client.ingest({ runId: "r1", spanType: "llm_call", input: [{ tool_calls: [{ arguments: JSON.stringify({ password: "hunter2222" }) }] }], latencyMs: 1 } as never);
+    await client.ingest({ runId: "r1", spanType: "llm_call", input: [{ body: JSON.stringify([{ arguments: JSON.stringify({ password: "hunter2222" }) }]) }], latencyMs: 1 } as never);
     await client.flush();
     expect(JSON.stringify(spansSent())).not.toContain("hunter");
   });

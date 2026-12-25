@@ -248,7 +248,7 @@ const MORE_SECRET_PATTERNS: RegExp[] = [
   new RegExp(START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
 ];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
-const MORE_SECRET_FIELDS = /((?:api[_-]?key|password|secret|token)\\?["']?\s*[:=]\s*(?:\\?["'])?)(?:\\(?!["'])|[^\s"',}\\]){6,}/gi;
+const MORE_SECRET_FIELDS = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,}/gi;
 const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi;
 
 /** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */

@@ -169,10 +169,15 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
             text = _MORE_CARDS.sub(_card, text)
         text = own_rules(text)
         letters = _with_letters(text)
+        if letters == text:
+            return fn(text) if fn else text
         masked = own_rules(letters)
         if fn:
             masked = fn(masked)
-        return text if masked == letters else masked
+        if masked != letters:
+            return masked
+        # Nothing matched the letters. A function can also be written for the escaped form.
+        return fn(text) if fn else text
 
     return redact
 

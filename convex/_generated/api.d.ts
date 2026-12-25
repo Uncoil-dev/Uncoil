@@ -75,6 +75,7 @@ import type * as sharedTraces from "../sharedTraces.js";
 import type * as sessions from "../sessions.js";
 import type * as batchActions from "../batchActions.js";
 import type * as batchRules from "../batchRules.js";
+import type * as linkedRecords from "../linkedRecords.js";
 import type * as llmConnections from "../llmConnections.js";
 import type * as modelDefinitions from "../modelDefinitions.js";
 import type * as monthlySpans from "../monthlySpans.js";
@@ -165,6 +166,7 @@ declare const fullApi: ApiFromModules<{
   sessions: typeof sessions;
   batchActions: typeof batchActions;
   batchRules: typeof batchRules;
+  linkedRecords: typeof linkedRecords;
   llmConnections: typeof llmConnections;
   modelDefinitions: typeof modelDefinitions;
   monthlySpans: typeof monthlySpans;

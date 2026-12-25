@@ -434,6 +434,46 @@ describe("redaction", () => {
     expect(sent[0].input).toBe("hi from [redacted]");
     expect(sent[0].output).not.toContain("bob@");
   });
+  it("covers the stack trace, which repeats the error message", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { patterns: ["ACME-7788"] } });
+    await expect(span("load", () => { throw new Error("ACME-7788 has no account for bob@example.com"); }, { client })).rejects.toThrow();
+    await client.flush();
+    expect(sent[0].stackTrace).toMatch(/^Error: \[redacted\] has no account for \[redacted\]\n\s+at /);
+    expect(JSON.stringify(sent)).not.toMatch(/ACME-7788|bob@example/);
+  });
+  it.each([
+    ["throws", () => { throw new TypeError("bad rule"); }],
+    ["returns nothing", () => undefined as unknown as string],
+  ])("sends no text when the redact function %s, and leaves the agent running", async (_name, fn) => {
+    mockFetch();
+    const codes: string[] = [];
+    const client = new UncoilClient({ apiKey: KEY, projectId: "p1", redact: { fn }, onError: (error) => codes.push(error.code) });
+    await expect(client.ingest({ spanType: "llm_call", runId: "r", input: "private text", output: "private text", inputTokens: 4 })).resolves.toBeUndefined();
+    client.feedback("r", "private text", { comment: "private text" });
+    await client.flush();
+    expect(sent).toMatchObject([{ inputTokens: 4, metadata: { contentRecorded: false } }, { traceId: "r", value: "[not recorded]" }]);
+    expect(JSON.stringify(sent)).not.toContain("private text");
+    expect(codes).toEqual(["redact_failed"]);
+  });
+  it("covers feedback and score text, and leaves categories alone", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, projectId: "p1", redact: { patterns: ["ACME-7788"] } });
+    const text = "ACME-7788 of bob@example.com is wrong";
+    client.feedback("t1", text, { reason: text, comment: text });
+    client.score("t1", "note", text, { comment: text });
+    client.score("t1", "customer", "ACME-7788", { dataType: "categorical" });
+    await client.flush();
+    const masked = "[redacted] of [redacted] is wrong";
+    expect(sent.map(({ value, reason, comment }) => [value, reason, comment])).toEqual([[masked, masked, masked], [masked, undefined, masked], ["ACME-7788", undefined, undefined]]);
+  });
+  it("still sends feedback when the redact function removes all of its text", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, projectId: "p1", redact: { fn: () => "" } });
+    client.feedback("t1", "too slow", { comment: "too slow" });
+    await client.flush();
+    expect(sent).toMatchObject([{ value: "[not recorded]", comment: "" }]); // the server refuses an empty value
+  });
   it("masks emails, phones and cards by default", async () => {
     mockFetch();
     await new UncoilClient({ apiKey: KEY }).ingest({ spanType: "llm_call", runId: "r", input: "bob@example.com paid with 4242 4242 4242 4242" });

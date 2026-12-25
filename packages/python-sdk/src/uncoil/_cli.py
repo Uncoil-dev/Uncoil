@@ -5,6 +5,22 @@ import sys
 from typing import Any, Dict, List, Optional
 
 
+def can_print(text: str) -> bool:
+    """Whether stdout has every character of the text."""
+    try:
+        text.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def print_any_text() -> None:
+    """Prints "?" for a character stdout does not have, such as an emoji in a Windows pipe, instead of ending the command with an error."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure:
+        reconfigure(errors="replace")
+
+
 def fail(as_json: bool, code: str, message: str, exit_code: int = 1) -> int:
     """Reports a failure: one {"ok": false, "error": {"code", "message"}} line on stdout with --json, else the message on stderr."""
     if as_json:

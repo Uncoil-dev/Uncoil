@@ -132,7 +132,7 @@ def test_switch_saved_in_an_env_file_is_used_wherever_the_key_is(requests_sent, 
     assert client.host == "https://eu.cloud.uncoil.dev"
 
 
-@pytest.mark.parametrize("raw", ["# caf\u00e9\nUNCOIL_CAPTURE_CONTENT=false\n".encode("utf-16"), b"# caf\xe9\nUNCOIL_CAPTURE_CONTENT=false\n", b"\xef\xbb\xbfUNCOIL_CAPTURE_CONTENT=false\n# caf\xe9\n"])
+@pytest.mark.parametrize("raw", ["# M\u00fcller\nUNCOIL_CAPTURE_CONTENT=false\n".encode("utf-16"), b"# M\xfcller\nUNCOIL_CAPTURE_CONTENT=false\n", b"\xef\xbb\xbfUNCOIL_CAPTURE_CONTENT=false\n# M\xfcller\n"])
 def test_switch_is_found_in_a_file_that_is_not_utf_8(tmp_path, monkeypatch, raw):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")

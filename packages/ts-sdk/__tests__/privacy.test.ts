@@ -85,7 +85,7 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
       rmSync(join(dir, ".env.local"));
       expect(holdsText()).toBe(true);
       delete process.env.UNCOIL_CAPTURE_CONTENT;
-      writeFileSync(join(dir, ".env"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("UNCOIL_CAPTURE_CONTENT=false\n# caf\u00e9\n", "latin1")]));
+      writeFileSync(join(dir, ".env"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("UNCOIL_CAPTURE_CONTENT=false\n# M\u00fcller\n", "latin1")]));
       expect(holdsText()).toBe(true);
     } finally {
       cwd.mockRestore();

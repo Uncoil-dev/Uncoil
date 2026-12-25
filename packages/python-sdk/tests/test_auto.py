@@ -372,3 +372,169 @@ async def test_a_provider_behind_a_langchain_model_is_recorded_once():
     # LangChain runs this one in another thread.
     assert (await Own().ainvoke("hi")).content == "hello"
     assert [step["toolName"] for step in recorder.sent] == ["Own", "Own"]
+
+
+def _model_call_with_init_and(handler, **init_options):
+    """One LangChain model call in a graph node, with callbacks for the graph, the call and/or the model object. With the last,
+    LangChain tells the handler of init() about the step first."""
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+    model = GenericFakeChatModel(messages=iter([AIMessage("hello", usage_metadata={"input_tokens": 8, "output_tokens": 3, "total_tokens": 11})]), callbacks=handler.get("model"))
+    uncoil.init(**init_options)
+    graph = answer_graph(lambda state: {"a": model.invoke("hi", config={"callbacks": handler["call"]} if "call" in handler else None).content})
+    assert graph.invoke({"q": "hi"}, config={"callbacks": handler["graph"]} if "graph" in handler else None)["a"] == "hello"
+
+
+@pytest.mark.parametrize("places", [["graph"], ["call"], ["model"], ["graph", "call", "model"]])
+def test_init_and_an_explicit_langchain_callback_record_each_step_once(places):
+    recorder = Recorder()
+    _model_call_with_init_and({place: [uncoil.langgraph_callback(client=recorder)] for place in places}, client=recorder)
+    ids = [step["spanId"] for step in recorder.sent]
+    assert len(ids) == len(set(ids)) and len(llms(recorder)) == 1
+    # Still one run, with every step below the graph.
+    assert len({step["runId"] for step in recorder.sent}) == 1
+    assert [step.get("parentSpanId") in ids for step in recorder.sent] == [True] * (len(ids) - 1) + [False]
+
+
+def test_a_callback_that_langchain_does_not_pass_down_still_makes_one_run_with_init():
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from langchain_core.runnables import RunnableLambda
+    from langchain_core.callbacks import CallbackManager
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    top_only = CallbackManager(handlers=[uncoil.langgraph_callback(client=recorder)], inheritable_handlers=[])
+    model = FakeListChatModel(responses=["hello"])
+    RunnableLambda(lambda text: model.invoke(text)).invoke("hi", config={"callbacks": top_only})
+    model_step, top = recorder.sent
+    assert (model_step["runId"], model_step["parentSpanId"]) == (top["runId"], top["spanId"])
+
+
+def test_an_explicit_callback_keeps_its_own_privacy_options_with_init():
+    recorder = Recorder()
+    _model_call_with_init_and({"model": [uncoil.langgraph_callback(client=recorder, capture_input=False, capture_output=False)]}, client=recorder)
+    assert [(step["input"], step["output"]) for step in llms(recorder)] == [("[not captured]", "[not captured]")]
+
+
+def test_an_explicit_callback_for_another_project_still_gets_its_own_copy():
+    ours, theirs = Recorder(), Recorder()
+    theirs.api_key = "uncoil_sk_live_eu_other"
+    _model_call_with_init_and({"graph": [uncoil.langgraph_callback(client=theirs)]}, client=ours)
+    assert len(llms(ours)) == len(llms(theirs)) == 1 and len(ours.sent) == len(theirs.sent)
+
+
+@pytest.mark.parametrize("place", ["graph", "call", "model"])
+def test_the_options_of_init_and_an_explicit_callback_apply_together(place):
+    recorder = Recorder()
+
+    @uncoil.trace_agent(name="agent", client=recorder, guard=uncoil.GuardPolicy(max_cost_usd=0.5, loop=False))
+    def run():
+        for _ in range(3):
+            _model_call_with_init_and({place: [uncoil.langgraph_callback(client=recorder)]}, client=recorder, capture_output=False, calculate_cost=lambda *_: 1)
+
+    with pytest.raises(uncoil.GuardStopError): run()
+    model_step, = llms(recorder)
+    assert (model_step["costUsd"], model_step["output"]) == (1, "[not captured]")
+
+
+@pytest.mark.parametrize("place", ["graph", "call", "model"])
+def test_a_shared_step_is_sent_with_the_client_of_the_explicit_callback(place):
+    """Its client holds its own rules for what may be sent, such as extra patterns to hide."""
+    ours, theirs = Recorder(), Recorder()
+    _model_call_with_init_and({place: [uncoil.langgraph_callback(client=theirs, capture_input=True)]}, client=ours, capture_input=False)
+    assert llms(ours) == [] and "hi" in llms(theirs)[0]["input"]
+
+
+def test_callbacks_made_per_request_do_not_wait_for_each_other():
+    """Before, starting a step took the lock of every other callback, so two threads could wait for each other for ever."""
+    import threading
+    recorder = Recorder()
+    busy, mine = uncoil.langgraph_callback(client=recorder), uncoil.langgraph_callback(client=recorder)
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with busy.lock:
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(10)
+    caller = threading.Thread(target=_model_call_with_init_and, args=({"graph": [mine]},), kwargs={"client": recorder}, daemon=True)
+    caller.start()
+    caller.join(5)
+    finished = not caller.is_alive()
+    release.set()
+    holder.join()
+    caller.join(10)
+    assert finished
+
+
+def test_a_pause_marks_the_steps_above_it_and_no_other_graph_of_the_run():
+    from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.graph import StateGraph
+    from langgraph.types import interrupt
+    recorder = Recorder()
+
+    def graph(name, node):
+        built = StateGraph(dict)
+        built.add_node("node", node)
+        built.set_entry_point("node")
+        return built.compile(checkpointer=MemorySaver(), name=name)
+
+    def call(graph, thread): graph.invoke({"q": "x"}, config={"callbacks": [uncoil.langgraph_callback(client=recorder)], "configurable": {"thread_id": thread}})
+
+    asking = graph("asking", lambda state: {"a": interrupt("ok?")})
+
+    # The second graph is open, in the same run, while the first one pauses.
+    @uncoil.trace_agent(name="agent", client=recorder)
+    def agent():
+        import contextvars
+        import threading
+        outside = contextvars.copy_context()
+
+        def working(state):
+            pausing = threading.Thread(target=outside.run, args=(call, asking, "1"))
+            pausing.start()
+            pausing.join()
+            return {"a": "done"}
+        call(graph("working", working), "2")
+
+    agent()
+    marked = {step["toolName"] for step in recorder.sent if step["metadata"].get("interrupted")}
+    assert {step["toolName"] for step in recorder.sent} >= {"asking", "working", "agent"} and "asking" in marked and "working" not in marked
+    assert len({step["runId"] for step in recorder.sent}) == 1
+
+
+def test_a_slow_stop_hook_does_not_hold_up_other_model_calls():
+    import threading
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    recorder, other = Recorder(), []
+    uncoil.init(client=recorder)
+
+    def on_stop(stop):
+        thread = threading.Thread(target=lambda: other.append(FakeListChatModel(responses=["fine"]).invoke("hi").content), daemon=True)
+        thread.start()
+        thread.join(5)
+        other.append("stopped")
+
+    @uncoil.trace_agent(name="agent", client=recorder, guard=uncoil.GuardPolicy(max_steps=1, loop=False, on_stop=on_stop))
+    def run():
+        for _ in range(3): FakeListChatModel(responses=["hello"]).invoke("hi")
+
+    with pytest.raises(uncoil.GuardStopError): run()
+    assert other == ["fine", "stopped"]
+
+
+def test_a_chain_of_ended_steps_is_not_kept_in_memory():
+    import uuid
+    import weakref
+    handler = uncoil.langgraph_callback(client=Recorder())
+    ids = [uuid.uuid4() for _ in range(50)]
+    kept = []
+    # Each step starts the next one before it ends, as background tasks do.
+    for above, step in zip([None, *ids], ids):
+        handler.on_chain_start({}, "in", run_id=step, parent_run_id=above, name="task")
+        kept.append(weakref.ref(handler.runs[step]))
+        if above: handler.on_chain_end("out", run_id=above)
+    gc.collect()
+    assert sum(ref() is not None for ref in kept) <= 2

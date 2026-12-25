@@ -74,6 +74,7 @@ def _hook_langchain(options):
         from langchain_core.tracers.context import register_configure_hook
         from .langgraph import UncoilCallbackHandler
         _langchain_handler = UncoilCallbackHandler(**options)
+        _langchain_handler.automatic = True
         # A default (not .set) so threads and tasks started later get the handler too.
         register_configure_hook(contextvars.ContextVar("uncoil_langchain_handler", default=_langchain_handler), True)
     _langchain_handler.options = options

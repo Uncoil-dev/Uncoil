@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
 import { UncoilClient, span, llmCall, toolCall, traceTools, wrapAnthropic, wrapOpenAI } from "../src/index";
@@ -31,6 +34,47 @@ const eventStream = (events: unknown[]) =>
   new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
 
 describe("UNCOIL_CAPTURE_CONTENT", () => {
+  it("is found in a file saved as UTF-16, and .env.local wins without changing the environment", () => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-privacy-"));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+    const holdsText = () => (make() as unknown as { captureContent: boolean }).captureContent === false;
+    try {
+      writeFileSync(join(dir, ".env.local"), "UNCOIL_CAPTURE_CONTENT=true\n");
+      writeFileSync(join(dir, ".env"), "\ufeffUNCOIL_CAPTURE_CONTENT=false\r\n", "utf16le");
+      expect(holdsText()).toBe(false);
+      expect(process.env.UNCOIL_CAPTURE_CONTENT).toBeUndefined();
+      rmSync(join(dir, ".env.local"));
+      expect(holdsText()).toBe(true);
+      delete process.env.UNCOIL_CAPTURE_CONTENT;
+      writeFileSync(join(dir, ".env"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("UNCOIL_CAPTURE_CONTENT=false\n# caf\u00e9\n", "latin1")]));
+      expect(holdsText()).toBe(true);
+    } finally {
+      cwd.mockRestore();
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it.each([".env.local", ".env"].flatMap((file) => ["file", "shell", "code"].map((keyIn) => [file, keyIn])))("is followed from %s with the key in the %s", async (file, keyIn) => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-privacy-"));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+    // The address in the file may belong to another key, so it only counts next to its own key.
+    writeFileSync(join(dir, file), `UNCOIL_CAPTURE_CONTENT=false\n${keyIn === "file" ? `UNCOIL_API_KEY=${KEY}` : "UNCOIL_HOST=https://other.example"}\n`);
+    vi.stubEnv("UNCOIL_API_KEY", keyIn === "shell" ? KEY : "");
+    vi.stubEnv("UNCOIL_HOST", "");
+    try {
+      const client = new UncoilClient({ projectId: "proj_1", ...(keyIn === "code" ? { apiKey: KEY } : {}) });
+      await span("step", async () => SECRET, { input: SECRET, client });
+      await client.flush();
+      expect(spansSent().length).toBeGreaterThan(0);
+      expect(JSON.stringify(sent)).not.toContain(SECRET);
+      expect(sent.every((request) => request.url.startsWith("https://eu.cloud.uncoil.dev/"))).toBe(true);
+    } finally {
+      cwd.mockRestore();
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true });
+    }
+  });
+
   it("sends no content for any step kind while keeping the measurements", async () => {
     process.env.UNCOIL_CAPTURE_CONTENT = "Off";
     const client = make();

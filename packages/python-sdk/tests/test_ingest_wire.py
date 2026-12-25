@@ -203,6 +203,23 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
     assert os.listdir(tmp_path) == []
 
 
+@pytest.mark.parametrize("content", [False, True])
+def test_spans_left_on_disk_follow_the_settings_of_the_run_that_sends_them(ingest_server, tmp_path, content):
+    host, received, rejected, _ = ingest_server
+    image = {"type": "image", "mediaType": "image/png", "data": "SECRETIMAGE"}
+    span = {"spanId": "s1", "runId": "r1", "spanType": "llm_call", "createdAt": "2026-01-01T00:00:00Z", "latencyMs": 1, "inputTokens": 7,
+            "input": "SECRETTEXT", "output": "SECRETTEXT", "errorMessage": "SECRETTEXT", "attachments": [image],
+            "metadata": {"toolCalls": [{"name": "search", "arguments": "SECRETTEXT"}]}}
+    from uncoil.spool import Spool
+    prefix = Spool.create(KEY, str(tmp_path)).prefix
+    (tmp_path / f"{prefix}.999999999.1-0.jsonl").write_text(json.dumps(span) + "\n")
+    client = UncoilClient(api_key=KEY, host=host, spool=str(tmp_path), capture_content=content)
+    assert client.flush(10)
+    assert rejected == [] and [s["inputTokens"] for s in received] == [7]
+    assert "SECRETIMAGE" not in json.dumps(received)
+    assert ("SECRETTEXT" in json.dumps(received)) is content
+
+
 @pytest.mark.parametrize("env, spool, files", [
     (None, None, 0), ("maybe", None, 0), ("off", None, 0), ("on", False, 0), ("on", " off ", 0), ("on", " ", 0),
     ("on", None, 1), (None, True, 1), (None, "true", 1),

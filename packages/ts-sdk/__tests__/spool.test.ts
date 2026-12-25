@@ -35,6 +35,29 @@ describe("crash-safe spool", () => {
     expect(readdirSync(dir)).toEqual([]);
   }, 10_000);
 
+  it.each([false, true])("sends saved spans by the settings of the run that sends them (captureContent %s)", async (captureContent) => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    const first = new UncoilClient({ apiKey: KEY, spool: dir, captureImages: true, onError: () => {} });
+    await first.ingest({
+      runId: "r1", spanId: "saved", spanType: "llm_call", inputTokens: 7, input: "SECRETTEXT", output: "SECRETTEXT", errorMessage: "SECRETTEXT",
+      attachments: [{ type: "image", mediaType: "image/png", data: "SECRETIMAGE" }], metadata: { toolCalls: [{ name: "search", arguments: "SECRETTEXT" }] },
+    } as unknown as Parameters<typeof first.ingest>[0]);
+    await first.flush(5_000);
+    expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toContain("SECRETIMAGE");
+
+    pretendWriterDied(dir);
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response("{}", { status: 200 }); }));
+    const next = new UncoilClient({ apiKey: KEY, spool: dir, captureContent });
+    await tick();
+    await next.flush();
+
+    expect(bodies.map((body) => JSON.parse(body).inputTokens)).toEqual([7]);
+    expect(bodies[0]).not.toContain("SECRETIMAGE");
+    expect(bodies[0].includes("SECRETTEXT")).toBe(captureContent);
+  }, 10_000);
+
   it("leaves nothing on disk once Uncoil has every span, and skips other keys and live writers", async () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));

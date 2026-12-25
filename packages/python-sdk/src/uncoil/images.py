@@ -240,3 +240,8 @@ def without_images(value: Any, inside_of: Tuple[int, ...] = ()) -> Any:
 
 def _str(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
+
+
+def without_image_data(attachments: Any) -> List[Any]:
+    """The attachments with their pictures left out, for when capture_images is off."""
+    return [{**{k: v for k, v in item.items() if k != "data"}, "omitted": "disabled"} if isinstance(item, dict) and "data" in item else item for item in attachments]

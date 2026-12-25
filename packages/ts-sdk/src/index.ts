@@ -1,6 +1,6 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
-import { extractImages, hideImageData, IMAGE_NOTE, withoutImage } from "./images";
+import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
 import { mapToolArguments, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -606,7 +606,10 @@ export class UncoilClient {
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
-    if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
+    // With a key from elsewhere, the project and address in the file may belong to another key, so only
+    // UNCOIL_CAPTURE_CONTENT=false is taken from it.
+    const hasKey = Boolean(config.apiKey || readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY'));
+    if (cwd) loadUncoilEnv(cwd, undefined, hasKey);
     const enabled = resolveEnabled(config.enabled);
     this.disabled = !enabled;
     // A disabled client behaves like one without a key: every send path already returns early.
@@ -682,7 +685,12 @@ export class UncoilClient {
           const { spans, release } = spool.takeAbandoned();
           if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
           // send() writes each span to this client's spool first, so the old files can go once the loop ends.
-          for (const saved of spans) this.send(saved as unknown as SpanData & { spanId: string });
+          for (const saved of spans) {
+            // The run that saved it may have had other settings; what may be sent is decided by the ones in force now.
+            const allowed = !this.captureContent ? stripSpanContent(saved)
+              : Array.isArray(saved.attachments) && !this.captureImages ? { ...saved, attachments: saved.attachments.map(withoutImageData) } : saved;
+            this.send(allowed as unknown as SpanData & { spanId: string });
+          }
           release();
         } catch {
           // Replay is best effort and must never throw into the app.
@@ -827,7 +835,7 @@ export class UncoilClient {
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
     if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
-    const given = (Array.isArray(data.attachments) ? data.attachments : []).map((item) => (this.captureImages || !item || typeof item !== "object" || !("data" in item) ? item : { ...item, data: undefined, omitted: "disabled" }));
+    const given = (Array.isArray(data.attachments) ? data.attachments : []).map((item) => (this.captureImages ? item : withoutImageData(item)));
     const metadata: Record<string, unknown> = { ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) };
     // Written by the model, like the output, so they are cleaned like it.
     if (this.captureContent && Array.isArray(metadata.toolCalls)) metadata.toolCalls = mapToolArguments(metadata.toolCalls, (args) => this.clean(args));

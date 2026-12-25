@@ -44,8 +44,8 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .images import extract_images, hide_image_data, without_images
-from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
+from .images import extract_images, hide_image_data, without_images, without_image_data
+from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
@@ -513,19 +513,27 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_clients_after_fork)
 
 
-def load_uncoil_env(cwd: Optional[str] = None) -> None:
-    """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read."""
+def load_uncoil_env(cwd: Optional[str] = None, only_content_off: bool = False) -> None:
+    """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read.
+    `only_content_off` copies just UNCOIL_CAPTURE_CONTENT, and only when it turns content off."""
+    found: Dict[str, str] = {}
     for name in (".env.local", ".env"):
         try:
-            lines = re.split(r"\r\n|\r|\n", _read_env_text(os.path.join(cwd or os.getcwd(), name))[0].replace("\0", ""))
+            path = os.path.join(cwd or os.getcwd(), name)
+            # Reading a pipe can wait for ever, so one is only read when the key is expected in it.
+            if only_content_off and not os.path.isfile(path): continue
+            lines = re.split(r"\r\n|\r|\n", _read_env_text(path)[0].replace("\0", "").replace("\u00ef\u00bb\u00bf", "", 1))  # a byte order mark read as Latin-1
         except OSError:
             continue
         for line in lines:
             match = re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
-            if match and not os.environ.get(match.group(1)):
+            if match and not found.get(match.group(1)):
                 value = match.group(2)
                 quoted = re.match(r"^([\"'])(.*?)\1(?:\s+#.*)?$", value)
-                os.environ[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
+                found[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
+    for name, value in found.items():
+        if not os.environ.get(name) and (not only_content_off or turns_content_off(name, value)):
+            os.environ[name] = value
 
 
 # What _post_span returns for a span that was refused only because too many arrived this minute.
@@ -576,9 +584,10 @@ class UncoilClient:
         self._accepted = 0  # spans Uncoil has accepted; the flush at exit goes on while this grows
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
-        # Before the first setting is read: the switches below can be saved in the same file as the key.
-        if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
-            load_uncoil_env()
+        # Before the first setting is read: the switches below can be saved in an env file. With a key from elsewhere, the project
+        # and address in the file may belong to another key, so only UNCOIL_CAPTURE_CONTENT=false is taken from it.
+        has_key = bool(api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY"))
+        load_uncoil_env(only_content_off=has_key)
         self.capture_content = resolve_capture_content(capture_content)
         self.capture_images = resolve_capture_images(capture_images)
         # Send all text. That adds what SDKs before 0.9.0 did not send: the arguments of a function wrapped as an agent and the
@@ -683,6 +692,11 @@ class UncoilClient:
                 if saved:
                     self._log(f"sending {len(saved)} spans left on disk by an earlier run")
                 for item in saved:
+                    # The run that saved it may have had other settings; what may be sent is decided by the ones in force now.
+                    if not self.capture_content:
+                        item = strip_span_content(item)
+                    elif item.get("attachments") and not self.capture_images:
+                        item["attachments"] = without_image_data(item["attachments"])
                     self._send_span(item)
                 release_claimed()  # _send_span wrote each one to this client's spool first
             except Exception:
@@ -1088,7 +1102,7 @@ class UncoilClient:
         if content_ok:
             try:
                 if span.get("attachments") and not self.capture_images:
-                    span["attachments"] = [{**{k: v for k, v in item.items() if k != "data"}, "omitted": "disabled"} if isinstance(item, dict) and "data" in item else item for item in span["attachments"]]
+                    span["attachments"] = without_image_data(span["attachments"])
                 if isinstance(span.get("stackTrace"), str):
                     span["stackTrace"] = hide_image_data(span["stackTrace"])
                 if "input" in span:

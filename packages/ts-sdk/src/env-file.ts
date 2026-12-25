@@ -1,4 +1,6 @@
-type NodeFs = Pick<typeof import("fs"), "readFileSync" | "existsSync">;
+import { turnsContentOff } from "./privacy";
+
+type NodeFs = Pick<typeof import("fs"), "readFileSync" | "statSync" | "existsSync">;
 type NodePath = Pick<typeof import("path"), "resolve">;
 
 /** Node's fs and path, loaded lazily so edge and Worker bundles never import them. Null where they do not exist. */
@@ -39,14 +41,18 @@ export function isMaskedKey(key: string): boolean {
 export const MASKED_KEY_FIX = "Pages show a saved key with dots or stars in its middle. Paste the full key; if you no longer have it, make a new one on the API keys page of your dashboard.";
 
 /** Returns the UNCOIL_* values found in env files. The first file that sets a name wins; empty values are skipped. */
-export function readUncoilEnvFiles(cwd: string, files = [".env.local", ".env"]): Record<string, string> {
+export function readUncoilEnvFiles(cwd: string, files = [".env.local", ".env"], skipPipes = false): Record<string, string> {
   const node = nodeModules();
   const found: Record<string, string> = {};
   if (!node) return found;
   const { fs, path } = node;
   for (const file of files) {
     let text: string;
-    try { text = decodeEnvFile(fs.readFileSync(path.resolve(cwd, file))).text.replace(/\0/g, ""); } catch { continue; }
+    try {
+      const target = path.resolve(cwd, file);
+      if (skipPipes && !fs.statSync(target).isFile()) continue;
+      text = decodeEnvFile(fs.readFileSync(target)).text.replace(/\0/g, "").replace(/^\u00ef\u00bb\u00bf/, ""); // a mark read as Latin-1
+    } catch { continue; }
     for (const line of text.split(/\r\n|\r|\n/)) {
       const match = /^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
       if (!match || found[match[1]]) continue;
@@ -59,9 +65,13 @@ export function readUncoilEnvFiles(cwd: string, files = [".env.local", ".env"]):
   return found;
 }
 
-/** Reads UNCOIL_* variables from env files into process.env without overriding values already set. Used by the CLI and by the client when no key is set. Empty values count as unset. */
-export function loadUncoilEnv(cwd: string, files = [".env.local", ".env"]) {
-  for (const [name, value] of Object.entries(readUncoilEnvFiles(cwd, files))) {
-    if (!process.env[name]) process.env[name] = value;
+/**
+ * Reads UNCOIL_* variables from env files into process.env without overriding values already set. Used by the CLI and by the
+ * client before it reads its settings. Empty values count as unset. `onlyContentOff` copies just UNCOIL_CAPTURE_CONTENT, and only
+ * when it turns content off; a pipe is then skipped, because reading one can wait for ever.
+ */
+export function loadUncoilEnv(cwd: string, files = [".env.local", ".env"], onlyContentOff = false) {
+  for (const [name, value] of Object.entries(readUncoilEnvFiles(cwd, files, onlyContentOff))) {
+    if (!process.env[name] && (!onlyContentOff || turnsContentOff(name, value))) process.env[name] = value;
   }
 }

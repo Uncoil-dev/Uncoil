@@ -6,7 +6,7 @@ prompts, answers, tool inputs and outputs, error messages, stack traces and feed
 import errno
 import os
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 _FALSE_VALUES = {"false", "0", "no", "off"}
 
@@ -85,6 +85,21 @@ def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _FEEDBACK_KEYS = ("projectId", "traceId", "spanId", "kind", "name", "value", "dataType", "endUserId", "dedupeKey")
+_NOT_RECORDED = "[not recorded]"
+
+
+def mask_feedback_content(payload: Dict[str, Any], mask: Callable[[str], str]) -> Dict[str, Any]:
+    """The feedback with ``mask`` applied to its text. A category is a name the caller picked, so it stays as it is."""
+    masked = dict(payload)
+    for key in ("value", "reason", "comment"):
+        text = masked.get(key)
+        if not isinstance(text, str) or (key == "value" and masked.get("dataType") == "categorical"):
+            continue
+        masked[key] = mask(text)
+        # The server refuses an empty value, which would lose the feedback.
+        if key == "value" and text and not masked[key]:
+            masked[key] = _NOT_RECORDED
+    return masked
 
 
 def strip_feedback_content(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -94,5 +109,5 @@ def strip_feedback_content(payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     stripped = {key: payload[key] for key in _FEEDBACK_KEYS if key in payload}
     if isinstance(stripped.get("value"), str) and stripped.get("dataType") != "categorical":
-        stripped["value"] = "[not recorded]"
+        stripped["value"] = _NOT_RECORDED
     return stripped

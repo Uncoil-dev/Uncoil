@@ -49,9 +49,17 @@ describe("what redact covers", () => {
     expect(JSON.stringify(sent)).not.toMatch(/zebra|bob@example/);
   });
 
-  it("sends the step and the feedback without text when the function throws, and leaves the agent running", async () => {
+  it("still sends feedback when the function removes all of its text", async () => {
+    make({ redact: { fn: () => "" } }).feedback("t1", "too slow", { comment: "too slow" });
+    expect(sent[0]!.body).toMatchObject({ value: "[not recorded]", comment: "" }); // the server refuses an empty value
+  });
+
+  it.each([
+    ["throws", () => { throw new TypeError("bad rule"); }],
+    ["returns nothing", () => undefined],
+  ])("sends the step and the feedback without text when the function %s, and leaves the agent running", async (_name, fn) => {
     const codes: string[] = [];
-    const client = make({ redact: { fn: () => { throw new TypeError("bad rule"); } }, onError: (error: { code: string }) => codes.push(error.code) });
+    const client = make({ redact: { fn }, onError: (error: { code: string }) => codes.push(error.code) });
     await expect(client.ingest({ spanType: "llm_call", input: SECRET, output: SECRET, inputTokens: 4 })).resolves.toBeUndefined();
     client.feedback("t1", true, { comment: SECRET });
     await client.flush();

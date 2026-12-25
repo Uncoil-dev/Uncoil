@@ -228,9 +228,16 @@ def test_string_option_is_parsed_like_the_env_var(requests_sent, value):
     assert SECRET not in json.dumps(sent) and sent[0]["metadata"]["contentRecorded"] is False
 
 
-def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent):
+def test_feedback_is_still_sent_when_the_redact_function_removes_all_of_its_text(requests_sent):
+    make(redact={"fn": lambda text: ""}).feedback("t1", "too slow", comment="too slow")
+    body = feedback_bodies(requests_sent)[0]
+    assert (body["value"], body["comment"]) == ("[not recorded]", "")  # the server refuses an empty value
+
+
+@pytest.mark.parametrize("fn", [lambda text: 1 / 0, lambda text: None], ids=["raises", "returns nothing"])
+def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent, fn):
     errors = []
-    client = make(redact={"fn": lambda text: 1 / 0}, on_error=errors.append)
+    client = make(redact={"fn": fn}, on_error=errors.append)
     uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client, input_tokens=4)
     client.feedback("t1", True, comment=SECRET)
     sent = spans(requests_sent, client)

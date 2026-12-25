@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
-import { batchOtlp, countOtlp, formatImportSummary, mapGatewayRow, mapPortkeyRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
+import { batchOtlp, countOtlp, formatImportSummary, mapGatewayRow, mapPortkeyRow, mapUsageRow, parseGatewayExport, runImport, type ImportFormat, type ImportOptions } from "../src/import";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -126,6 +126,35 @@ describe("rows without a timestamp, latency or body", () => {
     expect(Number.isNaN(Date.parse(sent.createdAt))).toBe(false);
     expect(sent.latencyMs).toBe(0);
     expect(sent.input).toBe("");
+  });
+});
+
+describe("with content capture off", () => {
+  const run = async (format: ImportFormat, data: unknown, options: ImportOptions = {}) => {
+    vi.stubEnv("UNCOIL_CAPTURE_CONTENT", "false");
+    const path = join(mkdtempSync(join(tmpdir(), "import-")), "export.json");
+    writeFileSync(path, JSON.stringify(data));
+    return runImport(path, { format, apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://example.test", ...options });
+  };
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each<[ImportFormat, Record<string, unknown>]>([
+    ["gateway-json", { ...row, request_body: { messages: [{ role: "user", content: "PRIVATE" }] }, response_body: "PRIVATE" }],
+    ["portkey-json", { id: "log-1", ai_model: "gpt-4o", request: "PRIVATE", response: "PRIVATE", req_units: 12, res_units: 3 }],
+  ])("sends %s rows without their text", async (format, data) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await run(format, [data])).toMatchObject({ sent: 1 });
+    const body = String(fetchMock.mock.calls[0][1].body);
+    expect(JSON.parse(body)).toMatchObject({ input: "", output: "", inputTokens: 12, outputTokens: 3, metadata: { contentRecorded: false } });
+    expect(body).not.toContain("PRIVATE");
+  });
+
+  it.each([true, false])("refuses an OTLP file, which is sent as it is (dry run: %s)", async (dryRun) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(run("otlp-json", { resourceSpans: [] }, { dryRun })).rejects.toThrow(/UNCOIL_CAPTURE_CONTENT=true/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

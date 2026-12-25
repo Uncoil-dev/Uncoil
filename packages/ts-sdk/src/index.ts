@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mapToolArguments, resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { mapToolArguments, maskFeedbackContent, resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
@@ -532,7 +532,9 @@ export class UncoilClient {
 
   private clean(value: unknown) {
     const text = payload(value);
-    return this.redactor && text ? this.redactor(text) : text;
+    const masked = this.redactor && text ? this.redactor(text) : text;
+    if (typeof masked !== 'string') throw new TypeError("redact did not return a string");
+    return masked;
   }
 
   /** Report a redaction hook that threw. It must not break the caller's agent or let unredacted text through. */
@@ -745,8 +747,7 @@ export class UncoilClient {
   private feedbackBody(body: Record<string, unknown>): Record<string, unknown> {
     if (!this.captureContent) return stripFeedbackContent(body);
     try {
-      const keys = body.dataType === "categorical" ? ["comment", "reason"] : ["comment", "reason", "value"];
-      return Object.fromEntries(Object.entries(body).map(([key, value]) => [key, keys.includes(key) && typeof value === "string" ? this.clean(value) : value]));
+      return maskFeedbackContent(body, (text) => this.clean(text));
     } catch (error) {
       this.redactFailed(error, "feedback");
       return stripFeedbackContent(body);

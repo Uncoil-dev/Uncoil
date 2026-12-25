@@ -36,7 +36,7 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
+from .privacy import resolve_capture_content, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
@@ -727,7 +727,10 @@ class UncoilClient:
     def _masked(self, value: Any) -> str:
         """Text to send: without obvious secrets, cut to size, and passed through the caller's own redaction."""
         text = _payload(value)
-        return self._redactor(text) if self._redactor and text else text
+        masked = self._redactor(text) if self._redactor and text else text
+        if not isinstance(masked, str):
+            raise TypeError("redact did not return a string")
+        return masked
 
     def ingest(self, **kwargs):
         if not self.api_key:
@@ -839,8 +842,7 @@ class UncoilClient:
         content_ok = self.capture_content
         if content_ok:
             try:
-                text_keys = ("comment", "reason") if payload.get("dataType") == "categorical" else ("comment", "reason", "value")
-                payload = {key: self._masked(value) if key in text_keys and isinstance(value, str) else value for key, value in payload.items()}
+                payload = mask_feedback_content(payload, self._masked)
             except Exception as error:
                 content_ok = False
                 self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this feedback was sent without its text.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))

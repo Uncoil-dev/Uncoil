@@ -410,6 +410,8 @@ An explicit option wins over the environment variable, so `enabled: true` turns 
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
+The `import` command follows the switch too: rows are sent without their text, and an OTLP file is refused, because it is sent as it is.
+
 ```ts
 import { UncoilClient } from "@uncoil.dev/sdk";
 
@@ -434,7 +436,7 @@ export async function POST(request: Request) {
 
 `flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all; pass `flushOnExit: false` to turn that off. A process that calls `process.exit()` skips that step, so call `flush()` first.
 
-Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
+Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, set `redact: { pii: false }`. Metadata you attach yourself and files you send with `import` are not masked.
 
 When a project reaches its monthly or daily plan limit, `onError` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sampleRate` does not lift a plan limit.
 

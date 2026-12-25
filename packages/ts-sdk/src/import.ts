@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { UNCOIL_REGION_HOSTS, type SpanData, type UncoilRegion } from "./index";
+import { resolveCaptureContent, stripSpanContent } from "./privacy";
 
 export type ImportFormat = "gateway-json" | "portkey-json" | "usage-csv" | "otlp-json";
 
@@ -208,6 +209,8 @@ export function batchOtlp(doc: OtlpDoc, size = 100): OtlpDoc[] {
 
 /** Reads an OTLP/JSON traces file and posts it to /api/otel in batches of 100 spans. Protobuf files are not supported. */
 async function runOtlpImport(file: string, options: ImportOptions): Promise<ImportSummary> {
+  // These files are sent as they are, and any attribute can hold a prompt or an answer.
+  if (!resolveCaptureContent()) throw new Error("UNCOIL_CAPTURE_CONTENT is off, and an OTLP file cannot be sent without its text, so nothing was sent. To import it with its text, set UNCOIL_CAPTURE_CONTENT=true for this one command.");
   let doc: OtlpDoc;
   try { doc = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as OtlpDoc; }
   catch (error) { throw new Error(`Could not read ${file} as OTLP JSON (protobuf files are not supported): ${(error as Error).message}`); }
@@ -254,12 +257,13 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
   if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key. Use --dry-run to check the file without one.");
   const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
+  const capturesContent = resolveCaptureContent();
   for (const span of valid) {
     try {
       const response = await fetch(`${host}/api/ingest`, {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify(withRequiredFields(span)),
+        body: JSON.stringify(withRequiredFields(capturesContent ? span : stripSpanContent(span))),
         signal: AbortSignal.timeout(15_000),
       });
       if (response.ok) summary.sent++;

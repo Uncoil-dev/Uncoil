@@ -144,6 +144,26 @@ def test_gateway_json_is_the_default_format(tmp_path, server, capsys):
     assert [s["spanId"] for s in received] == ["import_req_1", "import_req_2"]
 
 
+@pytest.fixture
+def content_off(tmp_path, monkeypatch):
+    """The switch saved in the working folder's env file. Set first, so that what the command reads from the file is undone after the test."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")
+    (tmp_path / ".env.local").write_text("UNCOIL_CAPTURE_CONTENT=false\n")
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.mark.parametrize("fmt, row", [
+    ("gateway-json", {"id": "g1", "model": "gpt-4o", "request": {"messages": [{"role": "user", "content": "PRIVATE"}]}, "response": "PRIVATE", "prompt_tokens": 12}),
+    ("portkey-json", {"id": "p1", "ai_model": "gpt-4o", "request": "PRIVATE", "response": "PRIVATE", "req_units": 12}),
+])
+def test_rows_are_sent_without_their_text_when_content_is_off(tmp_path, server, content_off, fmt, row):
+    host, received, _ = server
+    (tmp_path / "export.json").write_text(json.dumps([row]), encoding="utf-8")
+    assert main(["import", str(tmp_path / "export.json"), "--format", fmt, "--key", KEY, "--host", host]) == 0
+    assert [(s["inputTokens"], s["input"], s["output"], s["metadata"]["contentRecorded"]) for s in received] == [(12, "", "", False)]
+    assert "PRIVATE" not in json.dumps(received)
+
+
 def _otlp(spans_per_trace):
     spans = [{"traceId": f"t{t}", "spanId": f"s{t}_{i}", "name": "step"} for t, n in enumerate(spans_per_trace) for i in range(n)]
     return {"resourceSpans": [{"resource": {"attributes": []}, "scopeSpans": [{"scope": {"name": "app"}, "spans": spans}]}]}
@@ -174,6 +194,14 @@ def test_otlp_posts_batches_to_the_otel_endpoint(otlp_file, server, capsys):
     assert main(["import", otlp_file, "--format", "otlp-json", "--key", KEY, "--host", host]) == 0
     assert capsys.readouterr().out.strip() == "Imported 153 of 153 spans (2 traces)."
     assert [(path, import_cmd.count_otlp(body)[0]) for path, body in received] == [("/api/otel", 100), ("/api/otel", 53)]
+
+
+@pytest.mark.parametrize("extra", [[], ["--dry-run"]])
+def test_otlp_files_are_refused_when_content_is_off(otlp_file, server, capsys, content_off, extra):
+    host, received, _ = server
+    assert main(["import", otlp_file, "--format", "otlp-json", "--key", KEY, "--host", host, *extra]) == 1
+    assert "UNCOIL_CAPTURE_CONTENT=true" in capsys.readouterr().err
+    assert received == []
 
 
 def test_otlp_stops_on_a_rejected_key(otlp_file, server, capsys):

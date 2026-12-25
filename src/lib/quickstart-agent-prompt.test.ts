@@ -11,6 +11,7 @@ describe("buildAgentPrompt", () => {
     expect(prompt).toContain("login --host https://traces.acme.example");
     expect(prompt).toContain("UNCOIL_HOST=https://traces.acme.example");
     expect(prompt).not.toContain("cloud.uncoil.dev");
+    expect(agentLinks(prompt)).toHaveLength(2);
   });
 
   it("walks the agent through login, init and the setup check for TypeScript", () => {

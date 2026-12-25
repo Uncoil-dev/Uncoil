@@ -32,7 +32,13 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Offline evaluation job not found" }, { status: 404 });
   }
   if (!setup) return Response.json({ error: "Offline evaluation job not found" }, { status: 404 });
-  if (!setup.job.prompt) return Response.json({ error: "This job has no candidate prompt" }, { status: 422 });
+  if (setup.job.status !== "queued") return Response.json({ error: "This test set run has already started" }, { status: 409 });
+  const finish = (status: "completed" | "partial" | "failed", error?: string) => convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status, error });
+  if (!setup.job.prompt) {
+    // Nothing starts a queued job again, so it would look queued for good.
+    await finish("failed", "This job has no candidate prompt").catch(() => {});
+    return Response.json({ error: "This job has no candidate prompt" }, { status: 422 });
+  }
   // Refused for people who may not change the project, before any model call is made.
   try {
     await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
@@ -41,10 +47,10 @@ export async function POST(request: NextRequest) {
     const denied = await denyWithoutEditAccess(convex, body.projectId as string, "This test set run could not be started. Running one needs a developer or admin role.").catch(() => null);
     return denied ?? Response.json({ error: "This test set run could not be started. Try again in a minute." }, { status: 503 });
   }
-  // The project's own model connection runs the answers and AI grades on its own key, outside the Free daily AI check limit.
-  const own = await getProjectLlm(convex, body.projectId as string);
   let failed = 0;
   try {
+    // The project's own model connection runs the answers and AI grades on its own key, outside the Free daily AI check limit.
+    const own = await getProjectLlm(convex, body.projectId as string);
     await traceOperation("Offline evaluation", async () => { for (const item of setup.items) {
       // Each candidate answer and each AI judge grade is one call on Uncoil's model key, counted against a Free project's daily AI checks.
       if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) throw new Error(AI_CHECK_LIMIT_MESSAGE);
@@ -76,10 +82,10 @@ export async function POST(request: NextRequest) {
         } catch (error) { if (error instanceof Error && error.message === AI_CHECK_LIMIT_MESSAGE) throw error; failed += 1; await convex.mutation(api.evaluationEngine.recordOfflineResult, { projectId: body.projectId as never, jobId: body.jobId as never, evaluatorId: evaluator.evaluator._id, evaluatorVersion: evaluator.version.version, datasetItemId: item._id, value: false, dataType: "boolean", status: "error", error: error instanceof Error ? error.message : "Evaluator failed" }); }
       }
     } }, { items: setup.items.length });
-    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: failed ? "partial" : "completed" });
+    await finish(failed ? "partial" : "completed");
     return Response.json({ ok: true, failed });
   } catch (error) {
-    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error: error instanceof Error ? error.message : "Evaluation run failed" }).catch(() => {});
+    await finish("failed", error instanceof Error ? error.message : "Evaluation run failed").catch(() => {});
     return Response.json({ error: error instanceof Error ? error.message : "Evaluation run failed" }, { status: 502 });
   }
 }

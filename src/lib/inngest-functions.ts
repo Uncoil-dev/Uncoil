@@ -66,7 +66,7 @@ export const processSpan = inngest.createFunction(
         // Events for stored spans carry only ids, so the text to grade is read back from span storage.
         const text = span.input === undefined
           ? await (await import("@/lib/tinybird")).getStoredSpanText(span.projectId ?? span.projectDocId, span.runId, span.spanId, span.streamSequence)
-          : { input: span.input, output: span.output, metadata: JSON.stringify(span.metadata ?? {}) };
+          : { input: span.input, output: span.output, metadata: JSON.stringify(span.metadata ?? {}), tags: span.tags };
         // A span that is no longer stored (deleted or past retention) is not graded on empty text.
         if (!text) return { skipped: true, reason: "span-not-stored" };
         const response = await fetch(`${convexSite}/evaluation/online`, {
@@ -82,6 +82,8 @@ export const processSpan = inngest.createFunction(
             input: text.input ?? "",
             output: text.output ?? "",
             modelId: span.modelId ?? "",
+            environment: span.environment || undefined,
+            tags: text.tags,
             metadata: text.metadata || "{}",
             judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined,
           }),

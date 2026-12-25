@@ -725,7 +725,7 @@ export const persistExecutionResult = internalMutation({
     if (args.status !== "skipped") await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, name: evaluator?.name ?? "evaluation", value: args.value, dataType: args.dataType, source: evaluator?.type === "llm_judge" ? "llm" : "code", comment: args.explanation?.slice(0, 4000), createdBy: "system", createdAt: now });
     if (args.status === "failed" || args.status === "error") {
       const existingAnnotation = await ctx.db.query("annotations").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", args.projectId).eq("traceId", args.traceId)).first();
-      if (!existingAnnotation) await ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, status: "queued", label: evaluator?.name ?? "evaluation_failure", notes: args.explanation?.slice(0, 2000) || args.error?.slice(0, 2000), createdBy: "system", createdAt: now, queuedAt: now });
+      if (!existingAnnotation) await ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, status: "queued", label: evaluator?.name ?? "evaluation_failure", notes: args.explanation?.slice(0, 2000) || args.error?.slice(0, 2000), createdBy: "system", updatedBy: "system", createdAt: now, queuedAt: now });
     }
 
     // The check reads every recent score, so it runs apart from the save. Inside it, scores saved at the same moment would

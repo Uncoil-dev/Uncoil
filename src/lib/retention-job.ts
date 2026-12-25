@@ -7,12 +7,12 @@ import { MAX_KEPT_RUNS, effectiveExperimentRetentionDays, effectiveRetentionDays
 import { purgeExpiredAnalytics } from "@/lib/tinybird";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** One round removes up to 200 runs with what belongs to them, fewer when they hold a lot. */
+/** One round removes up to 500 runs, or with what belongs to them up to 200, fewer when they hold a lot. */
 const MAX_ROUNDS_PER_PROJECT = 200;
 /** Most pages of old records read per table and project in one day; the next day starts again from the oldest. */
 const MAX_SWEEP_PAGES = 1000;
 /** Tables with records that belong to a run, named here so the count reads the same every day. */
-const LINKED_TABLES = ["alerts", "evaluationResults", "evaluationJobs", "scores", "annotations", "traceSummaries", "runSpanCache"] as const;
+const SWEPT_TABLES = ["alerts", "evaluationResults", "evaluationJobs", "scores", "annotations", "traceSummaries"] as const;
 /** Above every plan's cap. A project keeping more than this (say after a downgrade) is left out of the analytics delete. */
 export const MAX_KEPT_PER_PROJECT = MAX_KEPT_RUNS;
 /** Projects in one analytics delete. Their settings are read again in one call right before it. */
@@ -72,8 +72,16 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
     cursor = page.continueCursor;
   } while (cursor);
 
-  // Analytics first: one delete per retention length, covering every project on it and naming the runs they keep.
   let errors = 0;
+  // Deletions people asked for come before the clean-up, which can take long enough for the job to be cut off.
+  try {
+    errors += await finishProjectDeletions(convex, jobSecret, now);
+  } catch (error) {
+    errors++;
+    console.error("Could not list unfinished project deletions", { error });
+  }
+
+  // Analytics before records: one delete per retention length, covering every project on it and naming the runs they keep.
   const groups = groupProjectsByRetention(projects);
   for (const [days, listed] of groups) {
     for (let i = 0; i < listed.length; i += MAX_PROJECTS_PER_DELETE) {
@@ -130,7 +138,7 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
     const mine: Record<string, number> = {};
     const count = (table: string, rows: number) => { if (rows) { mine[table] = (mine[table] ?? 0) + rows; linked[table] = (linked[table] ?? 0) + rows; } };
     // Records without a run first: the runs removed below would otherwise add theirs, and they would be counted twice.
-    for (const table of LINKED_TABLES) {
+    for (const table of SWEPT_TABLES) {
       try {
         let cursor: string | null = null;
         let pages = 0;
@@ -138,9 +146,7 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
           const page: { found: number; continueCursor: string | null } = await paced(() => convex.mutation(api.retention.sweepLinkedRecords, {
             projectId: project.projectId as Id<"projects">, olderThan: now - days * DAY_MS, jobSecret, table, cursor,
           }));
-          // Old saved copies are removed whatever the switch says, as they always were.
-          if (table === "runSpanCache") deleted += page.found;
-          else count(table, page.found);
+          count(table, page.found);
           cursor = page.continueCursor;
         } while (cursor && ++pages < MAX_SWEEP_PAGES);
         if (cursor) hasMore = true;
@@ -188,12 +194,6 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
       errors++;
       console.error("Experiment retention purge failed", { projectId: project.projectId, error });
     }
-  }
-  try {
-    errors += await finishProjectDeletions(convex, jobSecret, now);
-  } catch (error) {
-    errors++;
-    console.error("Could not list unfinished project deletions", { error });
   }
   // Everything else has run by now; failing at the end still lets the scheduler see and retry the job.
   if (errors) throw new Error(`Retention finished with ${errors} failed step${errors === 1 ? "" : "s"}`);

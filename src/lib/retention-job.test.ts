@@ -177,17 +177,16 @@ test("purges experiments only for projects that set a window, capped at the plan
 
 test("sweeps every linked table on the project's own schedule, page by page, before its runs go", async () => {
   g.__pages = { start: { projects: [{ projectId: "a", planTier: "free" }, { projectId: "long", planTier: "enterprise", retentionDays: 400 }, { projectId: "all", planTier: "enterprise" }], continueCursor: null } };
-  g.__sweep = ({ projectId, table, cursor }) => (projectId === "a" && table === "alerts" ? { found: 2, continueCursor: cursor ? null : "p2" } : { found: table === "runSpanCache" ? 5 : 0, continueCursor: null });
+  g.__sweep = ({ projectId, table, cursor }) => (projectId === "a" && table === "alerts" ? { found: 2, continueCursor: cursor ? null : "p2" } : { found: 0, continueCursor: null });
   g.__purge = ({ projectId }) => ({ deleted: 1, hasMore: false, linked: (projectId === "a" ? { alerts: 1, scores: 3 } : {}) as Record<string, number>, linkedDeleted: true });
   const result = await runRetention("secret", NOW);
 
-  const tables = ["alerts", "evaluationResults", "evaluationJobs", "scores", "annotations", "traceSummaries", "runSpanCache"];
+  const tables = ["alerts", "evaluationResults", "evaluationJobs", "scores", "annotations", "traceSummaries"];
   assert.deepEqual(sweeps().filter((c) => c.projectId === "a").map((c) => [c.table, c.cursor]), [["alerts", null], ["alerts", "p2"], ...tables.slice(1).map((table) => [table, null])]);
   assert.ok(sweeps().every((c) => c.jobSecret === "secret" && c.olderThan === NOW - (c.projectId === "a" ? 30 : 400) * DAY_MS));
   assert.equal(sweeps().filter((c) => c.projectId === "all").length, 0);
-  assert.deepEqual(callsOf("mutation").map((c) => c[1]).slice(0, 9), [...Array(8).fill("retention.sweep"), "retention.purge"]);
-  // Two runs and ten old saved copies; the copies are not part of the count.
-  assert.deepEqual([result.deleted, result.linked, result.linkedDeleted], [12, { alerts: 5, scores: 3 }, true]);
+  assert.deepEqual(callsOf("mutation").map((c) => c[1]).slice(0, 8), [...Array(7).fill("retention.sweep"), "retention.purge"]);
+  assert.deepEqual([result.deleted, result.linked, result.linkedDeleted], [2, { alerts: 5, scores: 3 }, true]);
 });
 
 test("a table that cannot be swept is reported and does not stop the run clean-up", async () => {
@@ -195,7 +194,7 @@ test("a table that cannot be swept is reported and does not stop the run clean-u
   g.__sweep = ({ table }) => { if (table === "scores") throw new Error("too many reads"); return { found: 0, continueCursor: null }; };
 
   await assert.rejects(runRetention("secret", NOW), /Retention finished with 1 failed step/);
-  assert.equal(sweeps().length, 7);
+  assert.equal(sweeps().length, 6);
   assert.equal(purges().length, 1);
 });
 

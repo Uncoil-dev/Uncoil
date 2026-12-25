@@ -8,7 +8,7 @@ import { planDeletesHistory, SELF_HOSTED_TIER } from "../src/lib/self-hosted";
 import { internal } from "./_generated/api";
 import { hasProjectRows } from "./projectData";
 import { canAdminProject } from "./projects";
-import { LINKED_TABLES, clearLinkedToRun, deletesLinkedRecords, spent, sweepOldRows, type LinkedCounts, type LinkedTable } from "./linkedRecords";
+import { SWEPT_TABLES, clearLinkedToRun, deletesLinkedRecords, sizeOf, spent, sweepOldRows, type LinkedCounts } from "./linkedRecords";
 
 /** Purges cached Convex records older than the requested cutoff.
  * Tinybird retention should be configured separately at the datasource level;
@@ -77,7 +77,9 @@ export const listKeptRunIds = query({
   },
 });
 
-/** Runs removed per call. Each one takes about nine small reads for what belongs to it, and a mutation may do 4,096. */
+/** Saved copies of runs removed per call, by size: one can be 1 MiB, and a mutation stops at 16 MiB read, where a deleted row counts twice. */
+const COPY_BYTES_PER_CALL = 4 * 1024 * 1024;
+/** Runs removed per call together with what belongs to them. Each takes about nine small reads for that, and a mutation may do 4,096. */
 const RUNS_PER_CALL = 200;
 
 export const purgeProjectData = mutation({
@@ -112,23 +114,36 @@ export const purgeProjectData = mutation({
     }
     hasMore ||= lapsed.length === BATCH;
 
+    // Old saved copies go whatever the switch says. They are made again from the stored steps when someone opens the run.
+    // Their size counts toward what the rest of this call may read.
+    const total = { rows: 0, bytes: 0 };
+    let copies = 0;
+    for await (const copy of ctx.db.query("runSpanCache").withIndex("by_projectId_and_updatedAt", (q) => q.eq("projectId", projectId).lt("updatedAt", olderThan))) {
+      await ctx.db.delete(copy._id);
+      deleted++;
+      total.bytes += sizeOf(copy);
+      if (++copies === BATCH || total.bytes >= COPY_BYTES_PER_CALL) {
+        hasMore = true;
+        break;
+      }
+    }
+
     // Only runs nobody keeps are read: the index range starts at keepUntil = undefined, so kept runs are never
     // loaded here. Runs without createdAt sort first in it and are judged by startedAt.
     const runs = await ctx.db
       .query("agentRuns")
       .withIndex("by_projectId_keepUntil_createdAt", (q) => q.eq("projectId", projectId).eq("keepUntil", undefined).lt("createdAt", cutoffIso))
       .take(BATCH);
-    // What belongs to a run goes in the same transaction, so nothing is left without its run. Until the switch is on
-    // those records are only counted.
+    // With the switch on, what belongs to a run goes in the same transaction, so nothing is left without its run. With
+    // it off only the run goes, and the next day's sweep counts what it left behind.
     const linked: LinkedCounts = {};
-    const total = { rows: 0, bytes: 0 };
     let runsDeleted = 0;
     let runsHandled = 0;
     let stoppedEarly = false;
     for (const run of runs) {
       const timestamp = Date.parse(run.createdAt ?? run.startedAt);
       if (!Number.isFinite(timestamp) || timestamp >= olderThan) continue;
-      if (runsHandled >= RUNS_PER_CALL || spent(total)) {
+      if (removeLinked && (runsHandled >= RUNS_PER_CALL || spent(total))) {
         stoppedEarly = true;
         break;
       }
@@ -139,10 +154,8 @@ export const purgeProjectData = mutation({
         await ctx.db.patch(run._id, { keepUntil: keep.keepUntil });
         continue;
       }
-      const complete = await clearLinkedToRun(ctx, projectId, run.runId, removeLinked, total, linked);
-      // More records than one call takes: the run stays until the next round has cleared the rest. While only
-      // counting, the run goes as usual and the count for such a run is a minimum.
-      if (removeLinked && !complete) {
+      // More records than one call takes: the run stays until the next round has cleared the rest.
+      if (removeLinked && !(await clearLinkedToRun(ctx, projectId, run.runId, total, linked))) {
         stoppedEarly = true;
         break;
       }
@@ -173,14 +186,14 @@ export const purgeProjectData = mutation({
  * The job repeats it with the returned cursor until that is null. Starting over is safe: what was removed is gone and the rest is judged again.
  */
 export const sweepLinkedRecords = mutation({
-  args: { projectId: v.id("projects"), olderThan: v.number(), jobSecret: v.string(), table: v.union(...LINKED_TABLES.map((name) => v.literal(name))), cursor: v.union(v.string(), v.null()) },
+  args: { projectId: v.id("projects"), olderThan: v.number(), jobSecret: v.string(), table: v.union(...SWEPT_TABLES.map((name) => v.literal(name))), cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { projectId, olderThan, jobSecret, table, cursor }) => {
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
     const now = Date.now();
     const project = await ctx.db.get(projectId);
     const cutoff = project && currentCutoff(effectiveRetentionDays(historyPlan(project, now), project.retentionDays), olderThan, now);
     if (cutoff === null) return { found: 0, continueCursor: null };
-    return await sweepOldRows(ctx, projectId, table as LinkedTable, olderThan, cutoff, cursor, deletesLinkedRecords(), now);
+    return await sweepOldRows(ctx, projectId, table, olderThan, cutoff, cursor, deletesLinkedRecords(), now);
   },
 });
 

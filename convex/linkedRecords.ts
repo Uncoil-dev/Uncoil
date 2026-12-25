@@ -11,6 +11,10 @@ export const LINKED_TABLES = ["alerts", "evaluationResults", "evaluationJobs", "
 export type LinkedTable = (typeof LINKED_TABLES)[number];
 export type LinkedCounts = Partial<Record<LinkedTable, number>>;
 
+/** Tables the sweep goes through. Saved copies are not among them: they go by their own age (purgeProjectData). */
+export const SWEPT_TABLES = ["alerts", "evaluationResults", "evaluationJobs", "scores", "annotations", "traceSummaries"] as const;
+type SweptTable = (typeof SWEPT_TABLES)[number];
+
 /** Linked records are only counted until this is set to "delete" on the Convex deployment. Read on every batch, so changing it back stops a run midway. */
 export const deletesLinkedRecords = () => process.env.UNCOIL_RETENTION_LINKED === "delete";
 
@@ -20,9 +24,9 @@ export const BYTES_PER_CALL = 2 * 1024 * 1024;
 
 export const sizeOf = (row: unknown) => new TextEncoder().encode(JSON.stringify(row)).length;
 
-/** A review item a check put in line and nobody has opened, edited, labelled or given back. */
+/** A review item a check put in line and nobody has opened, edited, labelled or given back. Items from before the last writer was saved stay, because someone may have edited them. */
 async function untouchedReviewItem(ctx: MutationCtx, item: Doc<"annotations">) {
-  if (item.createdBy !== "system" || item.status !== "queued" || item.assignee || item.updatedBy || item.labels || item.confidence !== undefined) return false;
+  if (item.createdBy !== "system" || item.status !== "queued" || item.assignee || item.updatedBy !== "system" || item.labels || item.confidence !== undefined) return false;
   return (await ctx.db.query("annotationReviews").withIndex("by_annotationId", (q) => q.eq("annotationId", item._id)).first()) === null;
 }
 
@@ -58,10 +62,10 @@ export type Budget = { rows: number; bytes: number };
 export const spent = (budget: Budget) => budget.rows >= ROWS_PER_CALL || budget.bytes >= BYTES_PER_CALL;
 
 /**
- * Counts, and with `remove` deletes, what belongs to one run, and adds it to the call's total. Returns false when the
+ * Deletes what belongs to one run and adds it to the call's total. Returns false when the
  * run holds more than one call takes. Only removable rows count for that, so every further call gets closer to the end.
  */
-export async function clearLinkedToRun(ctx: MutationCtx, projectId: Id<"projects">, runId: string, remove: boolean, total: Budget, counts: LinkedCounts) {
+export async function clearLinkedToRun(ctx: MutationCtx, projectId: Id<"projects">, runId: string, total: Budget, counts: LinkedCounts) {
   // A run gets the full allowance of its own, so one that starts near the end of a call is still finished in it.
   const own = { rows: 0, bytes: 0 };
   // What people made stays and would be read again by every call, so there is a limit on it too.
@@ -78,7 +82,7 @@ export async function clearLinkedToRun(ctx: MutationCtx, projectId: Id<"projects
         if (spent(theirs)) break;
         continue;
       }
-      if (remove) await ctx.db.delete(row._id);
+      await ctx.db.delete(row._id);
       counts[table] = (counts[table] ?? 0) + 1;
       own.rows++;
       own.bytes += size;
@@ -110,7 +114,7 @@ async function stillOpen(ctx: MutationCtx, alert: Doc<"alerts">, now: number) {
 const PAGE = 200;
 
 /** One page of a table's rows from before the cutoff, oldest first. */
-function oldRows(ctx: MutationCtx, table: LinkedTable, projectId: Id<"projects">, olderThan: number, cursor: string | null) {
+function oldRows(ctx: MutationCtx, table: SweptTable, projectId: Id<"projects">, olderThan: number, cursor: string | null) {
   const page = { numItems: PAGE, cursor, maximumBytesRead: BYTES_PER_CALL };
   switch (table) {
     case "alerts": return ctx.db.query("alerts").withIndex("by_projectId", (q) => q.eq("projectId", projectId).lt("_creationTime", olderThan)).paginate(page);
@@ -119,18 +123,16 @@ function oldRows(ctx: MutationCtx, table: LinkedTable, projectId: Id<"projects">
     case "scores": return ctx.db.query("scores").withIndex("by_projectId", (q) => q.eq("projectId", projectId).lt("_creationTime", olderThan)).paginate(page);
     case "annotations": return ctx.db.query("annotations").withIndex("by_projectId", (q) => q.eq("projectId", projectId).lt("_creationTime", olderThan)).paginate(page);
     case "traceSummaries": return ctx.db.query("traceSummaries").withIndex("by_projectId", (q) => q.eq("projectId", projectId).lt("_creationTime", olderThan)).paginate(page);
-    case "runSpanCache": return ctx.db.query("runSpanCache").withIndex("by_projectId_and_updatedAt", (q) => q.eq("projectId", projectId).lt("updatedAt", olderThan)).paginate(page);
   }
 }
 
 /**
  * One page of old rows whose run is already gone, for what earlier clean-ups left behind and for alerts that belong
  * to a rule or budget. A row whose run still exists is skipped: it goes together with that run (clearLinkedToRun).
- * Saved copies are rebuilt from the stored steps when someone opens the run, so an old copy always goes unless the
- * run is kept, whatever the switch says. `olderThan` picks the page and has to stay the same while paging, because a
+ * `olderThan` picks the page and has to stay the same while paging, because a
  * cursor only works for the range it came from. `cutoff` is the project's limit right now and decides what is old.
  */
-export async function sweepOldRows(ctx: MutationCtx, projectId: Id<"projects">, table: LinkedTable, olderThan: number, cutoff: number, cursor: string | null, remove: boolean, now: number) {
+export async function sweepOldRows(ctx: MutationCtx, projectId: Id<"projects">, table: SweptTable, olderThan: number, cutoff: number, cursor: string | null, remove: boolean, now: number) {
   const page = await oldRows(ctx, table, projectId, olderThan, cursor);
   const seen = new Map<string, { exists: boolean; kept: boolean }>();
   const lookUp = async (runId: string) => {
@@ -144,12 +146,12 @@ export async function sweepOldRows(ctx: MutationCtx, projectId: Id<"projects">, 
   };
   let found = 0;
   for (const row of page.page) {
-    if ((table === "runSpanCache" ? (row as Doc<"runSpanCache">).updatedAt : row._creationTime) >= cutoff) continue;
+    if (row._creationTime >= cutoff) continue;
     // Results and jobs without a run come from tests on a dataset, which stay like experiments do.
     const runId = "runId" in row ? row.runId : row.traceId;
     if (!runId) continue;
     const run = await lookUp(runId);
-    if (run.kept || (run.exists && table !== "runSpanCache")) continue;
+    if (run.kept || run.exists) continue;
     if (!(await removable(ctx, table, row))) continue;
     if (table === "alerts") {
       const alert = row as Doc<"alerts">;
@@ -157,7 +159,7 @@ export async function sweepOldRows(ctx: MutationCtx, projectId: Id<"projects">, 
       if (Date.parse(alert.triggeredAt) >= cutoff || (await stillOpen(ctx, alert, now))) continue;
     }
     found++;
-    if (remove || table === "runSpanCache") await ctx.db.delete(row._id);
+    if (remove) await ctx.db.delete(row._id);
   }
   return { found, continueCursor: page.isDone ? null : page.continueCursor };
 }

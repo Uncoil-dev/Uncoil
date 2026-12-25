@@ -82,7 +82,7 @@ export function movedAFifth(now: number | null, before: number | null, runsBefor
 
 export type ProjectNote = { fixed?: { step: string }; prompt?: { at: string; faster: boolean } };
 export type Sentence =
-  | { kind: "fails"; step: string; since: string | null }
+  | { kind: "fails"; step: string; runs: number; since: string | null }
   | { kind: "alert"; text: string }
   | { kind: "fixed"; step: string }
   | { kind: "prompt"; at: string; faster: boolean }
@@ -104,7 +104,7 @@ export function worstFailureOf(projectId: string, failures: OpenFailure[]) {
 /** The one thing worth knowing about a project, most urgent first. */
 export function projectSentence(numbers: ProjectNumbers, failures: OpenFailure[], alert?: string, note?: ProjectNote): Sentence {
   const worst = worstFailureOf(numbers.projectId, failures);
-  if (worst?.failure.step) return { kind: "fails", step: worst.failure.step, since: worst.since };
+  if (worst?.failure.step) return { kind: "fails", step: worst.failure.step, runs: worst.runs, since: worst.since };
   if (worst) return { kind: "failed", runs: worst.runs };
   if (alert) return { kind: "alert", text: alert };
   if (note?.fixed) return { kind: "fixed", step: note.fixed.step };

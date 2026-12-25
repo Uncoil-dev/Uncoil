@@ -3,7 +3,7 @@
 import { ChevronDown, Clock, PanelLeftOpen, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import { useAuthIdentity } from "@/components/auth/auth-identity-context";
@@ -40,7 +40,6 @@ function useProjectNotes(ids: string, range: OverviewRange | undefined) {
 export function HubPage({ projects }: { projects: HubProject[] }) {
   const params = useSearchParams();
   const pathname = usePathname();
-  const router = useRouter();
   const search = useRef<HTMLInputElement>(null);
   const viewer = useAuthIdentity()?.split(":")[0];
   // Kept here as well as in the address, which updates too late for someone who types fast.
@@ -67,7 +66,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
     () => orderProjects(projects, new Map(overview?.projects.map((own) => [own.projectId, own])), query, sort, direction),
     [projects, overview, query, sort, direction],
   );
-  const stopped = overview?.range === "24h" ? overview.projects.find((own) => !own.runs && own.before?.runs) : undefined;
+  const stopped = overview?.range === "24h" ? overview.projects.find((own) => !own.runs && (own.before?.runs ?? 0) >= 20) : undefined;
   const fixedIn = [...notes].find(([, note]) => note.fixed);
 
   useEffect(() => {
@@ -84,7 +83,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params.toString());
     if (value) next.set(key, value); else next.delete(key);
-    router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
+    window.history.replaceState(null, "", next.size ? `${pathname}?${next}` : pathname);
   };
   const onSearch = (text: string) => { setQuery(text); setParam("q", text); };
   function onSort(next: ProjectSort, wanted?: SortDirection) {
@@ -121,7 +120,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
         </div>
       </header>
 
-      <div className="grid grid-cols-1 gap-3 px-5 py-4 max-sm:px-4 max-sm:py-3" aria-busy={loading}>
+      <div className="grid grid-cols-1 gap-3 px-5 pb-24 pt-4 max-sm:px-4 max-sm:pt-3" aria-busy={loading}>
         {usage && params.get("checkout") === "success" ? <CheckoutDone usage={usage} /> : null}
         {overview ? (
           <>

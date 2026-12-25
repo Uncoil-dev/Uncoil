@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenFailure, ProjectNumbers, ProjectsOverview } from "@/lib/projects-overview";
 
 const page = vi.hoisted(() => ({ overview: undefined as unknown, error: null as unknown, search: "", alerts: [] as unknown[] }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(page.search), usePathname: () => "/dashboard/projects", useRouter: () => ({ replace: () => {} }) }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(page.search), usePathname: () => "/dashboard/projects" }));
 vi.mock("convex/_generated/api", () => ({ api: { alerts: { listNeedingAttention: "alerts" }, billing: { getMyUsage: "usage" } } }));
 vi.mock("convex/react", () => ({ useQuery: (name: string) => (name === "alerts" ? page.alerts : { planTier: "team", spans: 236000, truncated: false, projects: 2, maxProjects: 10, status: null, billingProjectId: "p0" }) }));
 vi.mock("@/components/auth/auth-identity-context", () => ({ useAuthIdentity: () => "me:org" }));
@@ -34,6 +34,20 @@ describe("All projects page", () => {
     expect(plain(html)).toMatch(/25 runs failed at this step in the last 24 hours ?: 22 in agent-0 and 3 in agent-1 ?\. 20 of your users were hit/);
     expect(html).toContain('href="/dashboard/p0/runs/bad%2F1"');
     expect(html).not.toContain("Fix with Claude Code");
+  });
+
+  it("gives a single failure a time, not a start", () => {
+    page.overview = overview({ failures: [{ ...failure, runs: 1, users: 0, projects: [{ projectId: "p0", runs: 1, since: "2026-12-25T10:52:00Z" }] }], projects: [row("p0", { runs: 9, failed: 1, last: last("failed") }), row("p1")] });
+    expect(plain(text())).toMatch(/1 run failed at this step at \d\d:\d\d in agent-0/);
+    expect(plain(text())).toMatch(/Fails at search_orders at \d\d:\d\d/);
+  });
+
+  it("calls a project silent only when it ran a lot the day before", () => {
+    const silent = (runs: number) => overview({ projects: [row("p0", { runs: 5, last: last("finished") }), row("p1", { before: { ...period, runs } })] });
+    page.overview = silent(3);
+    expect(plain(text())).toContain("Nothing failed in the last 24 hours.");
+    page.overview = silent(40);
+    expect(plain(text())).toContain("agent-1 stopped sending runs.");
   });
 
   it("shows an open alert when nothing failed, and one calm line when there is none", () => {

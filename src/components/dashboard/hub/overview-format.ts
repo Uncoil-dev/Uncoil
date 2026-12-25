@@ -33,6 +33,12 @@ export function moment(at: number | string, now: number) {
   return sameDay(date, new Date(now - DAY)) ? `${clock(date.getTime())} yesterday` : day(date.getTime());
 }
 
+/** "since 13:52" for several failures; a single one has no start, so "at 13:52" or "on 20 Dec". */
+export function startedAt(at: number | string, runs: number, now: number) {
+  const text = moment(at, now);
+  return runs > 1 ? `since ${text}` : /^\d+ /.test(text) ? `on ${text}` : `at ${text}`;
+}
+
 export function ago(at: number | string, now: number) {
   const minutes = Math.floor((now - new Date(at).getTime()) / 60_000);
   if (minutes < 1) return "just now";

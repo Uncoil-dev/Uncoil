@@ -505,6 +505,8 @@ export async function rotateProjectKey(
     apiKeyStatus: "active",
     apiKeyCreatedAt: now,
     apiKeyLastUsedAt: undefined,
+    // The new key starts unused. A project that already received data has finished setup, so it is not asked to set up again.
+    ...(project.apiKeyLastUsedAt ? { onboardingDismissedAt: project.onboardingDismissedAt ?? now } : {}),
     // A new key starts with only what was asked for; terminal sign-in passes nothing and gets a full key that never expires.
     apiKeyScope: options.scope && options.scope !== "full" ? options.scope : undefined,
     apiKeyExpiresAt: options.expiresInDays ? now + options.expiresInDays * 86_400_000 : undefined,

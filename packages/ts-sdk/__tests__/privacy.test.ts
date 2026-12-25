@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
-import { UncoilClient, span, llmCall, toolCall, traceTools, wrapOpenAI } from "../src/index";
+import { UncoilClient, span, llmCall, toolCall, traceTools, wrapAnthropic, wrapOpenAI } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 const SECRET = "zebra-secret-text";
@@ -33,7 +33,46 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const eventStream = (events: unknown[]) =>
   new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
 
+describe("what redact covers", () => {
+  it("masks tool call arguments, stack traces and feedback", async () => {
+    const client = make({ redact: { patterns: [SECRET] } });
+    await expect(span("load", () => { throw new Error(SECRET + " has no account for bob@example.com"); }, { client })).rejects.toThrow();
+    await client.ingest({ spanType: "llm_call", metadata: { toolCalls: [{ name: "lookup", arguments: SECRET }] } });
+    client.feedback("t1", SECRET, { comment: SECRET, reason: SECRET });
+    client.score("t1", "label", "good", { dataType: "categorical" });
+    await client.flush();
+    const [failed, call] = spansSent() as any[];
+    expect(failed.stackTrace).toMatch(/^Error: \[redacted\] has no account for \[redacted\]\n\s+at /);
+    expect(call.metadata.toolCalls).toEqual([{ name: "lookup", arguments: "[redacted]" }]);
+    const [given, label] = sent.filter((r) => r.url.endsWith("/api/feedback")).map((r) => r.body);
+    expect([given!.value, given!.comment, given!.reason, label!.value]).toEqual(["[redacted]", "[redacted]", "[redacted]", "good"]);
+    expect(JSON.stringify(sent)).not.toMatch(/zebra|bob@example/);
+  });
+
+  it("sends the step and the feedback without text when the function throws, and leaves the agent running", async () => {
+    const codes: string[] = [];
+    const client = make({ redact: { fn: () => { throw new TypeError("bad rule"); } }, onError: (error: { code: string }) => codes.push(error.code) });
+    await expect(client.ingest({ spanType: "llm_call", input: SECRET, output: SECRET, inputTokens: 4 })).resolves.toBeUndefined();
+    client.feedback("t1", true, { comment: SECRET });
+    await client.flush();
+    expect(spansSent()).toMatchObject([{ inputTokens: 4, metadata: { contentRecorded: false } }]);
+    expect(sent[1]!.body.value).toBe(true);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+    expect(codes).toEqual(["redact_failed"]); // said once, not for every step
+  });
+});
+
 describe("UNCOIL_CAPTURE_CONTENT", () => {
+  it.each([10, 12_000])("sends no tool call arguments, also when they are %s characters long", async (length) => {
+    const client = make({ captureContent: false });
+    const reply = { model: "c", content: [{ type: "tool_use", id: "t1", name: "write_file", input: { text: SECRET + "x".repeat(length) } }] };
+    await wrapAnthropic({ messages: { create: async () => reply } }, { client }).messages.create({ model: "c", messages: [] } as never);
+    await client.flush();
+    const llm = spansSent().find((s) => s.spanType === "llm_call") as any;
+    expect(llm.metadata.toolCalls).toEqual([{ id: "t1", name: "write_file" }]);
+    expect(JSON.stringify(spansSent())).not.toContain(SECRET);
+  });
+
   it("is found in a file saved as UTF-16, and .env.local wins without changing the environment", () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-privacy-"));
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);

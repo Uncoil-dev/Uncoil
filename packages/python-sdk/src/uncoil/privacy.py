@@ -68,12 +68,19 @@ def with_error_code(metadata: Optional[Dict[str, Any]], error: BaseException) ->
     return {**(metadata or {}), "errorCode": code} if code is not None else dict(metadata or {})
 
 
+def _without_arguments(metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """The arguments of a tool call are model-written content, the names are not. Anything but a list of calls may hold them, so it goes whole."""
+    calls = metadata.get("toolCalls")
+    if not isinstance(calls, (list, tuple)): return {key: value for key, value in metadata.items() if key != "toolCalls"}
+    return {**metadata, "toolCalls": [{key: value for key, value in call.items() if key != "arguments"} if isinstance(call, dict) else call for call in calls]}
+
+
 def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
     """Return the span without message text. Ingestion needs input or output present, so both stay as empty strings."""
     stripped = {key: value for key, value in span.items() if key not in ("errorMessage", "stackTrace", "attachments")}
     stripped["input"] = ""
     stripped["output"] = ""
-    stripped["metadata"] = {**(span.get("metadata") or {}), "contentRecorded": False}
+    stripped["metadata"] = _without_arguments({**(span.get("metadata") or {}), "contentRecorded": False})
     return stripped
 
 

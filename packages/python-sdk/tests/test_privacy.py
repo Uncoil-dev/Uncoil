@@ -85,6 +85,26 @@ def test_off_provider_calls_send_no_content(requests_sent, monkeypatch, stream):
     failing.close()
 
 
+def test_off_drops_the_arguments_of_tool_calls_and_keeps_their_names(requests_sent):
+    client = make(capture_content=False)
+    for calls in ([{"id": "c1", "name": "lookup", "arguments": SECRET}], json.dumps([{"name": "lookup", "arguments": SECRET}])):
+        client.ingest(runId="r1", spanType="llm_call", metadata={"toolCalls": calls})
+    sent = spans(requests_sent, client)
+    assert [span["metadata"].get("toolCalls") for span in sent] == [[{"id": "c1", "name": "lookup"}], None]
+    assert SECRET not in json.dumps(sent)
+
+
+def test_redaction_covers_tool_arguments_stack_traces_and_feedback(requests_sent):
+    client = make(redact={"patterns": [SECRET]})
+    client.ingest(spanType="error", errorMessage=SECRET, stackTrace=f"ValueError: {SECRET}", metadata={"toolCalls": [{"name": "lookup", "arguments": SECRET}]})
+    client.feedback("t1", SECRET, comment=f"{SECRET} of bob@example.com", reason=SECRET)
+    client.score("t1", "label", "good", data_type="categorical")
+    step = spans(requests_sent, client)[0]
+    assert step["stackTrace"] == "ValueError: [redacted]" and step["metadata"]["toolCalls"] == [{"name": "lookup", "arguments": "[redacted]"}]
+    given, label = feedback_bodies(requests_sent)
+    assert (given["value"], given["comment"], given["reason"], label["value"]) == ("[redacted]", "[redacted] of [redacted]", "[redacted]", "good")
+
+
 def test_off_feedback_and_scores_send_no_text(requests_sent):
     client = make(capture_content=False)
     client.feedback("t1", SECRET, comment=SECRET, reason=SECRET)
@@ -212,10 +232,12 @@ def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent):
     errors = []
     client = make(redact={"fn": lambda text: 1 / 0}, on_error=errors.append)
     uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client, input_tokens=4)
+    client.feedback("t1", True, comment=SECRET)
     sent = spans(requests_sent, client)
-    assert SECRET not in json.dumps(sent) and sent[0]["inputTokens"] == 4
+    assert SECRET not in json.dumps(requests_sent) and sent[0]["inputTokens"] == 4
     assert sent[0]["metadata"]["contentRecorded"] is False
-    assert [e.code for e in errors] == ["redact_failed"]
+    assert feedback_bodies(requests_sent)[0]["value"] is True
+    assert [e.code for e in errors] == ["redact_failed"]  # said once, not for every step
 
 
 def test_off_keeps_a_safe_error_code_without_the_message(requests_sent):

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { mapToolArguments, resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
@@ -535,6 +535,31 @@ export class UncoilClient {
     return this.redactor && text ? this.redactor(text) : text;
   }
 
+  /** Report a redaction hook that threw. It must not break the caller's agent or let unredacted text through. */
+  private redactFailed(error: unknown, what: string) {
+    this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this ${what} was sent without its text.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+  }
+
+  /** The step as the client's settings allow it to be sent. */
+  private allowed<T extends SpanData>(span: T): T {
+    if (!this.captureContent) return stripSpanContent(span);
+    try {
+      const toolCalls = span.metadata?.toolCalls;
+      return {
+        ...span,
+        // Written by the model, like the output, so they are cleaned like it.
+        ...(Array.isArray(toolCalls) ? { metadata: { ...span.metadata, toolCalls: mapToolArguments(toolCalls, (args) => this.clean(args)) } } : {}),
+        input: this.clean(span.input),
+        output: this.clean(span.output),
+        errorMessage: span.errorMessage === undefined ? undefined : this.clean(span.errorMessage),
+        stackTrace: span.stackTrace === undefined ? undefined : this.clean(span.stackTrace),
+      };
+    } catch (error) {
+      this.redactFailed(error, "span");
+      return stripSpanContent(span);
+    }
+  }
+
   /** One line to the console when `debug` is on; never prints span content. */
   private log(message: string) {
     if (this.debug) console.debug(`Uncoil debug: ${message}`);
@@ -624,25 +649,23 @@ export class UncoilClient {
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
-    const built = {
+    const allowed = this.allowed({
       ...data,
       spanId,
       runId: data.runId || currentRunId(),
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
-      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) }),
-      input: this.captureContent ? this.clean(data.input) : '',
-      output: this.captureContent ? this.clean(data.output) : '',
-      errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
+      metadata: { ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) } as Record<string, unknown>,
       release: data.release ?? this.release,
       environment: data.environment ?? this.environment,
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
       tags: this.limitTags(data.tags ?? this.tags),
-    };
-    const span = this.captureContent ? built : stripSpanContent(built);
+    });
+    // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
+    const span = { ...allowed, metadata: capMetadata(allowed.metadata ?? {}) };
 
     if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
@@ -719,8 +742,15 @@ export class UncoilClient {
     return false;
   }
 
-  private feedbackBody<T extends object>(body: T): T {
-    return this.captureContent ? body : stripFeedbackContent(body);
+  private feedbackBody(body: Record<string, unknown>): Record<string, unknown> {
+    if (!this.captureContent) return stripFeedbackContent(body);
+    try {
+      const keys = body.dataType === "categorical" ? ["comment", "reason"] : ["comment", "reason", "value"];
+      return Object.fromEntries(Object.entries(body).map(([key, value]) => [key, keys.includes(key) && typeof value === "string" ? this.clean(value) : value]));
+    } catch (error) {
+      this.redactFailed(error, "feedback");
+      return stripFeedbackContent(body);
+    }
   }
 
   /** Feedback needs a project id; say so once instead of silently dropping it. */

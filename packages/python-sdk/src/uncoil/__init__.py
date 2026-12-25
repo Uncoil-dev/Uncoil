@@ -724,6 +724,11 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
+    def _masked(self, value: Any) -> str:
+        """Text to send: without obvious secrets, cut to size, and passed through the caller's own redaction."""
+        text = _payload(value)
+        return self._redactor(text) if self._redactor and text else text
+
     def ingest(self, **kwargs):
         if not self.api_key:
             return
@@ -743,11 +748,13 @@ class UncoilClient:
         content_ok = self.capture_content
         if content_ok:
             try:
-                for key in ("input", "output", "errorMessage"):
+                calls = (span.get("metadata") or {}).get("toolCalls")
+                if isinstance(calls, (list, tuple)):
+                    # The arguments of a tool call are model-written content, like the output.
+                    span["metadata"] = {**span["metadata"], "toolCalls": [{**call, "arguments": self._masked(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls]}
+                for key in ("input", "output", "errorMessage", "stackTrace"):
                     if key in span:
-                        span[key] = _payload(span[key])
-                        if self._redactor and span[key]:
-                            span[key] = self._redactor(span[key])
+                        span[key] = self._masked(span[key])
             except Exception as error:
                 # A failing redaction hook must not break the caller's agent or let unredacted text through.
                 content_ok = False
@@ -829,7 +836,15 @@ class UncoilClient:
         if isinstance(value, float) and not math.isfinite(value):
             self._report(UncoilError("bad_score_value", f"The value {value!r} is not a valid number, so this feedback or score was not sent.", "Pass a finite number, a boolean or a string."))
             return
-        if not self.capture_content:
+        content_ok = self.capture_content
+        if content_ok:
+            try:
+                text_keys = ("comment", "reason") if payload.get("dataType") == "categorical" else ("comment", "reason", "value")
+                payload = {key: self._masked(value) if key in text_keys and isinstance(value, str) else value for key, value in payload.items()}
+            except Exception as error:
+                content_ok = False
+                self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this feedback was sent without its text.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
+        if not content_ok:
             payload = strip_feedback_content(payload)
         signal = "score" if "name" in payload else "feedback"
         body = {k: v for k, v in payload.items() if v is not None}

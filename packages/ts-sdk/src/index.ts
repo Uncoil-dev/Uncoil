@@ -231,12 +231,24 @@ export function currentSpanId() {
 
 export const MAX_PAYLOAD_CHARS = 10_000;
 export const MAX_STACK_TRACE_CHARS = 4_000;
-// Most text is masked as JSON, where a line break is written as a backslash and an "n", and a letter can be "\u" and four digits. Those are not part of the word after them.
 const SECRET_PATTERNS: RegExp[] = [
-  /(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))bearer\s+[a-z0-9._~+/=-]{12,}/gi,
-  /(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
-  /(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  /\bbearer\s+[a-z0-9._~+/=-]{12,}/gi,
+  /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
+/**
+ * The patterns with MORE in their name look again for values that stand right after something else. Text is mostly masked as JSON, where a
+ * line break is written as a backslash and an "n", and a letter can be "\u" and four digits: those are not part of the value after them.
+ */
+const START = String.raw`(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))`;
+const END = String.raw`(?![A-Za-z0-9_])`;
+const MORE_SECRET_PATTERNS: RegExp[] = [
+  new RegExp(START + String.raw`bearer\s+[a-z0-9._~+/=-]{12,}`, "gi"),
+  new RegExp(START + String.raw`(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}`, "g"),
+  new RegExp(START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+];
+// The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
+const MORE_SECRET_FIELDS = /((?:api[_-]?key|password|secret|token)\\?["']?\s*[:=]\s*(?:\\?["'])?)(?:\\(?!["'])|[^\s"',}\\]){6,}/gi;
 const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi;
 
 /** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
@@ -267,7 +279,8 @@ function payload(value: unknown): string {
     try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = String(value); }
   }
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
-  text = text.replace(SECRET_FIELD, '$1[redacted]');
+  text = text.replace(SECRET_FIELD, '$1[redacted]').replace(MORE_SECRET_FIELDS, '$1[redacted]');
+  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 
@@ -289,8 +302,8 @@ function capMetadata(metadata: Record<string, unknown>): Record<string, unknown>
 
 /** Email lengths are capped at the address limits (64 local, 255 domain) so a long run of address characters cannot make the match quadratic. */
 const PII_PATTERNS: RegExp[] = [
-  /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g,
-  /(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_.]))\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}(?![A-Za-z0-9_])/g,
+  /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g,
+  /(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
 ];
 
 /** Index where a run of trailing characters from `chars` begins; a single backwards scan, so it stays linear on any input. */
@@ -300,7 +313,13 @@ function trailingEnd(text: string, chars: string): number {
   return end;
 }
 
-const CARD_NUMBER = /(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))(?:\d[ -]?){13,19}(?![A-Za-z0-9_])/g;
+const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
+// These run beside the ones above and hide more. See START.
+const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}` + END, "g");
+const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
+/** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
+const CARD_GROUPS = new RegExp(START + String.raw`(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})` + END, "g");
 
 /** Card-number check, so long ids and timestamps are left alone. */
 function passesLuhn(digits: string): boolean {
@@ -318,7 +337,6 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   const replacement = options?.replacement ?? "[redacted]";
   const patterns: RegExp[] = [];
   const maskPii = options?.pii !== false;
-  if (maskPii) patterns.push(...PII_PATTERNS);
   if (!options) options = {};
   for (const pattern of options.patterns ?? []) {
     if (typeof pattern === "string") {
@@ -326,8 +344,13 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
     } else patterns.push(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`));
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
+  const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
   return (text: string) => {
-    if (maskPii) text = text.replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; });
+    if (maskPii) {
+      text = text.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard);
+      for (const pattern of [...PII_PATTERNS, MORE_EMAILS, MORE_PHONES]) text = text.replace(pattern, replacement);
+      text = text.replace(MORE_CARDS, maskCard);
+    }
     for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options.fn(text) : text;
   };

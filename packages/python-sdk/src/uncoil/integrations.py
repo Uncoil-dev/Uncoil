@@ -72,7 +72,7 @@ class Observation:
             for block in result["content"]:
                 block = _dict(block)
                 if block.get("type") == "tool_use":
-                    calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {}, ensure_ascii=False)[:10000]))
+                    calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {})[:10000]))
         block = _dict(event.get("content_block") or {})
         if event.get("type") == "content_block_start" and block.get("type") == "tool_use":
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))

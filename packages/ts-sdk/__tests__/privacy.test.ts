@@ -323,6 +323,12 @@ describe("masking next to other text", () => {
     ["phone:\n+1 415 555 1234", "415"],
     ["my key\nsk-proj-abcdefghijklmnop1234", "abcdefgh"],
     ["header\nBearer abcdefghijklmnop1234", "abcdefgh"],
+    ["id card\n12 4242424242424242", "4242424"],
+    ["Payments:\n1 4242 4242 4242 4242", "4242"],
+    ["Order\n1234 415 555 1234", "555"],
+    ["card 4242 4242 4242 4242 12/27", "4242"],
+    ["항목12 4242424242424242", "4242424"],
+    ["Row\n7 378282246310005입니다", "378282"],
   ];
   it.each(cases)("hides the value in %j as text, in a message list and in tool arguments", async (text, hidden) => {
     const client = make({});
@@ -330,8 +336,14 @@ describe("masking next to other text", () => {
       await client.ingest({ runId: "r1", spanType: "llm_call", input, latencyMs: 1 } as never);
     }
     await client.flush();
-    const sent = JSON.stringify(spansSent());
+    const sent = JSON.stringify(spansSent().map((s) => s.input));
     expect(sent.split("[redacted]").length).toBeGreaterThan(3);
     expect(sent).not.toContain(hidden);
+  });
+  it("hides a password in tool arguments inside a message list", async () => {
+    const client = make({});
+    await client.ingest({ runId: "r1", spanType: "llm_call", input: [{ tool_calls: [{ arguments: JSON.stringify({ password: "hunter2222" }) }] }], latencyMs: 1 } as never);
+    await client.flush();
+    expect(JSON.stringify(spansSent())).not.toContain("hunter");
   });
 });

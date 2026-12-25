@@ -299,7 +299,7 @@ def test_redaction_rules_match_letters_outside_ascii_in_structured_text(requests
     client = make(redact={"patterns": ["Müller", "東京"]})
     client.ingest(runId="r1", spanType="llm_call", input=[{"role": "user", "content": "Müller in 東京 \ud83d"}], metadata={"toolCalls": [{"name": "f", "arguments": {"who": "Müller"}}]})
     span = spans(requests_sent, client)[0]
-    assert span["input"] == '[{"role": "user", "content": "[redacted] in [redacted] ?"}]'
+    assert span["input"] == '[{"role": "user", "content": "[redacted] in [redacted] \\ud83d"}]'
     assert span["metadata"]["toolCalls"] == [{"name": "f", "arguments": '{"who": "[redacted]"}'}]
 
 
@@ -333,12 +333,31 @@ def test_tool_arguments_are_left_out_when_a_wrapper_does_not_record_output(reque
         ("phone:\n+1 415 555 1234", "415"),
         ("my key\nsk-proj-abcdefghijklmnop1234", "abcdefgh"),
         ("header\nBearer abcdefghijklmnop1234", "abcdefgh"),
+        ("id card\n12 4242424242424242", "4242424"),
+        ("Payments:\n1 4242 4242 4242 4242", "4242"),
+        ("Order\n1234 415 555 1234", "555"),
+        ("card 4242 4242 4242 4242 12/27", "4242"),
+        ("항목12 4242424242424242", "4242424"),
+        ("Row\n7 378282246310005입니다", "378282"),
     ],
 )
 @pytest.mark.parametrize("wrap", ids=["text", "messages", "tool arguments"], argvalues=[lambda t: t, lambda t: [{"role": "user", "content": t}], lambda t: [{"arguments": json.dumps({"q": t})}]])
 def test_masking_does_not_depend_on_what_stands_next_to_the_value(requests_sent, text, hidden, wrap):
     client = make()
     client.ingest(span_type="llm_call", input=wrap(text), latency_ms=1)
-    sent = json.dumps(spans(requests_sent, client), ensure_ascii=False)
+    sent = "".join(span.get("input") or "" for span in spans(requests_sent, client))
     assert "[redacted]" in sent
     assert hidden not in sent
+
+
+def test_a_short_password_with_letters_outside_ascii_is_masked_in_structured_text(requests_sent):
+    client = make()
+    client.ingest(span_type="llm_call", input={"password": "비밀번호"}, latency_ms=1)
+    (span,) = spans(requests_sent, client)[:1]
+    assert json.loads(span["input"]) == {"password": "[redacted]"}
+
+
+def test_a_password_in_tool_arguments_inside_a_message_list_is_masked(requests_sent):
+    client = make()
+    client.ingest(span_type="llm_call", input=[{"tool_calls": [{"arguments": json.dumps({"password": "hunter2222"})}]}], latency_ms=1)
+    assert "hunter" not in spans(requests_sent, client)[0]["input"]

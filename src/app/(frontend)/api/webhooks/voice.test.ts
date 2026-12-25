@@ -22,7 +22,7 @@ vi.mock("@/lib/redis-cache", () => {
 });
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 process.env.EVALUATION_INTERNAL_SECRET = "server-secret-for-tests";
-const { GET, POST } = await import("./retell/route");
+const { POST } = await import("./retell/route");
 const vapi = await import("./vapi/route");
 const { hashApiKey } = await import("@/lib/api-keys");
 
@@ -55,11 +55,11 @@ const analyzed = (result: { content: string; successful: boolean }, last = "You'
     call_analysis: { call_summary: "The caller booked Tuesday at 10.", call_successful: true, user_sentiment: "Positive" }, call_cost: { combined_cost: 7.5 }, latency: { e2e: { p50: 900 } },
   },
 });
-const send = (body: unknown, query = `?key=${key}`, headers = {}) => POST(new Request(`https://uncoil.test/api/webhooks/retell${query}`, { method: "POST", headers, body: JSON.stringify(body) }) as never);
+const send = (body: unknown, query = "", headers: Record<string, string> = {}) => POST(new Request(`https://uncoil.test/api/webhooks/retell${query}`, { method: "POST", headers: { authorization: `Bearer ${key}`, ...headers }, body: JSON.stringify(body) }) as never);
 const run = () => services.stored.find((row) => row.traceName === "Fjord Dental booking line")!;
 
 test("a booking that failed behind a 200 fails the call, although the agent and Retell both say it worked", async () => {
-  const response = await send(analyzed({ content: '{"success":false,"message":"Slot already taken"}', successful: true }), `?key=${key}&client=Fjord%20Dental`);
+  const response = await send(analyzed({ content: '{"success":false,"message":"Slot already taken"}', successful: true }), "?client=Fjord%20Dental");
 
   expect(response.status).toBe(202);
   expect(services.stored).toHaveLength(5);
@@ -109,24 +109,29 @@ test("a repeated webhook and the other events store nothing new", async () => {
   expect(services.stored).toHaveLength(5);
 });
 
-test("only a send-only key works in the address, any sending key works in the header", async () => {
-  await project("full");
-  const body = analyzed({ content: "ok", successful: true });
-  expect((await send(body)).status).toBe(403);
-  expect((await send(body, "")).status).toBe(401);
+test("a key in the web address is never read, only one in the header", async () => {
+  const body = JSON.stringify(analyzed({ content: "ok", successful: true }));
+  for (const route of [POST, vapi.POST]) {
+    const response = await route(new Request(`https://uncoil.test/api/webhooks/retell?key=${key}`, { method: "POST", body }) as never);
+    expect(response.status).toBe(401);
+    expect((await response.json()).error).toContain("Authorization header");
+  }
   expect(services.stored).toHaveLength(0);
-  expect((await send(body, "", { authorization: `Bearer ${key}` })).status).toBe(202);
 });
 
-test("opening the address says which project it belongs to", async () => {
-  const open = (query: string) => GET(new Request(`https://uncoil.test/api/webhooks/retell${query}`) as never);
-  expect(await (await open(`?key=${key}`)).json()).toMatchObject({ ok: true, project: "Calls" });
-  expect((await open("?key=uncoil_sk_live_eu_wrong")).status).toBe(401);
+test("phone numbers a caller says are hidden in the words, the tool's input and the summary", async () => {
+  const body = analyzed({ content: '{"success":true}', successful: true }, "I have you on 415-555-0132.");
+  body.call.transcript_with_tool_calls[1] = spoken("user", "My number is 415-555-0132", 3, 5) as never;
+  Object.assign(body.call.transcript_with_tool_calls[2]!, { arguments: '{"phone":"415-555-0132"}' });
+  body.call.call_analysis.call_summary = "The caller left 415-555-0132.";
+  await send(body);
+  expect(services.stored).toHaveLength(5);
+  expect(JSON.stringify(services.stored)).not.toMatch(/555-?0132/);
+  expect(run().output).toContain("[REDACTED_PHONE]");
 });
 
-test("a client's name never loses a call, and opening the address shows the name as it is stored", async () => {
-  const query = `?key=${key}&client=${encodeURIComponent("Smith, Jones A/S (Oslo)")}`;
-  expect(await (await GET(new Request(`https://uncoil.test/api/webhooks/retell${query}`) as never)).json()).toMatchObject({ client: "Smith Jones A/S (Oslo)" });
+test("a client's name never loses a call", async () => {
+  const query = `?client=${encodeURIComponent("Smith, Jones A/S (Oslo)")}`;
   expect((await send(analyzed({ content: "ok", successful: true }), query)).status).toBe(202);
   expect(run().tags).toEqual(["retell", "client:Smith Jones A/S (Oslo)"]);
 });
@@ -146,9 +151,9 @@ test("a tool result sent as an object is read like text", async () => {
 });
 
 test("a wrong key shows on the first event, and an oversized body is refused before it is read", async () => {
-  expect((await send({ event: "call_started" }, "", { authorization: "Bearer uncoil_sk_live_eu_wrong" })).status).toBe(401);
+  expect((await send({ event: "call_started" }, undefined, { authorization: "Bearer uncoil_sk_live_eu_wrong" })).status).toBe(401);
   await project("read");
-  expect((await send({ event: "call_started" }, "", { authorization: `Bearer ${key}` })).status).toBe(403);
+  expect((await send({ event: "call_started" }, undefined, { authorization: `Bearer ${key}` })).status).toBe(403);
   await project("ingest");
   expect((await send({ event: "call_started" }, undefined, { "content-length": "60000000" })).status).toBe(413);
 });

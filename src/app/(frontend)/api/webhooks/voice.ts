@@ -30,14 +30,13 @@ async function firstReceived(call: VoiceCall, key: string) {
 }
 
 /**
- * The key a voice platform sends: the Authorization header, or `?key=` for platforms that can only be given a web
- * address. Web addresses end up in logs and settings pages, so a key in one may only be able to send data. The key is
- * checked before the call is read, so a wrong one shows on the first event and costs no work.
+ * The key, from the Authorization header only: web addresses end up in logs, so one in the address is never read.
+ * The key is checked before the call is read, so a wrong one shows on the first event and costs no work.
  */
 async function keyFrom(request: Request, url: URL): Promise<string | Response> {
   const header = request.headers.get("authorization");
-  const key = (header ? header.replace(/^Bearer\s+/i, "") : url.searchParams.get("key") ?? "").trim();
-  if (!isUncoilApiKey(key)) return Response.json({ error: header ? "Invalid API key" : "Add a send-only Uncoil API key to the web address: ?key=YOUR_KEY" }, { status: 401 });
+  const key = (header ?? "").replace(/^Bearer\s+/i, "").trim();
+  if (!isUncoilApiKey(key)) return Response.json({ error: header ? "Invalid API key" : "Send your Uncoil API key in the Authorization header: Bearer YOUR_KEY" }, { status: 401 });
   const project = await lookupProjectByKeyHash(hashApiKey(key));
   if (!project) {
     const paused = await getConvexClient().query(api.projects.isApiKeyPaused, { apiKeyHash: hashApiKey(key) }).catch(() => false);
@@ -45,9 +44,6 @@ async function keyFrom(request: Request, url: URL): Promise<string | Response> {
     // Says whether the key is from another region. Known keys skip it, because it has a limit per minute for them.
     const found = await projectFor(url, key);
     return "error" in found ? found.error : key;
-  }
-  if (!header && !keyAccessError(project, "read")) {
-    return Response.json({ error: "This key can read your runs, so it can't go in a web address. Make a key with \"Send data only\" on the API keys page and use that.", code: "key_scope" }, { status: 403 });
   }
   return keyAccessError(project, "send") ?? key;
 }
@@ -81,14 +77,4 @@ export async function receiveCall(request: NextRequest, read: (body: Record<stri
   return storeSpans(new Request(new URL("/api/otel", url), {
     method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: spans,
   }) as NextRequest);
-}
-
-/** Opening the address in a browser says whether it is right and which project its calls go to. */
-export async function checkAddress(request: NextRequest) {
-  const url = new URL(request.url);
-  const key = await keyFrom(request, url);
-  if (key instanceof Response) return key;
-  const found = await projectFor(url, key);
-  if ("error" in found) return found.error;
-  return Response.json({ ok: true, project: found.projectName, client: clientName(url), message: "This address works. Paste it in your voice platform, then make a test call." });
 }

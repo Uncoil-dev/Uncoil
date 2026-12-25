@@ -320,3 +320,25 @@ def test_tool_arguments_are_left_out_when_a_wrapper_does_not_record_output(reque
     uncoil.wrap_anthropic(provider, client=client, capture_output=False).messages.create(model="c", messages=[])
     sent = spans(requests_sent, client)
     assert SECRET not in json.dumps(sent) and "lookup" in json.dumps(sent)
+
+
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ("제 번호 010 1234 5678로 전화 주세요", "5678"),
+        ("カード4242 4242 4242 4242です", "4242"),
+        ("to=alice@example.com+bob@example.org", "bob"),
+        ("mail josé@example.com", "example.com"),
+        ("card:\n4242 4242 4242 4242", "4242"),
+        ("phone:\n+1 415 555 1234", "415"),
+        ("my key\nsk-proj-abcdefghijklmnop1234", "abcdefgh"),
+        ("header\nBearer abcdefghijklmnop1234", "abcdefgh"),
+    ],
+)
+@pytest.mark.parametrize("wrap", ids=["text", "messages", "tool arguments"], argvalues=[lambda t: t, lambda t: [{"role": "user", "content": t}], lambda t: [{"arguments": json.dumps({"q": t})}]])
+def test_masking_does_not_depend_on_what_stands_next_to_the_value(requests_sent, text, hidden, wrap):
+    client = make()
+    client.ingest(span_type="llm_call", input=wrap(text), latency_ms=1)
+    sent = json.dumps(spans(requests_sent, client), ensure_ascii=False)
+    assert "[redacted]" in sent
+    assert hidden not in sent

@@ -1,3 +1,4 @@
+import collections.abc
 import os
 import math
 import sys
@@ -59,10 +60,12 @@ MAX_PAYLOAD_CHARS = 10_000
 # Most tags, and longest tag, the ingest route accepts on one span.
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 64
+# Most text is masked as JSON, where a line break is written as a backslash and an "n", and a letter can be "\u" and four digits.
+# Those are not part of the word after them. The other limits name ASCII letters, because Korean and Japanese write words straight after a number.
 _SECRET_PATTERNS = [
-    re.compile(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{12,}"),
-    re.compile(r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    re.compile(r"(?i)(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))bearer\s+[a-z0-9._~+/=-]{12,}"),
+    re.compile(r"(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
+    re.compile(r"(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     re.compile(r"(?i)((?:api[_-]?key|password|secret|token)[\"']?\s*[:=]\s*[\"']?)[^\s\"',}]{6,}"),
 ]
 
@@ -83,13 +86,14 @@ class UncoilError(ValueError):
         self.status = status
 
 
+# Email lengths are capped at the address limits (64 local, 255 domain) so a long run of address characters stays quick.
 _PII_PATTERNS = [
-    re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
-    re.compile(r"(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b"),
+    re.compile(r"[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}"),
+    re.compile(r"(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_.]))\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}(?![A-Za-z0-9_])"),
 ]
 
 
-_CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){13,19}\b")
+_CARD_NUMBER = re.compile(r"(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))(?:\d[ -]?){13,19}(?![A-Za-z0-9_])")
 
 
 def _passes_luhn(digits: str) -> bool:
@@ -752,7 +756,7 @@ class UncoilClient:
             span["parentSpanId"] = parent
         # Only an object can be metadata; the server refuses anything else.
         given = span.get("metadata")
-        span["metadata"] = {**(self.metadata or {}), **(given if isinstance(given, dict) else {})}
+        span["metadata"] = {**(self.metadata or {}), **(given if isinstance(given, collections.abc.Mapping) else {})}
         content_ok = self.capture_content
         if content_ok:
             try:

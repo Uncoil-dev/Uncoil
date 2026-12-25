@@ -312,3 +312,26 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(JSON.stringify(spansSent())).not.toContain(SECRET);
   });
 });
+
+describe("masking next to other text", () => {
+  const cases: [string, string][] = [
+    ["제 번호 010 1234 5678로 전화 주세요", "5678"],
+    ["カード4242 4242 4242 4242です", "4242"],
+    ["to=alice@example.com+bob@example.org", "bob"],
+    ["mail josé@example.com", "example.com"],
+    ["card:\n4242 4242 4242 4242", "4242"],
+    ["phone:\n+1 415 555 1234", "415"],
+    ["my key\nsk-proj-abcdefghijklmnop1234", "abcdefgh"],
+    ["header\nBearer abcdefghijklmnop1234", "abcdefgh"],
+  ];
+  it.each(cases)("hides the value in %j as text, in a message list and in tool arguments", async (text, hidden) => {
+    const client = make({});
+    for (const input of [text, [{ role: "user", content: text }], [{ arguments: JSON.stringify({ q: text }) }]]) {
+      await client.ingest({ runId: "r1", spanType: "llm_call", input, latencyMs: 1 } as never);
+    }
+    await client.flush();
+    const sent = JSON.stringify(spansSent());
+    expect(sent.split("[redacted]").length).toBeGreaterThan(3);
+    expect(sent).not.toContain(hidden);
+  });
+});

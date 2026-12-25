@@ -243,7 +243,7 @@ test("an admin removing a teammate revokes only the keys picked, only that perso
   expect(listed?.map((key) => key.name).sort()).toEqual(["laptop", "server"]);
   expect(Object.keys(listed![0])).not.toContain("hash");
 
-  expect(await admin.mutation(api.projects.revokeMemberKeys, { ...about, keyIds: [ids.laptop, ids.kims, ids.other] })).toBe(1);
+  expect(await admin.mutation(api.projects.revokeMemberKeys, { ...about, keepIds: [ids.server] })).toBe(1);
   expect((await t.run((ctx) => ctx.db.query("projectApiKeys").collect())).map((key) => key.name).sort()).toEqual(["kims", "other", "server"]);
   const [log] = await t.run((ctx) => ctx.db.query("auditLogs").collect());
   expect(log).toMatchObject({ action: "api_key.revoked", actorEmail: "boss@example.com", projectId });
@@ -253,6 +253,6 @@ test("an admin removing a teammate revokes only the keys picked, only that perso
   const outsideAdmin = t.withIdentity({ subject: "o", tokenIdentifier: "t|o", org_id: "org_2", org_role: "owner" });
   for (const caller of [t, member, outsideAdmin]) {
     expect(await caller.query(api.projects.listMemberKeys, about)).toBeNull();
-    await expect(caller.mutation(api.projects.revokeMemberKeys, { ...about, keyIds: [ids.server] })).rejects.toThrow("Admin access required");
+    await expect(caller.mutation(api.projects.revokeMemberKeys, { ...about, keepIds: [] })).rejects.toThrow("Admin access required");
   }
 });

@@ -33,7 +33,6 @@ export function RemoveMemberDialog({ member, organization, remove, onClose, onDo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const picked = (keys ?? []).filter((key) => !kept.has(key._id)).map((key) => key._id);
 
   async function confirm() {
     setBusy(true);
@@ -45,8 +44,8 @@ export function RemoveMemberDialog({ member, organization, remove, onClose, onDo
         if (problem) return setError(problem);
         setRemoved(true);
       }
-      const count = picked.length ? await revokeKeys({ organizationId: organization.id, userId: member.userId, keyIds: picked }) : 0;
-      onDone(removedMessage(member.name, count, (keys?.length ?? 0) - picked.length));
+      const count = keys ? await revokeKeys({ organizationId: organization.id, userId: member.userId, keepIds: [...kept] }) : 0;
+      onDone(removedMessage(member.name, count, kept.size));
     } catch (err) {
       setError(cleanError(err, `${member.name} was removed, but their keys still work. Try again.`));
     } finally {
@@ -75,7 +74,7 @@ export function RemoveMemberDialog({ member, organization, remove, onClose, onDo
         </div>
         <div className="flex flex-wrap justify-end gap-2 border-t border-[#1F242C] px-5 py-4">
           <Button onClick={close} disabled={busy}>{removed ? "Keep the keys" : "Cancel"}</Button>
-          <Button tone="danger" onClick={() => void confirm()} disabled={busy || keys === undefined}>{confirmLabel(picked.length, removed, busy)}</Button>
+          <Button tone="danger" onClick={() => void confirm()} disabled={busy || keys === undefined}>{confirmLabel((keys?.length ?? 0) - kept.size, removed, busy)}</Button>
         </div>
       </DialogContent>
     </Dialog>

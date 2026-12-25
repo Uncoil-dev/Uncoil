@@ -253,7 +253,7 @@ export function NewKeyForm({ rotating, onCancel, onCreate }: { rotating: boolean
         </div>
       </fieldset>
       <p className="flex items-center gap-2 text-[13px] text-[#8B93A1]">
-        <AlertTriangle className="size-3.5 shrink-0 text-[#F4D44D]" aria-hidden /> The current project key stops working as soon as the new one is made. Extra keys keep working.
+        <AlertTriangle className="size-3.5 shrink-0 text-[#F4D44D]" aria-hidden /> The current project key stops working within half a minute after the new one is made. Extra keys keep working.
       </p>
       <div className="flex gap-2">
         <button type="submit" disabled={rotating} className={adminButtonPrimary}>{rotating ? "Making key..." : "Make new key"}</button>

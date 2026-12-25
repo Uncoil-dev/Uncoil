@@ -1321,11 +1321,14 @@ async function revokeKey(ctx: MutationCtx, key: Doc<"projectApiKeys">, identity:
   await ctx.db.insert("auditLogs", { projectId: key.projectId, actorId: identity.subject, actorEmail: identity.email, action: "api_key.revoked", resource: "apiKey", summary: `API key "${key.name}" (ending ${key.last4}) ${how}`, createdAt: Date.now() });
 }
 
+/** Far above what one person makes, as a project has at most MAX_EXTRA_KEYS. */
+const MAX_KEYS_MADE = 500;
+
 /** The extra keys someone made in a workspace's projects, whether or not they are still in it. Null unless the caller is an owner or admin there. */
 async function keysMadeBy(ctx: QueryCtx, organizationId: string, userId: string) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity || getOrgId(identity) !== organizationId || !["owner", "admin", "org:admin"].includes(getOrgRole(identity) ?? "")) return null;
-  const keys = await ctx.db.query("projectApiKeys").withIndex("by_createdBy", (q) => q.eq("createdBy", userId)).collect();
+  const keys = await ctx.db.query("projectApiKeys").withIndex("by_createdBy", (q) => q.eq("createdBy", userId)).take(MAX_KEYS_MADE);
   const withProject = await Promise.all(keys.map(async (key) => ({ key, project: await ctx.db.get(key.projectId) })));
   return { identity, made: withProject.flatMap(({ key, project }) => (project?.clerkOrgId === organizationId ? [{ key, project }] : [])) };
 }
@@ -1339,13 +1342,13 @@ export const listMemberKeys = query({
   },
 });
 
-/** Revokes the picked keys of a teammate who is being removed. Keys that are already gone are skipped. */
+/** Revokes the keys of a removed teammate, except those the caller chose to keep. A key made while the caller was choosing is revoked too. */
 export const revokeMemberKeys = mutation({
-  args: { organizationId: v.string(), userId: v.string(), keyIds: v.array(v.id("projectApiKeys")) },
+  args: { organizationId: v.string(), userId: v.string(), keepIds: v.array(v.id("projectApiKeys")) },
   handler: async (ctx, args) => {
     const found = await keysMadeBy(ctx, args.organizationId, args.userId);
     if (!found) throw new Error("Admin access required");
-    const picked = found.made.filter(({ key }) => args.keyIds.includes(key._id));
+    const picked = found.made.filter(({ key }) => !args.keepIds.includes(key._id));
     for (const { key } of picked) await revokeKey(ctx, key, found.identity, `made by ${key.createdByEmail ?? "a teammate"} revoked when they were removed from the workspace`);
     return picked.length;
   },

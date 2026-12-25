@@ -105,7 +105,7 @@ export function ProjectManagement({ projectId }: { projectId: string }) {
           <dl>
             <KeyValue label="Created" value={formatDate(project.createdAt)} />
             <KeyValue label="Updated" value={formatDate(project.updatedAt)} />
-            <KeyValue label="Key last used" value={formatDate(project.apiKeyLastUsedAt)} />
+            <KeyValue label="Any key last used" value={formatDate(project.apiKeyLastUsedAt)} />
           </dl>
         </Panel>
         <Panel title="Limits">

@@ -119,7 +119,14 @@ def test_environment_key_wins_over_env_files(monkeypatch, tmp_path):
 def test_traced_function_runs_without_a_key(monkeypatch, capsys):
     monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
     posts = []
-    monkeypatch.setattr("httpx.Client.post", lambda self, *args, **kwargs: posts.append(args))
+    # Clients from earlier tests may still be sending from their own threads.
+    earlier = set(threading.enumerate()) - {threading.current_thread()}
+
+    def post(self, *args, **kwargs):
+        if threading.current_thread() not in earlier:
+            posts.append(args)
+
+    monkeypatch.setattr("httpx.Client.post", post)
 
     @uncoil.trace_agent()
     def agent(question):

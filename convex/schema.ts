@@ -411,6 +411,8 @@ export default defineSchema({
     revokedAt: v.optional(v.number()),
     expiresAt: v.optional(v.number()),
     hideContent: v.optional(v.boolean()),
+    /** Leaves cost and token counts off the public page. */
+    hideCost: v.optional(v.boolean()),
   })
     .index("by_token", ["token"])
     .index("by_projectId_and_runId", ["projectId", "runId"])

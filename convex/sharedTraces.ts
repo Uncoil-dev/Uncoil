@@ -69,7 +69,7 @@ export const getForRun = query({
     const now = Date.now();
     const active = links.find((link) => isActive(link, now));
     return active
-      ? { token: active.token, createdAt: active.createdAt, expiresAt: active.expiresAt ?? null, hideContent: active.hideContent === true }
+      ? { token: active.token, createdAt: active.createdAt, expiresAt: active.expiresAt ?? null, hideContent: active.hideContent === true, hideCost: active.hideCost === true }
       : null;
   },
 });
@@ -80,8 +80,9 @@ export const create = mutation({
     runId: v.string(),
     expiresInDays: v.optional(v.number()),
     hideContent: v.optional(v.boolean()),
+    hideCost: v.optional(v.boolean()),
   },
-  handler: async (ctx, { projectId, runId, expiresInDays, hideContent }) => {
+  handler: async (ctx, { projectId, runId, expiresInDays, hideContent, hideCost }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(projectId);
@@ -103,7 +104,8 @@ export const create = mutation({
       .take(20);
     const now = Date.now();
     const active = existing.find((link) => isActive(link, now));
-    if (active) return { token: active.token };
+    // A teammate may have made a link a moment ago. Say so when it shows more than was asked for now, so it is not sent on by mistake.
+    if (active) return { token: active.token, showsMore: (hideContent === true && !active.hideContent) || (hideCost === true && !active.hideCost) };
 
     const token = newToken();
     await ctx.db.insert("sharedTraces", {
@@ -114,6 +116,7 @@ export const create = mutation({
       createdAt: now,
       ...(expiresInDays !== undefined ? { expiresAt: now + expiresInDays * DAY_MS } : {}),
       ...(hideContent ? { hideContent: true } : {}),
+      ...(hideCost ? { hideCost: true } : {}),
     });
     await ctx.db.insert("auditLogs", {
       projectId,
@@ -124,7 +127,7 @@ export const create = mutation({
       summary: `Created a public share link for run ${runId}`,
       createdAt: Date.now(),
     });
-    return { token };
+    return { token, showsMore: false };
   },
 });
 
@@ -158,7 +161,7 @@ export const listForProject = query({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity) || !canShare(project, identity)) return [];
     const links = await liveLinks(ctx, projectId, Date.now()).take(LIST_LIMIT);
-    return links.map((link) => ({ runId: link.runId, token: link.token, createdAt: link.createdAt, expiresAt: link.expiresAt ?? null, hideContent: link.hideContent === true }));
+    return links.map((link) => ({ runId: link.runId, token: link.token, createdAt: link.createdAt, expiresAt: link.expiresAt ?? null, hideContent: link.hideContent === true, hideCost: link.hideCost === true }));
   },
 });
 
@@ -203,19 +206,23 @@ export const resolve = query({
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", link.projectId).eq("runId", link.runId))
       .unique();
     if (!run) return null;
+    // Anyone with the link can call this query, so a hidden cost is left out here and not only on the page.
+    const hideCost = link.hideCost === true;
     return {
       projectId: link.projectId,
       runId: run.runId,
       status: run.status,
       spanCount: run.spanCount,
-      totalCostUsd: run.totalCostUsd,
-      unknownCostSteps: unknownCostSteps([run]),
+      totalCostUsd: hideCost ? null : run.totalCostUsd,
+      // Unpriced steps say something about the cost too, so a link without cost gets none, whatever the run had.
+      unknownCostSteps: hideCost ? 0 : unknownCostSteps([run]),
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
       primaryModel: run.primaryModel,
       sharedAt: link.createdAt,
       expiresAt: link.expiresAt ?? null,
       hideContent: link.hideContent === true,
+      hideCost,
     };
   },
 });

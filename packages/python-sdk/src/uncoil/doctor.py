@@ -186,7 +186,8 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     return report()
 
 
-def format_report(result: Dict[str, Any], marks: Dict[str, str] = MARKS) -> str:
+def format_report(result: Dict[str, Any]) -> str:
+    marks = MARKS if can_print("".join(MARKS.values())) else PLAIN_MARKS
     lines = ["Uncoil setup check", ""]
     for check in result["checks"]:
         lines.append(f"{marks[check['status']]} {check['title']}: {check['message']}")
@@ -210,9 +211,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     result = run_doctor(api_key=args.key, region=args.region, host=args.host, send=not args.no_send)
     if args.json and not result["ok"]:
         result["error"] = {"code": "doctor_failed", "message": next((c["message"] for c in result["checks"] if c["status"] == "fail"), "Check failed.")}
-    marks = MARKS if can_print("".join(MARKS.values())) else PLAIN_MARKS
     print_any_text()
-    print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result, marks))
+    print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result))
     return 0 if result["ok"] else 1
 
 

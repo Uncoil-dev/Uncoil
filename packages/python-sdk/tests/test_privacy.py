@@ -111,6 +111,18 @@ def test_other_values_keep_capturing(requests_sent, monkeypatch, value):
     assert SECRET in sent[0]["input"] and "contentRecorded" not in sent[0]["metadata"]
 
 
+@pytest.mark.parametrize("name", [".env.local", ".env"])
+def test_switch_saved_beside_the_key_in_an_env_file_is_used(requests_sent, name):
+    with open(name, "w") as handle:
+        handle.write(f"UNCOIL_API_KEY={KEY}\nUNCOIL_CAPTURE_CONTENT=false\n")
+    client = UncoilClient(project_id="proj_1")
+    client._http = None
+    uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client)
+    sent = spans(requests_sent, client)
+    assert sent and SECRET not in json.dumps(sent)
+    assert all(s["metadata"]["contentRecorded"] is False for s in sent)
+
+
 def test_option_overrides_env_and_env_is_read_at_creation(requests_sent, monkeypatch):
     monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "false")
     kept = make(capture_content=True)

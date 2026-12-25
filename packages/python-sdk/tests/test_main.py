@@ -88,6 +88,17 @@ def test_topics_prints_a_table(monkeypatch, capsys, topics_server):
     assert lines[2].split() == ["Search", "3", "0%"]
 
 
+def test_topics_prints_names_the_output_cannot_show(monkeypatch, topics_server):
+    import io
+    host, payload = topics_server
+    payload["topics"][0]["name"] = "Refund \u2192 requests"
+    piped = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")  # a pipe or a log file on Windows
+    monkeypatch.setattr(sys, "stdout", piped)
+    assert run_module(monkeypatch, "topics", "--key", "uncoil_sk_live_good", "--host", host) == 0
+    piped.flush()
+    assert "Refund ? requests" in piped.buffer.getvalue().decode("cp1252")
+
+
 def test_topics_json_prints_the_response(monkeypatch, capsys, topics_server):
     import json
     host, payload = topics_server

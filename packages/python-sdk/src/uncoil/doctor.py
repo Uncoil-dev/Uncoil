@@ -12,7 +12,7 @@ from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
 from ._env_file import MASKED_KEY_FIX, is_masked_key, where_env_was_looked_for
-from ._cli import Parser
+from ._cli import Parser, can_print, print_any_text
 from .region import region_of_host
 from .version import __version__
 
@@ -23,6 +23,8 @@ REGION_HOSTS = {
 # Checklist for runs that do not show up in the dashboard.
 TROUBLESHOOTING_URL = "https://uncoil.dev/docs/troubleshooting"
 MARKS = {"ok": "✓", "warn": "!", "fail": "✗", "skip": "-"}
+# A pipe or log file on Windows often uses a code page without ✓ and ✗.
+PLAIN_MARKS = {**MARKS, "ok": "[ok]", "fail": "[fail]"}
 
 
 def mask_key(api_key: str) -> str:
@@ -184,10 +186,10 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     return report()
 
 
-def format_report(result: Dict[str, Any]) -> str:
+def format_report(result: Dict[str, Any], marks: Dict[str, str] = MARKS) -> str:
     lines = ["Uncoil setup check", ""]
     for check in result["checks"]:
-        lines.append(f"{MARKS[check['status']]} {check['title']}: {check['message']}")
+        lines.append(f"{marks[check['status']]} {check['title']}: {check['message']}")
         if check.get("hint") and check["status"] != "ok":
             lines.append(f"    Fix: {check['hint']}")
     lines.append("")
@@ -208,7 +210,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     result = run_doctor(api_key=args.key, region=args.region, host=args.host, send=not args.no_send)
     if args.json and not result["ok"]:
         result["error"] = {"code": "doctor_failed", "message": next((c["message"] for c in result["checks"] if c["status"] == "fail"), "Check failed.")}
-    print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result))
+    marks = MARKS if can_print("".join(MARKS.values())) else PLAIN_MARKS
+    print_any_text()
+    print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result, marks))
     return 0 if result["ok"] else 1
 
 

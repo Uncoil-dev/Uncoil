@@ -576,6 +576,9 @@ class UncoilClient:
         self._accepted = 0  # spans Uncoil has accepted; the flush at exit goes on while this grows
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
+        # Before the first setting is read: the switches below can be saved in the same file as the key.
+        if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
+            load_uncoil_env()
         self.capture_content = resolve_capture_content(capture_content)
         self.capture_images = resolve_capture_images(capture_images)
         # Send all text. That adds what SDKs before 0.9.0 did not send: the arguments of a function wrapped as an agent and the
@@ -584,8 +587,6 @@ class UncoilClient:
         self.capture_all_text = self.capture_content and resolve_capture_all_text(capture_all_text)
         self._warned: set = set()
         self._warned_lock = threading.RLock()
-        if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
-            load_uncoil_env()
         enabled = resolve_enabled(enabled)
         self.enabled = enabled
         # A disabled client behaves like one without a key: every send path already returns early.

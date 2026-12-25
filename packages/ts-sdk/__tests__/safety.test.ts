@@ -328,6 +328,13 @@ describe("redaction", () => {
     expect(out).not.toContain("4242");
     expect(out).not.toContain("7946");
   });
+  it("masks international phone numbers in any grouping and leaves order numbers and amounts alone", () => {
+    const redact = buildRedactor({ pii: true })!;
+    for (const phone of ["+47 912 34 567", "+4791234567", "+44 20 7946 0958", "+1 (415) 555-0100", "+33 6 12 34 56 78"])
+      expect(redact(`Call ${phone}.`)).toBe("Call [redacted].");
+    for (const other of ["912 34 567", "4791234567", "ORD-2026-0012345", "+1234567.50"]) expect(redact(other)).toBe(other);
+    expect(redact("+4791234567  2026-12-24  loaded")).toBe("[redacted]  2026-12-24  loaded");
+  });
   it("supports custom patterns, plain text and a custom function", () => {
     const redact = buildRedactor({ patterns: [/ACME-\d+/, "secret.word"], fn: (t) => t.toUpperCase(), replacement: "X" })!;
     expect(redact("ACME-99 and secret.word")).toBe("X AND X");

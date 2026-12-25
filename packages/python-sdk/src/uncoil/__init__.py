@@ -77,6 +77,10 @@ _MORE_SECRET_PATTERNS = [
     re.compile(_START + r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     # Backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
     re.compile(r"(?i)((?:api[_-]?key|password|secret|token)\\*[\"']?\s*[:=]\s*(?:\\*[\"'])?)(?:[^\s\"',}\\]|\\+(?![\"'\\])){6,}"),
+    # The user name and password in an address, such as postgres://user:password@host.
+    re.compile(r"(?<=://)[^\s/@:\"'\\]{0,200}:[^\s/@\"'\\]{1,300}(?=@)"),
+    # Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
+    re.compile(_START + r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})" + _END),
 ]
 
 
@@ -105,7 +109,8 @@ _PII_PATTERNS = [
 _CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 # These run beside the ones above and hide more. See _START.
 _MORE_EMAILS = re.compile(r"[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}")
-_MORE_PHONES = re.compile(_START + r"(?<!\.)\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}" + _END)
+# A plus sign and 9 to 15 digits is a phone number in any grouping, up to a date that stands right after it. Without the plus sign it can be an order number, so then only the usual groups count.
+_MORE_PHONES = re.compile(_START + r"(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8}(?:[ .()-]{0,2}(?!(?:19|20)\d\d-[01]\d-[0-3]\d(?!\d))\d){0,6}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})" + _END)
 _MORE_CARDS = re.compile(_START + r"(?:\d[ -]?){13,19}" + _END)
 # The usual groups of a card number, so it is also found beside another number, such as its expiry date.
 _CARD_GROUPS = re.compile(_START + r"(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})" + _END)

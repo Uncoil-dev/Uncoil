@@ -368,3 +368,71 @@ def test_own_rules_and_functions_see_each_text_once_and_in_the_form_they_were_wr
     assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("M\\u00fcller", "X"))(escaped)
     assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("Müller", "X"))(escaped)
     assert uncoil.build_redactor(patterns=["red"])("red car") == "[redacted] car"
+
+
+def test_common_provider_token_formats_are_masked_in_free_text():
+    from uncoil import _payload
+    tokens = ["ghp_" + "a1B2" * 9, "AKIA" + "ABCDEFGH12345678", "xoxb-1234567890-abcdefghij", "AIza" + "x" * 35, "npm_" + "z9Y8" * 9]
+    masked = _payload("deploy with " + " and ".join(tokens) + " now")
+    assert all(token not in masked for token in tokens) and masked.startswith("deploy with")
+
+
+def test_a_token_does_not_take_the_name_of_the_secret_after_it():
+    from uncoil import _payload
+    text = "xoxb-" + "1234567890-token=" + '"hunter22hunter"'
+    assert _payload(text) == '[redacted]="[redacted]"'
+    assert "hunter22" not in _payload({"arguments": json.dumps({"q": text})})
+
+
+@pytest.mark.parametrize("start", ["Bearer ", "sk-", "sk_", "pk-", "pk_", "rk-", "rk_", "eyJ", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "AKIA", "xoxb-", "AIza", "npm_"])
+def test_every_kind_of_key_is_masked_after_a_line_break(start):
+    from uncoil import _payload
+    rest = {"eyJ": ".".join(["a1B2c3D4"] * 3), "AKIA": "A1B2" * 4, "AIza": "a1B2c" * 7}.get(start, "a1B2" * 9)
+    assert _payload([{"content": "the key\n" + start + rest}]) == '[{"content": "the key\\n[redacted]"}]'
+
+
+# Fixtures are assembled at runtime so the repository secret scanner does not flag them.
+# The Slack format allows a trailing hyphen but not an underscore.
+_TOKENS_ENDING_IN_SEPARATOR = [
+    ("google-hyphen", "AIza" + "x" * 34 + "-"),
+    ("google-underscore", "AIza" + "x" * 34 + "_"),
+    ("slack-hyphen", "xoxb-" + "1234567890-abcdefghij" + "-"),
+]
+
+
+@pytest.mark.parametrize("token", [t for _, t in _TOKENS_ENDING_IN_SEPARATOR], ids=[n for n, _ in _TOKENS_ENDING_IN_SEPARATOR])
+def test_provider_tokens_ending_in_hyphen_or_underscore_are_masked_in_nested_json(token):
+    from uncoil import _payload
+    assert _payload("key " + token + " end") == "key [redacted] end"
+    nested = json.loads(_payload({"outer": {"items": [{"k": token}]}}))
+    assert nested == {"outer": {"items": [{"k": "[redacted]"}]}}
+    twice = _payload({"arguments": json.dumps({"inner": json.dumps({"a": token})})})
+    assert token not in twice and token[:5] not in twice and "[redacted]" in twice
+    assert json.loads(json.loads(json.loads(twice)["arguments"])["inner"]) == {"a": "[redacted]"}
+
+
+def test_ordinary_ids_near_provider_prefixes_are_left_alone():
+    from uncoil import _payload
+    ordinary = ["task_AIza" + "x" * 35, "AIza" + "x" * 36, "AIza-short-id", "xoxb-short", "npm_" + "z9Y8" * 10]
+    text = json.dumps({"ids": ordinary})
+    assert _payload(text) == text
+
+
+@pytest.mark.parametrize("text, masked", [
+    ("call +47 912 34 567 now", "call [redacted] now"),
+    ('{"to": "+4791234567"}', '{"to": "[redacted]"}'),
+    ("+44 20 7946 0958 or (+47) 91 23 45 67", "[redacted] or ([redacted]"),
+    ("+1 (415) 555-0100", "[redacted]"),
+    ("order 912 34 567, ref 4791234567, ORD-2026-0012345", "order 912 34 567, ref 4791234567, ORD-2026-0012345"),
+    ("balance +1234567.50, change +12 345, id a+4791234567", "balance +1234567.50, change +12 345, id a+4791234567"),
+    ("+4791234567  2026-12-24  loaded", "[redacted]  2026-12-24  loaded"),
+])
+def test_a_number_with_a_country_code_is_masked_however_it_is_grouped(text, masked):
+    assert uncoil.build_redactor()(text) == masked
+
+
+def test_the_user_name_and_password_in_an_address_are_masked():
+    login = ":".join(("app", "pw-1"))
+    assert uncoil._payload({"db": f"postgres://{login}@db.example.com:5432/x"}) == '{"db": "postgres://[redacted]@db.example.com:5432/x"}'
+    for text in ("http://localhost:3000/a", "https://example.com:8080/@user", "https://example.com/a:b@c"):
+        assert uncoil._payload(text) == text

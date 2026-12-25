@@ -246,6 +246,10 @@ const MORE_SECRET_PATTERNS: RegExp[] = [
   new RegExp(START + String.raw`bearer\s+[a-z0-9._~+/=-]{12,}`, "gi"),
   new RegExp(START + String.raw`(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}`, "g"),
   new RegExp(START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  // The user name and password in an address, such as postgres://user:password@host.
+  /(?<=:\/\/)[^\s/@:"'\\]{0,200}:[^\s/@"'\\]{1,300}(?=@)/g,
+  // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
+  new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
 ];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
 const MORE_SECRET_FIELDS = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,}/gi;
@@ -316,7 +320,8 @@ function trailingEnd(text: string, chars: string): number {
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
 // These run beside the ones above and hide more. See START.
 const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
-const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}` + END, "g");
+// A plus sign and 9 to 15 digits is a phone number in any grouping, up to a date that stands right after it. Without the plus sign it can be an order number, so then only the usual groups count.
+const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8}(?:[ .()-]{0,2}(?!(?:19|20)\d\d-[01]\d-[0-3]\d(?!\d))\d){0,6}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})` + END, "g");
 const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
 /** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
 const CARD_GROUPS = new RegExp(START + String.raw`(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})` + END, "g");

@@ -60,4 +60,41 @@ describe("integrationPayload", () => {
     m.set("self", m);
     expect(integrationPayload(m)).toBe('[["self","[Circular]"]]');
   });
+
+  it("masks the user name and password in an address", () => {
+    const login = ["app", "pw-1"].join(":");
+    expect(integrationPayload({ db: `postgres://${login}@db.example.com:5432/x` })).toBe('{"db":"postgres://[redacted]@db.example.com:5432/x"}');
+    for (const text of ["http://localhost:3000/a", "https://example.com:8080/@user", "https://example.com/a:b@c"]) expect(integrationPayload(text)).toBe(text);
+  });
+
+  it.each([
+    ["GitHub token", ["ghp", "a".repeat(36)].join("_")],
+    ["GitHub fine-grained token", ["github_pat", "A1".repeat(15)].join("_")],
+    ["AWS access key id", "AKIA" + "B7".repeat(8)],
+    ["Slack token", ["xoxb", "1234567890", "abcdefghijkl"].join("-")],
+    ["Google API key", "AIza" + "Sy".repeat(17) + "a"],
+    ["npm token", ["npm", "z".repeat(36)].join("_")],
+  ])("masks a %s in free text", (_name, secret) => {
+    expect(integrationPayload(`auth failed for ${secret}, retry`)).toBe("auth failed for [redacted], retry");
+  });
+
+  it("masks a Slack token that ends in a hyphen without leaving the hyphen", () => {
+    const secret = ["xoxb", "1234567890", "abcdefghij", ""].join("-");
+    expect(integrationPayload(`slack ${secret} done`)).toBe("slack [redacted] done");
+  });
+
+  it("masks a Google API key that ends in a hyphen without leaving the hyphen", () => {
+    const secret = "AIza" + "Sy".repeat(17) + "-";
+    expect(integrationPayload(`maps ${secret} done`)).toBe("maps [redacted] done");
+  });
+
+  it("leaves ordinary ids and short prefixed names alone", () => {
+    const text = "run-2024-05-17 span_ab12 xoxb-short sk-short AIza-short";
+    expect(integrationPayload(text)).toBe(text);
+  });
+
+  it("does not mask ordinary words that start like a token prefix", () => {
+    const text = "npm_config is set, ghp is short, AKIA alone, xoxo hugs";
+    expect(integrationPayload(text)).toBe(text);
+  });
 });

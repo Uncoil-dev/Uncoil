@@ -33,7 +33,7 @@ def _record(obs, value):
     for part in _parts(response):
         call = _dict(part.get("function_call"))
         if call:
-            metadata.setdefault("toolCalls", []).append(dict(id=call.get("id"), name=call.get("name"), arguments=json.dumps(call.get("args") or {}, default=str)[:_MAX_TEXT]))
+            metadata.setdefault("toolCalls", []).append(dict(id=call.get("id"), name=call.get("name"), arguments=json.dumps(call.get("args") or {}, default=str, ensure_ascii=False)[:_MAX_TEXT]))
     candidates = response.get("candidates") or []
     reason = _dict(candidates[0]).get("finish_reason") if candidates else None
     if reason:

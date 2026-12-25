@@ -265,3 +265,58 @@ def test_off_keeps_a_safe_error_code_without_the_message(requests_sent):
     # The failed call and the run it opened both keep the status; an error without a code gets none.
     assert codes == [("ConnectionResetError", "ECONNRESET"), ("RateLimitError", "429"), ("RateLimitError", "429"), ("ValueError", "None")]
     limited.close()
+
+
+def test_off_keeps_only_the_names_of_tool_calls_from_any_source(requests_sent):
+    client = make(capture_content=False, metadata={"toolCalls": [{"name": "lookup", "arguments": SECRET}], "team": "a"})
+    client.ingest(runId="r1", spanType="llm_call")
+    client.ingest(runId="r1", spanType="llm_call", metadata={"toolCalls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": SECRET}}, {"name": "g", "args": {"q": SECRET}}, [SECRET]]})
+    client.ingest(runId="r1", spanType="error", errorType=f"{SECRET} was not found")
+    sent = spans(requests_sent, client)
+    assert SECRET not in json.dumps(sent)
+    assert [span["metadata"]["toolCalls"] for span in sent] == [[{"name": "lookup"}], [{"id": "c1", "type": "function"}, {"name": "g"}], [{"name": "lookup"}]]
+    assert sent[0]["metadata"]["team"] == "a" and sent[2]["errorType"] == "Error"
+
+
+def test_off_sends_no_feedback_value_that_can_hold_text(requests_sent):
+    client = make(capture_content=False)
+    client.feedback("t1", {"text": SECRET})
+    client.feedback("t1", True)
+    assert client.flush(30)
+    assert [body["value"] for body in feedback_bodies(requests_sent)] == ["[not recorded]", True]
+
+
+@pytest.mark.parametrize("content", [True, False])
+def test_metadata_that_is_not_an_object_does_not_reach_the_caller_as_an_error(requests_sent, content):
+    client = make(capture_content=content)
+    uncoil.tool_call("t", "a", "b", 1, client=client, metadata="batch-7")
+    uncoil.llm_call("a", "b", "m", 0, 1, client=client, metadata=["x"])
+    sent = [span for span in spans(requests_sent, client) if span["spanType"] in ("tool_call", "llm_call")]
+    assert len(sent) == 2 and all("a" == span["input"] for span in sent) is content
+
+
+def test_redaction_rules_match_letters_outside_ascii_in_structured_text(requests_sent):
+    client = make(redact={"patterns": ["Müller", "東京"]})
+    client.ingest(runId="r1", spanType="llm_call", input=[{"role": "user", "content": "Müller in 東京 \ud83d"}], metadata={"toolCalls": [{"name": "f", "arguments": {"who": "Müller"}}]})
+    span = spans(requests_sent, client)[0]
+    assert span["input"] == '[{"role": "user", "content": "[redacted] in [redacted] ?"}]'
+    assert span["metadata"]["toolCalls"] == [{"name": "f", "arguments": '{"who": "[redacted]"}'}]
+
+
+def test_masking_long_unbroken_text_is_quick():
+    import time
+    redact = uncoil.build_redactor()
+    started = time.perf_counter()
+    for _ in range(20):
+        redact("A" * 10_000)
+    assert time.perf_counter() - started < 0.5  # over a second when the time grows with the square of the length
+
+
+def test_tool_arguments_are_left_out_when_a_wrapper_does_not_record_output(requests_sent):
+    from types import SimpleNamespace
+    client = make()
+    reply = {"model": "c", "content": [{"type": "tool_use", "id": "t1", "name": "lookup", "input": {"q": SECRET}}]}
+    provider = SimpleNamespace(messages=SimpleNamespace(create=lambda **_: reply))
+    uncoil.wrap_anthropic(provider, client=client, capture_output=False).messages.create(model="c", messages=[])
+    sent = spans(requests_sent, client)
+    assert SECRET not in json.dumps(sent) and "lookup" in json.dumps(sent)

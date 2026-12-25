@@ -6,7 +6,7 @@ import {
   integrationPayload,
   type SpanData,
 } from "../index";
-import { withErrorCode } from "../privacy";
+import { mapToolArguments, withErrorCode } from "../privacy";
 /** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
 function randomUUID(): string {
   return globalThis.crypto.randomUUID();
@@ -131,6 +131,7 @@ export function observation(
         );
       }
       data.metadata = { ...withErrorCode(data.metadata, error), cancelled };
+      if (options.captureOutput === false && Array.isArray(data.metadata.toolCalls)) data.metadata.toolCalls = mapToolArguments(data.metadata.toolCalls, () => undefined);
       guard?.afterStep(guardStep, {
         costUsd: data.costUsd, inputTokens: data.inputTokens, outputTokens: data.outputTokens, output,
         error: error ?? (cancelled ? new Error("cancelled") : undefined),

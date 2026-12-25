@@ -36,6 +36,22 @@ export function mapToolArguments(toolCalls: unknown[], change: (args: unknown) =
   });
 }
 
+/** Of a tool call only the id, name and type are kept: the rest is model-written content, under whatever key a provider puts it. */
+function callNames(toolCalls: unknown[]): unknown[] | undefined {
+  try {
+    return toolCalls.filter((call) => typeof call === "string" || (call && typeof call === "object" && !Array.isArray(call))).map((call) => {
+      if (typeof call === "string") return call;
+      const source = call as Record<string, unknown>;
+      return Object.fromEntries(["id", "name", "type"].map((key) => [key, source[key]]).filter(([, value]) => typeof value === "string"));
+    });
+  } catch {
+    return undefined; // a property that throws when read must not break the caller's agent
+  }
+}
+
+/** The shape of a class name. An error can carry any text as its name. */
+const ERROR_NAME = /^[\p{L}_$][\p{L}\p{N}_$.:-]{0,99}$/u;
+
 /** Return the span without message text. Ingestion needs input or output present, so both stay as empty strings. */
 export function stripSpanContent<T extends object>(span: T): T {
   const copy: Record<string, unknown> = { ...span } as Record<string, unknown>;
@@ -43,9 +59,9 @@ export function stripSpanContent<T extends object>(span: T): T {
   delete copy.stackTrace;
   delete copy.attachments;
   const metadata: Record<string, unknown> = { ...(copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {}) };
-  // The arguments are model-written content, the names are not. Anything but a list of calls may hold them, so it goes whole.
-  if (Array.isArray(metadata.toolCalls)) metadata.toolCalls = mapToolArguments(metadata.toolCalls, () => undefined);
+  if (Array.isArray(metadata.toolCalls)) metadata.toolCalls = callNames(metadata.toolCalls);
   else delete metadata.toolCalls;
+  if (copy.errorType !== undefined && !ERROR_NAME.test(String(copy.errorType))) copy.errorType = "Error";
   return { ...copy, input: "", output: "", metadata: { ...metadata, contentRecorded: false } } as unknown as T;
 }
 
@@ -89,12 +105,13 @@ export function maskFeedbackContent(body: Record<string, unknown>, mask: (text: 
 
 /**
  * Keep only the known content-free feedback fields, so any text field added later is left out by default.
- * A string value is replaced unless the score is categorical, because only categories are content-free.
+ * A value that is not a number or a yes or no is replaced unless the score is categorical, because only categories are content-free.
  */
 export function stripFeedbackContent<T extends object>(body: T): T {
   const source = body as Record<string, unknown>;
   const copy: Record<string, unknown> = {};
   for (const key of FEEDBACK_KEYS) if (key in source) copy[key] = source[key];
-  if (typeof copy.value === "string" && copy.dataType !== "categorical") copy.value = NOT_RECORDED;
+  const { value } = copy;
+  if (value != null && typeof value !== "number" && typeof value !== "boolean" && !(typeof value === "string" && copy.dataType === "categorical")) copy.value = NOT_RECORDED;
   return copy as unknown as T;
 }

@@ -533,7 +533,11 @@ export class UncoilClient {
   private clean(value: unknown) {
     const text = payload(value);
     const masked = this.redactor && text ? this.redactor(text) : text;
-    if (typeof masked !== 'string') throw new TypeError("redact did not return a string");
+    if (typeof masked !== 'string') {
+      // An async function: its promise is not used, and nobody else would handle its rejection, which ends the process.
+      Promise.resolve(masked).catch(() => {});
+      throw new TypeError("redact did not return a string");
+    }
     return masked;
   }
 

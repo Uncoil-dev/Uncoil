@@ -84,7 +84,7 @@ class UncoilError(ValueError):
 
 
 _PII_PATTERNS = [
-    re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
     re.compile(r"(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b"),
 ]
 
@@ -149,9 +149,11 @@ def _payload(value: Any) -> str:
         return ""
     if not isinstance(value, str):
         try:
-            value = json.dumps(value, default=str)
+            value = json.dumps(value, default=str, ensure_ascii=False)
         except Exception:
             value = str(value)
+    if not value.isascii():
+        value = value.encode("utf-8", "replace").decode("utf-8")  # half of a character pair cannot be sent
     value = _redact(value)
     if len(value) > MAX_PAYLOAD_CHARS:
         value = value[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(value) - MAX_PAYLOAD_CHARS} chars]"
@@ -748,10 +750,13 @@ class UncoilClient:
         parent = current_span_id()
         if not span.get("parentSpanId") and parent and parent != span["spanId"]:
             span["parentSpanId"] = parent
+        # Only an object can be metadata; the server refuses anything else.
+        given = span.get("metadata")
+        span["metadata"] = {**(self.metadata or {}), **(given if isinstance(given, dict) else {})}
         content_ok = self.capture_content
         if content_ok:
             try:
-                calls = (span.get("metadata") or {}).get("toolCalls")
+                calls = span["metadata"].get("toolCalls")
                 if isinstance(calls, (list, tuple)):
                     # The arguments of a tool call are model-written content, like the output.
                     span["metadata"] = {**span["metadata"], "toolCalls": [{**call, "arguments": self._masked(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls]}
@@ -764,10 +769,7 @@ class UncoilClient:
                 self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this span was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
         if not content_ok:
             span = strip_span_content(span)
-        if self.metadata:
-            span["metadata"] = {**self.metadata, **(span.get("metadata") or {})}
-        if isinstance(span.get("metadata"), dict):
-            span["metadata"] = _cap_metadata(span["metadata"])
+        span["metadata"] = _cap_metadata(span["metadata"])
         for key, value in _trace_fields.get().items():
             span.setdefault(key, value)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
@@ -920,7 +922,7 @@ class UncoilClient:
                 spanId=span_id,
                 runId=run_id,
                 spanType="llm_call",
-                input=json.dumps(input_data) if input_data is not None else "",
+                input=json.dumps(input_data, ensure_ascii=False) if input_data is not None else "",
                 output=json.dumps({"blocked": True, "reason": reason}),
                 modelId=current_model,
                 costUsd=0,
@@ -1001,8 +1003,8 @@ class UncoilClient:
                         spanId=span_id,
                         runId=run_id,
                         spanType="llm_call",
-                        input=json.dumps(input_data) if input_data is not None else "",
-                        output=json.dumps(result) if not isinstance(result, str) else result,
+                        input=json.dumps(input_data, ensure_ascii=False) if input_data is not None else "",
+                        output=json.dumps(result, ensure_ascii=False) if not isinstance(result, str) else result,
                         modelId=current_model,
                         costUsd=cost_usd,
                         latencyMs=latency_ms,
@@ -1031,7 +1033,7 @@ class UncoilClient:
                         spanId=span_id,
                         runId=run_id,
                         spanType="llm_call" if (retryable and not is_last_attempt) else "error",
-                        input=json.dumps(input_data) if input_data is not None else "",
+                        input=json.dumps(input_data, ensure_ascii=False) if input_data is not None else "",
                         output=str(error),
                         modelId=current_model,
                         costUsd=0,

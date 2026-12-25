@@ -70,6 +70,54 @@ describe("what redact covers", () => {
   });
 });
 
+describe("text that callers and errors bring along", () => {
+  it("sends only the names of tool calls when content is off, whatever shape they have", async () => {
+    const client = make({ captureContent: false, metadata: { toolCalls: [{ name: "lookup", arguments: SECRET }] } });
+    await client.ingest({ spanType: "llm_call" });
+    await client.ingest({ spanType: "llm_call", metadata: { toolCalls: ["byName", { id: "c1", function: { name: "f", arguments: SECRET } }, { name: "g", args: SECRET }, [SECRET], { name: "h", toJSON: () => SECRET }] } });
+    await client.ingest({ spanType: "error", errorType: SECRET + " was not found" });
+    client.feedback("t1", { text: SECRET } as never);
+    client.feedback("t1", true);
+    await client.flush();
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+    expect(spansSent().map((s: any) => s.metadata.toolCalls)).toEqual([[{ name: "lookup" }], ["byName", { id: "c1" }, { name: "g" }, { name: "h" }], [{ name: "lookup" }]]);
+    expect(spansSent()[2]!.errorType).toBe("Error");
+    expect(sent.slice(3).map((r) => r.body.value)).toEqual(["[not recorded]", true]);
+  });
+
+  it.each([true, false])("survives a tool call that throws when read (captureContent %s)", async (captureContent) => {
+    const client = make({ captureContent, onError: () => {} });
+    const call = { get name(): string { throw new Error("boom"); }, get arguments(): string { throw new Error("boom"); } };
+    await expect(client.ingest({ spanType: "llm_call", input: SECRET, metadata: { toolCalls: [call] } })).resolves.toBeUndefined();
+    await client.flush();
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
+  it("handles the rejection of an async redact function, which would end the process", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const client = make({ redact: { fn: (async () => { throw new Error("masking service is down"); }) as never }, onError: () => {} });
+      await client.ingest({ spanType: "llm_call", input: SECRET });
+      client.feedback("t1", true, { comment: SECRET });
+      await client.flush();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally { process.off("unhandledRejection", unhandled); }
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
+  it("leaves tool call arguments out when a wrapper does not record output", async () => {
+    const client = make();
+    const reply = { model: "c", content: [{ type: "tool_use", id: "t1", name: "lookup", input: { q: SECRET } }] };
+    await wrapAnthropic({ messages: { create: async () => reply } }, { client, captureOutput: false }).messages.create({ model: "c", messages: [] } as never);
+    await client.flush();
+    expect(JSON.stringify(spansSent())).not.toContain(SECRET);
+    expect(JSON.stringify(spansSent())).toContain("lookup");
+  });
+});
+
 describe("UNCOIL_CAPTURE_CONTENT", () => {
   it.each([10, 12_000])("sends no tool call arguments, also when they are %s characters long", async (length) => {
     const client = make({ captureContent: false });

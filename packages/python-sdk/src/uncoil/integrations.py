@@ -72,7 +72,7 @@ class Observation:
             for block in result["content"]:
                 block = _dict(block)
                 if block.get("type") == "tool_use":
-                    calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {})[:10000]))
+                    calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {}, ensure_ascii=False)[:10000]))
         block = _dict(event.get("content_block") or {})
         if event.get("type") == "content_block_start" and block.get("type") == "tool_use":
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
@@ -124,6 +124,9 @@ class Observation:
         self.data["latencyMs"] = int(((ended_at or time.time()) - self.started) * 1000)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
         self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.calls if self.calls is not None else streamed
+        calls = self.data["metadata"].get("toolCalls")
+        if calls and self.options.get("capture_output") is False:
+            self.data["metadata"]["toolCalls"] = [{key: value for key, value in call.items() if key != "arguments"} for call in calls]
         self.data["metadata"]["cancelled"] = cancelled
         if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.

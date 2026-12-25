@@ -8,7 +8,6 @@ from mistralai.client import Mistral
 import uncoil
 
 # UNCOIL_API_KEY is read from the environment.
-uncoil.init()
 mistral = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
 
 

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { ogImageUrl } from "@/lib/seo";
+import { costText, unknownCostStep } from "@/components/dashboard/tracing/format";
 import { formatCurrency } from "@/lib/utils";
 import { redactForShare } from "@/lib/redaction";
 import { isFailed } from "@/lib/trace-diff";
@@ -27,7 +28,7 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
   if (!shared) return { title: "Shared run", robots };
   const failed = shared.status === "failed";
   const steps = `${shared.spanCount} step${shared.spanCount === 1 ? "" : "s"}`;
-  const cost = formatCurrency(shared.totalCostUsd);
+  const cost = costText(shared.totalCostUsd, shared.unknownCostSteps, formatCurrency);
   const title = `${failed ? "Failed agent run" : "Agent run"} · ${steps} · ${cost}`;
   const description = `A read-only trace shared from Uncoil${shared.primaryModel ? `, main model ${shared.primaryModel}` : ""}. Open it to see every step, input and output.`;
   const image = ogImageUrl({ title, kicker: failed ? "Shared run · failed" : "Shared run", sub: shared.primaryModel ?? "See every step of this agent run", kind: "page" });
@@ -49,8 +50,11 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
   const hideContent = shared.hideContent === true;
   let spans: SharedSpan[] = [];
   let unavailable = false;
+  // The steps also carry the mark for runs saved before the run summary counted it.
+  let unknownCostSteps = shared.unknownCostSteps ?? 0;
   try {
     const rows = await getSpansForRun(shared.runId, shared.projectId);
+    unknownCostSteps = Math.max(unknownCostSteps, rows.filter(unknownCostStep).length);
     // Only what is needed to read the trace. User ids, sessions, metadata and stack traces stay private.
     spans = rows.slice(0, MAX_SPANS).map((span) => ({
       spanId: span.spanId,
@@ -61,7 +65,7 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
       input: hideContent ? "" : redactForShare(span.input ?? ""),
       output: hideContent ? "" : redactForShare(span.output ?? ""),
       latencyMs: Number(span.latencyMs) || 0,
-      costUsd: Number(span.costUsd) || 0,
+      cost: costText(span.costUsd, Number(unknownCostStep(span)), formatCurrency),
       inputTokens: Number(span.inputTokens) || 0,
       outputTokens: Number(span.outputTokens) || 0,
       errorMessage: hideContent ? "" : redactForShare(span.errorMessage ?? ""),
@@ -77,7 +81,7 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
         runId: shared.runId,
         status: shared.status,
         spanCount: shared.spanCount,
-        totalCostUsd: shared.totalCostUsd,
+        totalCost: costText(shared.totalCostUsd, unknownCostSteps, formatCurrency),
         startedAt: shared.startedAt,
         finishedAt: shared.finishedAt ?? null,
         primaryModel: shared.primaryModel ?? null,

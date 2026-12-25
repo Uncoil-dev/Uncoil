@@ -109,6 +109,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - "Answered after an empty search" flags a run where every lookup said it found nothing (an empty list or "0 results"), yet the answer still gives two or more figures that appear nowhere in the run. Answers that say nothing was found are left alone.
 
 ### Fixes
+- Projects, Reports and shared run links now say when a cost is unknown, for example "$0.0270 + unknown", instead of showing $0 or a total that looks complete. A real $0 still shows $0.
 - Deleting one session's data by its session id works. It answered with an error and deleted nothing.
 - Upgrading while the daily clean-up runs no longer risks losing older runs and steps.
 - A quality monitor with a "group by" choice now measures each environment, model, prompt version or tag apart, and its alert names the one that dropped. Before, the choice was saved but did nothing. Each group needs its own minimum number of scores before it can alert. New monitors start with all scores together.

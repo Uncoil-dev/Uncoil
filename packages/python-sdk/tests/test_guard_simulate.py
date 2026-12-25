@@ -1,6 +1,6 @@
 import json
-from urllib.error import URLError
 
+import httpx
 import pytest
 
 from uncoil import guard_simulate
@@ -54,11 +54,38 @@ def test_asks_for_a_rule_and_surfaces_a_rejected_key(monkeypatch):
 
 def test_reports_an_unreachable_host(monkeypatch):
     def fail(*args):
-        raise URLError("connection refused")
+        raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr(guard_simulate, "_get", fail)
     with pytest.raises(RuntimeError, match="Could not reach https://example.test"):
         guard_simulate.run_guard_simulate(max_steps=5, api_key=KEY, host="https://example.test")
+
+
+def test_json_failure_prints_one_error_object(monkeypatch, capsys):
+    def fail(*args):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(guard_simulate, "_get", fail)
+    assert main(["guard", "simulate", "--max-steps", "5", "--key", KEY, "--host", "https://example.test", "--json"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    body = json.loads(captured.out)
+    assert body["ok"] is False
+    assert body["error"]["code"] == "guard_simulate_failed"
+    assert "Could not reach https://example.test" in body["error"]["message"]
+
+
+@pytest.mark.parametrize("argv,message", [
+    (["--max-cost", "-1"], "--max-cost must be a number of dollars, 0 or more."),
+    (["--max-steps", "0"], "--max-steps must be a whole number, 1 or more."),
+    (["--max-steps", "5", "--last", "0"], "--last must be a whole number from 1 to 500."),
+    (["--max-steps", "5", "--last", "501"], "--last must be a whole number from 1 to 500."),
+])
+def test_json_number_checks_print_one_error_object(argv, message, capsys):
+    assert main(["guard", "simulate", *argv, "--json"]) == 2
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {"ok": False, "error": {"code": "usage", "message": message}}
 
 
 def test_cli_routes_guard_simulate_and_prints_the_summary(monkeypatch, capsys):

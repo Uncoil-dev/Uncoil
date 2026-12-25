@@ -35,7 +35,7 @@ export function usePathsOpen(): [boolean, (open: boolean) => void] {
 /** Steps shown in a row before the rest fold into "+N". */
 const SHOWN_STEPS = 6;
 
-/** "search_kb → gpt-4.1 → send_email", for the filter chip and the row's tooltip. */
+/** "search_kb → claude-sonnet-5-6 → send_email", for the filter chip and the row's tooltip. */
 export function pathLabel(path: Pick<AgentPath, "steps" | "truncated">) {
   return `${path.steps.map(stepLabel).join(" → ")}${path.truncated ? " → …" : ""}`;
 }

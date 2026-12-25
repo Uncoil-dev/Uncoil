@@ -394,7 +394,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
               ))}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-[11px] text-[#8B93A1]">Only steps using a model (optional)<input value={modelContains} onChange={(event) => setModelContains(event.target.value)} maxLength={80} placeholder="gpt-4o" className={`${field} h-8 font-mono`} /></label>
+              <label className="grid gap-1 text-[11px] text-[#8B93A1]">Only steps using a model (optional)<input value={modelContains} onChange={(event) => setModelContains(event.target.value)} maxLength={80} placeholder="claude-sonnet" className={`${field} h-8 font-mono`} /></label>
               <label className="grid gap-1 text-[11px] text-[#8B93A1]">Most grades per day (optional)<input value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value.replace(/\D/g, ""))} inputMode="numeric" maxLength={6} placeholder={`No cap · up to ${MAX_DAILY_LIMIT.toLocaleString("en-US")}`} className={`${field} h-8 font-mono`} /></label>
             </div>
             <p className="text-[11px] leading-4 text-[#6B7380]">{type === "llm_judge" ? `Each grade is one model call, about ${formatCost(estimatedGradeCost(model))} on your judge account. ${dailyLimit ? `With the cap, at most about ${formatCost(estimatedGradeCost(model) * Number(dailyLimit))} a day.` : "Set a daily cap to keep a busy day from running up the bill."}` : "Code rules are free and instant, so no cap is needed."}</p>

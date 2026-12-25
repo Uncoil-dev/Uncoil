@@ -88,7 +88,7 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
       <Snippet title="One step with curl" note="Use any language. Replace the key with a project key from the API Keys tab." code={`curl -X POST ${origin}/api/ingest \\
   -H "Authorization: Bearer $UNCOIL_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"spanId":"step-1","runId":"run-1","spanType":"llm_call","modelId":"gpt-4o-mini","createdAt":"${new Date().toISOString().slice(0, 19)}Z","latencyMs":420,"inputTokens":812,"outputTokens":96}'`} />
+  -d '{"spanId":"step-1","runId":"run-1","spanType":"llm_call","modelId":"claude-sonnet-5-6","createdAt":"${new Date().toISOString().slice(0, 19)}Z","latencyMs":420,"inputTokens":812,"outputTokens":96}'`} />
     ) },
   ];
 

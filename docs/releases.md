@@ -15,6 +15,7 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - When a plan payment fails, the person who pays gets an email and sees a notice at the top of the dashboard, with the day the account moves to Free and a button to update the card. The notice goes away by itself once the payment works. The 7 days before the move to Free stay the same.
+- The audit log now records changes to alert rules, quiet hours, cost budgets, the cost cap and the stop switch, with who made the change and when.
 - Choose "Explain with AI" on an error group to get a cause and suggested fix from an example run. The project shares the saved answer.
 - The onboarding setup guide now offers "Change one line" first, with copy-paste OpenAI and Anthropic snippets (TypeScript and Python) that point your client at the AI gateway. Every call then shows up as a trace with its model, tokens and cost.
 - The failure email now shows why the run failed and what to change, when the error matches a common cause such as a rate limit, a timeout or a missing key.

@@ -50,6 +50,12 @@ describe("firstFailure", () => {
     expect(endingFailure([{ ...root, errorMessage: "" }, lookup])).toMatchObject({ step: { spanId: "root" }, endedRun: true });
   });
 
+  it("picks the last of the steps that hold the whole error, and not an earlier one that only says more", () => {
+    const text = "connection timed out after 30 seconds";
+    const cache = { ...search, errorType: "ApiError", errorMessage: `optional cache: ${text}, using fallback` };
+    expect(endingFailure([{ ...root, errorMessage: text }, cache, { ...refund, errorMessage: text }])).toMatchObject({ step: { spanId: "s2" } });
+  });
+
   it("explains a failed step that has no message", () => {
     expect(firstFailure([{ ...refund, errorMessage: "", metadata: '{"errorCode":422}' }])).toMatchObject({ errorType: "ApiError 422", message: "This step failed without an error message." });
     expect(firstFailure([{ ...refund, errorType: "TimeoutError", errorMessage: "" }])?.message).toBe("This step timed out.");

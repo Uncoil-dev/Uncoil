@@ -138,6 +138,21 @@ describe("TracePanel navigation", () => {
     }
   });
 
+  it("shows a call's words under its steps, and on one line in a run long enough to draw only the rows in view", () => {
+    const html = (count: number) => {
+      rememberSpans("p1", `run_call_${count}`, Array.from({ length: count }, (_, i) => ({ spanId: `s${i}`, parentSpanId: "", spanType: "internal", createdAt: "2026-01-01T00:00:00Z", latencyMs: 20, costUsd: 0, traceName: "agent reply", input: "Tuesday at ten?", output: "You're booked." })));
+      return renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: `run_call_${count}`, summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+    };
+    try {
+      expect(html(2)).toMatch(/line-clamp-3[^>]*><span[^>]*>Caller: <\/span>Tuesday at ten\?/);
+      const long = html(200);
+      expect(long).not.toMatch(/line-clamp-3[^>]*><span[^>]*>Caller: /);
+      expect(long).toMatch(/truncate[^>]*>Caller: Tuesday at ten\? · Agent: You&#x27;re booked\.</);
+    } finally {
+      clearPrefetchedSpans();
+    }
+  });
+
   it("keeps the What if dropdown inside the viewport on phones", () => {
     rememberSpans("p1", "run_whatif", [{
       spanId: "s1", parentSpanId: "", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 100,

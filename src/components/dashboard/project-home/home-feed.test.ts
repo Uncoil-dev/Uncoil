@@ -10,6 +10,10 @@ const group = (extra: Partial<FeedGroup>): FeedGroup => ({
 const feed = (input: Partial<Parameters<typeof buildFeed>[0]>) => buildFeed({ projectId: "p1", since, groups: [], versions: [], alerts: [], ...input });
 
 describe("buildFeed", () => {
+  it("names a problem outside any tool by its error type alone", () => {
+    expect(feed({ groups: [group({ tool: "", errorType: "CallFailed" })] })[0].title).toBe("New problem: CallFailed");
+  });
+
   it("turns an error group first seen since the last visit into a new problem that opens its runs", () => {
     const [item] = feed({ groups: [group({})] });
     expect(item).toMatchObject({ tone: "bad", title: "New problem: search_orders · TimeoutError", at: Date.parse("2026-12-12T11:00:00Z") });

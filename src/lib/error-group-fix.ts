@@ -108,6 +108,17 @@ const DELIVERY_RULES: Rule[] = [
   },
 ];
 
+// Voice calls where the agent confirmed something whose tool failed. The caller was misinformed whatever the error was.
+const TOLD_CALLER = /\bSaidDoneButFailed\b|The agent told the caller it was done\./;
+
+function toldCallerFix(tool: string, known: GroupFix | null): GroupFix {
+  return {
+    cause: `${tool || "A tool"} failed, and the agent still told the caller it had worked.`,
+    fix: `Have the agent confirm only after the tool returns success, and offer another option when it does not. Contact each affected caller, who believes it is done.${known ? ` For the failure itself: ${known.fix}` : ""}`,
+    check: "Repeat the call with the tool failing, and check that the agent says so.",
+  };
+}
+
 // First match wins. Keep narrow causes above generic status codes.
 const RULES: Rule[] = [
   {
@@ -252,7 +263,8 @@ export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
   const shell = group.errorType === "tool_error" && group.message ? shellStepFix(group.message) : null;
   if (shell) return shell;
   const rule = delivery ?? RULES.find((candidate) => candidate.test.test(evidence) && (!candidate.when || candidate.when(tool, billing)));
-  return rule ? rule.fix(tool, billing) : null;
+  const known = rule ? rule.fix(tool, billing) : null;
+  return TOLD_CALLER.test(evidence) ? toldCallerFix(tool, known) : known;
 }
 
 /** A recorded step, in the shape the trace views and the fix prompt both hold. */

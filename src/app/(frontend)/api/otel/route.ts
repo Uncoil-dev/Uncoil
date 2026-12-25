@@ -19,9 +19,14 @@ import { DEFAULT_REDACTION_RULES, redactCredentialShapes, redactPayload, redactR
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
-import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, updateString } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
+import { storedRunIds } from "@/lib/tinybird";
 import { withoutHealthChecks } from "@/lib/otel-health-checks";
+import { failUnanswered, rememberCalls } from "@/lib/otel-call-memory";
+import { idleJobSteps, liveKitTraces, readLiveKitCalls } from "@/lib/otel-livekit";
+import { pipecatTraces, readPipecatCalls } from "@/lib/otel-pipecat";
+import { CALL_SCOPES } from "@/lib/voice-calls/call-ending";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -32,6 +37,8 @@ const STORE_SPANS_PER_RUN_CONCURRENCY = 4;
 /** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
+/** How long a voice call is remembered after its last export with a model request. */
+const VOICE_CALL_TTL_SECONDS = 2 * 60 * 60;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
 // ─── OTLP protobuf-JSON types ────────────────────────────────────
@@ -113,7 +120,8 @@ function getAttr(attrs: OtlpKeyValue[] | undefined, key: string): string | undef
 
 // OTLP JSON omits unset timestamps, so a missing or unparsable value is 0 instead of an error.
 function nanoToMs(nano: string | number | undefined): number {
-  const ms = Math.floor(Number(nano ?? 0) / 1_000_000);
+  // A number can't hold every nanosecond time, and rounding it moves some steps a millisecond back. Whole digits are cut as text instead.
+  const ms = typeof nano === "string" && /^\d{7,}$/.test(nano) ? Number(nano.slice(0, -6)) : Math.floor(Number(nano ?? 0) / 1_000_000);
   return Number.isFinite(ms) ? ms : 0;
 }
 
@@ -483,6 +491,11 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
 
 // ─── Route handler ────────────────────────────────────────────────
 
+const countSpans = (resourceSpans: OtlpTracesExportRequest["resourceSpans"]) => resourceSpans.reduce(
+  (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
+  0,
+);
+
 async function handlePost(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
@@ -562,11 +575,8 @@ async function handlePost(request: NextRequest) {
   if (denied) return denied;
 
   body.resourceSpans = withoutHealthChecks(body.resourceSpans);
-  const requestedSpanCount = body.resourceSpans.reduce(
-    (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
-    0,
-  );
-  if (requestedSpanCount > MAX_SPANS_PER_REQUEST) {
+  const sentSpanCount = countSpans(body.resourceSpans);
+  if (sentSpanCount > MAX_SPANS_PER_REQUEST) {
     return Response.json(
       { error: `A request can carry at most ${MAX_SPANS_PER_REQUEST} spans. Send smaller batches.`, code: "too_many_spans" },
       { status: 413 },
@@ -575,7 +585,7 @@ async function handlePost(request: NextRequest) {
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
   let quota;
   try {
-    quota = await consumeRateLimit(`ingest:${project._id}`, requestedSpanCount, ingestLimit, 60);
+    quota = await consumeRateLimit(`ingest:${project._id}`, sentSpanCount, ingestLimit, 60);
   } catch {
     return Response.json({ error: "Ingestion quota service unavailable" }, { status: 503 });
   }
@@ -587,6 +597,12 @@ async function handlePost(request: NextRequest) {
     );
   }
 
+  // After the limit per minute, because this writes to Redis for every call in the export.
+  const calls = await rememberCalls(body.resourceSpans, (traceId, change) => updateString(`otel-voice:${project._id}:${traceId}`, VOICE_CALL_TTL_SECONDS, change));
+  body.resourceSpans = failUnanswered(readPipecatCalls(readLiveKitCalls(body.resourceSpans), calls, MAX_SPANS_PER_REQUEST - sentSpanCount), calls);
+  // The tool steps made from a call's messages count like any other step.
+  const requestedSpanCount = countSpans(body.resourceSpans);
+
   const countedAt = new Date();
   const reserved = { day: false, month: false };
   const overPlanLimit = await planLimitResponse(project, requestedSpanCount, countedAt, reserved);
@@ -597,8 +613,10 @@ async function handlePost(request: NextRequest) {
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
   // Some exporters send a number or an object here, and one such step must not stop the others in the request.
-  const cleanError = (value: unknown) => {
+  const cleanError = (value: unknown, fromCall: boolean) => {
     const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+    // The error of a call's tool is the tool's own answer, so it can hold what the caller said.
+    if (redactionEnabled && fromCall) return redactPayload(text, redactionRules);
     return redactionEnabled && redactionRules.includes("api_key") ? redactCredentialShapes(text) : text;
   };
 
@@ -616,12 +634,21 @@ async function handlePost(request: NextRequest) {
 
   // Map OTel spans → internal span payloads
   const pending: SpanEvent[] = [];
+  const voiceCalls = new Set([...liveKitTraces(body.resourceSpans), ...pipecatTraces(body.resourceSpans)]);
+  const idle = idleJobSteps(body.resourceSpans);
+  if (idle.size > 0) {
+    // A run that has steps from an earlier export needs this one to end. When that cannot be looked up, it is kept.
+    const runIds = [...idle].map((traceId) => `otel_${traceId}`);
+    for (const runId of await storedRunIds(projectDocId, runIds).catch(() => runIds)) idle.delete(runId.slice("otel_".length));
+  }
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
     const defaultServiceName = getAttr(resourceSpans.resource?.attributes, "service.name") ?? "";
     for (const scopeSpans of resourceSpans.scopeSpans ?? []) {
       for (const otelSpan of scopeSpans.spans ?? []) {
+        if (idle.has(otelSpan.traceId)) continue;
+        const fromCall = voiceCalls.has(otelSpan.traceId) || CALL_SCOPES.has(scopeSpans.scope?.name ?? "");
         const attrs = mapSpanAttributes(otelSpan.attributes);
         // Run status is read from spanType alone, so a failed span (status code 2) is sent
         // as "error" and its original type is kept in metadata.
@@ -642,7 +669,11 @@ async function handlePost(request: NextRequest) {
         // A root span (no parent) closes its trace, so it is kept even when empty and
         // sent as run_end, or error when it failed, so the run stops showing as running.
         const isRootSpan = !otelSpan.parentSpanId;
-        if (!input && !output && !isRootSpan) continue; // skip empty child spans
+        // Other empty child spans are skipped, except the model, tool and agent steps of a voice call: LiveKit can leave the
+        // words out, and a missing step breaks the nesting under it.
+        const operation = getAttr(otelSpan.attributes, "gen_ai.operation.name");
+        const isVoiceStep = voiceCalls.has(otelSpan.traceId) && Boolean(attrs.spanType || attrs.toolName || attrs.modelId || operation);
+        if (!input && !output && !isRootSpan && !isVoiceStep) continue;
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
@@ -650,10 +681,13 @@ async function handlePost(request: NextRequest) {
         const runId = ownRunId ?? `otel_${otelSpan.traceId}`;
         const closesRun = isRootSpan && !isErrorSpan && ownRunId === undefined;
 
-        const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
-        const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
-        const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, listPricesAt(nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano)), [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall({ spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } }));
+        // An agent step reports the usage of the model calls inside it, so one kept without content adds no tokens or cost of its own.
+        const repeatsChildUsage = !input && !output && !isRootSpan && (attrs.spanType === "internal" || operation === "invoke_agent");
+        const inputTokens = repeatsChildUsage ? 0 : attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
+        const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
+        // In a voice call only a model request may look like one, so the turns and checks around it have none. A failed one gives its name to the failure.
+        const modelId = attrs.modelId ?? (voiceCalls.has(otelSpan.traceId) && mappedSpanType !== "llm_call" ? (isErrorSpan && !attrs.toolName ? otelSpan.name : "") : defaultServiceName);
+        const cost = resolveCost(repeatsChildUsage ? 0 : attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, listPricesAt(nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano)), [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall({ spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } }));
         // Token totals on a span that is not a model call and names no model usually repeat its child calls, so
         // only a broken cost makes such a span unknown.
         const totalsOnly = !attrs.namesModel && mappedSpanType !== "llm_call" && (attrs.costUsd === undefined || (Number.isFinite(attrs.costUsd) && attrs.costUsd >= 0));
@@ -688,13 +722,13 @@ async function handlePost(request: NextRequest) {
           outputTokens,
           ttftMs: attrs.ttftMs ?? Number(attrs.metadata.ttftMs ?? 0),
           retryCount: attrs.retryCount ?? Number(attrs.metadata.retryCount ?? 0),
-          errorType: isErrorSpan ? cleanError(exception?.type || "otel_error") : "",
-          errorMessage: isErrorSpan ? cleanError(errorText) : "",
+          errorType: isErrorSpan ? cleanError(exception?.type || "otel_error", fromCall) : "",
+          errorMessage: isErrorSpan ? cleanError(errorText, fromCall) : "",
           isStreamChunk: attrs.isStreamChunk ?? false,
           streamSequence: attrs.streamSequence ?? 0,
           streamFinal: attrs.streamFinal ?? true,
           payloadFormat: attrs.payloadFormat ?? "json",
-          stackTrace: cleanError(attrs.stackTrace ?? exception?.stacktrace ?? ""),
+          stackTrace: cleanError(attrs.stackTrace ?? exception?.stacktrace ?? "", fromCall),
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
           // Every step is stamped with its start; the run's finish time is start plus latency. A run id set by the

@@ -1,4 +1,5 @@
-import { sanitizePromptLabel } from "./prompt-sanitize.ts";
+import { sanitizePromptLabel, sanitizePromptText } from "./prompt-sanitize.ts";
+import { TOLD_IT_WORKED } from "./voice-calls/call-ending.ts";
 
 const MAX = 200;
 const MESSAGE_KEYS = ["errors", "message", "error_description", "detail", "msg", "error", "title", "reason"];
@@ -129,4 +130,16 @@ export function readableError(raw: string | null | undefined): string {
   if (!message) return "";
   const shown = hideUnknownSecrets(sanitizePromptLabel(message.replace(TOKEN_COUNT_FIELD, "$1 - "), 2000)).replace(/\s+/g, " ").trim();
   return shown.length > MAX ? `${shown.slice(0, MAX - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : shown;
+}
+
+const SHORT_MAX = 300;
+
+/**
+ * The start of an error. A claim made to a phone caller comes last and decides the advice, so it is kept.
+ * That moves the cut, so secrets are masked first: half an address would no longer be recognised.
+ */
+export function shortError(text: string): string {
+  if (text.length <= SHORT_MAX || !text.endsWith(TOLD_IT_WORKED)) return text.slice(0, SHORT_MAX);
+  const ending = `… ${TOLD_IT_WORKED}`;
+  return sanitizePromptText(text.slice(0, -TOLD_IT_WORKED.length), text.length).slice(0, SHORT_MAX - ending.length) + ending;
 }

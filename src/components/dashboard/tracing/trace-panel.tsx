@@ -44,6 +44,7 @@ import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { classifyRepeatedCalls } from "@/lib/evidence-classifier";
 import { isInternalCall } from "@/lib/internal-calls";
+import { spokenLines } from "@/lib/voice-calls/spoken";
 import { findSaidDoneDidNothing } from "@/lib/said-done";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
@@ -211,6 +212,9 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
 }) {
   const tokenCount = Number(span.inputTokens) + Number(span.outputTokens);
   const share = costShareLabel(Number(span.costUsd), runCost);
+  const spoken = spokenLines(span);
+  // A long run draws only the rows in view and counts on every row being equally high, so there the words share the line with the time.
+  const oneLine = total > WINDOW_FROM;
   return (
     <li id={`step-${node.id}`} aria-posinset={position} aria-setsize={total} className="[contain-intrinsic-size:auto_44px] [content-visibility:auto]">
       <div className={`relative flex items-start pr-2 ${selected ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : "hover:bg-[#12161C]"}`} style={{ paddingLeft: 6 + depth * 14 }}>
@@ -222,7 +226,7 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
           node.name, (span.spanType || "span").toLowerCase(), failed ? "failed" : "", formatDuration(span.latencyMs),
           retryOf ? `Retry of step ${retryOf}` : "", collapsed && failedInside ? "Contains a failed step" : "",
           Number(span.costUsd) ? formatCost(Number(span.costUsd)) : "", tokenCount ? `${compactNumber(tokenCount)} tok` : "",
-          failed && span.errorType ? span.errorType : "",
+          failed && span.errorType ? span.errorType : "", ...spoken.map((line) => `${line.who}: ${line.text}`),
         ].filter(Boolean).join(", ")} aria-current={selected ? "true" : undefined} className="flex min-w-0 flex-1 flex-col py-1 pl-1 text-left max-sm:min-h-10 max-sm:justify-center">
           <span className="flex min-w-0 items-center gap-1.5">
             <TypeIcon type={span.spanType} failed={failed} size={13} />
@@ -236,7 +240,11 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
             {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unknownCostStep(span) ? <span title={NO_PRICE_NOTE}>cost unknown</span> : null}
             {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
             {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
+            {oneLine && spoken.length ? <span className="min-w-0 flex-1 basis-0 truncate font-sans text-[#C9CED6]">{spoken.map((line) => `${line.who}: ${line.text}`).join(" · ")}</span> : null}
           </span>
+          {oneLine ? null : spoken.map((line) => (
+            <span key={line.who} className="mt-0.5 line-clamp-3 pl-[19px] text-[12.5px] leading-5 text-[#C9CED6]"><span className="text-[#8B93A1]">{line.who}: </span>{line.text}</span>
+          ))}
         </button>
       </div>
     </li>

@@ -30,7 +30,21 @@ export const MAX_QUESTION_LENGTH = 1000;
 const MAX_DIGEST_STEPS = 60;
 const PAYLOAD_LIMIT = 500;
 
+const CALENDAR_DATE = /(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/g;
+
+// Text that mentions a birth can hold a birth date anywhere, such as a table with a dob column, so no date in it stays.
+const ABOUT_BIRTH = /birth|bday|(?<![a-z])(?:born|dob)(?![a-z])|f(?:ø|oe)dsel|geburt|naissance|nacimiento/i;
+const ANY_DATE = /(?<!\d)\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?!\d)/g;
+
+/** Masks digits that may be a card or phone number. Dates such as 2024-12-06 stay, because a wrong date is often why a run failed. Any other digit beside them masks the whole match. */
+function maskUnlessDates(match: string) {
+  const rest = match.replace(CALENDAR_DATE, "d");
+  return rest !== match && /^d(?:[ -]+d)*[ -]*$/.test(rest) ? match : "[redacted-number]";
+}
+
 export function redactSecrets(value: string) {
+  const hidePersonal = ABOUT_BIRTH.test(value);
+  const maskNumber = (match: string) => (hidePersonal ? "[redacted-number]" : maskUnlessDates(match));
   return value
     .replace(/uncoil_sk_[a-z0-9_]+/gi, "[redacted-key]")
     .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted-key]")
@@ -39,8 +53,9 @@ export function redactSecrets(value: string) {
     .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[redacted-key]")
     .replace(/\b(?:gh[pousr]_|xox[abprs]-|sk_live_|rk_live_|pk_live_)[A-Za-z0-9_-]{10,}/g, "[redacted-key]")
     .replace(/(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth(?:orization)?|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi, "$1[redacted]")
-    .replace(/\b(?:\d[ -]?){13,19}\b/g, "[redacted-number]")
-    .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, "[redacted-number]")
+    .replace(/\b(?:\d[ -]?){13,19}\b/g, maskNumber)
+    .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, maskNumber)
+    .replace(ANY_DATE, (date) => (hidePersonal ? "[redacted-date]" : date))
     .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
 }
 
@@ -67,10 +82,17 @@ export function neutralizeTags(value: string) {
   return value.replace(/<(\/?)(trace|conversation)\b/gi, "<\u200b$1$2");
 }
 
+/** One payload as the model sees it: secrets hidden, whitespace folded and cut short. */
 function clip(value: string | undefined) {
   if (!value || value === "{}" || value === "[]") return "";
   const text = neutralizeTags(redactSecrets(value)).replace(/\s+/g, " ").trim();
   return text.length > PAYLOAD_LIMIT ? `${text.slice(0, PAYLOAD_LIMIT)}… [cut]` : text;
+}
+
+/** A step's output as the model sees it. An empty list or object is kept, because a search that found nothing is often where a failure starts. */
+function clipOutput(value: string | undefined) {
+  const empty = /^\s*(\[\s*\]|\{\s*\})\s*$/.exec(value ?? "")?.[1]?.replace(/\s/g, "");
+  return empty ? `${empty} (empty result)` : clip(value);
 }
 
 /** Steps in start order with short labels s1, s2... so the model can cite them cheaply. */
@@ -110,7 +132,7 @@ export function buildDigest(spans: AskSpan[]) {
       failed(span) ? `FAILED ${span.errorType ?? ""}${span.timedOut ? " (timed out)" : ""}: ${clip(span.errorMessage)}` : "",
     ].filter(Boolean);
     const input = clip(span.input);
-    const output = clip(span.output);
+    const output = clipOutput(span.output);
     return [parts.join(" | "), input ? `   input: ${input}` : "", output ? `   output: ${output}` : ""].filter(Boolean).join("\n");
   });
   const header = `Trace with ${total} steps${kept.length < total ? ` (showing the ${kept.length} most relevant)` : ""}.`;
@@ -213,7 +235,11 @@ export function quickAnswer(question: string, spans: AskSpan[]): AskAnswer | nul
   }
 
   if (/(wrong|fail|error|broke|bug|crash|why)/.test(q)) {
-    const bad = labeled.filter((item) => failed(item.span)).map((item) => item.span);
+    const failures = labeled.filter((item) => failed(item.span)).map((item) => item.span);
+    // A step that wraps a failed step fails with it, so the answer starts at the step inside.
+    const wrappers = new Set(failures.map((span) => span.parentSpanId));
+    const inner = failures.filter((span) => !wrappers.has(span.spanId));
+    const bad = inner.length ? inner : failures;
     if (!bad.length) {
       const mismatch = possibleLimitMismatch(spans);
       const base = "No step reported an execution error. Check the final answer against the expected result and any recorded scores.";

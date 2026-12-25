@@ -44,6 +44,11 @@ describe("quickstart instrument snippets", () => {
     for (const { code } of [python, typescript]) expect(code).toContain("It must return its answer, not yield it");
   });
 
+  it("shows an app with many customers how to say who each run is for", () => {
+    expect(SNIPPETS.python.code).toMatch(/^#   answer = uncoil\.trace_agent\(client=client, .*end_user_id=customer_id, session_id=chat_id\)\(run_agent\)\(question\)$/m);
+    expect(SNIPPETS.typescript.code).toMatch(/^\/\/   const answer = await traceAgent\(runAgent, \{.*endUserId: customerId, sessionId: chatId \}\)\(question\);$/m);
+  });
+
   it("points to the setup check command for each language while waiting for the first trace", () => {
     expect(SNIPPETS.python.doctor).toBe("uncoil doctor");
     expect(SNIPPETS.typescript.doctor).toBe("npx @uncoil.dev/sdk doctor");

@@ -1,5 +1,7 @@
 import { MAX_RESOLVED_IN_QUERY, unresolvedGroupCondition } from "./error-group-resolution";
+import { reportHandledError } from "./crash-report";
 import { endingFailure } from "./ending-failure";
+import { stillEmptyStep, type EmptyStep } from "./fix-cause";
 import { ERROR_GROUP_ID, errorEnds, getStepsForRun, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
 import { ENDED_WITH_RUN_END, STEP_ORDER } from "./trace-list-sql";
 
@@ -66,7 +68,7 @@ export function runsNeeded(counts: FixCounts) {
   return needed === null ? null : Math.max(0, needed - cleanRuns(counts));
 }
 
-export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable" | "recovered";
+export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable" | "recovered" | "error_gone";
 /** Runs that started in the last RECENT_HOURS, how many failed this way, and how many of those a retry saved. */
 export type RecentCounts = { runs: number; failed: number; recovered?: number };
 import type { FixCohort } from "./fix-cohort";
@@ -88,6 +90,8 @@ export type FixCheck = FixCounts & {
   failedElsewhere?: number;
   /** Of those, how many a retry saved. */
   recoveredElsewhere?: number;
+  /** Only with "error_gone": the tool that still comes back empty, as it did in the runs that failed. */
+  emptyStep?: EmptyStep;
   /**
    * The newest run since the fix (in the compared setup) failed this way. An observed fact that does not depend on the
    * verdict: a check can read "better" while this is true.
@@ -118,6 +122,9 @@ export type FixCheck = FixCounts & {
  * "recovered": the error still happens, but every run that hit it since the fix ended through a retry, and the same
  * rules applied to runs that ended on the error would call it fixed. A retry added as the fix then reads as working
  * instead of "still failing", while a baseline of runs that also recovered gives no such verdict.
+ *
+ * "error_gone": it would read "fixed", but a tool that came back empty in the runs that failed still does (see
+ * stillEmptyStep). The error stopped; whether its cause did takes a look at one of those runs.
  */
 export function fixStatus(counts: FixCounts, recent?: RecentCounts): FixStatus {
   const status = errorStatus(counts, recent);
@@ -203,7 +210,21 @@ function operationParts(operation: string) {
  * window with enough runs is kept however rare the error was in it: an older spike must not stand in for the recent rate.
  * One setup is compared, but the same error since the fix in any other setup means it is not gone.
  */
-export async function checkFix(projectId: string, groupId: string, sinceMs: number, nowMs = Date.now()): Promise<FixCheck> {
+export async function checkFix(projectId: string, groupId: string, sinceMs: number, nowMs = Date.now(), findEmptyStep = stillEmptyStep): Promise<FixCheck> {
+  const check = await countRepeats(projectId, groupId, sinceMs, nowMs);
+  if (check.status !== "fixed" || !check.cohort?.traceName) return check;
+  // quietRunsBefore is only there when the last 30 days were compared.
+  const beforeMs = check.quietRunsBefore === undefined ? Math.min(nowMs - sinceMs, MAX_BEFORE_DAYS * 86_400_000) : MAX_BEFORE_DAYS * 86_400_000;
+  // The count above stands on its own, so it is still returned when this second look fails.
+  const emptyStep = await findEmptyStep(projectId, groupId, sinceMs, nowMs, beforeMs, check.cohort).catch(async (error: unknown) => {
+    await reportHandledError("fix check, empty results", error);
+    return null;
+  });
+  return emptyStep ? { ...check, status: "error_gone", emptyStep } : check;
+}
+
+/** The check from how often the error itself happened. */
+async function countRepeats(projectId: string, groupId: string, sinceMs: number, nowMs: number): Promise<FixCheck> {
   const check = await compareSetup(projectId, groupId, sinceMs, nowMs);
   // Without a setup to compare, every run in the project was counted already.
   if (!check.cohort) return { ...check, failedElsewhere: 0, recoveredElsewhere: 0 };

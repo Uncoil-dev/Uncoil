@@ -348,3 +348,16 @@ test("viewers and annotators see that alerts go by email but not the addresses, 
   expect(fetchMock).not.toHaveBeenCalled();
   await expect(dev.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["b••••@acme.com"] })).rejects.toThrow(/isn't valid/);
 });
+
+test("an internal test project never posts a rule test to Slack or a webhook", async () => {
+  const { t, projectId, owner } = await setup();
+  const slackUrl = "https://hooks.slack.com/services/T/B/x";
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule, slackUrl });
+  await t.run((ctx) => ctx.db.patch(projectId as never, { isInternalTest: true } as never));
+  const fetchMock = vi.fn(async () => new Response("ok"));
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(owner.action(api.alertRules.sendTest, { ruleId })).rejects.toThrow(/internal test project/);
+  await expect(owner.action(api.alertRules.testLink, { projectId, slackUrl })).rejects.toThrow(/internal test project/);
+  vi.unstubAllGlobals();
+  expect(fetchMock).not.toHaveBeenCalled();
+});

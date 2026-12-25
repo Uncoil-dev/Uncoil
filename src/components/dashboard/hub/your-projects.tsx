@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { formatCost, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
+import { costNote, costText, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
 import type { HubHour, HubProjectSummary } from "@/lib/hub-summary";
 
 const HOUR = 3_600_000;
@@ -30,7 +30,7 @@ export function YourProjects({ projects, summaries, alerts, alertNotes }: {
             <th scope="col" className={`${head} hidden w-[200px] lg:table-cell`}>Last 24 hours</th>
             <th scope="col" className={`${head} w-[72px] text-right`}>Runs</th>
             <th scope="col" className={`${head} w-[64px] text-right`}>Failed</th>
-            <th scope="col" className={`${head} hidden w-[84px] text-right sm:table-cell`}>Spent</th>
+            <th scope="col" className={`${head} hidden w-[112px] text-right sm:table-cell lg:w-[164px]`}>Spent</th>
             <th scope="col" className={`${head} hidden w-[96px] text-right md:table-cell`}>Typical</th>
             <th scope="col" className={`${head} hidden w-[84px] text-right md:table-cell`}>Last run</th>
             <th scope="col" className={`${head} hidden w-[240px] sm:table-cell`}>Status</th>
@@ -65,7 +65,7 @@ function ProjectRow({ project, summary: s, alerts, note, now }: {
       <td className={`${cell} hidden lg:table-cell`}>{s ? <DaySpark hours={s.hours} base={base} /> : <div className="h-[22px] animate-pulse bg-[#111418]" aria-hidden />}</td>
       <td className={num} title={runsNote}>{s ? s.runs24h.toLocaleString() : wait}</td>
       <td className={`${num} ${s?.failed24h ? "text-[#FF6B5E]" : dim}`}>{s ? s.failed24h.toLocaleString() : wait}</td>
-      <td className={`${num} hidden sm:table-cell`}>{s ? formatCost(s.cost24h) : wait}</td>
+      <td className={`${num} hidden sm:table-cell`} title={costNote(s?.unknownCost24h)}>{s ? costText(s.cost24h, s.unknownCost24h) : wait}</td>
       <td className={`${num} hidden md:table-cell`}>{s ? (s.medianMs24h === null ? "–" : formatDuration(s.medianMs24h)) : wait}</td>
       <td className={`${num} hidden md:table-cell ${dim}`}>{s ? lastRun(s.lastActivityAt, now) : wait}</td>
       <td className={`${cell} hidden truncate sm:table-cell`}><Status base={base} summary={s} alerts={alerts} note={note} /></td>

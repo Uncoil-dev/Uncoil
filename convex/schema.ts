@@ -427,6 +427,7 @@ export default defineSchema({
     modelCosts: v.array(v.object({
       modelId: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
       p50LatencyMs: v.optional(v.number()),
@@ -438,6 +439,7 @@ export default defineSchema({
     toolCosts: v.optional(v.array(v.object({
       toolName: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
     }))),

@@ -3,7 +3,7 @@
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 npx vitest run src/lib/trace-paths.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { errorGroupOfRun } from "./fix-check";
-import { backfillRuns, exportAnalyticsPage, listTraces, searchTraces, traceAgentMap, traceAgentPaths, traceAgentTable, traceAgentVersions, traceGroupComparison, traceStats } from "./tinybird";
+import { backfillRuns, exportAnalyticsPage, getCostByModel, getCostByTool, listTraces, searchTraces, traceAgentMap, traceAgentPaths, traceAgentTable, traceAgentVersions, traceGroupComparison, traceStats } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 
 const url = process.env.CLICKHOUSE_URL;
@@ -92,6 +92,8 @@ describe.skipIf(!url)("unknown costs against ClickHouse", () => {
       ('k1','k','${U}','llm_call',1,0.5,'known','','bot','{"costSource":"list"}',${ts(10)})`);
     const range = parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW);
     const count = (rows: { unknownCostSteps?: number }[], key: (row: never) => string) => Object.fromEntries(rows.map((row) => [key(row as never), row.unknownCostSteps]));
+    expect(count(await getCostByModel(U), (row: { modelId: string }) => row.modelId)).toEqual({ secret: 1, local: 0, known: 0 });
+    expect(count(await getCostByTool(U), (row: { toolName: string }) => row.toolName)).toEqual({ search: 1 });
     expect(count(await traceGroupComparison(U, range, "model"), (row: { key: string }) => row.key)).toEqual({ secret: 2, local: 0, known: 0 });
     expect(count((await traceAgentPaths(U, range)).paths, (row: { steps: string[] }) => row.steps[0]!)).toEqual({ "llm:secret": 2, "llm:local": 0, "llm:known": 0 });
   });

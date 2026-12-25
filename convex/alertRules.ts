@@ -12,7 +12,7 @@ import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, meetsRunFloor, metricAt, metricSeries, replayRule, ruleLookbackMs, topRunsAt, type SpikeRun } from "./alertMetrics";
 import { projectPlanTier } from "../src/lib/past-due-grace";
-import { isInternalProject } from "../src/lib/internal-test";
+import { INTERNAL_TEST_SENDS_NOTHING, isInternalProject } from "../src/lib/internal-test";
 import { isInternalHost } from "../src/lib/public-host";
 import { maskEmail, maskHost, refuseMasked } from "../src/lib/mask-address";
 
@@ -487,6 +487,10 @@ export const checkAll = internalAction({
   },
 });
 
+async function requireSendsAlerts(ctx: QueryCtx, projectId: Id<"projects">) {
+  if (isInternalProject(await ctx.db.get(projectId))) throw new Error(INTERNAL_TEST_SENDS_NOTHING);
+}
+
 /** Loads a saved rule's links for a test. Checks the signed-in person may change the project's alerts. */
 export const loadForTest = internalQuery({
   args: { ruleId: v.id("alertRules") },
@@ -494,6 +498,7 @@ export const loadForTest = internalQuery({
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
     await requireChanger(ctx, rule.projectId);
+    await requireSendsAlerts(ctx, rule.projectId);
     const recent = await ctx.db.query("alertDeliveries").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).order("desc").take(4);
     const justTested = recent.some((item) => item.kind === "test" && Date.now() - item.at < 5_000);
     return { name: rule.name, metric: rule.metric, threshold: rule.threshold, projectId: rule.projectId as string, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, justTested };
@@ -502,7 +507,7 @@ export const loadForTest = internalQuery({
 
 export const projectForTest = internalQuery({
   args: { projectId: v.id("projects") },
-  handler: async (ctx, { projectId }) => { await requireChanger(ctx, projectId); return true; },
+  handler: async (ctx, { projectId }) => { await requireChanger(ctx, projectId); await requireSendsAlerts(ctx, projectId); return true; },
 });
 
 type TestOutcome = { slack?: DeliveryResult; webhook?: DeliveryResult };

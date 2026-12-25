@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AsyncLocalStorage } from "node:async_hooks";
 import nodeModule, { createRequire } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +9,7 @@ import { build } from "vite";
 import { initTargets } from "../src/integrations/auto";
 import * as sdk from "../src/index";
 import EsmOpenAI from "openai";
-import { init, uninit, wrapOpenAI, UncoilClient } from "../src/index";
+import { init, uninit, wrapOpenAI, currentGuard, GuardStopError, traceAgent, UncoilClient, UncoilTracingProcessor } from "../src/index";
 
 // init() patches the package's CommonJS build (the one `require` gets), so load that build here.
 const cjs = createRequire(import.meta.url);
@@ -69,6 +70,149 @@ describe("init()", () => {
     const ai = wrapOpenAI(new OpenAI({ apiKey: "fake", fetch: async () => json(completion) }), { client: telemetry });
     await ai.chat.completions.create({ model: "test-model", messages: [] });
     expect(llms()).toHaveLength(1);
+  });
+  it("leaves a model call of the OpenAI Agents SDK to the processor, and still records the app's own call in a tool", async () => {
+    // As in @openai/agents-core: the processor hears of a span only after the call inside it has started.
+    const key = Symbol.for("openai.agents.core.asyncLocalStorage");
+    const storage = new AsyncLocalStorage<unknown>();
+    vi.stubGlobal(key as unknown as string, storage);
+    await init({ client: telemetry }).ready;
+    const ai = new OpenAI({ apiKey: "fake", fetch: async () => json(completion) });
+    const callIn = (type: string) => storage.run({ active: true, span: { spanId: "s1", traceId: "trace_1", spanData: { type } } }, () => ai.chat.completions.create({ model: "test-model", messages: [] }));
+    await callIn("generation");
+    expect(llms()).toHaveLength(1); // no processor of ours is on, so init() is the one that records it
+    const processor = new UncoilTracingProcessor({ client: telemetry });
+    await processor.onTraceStart({ traceId: "trace_1", name: "support" });
+    await callIn("generation");
+    expect(llms()).toHaveLength(1);
+    // With traceIncludeSensitiveData off the span has no usage, so it comes from the call.
+    const span = { spanId: "s1", traceId: "trace_1", parentId: null, spanData: { type: "generation" } };
+    await processor.onSpanStart(span);
+    await processor.onSpanEnd(span);
+    expect(llms().slice(1)).toMatchObject([{ inputTokens: 12, outputTokens: 4, modelId: "test-model" }]);
+    await callIn("function");
+    expect(llms()).toHaveLength(3);
+    // The processor cannot stop a run, so the call has to.
+    const calls = vi.fn();
+    const looping = traceAgent(async () => {
+      currentGuard()!.kill();
+      await callIn("generation");
+      calls();
+    }, { client: telemetry, guard: { maxSteps: 5 } });
+    await expect(looping()).rejects.toThrow(GuardStopError);
+    expect(calls).not.toHaveBeenCalled();
+    await processor.onTraceEnd({ traceId: "trace_1", name: "support" });
+    await callIn("generation");
+    expect(llms()).toHaveLength(4);
+    vi.unstubAllGlobals();
+  });
+  describe("a model call of the OpenAI Agents SDK that the processor records", () => {
+    const trace = { traceId: "trace_2", name: "support" };
+    const messages = [{ role: "user" as const, content: "the question" }];
+    const storage = new AsyncLocalStorage<unknown>();
+    const reject = async () => new Response(JSON.stringify({ error: { message: "too long: the question" } }), { status: 400, headers: { "content-type": "application/json" } });
+    let processor: UncoilTracingProcessor;
+    beforeEach(() => vi.stubGlobal(Symbol.for("openai.agents.core.asyncLocalStorage") as unknown as string, storage));
+    afterEach(async () => {
+      await processor.onTraceEnd(trace);
+      vi.unstubAllGlobals();
+    });
+    /** One model call as the Agents SDK makes it, with the options given to init() and none to the processor. */
+    async function modelCall(fetch: () => Promise<Response>, options: sdk.IntegrationOptions = {}, spanError?: { message: string }, processorClient = telemetry, baseURL?: string) {
+      await init({ client: telemetry, ...options }).ready;
+      processor = new UncoilTracingProcessor({ client: processorClient });
+      await processor.onTraceStart(trace);
+      const span: any = { spanId: "s1", traceId: trace.traceId, parentId: null, spanData: { type: "generation" } };
+      const ai = new OpenAI({ apiKey: "fake", maxRetries: 0, fetch, baseURL });
+      const call = storage.run({ active: true, span }, () => ai.chat.completions.create({ model: "test-model", messages }));
+      await processor.onSpanStart(span);
+      await call.catch(() => {});
+      await processor.onSpanEnd({ ...span, error: spanError });
+    }
+    it("has the cost by the function given to init()", async () => {
+      await modelCall(async () => json(completion), { calculateCost: () => 0.4 });
+      expect(llms()).toMatchObject([{ inputTokens: 12, outputTokens: 4, costUsd: 0.4, metadata: { costKnown: true } }]);
+    });
+    it("gives that function the host's name, such as groq, for an OpenAI client with another address", async () => {
+      const calculateCost = vi.fn(() => 0.4);
+      await modelCall(async () => json(completion), { calculateCost }, undefined, telemetry, "https://api.groq.com/openai/v1");
+      expect(calculateCost).toHaveBeenCalledWith(expect.objectContaining({ provider: "groq" }));
+    });
+    it("counts that cost toward the run's cost cap", async () => {
+      const fetch = vi.fn(async () => json(completion));
+      const looping = traceAgent(async () => {
+        for (let turn = 0; turn < 5; turn++) await modelCall(fetch, { calculateCost: () => 0.4 });
+      }, { client: telemetry, guard: { maxCostUsd: 1 } });
+      await looping().catch(() => {});
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+    it.each<[string, sdk.GuardPolicy, number]>([
+      ["a repeat of the same prompt", { loop: { maxRepeats: 3 } }, 3],
+      ["an estimate that reads the prompt", { maxCostUsd: 0.5, estimateCostUsd: (step) => (JSON.stringify(step.input ?? "").includes("the question") ? 0.6 : 0) }, 0],
+      ["an estimate that reads the model", { maxCostUsd: 0.5, estimateCostUsd: (step) => (step.name === "openai.test-model" ? 0.6 : 0) }, 0],
+      ["the step limit", { maxSteps: 2 }, 2],
+      ["the token limit", { maxTokens: 20 }, 2],
+    ])("is stopped before it is made by %s", async (_name, guard, allowed) => {
+      const fetch = vi.fn(async () => json(completion));
+      const looping = traceAgent(async () => {
+        for (let turn = 0; turn < 6; turn++) await modelCall(fetch);
+      }, { client: telemetry, guard });
+      await looping().catch(() => {});
+      expect(fetch).toHaveBeenCalledTimes(allowed);
+    });
+    it("has the provider's error, and its text only when the Agents SDK shows it", async () => {
+      await modelCall(reject, {}, { message: "Error requesting response: 400 too long: the question" });
+      await modelCall(reject, {}, { message: "Error requesting response" });
+      const [shown, hidden] = llms();
+      expect(shown).toMatchObject({ errorMessage: expect.stringContaining("too long"), metadata: { errorCode: "400" } });
+      expect(hidden).toMatchObject({ errorMessage: "Error requesting response", metadata: { errorCode: "400" } });
+      expect(JSON.stringify(hidden)).not.toContain("the question");
+    });
+    it("leaves the later calls of the same span to init(), so that each one counts", async () => {
+      await init({ client: telemetry, calculateCost: () => 0.4 }).ready;
+      processor = new UncoilTracingProcessor({ client: telemetry });
+      const second = new UncoilTracingProcessor({ client: telemetry });
+      await Promise.all([processor, second].map((each) => each.onTraceStart(trace)));
+      const span: any = { spanId: "s1", traceId: trace.traceId, parentId: null, spanData: { type: "generation" } };
+      const ai = new OpenAI({ apiKey: "fake", fetch: async () => json(completion) });
+      await storage.run({ active: true, span }, async () => {
+        for (let turn = 0; turn < 3; turn++) await ai.chat.completions.create({ model: "test-model", messages });
+      });
+      expect(llms()).toHaveLength(2);
+      for (const each of [processor, second]) {
+        await each.onSpanStart(span);
+        await each.onSpanEnd(span);
+      }
+      expect(llms().map((step) => step.costUsd)).toEqual([0.4, 0.4, 0.4, 0.4]); // both processors have the first call
+      await second.onTraceEnd(trace);
+    });
+    it("keeps the first outcome of a stream that fails, is cut off or is cancelled", async () => {
+      const chunk = (choice: object) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [{ index: 0, delta: { content: "partial" }, finish_reason: null, ...choice }] })}\n\n`;
+      const body = chunk({}) + chunk({ delta: {}, finish_reason: "length" }) + "data: [DONE]\n\n";
+      const run = async (read: (stream: any) => Promise<void>, options: sdk.IntegrationOptions = {}) => {
+        await init({ client: telemetry, ...options }).ready;
+        processor = new UncoilTracingProcessor({ client: telemetry });
+        await processor.onTraceStart(trace);
+        const span: any = { spanId: "s1", traceId: trace.traceId, parentId: null, spanData: { type: "generation", input: messages } };
+        await processor.onSpanStart(span);
+        const ai = new OpenAI({ apiKey: "fake", fetch: async () => new Response(body, { headers: { "content-type": "text/event-stream" } }) });
+        await read(await storage.run({ active: true, span }, () => ai.chat.completions.create({ model: "test-model", messages, stream: true })));
+        await processor.onSpanEnd(span);
+      };
+      await run(async (stream) => { for await (const _ of stream); });
+      await run(async (stream) => { for await (const _ of stream) break; });
+      await run(async (stream) => { for await (const _ of stream) break; }, { captureOutput: false });
+      const [cutOff, cancelled, notCaptured] = llms();
+      expect(JSON.stringify(notCaptured)).not.toContain("partial");
+      expect(cutOff).toMatchObject({ output: "partial", tags: ["truncated"], metadata: { finishReason: "length" } });
+      expect(cancelled).toMatchObject({ output: "partial", errorType: "AbortError", metadata: { cancelled: true } });
+    });
+    it("is recorded by init() when the processor records for another client", async () => {
+      const other = new UncoilClient({ apiKey: "other-key" });
+      other.ingest = vi.fn(async () => {});
+      await modelCall(async () => json(completion), {}, undefined, other);
+      expect(llms()).toMatchObject([{ inputTokens: 12, outputTokens: 4 }]);
+    });
   });
   it("records provider errors and rethrows them", async () => {
     await init({ client: telemetry }).ready;

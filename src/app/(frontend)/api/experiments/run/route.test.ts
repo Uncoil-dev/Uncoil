@@ -11,6 +11,9 @@ function post(body: unknown) {
   return POST(new NextRequest("http://localhost/api/experiments/run", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }));
 }
 
+const own = vi.hoisted(() => ({ current: null as object | null }));
+vi.mock("@/lib/project-llm", async (original) => ({ ...await original<object>(), getProjectLlm: async () => own.current }));
+
 describe("POST /api/experiments/run", () => {
   it("names a projectId with the wrong type", async () => {
     const response = await post({ projectId: 7, experimentId: "x1" });
@@ -52,5 +55,19 @@ describe("POST /api/experiments/run", () => {
     vi.unstubAllEnvs();
     expect(response.status).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("saves its own words, never the provider's, when a call on the customer's key fails", async () => {
+    own.current = { provider: "custom", model: "m", baseUrl: "https://own.example/v1", apiKey: "own-key-123" };
+    const saved: unknown[] = [];
+    const setup = { experiment: {}, promptVersion: { content: "{{input}}" }, items: [{ _id: "i1", input: "a" }, { _id: "i2", input: "b" }] };
+    getAuthedConvexClient.mockResolvedValue({ query: async () => setup, mutation: async (_name: unknown, args: { error?: string }) => { if (args.error) saved.push(args.error); } });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: { message: "Incorrect key: own-key-123" } }, { status: 401 }))
+      .mockRejectedValueOnce(new TypeError("invalid header value: Bearer own-key-123")));
+    await post({ projectId: "p1", experimentId: "x1" });
+    vi.unstubAllGlobals();
+    expect(saved).toEqual(["The model connection's key was rejected. Check the key in Project settings.", "Provider request failed"]);
+    own.current = null;
   });
 });

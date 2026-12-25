@@ -1119,3 +1119,38 @@ test("tool steps made from a Pipecat call stay within the size of one request, a
   assert.equal(g.__sent.length, 1000);
   assert.ok([...g.__strings.values()].join("").length < 200_000);
 });
+
+/** Sends what `jas export` sends for one short session: an agent with a model call, a tool call and a second model call. */
+async function exportJas(scope: string, tool: Record<string, unknown> = {}) {
+  const usage = { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 100, "gen_ai.usage.cache_write.input_tokens": 400 };
+  const spans = [
+    step("root", undefined, "invoke_agent jas", { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "jas" }),
+    step("model-1", "root", "chat gpt-4o", usage, { kind: 3 }),
+    step("tool-1", "root", "execute_tool read", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "read", ...tool }),
+    step("model-2", "root", "chat gpt-4o", usage, { kind: 3 }),
+  ];
+  await POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ scope: { name: scope }, spans }] }] }),
+  }) as never);
+  return Object.fromEntries(g.__sent.map(({ data }) => [data.spanId, data])) as Record<string, Record<string, unknown> & { metadata: Record<string, unknown> }>;
+}
+
+test("a jas session sent without text keeps every step and counts each model call once", async () => {
+  const sent = await exportJas("jas");
+  assert.deepEqual(Object.values(sent).map((data) => [data.spanId, data.spanType, data.toolName, data.inputTokens]),
+    [["root", "run_end", "", 0], ["model-1", "llm_call", "", 1000], ["tool-1", "tool_call", "read", 0], ["model-2", "llm_call", "", 1000]]);
+  assert.equal(g.__sent.reduce((total, { data }) => total + Number(data.costUsd), 0), 0.007);
+  assert.equal(sent["model-1"].metadata.cacheWriteTokens, 400);
+  assert.ok(["model-1", "tool-1", "model-2"].every((id) => sent[id].metadata.contentRecorded === false));
+});
+
+test("a jas tool call sent with text shows its arguments and result", async () => {
+  const sent = await exportJas("jas", { "gen_ai.tool.call.arguments": '{"path":"hello.txt"}', "gen_ai.tool.call.result": "hi" });
+  assert.deepEqual([sent["tool-1"].input, sent["tool-1"].output, sent["tool-1"].metadata.contentRecorded], ['{"path":"hello.txt"}', "hi", undefined]);
+});
+
+test("steps without text from any other tracer are still left out, so a call two tracers report is not counted twice", async () => {
+  assert.deepEqual(Object.keys(await exportJas("opentelemetry.instrumentation.botocore")), ["root"]);
+});

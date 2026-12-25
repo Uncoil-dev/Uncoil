@@ -39,6 +39,11 @@ const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
 /** How long a voice call is remembered after its last export with a model request. */
 const VOICE_CALL_TTL_SECONDS = 2 * 60 * 60;
+/**
+ * Tracers whose steps are kept without text. Each sends a whole run by itself and reports every model call once, so the
+ * tokens can be added up. Other tracers can report a call that a second one reports too, which would count it twice.
+ */
+const COUNTED_ONCE_SCOPES = new Set(["jas"]);
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
 // ─── OTLP protobuf-JSON types ────────────────────────────────────
@@ -650,6 +655,16 @@ async function handlePost(request: NextRequest) {
         if (idle.has(otelSpan.traceId)) continue;
         const fromCall = voiceCalls.has(otelSpan.traceId) || CALL_SCOPES.has(scopeSpans.scope?.name ?? "");
         const attrs = mapSpanAttributes(otelSpan.attributes);
+        const operation = getAttr(otelSpan.attributes, "gen_ai.operation.name");
+        const countedOnce = COUNTED_ONCE_SCOPES.has(scopeSpans.scope?.name ?? "") && Boolean(operation);
+        if (countedOnce) {
+          if (operation === "execute_tool") attrs.spanType ??= "tool_call";
+          attrs.input ??= getAttr(otelSpan.attributes, "gen_ai.tool.call.arguments");
+          attrs.output ??= getAttr(otelSpan.attributes, "gen_ai.tool.call.result");
+          const cacheWrite = Number(getAttr(otelSpan.attributes, "gen_ai.usage.cache_write.input_tokens"));
+          if (cacheWrite > 0) attrs.metadata.cacheWriteTokens ??= cacheWrite;
+          if (!attrs.input && !attrs.output) attrs.metadata.contentRecorded = false;
+        }
         // Run status is read from spanType alone, so a failed span (status code 2) is sent
         // as "error" and its original type is kept in metadata.
         addResourceMetadata(attrs.metadata, resourceSpans.resource?.attributes);
@@ -671,9 +686,8 @@ async function handlePost(request: NextRequest) {
         const isRootSpan = !otelSpan.parentSpanId;
         // Other empty child spans are skipped, except the model, tool and agent steps of a voice call: LiveKit can leave the
         // words out, and a missing step breaks the nesting under it.
-        const operation = getAttr(otelSpan.attributes, "gen_ai.operation.name");
         const isVoiceStep = voiceCalls.has(otelSpan.traceId) && Boolean(attrs.spanType || attrs.toolName || attrs.modelId || operation);
-        if (!input && !output && !isRootSpan && !isVoiceStep) continue;
+        if (!input && !output && !isRootSpan && !isVoiceStep && !countedOnce) continue;
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)

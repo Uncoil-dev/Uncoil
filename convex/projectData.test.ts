@@ -142,6 +142,17 @@ test("delete clears every table that holds project rows, except payment records 
   for (const name of PURGE_NAMES) expect(await t.run((ctx) => ctx.db.query(name).collect()), name).toHaveLength(0);
 });
 
+test("a project with many large saved copies is cleared in several calls", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => { for (let i = 0; i < 12; i++) await ctx.db.insert("runSpanCache", { projectId, runId: `r${i}`, spans: [], updatedAt: 0, source: "x".repeat(900_000) }); });
+  await t.mutation(internal.projectData.purgeBatch, { projectId });
+  // Reading all of them at once would pass what one call may read.
+  expect((await t.run((ctx) => ctx.db.query("runSpanCache").collect())).length).toBeGreaterThanOrEqual(7);
+  await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
+  await t.finishAllScheduledFunctions(() => {});
+  expect(await t.run((ctx) => ctx.db.query("runSpanCache").collect())).toEqual([]);
+});
+
 test("stored model keys are deleted with the project and never exported", async () => {
   const { t, owner, projectId } = await setup();
   await t.run((ctx) => ctx.db.insert("llmConnections", { projectId, label: "Main", provider: "openai", baseUrl: "https://api.example.com/v1", ciphertext: "v1.aaaa.bbbb", keyLast4: "xxxx", isDefault: true, createdBy: "owner", createdAt: 0 }));

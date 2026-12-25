@@ -126,6 +126,20 @@ test("a fresh deletion stays listed, since steps can still arrive for a while", 
   expect((await left()).unfinished).toBe(1);
 });
 
+test("a deletion is not called finished while records are left, and the job clears them", async () => {
+  const { t, projectId, viaRoute, left, job } = await setup();
+  await viaRoute();
+  await t.finishAllScheduledFunctions(() => {});
+  // Saved by a check that was still running when the project went.
+  await t.run((ctx) => ctx.db.insert("traceSummaries", { projectId, runId: "r", intent: "text", sentiment: "ok", outcome: "ok", issues: [] }));
+  expect(await job(HOUR)).toBe(1);
+  expect((await left()).unfinished).toBe(1);
+  await t.finishAllScheduledFunctions(() => {});
+  expect(await t.run((ctx) => ctx.db.query("traceSummaries").collect())).toEqual([]);
+  expect(await job(HOUR)).toBe(0);
+  expect((await left()).unfinished).toBe(0);
+});
+
 test.each(["canceled", "incomplete_expired"])("an old plan moves to an account whose own plan is %s and keeps running", async (status) => {
   const { t, viaRoute, left, setAccount } = await setup();
   await setAccount({ stripeSubscriptionStatus: status });

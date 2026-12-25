@@ -11,7 +11,7 @@ const SETTLE_MS = 60 * 60 * 1000;
 const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
- * Finishes project deletions: makes sure each deleted project's subscriptions will not renew and its traces are gone.
+ * Finishes project deletions: makes sure each deleted project's subscriptions will not renew and its traces and records are gone.
  * Every deletion is listed, however it was started. One that fails stays listed for the next run and is counted.
  */
 export async function finishProjectDeletions(convex: ReturnType<typeof getConvexClient>, jobSecret: string, now = Date.now()) {
@@ -43,7 +43,13 @@ export async function finishProjectDeletions(convex: ReturnType<typeof getConvex
       }
       await deleteProjectAnalytics(deletion.deletedProjectId);
       if (!stopped) failed++;
-      else if (age >= SETTLE_MS) await convex.mutation(api.retention.settleProjectDeletion, { jobSecret, deletionId: deletion._id, forget: false });
+      else if (age >= SETTLE_MS) {
+        const { settled } = await convex.mutation(api.retention.settleProjectDeletion, { jobSecret, deletionId: deletion._id, forget: false });
+        if (!settled) {
+          failed++;
+          console.error("A deleted project still had records, which are being cleared again", { projectId: deletion.deletedProjectId });
+        }
+      }
     } catch (error) {
       failed++;
       console.error("Project deletion could not be finished", { projectId: deletion.deletedProjectId, error });

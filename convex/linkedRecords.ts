@@ -18,7 +18,7 @@ export const deletesLinkedRecords = () => process.env.UNCOIL_RETENTION_LINKED ==
 export const ROWS_PER_CALL = 500;
 export const BYTES_PER_CALL = 2 * 1024 * 1024;
 
-const sizeOf = (row: unknown) => new TextEncoder().encode(JSON.stringify(row)).length;
+export const sizeOf = (row: unknown) => new TextEncoder().encode(JSON.stringify(row)).length;
 
 /** A review item a check put in line and nobody has opened, edited, labelled or given back. */
 async function untouchedReviewItem(ctx: MutationCtx, item: Doc<"annotations">) {

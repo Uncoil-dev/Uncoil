@@ -5,6 +5,8 @@ import { v } from "convex/values";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { effectiveExperimentRetentionDays, effectiveRetentionDays } from "../src/lib/retention";
 import { planDeletesHistory, SELF_HOSTED_TIER } from "../src/lib/self-hosted";
+import { internal } from "./_generated/api";
+import { hasProjectRows } from "./projectData";
 import { canAdminProject } from "./projects";
 import { LINKED_TABLES, clearLinkedToRun, deletesLinkedRecords, spent, sweepOldRows, type LinkedCounts, type LinkedTable } from "./linkedRecords";
 
@@ -243,13 +245,25 @@ export const isPlanInUse = query({
   },
 });
 
-/** Marks a project deletion as finished once its traces and subscriptions are dealt with, or forgets one that was finished long ago. */
+/**
+ * Marks a project deletion as finished once its traces and subscriptions are dealt with, or forgets one that was finished
+ * long ago. While records of the project are left here, it clears them again instead and answers settled: false.
+ */
 export const settleProjectDeletion = mutation({
   args: { jobSecret: v.string(), deletionId: v.id("projectDeletions"), forget: v.boolean() },
   handler: async (ctx, { jobSecret, deletionId, forget }) => {
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
-    if (!(await ctx.db.get(deletionId))) return;
+    const deletion = await ctx.db.get(deletionId);
+    if (!deletion) return { settled: true };
     if (forget) await ctx.db.delete(deletionId);
-    else await ctx.db.patch(deletionId, { finishedAt: Date.now() });
+    else {
+      const projectId = ctx.db.normalizeId("projects", deletion.deletedProjectId);
+      if (projectId && (await hasProjectRows(ctx, projectId))) {
+        await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
+        return { settled: false };
+      }
+      await ctx.db.patch(deletionId, { finishedAt: Date.now() });
+    }
+    return { settled: true };
   },
 });

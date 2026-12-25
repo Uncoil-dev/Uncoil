@@ -3,6 +3,7 @@ import type { PaginationOptions, PaginationResult } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
+import { sizeOf } from "./linkedRecords";
 import { withoutSpender } from "./spendMetrics";
 import { canAccessProject, canAdminProject } from "./projects";
 
@@ -111,7 +112,7 @@ export const exportTables = query({
 });
 
 /** The slice of a project-scoped query the export and purge paths use. */
-interface ProjectRowQuery {
+interface ProjectRowQuery extends AsyncIterable<Doc<ProjectTable>> {
   paginate(opts: PaginationOptions): Promise<PaginationResult<Doc<ProjectTable>>>;
   take(n: number): Promise<Doc<ProjectTable>[]>;
 }
@@ -160,20 +161,31 @@ export const exportProject = query({
   },
 });
 
-const WRITE_BUDGET = 4000;
+const WRITE_BUDGET = 2000;
+/** A saved copy of a run can be 1 MiB, and a mutation stops at 16 MiB read, where a deleted row counts twice. */
+const PURGE_BYTES = 4 * 1024 * 1024;
 
-/** Deletes up to a fixed number of rows across the project tables, then schedules itself until everything is gone. */
+/** Whether anything of a project is left, for a deletion that has to be complete before it is called finished. */
+export async function hasProjectRows(ctx: { db: DatabaseReader }, projectId: Id<"projects">) {
+  for (const table of PURGE_NAMES) if ((await projectRows(ctx, table, projectId).take(1)).length) return true;
+  return false;
+}
+
+/** Deletes up to a fixed number and size of rows across the project tables, then schedules itself until everything is gone. */
 export const purgeBatch = internalMutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
-    let budget = WRITE_BUDGET;
+    let rows = 0;
+    let bytes = 0;
     for (const table of PURGE_NAMES) {
-      if (budget <= 0) break;
-      const rows = await projectRows(ctx, table, projectId).take(budget);
-      for (const row of rows) await ctx.db.delete(row._id);
-      budget -= rows.length;
+      for await (const row of projectRows(ctx, table, projectId)) {
+        await ctx.db.delete(row._id);
+        bytes += sizeOf(row);
+        if (++rows < WRITE_BUDGET && bytes < PURGE_BYTES) continue;
+        await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
+        return;
+      }
     }
-    if (budget <= 0) await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
   },
 });
 

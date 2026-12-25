@@ -88,10 +88,11 @@ def extract_images(value: Any, keep: bool = True) -> Tuple[Any, List[Dict[str, A
         if node.get("type") == "image" and isinstance(source, dict) and source.get("type") == "base64" and isinstance(source.get("data"), str):
             out["source"] = {**source, "data": add(_str(source.get("media_type")), source["data"])}
             return out
-        inline = node.get("inlineData")
-        if isinstance(inline, dict) and isinstance(inline.get("data"), str) and str(inline.get("mimeType") or "").lower().startswith("image/"):
-            out["inlineData"] = {**inline, "data": add(_str(inline.get("mimeType")), inline["data"])}
-            return out
+        for key, mime_key in (("inlineData", "mimeType"), ("inline_data", "mime_type")):
+            inline = node.get(key)
+            if isinstance(inline, dict) and isinstance(inline.get("data"), str) and str(inline.get(mime_key) or "").lower().startswith("image/"):
+                out[key] = {**inline, "data": add(_str(inline.get(mime_key)), inline["data"])}
+                return out
         if node.get("type") in ("image_url", "input_image"):
             field = node.get("image_url")
             if isinstance(field, str):

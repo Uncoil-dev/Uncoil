@@ -11,6 +11,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { roleCanChange } from "./memberRoles";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
+import { INTERNAL_TEST_SENDS_NOTHING } from "../src/lib/internal-test";
 import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 
@@ -1275,7 +1276,8 @@ export const sendTestAlert = action({
       throw new Error("Project not found or access denied");
     }
 
-    const address = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    const { address, internalTest } = await ctx.runQuery(internal.chatAlerts.addressForTest, { projectId, channel });
+    if (internalTest) throw new Error(INTERNAL_TEST_SENDS_NOTHING);
     const label = { slack: "Slack", teams: "Teams", discord: "Discord" }[channel];
     if (!address) throw new Error(`Add a ${label} webhook URL before sending a test alert`);
     const connected = `Project ${project.name} is connected to this ${label} channel.`;

@@ -20,10 +20,10 @@ export const webhooksForProject = internalQuery({
 /** The saved address a test alert goes to. The caller has already checked that the person may administer the project. */
 export const addressForTest = internalQuery({
   args: { projectId: v.id("projects"), channel: v.union(v.literal("slack"), v.literal("teams"), v.literal("discord")) },
-  handler: async (ctx, { projectId, channel }): Promise<string | null> => {
+  handler: async (ctx, { projectId, channel }): Promise<{ address: string | null; internalTest: boolean }> => {
     const project = await ctx.db.get(projectId);
-    if (!project || (channel === "discord" && isInternalProject(project))) return null;
-    return project[`${channel}WebhookUrl`] ?? null;
+    if (isInternalProject(project)) return { address: null, internalTest: true };
+    return { address: project?.[`${channel}WebhookUrl`] ?? null, internalTest: false };
   },
 });
 

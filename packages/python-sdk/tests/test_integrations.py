@@ -562,7 +562,7 @@ def test_google_genai_records_content_objects_as_plain_dicts():
     assert json.loads(llms(recorder)[3]['input']) == [dict(role='user', parts=[dict(text='hi')])]
 
     
-    def test_google_genai_says_that_chats_are_not_recorded():
+def test_google_genai_says_that_chats_are_not_recorded():
     raw = _FakeGenai(_FakeModels([_gemini_reply([dict(text='hi')])]))
     raw.chats, raw.aio.chats = object(), object()
     client = uncoil.wrap_google_genai(raw, client=Recorder())

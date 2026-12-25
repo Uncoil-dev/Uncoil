@@ -132,29 +132,12 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
   let hasMore = false;
   const linked: Record<string, number> = {};
   let linkedDeleted = false;
-  for (const project of projects) {
+  const expiring = projects.flatMap((project) => {
     const days = effectiveRetentionDays(project.planTier, project.retentionDays);
-    if (days === null) continue;
-    const mine: Record<string, number> = {};
-    const count = (table: string, rows: number) => { if (rows) { mine[table] = (mine[table] ?? 0) + rows; linked[table] = (linked[table] ?? 0) + rows; } };
-    // Records without a run first: the runs removed below would otherwise add theirs, and they would be counted twice.
-    for (const table of SWEPT_TABLES) {
-      try {
-        let cursor: string | null = null;
-        let pages = 0;
-        do {
-          const page: { found: number; continueCursor: string | null } = await paced(() => convex.mutation(api.retention.sweepLinkedRecords, {
-            projectId: project.projectId as Id<"projects">, olderThan: now - days * DAY_MS, jobSecret, table, cursor,
-          }));
-          count(table, page.found);
-          cursor = page.continueCursor;
-        } while (cursor && ++pages < MAX_SWEEP_PAGES);
-        if (cursor) hasMore = true;
-      } catch (error) {
-        errors++;
-        console.error("Retention sweep failed", { projectId: project.projectId, table, error });
-      }
-    }
+    return days === null ? [] : [{ project, days, mine: {} as Record<string, number> }];
+  });
+  const count = (mine: Record<string, number>, table: string, rows: number) => { if (rows) { mine[table] = (mine[table] ?? 0) + rows; linked[table] = (linked[table] ?? 0) + rows; } };
+  for (const { project, days, mine } of expiring) {
     try {
       for (let round = 0; round < MAX_ROUNDS_PER_PROJECT; round++) {
         const result: { deleted: number; hasMore: boolean; linked: Record<string, number>; linkedDeleted: boolean } = await paced(() => convex.mutation(api.retention.purgeProjectData, {
@@ -163,7 +146,7 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
           jobSecret,
         }));
         deleted += result.deleted;
-        for (const [table, rows] of Object.entries(result.linked)) count(table, rows);
+        for (const [table, rows] of Object.entries(result.linked)) count(mine, table, rows);
         linkedDeleted = result.linkedDeleted;
         if (!result.hasMore) break;
         if (round === MAX_ROUNDS_PER_PROJECT - 1) hasMore = true;
@@ -172,8 +155,6 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
       errors++;
       console.error("Retention purge failed", { projectId: project.projectId, error });
     }
-    // Numbers only, never text, so the first days can be read before the switch is turned on.
-    if (Object.keys(mine).length) console.info("Retention linked records", { projectId: project.projectId, days, deleted: linkedDeleted, ...mine });
   }
   // Experiments are kept unless a project chose a window for them.
   for (const project of projects) {
@@ -194,6 +175,28 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
       errors++;
       console.error("Experiment retention purge failed", { projectId: project.projectId, error });
     }
+  }
+  // Records whose run is gone come last: going through them can take long, and no project's own clean-up should wait for it.
+  for (const { project, days, mine } of expiring) {
+    for (const table of SWEPT_TABLES) {
+      try {
+        let cursor: string | null = null;
+        let pages = 0;
+        do {
+          const page: { found: number; continueCursor: string | null } = await paced(() => convex.mutation(api.retention.sweepLinkedRecords, {
+            projectId: project.projectId as Id<"projects">, olderThan: now - days * DAY_MS, jobSecret, table, cursor,
+          }));
+          count(mine, table, page.found);
+          cursor = page.continueCursor;
+        } while (cursor && ++pages < MAX_SWEEP_PAGES);
+        if (cursor) hasMore = true;
+      } catch (error) {
+        errors++;
+        console.error("Retention sweep failed", { projectId: project.projectId, table, error });
+      }
+    }
+    // Numbers only, never text, so the first days can be read before the switch is turned on.
+    if (Object.keys(mine).length) console.info("Retention linked records", { projectId: project.projectId, days, deleted: linkedDeleted, ...mine });
   }
   // Everything else has run by now; failing at the end still lets the scheduler see and retry the job.
   if (errors) throw new Error(`Retention finished with ${errors} failed step${errors === 1 ? "" : "s"}`);

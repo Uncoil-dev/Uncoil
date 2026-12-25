@@ -105,14 +105,16 @@ export const purgeProjectData = mutation({
     let deleted = 0;
     let hasMore = false;
 
-    // Keeps that ran out are cleared first, which moves their runs back into the range below.
-    const lapsed = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).lte("keepUntil", now)).take(BATCH);
+    // Keeps that ran out are cleared first, which moves their runs back into the range below. Fewer at a time when what
+    // belongs to the runs goes too, because the reads for both count toward one limit.
+    const lapsedBatch = removeLinked ? 100 : BATCH;
+    const lapsed = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).lte("keepUntil", now)).take(lapsedBatch);
     for (const row of lapsed) {
       const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", row.runId)).unique();
       if (run && run.keepUntil !== undefined && run.keepUntil <= now) await ctx.db.patch(run._id, { keepUntil: undefined });
       await ctx.db.delete(row._id);
     }
-    hasMore ||= lapsed.length === BATCH;
+    hasMore ||= lapsed.length === lapsedBatch;
 
     // Old saved copies go whatever the switch says. They are made again from the stored steps when someone opens the run.
     // Their size counts toward what the rest of this call may read.

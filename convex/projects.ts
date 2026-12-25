@@ -1,7 +1,7 @@
 import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
 import { maxProjects, projectLimitMessage } from "../src/lib/free-plan-limits";
-import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, projectOwner } from "./billingAccounts";
+import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, projectOwner, subscriptionsToStop } from "./billingAccounts";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
@@ -1171,6 +1171,17 @@ export const updateProject = mutation({
   },
 });
 
+/** The subscriptions the server has to stop before it deletes this project. Null for anyone who may not delete it. */
+export const subscriptionsToStopOnDelete = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && (await ctx.db.get(projectId));
+    if (!project || !canAccessProject(project, identity) || !canAdminProject(project, identity)) return null;
+    return subscriptionsToStop(ctx, project);
+  },
+});
+
 export const deleteProject = mutation({
   args: {
     projectId: v.id("projects"),
@@ -1195,6 +1206,7 @@ export const deleteProject = mutation({
 
     // A plan still linked to this project (bought before plans moved to the account) moves to the owner's account
     // instead of ending with the project. Only a second, extra plan that cannot move is returned for cancelling.
+    const subscriptionIds = await subscriptionsToStop(ctx, project);
     const linked = project.stripeSubscriptionId;
     const kept = linked ? await adoptProjectSubscription(ctx, project) : null;
 
@@ -1202,6 +1214,13 @@ export const deleteProject = mutation({
     // The rest of its data is cleared in batches so large projects never hit a transaction limit.
     await ctx.db.delete(projectId);
     await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
+    // Stripe and trace storage are out of reach here, so what they still hold is written down in the same transaction.
+    // The daily job works through it, whichever way this mutation was called.
+    await ctx.db.insert("projectDeletions", {
+      deletedProjectId: projectId,
+      subscriptionIds,
+      deletedAt: Date.now(),
+    });
     return { cancelSubscriptionId: linked && kept?.stripeSubscriptionId !== linked ? linked : null };
   },
 });

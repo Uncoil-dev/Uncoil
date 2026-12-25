@@ -121,6 +121,15 @@ export default defineSchema({
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
 
+  // Projects deleted here. The daily job clears what is left in Stripe and trace storage, then sets finishedAt.
+  // Finished rows stay for a month, so a subscription whose payment message arrives late is still recognised and stopped.
+  projectDeletions: defineTable({
+    deletedProjectId: v.string(),
+    subscriptionIds: v.array(v.string()),
+    deletedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+  }).index("by_deletedProjectId", ["deletedProjectId"]),
+
   // Terminal sign-in (`npx @uncoil.dev/sdk login`). The key is encrypted to the CLI's own public key, so the server never keeps a usable key.
   deviceLogins: defineTable({
     deviceCodeHash: v.string(),

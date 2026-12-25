@@ -94,6 +94,12 @@ export async function ensureBillingAccount(ctx: MutationCtx, ownerId: string) {
   return (await ctx.db.get(id))!;
 }
 
+/** Whether a project's own old plan can move to the account: only when the account has no other plan that still runs. */
+export function canAdoptPlan(account: Doc<"billingAccounts"> | null, project: Doc<"projects">) {
+  const ended = account?.stripeSubscriptionStatus === "canceled" || account?.stripeSubscriptionStatus === "incomplete_expired";
+  return !account?.stripeSubscriptionId || ended || account.stripeSubscriptionId === project.stripeSubscriptionId;
+}
+
 /**
  * Moves a subscription that was bought for one project (before plans moved to the account) onto its owner's account.
  * Only when the account has no plan of its own: a second old paid project keeps its subscription where it is, so
@@ -104,8 +110,7 @@ export async function adoptProjectSubscription(ctx: MutationCtx, project: Doc<"p
   const ownerId = projectOwner(project);
   if (!ownerId) return null;
   const account = await ensureBillingAccount(ctx, ownerId);
-  const accountPaid = account.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled";
-  if (project.stripeSubscriptionId && accountPaid && account.stripeSubscriptionId !== project.stripeSubscriptionId) {
+  if (project.stripeSubscriptionId && !canAdoptPlan(account, project)) {
     console.error(JSON.stringify({ event: "billing.second_project_subscription", ownerId, projectId: project._id, subscription: project.stripeSubscriptionId }));
     return null;
   }
@@ -130,4 +135,16 @@ export async function adoptProjectSubscription(ctx: MutationCtx, project: Doc<"p
   const adopted = (await ctx.db.get(account._id))!;
   await copyPlanToProjects(ctx, adopted);
   return adopted;
+}
+
+/**
+ * The Stripe subscriptions that must stop when a project is deleted: its monthly AI check level, and an old plan
+ * bought for it that cannot move to the owner's account because the account already pays for another one.
+ */
+export async function subscriptionsToStop(ctx: QueryCtx, project: Doc<"projects">) {
+  const ids = project.aiCheckLevelSubscriptionId ? [project.aiCheckLevelSubscriptionId] : [];
+  if (!project.stripeSubscriptionId) return ids;
+  const ownerId = projectOwner(project);
+  const moves = ownerId && canAdoptPlan(await billingAccountFor(ctx, ownerId), project);
+  return moves ? ids : [...ids, project.stripeSubscriptionId];
 }

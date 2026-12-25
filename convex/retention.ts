@@ -184,3 +184,34 @@ export const purgeExperiments = mutation({
     return { deleted, hasMore: old.length === EXPERIMENTS_PER_ROUND };
   },
 });
+
+/** Projects deleted in the last month, oldest first, finished or not. For the daily job only. */
+export const listProjectDeletions = query({
+  args: { jobSecret: v.string(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { jobSecret, cursor }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const page = await ctx.db.query("projectDeletions").paginate({ numItems: 100, cursor });
+    return { deletions: page.page, continueCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** Whether an account or a project is on this plan now. An old plan of a deleted project can become the account's plan later. */
+export const isPlanInUse = query({
+  args: { jobSecret: v.string(), stripeSubscriptionId: v.string() },
+  handler: async (ctx, { jobSecret, stripeSubscriptionId }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const account = await ctx.db.query("billingAccounts").withIndex("by_stripeSubscriptionId", (q) => q.eq("stripeSubscriptionId", stripeSubscriptionId)).first();
+    return account !== null || (await ctx.db.query("projects").withIndex("by_stripeSubscriptionId", (q) => q.eq("stripeSubscriptionId", stripeSubscriptionId)).first()) !== null;
+  },
+});
+
+/** Marks a project deletion as finished once its traces and subscriptions are dealt with, or forgets one that was finished long ago. */
+export const settleProjectDeletion = mutation({
+  args: { jobSecret: v.string(), deletionId: v.id("projectDeletions"), forget: v.boolean() },
+  handler: async (ctx, { jobSecret, deletionId, forget }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    if (!(await ctx.db.get(deletionId))) return;
+    if (forget) await ctx.db.delete(deletionId);
+    else await ctx.db.patch(deletionId, { finishedAt: Date.now() });
+  },
+});

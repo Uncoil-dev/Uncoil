@@ -24,6 +24,8 @@ const stubs: Record<string, string> = {
         return globalThis.__purge(args);
       },
     });`,
+  "@/lib/finish-project-deletions": `
+    export const finishProjectDeletions = async (_convex, jobSecret, now) => { globalThis.__calls.push(["deletions", jobSecret, now]); return globalThis.__unfinished; };`,
   "@/lib/tinybird": `
     export const purgeExpiredAnalytics = async (ids, days, kept) => { globalThis.__calls.push(["analytics", ids, days, ...(kept?.length ? [kept] : [])]); };`,
 };
@@ -45,6 +47,7 @@ const g = globalThis as unknown as {
   __pages: Record<string, Page>;
   __kept: (args: { projectId: string; cursor: string | null }) => { runIds: string[]; continueCursor: string | null };
   __current: (args: { projectIds: string[] }) => Project[];
+  __unfinished: number;
   __purge: (args: { projectId: string; olderThan: number }) => { deleted: number; hasMore: boolean };
 };
 const { runRetention } = await import("./retention-job.ts");
@@ -59,6 +62,7 @@ beforeEach(() => {
   // Nothing changes while the job runs, unless a test says so.
   g.__current = ({ projectIds }) => Object.values(g.__pages).flatMap((page) => page.projects).filter((project) => projectIds.includes(project.projectId));
   g.__purge = () => ({ deleted: 0, hasMore: false });
+  g.__unfinished = 0;
 });
 
 const callsOf = (kind: string) => g.__calls.filter((c) => c[0] === kind);
@@ -206,4 +210,11 @@ test("a run kept after the job listed its project is named in the delete", async
   g.__kept = ({ projectId }) => ({ runIds: kept[projectId], continueCursor: null });
   await runRetention("secret", NOW);
   assert.deepEqual(callsOf("analytics"), [["analytics", ["a", "b"], 30, [{ projectId: "a", runId: "just kept" }, { projectId: "b", runId: "earlier" }, { projectId: "b", runId: "also just kept" }]]]);
+});
+
+test("finishes earlier project deletions on every run and reports the ones it could not finish", async () => {
+  await runRetention("secret", NOW);
+  assert.deepEqual(callsOf("deletions"), [["deletions", "secret", NOW]]);
+  g.__unfinished = 1;
+  await assert.rejects(runRetention("secret", NOW), /1 failed step/);
 });

@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import { useSearchParams } from "next/navigation";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "convex/_generated/api";
+import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { planById, plans, type PlanId } from "@/lib/pricing-plans";
 
 /**
@@ -18,6 +19,15 @@ export function AccountPlanBar() {
 }
 
 export function AccountPlanBarView({ usage, justPaid }: { usage: NonNullable<FunctionReturnType<typeof api.billing.getMyUsage>>; justPaid: boolean }) {
+  if (usage.planTier === SELF_HOSTED_TIER) {
+    return (
+      <section aria-label="Your plan" className="flex flex-wrap items-center gap-x-6 gap-y-2 border border-[#1F242C] bg-[#0E1115] px-3 py-2.5 font-mono text-[11px] text-[#C9CED6]">
+        <span className="text-sm text-[#E6E9EE]">Self-hosted</span>
+        <span>{usage.spans.toLocaleString("en-US")} spans this month, no limit</span>
+        <span className="text-[#8B93A1]">{usage.projects} projects</span>
+      </section>
+    );
+  }
   const tier = (plans.some((p) => p.id === usage.planTier) ? usage.planTier : "team") as PlanId;
   const plan = planById(tier);
   const limit = tier === "free" ? plans[0].spanLimit : plan.spanLimit;

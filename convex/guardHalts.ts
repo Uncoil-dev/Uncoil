@@ -121,7 +121,8 @@ export const setCap = mutation({
       return { maxCostUsd: null };
     }
     if (!(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) throw new Error("The cap must be a number above 0.");
-    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
+    // A bought plan still counts here after a missed payment. A self-hosted copy has no bought plan, but caps are included there.
+    if ((project.planTier ?? "free") === "free" && projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
     await saveCap(ctx, project, API_KEY, maxCostUsd);
     return { maxCostUsd };
   },

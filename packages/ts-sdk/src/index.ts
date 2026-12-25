@@ -348,7 +348,10 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   return (text: string) => {
     if (maskPii) {
       text = text.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard);
-      for (const pattern of [...PII_PATTERNS, MORE_EMAILS, MORE_PHONES]) text = text.replace(pattern, replacement);
+      for (const pattern of [...PII_PATTERNS, MORE_EMAILS, MORE_PHONES]) {
+        // The email rules are slow on a long word, such as an encoded file.
+        if (text.includes("@") || !pattern.source.includes("@")) text = text.replace(pattern, replacement);
+      }
       text = text.replace(MORE_CARDS, maskCard);
     }
     for (const pattern of patterns) text = text.replace(pattern, replacement);

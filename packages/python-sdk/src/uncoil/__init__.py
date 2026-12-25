@@ -165,7 +165,9 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
         if pii:
             text = _CARD_GROUPS.sub(_card, _CARD_NUMBER.sub(_card, text))
             for pattern in _PII_PATTERNS + [_MORE_EMAILS, _MORE_PHONES]:
-                text = pattern.sub(replacement, text)
+                # The email rules are slow on a long word, such as an encoded file.
+                if "@" in text or "@" not in pattern.pattern:
+                    text = pattern.sub(replacement, text)
             text = _MORE_CARDS.sub(_card, text)
         text = own_rules(text)
         letters = _with_letters(text)

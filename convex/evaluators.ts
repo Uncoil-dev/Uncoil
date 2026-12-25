@@ -224,8 +224,9 @@ export const update = mutation({
 export const gradesToday = internalQuery({
   args: { evaluatorId: v.id("evaluators"), since: v.number(), limit: v.number() },
   handler: async (ctx, args) => {
-    const recent = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId).gte("_creationTime", args.since)).filter((q) => q.neq(q.field("status"), "skipped")).take(args.limit);
-    return recent.length;
+    // Skipped checks graded nothing. Each status is read apart, so a day full of skipped rows is never read.
+    const counts = await Promise.all((["passed", "failed", "error"] as const).map(async (status) => (await ctx.db.query("evaluationResults").withIndex("by_evaluatorId_and_status", (q) => q.eq("evaluatorId", args.evaluatorId).eq("status", status).gte("_creationTime", args.since)).take(args.limit)).length));
+    return counts.reduce((sum, count) => sum + count, 0);
   },
 });
 

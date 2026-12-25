@@ -349,6 +349,8 @@ test("a project with its own model connection is never graded on Uncoil's key, e
     expect(scores.filter((row) => row.traceId === "own-trace")).toEqual([]);
     expect(graded).toHaveLength(3);
     expect(await t.query(internal.evaluators.gradesToday, { evaluatorId: graded[0]!.evaluatorId, since: 0, limit: 10 })).toBe(0);
+    await t.run(async (ctx) => { const { _id: _, _creationTime: __, ...row } = graded[0]!; void _; void __; for (const status of ["passed", "failed", "error", "passed"] as const) await ctx.db.insert("evaluationResults", { ...row, status, dedupeKey: undefined }); });
+    expect(await t.query(internal.evaluators.gradesToday, { evaluatorId: graded[0]!.evaluatorId, since: 0, limit: 10 })).toBe(4);
     expect(await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0))).toBe(0);
   } finally {
     vi.unstubAllGlobals();

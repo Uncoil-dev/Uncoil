@@ -871,6 +871,7 @@ export default defineSchema({
     .index("by_jobId", ["jobId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_evaluatorId", ["evaluatorId"])
+    .index("by_evaluatorId_and_status", ["evaluatorId", "status"])
     .index("by_dedupeKey", ["dedupeKey"]),
 
   // AI checks a project has used per UTC day; only kept for plans with a daily limit.

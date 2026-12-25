@@ -1,5 +1,6 @@
 import json
 import os
+import time
 import httpx2 as httpx
 import pytest
 from openai import OpenAI
@@ -389,6 +390,14 @@ def test_every_kind_of_key_is_masked_after_a_line_break(start):
     from uncoil import _payload
     rest = {"eyJ": ".".join(["a1B2c3D4"] * 3), "AKIA": "A1B2" * 4, "AIza": "a1B2c" * 7}.get(start, "a1B2" * 9)
     assert _payload([{"content": "the key\n" + start + rest}]) == '[{"content": "the key\\n[redacted]"}]'
+
+
+def test_the_added_key_rules_stay_quick_on_a_long_text():
+    text = "-eyJ" * 50_000
+    start = time.monotonic()
+    for pattern in uncoil._MORE_SECRET_PATTERNS:
+        assert pattern.sub("", text) == text
+    assert time.monotonic() - start < 2
 
 
 # Fixtures are assembled at runtime so the repository secret scanner does not flag them.

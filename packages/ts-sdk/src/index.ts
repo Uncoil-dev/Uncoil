@@ -245,7 +245,8 @@ const END = String.raw`(?![A-Za-z0-9_])`;
 const MORE_SECRET_PATTERNS: RegExp[] = [
   new RegExp(START + String.raw`bearer\s+[a-z0-9._~+/=-]{12,}`, "gi"),
   new RegExp(START + String.raw`(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}`, "g"),
-  new RegExp(START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  // It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
+  new RegExp(String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{11,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8})([A-Za-z0-9_-]*?)` + START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
   // The user name and password in an address, such as postgres://user:password@host.
   /(?<=:\/\/)[^\s/@:"'\\]{0,200}:[^\s/@"'\\]{1,300}(?=@)/g,
   // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
@@ -284,7 +285,8 @@ function payload(value: unknown): string {
   }
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
   text = text.replace(SECRET_FIELD, '$1[redacted]').replace(MORE_SECRET_FIELDS, '$1[redacted]');
-  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
+  // Without a group the second argument is the position of the match, a number.
+  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, (_match, kept) => (typeof kept === "string" ? kept : "") + "[redacted]");
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 

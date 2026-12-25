@@ -108,6 +108,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - "Answered after an empty search" flags a run where every lookup said it found nothing (an empty list or "0 results"), yet the answer still gives two or more figures that appear nowhere in the run. Answers that say nothing was found are left alone.
 
 ### Fixes
+- Deleting one session's data by its session id works. It answered with an error and deleted nothing.
 - Analytics tags now follow the type of page. The dashboard and shared run pages load without Google Tag Manager, and sign-in, setup, checkout and free tool pages count visits and sign-up steps only.
 - Of the page's address, the bot check on sign-in now receives only our site and the name of the page, such as `/sign-in`. Signing in, invitations, password resets and terminal sign-in work as before.
 - The fix prompt you copy from a failed run now has the steps before the failure with short inputs and outputs, and the request in the user's own words. It no longer shows the agent's name as the request or says the Uncoil tools return every step.

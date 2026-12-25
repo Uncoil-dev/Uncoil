@@ -105,11 +105,18 @@ test("every alert metric has its own plain label", () => {
   assert.match(describeAction({ tool: "create_alert", name: "Down", metric: "minutes_without_runs", threshold: 30, windowMinutes: 60, emailTo: [] }).detail, /^Fires when minutes without any run passes 30 within 60 minutes\./);
 });
 
-test("the open run reaches the assistant so it can explain a failure", () => {
-  const ctx = sanitizeContext({ projectId: "p1", projectName: "A", runId: "run_42", page: "/dashboard/p1/tracing" });
-  assert.equal(ctx.runId, "run_42");
-  assert.equal(sanitizeContext({ runId: "bad id; drop" }).runId, null);
-  const prompt = buildAssistantPrompt(ctx, [{ role: "user", text: "why did it fail?" }], "Trace with 2 steps.\ns2 tool \"search_kb\" | FAILED ConnectionError: reset");
-  assert.match(prompt, /Open run run_42\nTrace with 2 steps\./);
-  assert.doesNotMatch(buildAssistantPrompt(ctx, [{ role: "user", text: "hi" }]), /Open run/);
+test("a run id is kept as sent, so an odd one is never read as a chat about no run", () => {
+  assert.equal(sanitizeContext({ runId: "run_42" }).runId, "run_42");
+  assert.equal(sanitizeContext({ runId: "order/7 retry" }).runId, "order/7 retry");
+  assert.equal(sanitizeContext({}).runId, null);
+  assert.equal(sanitizeContext({ runId: "" }).runId, null);
+});
+
+test("a chat about a run drops every action, whatever the reply says", () => {
+  const raw = '{"thinking":"t","reply":"It failed at issue_refund.","action":{"tool":"delete_project","args":{"project":"A"}}}';
+  assert.equal(parseAssistantReply(raw).action?.tool, "delete_project");
+  assert.deepEqual(parseAssistantReply(raw, false), { reply: "It failed at issue_refund.", action: null, thinking: "t" });
+  const bare = parseAssistantReply('{"action":{"tool":"open_page","args":{"page":"billing"}}}', false);
+  assert.equal(bare.action, null);
+  assert.doesNotMatch(bare.reply, /billing|open_page/);
 });

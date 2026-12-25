@@ -224,8 +224,8 @@ export const update = mutation({
 export const gradesToday = internalQuery({
   args: { evaluatorId: v.id("evaluators"), since: v.number(), limit: v.number() },
   handler: async (ctx, args) => {
-    const recent = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(args.limit);
-    return recent.filter((result) => result.createdAt >= args.since).length;
+    const recent = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId).gte("_creationTime", args.since)).filter((q) => q.neq(q.field("status"), "skipped")).take(args.limit);
+    return recent.length;
   },
 });
 

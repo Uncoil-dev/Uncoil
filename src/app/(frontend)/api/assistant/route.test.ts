@@ -3,7 +3,7 @@ import type { AskSpan } from "@/lib/ask-ai";
 
 // The session, Convex, trace storage and the model's HTTP call are replaced. The prompt, the limits and the reply reading run as written.
 const state = vi.hoisted(() => ({
-  canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false,
+  canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false, ownBroken: false,
   own: null as { provider: string; model: string; baseUrl: string; apiKey: string } | null,
   spans: [] as unknown[], reply: "", sent: [] as Array<{ url: string; system: string; user: string }>,
 }));
@@ -18,7 +18,7 @@ vi.mock("@/lib/convex-server", () => ({
   }),
 }));
 vi.mock("@/lib/tinybird", () => ({ getSpansForRun: async () => { state.reads += 1; if (state.readFails) throw new Error("down"); return state.spans; } }));
-vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => state.own, chatUrl: (base: string) => `${base}/chat/completions` }));
+vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => { if (state.ownBroken) throw new Error("Your own AI connection can't be used."); return state.own; }, chatUrl: (base: string) => `${base}/chat/completions` }));
 vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
   const body = JSON.parse(init.body) as { stream?: boolean; messages: Array<{ content: string }> };
   state.sent.push({ url: String(url), system: body.messages[0]!.content, user: body.messages[1]!.content });
@@ -46,7 +46,7 @@ const deleteEverything = JSON.stringify({ reply: "Done.", action: { tool: "delet
 
 beforeEach(() => {
   process.env.UNCOIL_ASK_AI_API_KEY = "sk-test-key-for-routing";
-  Object.assign(state, { canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false, own: null, spans: failedRun, reply: '{"reply":"No order was found."}', sent: [] });
+  Object.assign(state, { canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false, ownBroken: false, own: null, spans: failedRun, reply: '{"reply":"No order was found."}', sent: [] });
 });
 
 describe("a chat about a run", () => {
@@ -154,5 +154,22 @@ describe("a general chat", () => {
     expect(body.action).toEqual({ tool: "create_project", name: "Support" });
     expect(state.sent[0]!.user).not.toMatch(/issue_refund/);
     expect([state.reads, state.checksUsed]).toEqual([0, 0]);
+  });
+
+  it("runs on the project's own model when there is one, and can still propose an action", async () => {
+    state.reply = JSON.stringify({ reply: "Making it.", action: { tool: "create_project", args: { name: "Support" } } });
+    state.own = { provider: "custom", model: "my-model", baseUrl: "https://own.example/v1", apiKey: "k" };
+    for (const stream of [false, true]) expect((await post(null, { text: "Create a project", stream })).body.action).toEqual({ tool: "create_project", name: "Support" });
+    expect(state.sent.map((call) => call.url)).toEqual(Array(2).fill("https://own.example/v1/chat/completions"));
+    expect([state.reads, state.checksUsed]).toEqual([0, 0]);
+  });
+});
+
+describe("a project whose own connection can't be used", () => {
+  it("sends nothing to Uncoil's model, takes no check and says what is wrong", async () => {
+    state.ownBroken = true;
+    for (const run of ["run-1", null]) expect(await post(run)).toEqual({ status: 409, body: { error: "Your own AI connection can't be used." } });
+    expect(state.sent).toHaveLength(0);
+    expect(state.checksUsed).toBe(0);
   });
 });

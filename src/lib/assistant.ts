@@ -349,6 +349,15 @@ export function failureReply(busy: boolean, configured: boolean) {
   return busy ? "I'm busy right now. Try again in a minute." : configured ? "I couldn't reach the AI just now. Try again in a moment." : "The assistant isn't switched on for this workspace yet.";
 }
 
+/**
+ * What an earlier conversation may add to the next question. A chat about a run stays with that run's project. Any other
+ * chat belongs to the project it started in (null: no project open), because each project has its own AI: in another
+ * project nothing of it is sent along. A chat saved before this was recorded has no `project` and is never continued.
+ */
+export function chatContinues(chat: { aboutRun: boolean; project?: string | null }, openProject: string | null): boolean {
+  return chat.aboutRun || chat.project === openProject;
+}
+
 /** Finds a project by name: exact (any case) first, then a single partial match. Never guesses between several. */
 export function findByName<T extends { name: string }>(items: T[], wanted: string): { match: T | null; error?: string } {
   const name = wanted.trim().toLowerCase();

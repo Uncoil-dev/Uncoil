@@ -9,7 +9,8 @@ import { DEFAULT_SMALL_MODEL, ownChatBody, ownConnectionModel, ownKeyErrorMessag
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { providerForKey } from "@/lib/openai-chat";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
-import { chatUrl, getProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
+import { chatUrl } from "@/lib/project-llm";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { getSpansForRun } from "@/lib/tinybird";
 
@@ -48,7 +49,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const spans = (await getSpansForRun(runId, projectId).catch(() => [])) as AskSpan[];
   if (!spans.length) return NextResponse.json({ error: "That example run has no steps to read yet." }, { status: 404 });
 
-  const own = await getProjectLlm(convex, projectId).catch(() => null);
+  const { own, stop } = await openOwnConnection(convex, projectId);
+  if (stop) return stop;
   const keys = hostedKeys();
   if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: "AI explanations are not switched on for this workspace." }, { status: 503 });
   if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: project })) !== true) {

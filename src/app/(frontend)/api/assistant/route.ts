@@ -11,22 +11,9 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getSpansForRun } from "@/lib/tinybird";
 import type { AskSpan } from "@/lib/ask-ai";
 import { buildRunChatPrompt, RUN_CHAT_SYSTEM_PROMPT } from "@/lib/assistant-run";
-import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
-import { DEFAULT_SMALL_MODEL, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
-import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
+import { askOwnModel } from "@/lib/own-chat";
+import { openOwnConnection } from "@/lib/own-connection";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
-
-/** Answers on the project's own model connection, so questions about its runs use the customer's key, not Uncoil's. */
-async function askOwnModel(own: ProjectLlm, prompt: { system: string; user: string }): Promise<{ text: string; error?: string }> {
-  const model = ownConnectionModel(own.provider, own.model, DEFAULT_SMALL_MODEL);
-  const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Assistant", keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000),
-    headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
-    body: JSON.stringify(ownChatBody(model, [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }], { temperature: 0.2 })),
-  })).catch(() => ({ response: null, data: null }));
-  if (response && !response.ok) return { text: "", error: ownKeyErrorMessage(response.status) };
-  return { text: data?.choices?.[0]?.message?.content ?? "" };
-}
 
 /** The steps of the run a chat is about, for a person who may open that run. */
 async function readRun(convex: Awaited<ReturnType<typeof getAuthedConvexClient>>, projectId: string, runId: string): Promise<AskSpan[] | null> {
@@ -72,10 +59,10 @@ export async function POST(req: NextRequest) {
 
   const alt = process.env.ASK_AI_ALT_API_KEY || "";
   const openai = alt ? undefined : (process.env.UNCOIL_ASK_AI_API_KEY ?? process.env.TRACIFY_ASK_AI_API_KEY) || process.env.OPENAI_API_KEY || undefined;
-  // A chat about a run reads its steps. It runs on the project's own model connection when there is one;
-  // otherwise it uses one of the project's AI checks on Uncoil's key, like every other AI feature.
+  // Both kinds of chat run on the project's own model connection when there is one.
+  // A chat about a run reads its steps. Without an own connection it uses one of the project's AI checks on Uncoil's key, like every other AI feature.
   // It never falls back to a general chat: that one can propose actions and is not counted against the checks.
-  const finish = (done: { reply: string; action: null; thinking?: string }) => body?.stream === true
+  const finish = (done: ReturnType<typeof parseAssistantReply>) => body?.stream === true
     ? new Response(`${JSON.stringify({ done })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } })
     : NextResponse.json(done);
   const aboutRun = context.runId !== null;
@@ -92,7 +79,8 @@ export async function POST(req: NextRequest) {
     }
     if (!spans.length) return finish({ reply: "This run has no recorded steps yet, so there is nothing to read.", action: null });
   }
-  const own = convex && context.projectId ? await getProjectLlm(convex, context.projectId).catch(() => null) : null;
+  const { own, stop } = context.projectId ? await openOwnConnection(convex ?? await getAuthedConvexClient(), context.projectId) : { own: null };
+  if (stop) return stop;
   const prompt = {
     system: aboutRun ? RUN_CHAT_SYSTEM_PROMPT : ASSISTANT_SYSTEM_PROMPT,
     user: aboutRun ? buildRunChatPrompt(spans, turns) : buildAssistantPrompt(context, turns),
@@ -106,8 +94,8 @@ export async function POST(req: NextRequest) {
   const busyFrom = (failures: string[]) => failures.some((failure) => failure === "rate" || failure === "quota");
 
   if (own) {
-    const answer = await askOwnModel(own, prompt);
-    return finish(answer.text ? { ...parseAssistantReply(answer.text, false), action: null } : { reply: answer.error ?? failureReply(false, true), action: null });
+    const answer = await askOwnModel("Assistant", own, prompt);
+    return finish(answer.text ? parseAssistantReply(answer.text, !aboutRun) : { reply: answer.error ?? failureReply(false, true), action: null });
   }
   // With no model switched on there is nothing to pay for, so no check is used up.
   if (aboutRun && !configured) return finish({ reply: failureReply(false, false), action: null });

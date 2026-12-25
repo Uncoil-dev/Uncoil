@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkIdleMinutes, checkTrigger, sessionDueForCheck, estimatedGradeCost, gradeFailureStatus, JudgeKeyMissingError, judgeModel, startOfUtcDay, stepMatches } from "../../convex/autoScoring.ts";
+import { checkIdleMinutes, checkTrigger, sessionDueForCheck, estimatedGradeCost, gradeFailureStatus, JudgeKeyMissingError, judgeModel, judgeModelNotice, JUDGE_MODELS, startOfUtcDay, stepMatches } from "../../convex/autoScoring.ts";
 
 test("no rule grades every step", () => {
   assert.equal(stepMatches(undefined, { spanType: "llm_call" }), true);
@@ -28,9 +28,18 @@ test("triggers are checked before saving", () => {
 });
 
 test("only approved judge models are known, with a cost estimate", () => {
-  assert.ok(judgeModel("gpt-4o-mini"));
+  assert.ok(judgeModel("gpt-6-luna"));
+  assert.ok(judgeModel("gpt-4o-mini"), "checks saved with the old model still open and save");
+  assert.equal(JUDGE_MODELS.some((model) => model.id.startsWith("gpt-4")), false);
   assert.equal(judgeModel("some-other-model"), undefined);
   assert.ok(estimatedGradeCost("gpt-4o-mini") > 0 && estimatedGradeCost("gpt-4o-mini") < 0.01);
+});
+
+test("a check with a judge model that OpenAI switches off says what replaces it, before and after", () => {
+  assert.match(judgeModelNotice("gpt-4o-mini", Date.UTC(2026, 11, 23)) ?? "", /switches off GPT-4o mini on January 14, 2027.*moves to GPT-6 Luna/);
+  assert.match(judgeModelNotice("gpt-4.1-mini", Date.UTC(2027, 0, 20)) ?? "", /now uses GPT-6 Luna/);
+  assert.equal(judgeModelNotice("gpt-6-luna"), null);
+  assert.equal(judgeModelNotice(undefined), null);
 });
 
 test("the daily window starts at midnight UTC", () => {

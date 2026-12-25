@@ -107,6 +107,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 
 ### Authenticated (dashboard)
 `/dashboard` — Project selector / start state
+`/dashboard/projects`: All projects (`src/components/dashboard/hub/`): the failure behind the most failed runs, runs and totals for the picked time, one row per project. Numbers come from ClickHouse through `/api/projects/overview`; the rules are in `src/lib/projects-overview.ts`
 `/dashboard/[projectId]` — Project home (`src/components/dashboard/project-home/`): what changed since the viewer's last visit (new, returning and fixed errors, prompt changes, cost and slow alerts) beside a live "right now" rail and a 24-hour strip
 `/dashboard/[projectId]/runs` — Paginated runs table
 `/dashboard/[projectId]/runs/[runId]` — Trace viewer

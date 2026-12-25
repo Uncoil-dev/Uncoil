@@ -97,27 +97,3 @@ export function summarizeHubRuns(runs: HubRun[], now: number): HubProjectSummary
     environments: top(environments).map(([name]) => name),
   };
 }
-
-/** Where "pick up where you left off" goes: the remembered project if the account still has it. */
-export function resumeProjectId(projectIds: readonly string[], stored: string | null) {
-  return stored && projectIds.includes(stored) ? stored : null;
-}
-
-export type HubSort = "active" | "name" | "failed";
-export const HUB_SORTS: { id: HubSort; name: string }[] = [
-  { id: "active", name: "Last active" },
-  { id: "failed", name: "Most failed" },
-  { id: "name", name: "Name" },
-];
-
-/** Projects whose name contains `query`, in the picked order; projects still loading their numbers sort last. */
-export function sortHubProjects<P extends { _id: string; name: string }>(
-  projects: P[], query: string, sort: HubSort, summaries: Map<string, HubProjectSummary>,
-): P[] {
-  const needle = query.trim().toLowerCase();
-  const shown = needle ? projects.filter((p) => p.name.toLowerCase().includes(needle)) : [...projects];
-  const byName = (a: P, b: P) => a.name.localeCompare(b.name);
-  if (sort === "name") return shown.sort(byName);
-  if (sort === "failed") return shown.sort((a, b) => (summaries.get(b._id)?.failed24h ?? -1) - (summaries.get(a._id)?.failed24h ?? -1) || byName(a, b));
-  return shown.sort((a, b) => (summaries.get(b._id)?.lastActivityAt ?? "").localeCompare(summaries.get(a._id)?.lastActivityAt ?? "") || byName(a, b));
-}

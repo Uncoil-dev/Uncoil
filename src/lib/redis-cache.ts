@@ -325,10 +325,10 @@ export async function setStringOnce(key: string, value: string): Promise<string 
 }
 
 /** Sets `key` only if it is not set yet. True when this call claimed it, false when it was already there. Throws without Redis. */
-export async function claimOnce(key: string, ttlSeconds: number): Promise<boolean> {
+export async function claimOnce(key: string, ttlSeconds: number, value = "1"): Promise<boolean> {
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");
-  return (await client.set(key, "1", { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
+  return (await client.set(key, value, { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
 }
 
 /** Gives a key set by `claimOnce` a new expiry; a failure is only logged. */
@@ -339,6 +339,47 @@ export async function extendClaim(key: string, ttlSeconds: number) {
   } catch (error) {
     console.error("Failed to extend Redis claim:", error);
   }
+}
+
+const UPDATE_ATTEMPTS = 20;
+/** The last update of each key in this process. */
+const updating = new Map<string, Promise<void>>();
+
+/**
+ * Replaces a string value with what `change` makes of it, in one step: when another request wrote the key in between,
+ * `change` runs again on the new value. Updates of one key from this process wait for each other, so only other
+ * servers can get in between. Throws without Redis, or when the key stays contended.
+ */
+export async function updateString(key: string, ttlSeconds: number, change: (current: string | null) => string) {
+  // Connecting comes before the queue, so requests don't time out one after another when Redis is down.
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  const previous = updating.get(key);
+  const update = (async () => {
+    await previous?.catch(() => undefined);
+    await compareAndSet(client, key, ttlSeconds, change);
+  })();
+  updating.set(key, update);
+  try {
+    await update;
+  } finally {
+    if (updating.get(key) === update) updating.delete(key);
+  }
+}
+
+async function compareAndSet(client: NonNullable<Awaited<ReturnType<typeof connectRedis>>>, key: string, ttlSeconds: number, change: (current: string | null) => string) {
+  for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
+    const current = await client.get(key);
+    const replaced = await client.eval(
+      `if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+       redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+       return 1`,
+      { keys: [key], arguments: [current ?? "", change(current), String(Math.max(1, Math.floor(ttlSeconds)))] },
+    );
+    if (Number(replaced) === 1) return;
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * 10));
+  }
+  throw new Error("Redis key stayed contended");
 }
 
 /** Drops a key set by `claimOnce`; a failure is only logged. */

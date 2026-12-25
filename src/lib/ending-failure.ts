@@ -38,7 +38,10 @@ export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedR
   // A step whose parent is not stored yet only looks like the root, and a later root that worked means the run went on.
   const endedRun = !root.parentSpanId && !spans.some((span) => !span.parentSpanId && !failedOrTimedOut(span) && byTime(span, root) > 0);
   const raised = spans.filter((span) => !isRoot(span) && failedOrTimedOut(span) && !recovered.has(span.spanId) && sameError(span, root));
-  // The error passes up through each parent; the step furthest down raised it.
+  // The error passes up through each parent; the step furthest down raised it. When several steps failed with much the
+  // same text, the one that shares the most of it is meant.
+  const lengthOf = (span: T) => span.errorMessage?.trim().length ?? 0;
+  const shared = (span: T) => Math.min(lengthOf(span), lengthOf(root));
   const parents = new Set(raised.map((span) => span.parentSpanId));
-  return { step: raised.filter((span) => !parents.has(span.spanId)).sort(byTime).at(-1) ?? root, endedRun };
+  return { step: raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1) ?? root, endedRun };
 }

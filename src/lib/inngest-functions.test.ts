@@ -13,7 +13,7 @@ const stubs: Record<string, string> = {
     sends.sent.push(event);
   } };`,
   "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};
-    export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}" });`,
+    export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}", tags: ["a"] });`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
   "@/lib/project-llm": `export const getProjectLlm = async (_convex, projectId) => projectId === "own-key-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null;`,
   "@/lib/span-pipeline": `
@@ -182,5 +182,5 @@ test("a slim follow-up event is graded on the span text read back from storage",
     globalThis.fetch = realFetch;
     process.env = env;
   }
-  assert.deepEqual({ input: body.input, output: body.output, metadata: body.metadata }, { input: "stored input of s10", output: "stored output", metadata: '{"k":1}' });
+  assert.deepEqual({ input: body.input, output: body.output, metadata: body.metadata, tags: body.tags }, { input: "stored input of s10", output: "stored output", metadata: '{"k":1}', tags: ["a"] });
 });

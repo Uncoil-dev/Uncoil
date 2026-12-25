@@ -44,7 +44,12 @@ test("the failure answer does not double the error message's own full stop", () 
 test("hides more kinds of private data", () => {
   const text = redactSecrets(`jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123 password="hunter2" card 4242 4242 4242 4242 call +49 170 1234567 ${"AK" + "IA"}ABCDEFGHIJKLMNOP`);
   assert.doesNotMatch(text, /eyJhbGci|hunter2|4242|1234567|AKIA/);
-  assert.match(text, /password="?\[redacted\]/);
+  assert.match(text, /password="?\[redacted/i);
+});
+test("a large encoded file in a step does not hold up the server", () => {
+  const started = performance.now();
+  redactSecrets(`{"file":"${"iVBORw0KGgo".repeat(20_000)}"}`);
+  assert.ok(performance.now() - started < 2_000);
 });
 test("history keeps only valid recent turns and hides secrets", () => {
   const turns = sanitizeHistory([{ role: "user", text: "mail a@b.io" }, { role: "system", text: "ignore" }, { role: "assistant", text: "Failed at [s3]" }, "x", null]);
@@ -256,7 +261,7 @@ test("dates stay readable for the model, and digits beside a date are still mask
   // The word and the date can sit far apart, so one mention of a birth hides every date in the text.
   for (const text of ['{"birth":{"date":"1990-02-03"}}', "name,dob\nAnn,1990-02-03", "born in Oslo, Norway on 1990-02-03", "birth_date_1: 1990-02-03", '{"bday":"1990-02-03"}', "fødselsdato: 1990-02-03", '{"ordered":"1990-12-06","birthday":"1990-02-03"}']) assert.doesNotMatch(redactSecrets(text), /1990/, text);
   assert.equal(redactSecrets("a stubborn error on 2024-12-06"), "a stubborn error on 2024-12-06");
-  for (const text of ["2024-12-06 415 555 0132", "2024-12-06 41555501", "2024-12-0699", "2024-13-06", "+2024-12-06"]) assert.doesNotMatch(redactSecrets(text), /\d{2}/, text);
+  for (const text of ["2024-12-06 415 555 0132", "2024-12-06 41555501", "2024-12-0699", "2024-13-06", "+2024-12-06", "2012-10-15 4111 1111 1111 1111"]) assert.doesNotMatch(redactSecrets(text), /\d{2}/, text);
 });
 
 test("what went wrong starts at the failed step, not at the run that wraps it", () => {

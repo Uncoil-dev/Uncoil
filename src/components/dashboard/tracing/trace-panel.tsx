@@ -22,6 +22,7 @@ import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { askAssistant } from "@/lib/assistant-ask";
+import { setOpenRun, type OpenRun } from "@/lib/open-run";
 import { centeredScrollTop, useStepWindow, WINDOW_FROM } from "./step-window";
 import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
@@ -306,10 +307,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const isDemo = projectId === DEMO_PROJECT_ID;
   const [side, setSide] = useState<"step" | "ask">(askQuestion && isDemo ? "ask" : "step");
   const asked = useRef<string | null>(null);
+  const assistantRun = useRef<OpenRun>({ projectId, id: runId, name: summary?.traceName || "Run", failed: Boolean(summary?.errorCount) && !summary?.recovered });
   useEffect(() => {
     if (!askQuestion || isDemo || asked.current === askQuestion) return;
     asked.current = askQuestion;
-    askAssistant(askQuestion);
+    askAssistant(askQuestion, assistantRun.current);
   }, [askQuestion, isDemo]);
 
   useEffect(() => {
@@ -523,6 +525,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 
   const totalMs = Math.max(1, ...tree.roots.map((root) => root.subtreeWallClockDurationMs));
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
+  // Tells the Assistant which run is open, so a chat started here is about this run.
+  const failedStep = firstError && firstReason === "error" ? spanName(firstError) : undefined;
+  const runFailed = Boolean(failedStep) || /^(failed|error|timed_out)$/.test(summary?.status ?? "");
+  useEffect(() => {
+    assistantRun.current = { projectId, id: runId, name, failed: runFailed, failedStep };
+    return isDemo ? undefined : setOpenRun(assistantRun.current);
+  }, [projectId, runId, name, runFailed, failedStep, isDemo]);
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
   const unknownCostSteps = summary?.unknownCostSteps ?? (spans ?? []).filter(unknownCostStep).length;
@@ -581,7 +590,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <h2 title={name} className="min-w-0 flex-1 truncate text-sm font-semibold max-sm:order-4 max-sm:w-full max-sm:flex-none max-sm:whitespace-normal max-sm:break-words max-sm:line-clamp-3">{name}</h2>
         <div ref={actionsBox} className="sm:contents max-sm:order-5 max-sm:flex max-sm:w-full max-sm:flex-wrap max-sm:items-center max-sm:gap-1">
           {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={secondaryButton} onFilter={onFilter} />}
-          <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant())} className="h-7 max-sm:h-10 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
+          <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant(undefined, assistantRun.current))} className="h-7 max-sm:h-10 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
           {/* Scores and share links live in the database, which the public demo project is not part of. */}
           {projectId === DEMO_PROJECT_ID ? null : (
             <>

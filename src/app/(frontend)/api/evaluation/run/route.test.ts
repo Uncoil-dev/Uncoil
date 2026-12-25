@@ -4,8 +4,8 @@ import { NextRequest } from "next/server";
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 
-const ownConnection = vi.hoisted(() => ({ value: null as null | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));
-vi.mock("@/lib/project-llm", async (load) => ({ ...(await load<typeof import("@/lib/project-llm")>()), getProjectLlm: async () => ownConnection.value }));
+const ownConnection = vi.hoisted(() => ({ offline: false, value: null as null | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));
+vi.mock("@/lib/project-llm", async (load) => ({ ...(await load<typeof import("@/lib/project-llm")>()), getProjectLlm: async () => { if (ownConnection.offline) throw new Error("offline"); return ownConnection.value; } }));
 
 const { POST } = await import("./route");
 
@@ -40,7 +40,7 @@ describe("POST /api/evaluation/run", () => {
     }));
     const mutation = vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => true);
     getAuthedConvexClient.mockResolvedValueOnce({ mutation, query: vi.fn(async () => ({
-      job: { prompt: "Be kind" },
+      job: { status: "queued", prompt: "Be kind" },
       items: [{ _id: "i1", input: "Hi" }],
       evaluators: [{ evaluator: { _id: "e1", type: "llm_judge", name: "Polite", criteria: "Answer is polite" }, version: { _id: "v1", config: { scoreType: "numeric" } } }],
     })) });
@@ -56,11 +56,28 @@ describe("POST /api/evaluation/run", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const model = vi.fn();
     vi.stubGlobal("fetch", model);
-    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async (_name: unknown, args: object) => ("jobId" in args ? { job: { prompt: "Say hi" }, items: [{ _id: "i1", input: "hi" }], evaluators: [] } : access)), mutation: vi.fn(async () => { throw new Error("refused"); }) });
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async (_name: unknown, args: object) => ("jobId" in args ? { job: { status: "queued", prompt: "Say hi" }, items: [{ _id: "i1", input: "hi" }], evaluators: [] } : access)), mutation: vi.fn(async () => { throw new Error("refused"); }) });
     const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     expect(response.status).toBe(status);
     expect(model).not.toHaveBeenCalled();
+  });
+
+  it("leaves a test set alone that already ran", async () => {
+    const mutation = vi.fn();
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ job: { status: "completed", prompt: "Say hi" }, items: [], evaluators: [] })), mutation });
+    expect((await post(JSON.stringify({ projectId: "p1", jobId: "j1" }))).status).toBe(409);
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it.each([[422, undefined, false], [502, "Say hi", true]])("marks a test set failed that can't run, and answers %s", async (status, prompt, offline) => {
+    const mutation = vi.fn<(...args: unknown[]) => Promise<null>>(async () => null);
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ job: { status: "queued", prompt }, items: [{ _id: "i1", input: "hi" }], evaluators: [] })), mutation });
+    ownConnection.offline = offline;
+    const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
+    ownConnection.offline = false;
+    expect(response.status).toBe(status);
+    expect(mutation.mock.calls.at(-1)?.[1]).toEqual({ projectId: "p1", jobId: "j1", status: "failed", error: (await response.json()).error });
   });
 });

@@ -20,6 +20,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - The onboarding setup guide now offers "Change one line" first, with copy-paste OpenAI and Anthropic snippets (TypeScript and Python) that point your client at the AI gateway. Every call then shows up as a trace with its model, tokens and cost.
 - The failure email now shows why the run failed and what to change, when the error matches a common cause such as a rate limit, a timeout or a missing key.
 - The Assistant now reads the run open on screen and answers about its steps. With a run open, it uses the project's own model connection when there is one, or one of the day's AI checks otherwise, and it only answers questions about Uncoil and your agents.
+- Ask AI on a run now starts a chat about that run. The chat names the run and the step that failed, offers questions about the failure, and keeps to that run when you open another one. It only reads: text inside a run can no longer lead the Assistant to suggest an action or open a page.
 - The Ask AI button on a trace now opens the Assistant with that run in view, so run questions and project questions share one chat history. "Ask AI about this" on an error group does the same. The public demo keeps its built-in run answers.
 - The project home answers "is my agent OK?" first: one sentence on what failed and the shared cause (with a button that opens those runs), a strip of runs over time, four numbers (runs, failed, spend, slowest 5%), what broke with users hit, agents, and where the money went by model. Two more looks sit one click away and the page remembers your pick: a run wall (a square per run, failed ones red, each day opens its runs) and a worst-first to-do list. The old eight tiles, empty charts and runs table are gone; Tracing still has every run.
 - The projects overview has a "Needs attention" list: open failed-run, cost and slow-run alerts from all your projects, newest first, each linking to the exact run.
@@ -109,6 +110,9 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Fixes
 - Deleting one session's data by its session id works. It answered with an error and deleted nothing.
+- Upgrading while the daily clean-up runs no longer risks losing older runs and steps.
+- A quality monitor with a "group by" choice now measures each environment, model, prompt version or tag apart, and its alert names the one that dropped. Before, the choice was saved but did nothing. Each group needs its own minimum number of scores before it can alert. New monitors start with all scores together.
+- A test set that can't start, or that was cut off halfway by a server restart, now shows as failed. Before, it stayed "queued" or "running" forever.
 - Analytics tags now follow the type of page. The dashboard and shared run pages load without Google Tag Manager, and sign-in, setup, checkout and free tool pages count visits and sign-up steps only.
 - Of the page's address, the bot check on sign-in now receives only our site and the name of the page, such as `/sign-in`. Signing in, invitations, password resets and terminal sign-in work as before.
 - The fix prompt you copy from a failed run now has the steps before the failure with short inputs and outputs, and the request in the user's own words. It no longer shows the agent's name as the request or says the Uncoil tools return every step.

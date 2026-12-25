@@ -28,7 +28,7 @@ async function projectModel(projectId: Id<"projects">, secret: string): Promise<
   const connection = await getConvexClient().query(api.topics.jobGetConnection, { jobSecret: secret, projectId });
   if (!connection) return undefined;
   // Checked again at use time: the stored address may predate the current rules.
-  const address = checkBaseUrl(connection.baseUrl);
+  const address = checkBaseUrl(connection.baseUrl, true);
   if (!address.ok) return undefined;
   const apiKey = await decryptIntegrationSecret(connection.ciphertext, key, projectId, true);
   return async (prompt) => {

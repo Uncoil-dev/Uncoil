@@ -704,14 +704,14 @@ export const persistExecutionResult = internalMutation({
     latencyMs: v.optional(v.number()),
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
-    dedupeKey: v.string(),
+    dedupeKey: v.optional(v.string()), // left out when nothing was graded, so the step can be graded later
     // What the graded step was sent with, for monitors that measure by it. The run's own values are used when left out.
     environment: v.optional(v.string()),
     modelId: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
   },
   handler: async (ctx, { environment, modelId, tags, ...args }) => {
-    const duplicate = await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first();
+    const duplicate = args.dedupeKey && await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first();
     if (duplicate) return { resultId: duplicate._id };
     const now = Date.now();
     const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", args.projectId).eq("runId", args.traceId)).first();
@@ -721,7 +721,8 @@ export const persistExecutionResult = internalMutation({
     const job = await ctx.db.get(args.jobId);
     if (job) await ctx.db.patch(args.jobId, { itemCount: Math.max(job.itemCount, job.completedCount + 1), completedCount: job.completedCount + 1, failedCount: job.failedCount + (args.status === "failed" || args.status === "error" ? 1 : 0), status: "completed", completedAt: now });
     const evaluator = await ctx.db.get(args.evaluatorId);
-    await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, name: evaluator?.name ?? "evaluation", value: args.value, dataType: args.dataType, source: evaluator?.type === "llm_judge" ? "llm" : "code", comment: args.explanation?.slice(0, 4000), createdBy: "system", createdAt: now });
+    // A skipped check says nothing about the run, so it leaves no score.
+    if (args.status !== "skipped") await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, name: evaluator?.name ?? "evaluation", value: args.value, dataType: args.dataType, source: evaluator?.type === "llm_judge" ? "llm" : "code", comment: args.explanation?.slice(0, 4000), createdBy: "system", createdAt: now });
     if (args.status === "failed" || args.status === "error") {
       const existingAnnotation = await ctx.db.query("annotations").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", args.projectId).eq("traceId", args.traceId)).first();
       if (!existingAnnotation) await ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, status: "queued", label: evaluator?.name ?? "evaluation_failure", notes: args.explanation?.slice(0, 2000) || args.error?.slice(0, 2000), createdBy: "system", createdAt: now, queuedAt: now });

@@ -4,8 +4,8 @@ import { NextRequest } from "next/server";
 const getAuthedConvexClient = vi.fn();
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 
-const ownConnection = vi.hoisted(() => ({ offline: false, value: null as null | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));
-vi.mock("@/lib/project-llm", async (load) => ({ ...(await load<typeof import("@/lib/project-llm")>()), getProjectLlm: async () => { if (ownConnection.offline) throw new Error("offline"); return ownConnection.value; } }));
+const ownConnection = vi.hoisted(() => ({ value: null as null | Error | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));
+vi.mock("@/lib/project-llm", async (load) => ({ ...(await load<typeof import("@/lib/project-llm")>()), getProjectLlm: async () => { if (ownConnection.value instanceof Error) throw ownConnection.value; return ownConnection.value; } }));
 
 const { POST } = await import("./route");
 
@@ -71,12 +71,12 @@ describe("POST /api/evaluation/run", () => {
     expect(mutation).not.toHaveBeenCalled();
   });
 
-  it.each([[422, undefined, false], [502, "Say hi", true]])("marks a test set failed that can't run, and answers %s", async (status, prompt, offline) => {
+  it.each([[422, undefined, false], [409, "Say hi", true]])("marks a test set failed that can't run, and answers %s", async (status, prompt, offline) => {
     const mutation = vi.fn<(...args: unknown[]) => Promise<null>>(async () => null);
     getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ job: { status: "queued", prompt }, items: [{ _id: "i1", input: "hi" }], evaluators: [] })), mutation });
-    ownConnection.offline = offline;
+    if (offline) ownConnection.value = new Error("This project's key can't be opened");
     const response = await post(JSON.stringify({ projectId: "p1", jobId: "j1" }));
-    ownConnection.offline = false;
+    ownConnection.value = null;
     expect(response.status).toBe(status);
     expect(mutation.mock.calls.at(-1)?.[1]).toEqual({ projectId: "p1", jobId: "j1", status: "failed", error: (await response.json()).error });
   });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PROVIDER_PRESETS, checkBaseUrl, connectionModel, jsonAnswer, lastFour, liveModel, ownChatBody, ownConnectionModel, presetFor } from "./llm-providers.ts";
+import { PROVIDER_PRESETS, checkBaseUrl, jsonAnswer, lastFour, connectionModel, liveModel, ownChatBody, ownConnectionModel, presetFor, switchedOffNotice } from "./llm-providers.ts";
 
 test("presetFor returns the matching preset for every known id", () => {
   for (const preset of PROVIDER_PRESETS) assert.equal(presetFor(preset.id), preset);
@@ -111,4 +111,19 @@ test("jsonAnswer reads JSON with or without text around it", () => {
   assert.deepEqual(jsonAnswer('Here it is:\n```json\n{"score":0.5,"explanation":"uses {id}"}\n```'), { score: 0.5, explanation: "uses {id}" });
   assert.deepEqual(jsonAnswer(undefined), {});
   assert.throws(() => jsonAnswer("I can't grade this."));
+});
+
+test("a typed address can't reach something internal by another name", () => {
+  for (const host of ["localhost.", "db.internal.", "printer.lan", "app.corp", "10.0.0.5.nip.io", "models.203.0.113.9.sslip.io", "localtest.me", "x.lvh.me"]) assert.equal(checkBaseUrl(`https://${host}/v1`).ok, false, host);
+});
+
+test("a saved connection on a wildcard DNS name keeps working only while it spells out one public address", () => {
+  for (const host of ["models.203.0.113.9.sslip.io", "llm-203-0-113-9.nip.io", "api.example.com."]) assert.equal(checkBaseUrl(`https://${host}/v1`, true).ok, true, host);
+  for (const host of ["10.0.0.5.nip.io", "app.192-168-1-4.sslip.io", "8.8.8.8.127.0.0.1.nip.io", "7f000001.nip.io", "010.0.0.5.nip.io", "localtest.me", "box.traefik.me"]) assert.equal(checkBaseUrl(`https://${host}/v1`, true).ok, false, host);
+});
+
+test("an experiment's old model is named before and after the switch-off", () => {
+  assert.match(switchedOffNotice("gpt-4o-2024-08-06", Date.UTC(2026, 11, 23)) ?? "", /switches off gpt-4o-2024-08-06 on January 14, 2027.*gpt-6-luna/);
+  assert.match(switchedOffNotice("openai/gpt-4.1-2025-04-14", Date.UTC(2027, 0, 15)) ?? "", /switched off.*openai\/gpt-6-luna/);
+  assert.equal(switchedOffNotice("gpt-6-luna"), null);
 });

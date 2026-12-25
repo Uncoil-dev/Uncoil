@@ -18,7 +18,7 @@ const faqs: Faq[] = [
   { q: "Is my text sent anywhere?", a: "No. Everything runs in your browser. Nothing you paste is uploaded or saved." },
   { q: "Why does the same email get the same label?", a: "So the safe copy still makes sense. If jane@acme.io shows up three times, all three become [EMAIL_1], and a second address becomes [EMAIL_2]. You can still follow who did what without seeing who it was." },
   { q: "Will it flag normal trace data?", a: "It is built not to. Run ids, trace ids, commit hashes, timestamps, token counts, version numbers and localhost addresses are left alone, and card numbers must pass the checksum card networks use." },
-  { q: "How do I keep this data out of my traces for good?", a: "Uncoil's SDK masks emails, card numbers, many phone number formats and common key formats inside your app before a trace is sent. Add your own patterns for anything else." },
+  { q: "How do I keep this data out of my traces for good?", a: "Uncoil's SDK masks emails, card numbers, many phone number formats and common key formats in prompts and answers, inside your app, before a trace is sent. Add your own patterns for anything else." },
 ];
 
 export default function Page() {

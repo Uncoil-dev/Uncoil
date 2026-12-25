@@ -35,7 +35,7 @@ export const tools: readonly ToolEntry[] = [
     description: "Uncoil's free scrubber finds API keys, passwords, tokens, emails, phone numbers, card numbers and IP addresses in a prompt, trace or log. Runs in your browser.",
     blurb: "Paste a log. Find leaked keys and personal data, and get a safe copy to share.",
     group: "Debug",
-    trackLine: "This cleans one paste. Uncoil's SDK masks emails, card numbers and common key formats inside your app before a trace is sent.",
+    trackLine: "This cleans one paste. Uncoil's SDK masks emails, card numbers and common key formats in prompts and answers before a trace leaves your app.",
   },
   {
     slug: "token-counter",

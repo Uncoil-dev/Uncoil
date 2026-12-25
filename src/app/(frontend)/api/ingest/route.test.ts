@@ -39,6 +39,7 @@ vi.mock("@/lib/redis-cache", () => ({
 import { shareRunCost } from "@/lib/redis-cache";
 vi.mock("@/lib/ingest-cache", () => ({
   apiKeyProjectCache: new Map(),
+  pausedKeyCache: new Map(),
   noEvaluatorsCache: state.noEvaluators,
   cachedProjectForKey: vi.fn(async () => state.project),
 }));
@@ -425,4 +426,16 @@ it("hides a password in the error message and stack trace, unless the project tu
     const stored = redactionEnabled ? "could not reach postgres://[REDACTED_USERINFO]@db:5432/app" : errorMessage;
     expect(event).toMatchObject({ errorType: stored, errorMessage: stored, stackTrace: `Error: ${stored}` });
   }
+});
+
+it("hides a named secret in an error and in the step's data, and keeps the order number", async () => {
+  const madeUp = "Vk3mirror" + "Canary81";
+  const text = `login failed for order 1766412345: {"password":"${madeUp}"}`;
+  state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
+  state.quota = { allowed: true, remaining: 5, retryAfterSeconds: 42 };
+  state.seen.clear();
+  await call(JSON.stringify({ ...span, spanType: "error", errorType: "LoginError", errorMessage: text, stackTrace: text, input: { args: JSON.stringify({ password: madeUp }) }, metadata: { credentials: { user: madeUp } } }));
+  const event = vi.mocked(persistSpan).mock.calls.at(-1)![0];
+  expect(event).toMatchObject({ errorType: "LoginError", errorMessage: 'login failed for order 1766412345: {"password":"[REDACTED_SECRET]"}', metadata: { credentials: "[REDACTED_SECRET]" } });
+  expect(JSON.stringify(event)).not.toContain(madeUp);
 });

@@ -209,3 +209,15 @@ export function renderAlertEmail(args: { projectName: string; projectId: string;
   const text = `An alert fired in "${project}".\n\n${args.message}${first ? `\n\nRun behind it: ${short(first.runId)}: ${first.about}` : ""}\n\n${main.label}: ${main.url}${others.length ? `\n\nAlso behind this alert:\n${others.map((run) => `${run.about}\n${run.url}`).join("\n")}` : ""}${first ? `\n\n${all.label}: ${all.url}` : ""}\n\n${why} Change or pause it: ${alerts}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: `Uncoil alert: ${args.ruleName} in ${project}`, html, text };
 }
+
+/** Tells the project owner their Free key was paused for sending too much. Sent once per pause. */
+export function renderKeyPausedEmail(args: { projectName: string; projectId: string; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
+  const why = "It kept sending far more than the Free plan's 300 calls a minute, so new runs are not saved while it is paused. The runs you already have are safe. Agents that use the SDK keep running, but model calls sent through the Uncoil gateway are refused until the key is back on.";
+  const next = "Look for a loop, or lower the sample rate. Then turn the same key back on from the API keys page. If the traffic was not yours, make a new key there instead.";
+  const content = `${button("Open the API keys page", keys)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${next}</p>${signoff()}`;
+  const html = shell({ tag: "Key paused", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your API key ${mark("is paused.")}`, intro: `We paused the API key of <strong>${escapeHtml(project)}</strong>. ${why}`, content, footer: `You get this once each time a key is paused. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `We paused the API key of "${project}". ${why}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil: the API key of ${project} is paused`, html, text };
+}

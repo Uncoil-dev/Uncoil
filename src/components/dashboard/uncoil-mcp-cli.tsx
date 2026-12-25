@@ -109,7 +109,7 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
             </div>
           ))}
         </div>
-        {project && project.apiKeyStatus && project.apiKeyStatus !== "active" ? <p className="mt-3 font-mono text-[11px] text-[#ff9d9d]">This project&apos;s key is {project.apiKeyStatus}. Make a new one in the API Keys tab.</p> : null}
+        {project && project.apiKeyStatus && project.apiKeyStatus !== "active" ? <p className="mt-3 font-mono text-[11px] text-[#ff9d9d]">This project&apos;s key is {project.apiKeyStatus}. {project.apiKeyStatus === "paused" ? "Turn it back on in the API Keys tab." : "Make a new one in the API Keys tab."}</p> : null}
       </section>
 
       {steps.map((step) => (

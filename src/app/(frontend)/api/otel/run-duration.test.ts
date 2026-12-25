@@ -15,6 +15,7 @@ vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: async () => null
 vi.mock("@/lib/redis-cache", () => ({
   consumeRateLimit: async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 }),
   claimOnce: async () => true, extendClaim: async () => undefined, releaseClaim: async () => undefined,
+  getStrings: async (keys: string[]) => keys.map(() => null), setStrings: async () => undefined,
 }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";

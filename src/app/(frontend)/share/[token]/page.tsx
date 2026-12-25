@@ -7,11 +7,24 @@ import { costText, unknownCostStep } from "@/components/dashboard/tracing/format
 import { formatCurrency } from "@/lib/utils";
 import { redactForShare } from "@/lib/redaction";
 import { isFailed } from "@/lib/trace-diff";
+import { AGENT_REPLY, CALLER, spokenLines } from "@/lib/voice-calls/spoken";
 import { getSpansForRun } from "@/lib/tinybird";
 import { SharedTraceView, type SharedSpan } from "@/components/share/shared-trace-view";
 
 export const dynamic = "force-dynamic";
 const MAX_SPANS = 500;
+
+/** Our SDKs write the amounts into the error when a spend limit stops a run, so a link without cost drops them there. */
+function withoutAmounts(text: string) {
+  if (!/Uncoil guard stopped the run|cost ceiling[^:.]{0,20} reached/i.test(text)) return text;
+  return text.replace(/\$\s?\d(?:[\d.,]*\d)?(?:e[+-]?\d+)?/gi, "[hidden]").replace(/\b\d(?:[\d.,]*\d)?(?:e[+-]?\d+)?(?= tokens\b)/gi, "[hidden]");
+}
+
+/** A step's own name is the customer's text, so it is cleaned, and left out of links that hide text unless it is one of ours. */
+function stepName(name: string | undefined, hideContent: boolean) {
+  if (hideContent) return name === AGENT_REPLY || name === CALLER ? name : "";
+  return redactForShare(name ?? "");
+}
 
 async function resolveToken(token: string) {
   const url = process.env.NEXT_PUBLIC_CONVEX_URL;
@@ -28,8 +41,8 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
   if (!shared) return { title: "Shared run", robots };
   const failed = shared.status === "failed";
   const steps = `${shared.spanCount} step${shared.spanCount === 1 ? "" : "s"}`;
-  const cost = costText(shared.totalCostUsd, shared.unknownCostSteps, formatCurrency);
-  const title = `${failed ? "Failed agent run" : "Agent run"} · ${steps} · ${cost}`;
+  const cost = shared.totalCostUsd === null ? "" : ` · ${costText(shared.totalCostUsd, shared.unknownCostSteps, formatCurrency)}`;
+  const title = `${failed ? "Failed agent run" : "Agent run"} · ${steps}${cost}`;
   const description = `A read-only trace shared from Uncoil${shared.primaryModel ? `, main model ${shared.primaryModel}` : ""}. Open it to see every step, input and output.`;
   const image = ogImageUrl({ title, kicker: failed ? "Shared run · failed" : "Shared run", sub: shared.primaryModel ?? "See every step of this agent run", kind: "page" });
   return {
@@ -48,6 +61,13 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
 
   // Links made with "hide inputs and outputs" show timing, cost and structure only; the text never leaves the server.
   const hideContent = shared.hideContent === true;
+  // Token counts go with the cost, because the one can be worked out from the other.
+  const hideCost = shared.totalCostUsd === null;
+  const shown = (text: string | undefined) => {
+    if (hideContent) return "";
+    const clean = redactForShare(text ?? "");
+    return hideCost ? withoutAmounts(clean) : clean;
+  };
   let spans: SharedSpan[] = [];
   let unavailable = false;
   // The steps also carry the mark for runs saved before the run summary counted it.
@@ -56,21 +76,26 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
     const rows = await getSpansForRun(shared.runId, shared.projectId);
     unknownCostSteps = Math.max(unknownCostSteps, rows.filter(unknownCostStep).length);
     // Only what is needed to read the trace. User ids, sessions, metadata and stack traces stay private.
-    spans = rows.slice(0, MAX_SPANS).map((span) => ({
-      spanId: span.spanId,
-      parentSpanId: span.parentSpanId || "",
-      spanType: span.spanType,
-      failed: isFailed(span),
-      label: span.modelId || span.toolName || span.spanType,
-      input: hideContent ? "" : redactForShare(span.input ?? ""),
-      output: hideContent ? "" : redactForShare(span.output ?? ""),
-      latencyMs: Number(span.latencyMs) || 0,
-      cost: costText(span.costUsd, Number(unknownCostStep(span)), formatCurrency),
-      inputTokens: Number(span.inputTokens) || 0,
-      outputTokens: Number(span.outputTokens) || 0,
-      errorMessage: hideContent ? "" : redactForShare(span.errorMessage ?? ""),
-      createdAt: span.createdAt,
-    }));
+    spans = rows.slice(0, MAX_SPANS).map((span) => {
+      const input = shown(span.input);
+      const output = shown(span.output);
+      return {
+        spanId: span.spanId,
+        parentSpanId: span.parentSpanId || "",
+        spanType: span.spanType,
+        failed: isFailed(span),
+        label: span.modelId || span.toolName || stepName(span.traceName, hideContent) || span.spanType,
+        spoken: spokenLines({ ...span, input, output }),
+        input,
+        output,
+        latencyMs: Number(span.latencyMs) || 0,
+        cost: hideCost ? "" : costText(span.costUsd, Number(unknownCostStep(span)), formatCurrency),
+        inputTokens: hideCost ? 0 : Number(span.inputTokens) || 0,
+        outputTokens: hideCost ? 0 : Number(span.outputTokens) || 0,
+        errorMessage: shown(span.errorMessage),
+        createdAt: span.createdAt,
+      };
+    });
   } catch {
     unavailable = true;
   }
@@ -81,7 +106,7 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
         runId: shared.runId,
         status: shared.status,
         spanCount: shared.spanCount,
-        totalCost: costText(shared.totalCostUsd, unknownCostSteps, formatCurrency),
+        totalCost: shared.totalCostUsd === null ? "" : costText(shared.totalCostUsd, unknownCostSteps, formatCurrency),
         startedAt: shared.startedAt,
         finishedAt: shared.finishedAt ?? null,
         primaryModel: shared.primaryModel ?? null,

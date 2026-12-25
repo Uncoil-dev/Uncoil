@@ -44,7 +44,7 @@ export function SharedLinksPanel({ projectId }: { projectId: string }) {
               <span className="truncate">{link.runId}</span>
               <span className="text-[#8B93A1]">
                 {link.expiresAt ? `expires ${new Date(link.expiresAt).toLocaleDateString()}` : "never expires"}
-                {link.hideContent ? " · inputs hidden" : ""}
+                {link.hideContent ? " · inputs hidden" : ""}{link.hideCost ? " · cost hidden" : ""}
               </span>
             </li>
           ))}

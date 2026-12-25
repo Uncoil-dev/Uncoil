@@ -216,13 +216,16 @@ def test_string_option_is_parsed_like_the_env_var(requests_sent, value):
     assert SECRET not in json.dumps(sent) and sent[0]["metadata"]["contentRecorded"] is False
 
 
-def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent):
+@pytest.mark.parametrize("fn", [lambda text: 1 / 0, lambda text: None], ids=["raises", "returns nothing"])
+def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent, fn):
     errors = []
-    client = make(redact={"fn": lambda text: 1 / 0}, on_error=errors.append)
+    client = make(redact={"fn": fn}, on_error=errors.append)
     uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client, input_tokens=4)
+    client.feedback("t1", SECRET, comment=SECRET)
     sent = spans(requests_sent, client)
-    assert SECRET not in json.dumps(sent) and sent[0]["inputTokens"] == 4
-    assert sent[0]["metadata"]["contentRecorded"] is False
+    assert sent[0]["inputTokens"] == 4 and sent[0]["metadata"]["contentRecorded"] is False
+    assert [body["value"] for url, body in requests_sent if url.endswith("/api/feedback")] == ["[not recorded]"]
+    assert SECRET not in json.dumps(requests_sent)
     assert [e.code for e in errors] == ["redact_failed"]
 
 

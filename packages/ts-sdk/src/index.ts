@@ -1,7 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
-import { mapToolArguments, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
 import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
@@ -694,17 +694,25 @@ export class UncoilClient {
     }
   }
 
+  /** Text cleaned of secrets, cut to size and passed through the caller's own redaction. `cleaned` text skips the first two. */
+  private mask(value: unknown, cleaned = false): string {
+    const text = cleaned && typeof value === 'string' ? value : payload(value);
+    const masked = this.redactor && text ? this.redactor(text) : text;
+    if (typeof masked !== 'string') throw new TypeError("redact did not return a string");
+    return masked;
+  }
+
+  private reportRedactFailed(error: unknown, what: "span" | "feedback") {
+    this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this ${what} was sent without its content.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+  }
+
   /**
    * The step as the settings in force allow it to be sent. New steps go through here, and so do `saved` ones, which an earlier
-   * run left on disk: that run may have had other settings. Their text was cleaned and cut to size then, so it only gets the
-   * caller's own redaction.
+   * run left on disk: that run may have had other settings. Their text was cleaned and cut to size then.
    */
   private allowed<T extends SpanData>(span: T, saved = false): T {
     if (!this.captureContent) return stripSpanContent(span);
-    const mask = (value: unknown) => {
-      const text = saved && typeof value === 'string' ? value : payload(value);
-      return this.redactor && text ? this.redactor(text) : text;
-    };
+    const mask = (value: unknown) => this.mask(value, saved);
     try {
       const scan = extractImages(span.input, { keep: this.captureImages });
       const given = Array.isArray(span.attachments) ? span.attachments : [];
@@ -722,7 +730,7 @@ export class UncoilClient {
       };
     } catch (error) {
       // A failing redaction hook must not break the caller's agent or let unredacted text through.
-      this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this span was sent without its content.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+      this.reportRedactFailed(error, "span");
       return stripSpanContent(span);
     }
   }
@@ -1044,8 +1052,15 @@ export class UncoilClient {
     return false;
   }
 
-  private feedbackBody<T extends object>(body: T): T {
-    return this.captureContent ? body : stripFeedbackContent(body);
+  /** The feedback or score as the settings in force allow it to be sent. */
+  private feedbackBody(body: Record<string, unknown>): Record<string, unknown> {
+    if (!this.captureContent) return stripFeedbackContent(body);
+    try {
+      return maskFeedbackContent(body, (text) => this.mask(text));
+    } catch (error) {
+      this.reportRedactFailed(error, "feedback");
+      return stripFeedbackContent(body);
+    }
   }
 
   /** Feedback needs a project id; say so once instead of silently dropping it. */

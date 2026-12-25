@@ -102,6 +102,20 @@ export function withErrorCode(metadata: Record<string, unknown> | undefined, err
 }
 
 const FEEDBACK_KEYS = ["projectId", "traceId", "spanId", "kind", "name", "value", "dataType", "endUserId", "dedupeKey"];
+const NOT_RECORDED = "[not recorded]";
+
+/** Return the feedback with `mask` applied to its text. A category is a name the caller picked, so it stays as it is. */
+export function maskFeedbackContent(body: Record<string, unknown>, mask: (text: string) => string): Record<string, unknown> {
+  const copy = { ...body };
+  for (const key of ["value", "reason", "comment"]) {
+    const text = copy[key];
+    if (typeof text !== "string" || (key === "value" && copy.dataType === "categorical")) continue;
+    copy[key] = mask(text);
+    // The server refuses an empty value, which would lose the feedback.
+    if (key === "value" && text && !copy[key]) copy[key] = NOT_RECORDED;
+  }
+  return copy;
+}
 
 /**
  * Keep only the known content-free feedback fields, so any text field added later is left out by default.
@@ -111,6 +125,6 @@ export function stripFeedbackContent<T extends object>(body: T): T {
   const source = body as Record<string, unknown>;
   const copy: Record<string, unknown> = {};
   for (const key of FEEDBACK_KEYS) if (key in source) copy[key] = source[key];
-  if (typeof copy.value === "string" && copy.dataType !== "categorical") copy.value = "[not recorded]";
+  if (typeof copy.value === "string" && copy.dataType !== "categorical") copy.value = NOT_RECORDED;
   return copy as unknown as T;
 }

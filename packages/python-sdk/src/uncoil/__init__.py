@@ -45,7 +45,7 @@ except ImportError:
 import requests as _requests_fallback
 
 from .images import extract_images, hide_image_data, without_images, without_image_data
-from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
+from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
@@ -1047,16 +1047,25 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
+    def _mask(self, value: Any, cleaned: bool = False) -> str:
+        """Text cleaned of secrets, cut to size and passed through the caller's own redaction. ``cleaned`` text skips the first two."""
+        text = value if cleaned and isinstance(value, str) else _payload(value)
+        masked = self._redactor(text) if self._redactor and text else text
+        if not isinstance(masked, str):
+            raise TypeError("redact did not return a string")
+        return masked
+
+    def _report_redact_failed(self, error: Exception, what: str):
+        self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this {what} was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
+
     def _allowed(self, span: Dict[str, Any], saved: bool = False) -> Dict[str, Any]:
         """The step as the settings in force allow it to be sent. New steps go through here, and so do ``saved`` ones, which an
-        earlier run left on disk: that run may have had other settings. Their text was cleaned and cut to size then, so it only
-        gets the caller's own redaction."""
+        earlier run left on disk: that run may have had other settings. Their text was cleaned and cut to size then."""
         if not self.capture_content:
             return strip_span_content(span)
 
         def mask(value: Any) -> str:
-            text = value if saved and isinstance(value, str) else _payload(value)
-            return self._redactor(text) if self._redactor and text else text
+            return self._mask(value, saved)
 
         allowed = dict(span)
         try:
@@ -1076,7 +1085,7 @@ class UncoilClient:
             return allowed
         except Exception as error:
             # A failing redaction hook must not break the caller's agent or let unredacted text through.
-            self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this span was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
+            self._report_redact_failed(error, "span")
             return strip_span_content(span)
 
     def _ingest_alone(self, span: Dict[str, Any]):
@@ -1190,6 +1199,16 @@ class UncoilClient:
                 return fallback
             raise
 
+    def _allowed_feedback(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """The feedback or score as the settings in force allow it to be sent."""
+        if not self.capture_content:
+            return strip_feedback_content(payload)
+        try:
+            return mask_feedback_content(payload, self._mask)
+        except Exception as error:
+            self._report_redact_failed(error, "feedback")
+            return strip_feedback_content(payload)
+
     def _send_feedback(self, payload: Dict[str, Any]):
         if not self.api_key:
             return
@@ -1200,8 +1219,7 @@ class UncoilClient:
         if isinstance(value, float) and not math.isfinite(value):
             self._report(UncoilError("bad_score_value", f"The value {value!r} is not a valid number, so this feedback or score was not sent.", "Pass a finite number, a boolean or a string."))
             return
-        if not self.capture_content:
-            payload = strip_feedback_content(payload)
+        payload = self._allowed_feedback(payload)
         signal = "score" if "name" in payload else "feedback"
         body = {k: v for k, v in payload.items() if v is not None}
         key = _signals.scope(self.host, self.project_id, self.api_key, payload.get("traceId"))

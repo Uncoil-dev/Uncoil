@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./functions";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
+import { projectForKeyHash } from "./projectApiKeys";
 
 /**
  * Fix notes: a short note saying how a failure was fixed, stored under the failure's fingerprint so the
@@ -16,7 +17,7 @@ export const MAX_PER_PROJECT = 2000;
 export const MAX_PER_FINGERPRINT = 20;
 
 async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
-  const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+  const project = await projectForKeyHash(ctx, apiKeyHash);
   return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 

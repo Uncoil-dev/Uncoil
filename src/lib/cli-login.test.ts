@@ -19,7 +19,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { hashDeviceCode, newDeviceCode, isDeviceCode, requestIp, requestOrigin } = await import("./cli-login.ts");
-const { approvalErrorMessage, canApproveTerminalLogin, startingTerminalChoice, terminalLoginSummary } = await import("./cli-login-selection.ts");
+const { approvalErrorMessage, startingTerminalChoice, terminalLoginSummary } = await import("./cli-login-selection.ts");
 const { ConvexError } = await import("convex/values");
 
 function fakeRequest(headers: Record<string, string>, nextUrl = { host: "app.example.com", protocol: "https:" }) {
@@ -49,23 +49,11 @@ test("isDeviceCode rejects non-strings, empty, wrong length and bad characters",
   assert.equal(isDeviceCode("a".repeat(42) + "\n"), false);
 });
 
-test("terminal login requires an explicit destination", () => {
-  assert.equal(canApproveTerminalLogin(null, false, false), false);
-  assert.equal(canApproveTerminalLogin("", false, false), false);
-  assert.equal(canApproveTerminalLogin("project-id", false, false), true);
-  assert.equal(canApproveTerminalLogin("new", false, false), true);
-});
-
 test("a terminal that named a new project starts on it, and a pick by the person wins", () => {
   assert.equal(startingTerminalChoice(null, "my-agent", "new"), "new");
   assert.equal(startingTerminalChoice(null, "  ", "new"), null);
   assert.equal(startingTerminalChoice(null, null, "new"), null);
   assert.equal(startingTerminalChoice("project-id", "my-agent", "new"), "project-id");
-});
-
-test("terminal login requires confirmation before replacing an active key", () => {
-  assert.equal(canApproveTerminalLogin("project-id", true, false), false);
-  assert.equal(canApproveTerminalLogin("project-id", true, true), true);
 });
 
 test("hashDeviceCode is deterministic hex sha256 and differs from the input", () => {
@@ -113,14 +101,12 @@ test("a failed terminal approval says what failed, what to do, and which code to
   assert.match(approvalErrorMessage(new Error("[CONVEX A(deviceLogins:approve)] Server Error")), /no key was made.*\(code: unknown\)/);
 });
 
-test("terminalLoginSummary names the project in the button and says what happens to its key", () => {
+test("terminalLoginSummary names the project in the button and says its other keys keep working", () => {
   assert.deepEqual(terminalLoginSummary({ kind: "none" }), { button: "Choose a project first", steps: [] });
-  const existing = terminalLoginSummary({ kind: "existing", name: "Support bot", replacesKey: true });
+  const existing = terminalLoginSummary({ kind: "existing", name: "Support bot" });
   assert.equal(existing.button, "Connect to Support bot");
-  assert.ok(existing.steps.includes("The old key stops working."));
-  assert.ok(!terminalLoginSummary({ kind: "existing", name: "Support bot", replacesKey: false }).steps.includes("The old key stops working."));
+  assert.ok(existing.steps.includes("Keys the project already has keep working."));
   const created = terminalLoginSummary({ kind: "new", name: "Billing agent" });
   assert.equal(created.button, "Create Billing agent and connect");
-  assert.ok(!created.steps.includes("The old key stops working."));
   assert.ok(created.steps.at(-1)?.includes("only to your terminal"));
 });

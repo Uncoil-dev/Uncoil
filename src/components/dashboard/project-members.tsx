@@ -11,6 +11,7 @@ import { authClient } from "@/lib/auth-client";
 import { seatCounterLabel } from "@/lib/plan-limits";
 import { workspaceSlug } from "@/lib/workspace-slug";
 import { api } from "../../../convex/_generated/api";
+import { RemoveMemberDialog, type LeavingMember } from "./remove-member-dialog";
 import { Button, card, eyebrow, field } from "./settings-kit";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -55,6 +56,7 @@ export function ProjectMembers({ decor = true, seatLimit }: { /** People the pla
   const [status, setStatus] = useState("");
   const [inviting, setInviting] = useState(false);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [removing, setRemoving] = useState<LeavingMember | null>(null);
 
   const organizationId = organization?.id;
   const myRole = organization?.members?.find((member) => member.userId === session?.user.id)?.role;
@@ -105,13 +107,6 @@ export function ProjectMembers({ decor = true, seatLimit }: { /** People the pla
     await refetch();
   }
 
-  async function removeMember(memberId: string, name: string) {
-    if (!organization || !window.confirm(`Remove ${name} from ${organization.name}? They lose access right away.`)) return;
-    const result = await runTeamCall(() => authClient.organization.removeMember({ memberIdOrEmail: memberId, organizationId: organization.id }), "Could not remove them.");
-    setStatus(result.error ?? `${name} was removed.`);
-    await refetch();
-  }
-
   if (sessionPending || organizationPending) return <div className="space-y-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full rounded-none bg-[#161B22]" />)}</div>;
   if (!organization) return <PersonalMember name={session?.user.name || "You"} email={session?.user.email || ""} />;
 
@@ -132,7 +127,7 @@ export function ProjectMembers({ decor = true, seatLimit }: { /** People the pla
         return <MemberRow key={membership.id} name={membership.user.name} email={membership.user.email} image={membership.user.image} isMe={isMe} role={membership.role}>
           {editable ? <>
             <select value={membership.role} onChange={(event) => void changeRole(membership.id, event.target.value as Role)} aria-label={`Role for ${membership.user.name}`} className={selectClass}><option value="admin">Admin</option><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option></select>
-            <button type="button" onClick={() => void removeMember(membership.id, membership.user.name)} aria-label={`Remove ${membership.user.name}`} title="Remove from team" className="flex size-9 items-center justify-center border border-[#262C35] text-[#8B93A1] hover:border-[#FF6B6B] hover:text-[#FF6B6B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]"><Trash2 className="size-4" /></button>
+            <button type="button" onClick={() => setRemoving({ memberId: membership.id, userId: membership.userId, name: membership.user.name })} aria-label={`Remove ${membership.user.name}`} title="Remove from team" className="flex size-9 items-center justify-center border border-[#262C35] text-[#8B93A1] hover:border-[#FF6B6B] hover:text-[#FF6B6B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]"><Trash2 className="size-4" /></button>
           </> : null}
         </MemberRow>;
       })}
@@ -152,6 +147,13 @@ export function ProjectMembers({ decor = true, seatLimit }: { /** People the pla
       </div>
     </div> : null}
     {status ? <p role="status" className="border border-[#262C35] bg-[#0E1115] p-3 font-mono text-[10px] text-[#8B93A1]">{status}{limitHint ? <> <Link href={limitHint.href} className="!text-[#E6E9EE] underline underline-offset-4">{limitHint.label}</Link></> : null}</p> : null}
+    {removing ? <RemoveMemberDialog
+      member={removing}
+      organization={organization}
+      remove={async () => (await runTeamCall(() => authClient.organization.removeMember({ memberIdOrEmail: removing.memberId, organizationId: organization.id }), "Could not remove them.")).error}
+      onClose={() => setRemoving(null)}
+      onDone={(message) => { setRemoving(null); setStatus(message); void refetch(); }}
+    /> : null}
     <RoleStrip />
     <div className="flex items-start gap-4 border border-[#262C35] bg-[#0E1115] p-4"><Shield className="mt-0.5 size-5 shrink-0 text-[#8B93A1]" /><p className="font-mono text-[10px] leading-relaxed text-[#8B93A1]">Access is checked on the server for every request. Removing someone ends their access right away.</p></div>
   </div>;

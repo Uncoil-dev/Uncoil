@@ -9,7 +9,7 @@ import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
 import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
-import { DEMO_CLASSIFY_PROMPT, DEMO_FALLBACK_PROMPT, demoGroupId, demoPromptVersion, demoRunFailed, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
+import { DEMO_CLASSIFY_PROMPT, DEMO_FALLBACK_PROMPT, DEMO_TRIAGE_MODEL, demoGroupId, demoIncidents, demoPromptVersion, demoRunFailed, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
 import { DEMO_RETRY_RUN_ID } from "./retry-run";
 import { agentRows, agentTableRange } from "@/lib/agent-table";
 import { dailyFailureDigest, dailyWindows, summarizeDay } from "@/lib/daily-failures";
@@ -277,7 +277,7 @@ function runPrompts(run: DemoRun) {
   }
   return steps.flatMap((span, index) => {
     if (span.spanType !== "llm") return [];
-    const text = index === 0 && span.modelId === "gpt-4.1-mini" ? DEMO_CLASSIFY_PROMPT
+    const text = index === 0 && span.modelId === DEMO_TRIAGE_MODEL ? DEMO_CLASSIFY_PROMPT
       : steps.slice(0, index).some((earlier) => earlier.errorType) ? DEMO_FALLBACK_PROMPT : demoSupportPrompt(demoPromptVersion(run));
     return [{ id: demoGroupId(run.traceName, "prompt", text), step: span.modelId, preview: text.slice(0, 240) }];
   });
@@ -425,12 +425,14 @@ export function demoSummary(days: number, nowMs = Date.now()) {
     }
     const name = names.get(run.traceName) ?? { name: run.traceName, traces: 0, errors: 0, costUsd: 0, p95: [] };
     name.traces++; name.errors += demoRunFailed(run) ? 1 : 0; name.costUsd += run.totalCostUsd; name.p95.push(run.durationMs); names.set(run.traceName, name);
-    if (run.environment === "production") {
+    if (run.environment === "production" && run.release) {
       const release = releases.get(run.release) ?? { release: run.release, traces: 0, errors: 0, costUsd: 0, durations: [], first: run.startMs };
       release.traces++; release.errors += demoRunFailed(run) ? 1 : 0; release.costUsd += run.totalCostUsd; release.durations.push(run.durationMs); release.first = Math.min(release.first, run.startMs); releases.set(run.release, release);
     }
-    const user = users.get(run.endUserId) ?? { user: run.endUserId, traces: 0, costUsd: 0 };
-    user.traces++; user.costUsd += run.totalCostUsd; users.set(run.endUserId, user);
+    if (run.endUserId) {
+      const user = users.get(run.endUserId) ?? { user: run.endUserId, traces: 0, costUsd: 0 };
+      user.traces++; user.costUsd += run.totalCostUsd; users.set(run.endUserId, user);
+    }
     for (const tool of run.tools) {
       const entry = tools.get(tool) ?? { tool, calls: 0, failures: 0 };
       entry.calls++; entry.failures += run.errors.some((error) => error.tool === tool) ? 1 : 0; tools.set(tool, entry);
@@ -441,7 +443,7 @@ export function demoSummary(days: number, nowMs = Date.now()) {
   }
   const failed = [...current].filter(demoRunFailed).slice(-6).reverse();
   return {
-    days, stats: demoStats(current), previous: demoStats(before), histogram: demoHistogram(current, filters), errorGroups: demoErrorGroups(current),
+    days, stats: demoStats(current), failedCostUsd: current.reduce((sum, run) => sum + (demoRunFailed(run) ? run.totalCostUsd : 0), 0), previous: demoStats(before), histogram: demoHistogram(current, filters), errorGroups: demoErrorGroups(current),
     models: [...models.values()].sort((a, b) => b.costUsd - a.costUsd),
     traceNames: [...names.values()].map(({ p95, ...rest }) => ({ ...rest, p95DurationMs: percentile(p95, 0.95) })).sort((a, b) => b.traces - a.traces),
     releases: [...releases.values()].map(({ durations, ...rest }) => ({ ...rest, p95DurationMs: percentile(durations, 0.95) })).sort((a, b) => b.first - a.first),
@@ -451,6 +453,69 @@ export function demoSummary(days: number, nowMs = Date.now()) {
     failed: failed.map((run) => ({ runId: run.runId, traceName: run.traceName, startedAt: stamp(run.startMs), durationMs: run.durationMs, errorType: run.firstErrorType, message: run.firstErrorMessage, release: run.release })),
     range: { from: filters.fromMs, to: filters.toMs },
   };
+}
+
+export const DEMO_DAILY_BUDGET_USD = 35;
+
+/** The windowed rules on the Alerts page, of kinds a real project can set up. The minimum keeps one slow run at night from firing an alert. */
+const DEMO_ALERT_RULES = [
+  { name: "Failing steps", hours: 24, minRuns: 0, limit: 50, stepMinutes: 60, counts: () => true, value: (runs: DemoRun[]) => runs.reduce((sum, run) => sum + run.errorCount, 0) },
+  { name: "Failed runs above 10", hours: 1, minRuns: 0, limit: 10, stepMinutes: 15, counts: (run: DemoRun) => run.environment === "production", value: (runs: DemoRun[]) => runs.filter(demoRunFailed).length },
+  { name: "Slow answers", hours: 1, minRuns: 30, limit: 25, stepMinutes: 15, counts: (run: DemoRun) => run.environment === "production", value: (runs: DemoRun[]) => demoStats(runs).p95DurationMs / 1000 },
+];
+
+/** Alerts of the last 45 days, newest first: every rule is checked against the runs, so each entry can be found on Tracing. */
+export function demoAlertHistory(nowMs = Date.now()) {
+  const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+  const fromMs = nowMs - 45 * DAY;
+  // Start well before the list does, so an alert already running at its edge keeps its real start.
+  const checkMs = Math.floor((fromMs - 9 * DAY) / DAY) * DAY;
+  const all = demoFilter({ fromMs: checkMs - DAY, toMs: nowMs }, undefined, nowMs).sort((a, b) => a.startMs - b.startMs);
+  const incidents = demoIncidents(60, nowMs);
+  const alerts: Array<{ rule: string; firedMs: number; resolvedMs: number | null; detail: string }> = [];
+
+  const describe = (rule: (typeof DEMO_ALERT_RULES)[number], peak: number, firedMs: number, endMs: number) => {
+    const kind = incidents.find((item) => item.startMs < endMs && item.endMs > firedMs - rule.hours * HOUR)?.kind;
+    if (rule.name === "Slow answers") return `p95 reached ${Math.round(peak)} s${kind === "loop" ? " while the support agent repeated one search" : ""}`;
+    const cause = kind === "outage" ? " while claude-sonnet-5-6 was overloaded" : kind === "loop" ? " while the help search was down" : "";
+    return `${peak} failed ${rule.name === "Failing steps" ? "steps within a day" : "runs within an hour"} (limit ${rule.limit})${cause}`;
+  };
+
+  for (const rule of DEMO_ALERT_RULES) {
+    const runs = all.filter(rule.counts);
+    const step = rule.stepMinutes * MINUTE;
+    const over: Array<{ firedMs: number; lastMs: number; peak: number }> = [];
+    let first = 0, end = 0;
+    for (let at = checkMs; at <= nowMs; at += step) {
+      while (end < runs.length && runs[end]!.startMs < at) end++;
+      while (first < end && runs[first]!.startMs < at - rule.hours * HOUR) first++;
+      const value = end - first < rule.minRuns ? 0 : rule.value(runs.slice(first, end));
+      if (value <= rule.limit) continue;
+      const open = over.at(-1);
+      // An alert resolves once a full window has stayed clear.
+      if (open && at - open.lastMs <= rule.hours * HOUR) { open.lastMs = at; open.peak = Math.max(open.peak, value); }
+      else over.push({ firedMs: at, lastMs: at, peak: value });
+    }
+    for (const { firedMs, lastMs, peak } of over) {
+      const clearMs = lastMs + rule.hours * HOUR;
+      alerts.push({ rule: rule.name, firedMs, resolvedMs: clearMs > nowMs ? null : clearMs, detail: describe(rule, peak, firedMs, lastMs) });
+    }
+  }
+
+  const days = new Map<number, { spent: number; crossedMs: number }>();
+  for (const run of all) {
+    const day = Math.floor(run.startMs / DAY) * DAY;
+    const entry = days.get(day) ?? { spent: 0, crossedMs: 0 };
+    entry.spent += run.totalCostUsd;
+    if (!entry.crossedMs && entry.spent > DEMO_DAILY_BUDGET_USD) entry.crossedMs = run.startMs;
+    days.set(day, entry);
+  }
+  for (const [day, { spent, crossedMs }] of days) {
+    if (!crossedMs) continue;
+    const looped = incidents.some((item) => item.kind === "loop" && item.startMs >= day && item.startMs < day + DAY);
+    alerts.push({ rule: `Daily spend over $${DEMO_DAILY_BUDGET_USD}`, firedMs: crossedMs, resolvedMs: day + DAY > nowMs ? null : day + DAY, detail: `$${spent.toFixed(2)} spent that day${looped ? ", most of it on repeated searches" : ""}` });
+  }
+  return alerts.filter((alert) => alert.firedMs >= fromMs).sort((a, b) => b.firedMs - a.firedMs);
 }
 
 /** The current time, read outside React components so pages stay pure. */
@@ -464,7 +529,7 @@ function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "
   const needle = filters.query?.toLowerCase();
   for (const run of demoFilter({ fromMs: filters.fromMs, toMs: filters.toMs }, undefined, nowMs)) {
     if (kind === "session" && ((filters.traceNames?.length && !filters.traceNames.includes(run.traceName)) || filters.excludedTraceNames?.includes(run.traceName))) continue;
-    if (filters.environment && run.environment !== filters.environment) continue;
+    if (!run[key] || (filters.environment && run.environment !== filters.environment)) continue;
     if (needle && !run[key].toLowerCase().includes(needle) && !run[otherKey].toLowerCase().includes(needle)) continue;
     const group = groups.get(run[key]) ?? { runs: [], others: new Set<string>() };
     group.runs.push(run); group.others.add(run[otherKey]); groups.set(run[key], group);
@@ -504,6 +569,7 @@ export function demoGroups(kind: GroupKind, filters: GroupFilters, nowMs = Date.
   const key = kind === "session" ? "sessionId" : "endUserId";
   for (const run of demoFilter({ fromMs: filters.fromMs, toMs: filters.toMs }, undefined, nowMs)) {
     if (kind === "session" && ((filters.traceNames?.length && !filters.traceNames.includes(run.traceName)) || filters.excludedTraceNames?.includes(run.traceName))) continue;
+    if (!run[key]) continue;
     const needle = filters.query?.toLowerCase();
     const other = kind === "session" ? run.endUserId : run.sessionId;
     if (kind === "session" && (!run[key] || !run.environment || (needle && !run[key].toLowerCase().includes(needle) && !other.toLowerCase().includes(needle)))) continue;
@@ -553,6 +619,7 @@ export function demoCostStats(days: number, nowMs = Date.now()) {
       const entry = tools.get(span.toolName) ?? { toolName: span.toolName, totalCostUsd: 0, spanCount: 0 };
       entry.totalCostUsd += span.costUsd; entry.spanCount++; tools.set(span.toolName, entry);
     }
+    if (!run.endUserId) continue;
     const user = users.get(run.endUserId) ?? { endUserId: run.endUserId, totalCostUsd: 0, totalTokens: 0, spanCount: 0 };
     user.totalCostUsd += run.totalCostUsd; user.totalTokens += run.inputTokens + run.outputTokens; user.spanCount += run.spanCount; users.set(run.endUserId, user);
   }

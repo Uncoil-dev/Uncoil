@@ -88,7 +88,7 @@ export function UncoilBatchActions({ projectId }: { projectId: string }) {
           </label>
           <label className={label}>No activity for (hours)<input className={field} inputMode="decimal" value={hours} placeholder="any age" onChange={(event) => { setHours(event.target.value); setConfirming(false); }} /></label>
           <label className={label}>Environment<input className={field} value={environment} placeholder="production" onChange={(event) => { setEnvironment(event.target.value); setConfirming(false); }} /></label>
-          <label className={label}>Model contains<input className={field} value={model} placeholder="gpt-4o" onChange={(event) => { setModel(event.target.value); setConfirming(false); }} /></label>
+          <label className={label}>Model contains<input className={field} value={model} placeholder="claude-sonnet" onChange={(event) => { setModel(event.target.value); setConfirming(false); }} /></label>
         </div>
 
         {action === "add_score" ? (

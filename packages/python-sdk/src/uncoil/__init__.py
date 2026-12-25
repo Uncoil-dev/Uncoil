@@ -77,12 +77,14 @@ MAX_PAYLOAD_CHARS = 10_000
 # Most tags, and longest tag, the ingest route accepts on one span.
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 64
+_LONG_WORD = r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{11,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8})([A-Za-z0-9_-]*?)"
 _SECRET_PATTERNS = [
     # The user name and password in an address, such as postgres://user:password@host.
     re.compile(r"(?<=://)[^\s/@:\"'\\]{0,200}:[^\s/@\"'\\]{1,300}(?=@)"),
     re.compile(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{12,}"),
     re.compile(r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    # It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
+    re.compile(_LONG_WORD + r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     # Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])"),
     # Backslashes (at any nesting depth) let it match JSON that was serialised into a string first, such as model tool call arguments.
@@ -96,7 +98,7 @@ _END = r"(?![A-Za-z0-9_])"
 _MORE_SECRET_PATTERNS = [
     re.compile(r"(?i)" + _START + r"bearer\s+[a-z0-9._~+/=-]{12,}"),
     re.compile(_START + r"(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
-    re.compile(_START + r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    re.compile(_LONG_WORD + _START + r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     re.compile(_START + r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})" + _END),
 ]
 
@@ -575,12 +577,18 @@ def load_uncoil_env(cwd: Optional[str] = None, only_content_off: bool = False) -
             lines = re.split(r"\r\n|\r|\n", _read_env_text(path)[0].replace("\0", "").replace("\u00ef\u00bb\u00bf", "", 1))  # a byte order mark read as Latin-1
         except OSError:
             continue
+        earlier = {key for key, value in found.items() if value}
         for line in lines:
-            match = re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
-            if match and not found.get(match.group(1)):
+            colon = re.match(r"^\s*(?:export\s+)?(UNCOIL_CAPTURE_CONTENT)\s*:\s+(.*?)\s*$", line)
+            match = colon or re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
+            if match and match.group(1) not in earlier:
                 value = match.group(2)
                 quoted = re.match(r"^([\"'])(.*?)\1(?:\s+#.*)?$", value)
-                found[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
+                value = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
+                # When a file sets the same name twice, the first line counts, but a line that turns content off always does.
+                # With a colon it is only read when it turns content off.
+                if colon and not turns_content_off(match.group(1), value): continue
+                if not found.get(match.group(1)) or turns_content_off(match.group(1), value): found[match.group(1)] = value
     for name, value in found.items():
         if not os.environ.get(name) and (not only_content_off or turns_content_off(name, value)):
             os.environ[name] = value

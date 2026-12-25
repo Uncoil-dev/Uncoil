@@ -477,7 +477,7 @@ export async function POST(request: Request) {
 
 Spans survive crashes and outages. In Node.js 20.16 and later each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool: "/path"` to choose the folder, and `spool: false` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
 
-Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, set `redact: { pii: false }`. Metadata you attach yourself and files you send with `import` are not masked.
+Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Common secrets such as bearer tokens, API keys of the big providers and `password=` values are removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, set `redact: { pii: false }`. Metadata you attach yourself and files you send with `import` are not masked.
 
 When a project reaches its monthly or daily plan limit, `onError` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sampleRate` does not lift a plan limit.
 

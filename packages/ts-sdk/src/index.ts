@@ -274,12 +274,14 @@ export function currentSpanId() {
 
 export const MAX_PAYLOAD_CHARS = 10_000;
 export const MAX_STACK_TRACE_CHARS = 4_000;
+const LONG_WORD = String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{11,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8})([A-Za-z0-9_-]*?)`;
 const SECRET_PATTERNS: RegExp[] = [
   // The user name and password in an address, such as postgres://user:password@host.
   /(?<=:\/\/)[^\s/@:"'\\]{0,200}:[^\s/@"'\\]{1,300}(?=@)/g,
   /\bbearer\s+[a-z0-9._~+/=-]{12,}/gi,
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  // It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
+  new RegExp(LONG_WORD + String.raw`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
   // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
   /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])/g,
 ];
@@ -292,7 +294,7 @@ const END = String.raw`(?![A-Za-z0-9_])`;
 const MORE_SECRET_PATTERNS: RegExp[] = [
   new RegExp(START + String.raw`bearer\s+[a-z0-9._~+/=-]{12,}`, "gi"),
   new RegExp(START + String.raw`(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}`, "g"),
-  new RegExp(START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  new RegExp(LONG_WORD + START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
   new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
 ];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
@@ -351,9 +353,11 @@ function payload(value: unknown): string {
   else {
     try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = hideImageData(String(value)); }
   }
-  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
+  // Without a group the second argument is the position of the match, a number.
+  const hide = (_match: string, kept: unknown) => (typeof kept === "string" ? kept : "") + "[redacted]";
+  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
   text = text.replace(SECRET_FIELD, '$1[redacted]');
-  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
+  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 

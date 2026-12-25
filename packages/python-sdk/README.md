@@ -408,7 +408,7 @@ client = uncoil.UncoilClient(
 
 If no API key is set, the client prints one warning and records nothing; decorated functions still run and return as usual.
 
-Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, pass `redact={"pii": False}`. Metadata you attach yourself and files you send with `import` are not masked.
+Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Common secrets such as bearer tokens, API keys of the big providers and `password=` values are removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, pass `redact={"pii": False}`. Metadata you attach yourself and files you send with `import` are not masked.
 
 ## Runtime policy, helpers and errors
 

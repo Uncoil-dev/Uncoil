@@ -1,5 +1,6 @@
 import json
 import os
+import time
 import httpx2 as httpx
 import pytest
 from openai import OpenAI
@@ -132,11 +133,19 @@ def test_switch_saved_in_an_env_file_is_used_wherever_the_key_is(requests_sent, 
     assert client.host == "https://eu.cloud.uncoil.dev"
 
 
-@pytest.mark.parametrize("raw", ["# M\u00fcller\nUNCOIL_CAPTURE_CONTENT=false\n".encode("utf-16"), b"# M\xfcller\nUNCOIL_CAPTURE_CONTENT=false\n", b"\xef\xbb\xbfUNCOIL_CAPTURE_CONTENT=false\n# M\xfcller\n"])
-def test_switch_is_found_in_a_file_that_is_not_utf_8(tmp_path, monkeypatch, raw):
+@pytest.mark.parametrize("raw", ["# M\u00fcller\nUNCOIL_CAPTURE_CONTENT=false\n".encode("utf-16"), b"# M\xfcller\nUNCOIL_CAPTURE_CONTENT=false\n", b"\xef\xbb\xbfUNCOIL_CAPTURE_CONTENT=false\n# M\xfcller\n", b"UNCOIL_CAPTURE_CONTENT=true\nUNCOIL_CAPTURE_CONTENT=false\n", b"UNCOIL_CAPTURE_CONTENT: 'false'\n"])
+def test_switch_is_found_in_a_file_with_another_encoding_or_spelling(tmp_path, monkeypatch, raw):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")
     (tmp_path / ".env").write_bytes(raw)
+    assert make().capture_content is False
+
+
+def test_a_line_with_a_colon_never_turns_text_on(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")
+    (tmp_path / ".env.local").write_text("UNCOIL_CAPTURE_CONTENT: true\n")
+    (tmp_path / ".env").write_text("UNCOIL_CAPTURE_CONTENT=false\n")
     assert make().capture_content is False
 
 
@@ -477,3 +486,10 @@ def test_own_rules_and_functions_see_each_text_once_and_in_the_form_they_were_wr
     assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("M\\u00fcller", "X"))(escaped)
     assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("Müller", "X"))(escaped)
     assert uncoil.build_redactor(patterns=["red"])("red car") == "[redacted] car"
+
+
+def test_the_key_rules_stay_quick_on_a_long_text():
+    text = "-eyJ" * 50_000
+    start = time.monotonic()
+    assert uncoil._redact(text) == text
+    assert time.monotonic() - start < 2

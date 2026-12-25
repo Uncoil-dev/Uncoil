@@ -87,6 +87,14 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
       delete process.env.UNCOIL_CAPTURE_CONTENT;
       writeFileSync(join(dir, ".env"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("UNCOIL_CAPTURE_CONTENT=false\n# M\u00fcller\n", "latin1")]));
       expect(holdsText()).toBe(true);
+      for (const text of ["UNCOIL_CAPTURE_CONTENT=true\nUNCOIL_CAPTURE_CONTENT=false\n", "UNCOIL_CAPTURE_CONTENT: 'false'\n"]) {
+        delete process.env.UNCOIL_CAPTURE_CONTENT;
+        writeFileSync(join(dir, ".env"), text);
+        expect(holdsText()).toBe(true);
+      }
+      delete process.env.UNCOIL_CAPTURE_CONTENT;
+      writeFileSync(join(dir, ".env.local"), "UNCOIL_CAPTURE_CONTENT: true\n"); // with a colon it never turns text on
+      expect(holdsText()).toBe(true);
     } finally {
       cwd.mockRestore();
       rmSync(dir, { recursive: true });

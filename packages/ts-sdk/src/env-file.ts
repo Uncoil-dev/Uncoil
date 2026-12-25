@@ -53,13 +53,18 @@ export function readUncoilEnvFiles(cwd: string, files = [".env.local", ".env"], 
       if (skipPipes && !fs.statSync(target).isFile()) continue;
       text = decodeEnvFile(fs.readFileSync(target)).text.replace(/\0/g, "").replace(/^\u00ef\u00bb\u00bf/, ""); // a mark read as Latin-1
     } catch { continue; }
+    const earlier = { ...found };
     for (const line of text.split(/\r\n|\r|\n/)) {
-      const match = /^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
-      if (!match || found[match[1]]) continue;
+      const colon = /^\s*(?:export\s+)?(UNCOIL_CAPTURE_CONTENT)\s*:\s+(.*?)\s*$/.exec(line);
+      const match = colon ?? /^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+      if (!match || earlier[match[1]]) continue;
       const value = match[2];
       const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
       const parsed = quoted ? quoted[2] : value.replace(/\s+#.*$/, "");
-      if (parsed) found[match[1]] = parsed;
+      // When a file sets the same name twice, the first line counts, but a line that turns content off always does.
+      // With a colon it is only read when it turns content off.
+      if (colon && !turnsContentOff(match[1], parsed)) continue;
+      if (parsed && (!found[match[1]] || turnsContentOff(match[1], parsed))) found[match[1]] = parsed;
     }
   }
   return found;

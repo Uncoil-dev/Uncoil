@@ -200,6 +200,13 @@ test("a root span with status code 2 is stored as error", async () => {
   assert.deepEqual(g.__sent.map((event) => event.data.spanType), ["error"]);
 });
 
+test("a failed step's error keeps its reason and order number, without the secret in it", async () => {
+  const madeUp = "Vk3mirror" + "Canary81";
+  await exportSpans([span({ spanId: "root", status: { code: 2, message: `order 1766412345 refused: {'password': '${madeUp}'}` } })]);
+
+  assert.equal(g.__sent[0].data.errorMessage, "order 1766412345 refused: {'password': '[REDACTED_SECRET]'}");
+});
+
 test("the request model wins over gen_ai.system in either attribute order", async () => {
   const system = { key: "gen_ai.system", value: { stringValue: "openai" } };
   const model = { key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } };

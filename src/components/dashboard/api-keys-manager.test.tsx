@@ -47,6 +47,18 @@ describe("ApiKeysView", () => {
     expect(html).toContain("9 Mar 2027");
   });
 
+  it("says a paused key is paused, why, and how to get it back", () => {
+    expect(view()).not.toContain("paused");
+    const html = view({ paused: true, pausedAt: Date.now() });
+    expect(html).toContain("This key was paused just now");
+    expect(html).toContain("300 calls a minute");
+    expect(html).toContain("Turn it back on");
+    expect(view({ paused: true, newKey: "uncoil_sk_live_fresh" })).not.toContain("Turn it back on");
+    const member = view({ paused: true, canAdmin: false });
+    expect(member).toContain("This key is paused");
+    expect(member).not.toContain("Turn it back on");
+  });
+
   it("opens the new key choices only when asked", () => {
     expect(view()).not.toContain("What can it do");
     const html = view({ choosing: true });

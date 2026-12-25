@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 
-import { DEFAULT_REDACTION_RULES, redactCredentials, redactForShare, redactPayload, redactRecord, redactCredentialShapes, redactString } from "./redaction.ts";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactCredentials, redactCredentialShapes, redactErrorText, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
 
 test("redactCredentials hides more token shapes and whole label values", () => {
   const shapes = [
@@ -583,4 +583,189 @@ test("a key with a fixed start is hidden when it has no digits", () => {
     }
   }
   assert.equal(redactCredentialShapes("sk-learn-pipeline-version failed"), "sk-learn-pipeline-version failed");
+});
+
+const HIDDEN = "Vk3mirror" + "Canary81";
+
+test("a secret field is hidden with everything inside it, in any spelling and any shape", () => {
+  const value = "zq7Hidden9Value";
+  const names = ["password", "passwords", "userPassword", "passphrases", "secret", "secrets", "client_secrets", "clientSecretKey", "SECRET-KEY", "secretAccessKey", "aws_secret_access_key",
+    "apiKey", "apiKeys", "api_keys", "API-KEYS", "apikeys", "api keys", "openaiApiKeys", "token", "tokens", "accessTokens", "auth_tokens", "Authorization", "credentials", "cookie", "cookies", "privateKeys", "signingKey"];
+  const shapes: Record<string, (name: string) => Record<string, unknown>> = {
+    plain: (name) => ({ [name]: value }),
+    object: (name) => ({ [name]: { prod: { value } } }),
+    list: (name) => ({ [name]: ["short", value] }),
+    objects: (name) => ({ [name]: [{ name: "x", value }] }),
+    "JSON text": (name) => ({ args: JSON.stringify([{ [name]: { prod: [value] } }]) }),
+    "JSON inside a sentence": (name) => ({ log: `Loaded ${JSON.stringify({ a: 1, [name]: { prod: value }, b: 2 })} ok` }),
+    "escaped JSON inside a sentence": (name) => ({ log: `got ${JSON.stringify(JSON.stringify({ [name]: [value] }))} ok` }),
+    "Python text": (name) => ({ log: `{'${name}': {'prod': '${value}'}, 'n': None}` }),
+  };
+  for (const name of names) for (const [shape, build] of Object.entries(shapes)) {
+    const output = redactPayload(build(name));
+    assert.ok(!output.includes(value), `${name} as ${shape}`);
+    assert.doesNotThrow(() => JSON.parse(output), `${name} as ${shape}`);
+    assert.ok(!JSON.stringify(redactRecord(build(name))).includes(value), `record ${name} as ${shape}`);
+    assert.ok(!redactPayload(JSON.stringify({ a: build(name) }).slice(0, -3)).includes(value), `cut ${name} as ${shape}`);
+  }
+  const inText = redactString('Loaded {"region":"eu","apiKeys":{"prod":"a]b}c"},"retries":3} ok');
+  assert.equal(inText, 'Loaded {"region":"eu","apiKeys":"[REDACTED_SECRET]","retries":3} ok');
+  assert.equal(redactString(inText), inText);
+  // Usage counts and split-up text are not credentials.
+  for (const text of ['{"tokens":{"input":1200,"output":35}}', '{"tokens":["Hello"," world"],"max_tokens":4096}', '{"has_password":true,"token":null}', "the password policy [v2] is live"]) assert.equal(redactString(text), text);
+});
+
+test("a mask never breaks the JSON around it", () => {
+  const input = {
+    phone: 4155550132, note: "line\njane@example.com", password: 1234, credentials: { user: "a" }, api_key: "two words", token: null, tokens: [1, 2],
+    args: JSON.stringify({ phone: 4155550132, path: "C:\\new" }),
+  };
+  assert.deepEqual(JSON.parse(redactPayload(input)), {
+    phone: "[REDACTED_PHONE]", note: "line\n[REDACTED_EMAIL]", password: "[REDACTED_SECRET]", credentials: "[REDACTED_SECRET]", api_key: "[REDACTED_SECRET]", token: null, tokens: [1, 2],
+    args: JSON.stringify({ phone: "[REDACTED_PHONE]", path: "C:\\new" }),
+  });
+  // Numbers too long for JavaScript keep their digits.
+  assert.equal(redactPayload('{"a":0.10,"b":1e400}'), '{"a":0.10,"b":1e400}');
+});
+
+test("secrets printed in log lines are hidden in every common form", () => {
+  const cases = [
+    `cookies: [Object: null prototype] { sid: '${HIDDEN}' }`, `password: Secret { value: '${HIDDEN}' }`, `secrets: Map(1) { 'db' => '${HIDDEN}' }`,
+    `tokens: Set(1) { '${HIDDEN}' }`, `secrets: <ref *1> { a: '${HIDDEN}' }`, `{'password': Secret('${HIDDEN}')}`, `{'password': b'${HIDDEN}'}`, `{'password': ('${HIDDEN}', 1)}`,
+    `authorization: 'Bearer ${HIDDEN}'`, `Authorization: Basic ${HIDDEN}==`, `Authorization: ${HIDDEN}`, `creds: '${HIDDEN}'`, `encryptionKey: ${HIDDEN}`, `signing_key=${HIDDEN}`,
+    `passcode: ${HIDDEN}`, `SecretString: '${HIDDEN}'`, `jwt: ${HIDDEN}`, `API key: ${HIDDEN}`, `Cookie: theme=dark; sid=${HIDDEN}; Path=/`,
+    `body: "{\\"password\\":\\"${HIDDEN}\\"}"`, `password: 'alpha beta ${HIDDEN}'`, `password="it's ${HIDDEN}" ok`, `password=ab#${HIDDEN}`, `{ password: { value: '${HIDDEN}', oth`,
+    `connect to postgres://app:p!${HIDDEN}@db.example.com:5432/x failed`, `password: \u001b[32m'${HIDDEN}'\u001b[39m`, `x {"password":{"v":"${HIDDEN}"}}`,
+    `{"a":1,"password":{"v":"${HIDDEN}"}}… [truncated 120 chars]`, `password: expired-${HIDDEN}`, `{"password":["is required","${HIDDEN}"]}`,
+  ];
+  for (const text of cases) {
+    const output = redactString(text);
+    assert.ok(!output.includes(HIDDEN), output);
+    assert.equal(redactString(output), output);
+    assert.doesNotThrow(() => JSON.parse(redactPayload({ log: text })));
+    assert.ok(!String(redactForShare(text)).includes(HIDDEN), `shared: ${redactForShare(text)}`);
+  }
+  assert.equal(redactString(`login(password='${HIDDEN}') failed for ann`), "login(password='[REDACTED_SECRET]') failed for ann");
+});
+
+test("an error keeps its code, field names, order numbers and reason", () => {
+  for (const errorMessage of [
+    '{"error":{"message":"API key expired","code":"api_key_expired_error"}}', "Invalid token: expired", "password: Field required", "Invalid password: must be at least 8 characters",
+    '{"errors":{"password":["is too short (minimum is 8 characters)"]}}', "{'password': ['This field is required.']}", "Unexpected token: { at line 1. The order lookup returned no rows",
+    "Missing API key: set OPENAI_API_KEY", "Bearer token is missing", "max_tokens: 4096 is too large", "Limit 30000 tokens per min, requested 2000 tokens: 31000",
+    "Order 1766412345 not found (order_id=9912345678) for ann@example.com", "connect ECONNREFUSED 10.0.0.12:5432", "token: undefined", "ApiKeyLookupError: no rows", 'OpenAI(api_key=os.environ["OPENAI_API_KEY"])',
+  ]) assert.equal(redactErrorText(errorMessage), errorMessage);
+  for (const text of [
+    "get_secret: timeout after 3000ms", 'Tool check_password: {"status":500,"detail":"db is down"}', "password: This password is too common.", "refresh_token: HTTP 503 from upstream",
+    "Vault secret: permission denied", "credentials: Unable to locate credentials", '{"token":"Token has wrong audience"}', "get_secret: [Errno 111] Connection refused", "password: too_short",
+    "Unexpected token abc123 in JSON", "secret prod-db-2 not found", "API key expired at 2026-12-22T14:05:00Z", "jwt RS256 signature invalid", "at refreshToken (/app/token.ts:120:15)",
+  ]) assert.equal(redactErrorText(text), text);
+});
+
+test("secrets in URL-encoded text are hidden and ordinary addresses stay as they were sent", () => {
+  const form = (text: string) => new URLSearchParams({ x: text }).toString().slice(2);
+  const twice = (text: string) => encodeURIComponent(encodeURIComponent(text));
+  for (const plain of [`password=${HIDDEN}`, `{"password": "${HIDDEN}"}`, `{'password': '${HIDDEN}'}`, `The token '${HIDDEN}' has expired`, `Authorization: Bearer ${HIDDEN}`, `Cookie: a=b; sid=${HIDDEN}`, `postgres://svc:${HIDDEN}@db/x`, `X-Amz-Signature=${HIDDEN}`]) {
+    for (const encode of [encodeURIComponent, form, twice]) {
+      const url = `GET https://a.example/cb?x=${encode(plain)}&page=2 done`;
+      for (const out of [redactString(url), redactErrorText(url), redactPayload({ rows: [{ url }] }), redactPayload(JSON.stringify({ log: JSON.stringify({ url }) })), JSON.stringify(redactRecord({ http: { url } })), redactForShare(url), redactForShare(JSON.stringify({ rows: [{ url }] }))]) {
+        assert.ok(!out.includes(HIDDEN), `${url} gave ${out}`);
+      }
+      assert.equal(redactString(redactString(url)), redactString(url));
+    }
+  }
+  for (const personal of ["ann.lee@example.org", "+1 415 555 0143", "4242 4242 4242 4242"]) for (const encode of [encodeURIComponent, form]) {
+    const url = `https://a.example/cb?x=${encode(personal)}&page=2`;
+    for (const out of [redactString(url), redactForShare(url)]) assert.doesNotMatch(out, /ann\.lee|0143|4242/);
+  }
+  for (const text of [
+    "https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "https://a.example/wiki/K%C3%B8benhavn", "https://a.example/?q=forgot%20password%20help", "q=1200+3400+5600",
+    "q=1024+2048+4096+8192", "https://a.example/?page%5Bsize%5D=20", "width:100%;height:50%", "a LIKE '%25abc%'", "printf('%20s|%5.2f|%d%s')", "bad escape %ZZ, %FF and %E2%8", "['https://a.example/x%20y','https://b.example/c%2Fd']",
+  ]) for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) assert.equal(clean(text), text);
+  const url = `https://a.example/?X-Amz-Signature%3D${HIDDEN}%20ok`;
+  assert.equal(redactString(url, ["email"]), url);
+});
+
+test("a JSON text cut off at any point is still read as JSON", () => {
+  const whole = JSON.stringify({ a: [1, -2.5e+3, true, null, "x\"\\\n\u0001é"], password: HIDDEN, b: { c: false, d: [] } });
+  for (let end = 1; end < whole.length; end++) {
+    for (const note of ["", "… [truncated 120 chars]"]) {
+      const output = redactString(whole.slice(0, end) + note);
+      assert.ok(!output.includes(HIDDEN.slice(0, 4)), output);
+      if (end < whole.indexOf(HIDDEN)) assert.equal(output, whole.slice(0, end) + note);
+    }
+  }
+  for (const text of ['{"a":01}', '{"a":"\\x"}', "[1,]", '{"a" 1}', "[1}", "{a:1}", "[1] x"]) assert.equal(redactString(text), text);
+});
+
+test("a text with encoded words past the limit is hidden whole", () => {
+  const none = () => ({ ...encodedLimit(), words: 0 });
+  const text = `token%3D api_key%253a%2520${HIDDEN}`;
+  assert.equal(redactString(text, undefined, none()), "[REDACTED_SECRET]");
+  assert.equal(redactErrorText(text, none()), "[REDACTED_SECRET]");
+  assert.deepEqual(redactRecord({ url: text, id: "order 7" }, undefined, 0, none()), { url: "[REDACTED_SECRET]", id: "order 7" });
+  assert.equal(redactPayload({ url: text, id: "order 7" }, undefined, none()), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
+  // Nothing here is encoded, so it is cleaned as usual.
+  assert.equal(redactString("100% of order-7 is 1+2", undefined, none()), "100% of order-7 is 1+2");
+  const limit = { ...encodedLimit(), characters: 20 };
+  assert.equal(redactString("a%20bc.example", undefined, limit), "a%20bc.example");
+  assert.equal(redactString("a%20bc.example", undefined, limit), "[REDACTED_SECRET]");
+});
+
+test("words that explain an error can be a passphrase in any other text", () => {
+  for (const text of ['{"passphrase":"no more secrets please"}', "login {password: 'missing you tonight'}", '{"a":{"password":["is too short"]}}']) {
+    assert.match(redactString(text), /REDACTED_SECRET/);
+    assert.doesNotMatch(redactString(text), /secrets please|you tonight|too short/);
+  }
+});
+
+test("an empty object or list under a secret name stays, and nothing in a filled or cut one does", () => {
+  for (const text of ['{"cookies":[],"rows":[]}', '{"token":{},"password":[ ]}', '{"log":"{\\"token\\":{}}"}']) {
+    assert.equal(redactPayload(text), text);
+    assert.equal(redactErrorText(text), text);
+  }
+  for (const text of [
+    `{"password":[[],"${HIDDEN}"]}`, `{"password":{"a":{},"b":"${HIDDEN}"}}`, `{"password":{"${HIDDEN}":null}}`, `{"password":{"${HIDDEN}":[]}}`,
+    `{"password":[{},{"v":"${HIDDEN}`, `{"password":{"${HIDDEN}`, `{"password":[],"token":["${HIDDEN}`, `{"password":[[],["${HIDDEN}"]… [truncated 9 chars]`,
+  ]) assert.ok(!redactPayload(text).includes(HIDDEN), redactPayload(text));
+});
+
+test("secrets named in an ordinary sentence are hidden", () => {
+  for (const text of [
+    `401 {"error":{"message":"Incorrect API key provided: ${HIDDEN}. You can find it"}}`, `invalid token ${HIDDEN}`, `password ${HIDDEN} was rejected`, `password "${HIDDEN}" is wrong`,
+    `The token '${HIDDEN}' has expired`, `bad api key (${HIDDEN})`, `password is ${HIDDEN}`, `password was: ${HIDDEN}`, `token -> ${HIDDEN}`, `password: must not be ${HIDDEN}`,
+    `redis://:${HIDDEN}@10.0.0.2:6379`, `https://hooks.slack.com/services/T0/B0/${HIDDEN}`, `curl -u admin:${HIDDEN} https://a.example`, `<password>${HIDDEN}</password>`,
+    `1 validation error for Login\npassword\n  Value error, too weak [type=value_error, input_value='${HIDDEN}', input_type=str]`,
+    `get_secret: {"value":"${HIDDEN}"}`, `check_password: {"error":"bad","password":"${HIDDEN}"}`,
+  ]) for (const clean of [redactString, redactErrorText]) {
+    assert.ok(!clean(text).includes(HIDDEN), clean(text));
+    assert.equal(clean(clean(text)), clean(text));
+  }
+  const letters = "tGhYbNmKo" + "PlQwErT";
+  for (const text of [`api_key: ${letters} is invalid`, `token: ${letters} expired`, `secret: ${letters} for user ann`, `password: ${letters} expired`, `get_token: ${letters}`, `token: ${letters.toLowerCase()} expired`, `Incorrect API key provided: ${letters}`]) {
+    assert.ok(!new RegExp(letters, "i").test(redactErrorText(text)), redactErrorText(text));
+  }
+  assert.equal(redactErrorText(`Incorrect API key provided: ${HIDDEN}. See the docs`), "Incorrect API key provided: [REDACTED_SECRET]. See the docs");
+});
+
+test("every line of a wrapped key without a header is hidden", () => {
+  const line = "Zq8Lm3Rt".repeat(8);
+  for (const clean of [redactString, redactErrorText, (text: string) => JSON.parse(redactPayload({ text })).text as string]) {
+    assert.equal(clean(`private_key: ${line}\n${line}\nQm9i\nNext step: retry`), "private_key: [REDACTED_SECRET]\nNext step: retry");
+  }
+});
+
+test("a shared run hides a long number in JSON", () => {
+  assert.equal(redactForShare('{"phone":4155550132,"card":4242424242424242,"count":12}'), '{"phone":"[REDACTED_PHONE]","card":"[REDACTED_CARD]","count":12}');
+});
+
+test("hostile text is cleaned in time that grows with its length", () => {
+  for (const part of ["[", '{"a":[', "\\", "password: [", "tokens={a'", 'password: {"', "password: '\\", "cookie: a=b;", "password: f(a=", "token is is ", 'get_secret: {"error":', "password\n  x input_value=", "%25", "a%40", "password%3A%5B", "{1token%2B "]) {
+    const text = part.repeat(Math.ceil(200_000 / part.length));
+    for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) {
+      const start = performance.now();
+      clean(text);
+      assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
+    }
+  }
 });

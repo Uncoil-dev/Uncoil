@@ -145,6 +145,11 @@ export default defineSchema({
     organizationId: v.string(), userId: v.string(), endedAt: v.number(),
   }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
 
+  // The workspace someone was last in, so signing in again opens it. No organizationId means their personal space.
+  lastWorkspaces: defineTable({
+    userId: v.string(), organizationId: v.optional(v.string()),
+  }).index("by_userId", ["userId"]),
+
   savedViews: defineTable({
     projectId: v.id("projects"), ownerId: v.string(), name: v.string(),
     target: v.union(v.literal("traces"), v.literal("steps")), shared: v.boolean(),
@@ -413,6 +418,8 @@ export default defineSchema({
     hideContent: v.optional(v.boolean()),
     /** Leaves cost and token counts off the public page. */
     hideCost: v.optional(v.boolean()),
+    /** Shows the names of steps. Links made before the page had them lack it, so they never show more than they did. */
+    showNames: v.optional(v.boolean()),
   })
     .index("by_token", ["token"])
     .index("by_projectId_and_runId", ["projectId", "runId"])

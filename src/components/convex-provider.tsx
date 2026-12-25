@@ -2,9 +2,10 @@
 
 import { ConvexBetterAuthProvider, type AuthClient } from "@convex-dev/better-auth/react";
 import { ConvexReactClient } from "convex/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { AuthIdentityProvider } from "@/components/auth/auth-identity";
+import { workspaceSession } from "@/lib/workspace-session";
 import { CONSENT_EVENT, readConsent } from "@/lib/consent";
 
 // Auth and marketing routes do not need Convex. Avoid constructing a client
@@ -69,12 +70,14 @@ export function ConvexClientProvider({
   children: React.ReactNode;
   initialToken?: string | null;
 }) {
+  // Kept for the life of the page: a new client object would reset the sign-in state.
+  const [tokenClient] = useState(() => workspaceSession(authClient, initialToken) as unknown as AuthClient);
   if (!convex) {
     return <>{children}</>;
   }
 
   return (
-    <ConvexBetterAuthProvider client={convex} authClient={authClient as unknown as AuthClient} initialToken={initialToken}>
+    <ConvexBetterAuthProvider client={convex} authClient={tokenClient} initialToken={initialToken}>
       <AuthIdentityProvider initialToken={initialToken}>
         <PostHogIdentity />
         {children}

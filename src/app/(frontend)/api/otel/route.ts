@@ -1,6 +1,6 @@
 import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
-import { keyAccessError } from "@/lib/api-key-auth";
+import { keyAccessError, pausedKeyResponse } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
@@ -15,7 +15,7 @@ import { listPricesAt } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactCredentialShapes, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactErrorText, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
@@ -561,13 +561,8 @@ async function handlePost(request: NextRequest) {
   );
 
   if (!project) {
-    const paused = await convex.query(api.projects.isApiKeyPaused, { apiKeyHash: hashApiKey(apiKey) }).catch(() => false);
-    if (paused) {
-      return Response.json(
-        { error: "This API key was paused after repeated rate-limit errors. Create a new key on the API keys page.", code: "key_paused" },
-        { status: 403 },
-      );
-    }
+    const paused = await pausedKeyResponse(apiKeyHash);
+    if (paused) return paused;
     return Response.json({ error: "Invalid API key" }, { status: 401 });
   }
 
@@ -612,12 +607,14 @@ async function handlePost(request: NextRequest) {
   const now = Date.now();
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
+  // One limit for the whole request, so many small steps cost no more than one large one.
+  const encoded = encodedLimit();
   // Some exporters send a number or an object here, and one such step must not stop the others in the request.
   const cleanError = (value: unknown, fromCall: boolean) => {
     const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
     // The error of a call's tool is the tool's own answer, so it can hold what the caller said.
-    if (redactionEnabled && fromCall) return redactPayload(text, redactionRules);
-    return redactionEnabled && redactionRules.includes("api_key") ? redactCredentialShapes(text) : text;
+    if (redactionEnabled && fromCall) return redactPayload(text, redactionRules, encoded);
+    return redactionEnabled && redactionRules.includes("api_key") ? redactErrorText(text, encoded) : text;
   };
 
   // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
@@ -699,8 +696,8 @@ async function handlePost(request: NextRequest) {
           projectId: projectDocId,
           projectDocId,
           spanType: isRootSpan ? (otelSpan.status?.code === 2 ? "error" : "run_end") : spanType,
-          input: redactionEnabled ? redactPayload(input, redactionRules) : jsonString(input),
-          output: redactionEnabled ? redactPayload(output, redactionRules) : jsonString(output),
+          input: redactionEnabled ? redactPayload(input, redactionRules, encoded) : jsonString(input),
+          output: redactionEnabled ? redactPayload(output, redactionRules, encoded) : jsonString(output),
           // A missing timestamp, or an end before the start (clock skew), gives 0 instead of a negative duration.
           // A root that ends well is rounded up to the next millisecond: a failed step can end in the same one, also
           // in an earlier export, and the run closes last.
@@ -710,7 +707,7 @@ async function handlePost(request: NextRequest) {
           costUsd: cost.costUsd,
           modelId,
           toolName: attrs.toolName ?? "",
-          metadata: redactionEnabled ? redactRecord(metadata, redactionRules) : metadata,
+          metadata: redactionEnabled ? redactRecord(metadata, redactionRules, 0, encoded) : metadata,
           parentSpanId: otelSpan.parentSpanId ?? "",
           sessionId: attrs.sessionId ?? getAttr(resourceSpans.resource?.attributes, "session.id") ?? "",
           endUserId: attrs.endUserId ?? getAttr(resourceSpans.resource?.attributes, "enduser.id") ?? "",

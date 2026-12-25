@@ -113,6 +113,7 @@ export async function consumeRateLimit(
   const ttl = await client.ttl(key);
   return {
     allowed: current <= normalizedLimit,
+    used: current,
     remaining: Math.max(0, normalizedLimit - current),
     retryAfterSeconds: Math.max(1, ttl),
   };

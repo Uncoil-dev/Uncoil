@@ -4,7 +4,9 @@ type Node = { fs: typeof import("fs"); path: typeof import("path"); os: typeof i
 
 /** A spool file stops taking new spans past this size; those spans are still sent, just not kept on disk. */
 export const MAX_SPOOL_FILE_BYTES = 10 * 1024 * 1024;
-/** Spool files older than this are deleted unread on the next start. */
+/** A full spool file is rewritten only when that frees at least this much. */
+const MIN_COMPACT_BYTES = MAX_SPOOL_FILE_BYTES / 4;
+/** Spool files older than this are deleted unread on the next start, whatever key wrote them. */
 const MAX_SPOOL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 function nodeModules(): Node | null {
@@ -23,17 +25,20 @@ let fileCounter = 0;
 export class Spool {
   private bytes = 0;
   private open = new Map<string, string>();
+  /** Room the spans in `open` take in the file; the rest of `bytes` can be freed by a compact. */
+  private openBytes = 0;
   private broken = false;
 
   private constructor(private node: Node, private dir: string, private prefix: string, private file: string) {}
 
-  /** `option` false turns the spool off, a string picks the folder. UNCOIL_SPOOL=off and UNCOIL_SPOOL_DIR do the same. */
+  /** Off unless the app asks for it: `option` true, "on" or a folder path, or UNCOIL_SPOOL=on. UNCOIL_SPOOL_DIR only picks the folder. */
   static create(apiKey: string, option: boolean | string | undefined): Spool | null {
     try {
       const node = nodeModules();
-      if (!node || !apiKey || option === false) return null;
-      if (typeof option !== "string" && /^(0|false|no|off)$/i.test((readEnv("UNCOIL_SPOOL") ?? "").trim())) return null;
-      const dir = typeof option === "string" && option ? option : readEnv("UNCOIL_SPOOL_DIR")?.trim() || node.path.join(node.os.homedir() || node.os.tmpdir(), ".uncoil", "spool");
+      const text = typeof option === "string" ? option.trim() : "";
+      const turnedOn = option === undefined || option === null ? /^(1|true|yes|on)$/i.test((readEnv("UNCOIL_SPOOL") ?? "").trim()) : option === true || !/^(|0|false|no|off)$/i.test(text);
+      if (!node || !apiKey || !turnedOn) return null;
+      const dir = text && !/^(1|true|yes|on)$/i.test(text) ? text : readEnv("UNCOIL_SPOOL_DIR")?.trim() || node.path.join(node.os.homedir() || node.os.tmpdir(), ".uncoil", "spool");
       // Files are grouped by key without writing the key to disk; the Python SDK derives the same prefix.
       const prefix = node.crypto.pbkdf2Sync(apiKey, "uncoil-spool", 10_000, 6, "sha256").toString("hex");
       const file = node.path.join(dir, `${prefix}.${process.pid}.${Date.now()}-${fileCounter++}.jsonl`);
@@ -56,21 +61,33 @@ export class Spool {
     }
   }
 
+  /** False once the disk turned out to be unusable. */
+  get keepsSpans() { return !this.broken; }
+
   /** Keep a span on disk until `done` is called for it. */
   write(spanId: string, json: string) {
     if (this.broken) return; // nothing is kept on disk, so nothing is kept in memory either
+    const size = Buffer.byteLength(json) + 1;
     // Answered spans only take room until the next compact, so a busy app clears them before giving up on the disk copy.
-    const size = Buffer.byteLength(json);
-    if (this.bytes + size > MAX_SPOOL_FILE_BYTES) this.compact();
+    // It rewrites the whole file, so it has to free a good part of it: otherwise every span of a full spool would rewrite it again.
+    if (this.bytes + size > MAX_SPOOL_FILE_BYTES && this.bytes - this.openBytes >= MIN_COMPACT_BYTES) this.compact();
     if (this.bytes + size > MAX_SPOOL_FILE_BYTES) return;
+    this.forget(spanId);
     this.open.set(spanId, json);
+    this.openBytes += size;
     this.append(json);
   }
 
   /** Uncoil answered for this span, so it is not sent again after a crash. */
   done(spanId: string) {
-    if (!this.open.delete(spanId)) return;
-    this.append(JSON.stringify({ done: spanId }));
+    if (this.forget(spanId)) this.append(JSON.stringify({ done: spanId }));
+  }
+
+  private forget(spanId: string) {
+    const json = this.open.get(spanId);
+    if (json === undefined) return false;
+    this.openBytes -= Buffer.byteLength(json) + 1;
+    return this.open.delete(spanId);
   }
 
   /** Rewrite the file with only the spans Uncoil has not answered for yet; a temp file and rename keep it whole through a crash. */
@@ -87,7 +104,7 @@ export class Spool {
 
   /**
    * Claim the spool files of processes with this key that are gone and return their unanswered spans.
-   * Call `release` once those spans are in this spool, so a crash during replay loses nothing.
+   * Call `release` once those spans are in this spool, so they stay on disk while they are sent again.
    * At most half a file's worth is claimed per start; the rest waits for the next one.
    */
   takeAbandoned(): { spans: Record<string, unknown>[]; release: () => void } {
@@ -101,12 +118,14 @@ export class Spool {
     let budget = MAX_SPOOL_FILE_BYTES / 2;
     for (const name of names) {
       if (budget <= 0) break;
-      const match = name.match(/^([0-9a-f]{12})\.(\d+)\.[\w-]+\.jsonl$/);
+      // A crash during a replay or a rewrite leaves a .claim or .tmp file, which is only cleaned up.
+      const match = name.match(/^([0-9a-f]{12})\.(\d+)\.[\w-]+\.jsonl(\.claim-\d+|\.tmp)?$/);
       const full = path.join(this.dir, name);
-      if (!match || match[1] !== this.prefix || full === this.file) continue;
+      if (!match || full === this.file) continue;
       try {
         const { mtimeMs } = fs.statSync(full);
         if (Date.now() - mtimeMs > MAX_SPOOL_AGE_MS) { fs.rmSync(full, { force: true }); continue; }
+        if (match[1] !== this.prefix || match[3]) continue;
         // Our own pid on a file older than this process means an earlier run (a restarted container) left it.
         const pid = Number(match[2]);
         if (pid === process.pid ? mtimeMs >= startedAt : processAlive(pid)) continue;

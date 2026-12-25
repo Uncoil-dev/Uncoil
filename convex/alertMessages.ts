@@ -81,29 +81,29 @@ export function siteBase(configured: string | undefined) {
   return (configured ?? "").trim().replace(/\/+$/, "") || "https://www.uncoil.dev";
 }
 
-type RunAlert = { label: string; message: string; runUrl: string };
+type RunAlert = { label: string; message: string; runUrl: string; recovered?: boolean; linkLabel?: string };
 
 /** Slack message for a failed-run alert. The message comes from the agent, so it is escaped and kept within one section. */
-export function runAlertSlackPayload({ label, message, runUrl }: RunAlert) {
-  const heading = `:rotating_light: Uncoil alert: ${slackEscapeTrimmed(label.toUpperCase(), 200)}`;
+export function runAlertSlackPayload({ label, message, runUrl, recovered, linkLabel = "View trace" }: RunAlert) {
+  const heading = `${recovered ? ":white_check_mark:" : ":rotating_light:"} Uncoil alert: ${slackEscapeTrimmed(label.toUpperCase(), 200)}`;
   return {
     text: `${heading}. ${slackEscapeTrimmed(message, SLACK_SECTION_LIMIT)}`,
     blocks: [
       { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${slackEscapeTrimmed(message, SLACK_SECTION_LIMIT - heading.length - 3)}` } },
-      { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "View trace" }, url: runUrl, style: "primary" }] },
+      { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: linkLabel }, url: runUrl, style: "primary" }] },
     ],
   };
 }
 
 /** Teams message card for a failed-run alert. */
-export function runAlertTeamsPayload({ label, message, runUrl }: RunAlert) {
+export function runAlertTeamsPayload({ label, message, runUrl, recovered, linkLabel = "View trace" }: RunAlert) {
   return {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
     summary: `Uncoil alert: ${label}`,
     themeColor: "000000",
-    title: `🚨 Uncoil alert: ${label.toUpperCase()}`,
+    title: `${recovered ? "✅" : "🚨"} Uncoil alert: ${label.toUpperCase()}`,
     text: message,
-    potentialAction: [{ "@type": "OpenUri", name: "View trace", targets: [{ os: "default", uri: runUrl }] }],
+    potentialAction: [{ "@type": "OpenUri", name: linkLabel, targets: [{ os: "default", uri: runUrl }] }],
   };
 }

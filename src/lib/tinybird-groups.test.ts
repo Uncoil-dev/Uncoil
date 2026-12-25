@@ -85,7 +85,7 @@ test("listGroups cleans rows and coerces totals", async () => {
   };
   const result = await listGroups("p", "session", base);
   assert.equal(result.total, 7);
-  assert.deepEqual(result.stats, { groups: 7, runs: 20, failedRuns: 2, groupsWithErrors: 1, totalCostUsd: 1.5, tokens: 0 });
+  assert.deepEqual(result.stats, { groups: 7, runs: 20, failedRuns: 2, groupsWithErrors: 1, totalCostUsd: 1.5, unknownCostSteps: 0, tokens: 0 });
   assert.deepEqual(result.environments, [{ value: "prod", groups: 3 }]);
   assert.equal(result.rows[0].id, "s1");
   assert.equal(result.rows[0].runs, 4);
@@ -118,8 +118,8 @@ test("groupDetail returns null row and cleaned siblings", async () => {
   g.__respond = (sql) => (sql.includes("LIMIT 25") ? [{ id: "x", runs: "2", failedRuns: "1", totalCostUsd: "0.5", lastSeenAt: "t" }, {}] : []);
   const result = await groupDetail("p", "session", "s1");
   assert.equal(result.row, null);
-  assert.deepEqual(result.siblings[0], { id: "x", runs: 2, failedRuns: 1, totalCostUsd: 0.5, lastSeenAt: "t" });
-  assert.deepEqual(result.siblings[1], { id: "", runs: 0, failedRuns: 0, totalCostUsd: 0, lastSeenAt: "" });
+  assert.deepEqual(result.siblings[0], { id: "x", runs: 2, failedRuns: 1, totalCostUsd: 0.5, unknownCostSteps: 0, lastSeenAt: "t" });
+  assert.deepEqual(result.siblings[1], { id: "", runs: 0, failedRuns: 0, totalCostUsd: 0, unknownCostSteps: 0, lastSeenAt: "" });
 });
 
 test("listGroups reports runs without a user id beside the users", async () => {
@@ -128,7 +128,7 @@ test("listGroups reports runs without a user id beside the users", async () => {
   const untaggedSql = g.__sql.find((s) => s.includes("untaggedRuns"))!;
   assert.match(untaggedSql, /endUserId = ''/);
   assert.match(untaggedSql, /environment = 'prod'/);
-  assert.deepEqual(result.untagged, { runs: 6, failedRuns: 1, totalCostUsd: 2.5 });
+  assert.deepEqual(result.untagged, { runs: 6, failedRuns: 1, totalCostUsd: 2.5, unknownCostSteps: 0 });
 
   g.__respond = () => [{ untaggedRuns: 0 }];
   assert.equal((await listGroups("p", "user", base)).untagged, null);

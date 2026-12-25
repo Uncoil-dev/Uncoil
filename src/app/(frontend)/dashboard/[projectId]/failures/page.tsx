@@ -2,5 +2,5 @@ import { FailuresExplorer } from "@/components/dashboard/failures/failures-explo
 
 export default async function FailuresPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
-  return <FailuresExplorer projectId={projectId} />;
+  return <FailuresExplorer key={projectId} projectId={projectId} />;
 }

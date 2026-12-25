@@ -5,7 +5,7 @@ import { HEALTH_REPORT_PRICE_USD } from "@/lib/health-report";
 
 export const metadata = pageMetadata({
   title: "Agent health report",
-  description: `Send us a week of your agent's runs. Get back what it costs, where it breaks and which steps are slow, with fixes ranked by money saved. One price: $${HEALTH_REPORT_PRICE_USD}.`,
+  description: `Send us a week of your agent's runs. Get back what it costs, where it breaks and which steps are slow, with what to fix first. One price: $${HEALTH_REPORT_PRICE_USD}.`,
   path: "/health-report",
 });
 

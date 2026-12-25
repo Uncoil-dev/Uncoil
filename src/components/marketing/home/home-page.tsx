@@ -18,6 +18,7 @@ import { ProofStrip } from "./rounds/proof-strip";
 import { Security } from "./rounds/security";
 import { StackV5 } from "./rounds/stack-v5";
 import { Price } from "./price";
+import { HOME_BY_HAND } from "./prompt";
 import { Setup } from "./setup";
 import { SeamBand } from "./seam-band";
 import { PAPER as HERO_PAPER } from "./hero";
@@ -79,7 +80,7 @@ export function HomePage() {
           <StackV5 />
         </PaperGround>
         <PaperGround marks="setup">
-          <Setup />
+          <Setup code={HOME_BY_HAND} />
         </PaperGround>
         <PaperGround marks="secure">
           <Security />

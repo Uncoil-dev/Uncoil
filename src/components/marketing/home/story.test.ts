@@ -8,7 +8,7 @@ import { CASES, sparkTags, topSteps } from "./cases.ts";
 import { logLines } from "./logs.ts";
 import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
-import { promptFor } from "./prompt.ts";
+import { BY_HAND, HOME_BY_HAND, PROMPT_SUMMARY, promptFor } from "./prompt.ts";
 import { SETUP_STEPS } from "../landing/setup-prompt.ts";
 import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, signKeepOut, skySun } from "./sun.ts";
@@ -41,7 +41,7 @@ test("every inventory item has a square 12-cell sprite drawn only in cream and y
 
 test("the setup prompt keeps its own step numbers and gains no second numbering", () => {
   const lines = promptLines(promptFor("Cursor"));
-  assert.deepEqual(lines.filter((l) => l.num).map((l) => l.num), ["1", "2", "3", "4"]);
+  assert.deepEqual(lines.filter((l) => l.num).map((l) => l.num), ["1", "2", "3", "4", "5", "6", "7"]);
   for (const l of lines) assert.doesNotMatch(l.text, /^\d+\.\s/, `"${l.text}" still carries a number`);
   assert.equal(lines[0].num, "");
 });
@@ -53,14 +53,39 @@ test("the setup prompt keeps bare init() as the default and offers await init().
   assert.ok(promptFor("Cursor").includes(initStep), "the prompt carries the step");
 });
 
+test("the setup prompt is done on the agent's own run, not on the setup check", () => {
+  const at = (text: string) => SETUP_STEPS.findIndex((step) => step.includes(text));
+  for (const name of ["traceAgent(", "@uncoil.trace_agent(", 'type: "tool"', "uncoilMiddleware()", "traceTools("]) assert.equal(at(name), 3, name);
+  assert.ok(at("Run my agent once for real") > 3, "the agent runs after it is wrapped");
+  const check = SETUP_STEPS[5];
+  assert.ok(check.indexOf("runs --since") > check.indexOf("doctor"), "looks for the run after the check");
+  assert.match(check, /done only when the run from step 5 is there as one run/);
+  assert.match(check, /setup is not finished/);
+});
+
+test("the setup prompt covers plain fetch calls, the wait for sign-in and the hosted app", () => {
+  const step = (text: string) => SETUP_STEPS.findIndex((item) => item.includes(text)) + 1;
+  assert.equal(step("run it in the background"), 2);
+  assert.equal(step("The SDK reads that file by itself"), 2);
+  assert.equal(step("instrumentation.ts"), 3);
+  assert.equal(step("await span("), 4);
+  assert.equal(step("UncoilClaudeAgent"), 4);
+  assert.equal(step("Model calls with plain fetch or requests"), 4);
+  assert.equal(step("must return its answer, not yield it"), 4);
+  const langChain = /LangChain in my own loop: [^.]*remove init\(\)[^.]*UncoilLangGraphHandler\(\)\]` or [^.]*\.langgraph_callback\(\)[^.]*\. Put no span on tools made with LangChain/;
+  assert.match(SETUP_STEPS[3], langChain, "no init(), or each model call is recorded twice");
+  for (const text of ["wrapGoogleGenAI(client)", "uncoil.wrap_google_genai(client)", ".finally(() => flush())", "atexit.register(uncoil.flush)"]) assert.equal(step(text), 4, text);
+  assert.equal(step("where this app is hosted"), SETUP_STEPS.length);
+});
+
 test("the setup prompt only names CLI commands that both SDKs have", () => {
   const prompt = promptFor("Cursor");
   const tsHelp = readFileSync("packages/ts-sdk/src/cli.ts", "utf8");
   const pyMain = readFileSync("packages/python-sdk/src/uncoil/__main__.py", "utf8");
   const ts = [...prompt.matchAll(/npx @uncoil\.dev\/sdk ([a-z-]+)/g)].map((m) => m[1]);
   const py = [...prompt.matchAll(/(?<!sdk )`uncoil ([a-z-]+)/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(ts)], ["login", "doctor"], "JavaScript route: sign in, then check");
-  assert.deepEqual([...new Set(py)], ["login", "doctor"], "Python route: sign in, then check");
+  assert.deepEqual([...new Set(ts)], ["login", "doctor", "runs"], "JavaScript route: sign in, check, then look for the agent's run");
+  assert.deepEqual([...new Set(py)], ["login", "doctor", "runs"], "Python route: sign in, check, then look for the agent's run");
   for (const cmd of ts) assert.match(tsHelp, new RegExp(`uncoil ${cmd} \\[`), `TypeScript CLI has no "${cmd}"`);
   for (const cmd of py) assert.ok(pyMain.includes(`("${cmd}", "`), `Python CLI has no "${cmd}"`);
 });
@@ -548,15 +573,15 @@ test("the fit check quotes the real plan prices and retention, and every screen 
   assert.equal(SPEND.filter((v) => v === Math.max(...SPEND)).length, 1, "one day stands out");
 });
 
-test("the hero's sparks name one failed step in red and its cause in yellow, without step numbers", () => {
+test("the hero's sparks name one failed step in red and its fix prompt in yellow, without step numbers", () => {
   for (const c of CASES) {
     const tags = sparkTags(c);
     const red = tags.filter((t) => t.color === "#ff4d3d");
     const yellow = tags.filter((t) => t.color === "#f4d44d");
     assert.equal(red.length, 1, `${c.id}: one failure`);
-    assert.equal(yellow.length, 1, `${c.id}: one cause`);
+    assert.equal(yellow.length, 1, `${c.id}: one fix prompt`);
     assert.match(red[0].text, new RegExp(`^${c.steps[5].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · `));
-    assert.match(yellow[0].text, new RegExp(`${c.steps[(c.cause === 6 ? 4 : c.cause) - 1].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+    assert.match(yellow[0].text, /^fix prompt/);
     for (const t of tags) assert.doesNotMatch(t.text, /\b0[1-6]\b/, `${c.id}: no step numbers in the hero`);
   }
 });
@@ -568,4 +593,25 @@ test("the price section draws each plan's allowance: more spans fill more blocks
   assert.ok(blocks[0] >= 1);
   assert.deepEqual(plans.map(retentionDays), [30, 90, 90]);
   for (const p of plans) assert.ok(retentionDays(p) <= 90, `${p.name} keeps more days than the strip shows`);
+});
+
+test("the by-hand TypeScript code points Next.js apps to their guide in one line that fits a phone", () => {
+  const code = (id: string) => BY_HAND.find((b) => b.id === id)!.code;
+  const lines = code("ts").split("\n").filter((l) => l.includes("Next.js"));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /uncoil\.dev\/integrations\/nextjs$/);
+  assert.ok(lines[0].length <= 44, `${lines[0].length} characters`);
+  assert.doesNotMatch(code("py"), /Next\.js/);
+});
+
+test("the by-hand code marks the agent and its tools, so one question is one run", () => {
+  assert.match(HOME_BY_HAND.py, /^uncoil\.init\(\)[\s\S]*^@uncoil\.observe\(type="tool"\)\ndef [\s\S]*^@uncoil\.trace_agent\(name="my-agent"\)\ndef /m);
+  assert.match(HOME_BY_HAND.ts, /^await init\(\)\.ready;[\s\S]*= observe\([^\n]*\{ type: "tool" \}\);\n[^\n]*= traceAgent\([^\n]*\{ name: "my-agent" \}\);/m);
+});
+
+test("the setup box stays short: a few summary lines and by-hand code of at most nine lines", () => {
+  assert.ok(PROMPT_SUMMARY.length <= 4);
+  for (const line of PROMPT_SUMMARY) assert.ok(line.length <= 44, line);
+  for (const code of Object.values(HOME_BY_HAND)) assert.ok(code.split("\n").length <= 9);
+  assert.match(HOME_BY_HAND.ts, /\/\/ Next\.js\? uncoil\.dev\/integrations\/nextjs$/);
 });

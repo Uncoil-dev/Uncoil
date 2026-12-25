@@ -180,7 +180,7 @@ export const CASES: readonly Case[] = [
       after: RUN_B,
       afterId: "run_b27e",
       result: `The run drops to ${usd(totalCost(RUN_B))}.`,
-      answer: "refund.issue failed at step 06, but the run went wrong at step 04: docs.search returned 0 results, so the model retried seven times without the refund policy and guessed a refund was allowed. Fix the search first.",
+      answer: "refund.issue failed at step 06: the order is outside the refund window. Before that, docs.search returned 0 results at step 04 and the model retried seven times without the refund policy. Check the search first.",
       body: "You change one thing you can point at, here the search query, and run the agent again.",
       metric: "Cost of this run",
       before: usd(totalCost(RUN_A)),
@@ -216,7 +216,7 @@ export const CASES: readonly Case[] = [
       after: LOOP_FIXED,
       afterId: "run_4c2b",
       result: `The run drops to ${usd(totalCost(LOOP_FIXED))}.`,
-      answer: "report.save failed at step 06, but the run went wrong at step 03: web.search asked for titles and snippets only, so sources stayed empty and the model was asked eight more times. Ask for the url field.",
+      answer: "report.save failed at step 06: sources is empty. The search at step 03 asked for titles and snippets only, and the model was asked eight more times after that. Check that the search asks for the url field.",
       body: "You add the one field the search left out and run the agent again.",
       metric: "Cost of this run",
       before: usd(totalCost(LOOP)),
@@ -252,7 +252,7 @@ export const CASES: readonly Case[] = [
       after: TIMEOUT_FIXED,
       afterId: "run_e93a",
       result: `The run takes ${secs(TIMEOUT_FIXED[0].latencyMs)}.`,
-      answer: "payments.charge failed at step 06, and the cause is the same step: the client's default timeout is 30 s, so the run waited that long for an answer. Steps 02 to 05 each took under a second. Set a 5 s timeout and one retry, with an idempotency key so a retry can never charge twice.",
+      answer: "payments.charge failed at step 06: no answer in 30 s, the client's default timeout. Steps 02 to 05 each took under a second. Set a 5 s timeout and one retry, with an idempotency key so a retry can never charge twice.",
       body: "You set a timeout and an idempotency key on the call that hung, and run again. The charge answered in 640 ms.",
       metric: "Time of this run",
       before: secs(TIMEOUT[0].latencyMs),
@@ -287,7 +287,7 @@ export const CASES: readonly Case[] = [
       after: WRONG_FIXED,
       afterId: "run_7c1f",
       result: "The address changes.",
-      answer: "orders.update_address failed at step 06 because step 05 had already cancelled the order. The cause is step 04: the model picked orders.cancel, whose description says it can change an order. Fix the description.",
+      answer: "orders.update_address failed at step 06: the order is cancelled. Step 05 cancelled it, after the model picked orders.cancel at step 04. Check that tool's description: it says it can change an order.",
       body: "You fix the tool description that misled the model and run the agent again.",
       metric: "update_address answers",
       before: "409",
@@ -313,11 +313,10 @@ export const two = (n: number) => String(n).padStart(2, "0");
 export type SparkTag = { text: string; color: string };
 
 /**
- * The tags the hero's sparks carry: two ordinary steps, the failed step in red, the cause in
- * yellow, and one more ordinary step. Named by step, never numbered.
+ * The tags the hero's sparks carry: two ordinary steps, the failed step in red, the fix prompt
+ * Uncoil writes for it in yellow, and one more ordinary step. Named by step, never numbered.
  */
 export function sparkTags(c: Case): SparkTag[] {
-  const cause = c.steps[(c.cause === 6 ? 4 : c.cause) - 1];
   const plain = (i: number) => ({ text: `${c.steps[i].name} · ${c.steps[i].note}`, color: "#eceae3" });
-  return [plain(1), plain(2), { text: `${c.steps[5].name} · ${c.failShort}`, color: "#ff4d3d" }, { text: `cause found · ${cause.name}`, color: "#f4d44d" }, plain(0)];
+  return [plain(1), plain(2), { text: `${c.steps[5].name} · ${c.failShort}`, color: "#ff4d3d" }, { text: "fix prompt · ready to paste", color: "#f4d44d" }, plain(0)];
 }

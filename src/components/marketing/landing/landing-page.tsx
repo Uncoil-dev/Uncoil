@@ -20,7 +20,7 @@ const faqs = [
   ["What can I send traces from?", "The TypeScript and Python SDKs, OpenTelemetry, or plain HTTP."],
   ["Can I try it without paying?", "Yes. The Free plan includes the trace viewer and cost visibility, no card needed."],
   ["How long are traces kept?", "30 days on Free and 90 days on Pro and Team. Enterprise sets its own retention."],
-  ["Can my team look at the same runs?", "Yes. Pro has room for 5 members and Team for 20, all looking at the same projects and traces."],
+  ["Can my team look at the same runs?", "Yes. Pro has room for 3 members and Team for 10, all looking at the same projects and traces."],
 ] as const;
 
 export function LandingPage() {

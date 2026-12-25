@@ -13,18 +13,34 @@ export function resolveCaptureContent(option?: boolean): boolean {
   return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
 }
 
-/** An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values capture. */
+const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);
+
+/** An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values send no images. */
 export function resolveCaptureImages(option?: boolean): boolean {
-  if (option !== undefined) return option;
-  return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_IMAGES") ?? "").trim().toLowerCase());
+  if (option !== undefined) return option === true;
+  return TRUE_VALUES.has((readEnv("UNCOIL_CAPTURE_IMAGES") ?? "").trim().toLowerCase());
 }
 
-const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);
+/** An explicit option wins; otherwise UNCOIL_CAPTURE_ALL_TEXT decides. Unset or unknown values leave it off. */
+export function resolveCaptureAllText(option?: boolean): boolean {
+  if (option !== undefined) return option === true;
+  return TRUE_VALUES.has((readEnv("UNCOIL_CAPTURE_ALL_TEXT") ?? "").trim().toLowerCase());
+}
 
 /** An explicit option wins; otherwise UNCOIL_DISABLED decides. Unset or unknown values leave the SDK on. */
 export function resolveEnabled(option?: boolean): boolean {
   if (option !== undefined) return option;
   return !TRUE_VALUES.has((readEnv("UNCOIL_DISABLED") ?? "").trim().toLowerCase());
+}
+
+/** The tool calls that provider wrappers note in metadata, with each call's arguments changed, or left out when `change` returns nothing. */
+export function mapToolArguments(toolCalls: unknown[], change: (args: unknown) => unknown): unknown[] {
+  return toolCalls.map((call) => {
+    if (!call || typeof call !== "object" || !("arguments" in call)) return call;
+    const { arguments: args, ...rest } = call as Record<string, unknown>;
+    const changed = change(args);
+    return changed === undefined ? rest : { ...rest, arguments: changed };
+  });
 }
 
 /** Return the span without message text. Ingestion needs input or output present, so both stay as empty strings. */
@@ -34,15 +50,27 @@ export function stripSpanContent<T extends object>(span: T): T {
   delete copy.stackTrace;
   delete copy.attachments;
   const metadata: Record<string, unknown> = { ...(copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {}) };
-  // Provider wrappers record streamed tool calls here; the arguments are model-written content, the names are not.
-  if (Array.isArray(metadata.toolCalls)) {
-    metadata.toolCalls = metadata.toolCalls.map((call) => {
-      if (!call || typeof call !== "object") return call;
-      const { arguments: _arguments, ...rest } = call as Record<string, unknown>;
-      return rest;
-    });
-  }
+  // The arguments are model-written content, the names are not.
+  if (Array.isArray(metadata.toolCalls)) metadata.toolCalls = mapToolArguments(metadata.toolCalls, () => undefined);
   return { ...copy, input: "", output: "", metadata: { ...metadata, contentRecorded: false } } as unknown as T;
+}
+
+export type SpanPart = "input" | "output" | "error";
+
+/** Return the span without the parts that are only sent with `captureAllText` on. */
+export function holdBack<T extends { metadata?: Record<string, unknown> }>(span: T, parts: Set<SpanPart>): T {
+  if (parts.size === 3) return stripSpanContent(span);
+  const copy: Record<string, unknown> = { ...span };
+  if (parts.has("input")) copy.input = "";
+  if (parts.has("output")) {
+    copy.output = "";
+    if (Array.isArray(span.metadata?.toolCalls)) copy.metadata = { ...span.metadata, toolCalls: mapToolArguments(span.metadata.toolCalls, () => undefined) };
+  }
+  if (parts.has("error")) {
+    delete copy.errorMessage;
+    delete copy.stackTrace;
+  }
+  return copy as T;
 }
 
 const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,40}$/;

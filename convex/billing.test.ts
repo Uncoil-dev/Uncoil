@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { AI_CHECK_TOPUP_DAYS } from "../src/lib/plan-limits";
 const modules = import.meta.glob("./**/*.ts");
@@ -76,6 +76,7 @@ test("syncSubscription starts the past-due clock once and clears it after paymen
 
 test("memberLimitForOrg uses the best plan among the workspace's projects", async () => {
   const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
   expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "empty" })).toBe(2);
   await t.run((ctx) => ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", planTier: "free" }));
   expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(2);
@@ -116,6 +117,55 @@ test("inviteRefusalForOrg counts open invitations as seats and follows the plan"
   expect(await refusal()).not.toBeNull();
   await t.run((ctx) => ctx.db.patch(projectId, { planTier: "team" }));
   expect(await refusal()).toBeNull();
+});
+
+test.each(["no project yet", "a personal project only", "a teammate's free project in the workspace"])("a workspace owner who pays for Team can invite six people straight away: %s", async (order) => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const add = (model: "member" | "invitation", data: Record<string, unknown>) =>
+    t.mutation(components.betterAuth.adapter.create, { input: { model, data } as never });
+  const refusal = () => t.query(internal.billing.inviteRefusalForOrg, { organizationId: "org" });
+  const pay = (ownerId: string, status: string) =>
+    t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", ownerId, stripeCustomerId: `cus_${ownerId}`, stripeSubscriptionId: `sub_${ownerId}`, status, planTier: "team" });
+  const seatLimit = (orgId: string | undefined) => t.withIdentity({ subject: "buyer", org_id: orgId }).query(api.billing.getMySeatLimit, {});
+
+  await add("member", { organizationId: "org", userId: "buyer", role: "member,owner", createdAt: now });
+  await add("member", { organizationId: "org", userId: "mate", role: "member", createdAt: now });
+  if (order.startsWith("a personal")) await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkUserId: "buyer", ownerId: "buyer" }));
+  if (order.startsWith("a teammate")) await t.run((ctx) => ctx.db.insert("projects", { name: "Theirs", clerkOrgId: "org", clerkUserId: "mate", ownerId: "mate" }));
+  // A plan held by someone who does not own the workspace gives it no seats.
+  await pay("mate", "active");
+  if (!order.startsWith("a teammate")) expect(await refusal()).toBe("Your plan allows 2 members. Upgrade to invite more people.");
+  await pay("mate", "canceled");
+  expect(await refusal()).toBe("Your plan allows 2 members. Upgrade to invite more people.");
+
+  await pay("buyer", "trialing");
+  for (let i = 0; i < 6; i++) {
+    expect(await refusal()).toBeNull();
+    await add("invitation", { organizationId: "org", email: `p${i}@example.com`, role: "member", status: "pending", expiresAt: now + 60_000, createdAt: now, inviterId: "buyer" });
+  }
+  expect(await seatLimit("org")).toEqual({ limit: 10 });
+  expect(await seatLimit(undefined)).toBeNull();
+
+  await pay("buyer", "canceled");
+  expect(await refusal()).toBe("Your plan allows 2 members. Upgrade to invite more people.");
+});
+
+test.each(["account", "project"])("a late payment keeps a workspace's seats for 7 days, then drops them to the Free limit: plan on the %s", async (where) => {
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const day = 24 * 60 * 60 * 1000;
+  await t.mutation(components.betterAuth.adapter.create, { input: { model: "member", data: { organizationId: "org", userId: "buyer", role: "owner", createdAt: 0 } } as never });
+  const plan = { planTier: "team" as const, stripeSubscriptionStatus: "past_due", pastDueSince: Date.now() - 6 * day };
+  const id = await t.run(async (ctx): Promise<Id<"billingAccounts"> | Id<"projects">> => where === "account"
+    ? await ctx.db.insert("billingAccounts", { ownerId: "buyer", updatedAt: 0, ...plan })
+    : await ctx.db.insert("projects", { name: "Paid", clerkOrgId: "org", ...plan }));
+  const limit = () => t.query(internal.billing.memberLimitForOrg, { organizationId: "org" });
+  expect(await limit()).toBe(10);
+  await t.run((ctx) => ctx.db.patch(id, { pastDueSince: Date.now() - 8 * day }));
+  expect(await limit()).toBe(2);
 });
 
 test("syncSubscription drops events for a missing project only when asked to", async () => {
@@ -274,7 +324,7 @@ test("level events arriving late or from a replaced subscription never change th
   expect(await level()).toBe(5_000);
   await sync("sub_a", "past_due", 400);
   expect(await level()).toBe(5_000);
-  expect(await sync("sub_c", "active", 500, 60_000)).toEqual({ synced: true, cancelDuplicate: "sub_c" });
+  expect(await sync("sub_c", "active", 500, 60_000)).toEqual({ synced: true, cancelDuplicate: "sub_c", blockedBy: "sub_b" });
   expect(await level()).toBe(5_000);
 });
 
@@ -431,4 +481,83 @@ test("monthly backfill finishes when one timestamp spans a full page", async () 
     if ((await t.mutation(internal.monthlySpans.backfillStep,{projectId,monthStart})).done) break;
   }
   expect(await t.run(ctx=>ctx.db.query("monthlySpans").unique())).toMatchObject({complete:true,spans:1501});
+});
+
+test("Stripe ids reach only the queries the web server uses, not the ones pages read", async () => {
+  const t = convexTest(schema, modules);
+  const ids = { stripeCustomerId: "cus_secret", stripeSubscriptionId: "sub_secret", stripePriceId: "price_secret", aiCheckLevelSubscriptionId: "sub_level_secret" };
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Paid", clerkOrgId: "org", clerkUserId: "owner", ownerId: "owner", planTier: "pro", stripeSubscriptionStatus: "trialing", subscriptionCurrentPeriodEnd: 5, ...ids }));
+  for (const [subject, orgRole] of [["owner", "org:owner"], ["someone", "org:admin"], ["someone", "member"], ["someone", "annotator"], ["someone", "viewer"]] as const) {
+    const person = t.withIdentity({ subject, orgId: "org", orgRole });
+    const settings = await person.query(api.projects.getProjectSettings, { projectId });
+    const shown = [
+      await person.query(api.projects.getProjectById, { projectId }), await person.query(api.projects.getProject, { projectId }), await person.query(api.projects.getById, { id: projectId }),
+      await person.query(api.projects.getProjectsByOrg, {}), await person.query(api.projects.getProjectsByUserOrOrg, {}), await person.query(api.projects.getProjectManagementSummary, { projectId }),
+      settings, await person.query(api.billing.getMyPlan, {}),
+    ];
+    expect(JSON.stringify(shown)).not.toMatch(/_secret/);
+    expect(shown[0]).toMatchObject({ planTier: "pro", stripeSubscriptionStatus: "trialing", subscriptionCurrentPeriodEnd: 5 });
+    const admin = /owner|admin/.test(orgRole);
+    expect(settings === null).toBe(!admin);
+    const forServer = await person.query(api.projects.getProjectForAdmin, { projectId });
+    const { aiCheckLevelSubscriptionId, ...planIds } = ids;
+    // The plan's ids reach only the person who owns the project, so no other admin can open their billing portal.
+    if (!admin) expect(forServer).toBeNull();
+    else if (subject === "owner") expect(forServer).toMatchObject(ids);
+    else expect(forServer).toMatchObject({ aiCheckLevelSubscriptionId, ...Object.fromEntries(Object.keys(planIds).map((id) => [id, null])) });
+    if (admin) expect(JSON.stringify(await person.query(api.projectData.exportProject, { projectId }))).not.toMatch(/_secret/);
+  }
+});
+
+test("getMyPlan says whether there is a customer and a running subscription for free, paid, cancelled and older project plans", async () => {
+  const t = convexTest(schema, modules);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("billingAccounts", { ownerId: "paid", planTier: "team", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", updatedAt: 1 });
+    await ctx.db.insert("billingAccounts", { ownerId: "ended", planTier: "free", stripeCustomerId: "cus_2", stripeSubscriptionId: "sub_2", stripeSubscriptionStatus: "canceled", updatedAt: 1 });
+    await ctx.db.insert("billingAccounts", { ownerId: "started", stripeCustomerId: "cus_3", updatedAt: 1 });
+    await ctx.db.insert("projects", { name: "Older", clerkOrgId: "org", clerkUserId: "older", planTier: "pro", stripeCustomerId: "cus_4", stripeSubscriptionId: "sub_4", stripeSubscriptionStatus: "active" });
+  });
+  const plan = (subject: string) => t.withIdentity({ subject }).query(api.billing.getMyPlan, {});
+  expect(await plan("new")).toMatchObject({ planTier: "free", hasCustomer: false, hasSubscription: false, trialAvailable: true });
+  expect(await plan("paid")).toMatchObject({ planTier: "team", hasCustomer: true, hasSubscription: true, trialAvailable: false });
+  expect(await plan("ended")).toMatchObject({ planTier: "free", hasCustomer: true, hasSubscription: false, stripeSubscriptionStatus: "canceled", trialAvailable: false });
+  expect(await plan("started")).toMatchObject({ planTier: "free", hasCustomer: true, hasSubscription: false, trialAvailable: true });
+  expect(await plan("older")).toMatchObject({ planTier: "pro", hasCustomer: true, hasSubscription: true });
+  expect(await t.query(api.billing.getMyPlan, {})).toBeNull();
+});
+
+test("a running plan is found behind an ended one, on the account or on an older project", async () => {
+  const t = convexTest(schema, modules);
+  const project = (clerkUserId: string, id: string, status: string) => ({ name: id, clerkOrgId: "org", clerkUserId, planTier: "pro" as const, stripeCustomerId: `cus_${id}`, stripeSubscriptionId: `sub_${id}`, stripeSubscriptionStatus: status });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("billingAccounts", { ownerId: "a", planTier: "free", stripeCustomerId: "cus_a", stripeSubscriptionId: "sub_a", stripeSubscriptionStatus: "canceled", updatedAt: 1 });
+    await ctx.db.insert("projects", project("a", "a_live", "active"));
+    await ctx.db.insert("projects", project("b", "b_ended", "canceled"));
+    await ctx.db.insert("projects", project("b", "b_live", "active"));
+    await ctx.db.insert("billingAccounts", { ownerId: "c", planTier: "free", stripeCustomerId: "cus_c", stripeSubscriptionId: "sub_c", stripeSubscriptionStatus: "canceled", updatedAt: 1 });
+    await ctx.db.insert("projects", project("c", "c_ended", "canceled"));
+  });
+  const mine = (subject: string) => t.withIdentity({ subject }).query(api.billing.getMyBillingAccount, {});
+  // The customer goes with the running plan, so the portal shows that plan.
+  expect(await mine("a")).toMatchObject({ planTier: "pro", stripeCustomerId: "cus_a_live", stripeSubscriptionId: "sub_a_live", stripeSubscriptionStatus: "active", trialAvailable: false });
+  expect(await mine("b")).toMatchObject({ planTier: "pro", stripeCustomerId: "cus_b_live", stripeSubscriptionId: "sub_b_live", stripeSubscriptionStatus: "active" });
+  expect(await mine("c")).toMatchObject({ planTier: "free", stripeCustomerId: "cus_c", stripeSubscriptionId: "sub_c", stripeSubscriptionStatus: "canceled" });
+});
+
+test("a late checkout message for an older plan leaves the account on its current one", async () => {
+  process.env.STRIPE_SYNC_SECRET = SYNC;
+  const t = convexTest(schema, modules);
+  const sync = (stripeSubscriptionId: string, status?: string) => t.mutation(api.billing.syncSubscription, { syncSecret: SYNC, ownerId: "owner", stripeCustomerId: "cus_1", stripeSubscriptionId, status, planTier: status ? "pro" : undefined });
+  await sync("sub_old", "canceled");
+  await sync("sub_new", "active");
+  await sync("sub_old");
+  expect(await accountOf(t, "owner")).toMatchObject({ stripeSubscriptionId: "sub_new", planTier: "pro" });
+});
+
+test("an account whose first payment expired can choose a plan again", async () => {
+  const t = convexTest(schema, modules);
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: "owner", planTier: "free", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "incomplete_expired", updatedAt: 1 }));
+  expect(await t.withIdentity({ subject: "owner" }).query(api.billing.getMyPlan, {})).toMatchObject({ hasSubscription: false, hasCustomer: true });
+  await t.run(async (ctx) => { const row = (await ctx.db.query("billingAccounts").first())!; await ctx.db.patch(row._id, { stripeSubscriptionStatus: "incomplete" }); });
+  expect(await t.withIdentity({ subject: "owner" }).query(api.billing.getMyPlan, {})).toMatchObject({ hasSubscription: false });
 });

@@ -97,7 +97,7 @@ const DELIVERY_RULES: Rule[] = [
       : `Open an example trace and compare ${possessive(tool)} duration with its time limit. Retry only ${READ_ONLY}, within the remaining time budget. ${VERIFY_WRITE}` }),
   },
   {
-    test: /ECONNRESET|ECONNREFUSED|connection (reset|refused|error|closed)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|socket hang up|ENOTFOUND|getaddrinfo|ECONNABORTED|EPIPE|EAI_AGAIN|connection lost|stream (?:terminated|closed)|closed (?:the )?stream|response (?:was )?(?:lost|not received)|never received (?:a )?response|connection (?:dropped|interrupted)|empty reply/i,
+    test: /ECONNRESET|ECONNREFUSED|connection (reset|refused|error|closed)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|socket hang up|\bENOTFOUND|getaddrinfo|ECONNABORTED|EPIPE|EAI_AGAIN|connection lost|stream (?:terminated|closed)|closed (?:the )?stream|response (?:was )?(?:lost|not received)|never received (?:a )?response|connection (?:dropped|interrupted)|empty reply/i,
     fix: (tool) => ({ cause: `${tool || "A step"} reported a network connection failure. It does not show whether the request arrived.`, check: AT_MOST_ONCE, fix: `Check the endpoint and service health from the agent host. ${VERIFY_WRITE}` }),
   },
   {

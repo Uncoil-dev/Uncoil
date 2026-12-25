@@ -8,9 +8,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StepListRow } from "@/lib/tinybird";
 import { FacetGroup, decodeValues, encodeValues } from "./facet-filter";
 import {
+  UNKNOWN_STEPS_HEADER,
   compactNumber,
+  costCell,
+  costText,
   downloadFile,
-  formatCost,
   formatDuration,
   formatErrorRate,
   fullTimestamp,
@@ -24,6 +26,8 @@ import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { TracePanel, TRACE_VIEWS, type TraceView } from "./trace-panel";
 import { TypeIcon } from "./trace-views";
 import { SampleSteps } from "../empty/samples";
+import { UnpricedNote } from "../costs/unpriced-note";
+import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
 type Query = Record<string, string>;
 type Result = {
@@ -312,7 +316,7 @@ export function StepsExplorer({
       case "p95":
         return row.p95LatencyMs;
       case "cost":
-        return row.costUsd;
+        return costCell(Number(row.costUsd), row.unknownCostSteps);
       case "tokens":
         return Number(row.inputTokens) + Number(row.outputTokens);
       case "errors":
@@ -560,16 +564,19 @@ export function StepsExplorer({
                 downloadFile(
                   "actions.csv",
                   toCsv(
-                    columns.map(
-                      (c) =>
-                        c.label +
-                        (c.key === "latency" || c.key === "p95"
-                          ? " (ms)"
-                          : c.key === "cost"
-                            ? " (USD)"
-                            : ""),
-                    ),
-                    rows.map((r) => columns.map((c) => value(r, c.key))),
+                    [
+                      ...columns.map(
+                        (c) =>
+                          c.label +
+                          (c.key === "latency" || c.key === "p95"
+                            ? " (ms)"
+                            : c.key === "cost"
+                              ? " (USD)"
+                              : ""),
+                      ),
+                      UNKNOWN_STEPS_HEADER,
+                    ],
+                    rows.map((r) => [...columns.map((c) => value(r, c.key)), r.unknownCostSteps ?? 0]),
                   ),
                   "text/csv;charset=utf-8",
                 )
@@ -586,7 +593,7 @@ export function StepsExplorer({
               ["Actions", compactNumber(data?.stats.steps ?? 0)],
               ["Errors", compactNumber(data?.stats.errors ?? 0)],
               ["Latency p50", formatDuration(data?.stats.p50LatencyMs)],
-              ["Total cost", formatCost(data?.stats.totalCostUsd)],
+              ["Total cost", costText(data?.stats.totalCostUsd ?? 0, data?.stats.unknownCostSteps)],
               ["Tokens", compactNumber(data?.stats.tokens ?? 0)],
             ].map(([label, v]) => (
               <div
@@ -598,6 +605,7 @@ export function StepsExplorer({
               </div>
             ))}
           </section>
+          {data?.stats.unknownCostSteps && projectId !== DEMO_PROJECT_ID ? <div className="mx-4 mt-2"><UnpricedNote projectId={projectId} unknownSteps={data.stats.unknownCostSteps} /></div> : null}
           {error ? (
             <div
               role="alert"
@@ -715,7 +723,7 @@ export function StepsExplorer({
                             </span>
                           ) : c.key === "cost" ? (
                             <span className="font-mono text-xs">
-                              {formatCost(r.costUsd)}
+                              {costText(r.costUsd, r.unknownCostSteps)}
                             </span>
                           ) : c.key === "errors" ? (
                             <span

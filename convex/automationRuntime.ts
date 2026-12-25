@@ -26,13 +26,19 @@ export function buildDelivery(actionType: string, destination: string, event: Au
 }
 
 export async function deliver(actionType: string, destination: string, event: AutomationEvent, projectId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  let request: ReturnType<typeof buildDelivery>;
   try {
-    const request = buildDelivery(actionType, destination, event, projectId, new Date().toISOString());
+    request = buildDelivery(actionType, destination, event, projectId, new Date().toISOString());
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not build the message" };
+  }
+  try {
     const response = await fetch(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(request.body), redirect: "manual", signal: AbortSignal.timeout(10_000) });
     if (!response.ok) return { ok: false, error: `The other side answered ${response.status}` };
     return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "Could not reach the destination" };
+  } catch {
+    // The error of a failed fetch names the full address, and this text is shown to everyone in the project.
+    return { ok: false, error: "Could not reach the destination" };
   }
 }
 

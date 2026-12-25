@@ -89,3 +89,14 @@ test("caching savings only lists cached models and saves nothing at zero hits", 
   const none = cachingSavings({ ...defaultCaching, hitRate: 0 });
   assert.ok(none.every((r) => Math.abs(r.saved) < 1e-9));
 });
+
+test("a request with a long prompt costs the higher rate, cached tokens included", () => {
+  const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+  const perRequest = (id: string, inputTokens: number) => compareModels({ requestsPerMonth: 1, inputTokens, outputTokens: 1000, cachedShare: 50 }, [getModel(id)!])[0].perRequest;
+  near(perRequest("claude-haiku-5-5", 100_000), (50_000 * 0.1 + 50_000 * 0.01 + 1000 * 0.5) / 1e6);
+  near(perRequest("claude-haiku-5-5", 120_000), (60_000 * 0.5 + 60_000 * 0.05 + 1000 * 2.5) / 1e6);
+  near(perRequest("gpt-6.3-astra", 300_000), (150_000 * 16 + 150_000 * 0.8 + 1000 * 60) / 1e6);
+  const [row] = cachingSavings({ requestsPerMonth: 1, stableTokens: 100_000, changingTokens: 20_000, outputTokens: 1000, hitRate: 100 }, [getModel("claude-haiku-5-5")!]);
+  near(row.withoutCache, (120_000 * 0.5 + 1000 * 2.5) / 1e6);
+  near(row.withCache, (20_000 * 0.5 + 100_000 * 0.05 + 1000 * 2.5) / 1e6);
+});

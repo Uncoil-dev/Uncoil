@@ -13,7 +13,7 @@ const openai = wrapOpenAI(new OpenAI(), { client: uncoil });
 // traceAgent records the model call inside it as one run.
 const answer = traceAgent(async (question: string) => {
   const reply = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+    model: "gpt-6-luna",
     messages: [{ role: "user", content: question }],
   });
   return reply.choices[0].message.content;

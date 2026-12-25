@@ -1,10 +1,11 @@
 import { NextRequest } from "next/server";
 import { api } from "@/../convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
-import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 
 function codeEvaluate(rule: string, output: string, expectedOutput?: string) {
   const normalized = rule.trim();
@@ -31,17 +32,30 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Offline evaluation job not found" }, { status: 404 });
   }
   if (!setup) return Response.json({ error: "Offline evaluation job not found" }, { status: 404 });
-  if (!setup.job.prompt) return Response.json({ error: "This job has no candidate prompt" }, { status: 422 });
-  await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
-  // The project's own model connection runs the answers and AI grades on its own key, outside the Free daily AI check limit.
-  const own = await getProjectLlm(convex, body.projectId as string);
+  if (setup.job.status !== "queued") return Response.json({ error: "This test set run has already started" }, { status: 409 });
+  const finish = (status: "completed" | "partial" | "failed", error?: string) => convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status, error });
+  if (!setup.job.prompt) {
+    // Nothing starts a queued job again, so it would look queued for good.
+    await finish("failed", "This job has no candidate prompt").catch(() => {});
+    return Response.json({ error: "This job has no candidate prompt" }, { status: 422 });
+  }
+  // Refused for people who may not change the project, before any model call is made.
+  try {
+    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "running" });
+  } catch (error) {
+    console.error("Offline evaluation start failed:", error);
+    const denied = await denyWithoutEditAccess(convex, body.projectId as string, "This test set run could not be started. Running one needs a developer or admin role.").catch(() => null);
+    return denied ?? Response.json({ error: "This test set run could not be started. Try again in a minute." }, { status: 503 });
+  }
   let failed = 0;
   try {
+    // The project's own model connection runs the answers and AI grades on its own key, outside the Free daily AI check limit.
+    const own = await getProjectLlm(convex, body.projectId as string);
     await traceOperation("Offline evaluation", async () => { for (const item of setup.items) {
       // Each candidate answer and each AI judge grade is one call on Uncoil's model key, counted against a Free project's daily AI checks.
       if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) throw new Error(AI_CHECK_LIMIT_MESSAGE);
-      const model = own ? ownConnectionModel(own.provider, own.model, setup.job.model || "gpt-4o-mini") : setup.job.model || "gpt-4o-mini";
-      const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Offline evaluation", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${own?.apiKey ?? process.env.OPENAI_API_KEY ?? ""}` }, body: JSON.stringify({ model, temperature: 0, messages: [{ role: "system", content: setup.job.prompt }, { role: "user", content: item.input }] }) }));
+      const model = own ? ownConnectionModel(own.provider, own.model, setup.job.model || DEFAULT_SMALL_MODEL) : liveModel(setup.job.model || DEFAULT_SMALL_MODEL);
+      const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Offline evaluation", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${own?.apiKey ?? process.env.OPENAI_API_KEY ?? ""}` }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: setup.job.prompt ?? "" }, { role: "user", content: item.input }], { temperature: 0 })) }));
       if (!response.ok) throw new Error(own ? ownKeyErrorMessage(response.status) : data.error?.message || "Model request failed");
       const output = data.choices?.[0]?.message?.content || "";
       for (const evaluator of setup.evaluators) {
@@ -53,10 +67,10 @@ export async function POST(request: NextRequest) {
           if (evaluator.evaluator.type === "code") { const result = codeEvaluate(evaluator.version.config.rule || evaluator.evaluator.criteria, output, item.expectedOutput); value = result.value; status = result.status; explanation = result.explanation; }
           else {
             if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) throw new Error(AI_CHECK_LIMIT_MESSAGE);
-            const judgeModel = own ? ownConnectionModel(own.provider, own.model, evaluator.version.config.model || "gpt-4o-mini") : evaluator.version.config.model || "gpt-4o-mini";
-            const { response: judge, data: judged } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model: judgeModel, operation: "Offline evaluation", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${own?.apiKey ?? process.env.OPENAI_API_KEY ?? ""}` }, body: JSON.stringify({ model: judgeModel, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: evaluator.version.config.prompt || evaluator.evaluator.criteria }, { role: "user", content: JSON.stringify({ input: item.input, output, expectedOutput: item.expectedOutput }) }] }) }));
+            const judgeModel = own ? ownConnectionModel(own.provider, own.model, evaluator.version.config.model || DEFAULT_SMALL_MODEL) : liveModel(evaluator.version.config.model || DEFAULT_SMALL_MODEL);
+            const { response: judge, data: judged } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model: judgeModel, operation: "Offline evaluation", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${own?.apiKey ?? process.env.OPENAI_API_KEY ?? ""}` }, body: JSON.stringify(ownChatBody(judgeModel, [{ role: "system", content: `${evaluator.version.config.prompt || evaluator.evaluator.criteria}\nReturn only JSON with score, passed, ${evaluator.version.config.scoreType === "categorical" ? "label, " : ""}and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: item.input, output, expectedOutput: item.expectedOutput }) }], { temperature: 0, json: true })) }));
             if (!judge.ok) throw new Error(own ? ownKeyErrorMessage(judge.status) : judged.error?.message || "Judge request failed");
-            const parsed = JSON.parse(judged.choices?.[0]?.message?.content || "{}");
+            const parsed = jsonAnswer(judged.choices?.[0]?.message?.content);
             const score = Number(parsed.score);
             if (!Number.isFinite(score)) throw new Error("Judge returned an invalid score");
             value = evaluator.version.config.scoreType === "boolean" ? Boolean(parsed.passed) : evaluator.version.config.scoreType === "categorical" ? String(parsed.label || "unknown") : evaluator.version.config.scoreType === "text" ? String(parsed.explanation || "") : Math.max(0, Math.min(1, score));
@@ -68,10 +82,10 @@ export async function POST(request: NextRequest) {
         } catch (error) { if (error instanceof Error && error.message === AI_CHECK_LIMIT_MESSAGE) throw error; failed += 1; await convex.mutation(api.evaluationEngine.recordOfflineResult, { projectId: body.projectId as never, jobId: body.jobId as never, evaluatorId: evaluator.evaluator._id, evaluatorVersion: evaluator.version.version, datasetItemId: item._id, value: false, dataType: "boolean", status: "error", error: error instanceof Error ? error.message : "Evaluator failed" }); }
       }
     } }, { items: setup.items.length });
-    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: failed ? "partial" : "completed" });
+    await finish(failed ? "partial" : "completed");
     return Response.json({ ok: true, failed });
   } catch (error) {
-    await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: "failed", error: error instanceof Error ? error.message : "Evaluation run failed" });
+    await finish("failed", error instanceof Error ? error.message : "Evaluation run failed").catch(() => {});
     return Response.json({ error: error instanceof Error ? error.message : "Evaluation run failed" }, { status: 502 });
   }
 }

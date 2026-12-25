@@ -7,6 +7,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { BATCH_RUN_LIMIT, type BatchAction } from "../../../convex/batchRules";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label, usd } from "./settings-kit";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 const ACTIONS: Array<{ id: BatchAction; title: string; text: string; icon: typeof StopCircle }> = [
   { id: "cancel_stuck", title: "Close stuck runs", text: "Mark runs that stopped sending steps as cancelled, so they stop counting as running.", icon: StopCircle },
@@ -28,6 +29,7 @@ export function UncoilBatchActions({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; bad?: boolean }>({ text: "" });
   const run = useMutation(api.batchActions.run);
+  const { canChange, known } = useProjectAccess(projectId);
   const scoreTypes = useQuery(api.scoreConfigs.list, { projectId: id });
 
   const effectiveStatus = action === "cancel_stuck" ? "running" : status;
@@ -120,12 +122,13 @@ export function UncoilBatchActions({ projectId }: { projectId: string }) {
           ) : null}
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center gap-3">
+        {known && !canChange ? <RoleNote need="change" className="mt-5" /> : null}
+        {canChange ? <div className="mt-5 flex flex-wrap items-center gap-3">
           {confirming
             ? <><Button tone="primary" disabled={!canRun || busy} onClick={() => void confirm()}>{busy ? "Working…" : `Yes, ${meta.title.toLowerCase()}: ${Math.min(matched, BATCH_RUN_LIMIT)} run${Math.min(matched, BATCH_RUN_LIMIT) === 1 ? "" : "s"}`}</Button><Button disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button></>
             : <Button tone="primary" disabled={!canRun} onClick={() => setConfirming(true)}>Review and run</Button>}
           <span className="font-mono text-[10px] text-[#8B93A1]">Recorded in the audit log.</span>
-        </div>
+        </div> : null}
         <div className="mt-3"><Notice text={notice.text} bad={notice.bad} /></div>
       </section>
     </div>

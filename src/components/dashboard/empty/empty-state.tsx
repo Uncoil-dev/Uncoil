@@ -70,7 +70,7 @@ export function EmptyState({
   const buttonClass = `${BUTTON_BASE} ${t.button}`;
   return (
     <section data-testid={testId ?? "empty-state"} aria-label={`${eyebrow}: nothing here yet`} className={`mx-auto my-6 grid w-full max-w-5xl gap-0 border md:my-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] ${t.shell}`}>
-      <div className="flex flex-col justify-center gap-4 p-6 sm:p-8 lg:p-10">
+      <div className="flex min-w-0 flex-col justify-center gap-4 p-6 sm:p-8 lg:p-10">
         <p className={`flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] ${t.eyebrow}`}>
           <span aria-hidden="true" className="grid grid-cols-3 gap-px"><i className="size-[3px] bg-current" /><i className="size-[3px] bg-current opacity-60" /><i className="size-[3px] bg-current opacity-30" /></span>
           {eyebrow}

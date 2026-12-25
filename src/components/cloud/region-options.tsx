@@ -5,8 +5,8 @@ import { useState } from "react";
 export type RegionOption = { id: string; name: string; shortName: string; hostname: string; location: string };
 
 /**
- * Regions shown greyed out until they open, each with where it will run, as Europe runs in
- * France and Ireland. A region drops off this list once it is offered.
+ * Regions shown greyed out until they open, each with where it will run, as Europe stores
+ * traces in France. A region drops off this list once it is offered.
  */
 const COMING_SOON = [
   { name: "United States", place: "Virginia" },

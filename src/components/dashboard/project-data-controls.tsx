@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Download, Trash2 } from "lucide-react";
 import { EraseSubjectPanel } from "./erase-subject-panel";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 const panel = "mt-5 border border-[#262C35] bg-[#0E1115] p-5";
 const label = "grid gap-1.5 text-[11px] text-[#8B93A1]";
@@ -12,6 +13,7 @@ const field =
 
 export function ProjectDataControls({ projectId, projectName }: { projectId: string; projectName: string }) {
   const router = useRouter();
+  const { canAdmin, known } = useProjectAccess(projectId);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [word, setWord] = useState("");
@@ -43,6 +45,9 @@ export function ProjectDataControls({ projectId, projectName }: { projectId: str
       setBusy(false);
     }
   }
+
+  // Downloading, erasing and deleting are all admin only.
+  if (!canAdmin) return known ? <RoleNote need="admin" className="mt-5" /> : null;
 
   return (
     <div>

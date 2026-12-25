@@ -8,6 +8,7 @@ import { ArrowRight, Check } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { approvalErrorMessage, canApproveTerminalLogin, startingTerminalChoice, terminalLoginSummary } from "@/lib/cli-login-selection";
+import { readSetupProject } from "@/lib/setup-project";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
@@ -57,11 +58,14 @@ export function CliLoginConfirm() {
   const [phase, setPhase] = useState<"idle" | "working" | "approved" | "denied">("idle");
   const [message, setMessage] = useState("");
   const [connectedName, setConnectedName] = useState("");
+  const [setupProjectId] = useState(() => readSetupProject());
 
   const here = `/cli/login?code=${encodeURIComponent(code)}`;
   const list = projects ?? [];
   const requestedName = request && request.state === "pending" ? request.newProjectName : null;
-  const selected = startingTerminalChoice(choice, requestedName, NEW_PROJECT);
+  // Only a project on this account that has no data yet, so a live project is never preselected.
+  const waiting = list.find((project) => String(project._id) === setupProjectId && !project.apiKeyLastUsedAt);
+  const selected = startingTerminalChoice(choice, requestedName, NEW_PROJECT, waiting ? String(waiting._id) : null);
   const selectedProject = list.find((project) => String(project._id) === selected);
   const needsReplace = Boolean(selectedProject?.apiKeyLastUsedAt);
   const defaultName = request && request.state === "pending" ? request.newProjectName ?? "My first project" : "My first project";
@@ -134,12 +138,15 @@ export function CliLoginConfirm() {
           <legend className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Send traces to</legend>
           <div className="mt-3 grid gap-2">
             {list.map((project) => (
-              <Choice key={String(project._id)} checked={selected === String(project._id)} onSelect={() => { setChoice(String(project._id)); setReplaceOk(false); }} label={project.name} hint={project.apiKeyLastUsedAt ? "Already sending data" : "No data yet"} />
+              <Choice key={String(project._id)} checked={selected === String(project._id)} onSelect={() => { setChoice(String(project._id)); setReplaceOk(false); }} label={project.name} hint={project === waiting ? "Your setup page is waiting" : project.apiKeyLastUsedAt ? "Already sending data" : "No data yet"} />
             ))}
             <Choice checked={selected === NEW_PROJECT} onSelect={() => setChoice(NEW_PROJECT)} label="Create a new project" />
           </div>
           {selected === NEW_PROJECT ? (
             <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80} placeholder={defaultName} aria-label="New project name" className="mt-3 h-12 w-full border border-black/30 bg-white px-3 text-base text-black outline-none transition-colors focus:border-black" />
+          ) : null}
+          {waiting && selected !== null && selected !== String(waiting._id) ? (
+            <p role="status" className="mt-3 break-words border border-black bg-[#fff4b5] p-3 text-sm leading-6 text-black">Your setup page is waiting for {waiting.name}. A run sent anywhere else will not show up there.</p>
           ) : null}
           {needsReplace ? (
             <label className="mt-3 flex cursor-pointer items-start gap-3 border border-black bg-[#fff4b5] p-3 text-sm leading-6 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-[#090909]">

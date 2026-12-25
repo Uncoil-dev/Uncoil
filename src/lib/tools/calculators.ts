@@ -1,6 +1,6 @@
 /** Pure maths for the context window checker, price comparison and rate limit calculator. */
 
-import { callCost, models, type Model } from "./models.ts";
+import { models, oneCallCost, type Model } from "./models.ts";
 
 // ------------------------------------------------------------ context fit
 
@@ -62,7 +62,7 @@ export function compareModels(raw: CompareInput, list: readonly Model[] = models
   const output = clamp(raw.outputTokens, 1e7);
   const cachedShare = clamp(raw.cachedShare, 100) / 100;
   return list.map((model) => {
-    const perRequest = callCost(model, input, output, input * cachedShare);
+    const perRequest = oneCallCost(model, input, output, input * cachedShare);
     return { model, perRequest, perMonth: perRequest * requests };
   });
 }
@@ -190,8 +190,8 @@ export function cachingSavings(raw: CachingInput, list: readonly Model[] = model
     .filter((m) => m.cached !== undefined)
     .map((model) => {
       const input = stable + changing;
-      const withoutCache = callCost(model, input, output, 0) * requests;
-      const withCache = callCost(model, input, output, stable * hit) * requests;
+      const withoutCache = oneCallCost(model, input, output, 0) * requests;
+      const withCache = oneCallCost(model, input, output, stable * hit) * requests;
       const saved = withoutCache - withCache;
       return { model, withoutCache, withCache, saved, savedPercent: withoutCache > 0 ? (saved / withoutCache) * 100 : 0 };
     })

@@ -5,10 +5,13 @@ export function canApproveTerminalLogin(choice: string | null, needsReplace: boo
   return Boolean(choice) && (!needsReplace || replaceOk);
 }
 
-/** When the terminal asked for a new project by name (`login --new <name>`), that is the destination to start from; the person still has to press connect. */
-export function startingTerminalChoice(choice: string | null, requestedNewProjectName: string | null | undefined, newProject: string) {
+/**
+ * The destination to start from: a new project when the terminal asked for one by name (`login --new <name>`),
+ * otherwise the project a setup page is waiting for. The person still has to press connect.
+ */
+export function startingTerminalChoice(choice: string | null, requestedNewProjectName: string | null | undefined, newProject: string, waitingProjectId: string | null = null) {
   if (choice !== null) return choice;
-  return requestedNewProjectName?.trim() ? newProject : null;
+  return requestedNewProjectName?.trim() ? newProject : waitingProjectId;
 }
 
 /** Turns a failed approval into a message that says what failed and what to do, with a code to quote to support. */

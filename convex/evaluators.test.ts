@@ -156,6 +156,35 @@ test("test-set runs and test grades share the Free project's daily AI checks, an
   await expect(t.withIdentity({ subject: "outsider", orgId: "elsewhere" }).mutation(api.evaluators.useAiCheck, { projectId: freeId })).rejects.toThrow();
 });
 
+test("a check saved on gpt-4o-mini keeps grading after OpenAI switches that model off, and its cost is saved at the new price", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2027, 0, 15) });
+  const env = { secret: process.env.EVALUATION_INTERNAL_SECRET, key: process.env.OPENAI_API_KEY };
+  process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
+  process.env.OPENAI_API_KEY = "test-key";
+  // Answers like OpenAI: 404 for a model that is gone, 400 for a temperature on a reasoning model.
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.model !== "gpt-6-luna") return Response.json({ error: { message: `The model ${body.model} has been deprecated` } }, { status: 404 });
+    if ("temperature" in body) return Response.json({ error: { message: "Unsupported parameter: temperature" } }, { status: 400 });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true, explanation: "ok" }) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } });
+  });
+  try {
+    const { t, projectId } = await onlineJudgeProject("free", 0);
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("evaluatorVersions").collect()) await ctx.db.patch(row._id, { config: { ...row.config, model: "gpt-4o-mini" } });
+    });
+    await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "new-trace", spanId: "new-span", input: "Hi", output: "Thanks!" }) });
+    const [result] = await t.run(async (ctx) => await ctx.db.query("evaluationResults").collect());
+    expect(result).toMatchObject({ status: "passed" });
+    expect(result.costUsd).toBeCloseTo(0.00015, 8);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    process.env.EVALUATION_INTERNAL_SECRET = env.secret;
+    process.env.OPENAI_API_KEY = env.key;
+  }
+});
+
 test("a Free project's own model connection grades past the daily limit, on its own key and without using Uncoil's checks", async () => {
   const own = await gradeSteps("free", FREE_AI_CHECKS_PER_DAY, ["new-span"], { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" });
   expect(own.judgeCalls).toEqual(["https://models.example.com/v1/chat/completions"]);
@@ -164,10 +193,34 @@ test("a Free project's own model connection grades past the daily limit, on its 
   expect(own.used).toBe(FREE_AI_CHECKS_PER_DAY);
 });
 
+test.each([
+  ["anthropic", "https://api.anthropic.com/v1", "claude-3-5-haiku-latest", "claude-haiku-5-5"],
+  ["google", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash", "gemini-3.5-flash-lite"],
+])("%s: a connection saved with a switched-off default model grades on a current one", async (provider, baseUrl, saved, current) => {
+  const env = { secret: process.env.EVALUATION_INTERNAL_SECRET };
+  process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
+  // Answers like the provider: 404 for a model that is gone, 400 from Claude for JSON mode or a temperature below 1.
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    const sent = JSON.parse(String(init?.body));
+    if (sent.model !== current) return Response.json({ error: { message: "model not found" } }, { status: 404 });
+    if (provider === "anthropic" && ("temperature" in sent || "response_format" in sent)) return Response.json({ error: { message: "invalid request" } }, { status: 400 });
+    return Response.json({ choices: [{ message: { content: '```json\n{"score":1,"passed":true,"explanation":"ok"}\n```' } }] });
+  });
+  try {
+    const { t, projectId } = await onlineJudgeProject("free", 0);
+    await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "new-trace", spanId: "new-span", input: "Hi", output: "Thanks!", judge: { apiKey: "own-key", baseUrl, model: saved, provider } }) });
+    const results = await t.run(async (ctx) => await ctx.db.query("evaluationResults").collect());
+    expect(results.map((row) => [row.status, row.error])).toEqual([["passed", undefined]]);
+  } finally {
+    vi.unstubAllGlobals();
+    process.env.EVALUATION_INTERNAL_SECRET = env.secret;
+  }
+});
+
 test("a rejected own key is stored as a fixed message, never the provider's text, which can echo the key", async () => {
   const rejected = Response.json({ error: { message: "Incorrect API key provided: own-key-secret" } }, { status: 401 });
   const own = await gradeSteps("pro", 0, ["new-span"], { apiKey: "own-key-secret", baseUrl: "https://models.example.com/v1", model: null, provider: "custom" }, rejected);
-  expect(new Set(own.judgeModels)).toEqual(new Set(["gpt-4o-mini"]));
+  expect(new Set(own.judgeModels)).toEqual(new Set(["gpt-6-luna"]));
   expect(own.errors.join(" ")).not.toContain("own-key-secret");
   expect(own.errors.join(" ")).toContain("key was rejected");
 });
@@ -257,4 +310,18 @@ test("the looks-wrong check grades only runs that finished without an error, wit
     process.env.EVALUATION_INTERNAL_SECRET = env.secret;
     process.env.OPENAI_API_KEY = env.key;
   }
+});
+
+test.each(["viewer", "annotator"])("the %s role reads evaluators and cannot add, switch or edit one", async (role) => {
+  const { t, owner, projectId } = await setup();
+  const evaluatorId = await owner.mutation(api.evaluators.create, { projectId, ...draft });
+  const as = t.withIdentity({ subject: "teammate", org_id: "org", org_role: role });
+  const edit = { projectId, evaluatorId, name: "Changed", criteria: "Changed", scoreType: "boolean" as const, model: "gpt-6-luna", sampleRate: 1, enabledOnline: false };
+  await expect(as.mutation(api.evaluators.create, { projectId, ...draft, name: "Mine" })).rejects.toThrow("Developer access required");
+  await expect(as.mutation(api.evaluators.setActive, { projectId, evaluatorId, active: false })).rejects.toThrow("Developer access required");
+  await expect(as.mutation(api.evaluators.update, edit)).rejects.toThrow("Developer access required");
+  expect(await as.query(api.evaluators.list, { projectId })).toMatchObject([{ _id: evaluatorId, name: draft.name, active: true }]);
+  // A developer who did not create the project still can.
+  await t.withIdentity({ subject: "teammate", org_id: "org", org_role: "member" }).mutation(api.evaluators.update, edit);
+  expect(await as.query(api.evaluators.list, { projectId })).toMatchObject([{ name: "Changed" }]);
 });

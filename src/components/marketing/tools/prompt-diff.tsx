@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useMemo, useState } from "react";
 import { compareRules, diffPrompts, diffStats, type RuleChange } from "@/lib/tools/prompt-diff";
-import { callCost, getModel, models, money } from "@/lib/tools/models";
+import { getModel, models, money, oneCallCost } from "@/lib/tools/models";
 import { countFor } from "@/lib/tools/tokens";
 import { Badge, Bench, buttonClass, Caption, emptyClass, ghostClass, Metric, MetricGrid, NumberField, SelectModel, TextArea } from "./dark-ui";
 import { useTokenizer } from "./use-tokenizer";
@@ -35,8 +35,8 @@ export function PromptDiff() {
   const stats = diffStats(parts);
   const tokensA = countFor(model.family, a, tokenizer ? tokenizer.count(a) : null).tokens;
   const tokensB = countFor(model.family, b, tokenizer ? tokenizer.count(b) : null).tokens;
-  const callA = callCost(model, tokensA, reply);
-  const callB = callCost(model, tokensB, reply);
+  const callA = oneCallCost(model, tokensA, reply);
+  const callB = oneCallCost(model, tokensB, reply);
   const monthly = (callB - callA) * calls;
   const empty = !a.trim() || !b.trim();
   const dropped = rules.filter((r) => r.kind === "removed").length;

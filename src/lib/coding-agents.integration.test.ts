@@ -37,6 +37,17 @@ describe.skipIf(!url)("codingAgentSummary against ClickHouse", () => {
     expect(summary.failingTools.map((row) => [row.key, row.count])).toEqual([["Bash", 1]]);
   });
 
+  it("says how many steps have no known cost", async () => {
+    const { codingAgentSummary } = await import("./coding-agents");
+    await insert([{ run: "t4", session: "s1", tags: ["claude-code", "repo:shop-api"], model: "mystery", meta: '{"costSource":"none"}' }]);
+    const summary = await codingAgentSummary(P, 30);
+    expect(summary.totals.unknownCostSteps).toBe(1);
+    expect(summary.agents.map((row) => row.unknownCostSteps)).toEqual([1, 0]);
+    expect(summary.sessions.map((row) => [row.key, row.unknownCostSteps])).toEqual([["s1", 1], ["s2", 0]]);
+    expect(summary.repos.map((row) => row.unknownCostSteps)).toEqual([1, 0]);
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${P}' AND runId = 't4' SETTINGS mutations_sync = 2`);
+  });
+
   it("counts a step stored twice once", async () => {
     const { codingAgentSummary } = await import("./coding-agents");
     const { costDoctor } = await import("./cost-doctor-data");

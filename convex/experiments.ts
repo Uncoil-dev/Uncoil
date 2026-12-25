@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
+import { roleCanChange } from "./memberRoles";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 
@@ -14,11 +15,13 @@ function canAccess(project: Doc<"projects">, identity: { subject: string; tokenI
 function canAccessDataset(dataset: Doc<"datasets">, identity: { subject: string }) {
   return dataset.access !== "restricted" || dataset.createdBy === identity.subject || Boolean(dataset.allowedUserIds?.includes(identity.subject));
 }
+/** For changes: viewers and annotators are refused. */
 async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
+  if (!roleCanChange(project, identity)) throw new Error("Developer access required");
   return { identity, project };
 }
 
@@ -61,7 +64,7 @@ export const get = query({
     if (!dataset || !canAccessDataset(dataset, identity)) return null;
     const items = await ctx.db.query("datasetItems").withIndex("by_datasetId", (q) => q.eq("datasetId", experiment.datasetId)).order("asc").take(1000);
     const promptVersion = experiment.promptVersionId ? await ctx.db.get(experiment.promptVersionId) : null;
-    return { experiment, items, promptVersion };
+    return { experiment, items, promptVersion: promptVersion?.projectId === args.projectId ? promptVersion : null };
   },
 });
 
@@ -75,6 +78,9 @@ export const create = mutation({
       const suite = await ctx.db.get(args.suiteId);
       if (!suite || suite.projectId !== args.projectId || suite.datasetId !== args.datasetId) throw new Error("Evaluation suite does not match the selected dataset");
     }
+    const prompt = args.promptId ? await ctx.db.get(args.promptId) : null;
+    const promptVersion = args.promptVersionId ? await ctx.db.get(args.promptVersionId) : null;
+    if ((args.promptId && prompt?.projectId !== args.projectId) || (args.promptVersionId && promptVersion?.projectId !== args.projectId)) throw new Error("Prompt not found");
     if (!args.name.trim()) throw new Error("Experiment name is required");
     const now = Date.now();
     return ctx.db.insert("experiments", { projectId: args.projectId, datasetId: args.datasetId, promptId: args.promptId, promptVersionId: args.promptVersionId, suiteId: args.suiteId, name: args.name.trim(), model: args.model?.trim() || undefined, status: "draft", createdBy: identity.subject, createdAt: now });
@@ -84,9 +90,10 @@ export const create = mutation({
 export const setStatus = mutation({
   args: { projectId: v.id("projects"), experimentId: v.id("experiments"), status: v.union(v.literal("draft"), v.literal("running"), v.literal("completed"), v.literal("failed")) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    const { identity } = await requireProject(ctx, args.projectId);
     const experiment = await ctx.db.get(args.experimentId);
-    if (!experiment || experiment.projectId !== args.projectId) throw new Error("Experiment not found");
+    const dataset = experiment && await ctx.db.get(experiment.datasetId);
+    if (!experiment || experiment.projectId !== args.projectId || (dataset && !canAccessDataset(dataset, identity))) throw new Error("Experiment not found");
     await ctx.db.patch(args.experimentId, { status: args.status, completedAt: args.status === "completed" || args.status === "failed" ? Date.now() : undefined });
   },
 });

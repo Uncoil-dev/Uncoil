@@ -1,5 +1,5 @@
 import { inboxRows } from "../src/lib/browser-lead";
-import { query } from "./_generated/server";
+import { query } from "./functions";
 import { components } from "./_generated/api";
 import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
 import { attentionItems, followUpLists } from "./adminAttention";

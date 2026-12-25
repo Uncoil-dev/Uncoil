@@ -29,7 +29,7 @@ export function AccountPlanBarView({ usage, justPaid }: { usage: NonNullable<Fun
     <section aria-label="Your plan" className="border border-[#1F242C] bg-[#0E1115]">
       {justPaid ? (
         <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#F4D44D] px-3 py-2 font-mono text-[12px] text-[#0B0D10]">
-          <strong className="font-semibold">{paidOn ? `${plan.name} is on.` : "Payment received."}</strong>
+          <strong className="font-semibold">{paidOn ? `${plan.name} is on.` : "Checkout complete."}</strong>
           <span>{paidOn ? `It covers all your projects${usage.maxProjects ? `, up to ${usage.maxProjects}` : ""}.` : "Your plan switches on in a few seconds."}</span>
         </p>
       ) : null}

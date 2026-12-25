@@ -45,7 +45,7 @@ const stubs: Record<string, string> = {
     export const extendClaim = async () => undefined;
     export const releaseClaim = async (key) => { globalThis.__claims.delete(key); };`,
   "@/lib/plan-limits-server": `
-    export const planLimitResponse = async () => null;
+    export const planLimitResponse = async (project, spans) => { globalThis.__counted.push(spans); return null; };
     export const refundPlanUsage = async (project, spans) => { globalThis.__refunded.push(spans); };
     export const recordRateLimitStrike = async () => undefined;`,
 };
@@ -66,7 +66,7 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
-  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[];
+  __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __counted: number[];
 };
 const { POST } = await import("./route.ts");
 
@@ -102,6 +102,7 @@ beforeEach(() => {
   g.__inFlight = 0;
   g.__maxInFlight = 0;
   g.__refunded = [];
+  g.__counted = [];
 });
 
 test("spans are stored before the export is answered, with separate runs stored side by side", async () => {
@@ -181,7 +182,7 @@ test("a root span without an error is stored as run_end", async () => {
     ["child", "llm_call"],
     ["root", "run_end"],
   ]);
-  assert.equal(g.__sent[1].data.createdAt, "2023-11-14T22:13:21.000Z");
+  assert.equal(g.__sent[1].data.createdAt, "2023-11-14T22:13:20.000Z");
 });
 
 test("a root span with status code 2 is stored as error", async () => {
@@ -216,6 +217,19 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("token totals on a span with no model of its own are not marked as an unknown cost", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const tokens = [attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "agent", parentSpanId: "root", attributes: [attr("gen_ai.operation.name", "invoke_agent"), ...tokens] }),
+    span({ spanId: "provider", parentSpanId: "root", attributes: [attr("gen_ai.system", "openai"), ...tokens] }),
+    span({ spanId: "model", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "mystery"), ...tokens] }),
+    span({ spanId: "unnamed", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.system", "openai"), ...tokens] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => (event.data.metadata as Record<string, unknown>).costSource), [undefined, undefined, "none", "none"]);
+});
+
 test("cache reads and writes on a span are priced at the cache rates", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   await exportSpans([
@@ -224,6 +238,31 @@ test("cache reads and writes on a span are priced at the cache rates", async () 
 
   const [cached] = g.__sent.map((event) => event.data);
   assert.equal(cached.costUsd, (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
+});
+
+test("the long prompt rate covers single model calls, not agent steps that add up several", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const base = [attr("gen_ai.request.model", "claude-haiku-5-5"), attr("gen_ai.usage.input_tokens", "200000"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "call", parentSpanId: "root", kind: 3, attributes: base }),
+    span({ spanId: "chat", parentSpanId: "root", kind: 1, attributes: [...base, attr("gen_ai.operation.name", "chat")] }),
+    span({ spanId: "agent", parentSpanId: "root", kind: 3, attributes: [...base, attr("gen_ai.operation.name", "invoke_agent")] }),
+    span({ spanId: "generate", parentSpanId: "root", kind: 1, attributes: [...base, attr("ai.operationId", "ai.generateText")] }),
+    span({ spanId: "generate-call", parentSpanId: "root", kind: 1, attributes: [...base, attr("ai.operationId", "ai.generateText.doGenerate")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.1, 0.1, 0.02, 0.02, 0.1]);
+});
+
+test("a span is priced at the list price from when it started", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const attributes = [attr("gen_ai.request.model", "gemini-3.8-flash"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "1000"), attr("ai.input", "hi")];
+  const nano = (at: string) => `${Date.parse(at)}000000`;
+  await exportSpans([
+    span({ spanId: "old", parentSpanId: "root", kind: 3, attributes, startTimeUnixNano: nano("2027-01-01T07:59:59Z"), endTimeUnixNano: nano("2027-01-01T08:00:05Z") }),
+    span({ spanId: "new", parentSpanId: "root", kind: 3, attributes, startTimeUnixNano: nano("2027-01-01T08:00:00Z"), endTimeUnixNano: nano("2027-01-01T08:00:05Z") }),
+  ]);
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0045, 0.009]);
 });
 
 test("a span for a model the project has no price for is priced from public list prices and marked as such", async () => {
@@ -314,6 +353,59 @@ test("a LiteLLM proxy span is kept, with its messages, tokens and LiteLLM's own 
   assert.equal(sent.costUsd, 0.0000135);
   assert.equal(sent.input, JSON.stringify([{ role: "system", content: "Be brief." }, { role: "user", content: "Say hi" }]));
   assert.equal(sent.output, "Hello there");
+});
+
+// Names, kinds and attributes as LiteLLM 1.115 exports them for one web request to its proxy.
+function proxyRequest(traceId: string, method: string, route: string, extra: Record<string, unknown>[] = []) {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  return [
+    span({ traceId, spanId: `${traceId}-endpoint`, parentSpanId: `${traceId}-root`, name: "fastapi.endpoint", attributes: [attr("code.function.name", "litellm.proxy.proxy_server.endpoint")] }),
+    ...extra.map((step) => span({ traceId, parentSpanId: `${traceId}-root`, ...step })),
+    span({ traceId, spanId: `${traceId}-root`, name: `${method} ${route}`, kind: 2, attributes: [
+      attr("http.request.method", method), attr("url.path", route), attr("http.route", route), { key: "http.response.status_code", value: { intValue: 200 } },
+    ] }),
+  ];
+}
+
+test("health checks of a LiteLLM proxy are not runs and take no room, also when the check fails", async () => {
+  const probes = ["/health/liveliness", "/health/liveness", "/health/readiness"].flatMap((route, index) => proxyRequest(`probe${index}`, "GET", route));
+  const failed = proxyRequest("probe-failed", "GET", "/health/readiness").map((step) => ({ ...step, status: { code: 2 } }));
+  const response = await exportSpans([...probes, ...failed, ...proxyRequest("probe-head", "HEAD", "/health/readiness")]);
+  assert.equal(response.status, 202);
+  assert.deepEqual(g.__sent, []);
+  assert.deepEqual(g.__counted, [0]);
+});
+
+test("requests that only look like health checks are kept", async () => {
+  const model = { spanId: "chat", name: "chat", attributes: [{ key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } }, { key: "gen_ai.prompt", value: { stringValue: "hi" } }] };
+  await exportSpans([
+    ...proxyRequest("probe", "GET", "/health/liveliness"),
+    ...proxyRequest("call", "POST", "/v1/chat/completions", [{ ...model, spanId: "call-chat" }]),
+    // Asking LiteLLM to test its models sends real, paid model calls.
+    ...proxyRequest("model-test", "GET", "/health", [{ ...model, spanId: "model-test-chat" }]),
+    ...proxyRequest("agent", "GET", "/health/readiness", [{ ...model, spanId: "agent-chat" }]),
+    ...proxyRequest("posted", "POST", "/health/readiness"),
+    ...proxyRequest("patients", "GET", "/api/health/readiness"),
+    span({ traceId: "named", spanId: "named-root", name: "GET /health/liveliness" }),
+  ]);
+  const runs = [...new Set(g.__sent.map((event) => event.data.runId))].sort();
+  assert.deepEqual(runs, ["agent", "call", "model-test", "named", "patients", "posted"].map((id) => `otel_${id}`));
+});
+
+test("health checks of another service are kept", async () => {
+  const check = (traceId: string, step: Record<string, unknown>) => [
+    span({ traceId, spanId: `${traceId}-step`, parentSpanId: `${traceId}-root`, ...step }),
+    span({ traceId, spanId: `${traceId}-root`, name: "GET /health/readiness", kind: 2, attributes: [
+      { key: "http.request.method", value: { stringValue: "GET" } }, { key: "http.route", value: { stringValue: "/health/readiness" } },
+    ] }),
+  ];
+  await exportSpans([
+    ...check("database", { name: "SELECT 1", status: { code: 2, message: "connection refused" }, attributes: [{ key: "db.system", value: { stringValue: "postgresql" } }] }),
+    ...check("own-names", { name: "warm up", attributes: [{ key: "acme.step", value: { stringValue: "index" } }, { key: "code.function.name", value: { stringValue: "acme.health.warm_up" } }] }),
+    ...check("events-only", { name: "chat", events: [{ name: "gen_ai.user.message", timeUnixNano: "1700000000000000000", attributes: [{ key: "content", value: { stringValue: "hi" } }] }] }),
+  ]);
+  const runs = [...new Set(g.__sent.map((event) => event.data.runId))].sort();
+  assert.deepEqual(runs, ["otel_database", "otel_events-only", "otel_own-names"]);
 });
 
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {

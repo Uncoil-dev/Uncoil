@@ -20,7 +20,7 @@ export const NAV_MENUS = {
     img: "/images/landing/uc-research.png",
     feature: { title: "When an agent gets it wrong.", body: "Follow a bad answer back to the exact step, tool call and prompt.", href: "/product/failures", label: "See failures" },
     links: [
-      ["Failures", "Find the step where a run went wrong", "/product/failures"],
+      ["Failures", "Open a failed run on the step that failed", "/product/failures"],
       ["Tool calls", "Catch failed APIs and loops", "/docs/tool-calls"],
       ["Trace viewer", "Verify multi-step investigations", "/product/trace-viewer"],
       ["Cost analysis", "See what each run and model costs", "/product/cost-dashboard"],

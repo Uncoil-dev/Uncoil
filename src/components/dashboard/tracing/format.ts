@@ -1,5 +1,6 @@
 import { errorRateShare } from "../../../lib/error-rate.ts";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
+import { isInternalCall } from "../../../lib/internal-calls.ts";
 import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
 
 export function formatDuration(ms: number | null | undefined) {
@@ -21,15 +22,43 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
-/** Errors, cost and median latency across the listed runs; null latency when there are none. */
-export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; durationMs?: number | string | null }[]) {
+/**
+ * A summed cost, honest about steps whose cost is unknown: the known part, and that some is missing. Nothing known
+ * reads "cost unknown"; a real zero with nothing missing stays $0.
+ */
+export function costText(usd: number | null | undefined, unknownSteps: number | string | null | undefined, format: (usd: number) => string = formatCost) {
+  const known = Number(usd) || 0;
+  if (!(Number(unknownSteps) > 0)) return format(known);
+  return known > 0 ? `${format(known)} + unknown` : "cost unknown";
+}
+
+/** The export column that says how much of a cost is missing. */
+export const UNKNOWN_STEPS_HEADER = "Steps with unknown cost";
+
+/** A spreadsheet cell for a summed cost: the known part as a number, empty when nothing is known, so an unknown never exports as 0. */
+export function costCell(usd: number, unknownSteps: number | null | undefined): number | "" {
+  return usd > 0 || !(Number(unknownSteps) > 0) ? usd : "";
+}
+
+/** Why a cost reads unknown and what to do, or undefined when all of it is known. */
+export function costNote(unknownSteps: number | string | null | undefined) {
+  const count = Number(unknownSteps) || 0;
+  if (count <= 0) return undefined;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.`;
+}
+
+/** Errors, cost and median latency across the listed runs; null latency when there are none. The failed steps of runs that finished are counted apart from errors. */
+export function traceTotals(rows: { errorCount?: number | string | null; recovered?: number | boolean | string; totalCostUsd?: number | string | null; unknownCostSteps?: number | null; durationMs?: number | string | null }[]) {
   const durations = rows.map((row) => Number(row.durationMs) || 0).sort((a, b) => a - b);
   const mid = Math.floor(durations.length / 2);
   const p50 = !durations.length ? null : durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
+  const errorsIn = (listed: typeof rows) => listed.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0);
   return {
     count: rows.length,
-    errors: rows.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0),
+    errors: errorsIn(rows.filter((row) => !runRecovered(row))),
+    failedSteps: errorsIn(rows.filter(runRecovered)),
     costUsd: rows.reduce((sum, row) => sum + (Number(row.totalCostUsd) || 0), 0),
+    unknownCostSteps: rows.reduce((sum, row) => sum + (Number(row.unknownCostSteps) || 0), 0),
     p50Ms: p50,
   };
 }
@@ -126,7 +155,7 @@ export function listPaging(query: { page?: string; pageSize?: string }) {
 }
 
 /** URL keys that only change the open trace panel or the table layout, never which traces the list shows. */
-const PANEL_ONLY_KEYS = new Set(["trace", "view", "step", "ask", "savedView", "columns"]);
+const PANEL_ONLY_KEYS = new Set(["trace", "view", "step", "ask", "savedView", "columns", "panel"]);
 
 /** The part of the Tracing URL that decides the list request, so opening, closing or moving between traces does not reload the list. */
 export function listQuery<T extends Record<string, string>>(query: T): Record<string, string> {
@@ -284,13 +313,20 @@ export function listPriced(metadata: string | object | null | undefined): boolea
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "list";
 }
 
-/** True when the step used tokens but no price is known for its model, so its cost is unknown rather than zero. */
+/** True when the step's cost is unknown rather than zero: no price is known for its model, or its cost function gave no usable number. */
 export function unpriced(metadata: string | object | null | undefined): boolean {
   const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "none";
 }
 
-export const NO_PRICE_NOTE = "No price for this model yet. Save one under Settings, Model Definitions.";
+/** True for a step that makes its run's cost incomplete; the same rule as UNKNOWN_COST in lib/trace-list-sql.ts. */
+export function unknownCostStep(step: { costUsd?: number | null; modelId?: string; spanType?: string; inputTokens?: number | null; outputTokens?: number | null; metadata?: string | object | null }): boolean {
+  if (Number(step.costUsd)) return false;
+  const repeatsChildCalls = !step.modelId && step.spanType !== "llm_call" && Number(step.inputTokens ?? 0) + Number(step.outputTokens ?? 0) > 0;
+  return !repeatsChildCalls && unpriced(step.metadata);
+}
+
+export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.";
 
 export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
 
@@ -414,10 +450,10 @@ function stringify(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
+/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, a Vercel AI SDK tool-call or tool-result part, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
 function partText(part: unknown): string {
   if (!part || typeof part !== "object") return "";
-  const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown; functionCall?: { name?: unknown; args?: unknown }; functionResponse?: { name?: unknown; response?: unknown } };
+  const p = part as { type?: unknown; text?: unknown; name?: unknown; toolName?: unknown; input?: unknown; output?: { value?: unknown }; content?: unknown; functionCall?: { name?: unknown; args?: unknown }; functionResponse?: { name?: unknown; response?: unknown } };
   if (p.functionCall) return `tool_call ${String(p.functionCall.name ?? "")}(${stringify(p.functionCall.args ?? {})})`;
   if (p.functionResponse) return `tool_result ${String(p.functionResponse.name ?? "")}: ${stringify(p.functionResponse.response ?? "")}`;
   if (p.type === "image" || p.type === "image_url" || p.type === "input_image") return "[image]";
@@ -426,6 +462,8 @@ function partText(part: unknown): string {
     const inner = Array.isArray(p.content) ? p.content.map(partText).filter(Boolean).join("\n") : p.content === undefined || p.content === null ? "" : stringify(p.content);
     return `tool_result: ${inner}`;
   }
+  if (p.type === "tool-call") return `tool_call ${String(p.toolName ?? "")}(${stringify(p.input ?? {})})`;
+  if (p.type === "tool-result") return `tool_result ${String(p.toolName ?? "")}: ${stringify(p.output?.value ?? p.output ?? "")}`;
   return "text" in p ? String(p.text) : "";
 }
 
@@ -458,11 +496,12 @@ function replyMessages(value: unknown, asReply: boolean): unknown {
   return value;
 }
 
-/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`), model replies and Gemini `contents` with `parts`. */
+/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`, or `prompt` as the Vercel AI SDK does), model replies and Gemini `contents` with `parts`. */
 export function chatMessages(input: unknown, options?: { reply?: boolean }): ChatMessage[] | null {
   const value = replyMessages(input, options?.reply === true);
   const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages
-    : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents : null;
+    : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents
+    : value && typeof value === "object" && Array.isArray((value as { prompt?: unknown }).prompt) ? (value as { prompt: unknown[] }).prompt : null;
   if (!list || !list.length) return null;
   const messages: ChatMessage[] = [];
   for (const item of list) {
@@ -530,6 +569,13 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
     if (!best || at < best.at) best = { spanId: span.spanId, reason, at };
   }
   return best ? { spanId: best.spanId, reason: best.reason } : null;
+}
+
+/** For a run's opening step without a recorded input: the first model call that is not a side call, which holds the question. Null when there is none to point to. */
+export function questionStepId(step: { spanId: string; parentSpanId?: string; spanType: string; input?: string }, spans: Array<{ spanId: string; spanType: string; createdAt: string; input?: string; metadata?: string }>): string | null {
+  if (step.parentSpanId || step.input || stepKind(step.spanType) === "llm") return null;
+  const first = spans.filter((span) => stepKind(span.spanType) === "llm" && !isInternalCall(span)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  return first?.input ? first.spanId : null;
 }
 
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
@@ -676,10 +722,12 @@ export function comparePair<T extends { runId: string; errorCount: number | stri
 
 export { errorRateShare };
 
-/** The error-rate tile counts runs that ended failed; the hint names runs that recovered through a retry beside it. */
+/** The error-rate tile counts runs that ended failed; the hint counts runs that finished although a step failed apart, as partly failed. */
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
-  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
+  if (!stats.recovered) return failed;
+  const partly = `${compactNumber(stats.recovered)} partly`;
+  return stats.errors ? `${failed} · ${partly}` : `${partly} failed`;
 }
 
 const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

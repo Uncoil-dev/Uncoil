@@ -103,10 +103,10 @@ describe("security page promises", () => {
   const policy = readFileSync(new URL("../../SECURITY.md", import.meta.url), "utf8");
 
   it("states the report acknowledgement time and breach notice window written in SECURITY.md", () => {
-    expect(policy).toContain("within 5 working days");
-    expect(page).toContain("acknowledged within 5 working days");
-    expect(policy).toContain("within 72 hours");
-    expect(page).toContain("within 72 hours");
+    for (const text of [page, policy.replace(/\s+/g, " ")]) {
+      expect(text).toMatch(/we aim to answer (every report )?within 5 working days/i);
+      expect(text).toContain("without undue delay, and we aim to do it within 72 hours");
+    }
   });
 
   it("does not say redaction is unconditional or name cipher versions it cannot show", () => {

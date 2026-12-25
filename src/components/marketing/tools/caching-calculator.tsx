@@ -21,7 +21,7 @@ export function CachingCalculator() {
             <DField label="Fixed tokens at the start" value={input.stableTokens} onChange={set("stableTokens")} step={500} hint="System prompt, tool definitions, fixed documents." />
             <DField label="Changing tokens" value={input.changingTokens} onChange={set("changingTokens")} step={100} hint="User message and new tool results." />
             <DField label="Output tokens" value={input.outputTokens} onChange={set("outputTokens")} step={50} />
-            <DField label="Calls that hit the cache" value={input.hitRate} onChange={(v) => set("hitRate")(Math.min(100, v))} step={5} suffix="%" hint="Caches expire after a few minutes without use." />
+            <DField label="Calls that hit the cache" value={input.hitRate} onChange={(v) => set("hitRate")(Math.min(100, v))} step={5} suffix="%" hint="Caches expire after 5 to 30 minutes without use on most models." />
           </DGroup>
           <button type="button" className={`${dGhost} mt-3`} onClick={() => setInput(defaultCaching)}>Reset to examples</button>
         </div>

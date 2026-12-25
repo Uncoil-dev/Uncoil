@@ -10,6 +10,7 @@ import { PromptDetail, TABS, type PromptVersion, type Tab } from "./prompt-detai
 import { PromptEditor, type EditorValues } from "./prompt-editor";
 import { EmptyState } from "../empty/empty-state";
 import { SamplePrompts } from "../empty/samples";
+import { RoleNote, useProjectAccess } from "../project-access";
 
 type Query = Record<string, string>;
 type Sort = "updated" | "name";
@@ -30,12 +31,13 @@ function readUrl(initial: Query): Query {
   return query;
 }
 
-export function PromptsEmptyNote() {
-  return <p className="p-4 text-xs text-[#6B7380]">Saved prompts let you version and reuse your prompts. Click New prompt to add your first one.</p>;
+export function PromptsEmptyNote({ canChange = true }: { canChange?: boolean }) {
+  return <p className="p-4 text-xs text-[#6B7380]">Saved prompts let you version and reuse your prompts.{canChange ? " Click New prompt to add your first one." : ""}</p>;
 }
 
 export function PromptsWorkspace({ projectId, initialQuery }: { projectId: string; initialQuery: Query }) {
   const typedProjectId = projectId as Id<"projects">;
+  const { canChange, known } = useProjectAccess(projectId);
   const prompts = useQuery(api.prompts.list, { projectId: typedProjectId });
   const createPrompt = useMutation(api.prompts.create);
   const createVersion = useMutation(api.prompts.createVersion);
@@ -111,8 +113,9 @@ export function PromptsWorkspace({ projectId, initialQuery }: { projectId: strin
         <select id="prompt-sort" value={sort} onChange={(event) => setSort(event.target.value as Sort)} className={control}><option value="updated">Recently changed</option><option value="name">Name A to Z</option></select>
         <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#8B93A1]"><span className="size-1.5 animate-pulse rounded-full bg-[#5BE3A0]" />Live</span>
         <Link href={`/dashboard/${projectId}/playground`} className={`${control} inline-flex items-center`}>Playground</Link>
-        <button type="button" onClick={() => setEditor({ mode: "prompt", initial: {} })} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New prompt</button>
+        {canChange ? <button type="button" onClick={() => setEditor({ mode: "prompt", initial: {} })} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New prompt</button> : null}
       </header>
+      {known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
       {query.q ? (
         <div className="flex items-center gap-1.5 border-b border-[#1F242C] px-4 py-1.5" aria-label="Active filters">
           <button type="button" onClick={() => { setDraft(""); update({ q: "" }); }} aria-label={`Remove filter ${query.q}`} className="flex items-center gap-1 rounded border border-[#3A3420] bg-[#1A170C] px-2 py-0.5 font-mono text-[11px] text-[#F4D44D]">“{query.q}” ×</button>
@@ -122,7 +125,7 @@ export function PromptsWorkspace({ projectId, initialQuery }: { projectId: strin
         <nav aria-label="Prompts" className={`min-h-0 overflow-auto border-r border-[#1F242C] bg-[#0D1014] ${selected ? "hidden lg:block" : ""}`}>
           {prompts === undefined ? (
             <div className="grid gap-1 p-2" role="status" aria-label="Loading prompts">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-12 animate-pulse rounded bg-[#11151A]" />)}</div>
-          ) : !prompts.length ? <PromptsEmptyNote />
+          ) : !prompts.length ? <PromptsEmptyNote canChange={canChange} />
           : !rows.length ? <p className="p-4 text-xs text-[#8B93A1]">No prompts match “{query.q}”. <button type="button" onClick={() => { setDraft(""); update({ q: "" }); }} className="text-[#8AB4FF] underline">Clear search</button></p>
           : (
             <ul className="grid gap-px p-2">
@@ -144,7 +147,7 @@ export function PromptsWorkspace({ projectId, initialQuery }: { projectId: strin
         </nav>
         <main className={`min-h-0 min-w-0 ${selected || (prompts !== undefined && !prompts.length) ? "" : "hidden lg:block"}`}>
           {prompts !== undefined && !prompts.length ? (
-            <div className="p-4"><EmptyState eyebrow="Prompts" title="Keep your prompts out of your code" why="Change the text without a deploy, roll back in one click, and see which traces used which version." sample={<SamplePrompts />} action={{ label: "Create your first prompt", onClick: () => setEditor({ mode: "prompt", initial: {} }) }} /></div>
+            <div className="p-4"><EmptyState eyebrow="Prompts" title="Keep your prompts out of your code" why="Change the text without a deploy, roll back in one click, and see which traces used which version." sample={<SamplePrompts />} action={canChange ? { label: "Create your first prompt", onClick: () => setEditor({ mode: "prompt", initial: {} }) } : undefined} /></div>
           ) : selected ? (
             <PromptDetail
               key={selected._id}
@@ -152,6 +155,7 @@ export function PromptsWorkspace({ projectId, initialQuery }: { projectId: strin
               prompt={selected}
               tab={tab}
               onTab={(next) => update({ tab: next === "text" ? "" : next })}
+              canChange={canChange}
               usage={usage}
               links={links}
               onNewVersion={(from: PromptVersion) => setEditor({ mode: "version", initial: { content: from.content, model: from.model ?? "" } })}

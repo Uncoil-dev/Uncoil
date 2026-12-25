@@ -81,6 +81,9 @@ export function formatWrite(result: WriteResult, project: ProjectInfo) {
     "",
     `Next: import ./uncoil once where tracing starts (${project.startupFile}), then run:`,
     ...result.next.map((c, i) => `  ${i + 1}. ${c}`),
+    ...(project.framework === "nextjs" && project.libraries.some((name) => name === "openai" || name === "anthropic")
+      ? ["", 'Next.js bundles your packages, which hides model calls from init(). Add this to next.config:', '  serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"]']
+      : []),
   ];
   return lines.join("\n");
 }

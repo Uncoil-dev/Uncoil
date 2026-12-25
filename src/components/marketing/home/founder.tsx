@@ -13,7 +13,7 @@ export function FounderNote() {
         <h2 id="mix-note-title" className={`text-black/60 ${LABEL}`}>A note from the builder</h2>
         <div className="mt-5 space-y-3 text-lg leading-8">
           <p>I built Uncoil by myself.</p>
-          <p>I made it because agents fail quietly. A run ends, the log looks fine, and the step that actually went wrong is a few lines up with nothing pointing at it. I wanted to see that step, so I built something that shows it.</p>
+          <p>I made it because agents fail quietly. A run ends, the log looks fine, and the step that actually went wrong is a few lines up with nothing pointing at it. I wanted every step in front of me, so I built something that shows them.</p>
           <p>It&apos;s still just me. If something&apos;s broken, confusing or missing, write to me below. I&apos;m the one who reads it, and the one who fixes it.</p>
         </div>
         <p className="mt-5 font-pixel text-4xl tracking-[-0.06em]">Kristoffer</p>

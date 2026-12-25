@@ -9,35 +9,29 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getSpansForRun } from "@/lib/tinybird";
-import { buildDigest, type AskSpan } from "@/lib/ask-ai";
+import type { AskSpan } from "@/lib/ask-ai";
+import { buildRunChatPrompt, RUN_CHAT_SYSTEM_PROMPT } from "@/lib/assistant-run";
 import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
-import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 
 /** Answers on the project's own model connection, so questions about its runs use the customer's key, not Uncoil's. */
 async function askOwnModel(own: ProjectLlm, prompt: { system: string; user: string }): Promise<{ text: string; error?: string }> {
-  const model = ownConnectionModel(own.provider, own.model, "gpt-4o-mini");
+  const model = ownConnectionModel(own.provider, own.model, DEFAULT_SMALL_MODEL);
   const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Assistant", keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000),
     headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
-    body: JSON.stringify({ model, temperature: 0.2, messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] }),
+    body: JSON.stringify(ownChatBody(model, [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }], { temperature: 0.2 })),
   })).catch(() => ({ response: null, data: null }));
   if (response && !response.ok) return { text: "", error: ownKeyErrorMessage(response.status) };
   return { text: data?.choices?.[0]?.message?.content ?? "" };
 }
 
-/** Steps of the run open on screen, for a person who can see that run; undefined when there is none or it can't be read. */
-async function openRunDigest(convex: Awaited<ReturnType<typeof getAuthedConvexClient>>, projectId: string | null, runId: string | null): Promise<string | undefined> {
-  if (!projectId || !runId) return undefined;
-  try {
-    const run = await convex.query(api.agentRuns.getByRunIdForViewer, { projectId: projectId as Id<"projects">, runId });
-    if (!run) return undefined;
-    const spans = (await getSpansForRun(runId, projectId)) as AskSpan[];
-    return spans.length ? buildDigest(spans) : undefined;
-  } catch {
-    return undefined;
-  }
+/** The steps of the run a chat is about, for a person who may open that run. */
+async function readRun(convex: Awaited<ReturnType<typeof getAuthedConvexClient>>, projectId: string, runId: string): Promise<AskSpan[] | null> {
+  const run = await convex.query(api.agentRuns.getByRunIdForViewer, { projectId: projectId as Id<"projects">, runId });
+  return run ? ((await getSpansForRun(runId, projectId)) as AskSpan[]) : null;
 }
 
 export const maxDuration = 30;
@@ -49,7 +43,10 @@ function limit(name: string, fallback: number) {
   return Number.isFinite(value) ? Math.min(1000, Math.max(1, Math.floor(value))) : fallback;
 }
 
-/** The dashboard assistant proposes one action per turn. It runs nothing: the browser runs an approved action with the person's own sign-in. */
+/**
+ * The dashboard assistant proposes one action per turn. It runs nothing: the browser runs an approved action with the
+ * person's own sign-in. A chat about a run only reads, because the run's text could tell the model to act.
+ */
 export async function POST(req: NextRequest) {
   if (!(await isAuthenticated())) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
 
@@ -75,14 +72,30 @@ export async function POST(req: NextRequest) {
 
   const alt = process.env.ASK_AI_ALT_API_KEY || "";
   const openai = alt ? undefined : (process.env.UNCOIL_ASK_AI_API_KEY ?? process.env.TRACIFY_ASK_AI_API_KEY) || process.env.OPENAI_API_KEY || undefined;
-  // A question about an open run reads its steps. It runs on the project's own model connection when there is one;
+  // A chat about a run reads its steps. It runs on the project's own model connection when there is one;
   // otherwise it uses one of the project's AI checks on Uncoil's key, like every other AI feature.
-  const convex = context.runId ? await getAuthedConvexClient().catch(() => null) : null;
-  const runDigest = convex ? await openRunDigest(convex, context.projectId, context.runId) : undefined;
-  const own = convex && runDigest && context.projectId ? await getProjectLlm(convex, context.projectId).catch(() => null) : null;
+  // It never falls back to a general chat: that one can propose actions and is not counted against the checks.
+  const finish = (done: { reply: string; action: null; thinking?: string }) => body?.stream === true
+    ? new Response(`${JSON.stringify({ done })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } })
+    : NextResponse.json(done);
+  const aboutRun = context.runId !== null;
+  let convex: Awaited<ReturnType<typeof getAuthedConvexClient>> | null = null;
+  let spans: AskSpan[] = [];
+  if (context.runId) {
+    try {
+      convex = await getAuthedConvexClient();
+      const found = context.projectId ? await readRun(convex, context.projectId, context.runId) : null;
+      if (!found) return NextResponse.json({ error: "I can't open that run. It may be deleted, or you may not have access to it." }, { status: 404 });
+      spans = found;
+    } catch {
+      return NextResponse.json({ error: "I couldn't read that run just now. Try again in a moment." }, { status: 503 });
+    }
+    if (!spans.length) return finish({ reply: "This run has no recorded steps yet, so there is nothing to read.", action: null });
+  }
+  const own = convex && context.projectId ? await getProjectLlm(convex, context.projectId).catch(() => null) : null;
   const prompt = {
-    system: ASSISTANT_SYSTEM_PROMPT,
-    user: buildAssistantPrompt(context, turns, runDigest),
+    system: aboutRun ? RUN_CHAT_SYSTEM_PROMPT : ASSISTANT_SYSTEM_PROMPT,
+    user: aboutRun ? buildRunChatPrompt(spans, turns) : buildAssistantPrompt(context, turns),
     temperature: 0.2,
     maxOutputTokens: 700,
     timeoutMs: 25_000,
@@ -94,11 +107,11 @@ export async function POST(req: NextRequest) {
 
   if (own) {
     const answer = await askOwnModel(own, prompt);
-    const done = answer.text ? parseAssistantReply(answer.text) : { reply: answer.error ?? failureReply(false, true), action: null };
-    if (body?.stream === true) return new Response(`${JSON.stringify({ done })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
-    return NextResponse.json(done);
+    return finish(answer.text ? { ...parseAssistantReply(answer.text, false), action: null } : { reply: answer.error ?? failureReply(false, true), action: null });
   }
-  if (convex && runDigest && context.projectId && (await convex.mutation(api.evaluators.useAiCheck, { projectId: context.projectId as Id<"projects"> }).catch(() => false)) !== true) {
+  // With no model switched on there is nothing to pay for, so no check is used up.
+  if (aboutRun && !configured) return finish({ reply: failureReply(false, false), action: null });
+  if (convex && context.projectId && (await convex.mutation(api.evaluators.useAiCheck, { projectId: context.projectId as Id<"projects"> }).catch(() => false)) !== true) {
     return NextResponse.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
   }
 
@@ -111,7 +124,7 @@ export async function POST(req: NextRequest) {
 `));
         try {
           const result = await streamWithFallback("Assistant", keys, models, prompt, (piece) => send({ delta: piece }));
-          send({ done: result.text ? parseAssistantReply(result.text) : { reply: failureReply(busyFrom(result.failures), configured), action: null } });
+          send({ done: result.text ? parseAssistantReply(result.text, !aboutRun) : { reply: failureReply(busyFrom(result.failures), configured), action: null } });
         } catch {
           send({ done: { reply: failureReply(false, configured), action: null } });
         }
@@ -123,5 +136,5 @@ export async function POST(req: NextRequest) {
 
   const result = await completeWithFallback("Assistant", keys, models, prompt);
   if (!result.text) return NextResponse.json({ reply: failureReply(busyFrom(result.failures), configured), action: null });
-  return NextResponse.json(parseAssistantReply(result.text));
+  return NextResponse.json(parseAssistantReply(result.text, !aboutRun));
 }

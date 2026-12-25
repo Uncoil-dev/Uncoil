@@ -6,7 +6,7 @@ import { loadErrorMessage } from "@/lib/safe-json";
 import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
 import { useAuthIdentity } from "@/components/auth/auth-identity-context";
 import { stepLabel } from "./agent-map";
-import { compactNumber, formatCost, formatDuration } from "./format";
+import { compactNumber, costText, formatDuration } from "./format";
 import { TypeIcon } from "./trace-views";
 
 export type AgentPaths = { totalPaths: number; totalRuns: number; paths: AgentPath[] };
@@ -127,7 +127,7 @@ export function PathsPanel({ projectId, params, open, defer = false, active, onT
                       {hidden > 0 ? <span className="shrink-0 font-mono text-[11px] text-[#8B93A1]">+{hidden}{path.truncated ? "+" : ""} more</span> : path.truncated ? <span className="shrink-0 text-[#8B93A1]">…</span> : null}
                     </span>
                     <span className="block pr-3 font-mono text-[11px] text-[#8B93A1] sm:hidden">
-                      {compactNumber(path.runs)} runs · {percent(path.share)} · <span className={successTone(path.successRate)}>{percent(path.successRate)} ok</span> · {formatDuration(path.p50DurationMs)} · {formatCost(path.avgCostUsd)}
+                      {compactNumber(path.runs)} runs · {percent(path.share)} · <span className={successTone(path.successRate)}>{percent(path.successRate)} ok</span> · {formatDuration(path.p50DurationMs)} · {costText(path.avgCostUsd, path.unknownCostSteps)}
                     </span>
                     <span aria-hidden="true" className="mt-1 mr-3 block h-[3px] bg-[#1F242C]"><span className="block h-full bg-[#F4D44D]" style={{ width: `${Math.max(1, path.share * 100)}%` }} /></span>
                   </span>
@@ -135,7 +135,7 @@ export function PathsPanel({ projectId, params, open, defer = false, active, onT
                   <span className="text-right font-mono text-xs text-[#C9CED6] hidden sm:block">{percent(path.share)}</span>
                   <span className={`hidden text-right font-mono text-xs sm:block ${successTone(path.successRate)}`}>{percent(path.successRate)}</span>
                   <span className="text-right font-mono text-xs text-[#C9CED6] hidden sm:block">{formatDuration(path.p50DurationMs)} / {formatDuration(path.p95DurationMs)}</span>
-                  <span className="pr-3 text-right font-mono text-xs text-[#C9CED6] hidden sm:block">{formatCost(path.avgCostUsd)}</span>
+                  <span className="pr-3 text-right font-mono text-xs text-[#C9CED6] hidden sm:block">{costText(path.avgCostUsd, path.unknownCostSteps)}</span>
                 </button>
               );
             })}

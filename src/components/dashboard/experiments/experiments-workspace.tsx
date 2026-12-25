@@ -11,6 +11,7 @@ import { compareRows, diffWords, summarise, verdictCounts, type CompareRow, type
 import { readJson } from "@/lib/safe-json";
 import { EmptyState } from "../empty/empty-state";
 import { SampleExperiment } from "../empty/samples";
+import { RoleNote, useProjectAccess } from "../project-access";
 
 type Experiment = FunctionReturnType<typeof api.experiments.list>[number];
 type Query = Record<string, string>;
@@ -33,6 +34,7 @@ function readUrl(initial: Query): Query {
 
 export function ExperimentsWorkspace({ projectId, initialQuery }: { projectId: string; initialQuery: Query }) {
   const typedProjectId = projectId as Id<"projects">;
+  const { canChange, known } = useProjectAccess(projectId);
   const experiments = useQuery(api.experiments.list, { projectId: typedProjectId });
   const datasets = useQuery(api.datasets.overview, { projectId: typedProjectId });
   const [query, setQuery] = useState<Query>(() => readUrl(initialQuery));
@@ -89,12 +91,13 @@ export function ExperimentsWorkspace({ projectId, initialQuery }: { projectId: s
         <PageTitle>Experiments</PageTitle>
         {datasetIds.length > 1 ? <><label className="sr-only" htmlFor="exp-dataset">Dataset</label><select id="exp-dataset" className={button} value={datasetId ?? ""} onChange={(event) => update({ dataset: event.target.value, a: "", b: "", show: "" })}>{datasetIds.map((id) => <option key={id} value={id}>{datasetName(id)}</option>)}</select></> : datasetId ? <span className="font-mono text-xs text-[#8B93A1]">{datasetName(datasetId)}</span> : null}
         <Link href={`/dashboard/${projectId}/datasets`} className={`${button} ml-auto inline-flex items-center`}>Datasets</Link>
-        <button type="button" onClick={() => setCreating(true)} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New experiment</button>
+        {canChange ? <button type="button" onClick={() => setCreating(true)} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New experiment</button> : null}
       </header>
+      {known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
       {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-3 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
       {experiments === undefined ? <div className="grid gap-2 p-4" role="status" aria-label="Loading experiments">{Array.from({ length: 4 }, (_, i) => <div key={i} className="h-16 animate-pulse rounded bg-[#11151A]" />)}</div>
         : empty ? (
-          <div className="m-auto w-full p-4"><EmptyState eyebrow="Experiments" title="Find out if a change made things better" why="Run a prompt on every row of a dataset. Run two, and see side by side what got better and what broke." sample={<SampleExperiment />} action={{ label: "Create your first experiment", onClick: () => setCreating(true) }} /></div>
+          <div className="m-auto w-full p-4"><EmptyState eyebrow="Experiments" title="Find out if a change made things better" why="Run a prompt on every row of a dataset. Run two, and see side by side what got better and what broke." sample={<SampleExperiment />} action={canChange ? { label: "Create your first experiment", onClick: () => setCreating(true) } : undefined} /></div>
         ) : (
           <>
             <section aria-label="Choose runs to compare" className="grid items-end gap-3 border-b border-[#1F242C] px-4 py-3 md:grid-cols-[1fr_auto_1fr]">
@@ -102,7 +105,7 @@ export function ExperimentsWorkspace({ projectId, initialQuery }: { projectId: s
               <button type="button" onClick={() => update({ a: b?._id ?? "", b: a?._id ?? "" })} disabled={!a || !b} aria-label="Swap baseline and candidate" className={`${button} h-9`}>⇄</button>
               <RunPicker label="Candidate" hint="what you changed" runs={runs.filter((run) => run._id !== a?._id)} value={b?._id ?? ""} onChange={(id) => update({ b: id })} />
             </section>
-            {!a ? <div className="m-auto max-w-md p-10 text-center text-xs leading-5 text-[#8B93A1]"><p className="text-sm font-semibold text-[#E6E9EE]">Two runs make a comparison</p><p className="mt-1">This dataset has one experiment so far. Create a second one with a changed prompt or model and it appears here next to the first.</p><button type="button" onClick={() => setCreating(true)} className="mt-3 h-8 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909]">New experiment</button></div> : (
+            {!a ? <div className="m-auto max-w-md p-10 text-center text-xs leading-5 text-[#8B93A1]"><p className="text-sm font-semibold text-[#E6E9EE]">Two runs make a comparison</p><p className="mt-1">This dataset has one experiment so far. {canChange ? "Create a second one with a changed prompt or model and it" : "A second one with a changed prompt or model"} appears here next to the first.</p>{canChange ? <button type="button" onClick={() => setCreating(true)} className="mt-3 h-8 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909]">New experiment</button> : null}</div> : (
               <>
                 <section aria-label="Totals" className="grid grid-cols-2 gap-px border-b border-[#1F242C] bg-[#1F242C] lg:grid-cols-5">
                   {sumA && sumB ? metrics(sumA, sumB).map((metric) => (
@@ -114,8 +117,8 @@ export function ExperimentsWorkspace({ projectId, initialQuery }: { projectId: s
                   )) : null}
                 </section>
                 {b && !b.results.length && b.promptVersionId ? (
-                  <div className="flex flex-wrap items-center gap-3 border-b border-[#3A3420] bg-[#1A170C] px-4 py-2.5 text-xs text-[#F4D44D]"><span>{b.name} has not run yet.</span><button type="button" onClick={() => void runProvider(b)} disabled={running} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{running ? "Running…" : "Run it now"}</button></div>
-                ) : b && b.status === "running" && b.results.length ? <div className="flex flex-wrap items-center gap-3 border-b border-[#1F242C] px-4 py-2 text-xs text-[#8B93A1]"><span>{b.name} is still marked running with {b.results.length} answers.</span><button type="button" onClick={() => void finish(b)} className={button}>Mark complete</button></div> : null}
+                  <div className="flex flex-wrap items-center gap-3 border-b border-[#3A3420] bg-[#1A170C] px-4 py-2.5 text-xs text-[#F4D44D]"><span>{b.name} has not run yet.</span>{canChange ? <button type="button" onClick={() => void runProvider(b)} disabled={running} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{running ? "Running…" : "Run it now"}</button> : null}</div>
+                ) : b && b.status === "running" && b.results.length ? <div className="flex flex-wrap items-center gap-3 border-b border-[#1F242C] px-4 py-2 text-xs text-[#8B93A1]"><span>{b.name} is still marked running with {b.results.length} answers.</span>{canChange ? <button type="button" onClick={() => void finish(b)} className={button}>Mark complete</button> : null}</div> : null}
                 <nav aria-label="Filter rows" className="flex flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-4 py-2">
                   <button type="button" aria-pressed={!filter} onClick={() => update({ show: "" })} className={`${button} ${!filter ? "border-[#F4D44D] text-white" : ""}`}>All {rows.length}</button>
                   {VERDICTS.map((verdict) => <button key={verdict.id} type="button" aria-pressed={filter === verdict.id} disabled={!counts[verdict.id]} onClick={() => update({ show: filter === verdict.id ? "" : verdict.id })} className={`${button} ${filter === verdict.id ? "border-[#F4D44D] text-white" : ""}`}><span className={verdict.tone}>{counts[verdict.id]} {countLabel(verdict, counts[verdict.id])}</span></button>)}
@@ -252,7 +255,7 @@ function NewExperiment({ projectId, defaultDataset, onClose, onCreated }: { proj
         <label className="grid gap-1 text-[11px] text-[#8B93A1]">Version
           <select value={versionId} onChange={(e) => setVersionId(e.target.value)} className={`${field} h-8`} disabled={!prompt}><option value="">Pick a version</option>{prompt?.versions.map((version) => <option key={version._id} value={version._id}>v{version.version}{version.labels.length ? ` (${version.labels.join(", ")})` : ""}</option>)}</select>
         </label>
-        <label className="grid gap-1 text-[11px] text-[#8B93A1]">Model (optional, otherwise the version&apos;s own)<input value={model} onChange={(e) => setModel(e.target.value)} maxLength={80} placeholder="gpt-4o-mini" className={`${field} h-8 font-mono`} /></label>
+        <label className="grid gap-1 text-[11px] text-[#8B93A1]">Model (optional, otherwise the version&apos;s own)<input value={model} onChange={(e) => setModel(e.target.value)} maxLength={80} placeholder="gpt-6-luna" className={`${field} h-8 font-mono`} /></label>
         <p className="text-[11px] leading-4 text-[#6B7380]">Creating does not call any model. You start the run from the comparison, and every row of the dataset is answered once.</p>
         {error ? <p role="alert" className="rounded border border-[#5B2B2B] bg-[#1A1010] px-3 py-2 text-xs text-[#FF8A8A]">{error}</p> : null}
         <div className="flex gap-2"><button type="submit" disabled={saving} className="h-8 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{saving ? "Creating…" : "Create experiment"}</button><button type="button" onClick={onClose} className={`${button} h-8`}>Cancel</button></div>

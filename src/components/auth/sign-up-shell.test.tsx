@@ -15,6 +15,15 @@ describe("sign-up page", () => {
     expect(renderToStaticMarkup(<SignUpShell founding><form /></SignUpShell>)).toContain("40% off");
   });
 
+  it("says what the trial costs and needs, and never that no card is needed, after a paid plan was picked", () => {
+    const pro = renderToStaticMarkup(<SignUpShell choice={{ plan: "pro", interval: "monthly" }}><form /></SignUpShell>);
+    expect(pro).toContain("Try Pro free");
+    expect(pro).toContain("7 days free, then $19 a month. You add a card at checkout.");
+    expect(pro).not.toContain("No card");
+    const team = renderToStaticMarkup(<SignUpShell choice={{ plan: "team", interval: "annual" }}><form /></SignUpShell>);
+    expect(team).toContain("7 days free, then $372 a year.");
+  });
+
   it("keeps every step's frame inside the part of the trace that is shown", () => {
     for (const { mark } of SIGN_UP_STEPS) {
       expect(mark.x).toBeGreaterThanOrEqual(0);

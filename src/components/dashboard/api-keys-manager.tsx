@@ -13,6 +13,7 @@ import { copyFeedbackLabel } from "@/components/dashboard/scores/copy-feedback";
 import { PageScene } from "@/components/dashboard/page-scenes";
 import { maskApiKey } from "@/lib/api-key-display";
 import type { ApiKeyScope } from "../../../convex/apiKeyAccess";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 export type NewKeyOptions = { scope: ApiKeyScope; expiresInDays?: number };
 
@@ -50,6 +51,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
 
   const rotateApiKey = useMutation(api.projects.rotateApiKey);
 
+  const { canAdmin, known } = useProjectAccess(projectId);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
@@ -80,7 +82,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
     setTimeout(() => setCopyStatus(null), 4000);
   }
 
-  if (project === undefined) {
+  if (project === undefined || (project && !known)) {
     return <Skeleton className="h-52 w-full rounded-none bg-[#111418]" />;
   }
 
@@ -94,6 +96,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
 
   return (
     <ApiKeysView
+      canAdmin={canAdmin}
       masked={maskApiKey(project)}
       createdAt={project.apiKeyCreatedAt}
       lastUsedAt={project.apiKeyLastUsedAt}
@@ -112,6 +115,8 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
 }
 
 interface ApiKeysViewProps {
+  /** False hides making keys, which the server allows admins only. */
+  canAdmin?: boolean;
   masked: string;
   createdAt?: string | number | null;
   lastUsedAt?: string | number | null;
@@ -135,7 +140,7 @@ const SAFETY_STEPS = [
 ] as const;
 
 /** The API keys page body: the key and its status beside a labelled scene, how to use it, and safe handling. */
-export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", expiresAt, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy }: ApiKeysViewProps) {
+export function ApiKeysView({ canAdmin = true, masked, createdAt, lastUsedAt, scope = "full", expiresAt, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy }: ApiKeysViewProps) {
   const status = [
     ["Created", createdAt ? formatRelativeTime(createdAt) : "Unknown"],
     ["Last used", lastUsedAt ? formatRelativeTime(lastUsedAt) : "Never"],
@@ -147,12 +152,13 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
       <Panel
         title="Project key"
         hint="Lets your agents send runs to this project, or your scripts read them."
-        action={
+        action={!canAdmin ? undefined :
           <button type="button" onClick={() => onChoose?.(!choosing)} disabled={rotating} aria-expanded={choosing} className={adminButton}>
             <RefreshCw className="size-3" aria-hidden /> {rotating ? "Rotating..." : "New key"}
           </button>
         }
       >
+        {!canAdmin ? <RoleNote need="admin" className="mb-4" /> : null}
         {choosing && !newKey ? <NewKeyForm rotating={rotating} onCancel={() => onChoose?.(false)} onCreate={onRotate} /> : null}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-center">
           <div className="min-w-0">
@@ -181,7 +187,7 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", exp
       </Panel>
 
       <Panel title="Use it" hint="The SDK reads the key from the environment, so your code never holds it.">
-        <pre className="overflow-x-auto border border-[#262C35] bg-[#0B0D10] p-4 font-mono text-[12px] leading-6 text-[#E6E9EE]"><span className="text-[#6B7380]">$ </span>export UNCOIL_API_KEY=uncoil_sk_live_...</pre>
+        <pre className="overflow-x-auto border border-[#262C35] bg-[#0B0D10] p-4 font-mono text-[12px] leading-6 text-[#E6E9EE]"><span className="text-[#6B7380]"># macOS and Linux{"\n"}</span>export UNCOIL_API_KEY=uncoil_sk_live_...{"\n\n"}<span className="text-[#6B7380]"># Windows PowerShell{"\n"}</span>{'$env:UNCOIL_API_KEY="uncoil_sk_live_..."'}</pre>
       </Panel>
 
       <Panel title="Keep it safe">

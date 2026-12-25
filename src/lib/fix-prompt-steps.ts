@@ -37,8 +37,7 @@ function conversation(value: unknown): ChatMessage[] | null {
 }
 
 /** The spans that were still open around a step: its parent, that parent's parent, and so on. */
-function ancestorsOf(steps: PromptStep[], step: PromptStep) {
-  const parentOf = new Map(steps.map((item) => [item.spanId, item.parentSpanId]));
+function ancestorsOf(parentOf: Map<string, string>, step: PromptStep) {
   const found = new Set<string>();
   for (let id = step.parentSpanId; id && !found.has(id); id = parentOf.get(id) ?? "") found.add(id);
   return found;
@@ -148,11 +147,15 @@ function sidesOf(step: PromptStep, request: string): { instructions: string; sid
 /**
  * The steps that ran before the failing one, nearest first, within `room` characters. Everything from the trace is
  * cleaned and kept on one line, so recorded text cannot start a heading or pass for another step.
- * Empty when no earlier step recorded anything.
+ * An agent that fails in its own code started first and fails last, so the steps inside the failing one count as before it.
+ * Empty when no such step recorded anything.
  */
 export function stepsBefore(ordered: PromptStep[], failing: PromptStep, request: string, room: number): string {
-  const around = ancestorsOf(ordered, failing);
-  const before = ordered.slice(0, ordered.indexOf(failing)).filter((step) => (isModel(step) || !around.has(step.spanId)) && (step.input.trim() || step.output.trim() || step.errorType));
+  const parentOf = new Map(ordered.map((step) => [step.spanId, step.parentSpanId]));
+  const around = ancestorsOf(parentOf, failing);
+  const at = ordered.indexOf(failing);
+  const ranBefore = (step: PromptStep, index: number) => ancestorsOf(parentOf, step).has(failing.spanId) || (index < at && (isModel(step) || !around.has(step.spanId)));
+  const before = ordered.filter((step, index) => step !== failing && ranBefore(step, index) && (step.input.trim() || step.output.trim() || step.errorType));
   if (!before.length) return "";
   const ranked = mostTelling(before, failing).map((step) => ({ step, ...sidesOf(step, request) }));
   // The time lets a reader judge recorded dates, such as a token that had already expired.

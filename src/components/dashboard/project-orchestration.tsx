@@ -375,7 +375,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 addModelToChain();
               }
             }}
-            placeholder="gpt-4o, claude-3-sonnet, etc."
+            placeholder="claude-sonnet-5-6, gpt-6.2-sol, etc."
             className="rounded-none border-black/15 bg-white text-black font-mono h-10 flex-1"
           />
           <Button

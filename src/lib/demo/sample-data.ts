@@ -1,6 +1,7 @@
 import { demoRuns, demoSpans, type DemoRun, type DemoSpan } from "./demo-project";
 import { DEMO_RETRY_RUN_ID } from "./retry-run";
 
+import { DEMO_VOICE_RUN_ID } from "./voice-call";
 import { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG } from "./sample-markers";
 
 export { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG };
@@ -9,7 +10,8 @@ const RECENT_WINDOW_MS = 36 * 3_600_000;
 
 /** A mix of the cases people want to see: failed runs, retried runs, cost spikes, then ordinary healthy runs. */
 export function pickSampleRuns(runs: DemoRun[], nowMs: number, count = SAMPLE_RUN_COUNT): DemoRun[] {
-  const recent = runs.filter((run) => run.startMs >= nowMs - RECENT_WINDOW_MS && run.runId !== DEMO_RETRY_RUN_ID).sort((a, b) => b.startMs - a.startMs);
+  const linked = [DEMO_RETRY_RUN_ID, DEMO_VOICE_RUN_ID];
+  const recent = runs.filter((run) => run.startMs >= nowMs - RECENT_WINDOW_MS && !linked.includes(run.runId)).sort((a, b) => b.startMs - a.startMs);
   const chosen = new Set<DemoRun>();
   const take = (candidates: DemoRun[], limit: number) => {
     for (const run of candidates) { if (limit <= 0 || chosen.size >= count) return; if (!chosen.has(run)) { chosen.add(run); limit -= 1; } }

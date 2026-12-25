@@ -18,6 +18,7 @@ const HARD_DAILY_READ_LIMIT = 980;
 const modelCostValidator = v.object({
   modelId: v.string(),
   totalCostUsd: v.number(),
+  unknownCostSteps: v.optional(v.number()),
   spanCount: v.number(),
   avgLatencyMs: v.optional(v.number()),
   p50LatencyMs: v.optional(v.number()),
@@ -30,6 +31,7 @@ const modelCostValidator = v.object({
 const toolCostValidator = v.object({
   toolName: v.string(),
   totalCostUsd: v.number(),
+  unknownCostSteps: v.optional(v.number()),
   spanCount: v.number(),
   avgLatencyMs: v.optional(v.number()),
 });

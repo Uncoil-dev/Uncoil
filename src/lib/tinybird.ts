@@ -351,6 +351,7 @@ export async function getCostByModel(projectId: string, days = 30) {
     SELECT
       modelId,
       sum(costUsd)   AS totalCostUsd,
+      ${UNKNOWN_COST_STEPS},
       count()        AS spanCount,
       avg(latencyMs) AS avgLatencyMs,
       quantile(0.50)(latencyMs) AS p50LatencyMs,
@@ -368,7 +369,7 @@ export async function getCostByModel(projectId: string, days = 30) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return numericRows<{ modelId: string; totalCostUsd: number; spanCount: number; avgLatencyMs: number; p50LatencyMs: number; p75LatencyMs: number; p90LatencyMs: number; p95LatencyMs: number; p99LatencyMs: number }>(data.data, "modelId");
+  return numericRows<{ modelId: string; totalCostUsd: number; unknownCostSteps: number; spanCount: number; avgLatencyMs: number; p50LatencyMs: number; p75LatencyMs: number; p90LatencyMs: number; p95LatencyMs: number; p99LatencyMs: number }>(data.data, "modelId");
 }
 
 /**
@@ -380,6 +381,7 @@ export async function getCostByTool(projectId: string, days = 30) {
     SELECT
       toolName,
       sum(costUsd)   AS totalCostUsd,
+      ${UNKNOWN_COST_STEPS},
       count()        AS spanCount,
       avg(latencyMs) AS avgLatencyMs
     FROM ${uniqueSpans(`projectId = '${sqlString(projectId)}' AND toolName != '' AND createdAt >= now() - INTERVAL ${safeDays} DAY`)}
@@ -393,7 +395,7 @@ export async function getCostByTool(projectId: string, days = 30) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return numericRows<{ toolName: string; totalCostUsd: number; spanCount: number; avgLatencyMs: number }>(data.data, "toolName");
+  return numericRows<{ toolName: string; totalCostUsd: number; unknownCostSteps: number; spanCount: number; avgLatencyMs: number }>(data.data, "toolName");
 }
 
 /** Get cost, token, and latency breakdown per end-user identifier. */

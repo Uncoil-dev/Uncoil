@@ -4,7 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { reportHandledError } from "@/lib/crash-report";
 import { aiChecksLeft, BACKFILL_MAX_DAYS, BACKFILL_SCAN_RUNS, backfillKey, planBackfill } from "@/lib/evaluator-backfill";
-import { getProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
 import { backfillRuns } from "@/lib/tinybird";
 import { convexSiteUrl } from "@/lib/convex-site-url";
 
@@ -36,7 +36,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const pending = scan.rows.filter((row) => !graded.has(backfillKey(row.runId, row.spanId, evaluator._id, version)));
     // Runs past the scan are counted as ungraded; the batch only ever takes the newest ones anyway.
     const alreadyGraded = scan.rows.length - pending.length;
-    const own = isJudge ? await getProjectLlm(convex, projectId) : null;
+    const { own, stop } = isJudge ? await openOwnConnection(convex, projectId) : { own: null };
+    if (stop) return stop;
     const summary = isJudge && !own ? await convex.query(api.aiChecks.summary, { projectId: projectId as Id<"projects"> }) : null;
     const plan = planBackfill({ matching: scan.total, alreadyGraded, isJudge, ownKey: Boolean(own), checksLeft: summary ? aiChecksLeft(summary) : null });
     if (body.confirm !== true) return NextResponse.json({ days, plan });

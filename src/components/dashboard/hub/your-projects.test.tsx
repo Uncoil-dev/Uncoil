@@ -31,6 +31,15 @@ describe("YourProjects", () => {
     expect(html).not.toContain("All good");
   });
 
+  it("says when part of a project's spend is unknown", () => {
+    const html = renderToStaticMarkup(createElement(YourProjects, {
+      projects, alerts: new Map(),
+      summaries: new Map([["p1", summary({ runs24h: 2, cost24h: 0.5, unknownCost24h: 1 })], ["p2", summary({ runs24h: 1, unknownCost24h: 1 })]]),
+    }));
+    expect(html).toContain("$0.5000 + unknown");
+    expect(html).toContain(">cost unknown<");
+  });
+
   it("says the most urgent thing about each project", () => {
     const live = { lastActivityAt: "2026-12-11T20:30:00Z" };
     expect(projectStatus(undefined, 0)).toBeNull();

@@ -7,7 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
+import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, judgeModelNotice, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
 import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
@@ -220,7 +220,7 @@ function EvaluatorPanel({ projectId, canChange, row, now, onClose, onToggle, onE
             <dt className="text-[#6B7380]">Checks</dt><dd>{config.target === "trace" ? "Whole traces" : config.target === "span" ? "Single steps" : "Dataset items"}</dd>
             <dt className="text-[#6B7380]">Gives</dt><dd>{{ boolean: "Pass or fail", numeric: `A number${config.minScore !== undefined || config.maxScore !== undefined ? ` (${config.minScore ?? 0} to ${config.maxScore ?? 1})` : ""}`, categorical: `A category${config.categories?.length ? ` (${config.categories.join(", ")})` : ""}`, text: "Text" }[config.scoreType]}</dd>
             <dt className="text-[#6B7380]">Auto-scoring</dt><dd>{config.enabledOnline ? `Grades ${ruleSummary(config)}` : "Only when run by hand or from an experiment"}</dd>
-            {config.model ? <><dt className="text-[#6B7380]">Judge model</dt><dd className="font-mono">{config.model}</dd></> : null}
+            {config.model ? <><dt className="text-[#6B7380]">Judge model</dt><dd><span className="font-mono">{config.model}</span>{judgeModelNotice(config.model) ? <span className="mt-1 block text-[11px] text-[#8B93A1]">{judgeModelNotice(config.model)}</span> : null}</dd></> : null}
             <dt className="text-[#6B7380]">Version</dt><dd className="font-mono">v{config.version}</dd>
           </dl>
         ) : <p className="text-xs text-[#6B7380]">This evaluator has no saved settings yet, so it only runs when called by hand.</p>}
@@ -377,7 +377,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
           <label className="grid gap-1 text-[11px] text-[#8B93A1]">Rubric<textarea value={criteria} onChange={(event) => setCriteria(event.target.value)} rows={5} placeholder="Describe what a good answer looks like and when to give a low score." className={`${field} resize-y p-2 leading-5`} /></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-[11px] text-[#8B93A1]">Gives<select value={scoreType} onChange={(event) => setScoreType(event.target.value as "boolean" | "numeric")} className={`${field} h-8`}><option value="boolean">Pass or fail</option><option value="numeric">A number from 0 to 1</option></select></label>
-            <label className="grid gap-1 text-[11px] text-[#8B93A1]">Judge model<select value={model} onChange={(event) => setModel(event.target.value)} className={`${field} h-8 font-mono`}>{judgeChoices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+            <label className="grid gap-1 text-[11px] text-[#8B93A1]">Judge model<select value={model} onChange={(event) => setModel(event.target.value)} className={`${field} h-8 font-mono`}>{judgeChoices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>{judgeModelNotice(model) ? <span>{judgeModelNotice(model)}</span> : null}</label>
           </div>
         </>
       )}
@@ -394,7 +394,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
               ))}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-[11px] text-[#8B93A1]">Only steps using a model (optional)<input value={modelContains} onChange={(event) => setModelContains(event.target.value)} maxLength={80} placeholder="gpt-4o" className={`${field} h-8 font-mono`} /></label>
+              <label className="grid gap-1 text-[11px] text-[#8B93A1]">Only steps using a model (optional)<input value={modelContains} onChange={(event) => setModelContains(event.target.value)} maxLength={80} placeholder="claude-sonnet" className={`${field} h-8 font-mono`} /></label>
               <label className="grid gap-1 text-[11px] text-[#8B93A1]">Most grades per day (optional)<input value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value.replace(/\D/g, ""))} inputMode="numeric" maxLength={6} placeholder={`No cap · up to ${MAX_DAILY_LIMIT.toLocaleString("en-US")}`} className={`${field} h-8 font-mono`} /></label>
             </div>
             <p className="text-[11px] leading-4 text-[#6B7380]">{type === "llm_judge" ? `Each grade is one model call, about ${formatCost(estimatedGradeCost(model))} on your judge account. ${dailyLimit ? `With the cap, at most about ${formatCost(estimatedGradeCost(model) * Number(dailyLimit))} a day.` : "Set a daily cap to keep a busy day from running up the bill."}` : "Code rules are free and instant, so no cap is needed."}</p>

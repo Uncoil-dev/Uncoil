@@ -30,7 +30,7 @@ export const sections: readonly { title: string; items: readonly Statement[] }[]
     title: "Where data is stored",
     items: [
       { text: "In the EU region, account data is in Ireland. Traces, the queue and the cache are on a server we run in Lauterbourg, France.", proof: { label: "Security: data locations", href: "/security#data" } },
-      { text: "A span stays in the EU from the moment it reaches Uncoil until it is stored. Payments, optional site analytics and AI checks use services outside the EU, and the list names them.", proof: { label: "Security: data locations", href: "/security#data" } },
+      { text: "A span stays in the EU from the moment it reaches Uncoil until it is stored. Emails, payments, sign-in protection, optional site analytics and AI checks use services outside the EU, and the list names them.", proof: { label: "Security: data locations", href: "/security#data" } },
       { text: "Uncoil Cloud runs in the EU region. A US region is not offered yet.", proof: { label: "Docs: data regions", href: "/docs/data-regions" } },
     ],
   },
@@ -58,5 +58,5 @@ export const notDoing: readonly Limit[] = [
   { title: "Store your API keys as text", text: "Uncoil does not store your project API keys in plain text. It keeps a hash.", proof: { label: "Security", href: "/security" } },
   { title: "Put keys or billing in exports", text: "Uncoil does not include API keys or billing details in a data download.", proof: { label: "Security: your data", href: "/security#deletion" } },
   { title: "Block calls unless you say so", text: "Runtime policies only watch by default. They block calls only if you turn on enforce mode. If the cost check fails, the call goes through.", proof: { label: "Security", href: "/security" } },
-  { title: "Move traces out of the EU", text: "Uncoil does not send traces outside the EU. Payments, optional site analytics and AI checks you run use services outside it, and the list names them.", proof: { label: "Security: data locations", href: "/security#data" } },
+  { title: "Move traces out of the EU", text: "Uncoil does not store traces outside the EU. Three things from your runs do go to services outside it: the error text in alert and failure emails, the end user named in budget emails, and what an AI check or AI answer needs. The list names the services we use. If you connect Slack, a webhook or GitHub, alerts go there too, and they can include error text.", proof: { label: "Security: data locations", href: "/security#data" } },
 ];

@@ -14,7 +14,7 @@ import { SecurityClosing } from "@/components/marketing/security/closing";
 export const metadata = pageMetadata({ title: "Security and EU data residency for AI agent traces", description: "How Uncoil protects AI agent traces and prompts: encrypted connections, project isolation, access controls, EU data residency and redaction.", path: "/security" });
 
 const faqs = [
-  { q: "Where is Uncoil data stored?", a: "Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate in Lauterbourg, France, and backups sit in an EU bucket. A span stays in the EU from the moment it reaches Uncoil until it is stored. The list on this page names every place, including the few services outside the EU." },
+  { q: "Where is Uncoil data stored?", a: "Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate in Lauterbourg, France, and backups sit in an EU bucket. A span stays in the EU from the moment it reaches Uncoil until it is stored. The list on this page shows each place. Three services outside the EU are easy to miss: Better Auth, which protects sign-in, Resend, which stores the emails we send, including error text in alert and failure emails and the end user named in budget emails, and OpenCode, which can handle Ask AI, the dashboard assistant, error explanations and plain-words search." },
   { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "SAML single sign-on ships on the Team plan. There is no SOC 2 or ISO 27001 report and no HIPAA agreement yet. The have and not yet list on this page shows what ships today." },
   { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns in inputs, outputs, attachments and metadata are redacted by default before a span is queued or stored. A project can turn redaction off." },
   { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side." },
@@ -41,7 +41,7 @@ const places = dataPlaceSummary();
 const INK = { backgroundColor: "#090909" };
 
 /** What a report gets, in the words of SECURITY.md. */
-const PROMISE = "Reports to security@uncoil.dev go straight to the people who can fix them and are acknowledged within 5 working days. Affected users are notified within 72 hours. Redaction is on by default, and nothing here claims an audit we have not had.";
+const PROMISE = "Reports to security@uncoil.dev go straight to the people who can fix them, and we aim to answer within 5 working days. If a breach affects your data, we tell you without undue delay, and we aim to do it within 72 hours. Redaction is on by default, and nothing here claims an audit we have not had.";
 
 /**
  * The security page, built from the homepage's parts: a light hero with the real redaction on an

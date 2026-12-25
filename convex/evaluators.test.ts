@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { FREE_AI_CHECKS_PER_DAY, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
 
@@ -324,4 +324,37 @@ test.each(["viewer", "annotator"])("the %s role reads evaluators and cannot add,
   // A developer who did not create the project still can.
   await t.withIdentity({ subject: "teammate", org_id: "org", org_role: "member" }).mutation(api.evaluators.update, edit);
   expect(await as.query(api.evaluators.list, { projectId })).toMatchObject([{ name: "Changed" }]);
+});
+
+test("a project with its own model connection is never graded on Uncoil's key, even when that connection can't be used", async () => {
+  const env = { secret: process.env.EVALUATION_INTERNAL_SECRET, key: process.env.OPENAI_API_KEY };
+  process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
+  process.env.OPENAI_API_KEY = "test-key";
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => { calls.push(url); return Response.json({}); });
+  try {
+    const { t, projectId } = await onlineJudgeProject("pro", 0);
+    await t.run((ctx) => ctx.db.insert("llmConnections", { projectId, label: "main", provider: "custom", baseUrl: "https://models.example.com/v1", ciphertext: "sealed", keyLast4: "1234", isDefault: true, createdBy: "owner", createdAt: 1 }));
+    const send = (spanId: string, extra: object) => t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "own-trace", spanId, input: "Hi", output: "Thanks!", ...extra }) });
+    // The web server did not know about the connection: nothing is graded or saved, so it can send the step again.
+    expect((await send("a", { readsConnectionAgain: true })).status).toBe(409);
+    expect(await t.run((ctx) => ctx.db.query("evaluationResults").withIndex("by_dedupeKey").collect().then((rows) => rows.filter((row) => row.traceId === "own-trace").length))).toBe(0);
+    for (const extra of [{ judgeUnusable: true }, {}, { judge: { apiKey: "k", baseUrl: "https://10.0.0.5/v1", model: null, provider: "custom" } }]) {
+      const body = await (await send(`b-${Object.keys(extra)[0]}`, extra)).json() as { results: Array<{ status: string }> };
+      expect(body.results.map((row) => row.status)).toEqual(["skipped"]);
+    }
+    expect(calls).toEqual([]);
+    // Nothing was graded: no score on the run, and the check's daily limit is untouched.
+    const [scores, graded] = await t.run(async (ctx) => [await ctx.db.query("scores").collect(), (await ctx.db.query("evaluationResults").collect()).filter((row) => row.traceId === "own-trace")] as const);
+    expect(scores.filter((row) => row.traceId === "own-trace")).toEqual([]);
+    expect(graded).toHaveLength(3);
+    expect(await t.query(internal.evaluators.gradesToday, { evaluatorId: graded[0]!.evaluatorId, since: 0, limit: 10 })).toBe(0);
+    await t.run(async (ctx) => { const { _id: _, _creationTime: __, ...row } = graded[0]!; void _; void __; for (const status of ["passed", "failed", "error", "passed"] as const) await ctx.db.insert("evaluationResults", { ...row, status, dedupeKey: undefined }); });
+    expect(await t.query(internal.evaluators.gradesToday, { evaluatorId: graded[0]!.evaluatorId, since: 0, limit: 10 })).toBe(4);
+    expect(await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0))).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+    process.env.EVALUATION_INTERNAL_SECRET = env.secret;
+    process.env.OPENAI_API_KEY = env.key;
+  }
 });

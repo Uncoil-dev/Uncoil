@@ -125,6 +125,7 @@ test("webhookPayload maps fields and defaults missing ones to null", () => {
     value: 7,
     message: info.message,
     projectId: "proj_1",
+    projectName: null,
     dashboardUrl: info.dashboardUrl,
     firedAt: info.at,
     runs: [],
@@ -280,4 +281,12 @@ test("change-vs-before metrics compare the window with the one just before it", 
   assert.equal(metricAt(runs, "cost_change_pct", 60, AT), 200);
   assert.equal(metricAt([run({ status: "failed", startedAt: minutesAgo(10) })], "failed_runs_change_pct", 60, AT), 0);
   assert.equal(describeBreach({ name: "R", threshold: 50, windowMinutes: 60, metric: "cost_change_pct" }, 200), "R: spend is up 200% on the hour before (limit 50%).");
+});
+
+test("chat messages name the project, escaped", () => {
+  const text = (slackPayload({ ...info, projectName: "Bot <a>" }).blocks[0] as { text: { text: string } }).text.text;
+  assert.match(text, /\nProject: Bot &lt;a&gt;\nToo many/);
+  const failed = { label: "run failed", projectName: "Bot", message: "boom", runUrl: "https://example.com/r" };
+  assert.match((runAlertSlackPayload(failed).blocks[0] as { text: { text: string } }).text.text, /\nProject: Bot\nboom$/);
+  assert.deepEqual(runAlertTeamsPayload(failed).sections, [{ facts: [{ name: "Project", value: "Bot" }] }]);
 });

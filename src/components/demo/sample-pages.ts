@@ -43,7 +43,7 @@ export const SAMPLE_PAGES: Record<string, SamplePage> = {
   experiments: {
     title: "Experiments", intro: "Run a dataset through two versions and compare quality, cost and speed.", cta: CTA,
     tables: [{ title: "Recent experiments", head: ["Experiment", "Compared", "Quality", "Cost", "p95"], rows: [
-      ["Refund prompt v19", "v18 → v19", "+4 points", "−9%", "−0.6 s"], ["Cheaper answer model", "gpt-4.1 → gpt-4.1-mini", "−2 points", "−71%", "−1.9 s"], ["Shorter system prompt", "v17 → v18", "+1 point", "−12%", "−0.3 s"]] }],
+      ["Refund prompt v19", "v18 → v19", "+4 points", "−9%", "−0.6 s"], ["Cheaper answer model", "claude-opus-5-6 → claude-sonnet-5-6", "−2 points", "−50%", "−1.9 s"], ["Shorter system prompt", "v17 → v18", "+1 point", "−12%", "−0.3 s"]] }],
   },
   settings: {
     title: "Settings", intro: "Project details, members and retention.", cta: "Create a free project to manage your own.",

@@ -13,10 +13,10 @@ export const DEMO_RETRY_AGENT = "ticket-report";
 export const DEMO_RETRY_USER = "user_maya";
 export const DEMO_RETRY_SESSION = "sess_ticket_report";
 
-const MODEL = "gpt-4.1";
+const MODEL = "gpt-6.2-sol";
 const TICKETS = 40;
-const FIRST = { inputTokens: 6000, outputTokens: 1000, costUsd: 0.02 };
-const SECOND = { inputTokens: 6000, outputTokens: 2250, costUsd: 0.03 };
+const FIRST = { inputTokens: 5000, outputTokens: 1000, costUsd: 0.02 };
+const SECOND = { inputTokens: 5000, outputTokens: 2000, costUsd: 0.03 };
 
 // The step both tries repeat. Its request is the same, which is how a retry is recognised.
 const WRITE = { spanType: "tool", toolName: "write_report", input: JSON.stringify({ tickets: TICKETS, format: "json" }) };

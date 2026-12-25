@@ -10,9 +10,9 @@ import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { projectCreateError } from "@/lib/project-errors";
 import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
-import { splitUpgradeUrl } from "@/lib/plan-limits";
 import { getOpenRun, readSavedRun, runQuestions, sameRun, subscribeOpenRun, type OpenRun } from "@/lib/open-run";
-import { describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
+import { chatContinues, describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
+import { splitUpgradeUrl } from "@/lib/plan-limits";
 
 type Status = "pending" | "running" | "done" | "denied" | "failed";
 type Message =
@@ -34,7 +34,7 @@ const REASONING_KEY = "uncoil.assistant.reasoning";
 const CHATS_KEY = "uncoil.assistant.chats";
 const MAX_CHATS = 30;
 
-type Chat = { id: string; title: string; updatedAt: number; messages: Message[]; run?: OpenRun };
+type Chat = { id: string; title: string; updatedAt: number; messages: Message[]; run?: OpenRun; project?: string | null };
 
 /** Chats are kept in this browser only. Keys and invite links are never saved, and a card nobody answered is saved as "not allowed". */
 function loadChats(): Chat[] {
@@ -198,9 +198,12 @@ export function DashboardAssistant() {
   const openRun = useSyncExternalStore(subscribeOpenRun, getOpenRun, () => null);
   const [chatRun, setChatRun] = useState<OpenRun | null>(null);
   const [general, setGeneral] = useState(false);
+  // The project a chat about no run started in. In another project the next question starts a new chat, so nothing typed here reaches that project's AI.
+  const [chatProject, setChatProject] = useState<string | null | undefined>(undefined);
   // The saved name and failure catch up with the open panel, which learns them once its steps have loaded.
   if (openRun && chatRun !== openRun && sameRun(chatRun, openRun)) setChatRun(openRun);
   const run = chatRun ?? (messages.length || general ? null : openRun);
+  const elsewhere = messages.length > 0 && !chatContinues({ aboutRun: chatRun !== null, project: chatProject }, currentId);
   const waiting = useRef<AskDetail | null>(null);
   const openState = useRef({ open, menu, history: historyOpen, full });
   const end = useRef<HTMLDivElement>(null);
@@ -227,11 +230,11 @@ export function DashboardAssistant() {
     if (!loaded || !messages.length) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setChats((existing) => {
-      const next = [{ id: chatId, title: chatTitle(messages, chatRun), updatedAt: Date.now(), messages, run: chatRun ?? undefined }, ...existing.filter((chat) => chat.id !== chatId)].slice(0, MAX_CHATS);
+      const next = [{ id: chatId, title: chatTitle(messages, chatRun), updatedAt: Date.now(), messages, run: chatRun ?? undefined, project: chatProject }, ...existing.filter((chat) => chat.id !== chatId)].slice(0, MAX_CHATS);
       saveChats(next);
       return next;
     });
-  }, [messages, chatId, chatRun, loaded]);
+  }, [messages, chatId, chatRun, chatProject, loaded]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") { event.preventDefault(); setOpen((value) => !value); }
@@ -272,10 +275,10 @@ export function DashboardAssistant() {
     return (rules?.rules ?? []).map((rule) => rule.name);
   }
 
-  function context(about: OpenRun | null, alerts: string[]): AssistantContext {
+  async function context(about: OpenRun | null): Promise<AssistantContext> {
     // A chat keeps its run's own project, also after the person moves to another one.
     if (about) return { projectId: about.projectId, projectName: null, projects: [], alerts: [], views: [], page: "", runId: about.id };
-    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts, views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId: null };
+    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts: await alertNames(), views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId: null };
   }
 
   function turns(list: Message[]): AssistantTurn[] {
@@ -286,7 +289,7 @@ export function DashboardAssistant() {
   async function reply(history: Message[], about: OpenRun | null): Promise<Message> {
     setLive("");
     setLiveThinking("");
-    const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: context(about, about ? [] : await alertNames()), stream: true }) });
+    const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: await context(about), stream: true }) });
     if (!response.ok || !response.body) {
       const failed = await response.json().catch(() => ({})) as { error?: string };
       throw new Error(failed.error ?? "Something went wrong. Try again.");
@@ -300,6 +303,7 @@ export function DashboardAssistant() {
   async function ask(history: Message[], about: OpenRun | null) {
     setBusy(true);
     setChatRun(about);
+    setChatProject(about ? undefined : currentId);
     // The person's message shows at once; it should not wait for the answer.
     setMessages(history);
     try {
@@ -321,6 +325,7 @@ export function DashboardAssistant() {
     const clean = text.trim();
     if (!clean || busy) return;
     setDraft("");
+    if (elsewhere && !about) { emptyChat(); earlier = []; }
     // A card nobody answered counts as denied once the person moves on.
     const settled = earlier.map((message) => (message.kind === "assistant" && message.status === "pending" ? { ...message, status: "denied" as Status } : message));
     void ask([...settled, { kind: "user", text: clean }], about);
@@ -481,6 +486,10 @@ export function DashboardAssistant() {
   function decide(index: number, allow: boolean) {
     const message = messages[index];
     if (message?.kind !== "assistant" || !message.action || message.status !== "pending") return;
+    if (allow && elsewhere) {
+      setMessages([...messages.map((entry, at) => (at === index && entry.kind === "assistant" ? { ...entry, status: "denied" as Status } : entry)), { kind: "result", text: "This chat started in another project. Nothing was changed. Ask again here to do it.", ok: false }]);
+      return;
+    }
     if (allow) { void carryOut(messages, index, message.action); return; }
     setMessages([...messages.map((entry, at) => (at === index && entry.kind === "assistant" ? { ...entry, status: "denied" as Status } : entry)), { kind: "result", text: "You said no. Nothing was changed.", ok: true }]);
   }
@@ -505,7 +514,7 @@ export function DashboardAssistant() {
   }
   function openChat(chat: Chat) {
     if (busy) return;
-    setMessages(chat.messages); setChatId(chat.id); setChatRun(chat.run ?? null); setRated({}); setHistoryOpen(false);
+    setMessages(chat.messages); setChatId(chat.id); setChatRun(chat.run ?? null); setChatProject(chat.project); setRated({}); setHistoryOpen(false);
   }
   function removeChat(id: string) {
     setChats((existing) => { const next = existing.filter((chat) => chat.id !== id); saveChats(next); return next; });
@@ -660,7 +669,7 @@ export function DashboardAssistant() {
               ) : null}
               <div className="border border-white/15 bg-[#121212] transition-colors duration-200 focus-within:border-[#f4d44d]/70">
                 <label htmlFor="assistant-input" className="sr-only">Message the assistant</label>
-                <input ref={input} id="assistant-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1000} placeholder={run ? "Ask about this run" : "Tell me what to do, or ask anything"} autoComplete="off" className="h-11 w-full bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-white/35" />
+                <input ref={input} id="assistant-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1000} placeholder={run ? "Ask about this run" : elsewhere ? "Ask here (starts a new chat)" : "Tell me what to do, or ask anything"} autoComplete="off" className="h-11 w-full bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-white/35" />
                 <div className="flex items-center justify-between px-2 pb-2">
                   <span className="flex items-center gap-1.5 bg-white/[0.05] px-2 py-1 text-[10px] uppercase tracking-widest text-white/60">{run || readOnly ? "Ask" : "Do"}</span>
                   <div className="flex items-center gap-1.5">

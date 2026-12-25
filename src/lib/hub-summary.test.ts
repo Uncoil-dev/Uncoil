@@ -20,6 +20,15 @@ describe("summarizeHubRuns", () => {
     expect(s).toMatchObject({ runs24h: 0, failed24h: 0, monthCost: 0 });
   });
 
+  it("counts steps with an unknown cost for the day and the month", () => {
+    const s = summarizeHubRuns([
+      run("2026-12-11T10:00:00Z", "completed", 0.5, { unknownCostSteps: 2 }),
+      run("2026-12-03T11:00:00Z", "completed", 0, { unknownCostSteps: 3 }),
+      run("2026-12-11T10:00:00Z", "completed", 0, { unknownCostSteps: 9, testTrace: true }),
+    ], now);
+    expect(s).toMatchObject({ cost24h: 0.5, unknownCost24h: 2, monthUnknownCost: 5 });
+  });
+
   it("does not count a run from more than 24 hours ago", () => {
     expect(summarizeHubRuns([run("2026-12-10T15:59:59Z", "completed", 1)], now).runs24h).toBe(0);
   });

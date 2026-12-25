@@ -229,8 +229,8 @@ async function fire(extra: { slackUrl?: string; webhookUrl?: string } = {}) {
   const sent: { url: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.body) sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
-    if (String(url).includes("cloudflare-dns.com")) return new Response(JSON.stringify({ Answer: [{ type: 1, data: "93.184.216.34" }] }));
-    return new Response(String(url).includes("slack") ? "ok" : "{}");
+    if (new URL(url).hostname === "cloudflare-dns.com") return new Response(JSON.stringify({ Answer: [{ type: 1, data: "93.184.216.34" }] }));
+    return new Response(new URL(url).hostname === "hooks.slack.com" ? "ok" : "{}");
   }));
   const { t, projectId, owner } = await setup();
   await owner.mutation(api.alertRules.create, { projectId, ...rule, ...extra });
@@ -250,10 +250,10 @@ test("every message of a fired alert names the project, and the email opens the 
   expect(runIds).toContain(opened);
   for (const runId of runIds) expect(email.html).toContain(`/dashboard/${projectId}/runs/${runId}"`);
   expect(email.text).toContain(`/dashboard/${projectId}/tracing?failedOnly=1`);
-  const slack = sent.filter((item) => item.url.includes("hooks.slack.com"));
+  const slack = sent.filter((item) => new URL(item.url).hostname === "hooks.slack.com");
   expect(slack).toHaveLength(2);
   for (const { body } of slack) expect(JSON.stringify(body)).toContain("Project: Test");
-  expect(sent.find((item) => item.url.includes("hook.example.com"))?.body).toMatchObject({ projectName: "Test" });
+  expect(sent.find((item) => new URL(item.url).hostname === "hook.example.com")?.body).toMatchObject({ projectName: "Test" });
 });
 
 test("pausing a firing rule resolves its open alerts", async () => {

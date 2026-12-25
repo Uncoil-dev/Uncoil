@@ -33,7 +33,7 @@ function buildFor(c: Case) {
 }
 
 /**
- * Fix and verify in one beat: Ask AI names the cause, you change the one thing, and the re-run's
+ * Fix and verify in one beat: Ask AI answers from the run's steps, you change the one thing, and the re-run's
  * price dissolves from before to after as it scrolls up the screen, with the product's Compare
  * view underneath to prove it step by step.
  */

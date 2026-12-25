@@ -194,7 +194,7 @@ def test_real_retriever_run_emits_one_retrieval_span():
     retrieval, = spans(recorder, "retrieval")
     assert retrieval["toolName"] == "Docs"
     assert "refunds" in retrieval["input"] and "about refunds" in retrieval["output"]
-    assert retrieval["parentSpanId"] == spans(recorder, "agent")[0]["spanId"]
+    assert retrieval["parentSpanId"] == spans(recorder, "run_end")[0]["spanId"]
 
 
 def test_interrupt_raised_inside_a_tool_pauses_the_step_instead_of_failing(module):
@@ -251,6 +251,28 @@ def test_llm_end_records_served_model_and_tolerates_null_message(module):
     served, plain = spans(recorder, "llm_call")
     assert (served["modelId"], served["inputTokens"], served["outputTokens"]) == ("m-2024", 4, 1)
     assert plain["modelId"] == "model" and handler.runs == {}
+
+
+@pytest.mark.parametrize("raw, full, cache_write", [
+    # Claude: input_tokens leaves out cached tokens.
+    ({"input_tokens": 8000, "output_tokens": 1000, "cache_read_input_tokens": 4000, "cache_creation_input_tokens": 3000}, 15000, 3000),
+    # ChatBedrock: the same, under its own names.
+    ({"prompt_tokens": 8000, "completion_tokens": 1000, "cache_read_input_tokens": 4000, "cache_write_input_tokens": 3000}, 15000, 3000),
+    # OpenAI: prompt_tokens already holds the cached tokens.
+    ({"prompt_tokens": 15000, "completion_tokens": 1000, "prompt_tokens_details": {"cached_tokens": 4000}}, 15000, None),
+])
+def test_llm_end_counts_cached_tokens_once_and_keeps_the_provider_usage(module, raw, full, cache_write):
+    recorder, costs = Recorder(), []
+    handler = module.UncoilCallbackHandler(client=recorder, calculate_cost=lambda call: costs.append(call) or 0.01)
+    run = uuid.uuid4()
+    handler.on_llm_start({}, ["p"], run_id=run)
+    message = {"usage_metadata": {"input_tokens": full, "output_tokens": 1000, "input_token_details": {"cache_read": 4000}}}
+    handler.on_llm_end({"generations": [[{"message": message}]], "llm_output": {"usage": raw}}, run_id=run)
+
+    span, = recorder.sent
+    assert (span["inputTokens"], span["outputTokens"], costs[0]["input_tokens"]) == (full, 1000, full)
+    usage = span["metadata"]["usage"]
+    assert {key: usage[key] for key in raw} == raw and usage.get("cache_creation_input_tokens") == cache_write
 
 
 def test_model_calls_count_toward_the_step_limit_and_the_stop_reaches_the_caller(module):

@@ -6,9 +6,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { alignSteps, bundleErrors, describeDivergence, pathLine, isFailed, MIN_SAMPLE, pickWinners, stepName, stepType, totals, type AlignedRow, type DiffSpan, type GroupRow, type RunTotals } from "@/lib/trace-diff";
 import { RANGES } from "../tracing/time-range-picker";
-import { compactNumber, comparePair, formatCost, formatDuration, relativeTime, runEndedFailed } from "../tracing/format";
+import { compactNumber, comparePair, costNote, costText, formatDuration, relativeTime, runEndedFailed, unknownCostStep } from "../tracing/format";
 
-type RunOption = { runId: string; traceName: string; startedAt: string; durationMs: number; errorCount: number; recovered?: number; totalCostUsd: number; modelId: string };
+type RunOption = { runId: string; traceName: string; startedAt: string; durationMs: number; errorCount: number; recovered?: number; totalCostUsd: number; unknownCostSteps?: number; modelId: string };
 type Tab = "runs" | "groups";
 
 const field = "h-8 rounded border border-[#262C35] bg-[#0E1115] px-2 text-[13px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
@@ -87,8 +87,8 @@ function RunsCompare({ projectId, range, left, right, set }: { projectId: string
   const rows = useMemo(() => a.spans && b.spans ? alignSteps(a.spans, b.spans) : null, [a.spans, b.spans]);
   const bundles = useMemo(() => a.spans && b.spans ? bundleErrors(a.spans, b.spans) : [], [a.spans, b.spans]);
   const divergence = useMemo(() => rows ? describeDivergence(rows) : null, [rows]);
-  const ta = useMemo(() => a.spans ? totals(a.spans) : null, [a.spans]);
-  const tb = useMemo(() => b.spans ? totals(b.spans) : null, [b.spans]);
+  const ta = useMemo(() => a.spans ? runTotals(a.spans) : null, [a.spans]);
+  const tb = useMemo(() => b.spans ? runTotals(b.spans) : null, [b.spans]);
   const [onlyDiff, setOnlyDiff] = useState(false);
 
   return (
@@ -152,7 +152,7 @@ function RunPicker({ label, hint, value, runs, onChange, clock }: { label: strin
         {runs && runs.length > 0 && !value ? <option value="">Pick a run</option> : null}
         {!runs ? <option value="">Loading runs…</option> : null}
         {value && !known ? <option value={value}>{value}</option> : null}
-        {runs?.map((run) => <option key={run.runId} value={run.runId}>{runEndedFailed(run) ? "Failed" : run.errorCount > 0 ? "Recovered" : "OK"} · {run.traceName || run.runId.slice(0, 8)} · {formatDuration(run.durationMs)} · {formatCost(run.totalCostUsd)} · {relativeTime(run.startedAt, clock)}</option>)}
+        {runs?.map((run) => <option key={run.runId} value={run.runId}>{runEndedFailed(run) ? "Failed" : run.errorCount > 0 ? "Failed steps" : "OK"} · {run.traceName || run.runId.slice(0, 8)} · {formatDuration(run.durationMs)} · {costText(run.totalCostUsd, run.unknownCostSteps)} · {relativeTime(run.startedAt, clock)}</option>)}
       </select>
       <input type="text" aria-label={`Paste a run ID for ${label}`} placeholder="or paste a run ID and press Enter" maxLength={200}
         onKeyDown={(event) => { if (event.key === "Enter") { const id = event.currentTarget.value.trim(); if (id) { onChange(id); event.currentTarget.value = ""; } } }}
@@ -161,10 +161,12 @@ function RunPicker({ label, hint, value, runs, onChange, clock }: { label: strin
   );
 }
 
+const runTotals = (spans: DiffSpan[]): RunTotals => ({ ...totals(spans), unknownCostSteps: spans.filter(unknownCostStep).length });
+
 function Totals({ a, b }: { a: RunTotals; b: RunTotals }) {
-  const items: Array<{ label: string; a: number; b: number; show: (value: number) => string }> = [
+  const items: Array<{ label: string; a: number; b: number; show: (value: number, side: RunTotals) => string; unknown?: boolean }> = [
     { label: "Latency", a: a.durationMs, b: b.durationMs, show: formatDuration },
-    { label: "Cost", a: a.costUsd, b: b.costUsd, show: formatCost },
+    { label: "Cost", a: a.costUsd, b: b.costUsd, show: (value, side) => costText(value, side.unknownCostSteps), unknown: Boolean(a.unknownCostSteps || b.unknownCostSteps) },
     { label: "Tokens", a: a.tokens, b: b.tokens, show: compactNumber },
     { label: "Steps", a: a.steps, b: b.steps, show: String },
     { label: "Model calls", a: a.llm, b: b.llm, show: String },
@@ -179,9 +181,9 @@ function Totals({ a, b }: { a: RunTotals; b: RunTotals }) {
         return (
           <div key={item.label} className="bg-[#0E1115] px-3 py-2">
             <div className="text-[11px] text-[#8B93A1]">{item.label}</div>
-            <div className="font-mono text-[13px]"><span>{item.show(item.a)}</span><span className="text-[#6B7380]"> vs </span><span>{item.show(item.b)}</span></div>
-            <div className={`font-mono text-[11px] ${delta === 0 ? "text-[#6B7380]" : worse ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>
-              {delta === 0 ? "same" : `${worse ? "+" : "−"}${Math.abs(Math.round(delta * 100)).toLocaleString()}%`}
+            <div className="font-mono text-[13px]"><span>{item.show(item.a, a)}</span><span className="text-[#6B7380]"> vs </span><span>{item.show(item.b, b)}</span></div>
+            <div className={`font-mono text-[11px] ${item.unknown || delta === 0 ? "text-[#6B7380]" : worse ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>
+              {item.unknown ? "some costs are unknown" : delta === 0 ? "same" : `${worse ? "+" : "−"}${Math.abs(Math.round(delta * 100)).toLocaleString()}%`}
             </div>
           </div>
         );
@@ -222,6 +224,7 @@ function StepRow({ row }: { row: AlignedRow }) {
 function Cell({ span, missing, other }: { span?: DiffSpan; missing: boolean; other?: DiffSpan }) {
   if (!span) return <div className="px-3 py-1.5 text-[11px] text-[#4A5260]">{missing ? "— not in this run" : ""}</div>;
   const failed = isFailed(span);
+  const unknownCost = Number(unknownCostStep(span));
   const slower = other && span.latencyMs > Math.max(200, other.latencyMs * 1.5);
   return (
     <div className="min-w-0 border-r border-[#171B21] px-3 py-1.5 last:border-r-0">
@@ -229,7 +232,7 @@ function Cell({ span, missing, other }: { span?: DiffSpan; missing: boolean; oth
         <span className="rounded bg-[#1A1F27] px-1.5 font-mono text-[10px] uppercase text-[#8B93A1]">{stepType(span)}</span>
         <span className="truncate">{stepName(span)}</span>
         <span className={`ml-auto shrink-0 font-mono text-[11px] ${slower ? "text-[#F4D44D]" : "text-[#8B93A1]"}`}>{formatDuration(span.latencyMs)}</span>
-        {span.costUsd ? <span className="shrink-0 font-mono text-[11px] text-[#6B7380]">{formatCost(span.costUsd)}</span> : null}
+        {span.costUsd || unknownCost ? <span title={costNote(unknownCost)} className="shrink-0 font-mono text-[11px] text-[#6B7380]">{costText(span.costUsd, unknownCost)}</span> : null}
       </div>
       {failed ? <div className="truncate font-mono text-[11px] text-[#FF8A8A]" title={span.errorMessage}>{span.errorType || "error"}{span.errorMessage ? ` · ${span.errorMessage}` : ""}</div> : null}
     </div>
@@ -280,7 +283,8 @@ function GroupsCompare({ projectId, range, by, set }: { projectId: string; range
       {rows && winners && rows.length > 1 ? (
         <div className="flex flex-wrap gap-2 text-xs" aria-label="Best in range">
           {([["Cheapest", winners.cheapest], ["Fails least", winners.mostReliable], ["Fastest", winners.fastest]] as const).map(([label, key]) => key ? <span key={label} className="rounded border border-[#262C35] bg-[#0E1115] px-2.5 py-1"><span className="text-[#8B93A1]">{label}: </span><span className="font-mono text-[#F4D44D]">{key}</span></span> : null)}
-          {!winners.cheapest ? <span className="text-[#8B93A1]">Not enough runs yet to pick a best ({MIN_SAMPLE}+ per group).</span> : null}
+          {winners.costUnknown ? <span className="text-[#8B93A1]">No cheapest: some costs are unknown.</span> : null}
+          {!winners.mostReliable ? <span className="text-[#8B93A1]">Not enough runs yet to pick a best ({MIN_SAMPLE}+ per group).</span> : null}
         </div>
       ) : null}
       {rows && rows.length ? (
@@ -297,7 +301,7 @@ function GroupsCompare({ projectId, range, by, set }: { projectId: string; range
                     <td className="px-3 py-1.5"><Link href={tracingHref(row)} className="font-mono text-[#8AB4FF] hover:underline" title="Open these runs in Tracing">{row.key}</Link>{row.runs < MIN_SAMPLE ? <span className="ml-2 text-[11px] text-[#6B7380]">small sample</span> : null}</td>
                     <td className="px-3 py-1.5 font-mono">{compactNumber(row.runs)}</td>
                     <Bar value={rate} max={max((r) => r.failedRuns / r.runs)} label={`${(rate * 100).toFixed(rate && rate < 0.1 ? 1 : 0)}%`} sub={`${row.failedRuns} failed`} color="#FF6B6B" />
-                    <Bar value={row.avgCostUsd} max={max((r) => r.avgCostUsd)} label={formatCost(row.avgCostUsd)} color="#F4D44D" />
+                    <Bar value={row.avgCostUsd} max={max((r) => r.avgCostUsd)} label={costText(row.avgCostUsd, row.unknownCostSteps)} color="#F4D44D" />
                     <Bar value={row.p50DurationMs} max={max((r) => r.p50DurationMs)} label={formatDuration(row.p50DurationMs)} color="#8AB4FF" />
                     <td className="px-3 py-1.5 font-mono text-[#8B93A1]">{formatDuration(row.p95DurationMs)}</td>
                     <td className="px-3 py-1.5 font-mono text-[#8B93A1]">{row.avgSteps.toFixed(1)}</td>

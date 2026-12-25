@@ -16,7 +16,7 @@ import { useCalm } from "./use-calm";
 // The homepage hero, drawn on a drafting sheet: a big plain headline, pencilled construction
 // lines on the right with a spark running up each one, and the real demo dashboard underneath on a
 // yellow hard shadow. Each spark carries a small paper tag naming a step from the example run:
-// ordinary steps in ink, the failed step in red, the cause on a yellow card. On touch screens the
+// ordinary steps in ink, the failed step in red, the fix prompt on a yellow card. On touch screens the
 // dashboard frame does not take the finger, so the page still scrolls; a tap opens the demo full
 // screen instead.
 
@@ -164,16 +164,16 @@ function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: num
     // A tag that would run off the right edge sits on the left of its spark instead.
     const x = sx + 16 + tw + 24 > w ? sx - 22 - tw - 14 : sx + 16;
     const y = sy - 4;
-    const cause = tone === "#f4d44d";
-    // Tags are small paper cards with an ink rule and a hard ink shadow; the cause card is yellow.
+    const fix = tone === "#f4d44d";
+    // Tags are small paper cards with an ink rule and a hard ink shadow; the fix card is yellow.
     ctx.fillStyle = "#090909";
     ctx.fillRect(x - 3, y - 7, tw + 20, 20);
-    ctx.fillStyle = cause ? "#f4d44d" : "#f3f1ea";
+    ctx.fillStyle = fix ? "#f4d44d" : "#f3f1ea";
     ctx.fillRect(x - 6, y - 10, tw + 20, 20);
     ctx.strokeStyle = "#090909";
     ctx.lineWidth = 1;
     ctx.strokeRect(x - 6.5, y - 10.5, tw + 21, 21);
-    ctx.fillStyle = cause ? "#090909" : tone;
+    ctx.fillStyle = fix ? "#090909" : tone;
     ctx.fillRect(x - 1, y - 2, 4, 4);
     ctx.fillStyle = tone === "#ff4d3d" ? "#c42b1d" : "#090909";
     ctx.fillText(text, x + 8, y + 1);
@@ -273,7 +273,7 @@ export function Hero() {
   const grow = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({ target: grow, offset: ["start end", "start 0.15"] });
   const scale = useTransform(scrollYProgress, [0, 1], [0.8, 1]);
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
 
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="hero-title">
@@ -287,7 +287,7 @@ export function Hero() {
           See the step that broke<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
         </motion.h1>
         <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
-          Uncoil records every step your AI agent takes, then points at the one that caused the failure, what it cost, and how to fix it.
+          Uncoil records every step your AI agent takes. A failed run opens on the step that failed, with the error, the cost and a fix prompt.
         </motion.p>
         <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
           <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("cream")}`}>

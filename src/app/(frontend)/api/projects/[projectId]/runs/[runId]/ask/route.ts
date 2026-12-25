@@ -7,6 +7,8 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getSpansForRun } from "@/lib/tinybird";
 import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
+import { askOwnModel } from "@/lib/own-chat";
+import { openOwnConnection } from "@/lib/own-connection";
 import { providerForKey } from "@/lib/openai-chat";
 import { anthropicUsage, traceOperation, tracedProviderCall } from "@/lib/llm-trace";
 import { buildUserMessage, SUGGESTED_QUESTIONS, MAX_QUESTION_LENGTH, quickAnswer, resolveCitations, sanitizeHistory, SYSTEM_PROMPT, type AskAnswer, type AskSpan, type AskTurn } from "@/lib/ask-ai";
@@ -143,6 +145,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
   if (free) {
     const basic = quickAnswer(question, spans);
     const reply = { ...(basic ?? { answer: "Nothing to report for this trace yet.", stepIds: [] as string[] }), source: "basic" as const };
+    if (body?.stream === true) return new Response(`${JSON.stringify({ done: reply })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+    return NextResponse.json(reply);
+  }
+
+  const { own, stop } = await openOwnConnection(convex, projectId);
+  if (stop) return stop;
+  if (own) {
+    const answer = await askOwnModel("Ask AI", own, { system: SYSTEM_PROMPT, user: buildUserMessage(spans, question, history) });
+    const basic = answer.text ? null : quickAnswer(question, spans);
+    const reply = answer.text
+      ? { ...resolveCitations(answer.text, spans), source: "ai" as const }
+      : { ...(basic ?? { answer: answer.error ?? "", stepIds: [] as string[] }), source: "basic" as const };
     if (body?.stream === true) return new Response(`${JSON.stringify({ done: reply })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
     return NextResponse.json(reply);
   }

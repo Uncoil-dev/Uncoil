@@ -4,7 +4,9 @@ import Image from "next/image";
 import { useEffect, useState, type ReactNode } from "react";
 import { spritePaths } from "@/components/marketing/home/kit";
 import { useCalm } from "@/components/marketing/home/use-calm";
-import { formatPrice, plans } from "@/lib/pricing-plans";
+import type { BillingInterval, PaidPlan } from "@/lib/billing-links";
+import { TRIAL_DAYS, trialTerms } from "@/lib/checkout-trial";
+import { formatPrice, monthlyPrice, planById, plans } from "@/lib/pricing-plans";
 import { AuthFrame } from "./auth-frame";
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -62,15 +64,33 @@ function Icon({ sprite }: { sprite: readonly string[] }) {
   );
 }
 
-/** What the free plan holds, from the same plan list the pricing page reads. */
-function FreeFacts({ founding }: { founding: boolean }) {
+/** The paid plan someone picked on the pricing page before signing up. */
+export type SignUpChoice = { plan: PaidPlan; interval: BillingInterval };
+
+/** The picked plan and what it costs once the trial ends. */
+function choicePrice({ plan, interval }: SignUpChoice) {
+  const info = planById(plan);
+  const price = monthlyPrice(info, interval);
+  return interval === "annual" ? { info, price: formatPrice(price * 12), per: "a year" as const } : { info, price: formatPrice(price), per: "a month" as const };
+}
+
+/** What the free plan holds, or the paid plan someone picked, from the same plan list the pricing page reads. */
+function PlanFacts({ founding, choice }: { founding: boolean; choice: SignUpChoice | null }) {
   const free = plans[0];
-  const facts = [
-    [formatPrice(free.monthly), "a month"],
-    [free.spans, "spans a month"],
-    [free.retention, "of history"],
-    ["No card", "to start"],
-  ] as const;
+  const paid = choice && choicePrice(choice);
+  const facts = paid
+    ? [
+        [`${TRIAL_DAYS} days`, "free"],
+        [paid.info.spans, "spans a month"],
+        [paid.info.retention, "of history"],
+        [paid.price, `${paid.per} after`],
+      ]
+    : [
+        [formatPrice(free.monthly), "a month"],
+        [free.spans, "spans a month"],
+        [free.retention, "of history"],
+        ["No card", "to start"],
+      ];
   return (
     <div data-testid="signup-plan-teaser">
       <dl className="grid grid-cols-2 border-2 border-[#eceae3]/25 sm:grid-cols-4">
@@ -85,7 +105,9 @@ function FreeFacts({ founding }: { founding: boolean }) {
         ))}
       </dl>
       <p className="mt-3 text-sm leading-6 text-[#eceae3]/70">
-        Need more later? Pro is {formatPrice(plans[1].monthly)} a month for {plans[1].spans} spans and alerts.
+        {paid
+          ? `Cancel before the ${TRIAL_DAYS} days end and you pay nothing. The Free plan needs no card: ${free.spans} spans a month.`
+          : `Need more later? Pro is ${formatPrice(plans[1].monthly)} a month for ${plans[1].spans} spans and alerts.`}
         {founding ? " The first 20 paying teams keep 40% off for good." : null}
       </p>
     </div>
@@ -142,25 +164,27 @@ const LINE = "Paste one prompt into your coding agent, run your agent once, and 
 
 /**
  * The sign-up page in the shared auth frame: the form on the drafting paper, and the dark side with
- * what the free plan holds and the first five minutes walked on a real trace.
+ * what the free plan holds and the first five minutes walked on a real trace. With a paid `choice`
+ * it says what that trial costs and needs instead, because a card is asked for right after.
  * Presentation only; the form passed in does all of the signing up.
  */
-export function SignUpShell({ children, founding = false, title = "Start free", line = "No card needed. GitHub, Google or email." }: { children: ReactNode; founding?: boolean; title?: string; line?: string }) {
+export function SignUpShell({ children, founding = false, choice = null, title, line }: { children: ReactNode; founding?: boolean; choice?: SignUpChoice | null; title?: string; line?: string }) {
+  const paid = choice && choicePrice(choice);
   return (
     <AuthFrame
       next="sign-up"
       marks="signup"
-      title={title}
-      line={line}
+      title={title ?? (paid ? `Try ${paid.info.name} free` : "Start free")}
+      line={line ?? (paid ? trialTerms(paid.price, paid.per) : "No card needed. GitHub, Google or email.")}
       form={children}
       asideLabel="What you get when you sign up"
       aside={
         <>
           <h2 className="hidden max-w-[16ch] text-balance font-pixel normal-case text-[clamp(2.4rem,3.8vw,4rem)] leading-[0.9] tracking-[-0.07em] lg:block">{TITLE}</h2>
-          <h2 className="font-pixel text-[2.25rem] normal-case leading-[0.9] tracking-[-0.07em] lg:hidden">What you get, free.</h2>
+          <h2 className="font-pixel text-[2.25rem] normal-case leading-[0.9] tracking-[-0.07em] lg:hidden">{paid ? `What you get on ${paid.info.name}.` : "What you get, free."}</h2>
           <p className="mt-4 hidden max-w-xl text-base leading-7 text-[#eceae3]/80 lg:block">{LINE}</p>
           <div className="mt-6 lg:mt-7 lg:pr-14 xl:pr-20">
-            <FreeFacts founding={founding} />
+            <PlanFacts founding={founding} choice={choice} />
           </div>
           <div className="mt-7">
             <FirstFiveMinutes />

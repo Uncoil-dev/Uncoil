@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
-import { UncoilClient, span, llmCall, toolCall, traceTools, wrapOpenAI } from "../src/index";
+import { UncoilClient, span, llmCall, toolCall, traceTools, wrapAnthropic, wrapOpenAI } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 const SECRET = "zebra-secret-text";
@@ -95,6 +95,26 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(llm?.metadata.toolCalls).toEqual([{ id: "c1", name: "lookup" }]);
   });
 
+  it("masks secrets in recorded tool call arguments", async () => {
+    const client = make();
+    const args = JSON.stringify({ to: "ana@example.com", apiKey: "sk-xxxxxxxxxxxxxxxxxxxxxxxx" });
+    await client.ingest({ runId: "r1", spanType: "llm_call", toolName: "chat", output: args, metadata: { toolCalls: [{ id: "c1", name: "send", arguments: args }, "send"] } });
+    await client.flush();
+    const [step] = spansSent() as any[];
+    expect(step.metadata.toolCalls).toEqual([{ id: "c1", name: "send", arguments: step.output }, "send"]);
+    expect(JSON.stringify(step)).not.toMatch(/sk-xxxx|ana@example/);
+  });
+
+  it("leaves tool call arguments out when an integration does not record output", async () => {
+    const client = make();
+    const reply = { model: "c", content: [{ type: "tool_use", id: "t1", name: "lookup", input: { q: SECRET } }] };
+    await wrapAnthropic({ messages: { create: async () => reply } }, { client, captureOutput: false }).messages.create({ model: "c", messages: [] } as never);
+    await client.flush();
+    const llm = spansSent().find((s) => s.spanType === "llm_call") as any;
+    expect(llm.metadata.toolCalls).toEqual([{ id: "t1", name: "lookup" }]);
+    expect(JSON.stringify(spansSent())).not.toContain(SECRET);
+  });
+
   it("sends no feedback or score text", async () => {
     const client = make({ captureContent: false });
     client.feedback("t1", SECRET, { comment: SECRET, reason: SECRET });
@@ -121,8 +141,8 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     process.env.UNCOIL_CAPTURE_CONTENT = "no";
     const dropped = make();
     process.env.UNCOIL_CAPTURE_CONTENT = "true";
-    await kept.ingest({ spanType: "llm_call", input: SECRET, output: "a", latencyMs: 1 });
-    await dropped.ingest({ spanType: "llm_call", input: SECRET, output: "a", latencyMs: 1 });
+    await kept.ingest({ runId: "r1", spanType: "llm_call", input: SECRET, output: "a", latencyMs: 1 });
+    await dropped.ingest({ runId: "r1", spanType: "llm_call", input: SECRET, output: "a", latencyMs: 1 });
     await Promise.all([kept.flush(), dropped.flush()]);
     const [first, second] = spansSent();
     expect(first.input).toContain(SECRET);

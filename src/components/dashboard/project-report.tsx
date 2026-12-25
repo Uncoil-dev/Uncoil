@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProjectStats } from "@/hooks/use-project-stats";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
+import { costText } from "@/components/dashboard/tracing/format";
 import { formatAlertType, formatCurrency, formatRelativeTime } from "@/lib/utils";
 
 const REPORT_RANGE_DAYS = 30;
@@ -34,10 +36,10 @@ function spanCountLabel(count: number) {
 }
 
 export function ProjectReport({ projectId }: { projectId: string }) {
-  const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
+  const { data: summary } = useRefreshedQuery(api.projects.getProjectManagementSummary, projectId ? {
     projectId: projectId as Id<"projects">,
     days: REPORT_RANGE_DAYS,
-  } : "skip");
+  } : "skip", [projectId]);
   const alerts = useQuery(api.alerts.listByProject, projectId ? {
     projectId: projectId as Id<"projects">,
   } : "skip");
@@ -127,7 +129,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Metric label="total runs" value={summary.totals.totalRuns.toLocaleString()} />
         <Metric label="failed runs" value={summary.totals.failedRuns.toLocaleString()} />
-        <Metric label="total cost" value={formatCurrency(summary.totals.totalCostUsd)} />
+        <Metric label="total cost" value={costText(summary.totals.totalCostUsd, summary.totals.unknownCostSteps, formatCurrency)} />
         <Metric label="span count" value={summary.totals.totalSpans.toLocaleString()} />
       </div>
 
@@ -139,7 +141,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
             key: model.modelId,
             label: model.modelId,
             meta: spanCountLabel(model.spanCount),
-            value: formatCurrency(model.totalCostUsd),
+            value: costText(model.totalCostUsd, model.unknownCostSteps, formatCurrency),
           }))}
         />
         <ReportList
@@ -149,7 +151,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
             key: tool.toolName,
             label: tool.toolName,
             meta: spanCountLabel(tool.spanCount),
-            value: formatCurrency(tool.totalCostUsd),
+            value: costText(tool.totalCostUsd, tool.unknownCostSteps, formatCurrency),
           }))}
         />
       </div>
@@ -199,7 +201,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
                   </span>
                   <span>{spanCountLabel(run.spanCount)}</span>
                   <span className="sm:text-right">
-                    {formatCurrency(run.totalCostUsd)}
+                    {costText(run.totalCostUsd, run.unknownCostSteps, formatCurrency)}
                   </span>
                 </Link>
               ))}

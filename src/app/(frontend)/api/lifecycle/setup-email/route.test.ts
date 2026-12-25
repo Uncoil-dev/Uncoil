@@ -7,7 +7,13 @@ vi.mock("@/lib/transactional-email", () => ({
   sendTransactionalEmail: async (message: { to: string; text: string; html: string; idempotencyKey?: string }) => void sent.push(message),
 }));
 let recipient: { email: string; name: string } | null = { email: "dev@example.com", name: "Dev" };
-vi.mock("@/lib/auth-server", () => ({ fetchAuthQuery: async () => recipient }));
+vi.mock("@/lib/auth-server", async () => {
+  const { getFunctionName } = await import("convex/server");
+  return {
+    fetchAuthQuery: async (query: Parameters<typeof getFunctionName>[0]) =>
+      getFunctionName(query) === "projects:getProjectById" ? { name: "Refund agent" } : recipient,
+  };
+});
 
 const { POST } = await import("./route");
 const call = (body: unknown) => POST(new NextRequest("https://www.uncoil.dev/api/lifecycle/setup-email", { method: "POST", body: JSON.stringify(body) }));
@@ -24,6 +30,7 @@ describe("POST /api/lifecycle/setup-email", () => {
     expect(sent[0].to).toBe("dev@example.com");
     expect(sent[0].text).toContain("npm install @uncoil.dev/sdk");
     expect(sent[0].text).toContain("/dashboard/p1/tracing");
+    expect(sent[0].text).toContain('choose the project "Refund agent"');
     expect(sent[0].html).not.toContain("someone-else@example.com");
   });
 

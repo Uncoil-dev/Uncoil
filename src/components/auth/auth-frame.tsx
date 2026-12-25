@@ -9,7 +9,7 @@ import { PaperGround } from "@/components/marketing/home/paper";
 import { DarkField } from "@/components/marketing/home/rounds/dark-field";
 import { dissolveCells } from "@/components/marketing/home/seam";
 import { useCalm } from "@/components/marketing/home/use-calm";
-import { getRegionForHostname, getUncoilRegion, type UncoilRegionId } from "@/lib/regions";
+import { getAvailableRegions, getRegionForHostname, getUncoilRegion, type UncoilRegionId } from "@/lib/regions";
 import styles from "./auth-scene-shell.module.css";
 
 const noSubscribe = () => () => {};
@@ -119,9 +119,13 @@ export function AuthFrame({
               <BrandLogo tone="light" />
             </Link>
             <span className="flex items-center gap-5">
-              <Link href={siteHref(`/cloud?next=/${next}`)} className={link}>
-                {region.flag} {region.shortName} · Change
-              </Link>
+              {getAvailableRegions().length > 1 ? (
+                <Link href={siteHref(`/cloud?next=/${next}`)} className={link}>
+                  {region.flag} {region.shortName} · Change
+                </Link>
+              ) : (
+                <span>{region.flag} {region.shortName}</span>
+              )}
               <Link href={process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev"} className={link}>
                 Site <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>

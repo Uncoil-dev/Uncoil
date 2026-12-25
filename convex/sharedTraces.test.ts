@@ -101,6 +101,22 @@ test("hideContent is stored on the link and exposed to the page", async () => {
   expect(await owner.query(api.sharedTraces.getForRun, { projectId, runId: "run-1" })).toMatchObject({ hideContent: true });
 });
 
+test("a link that hides the cost never gives it to the public query", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { projectId, runId: "run-paid", status: "completed", spanCount: 1, totalCostUsd: 0.062, startedAt: "2026-01-01T00:00:00.000Z", primaryModel: "m" });
+  });
+  const { token } = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-paid", hideCost: true });
+  expect(await t.query(api.sharedTraces.resolve, { token })).toMatchObject({ hideCost: true, totalCostUsd: null, unknownCostSteps: 0 });
+  expect(await owner.query(api.sharedTraces.getForRun, { projectId, runId: "run-paid" })).toMatchObject({ hideCost: true });
+
+  await owner.mutation(api.sharedTraces.revoke, { projectId, runId: "run-paid" });
+  const open = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-paid" });
+  expect(open.showsMore).toBe(false);
+  expect(await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-paid", hideCost: true })).toEqual({ token: open.token, showsMore: true });
+  expect(await t.query(api.sharedTraces.resolve, { token: open.token })).toMatchObject({ hideCost: false, totalCostUsd: 0.062 });
+});
+
 test("revokeAll turns off every live link in the project, and viewers and annotators cannot", async () => {
   const { t, owner, projectId } = await setup();
   await t.run(async (ctx) => {
@@ -120,4 +136,48 @@ test("revokeAll turns off every live link in the project, and viewers and annota
   expect(await t.query(api.sharedTraces.resolve, { token: a.token })).toBeNull();
   expect(await t.query(api.sharedTraces.resolve, { token: b.token })).toBeNull();
   expect(await owner.query(api.sharedTraces.listForProject, { projectId })).toHaveLength(0);
+});
+
+test("viewers and annotators are never given a public link, and are told so", async () => {
+  const { t, owner, projectId } = await setup();
+  const { token } = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1" });
+  for (const [orgRole, allowed] of [["org:admin", true], ["member", true], ["annotator", false], ["viewer", false]] as const) {
+    const person = t.withIdentity({ subject: "someone", orgId: "org", orgRole });
+    expect(await person.query(api.sharedTraces.canManage, { projectId })).toBe(allowed);
+    expect((await person.query(api.sharedTraces.getForRun, { projectId, runId: "run-1" }))?.token).toBe(allowed ? token : undefined);
+    expect(await person.query(api.sharedTraces.listForProject, { projectId })).toHaveLength(allowed ? 1 : 0);
+  }
+  // The project's creator keeps their rights whatever their workspace role is.
+  const creator = t.withIdentity({ subject: "owner", orgId: "org", orgRole: "viewer" });
+  expect((await creator.query(api.sharedTraces.getForRun, { projectId, runId: "run-1" }))?.token).toBe(token);
+  const outsider = t.withIdentity({ subject: "x", orgId: "other", orgRole: "org:admin" });
+  expect(await outsider.query(api.sharedTraces.canManage, { projectId })).toBe(false);
+  expect(await t.query(api.sharedTraces.canManage, { projectId })).toBe(false);
+});
+
+test("turning off one link is written to the audit log once", async () => {
+  const { t, owner, projectId } = await setup();
+  await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1" });
+  await owner.mutation(api.sharedTraces.revoke, { projectId, runId: "run-1" });
+  await owner.mutation(api.sharedTraces.revoke, { projectId, runId: "run-1" });
+  const summaries = (await t.run((ctx) => ctx.db.query("auditLogs").collect())).map((entry) => entry.summary);
+  expect(summaries).toEqual(["Created a public share link for run run-1", "Turned off the public share link for run run-1"]);
+});
+
+test("old links still show in the list and are turned off with the rest, however many newer ones there are", async () => {
+  const { t, owner, projectId } = await setup();
+  const { token } = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1" });
+  const add = (from: number, extra: { revokedAt?: number; expiresAt?: number }) =>
+    t.run(async (ctx) => {
+      for (let i = from; i < from + 60; i++) await ctx.db.insert("sharedTraces", { projectId, runId: `r-${i}`, token: `token-${i}`, createdBy: "owner", createdAt: i, ...extra });
+    });
+  await add(0, { revokedAt: 1 });
+  await add(60, { expiresAt: 1 });
+  expect((await owner.query(api.sharedTraces.listForProject, { projectId })).map((link) => link.token)).toEqual([token]);
+
+  await add(120, {});
+  await add(180, {});
+  expect(await owner.query(api.sharedTraces.listForProject, { projectId })).toHaveLength(100);
+  expect(await owner.mutation(api.sharedTraces.revokeAll, { projectId })).toEqual({ count: 121 });
+  expect(await t.query(api.sharedTraces.resolve, { token })).toBeNull();
 });

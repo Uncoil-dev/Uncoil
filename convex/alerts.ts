@@ -1,6 +1,6 @@
 import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
-import { internalMutation, mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { requireServer } from "./serverAuth";
@@ -111,7 +111,7 @@ export async function recordAlert(
     const refailed =
       run?.status === "failed" && run.failureCheck !== undefined && run.failureCheck !== duplicate.failureCheck;
     if (!refailed || duplicate.state === "muted") return { alertId: duplicate._id, created: false };
-    await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt });
+    await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt, message: args.message });
     await scheduleFailedRunDelivery(ctx, duplicate._id, run.failureCheck, failingStep);
     return { alertId: duplicate._id, created: false };
   }

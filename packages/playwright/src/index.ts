@@ -47,7 +47,7 @@ export interface PlaywrightEvent {
 export interface PlaywrightSpan {
   spanId: string;
   runId: string;
-  spanType: PlaywrightEventType | "run_end";
+  spanType: PlaywrightEventType | "run_end" | "error";
   createdAt: string;
   latencyMs: number;
   input: string;
@@ -139,7 +139,8 @@ export function eventToSpan(event: PlaywrightEvent, options: { runId: string; en
   return {
     spanId,
     runId: options.runId,
-    spanType: event.eventType === "run" ? "run_end" : event.eventType,
+    // Uncoil reads a `run_end` after a failed step as a run that recovered, so a failed run ends with `error`.
+    spanType: event.eventType === "run" ? (event.error ? "error" : "run_end") : event.eventType,
     createdAt: event.startedAt,
     latencyMs: Math.max(0, event.durationMs),
     input: json(event.input ?? { name: event.name }),
@@ -261,6 +262,7 @@ export class PlaywrightReporter implements Reporter {
       eventId: `${this.runId}:run_end`,
       input: this.runMetadata,
       output: { status: result.status },
+      error: result.status === "passed" ? undefined : { message: `Playwright run ended as ${result.status}` },
     });
     return Promise.all([...this.pending]).then(() => undefined);
   }

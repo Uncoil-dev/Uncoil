@@ -74,7 +74,7 @@ export default defineSchema({
     // When true, only an organization admin can change either retention window.
     retentionLocked: v.optional(v.boolean()),
     // The project's own model prices (dollars per million tokens). Ingest uses them only when a step reports no cost.
-    modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), note: v.optional(v.string()) }))),
+    modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), cacheReadPerM: v.optional(v.number()), cacheWritePerM: v.optional(v.number()), cacheWriteLongPerM: v.optional(v.number()), note: v.optional(v.string()) }))),
     runtimePolicy: v.optional(v.object({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
@@ -112,9 +112,12 @@ export default defineSchema({
     cancelAtPeriodEnd: v.optional(v.boolean()),
     lastStripeEventAt: v.optional(v.number()),
     lastStripeEventBySubscription: v.optional(v.record(v.string(), v.number())),
+    // The pastDueSince of the failed payment the person was last emailed about, so each failure sends one email.
+    latePaymentEmailFor: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_ownerId", ["ownerId"])
+    .index("by_stripeSubscriptionStatus", ["stripeSubscriptionStatus"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
 
@@ -135,6 +138,12 @@ export default defineSchema({
     .index("by_deviceCodeHash", ["deviceCodeHash"])
     .index("by_userCode", ["userCode"])
     .index("by_expiresAt", ["expiresAt"]),
+
+  // People whose membership of a workspace ended at some point. They need a new invitation to come back, and their
+  // sign-in token's workspace is checked against their current membership.
+  endedMemberships: defineTable({
+    organizationId: v.string(), userId: v.string(), endedAt: v.number(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
 
   savedViews: defineTable({
     projectId: v.id("projects"), ownerId: v.string(), name: v.string(),
@@ -402,6 +411,8 @@ export default defineSchema({
     revokedAt: v.optional(v.number()),
     expiresAt: v.optional(v.number()),
     hideContent: v.optional(v.boolean()),
+    /** Leaves cost and token counts off the public page. */
+    hideCost: v.optional(v.boolean()),
   })
     .index("by_token", ["token"])
     .index("by_projectId_and_runId", ["projectId", "runId"])
@@ -418,6 +429,7 @@ export default defineSchema({
     modelCosts: v.array(v.object({
       modelId: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
       p50LatencyMs: v.optional(v.number()),
@@ -429,6 +441,7 @@ export default defineSchema({
     toolCosts: v.optional(v.array(v.object({
       toolName: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
     }))),
@@ -519,11 +532,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
-  // Last failed-run email per project, so the owner gets at most one an hour.
+  // Last failed-run email per project, so the owner gets at most one an hour, and how many went out on `day` (UTC) for the owner's daily limit.
   failureEmails: defineTable({
     projectId: v.id("projects"),
     sentAt: v.number(),
-  }).index("by_projectId", ["projectId"]).index("by_sentAt", ["sentAt"]),
+    day: v.optional(v.string()),
+    sentToday: v.optional(v.number()),
+  }).index("by_projectId", ["projectId"]),
 
   // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
   emailOptOuts: defineTable({
@@ -531,6 +546,12 @@ export default defineSchema({
     scope: v.union(v.literal("setup"), v.literal("alerts")),
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
+
+  // Month (UTC, "2026-11") in which a Free account was last emailed that it hit the daily span limit. One row per account, so deleting a project never brings a second email.
+  dayLimitEmails: defineTable({
+    ownerId: v.string(),
+    month: v.string(),
+  }).index("by_ownerId", ["ownerId"]),
 
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
@@ -677,10 +698,13 @@ export default defineSchema({
     adjudicatedBy: v.optional(v.string()),
     createdBy: v.string(),
     createdAt: v.number(),
+    // When the item last joined the waiting line. Rows from before this field have none and sort first.
+    queuedAt: v.optional(v.number()),
     completedAt: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_status", ["projectId", "status"])
+    .index("by_projectId_and_status_and_queuedAt", ["projectId", "status", "queuedAt"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"]),
 
   annotationReviews: defineTable({
@@ -717,8 +741,8 @@ export default defineSchema({
   // "Your setup broke" notices: one row per problem. Closed automatically when the problem goes away.
   setupNotices: defineTable({
     projectId: v.id("projects"),
-    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data")),
-    // Which thing is broken (automation or evaluator id); empty for the project-wide "no data" notice.
+    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data"), v.literal("feedback_dropped")),
+    // Which thing is broken (automation or evaluator id); empty for the project-wide notices.
     subject: v.string(),
     message: v.string(),
     createdAt: v.number(),
@@ -842,12 +866,16 @@ export default defineSchema({
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    // Where the graded step belongs, saved while a monitor measures by it. Tags can be several.
+    groups: v.optional(v.object({ environment: v.optional(v.string()), model: v.optional(v.string()), prompt_version: v.optional(v.string()), tag: v.optional(v.array(v.string())) })),
+    runAt: v.optional(v.number()), // last step of the graded run; monitors leave out grades given to runs from before their window
     createdAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
     .index("by_jobId", ["jobId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_evaluatorId", ["evaluatorId"])
+    .index("by_evaluatorId_and_status", ["evaluatorId", "status"])
     .index("by_dedupeKey", ["dedupeKey"]),
 
   // AI checks a project has used per UTC day; only kept for plans with a daily limit.
@@ -964,12 +992,16 @@ export default defineSchema({
   evaluationMonitorState: defineTable({
     projectId: v.id("projects"),
     monitorId: v.id("evaluationMonitors"),
+    group: v.optional(v.string()), // the environment, model, prompt version or tag this row is about; unset for scores without one
     breached: v.boolean(),
     measured: v.number(),
     sampleCount: v.number(),
+    told: v.optional(v.boolean()), // a message went out for the crossing that is open now
+    alertedAt: v.optional(v.number()), // last crossing message, for the cooldown
     updatedAt: v.number(),
   })
-    .index("by_monitorId", ["monitorId"])
+    .index("by_monitorId_and_group", ["monitorId", "group"])
+    .index("by_monitorId_and_told", ["monitorId", "told"])
     .index("by_projectId", ["projectId"]),
 
   evaluationFeedback: defineTable({
@@ -987,6 +1019,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_dedupeKey", ["dedupeKey"]),
+
+  // How much feedback of a project waits for its run. Split over many rows so parallel agents rarely write the same one.
+  waitingFeedback: defineTable({
+    projectId: v.id("projects"),
+    shard: v.number(),
+    count: v.number(),
+  }).index("by_projectId_and_shard", ["projectId", "shard"]),
 
   leadSubmissions: defineTable({
     name: v.string(),

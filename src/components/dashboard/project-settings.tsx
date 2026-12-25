@@ -7,8 +7,9 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button as KitButton, card, label } from "./settings-kit";
 import { SharedLinksPanel } from "./shared-links-panel";
+import { WebhookField, webhookUpdate, type WebhookChange } from "./webhook-field";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AlertCircle, ArrowRight, Send, Save } from "lucide-react";
+import { AlertCircle, ArrowRight, Save } from "lucide-react";
 import { captureAnalytics } from "@/lib/analytics";
 import { DEFAULT_REDACTION_RULES } from "@/lib/redaction";
 import { effectiveRetentionDays, planRetentionDays } from "@/lib/retention";
@@ -39,8 +40,8 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
   const [costThreshold, setCostThreshold] = useState("");
   const [maxDuration, setMaxDuration] = useState("");
   const [maxStall, setMaxStall] = useState("");
-  const [slackWebhookUrl, setSlackWebhookUrl] = useState("");
-  const [teamsWebhookUrl, setTeamsWebhookUrl] = useState("");
+  const [slack, setSlack] = useState<WebhookChange>();
+  const [teams, setTeams] = useState<WebhookChange>();
   const [redactionEnabled, setRedactionEnabled] = useState(true);
   const [redactionRules, setRedactionRules] = useState<string[]>([...DEFAULT_REDACTION_RULES]);
   const [retentionDays, setRetentionDays] = useState("365");
@@ -59,8 +60,8 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
       setCostThreshold(project.costThresholdUsd?.toString() || "1.00");
       setMaxDuration(project.maxDurationSeconds?.toString() || "300");
       setMaxStall(project.maxStallMinutes?.toString() || "5");
-      setSlackWebhookUrl(project.slackWebhookUrl || "");
-      setTeamsWebhookUrl(project.teamsWebhookUrl || "");
+      setSlack(undefined);
+      setTeams(undefined);
       setRedactionEnabled(project.redactionEnabled !== false);
       setRedactionRules(project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES]);
       setRetentionDays(String(effectiveRetentionDays(project.planTier, project.retentionDays) ?? 365));
@@ -81,8 +82,8 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
       costThreshold,
       maxDuration,
       maxStall,
-      slackWebhookUrl,
-      teamsWebhookUrl,
+      slackWebhookUrl: slack ?? "",
+      teamsWebhookUrl: teams ?? "",
       redactionEnabled,
       redactionRules,
       retentionDays,
@@ -106,8 +107,8 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
         costThresholdUsd: parsed.value.costThresholdUsd,
         maxDurationSeconds: parsed.value.maxDurationSeconds,
         maxStallMinutes: parsed.value.maxStallMinutes,
-        slackWebhookUrl: parsed.value.slackWebhookUrl ?? "",
-        teamsWebhookUrl: parsed.value.teamsWebhookUrl ?? "",
+        ...webhookUpdate("slackWebhookUrl", slack),
+        ...webhookUpdate("teamsWebhookUrl", teams),
         redactionEnabled: parsed.value.redactionEnabled,
         redactionRules: parsed.value.redactionRules,
         retentionDays: parsed.value.retentionDays,
@@ -125,12 +126,6 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
 
   async function handleSendTestAlert() {
     if (!projectId) return;
-    if (!isValidSlackWebhookUrl(slackWebhookUrl.trim())) {
-      setNotice(null);
-      setError("Add a valid Slack webhook URL before sending a test alert");
-      return;
-    }
-
     setTestingSlack(true);
     setError(null);
     setNotice(null);
@@ -149,12 +144,6 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
 
   async function handleSendTeamsTestAlert() {
     if (!projectId) return;
-    if (!isValidTeamsWebhookUrl(teamsWebhookUrl.trim())) {
-      setNotice(null);
-      setError("Add a valid Teams webhook URL before sending a test alert");
-      return;
-    }
-
     setTestingTeams(true);
     setError(null);
     setNotice(null);
@@ -258,27 +247,13 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
         </div>
 
         <div className="space-y-2 border-t border-[#1F242C] pt-5">
-          <label className={label}>
-            Slack webhook URL
-            <input value={slackWebhookUrl} onChange={(e) => setSlackWebhookUrl(e.target.value)} placeholder="https://hooks.slack.com/services/..." className={fieldClass} />
-          </label>
+          <WebhookField name="Slack" saved={project?.slackWebhookUrl ?? null} change={slack} onChange={setSlack} placeholder="https://hooks.slack.com/services/..." onTest={handleSendTestAlert} testing={testingSlack} />
           <p className="font-mono text-[10px] uppercase text-[#6B7380]">Alerts will be sent to this channel when thresholds are exceeded.</p>
-          <KitButton onClick={handleSendTestAlert} disabled={testingSlack || !slackWebhookUrl.trim()} className="mt-1">
-            <Send className="size-3" />
-            {testingSlack ? "Sending..." : "Send test alert"}
-          </KitButton>
         </div>
 
         <div className="space-y-2 border-t border-[#1F242C] pt-5">
-          <label className={label}>
-            Teams webhook URL
-            <input value={teamsWebhookUrl} onChange={(e) => setTeamsWebhookUrl(e.target.value)} placeholder="https://*.webhook.office.com/webhookb2/..." className={fieldClass} />
-          </label>
+          <WebhookField name="Teams" saved={project?.teamsWebhookUrl ?? null} change={teams} onChange={setTeams} placeholder="https://*.webhook.office.com/webhookb2/..." onTest={handleSendTeamsTestAlert} testing={testingTeams} />
           <p className="font-mono text-[10px] uppercase text-[#6B7380]">Alerts will be sent to this Microsoft Teams channel when thresholds are exceeded.</p>
-          <KitButton onClick={handleSendTeamsTestAlert} disabled={testingTeams || !teamsWebhookUrl.trim()} className="mt-1">
-            <Send className="size-3" />
-            {testingTeams ? "Sending..." : "Send test alert"}
-          </KitButton>
         </div>
       </section>
 

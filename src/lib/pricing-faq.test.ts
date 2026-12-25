@@ -32,6 +32,14 @@ describe("pricing FAQ structured data", () => {
     }
   });
 
+  it("says in every language that tax comes on top and that invoices come by email", () => {
+    for (const locale of ["en", "no", "de"] as const) {
+      const answer = getCopy(locale).pricing.faqs.find(([, text]) => text.includes("PDF"))?.[1] ?? "";
+      expect(answer).toMatch(/without tax|uten mva|ohne MwSt/);
+      expect(answer).toMatch(/Link \(.*PDF/);
+    }
+  });
+
   it("states the member limits from plans and says seats are not charged per person", () => {
     const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("people can join"))?.[1] ?? "";
     expect(answer).not.toBe("");

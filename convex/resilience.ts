@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { action, mutation, query } from "./_generated/server";
+import { action, mutation, query } from "./functions";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { roleCanChange } from "./memberRoles";

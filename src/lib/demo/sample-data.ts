@@ -1,14 +1,17 @@
 import { demoRuns, demoSpans, type DemoRun, type DemoSpan } from "./demo-project";
+import { DEMO_RETRY_RUN_ID } from "./retry-run";
 
-/** Every sample step is stored under this environment name, which is also how it is found again for removal. */
-export const SAMPLE_ENVIRONMENT = "sample";
-export const SAMPLE_TAG = "sample-data";
+import { DEMO_VOICE_RUN_ID } from "./voice-call";
+import { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG } from "./sample-markers";
+
+export { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG };
 const SAMPLE_RUN_COUNT = 24;
 const RECENT_WINDOW_MS = 36 * 3_600_000;
 
 /** A mix of the cases people want to see: failed runs, retried runs, cost spikes, then ordinary healthy runs. */
 export function pickSampleRuns(runs: DemoRun[], nowMs: number, count = SAMPLE_RUN_COUNT): DemoRun[] {
-  const recent = runs.filter((run) => run.startMs >= nowMs - RECENT_WINDOW_MS).sort((a, b) => b.startMs - a.startMs);
+  const linked = [DEMO_RETRY_RUN_ID, DEMO_VOICE_RUN_ID];
+  const recent = runs.filter((run) => run.startMs >= nowMs - RECENT_WINDOW_MS && !linked.includes(run.runId)).sort((a, b) => b.startMs - a.startMs);
   const chosen = new Set<DemoRun>();
   const take = (candidates: DemoRun[], limit: number) => {
     for (const run of candidates) { if (limit <= 0 || chosen.size >= count) return; if (!chosen.has(run)) { chosen.add(run); limit -= 1; } }
@@ -31,10 +34,10 @@ export function buildSampleSpans(projectId: string, nowMs = Date.now()) {
         ...span,
         metadata: { ...(JSON.parse(metadata || "{}") as Record<string, unknown>), sample: true },
         projectId,
-        runId: `sample_${span.runId}`,
-        spanId: `sample_${span.spanId}`,
-        parentSpanId: span.parentSpanId ? `sample_${span.parentSpanId}` : "",
-        sessionId: span.sessionId ? `sample_${span.sessionId}` : "",
+        runId: `${SAMPLE_RUN_PREFIX}${span.runId}`,
+        spanId: `${SAMPLE_RUN_PREFIX}${span.spanId}`,
+        parentSpanId: span.parentSpanId ? `${SAMPLE_RUN_PREFIX}${span.parentSpanId}` : "",
+        sessionId: span.sessionId ? `${SAMPLE_RUN_PREFIX}${span.sessionId}` : "",
         environment: SAMPLE_ENVIRONMENT,
         tags: [...span.tags, SAMPLE_TAG],
       });

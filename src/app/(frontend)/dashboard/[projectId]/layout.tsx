@@ -1,3 +1,4 @@
+import { LatePaymentNotice } from "@/components/dashboard/late-payment-notice";
 import { UpgradeBanner } from "@/components/dashboard/upgrade-banner";
 import { ProjectRouteGate } from "@/components/dashboard/project-route-gate";
 import { earlyTracesScript } from "@/components/dashboard/tracing/early-traces";
@@ -18,6 +19,7 @@ export default async function ProjectDashboardLayout({
     <>
       {earlyTraces ? <script dangerouslySetInnerHTML={{ __html: earlyTraces }} /> : null}
       <ProjectRouteGate projectId={projectId}>
+        <LatePaymentNotice projectId={projectId} />
         <UpgradeBanner projectId={projectId} />
         {children}
       </ProjectRouteGate>

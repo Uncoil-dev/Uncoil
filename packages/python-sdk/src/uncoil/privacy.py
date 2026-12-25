@@ -9,6 +9,7 @@ import re
 from typing import Any, Dict, Optional
 
 _FALSE_VALUES = {"false", "0", "no", "off"}
+_TRUE_VALUES = {"true", "1", "yes", "on"}
 
 
 def resolve_capture_content(option: Optional[bool] = None) -> bool:
@@ -24,15 +25,17 @@ def resolve_capture_content(option: Optional[bool] = None) -> bool:
 
 
 def resolve_capture_images(option: Optional[bool] = None) -> bool:
-    """An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values capture."""
-    if isinstance(option, str):
-        return option.strip().lower() not in _FALSE_VALUES
-    if option is not None:
+    """An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values send no images."""
+    if option is not None and not isinstance(option, str):
         return bool(option)
-    return (os.environ.get("UNCOIL_CAPTURE_IMAGES") or "").strip().lower() not in _FALSE_VALUES
+    return (option or os.environ.get("UNCOIL_CAPTURE_IMAGES") or "").strip().lower() in _TRUE_VALUES
 
 
-_TRUE_VALUES = {"true", "1", "yes", "on"}
+def resolve_capture_all_text(option: Optional[bool] = None) -> bool:
+    """An explicit option wins; otherwise UNCOIL_CAPTURE_ALL_TEXT decides. Unset or unknown values leave it off."""
+    if option is not None and not isinstance(option, str):
+        return bool(option)
+    return (option or os.environ.get("UNCOIL_CAPTURE_ALL_TEXT") or "").strip().lower() in _TRUE_VALUES
 
 
 def resolve_enabled(option: Optional[bool] = None) -> bool:
@@ -72,13 +75,37 @@ def with_error_code(metadata: Optional[Dict[str, Any]], error: BaseException) ->
     return {**(metadata or {}), "errorCode": code} if code is not None else dict(metadata or {})
 
 
+def _without_arguments(metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """The arguments of a tool call are model-written content, the names are not."""
+    calls = metadata.get("toolCalls")
+    if not isinstance(calls, (list, tuple)): return metadata
+    return {**metadata, "toolCalls": [{key: value for key, value in call.items() if key != "arguments"} if isinstance(call, dict) else call for call in calls]}
+
+
 def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
     """Return the span without message text. Ingestion needs input or output present, so both stay as empty strings."""
     stripped = {key: value for key, value in span.items() if key not in ("errorMessage", "stackTrace", "attachments")}
     stripped["input"] = ""
     stripped["output"] = ""
-    stripped["metadata"] = {**(span.get("metadata") or {}), "contentRecorded": False}
+    stripped["metadata"] = _without_arguments({**(span.get("metadata") or {}), "contentRecorded": False})
     return stripped
+
+
+ALL_PARTS = frozenset(("input", "output", "error"))
+
+
+def hold_back(span: Dict[str, Any], parts: Any) -> Dict[str, Any]:
+    """Return the span without the parts that are only sent with `capture_all_text` on."""
+    if ALL_PARTS <= set(parts): return strip_span_content(span)
+    held = dict(span)
+    if "input" in parts: held["input"] = ""
+    if "output" in parts:
+        held["output"] = ""
+        held["metadata"] = _without_arguments(held.get("metadata") or {})
+    if "error" in parts:
+        held.pop("errorMessage", None)
+        held.pop("stackTrace", None)
+    return held
 
 
 _FEEDBACK_KEYS = ("projectId", "traceId", "spanId", "kind", "name", "value", "dataType", "endUserId", "dedupeKey")

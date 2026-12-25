@@ -3,6 +3,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatMs, formatUsd, type Finding, type HealthReport } from "@/lib/health-report";
 import { PrintButton } from "@/components/health-report/print-button";
+import { FREE_DAILY_SPAN_LIMIT } from "@/lib/plan-limits";
+import { planById } from "@/lib/pricing-plans";
 import { DASHES, GRAIN, GRID_RICH, INK_GRID } from "@/components/marketing/home/paper";
 import { LABEL, primary, secondary } from "@/components/marketing/home/ui";
 
@@ -171,7 +173,7 @@ export function ReportView({ report, sample = false }: { report: HealthReport; s
 
         <section className="relative isolate mt-20 border-2 border-black p-6 text-[#eceae3] shadow-[8px_8px_0_0_#090909] print:hidden md:p-10" style={INK_GRID}>
           <h2 className="max-w-2xl font-pixel normal-case text-[clamp(1.9rem,3.4vw,3rem)] leading-[0.92] tracking-[-0.06em]">Send traces to Uncoil and the report builds itself.</h2>
-          <p className="mt-4 max-w-xl text-base leading-7 text-[#eceae3]/70">Same numbers, live, with alerts when cost or errors jump. Free up to 5,000 steps a day.</p>
+          <p className="mt-4 max-w-xl text-base leading-7 text-[#eceae3]/70">Same numbers, live, with cost and error alerts on paid plans. Free up to {planById("free").spanLimit.toLocaleString("en-US")} steps a month, {FREE_DAILY_SPAN_LIMIT.toLocaleString("en-US")} a day.</p>
           <Link href={appHref("/sign-up")} className={`mt-8 ${primary("ink")}`}>Start free</Link>
         </section>
 

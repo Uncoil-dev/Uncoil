@@ -1,7 +1,7 @@
 import type { WidgetConfig, WidgetFilterKey, WidgetMetric, WidgetView } from "../../convex/dashboardWidgetConfig";
 import { compactCost, compactNumber, duration, errorShare } from "./widget-utils";
 
-type Stats = { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number };
+type Stats = { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number };
 type Bucket = { traces: number; errors: number; costUsd: number; tokens: number; p50DurationMs: number | null; p95DurationMs: number | null };
 const percent = (value: number) => `${(value * 100).toFixed(value < 0.1 && value > 0 ? 1 : 0)}%`;
 

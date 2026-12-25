@@ -16,7 +16,7 @@ const USAGE = "/images/product-screens/usage-2.webp";
  */
 export function RateLimitsHero() {
   const calm = useCalm();
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <section aria-labelledby="limits-title" className="relative">
       <div className="relative mx-auto grid w-full max-w-[1360px] gap-8 px-5 pt-16 md:px-10 md:pt-24 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:items-end">

@@ -3,8 +3,9 @@ import base64
 import inspect
 import json
 import time
+import warnings
 from typing import Any
-from .integrations import Observation, _dict
+from .integrations import Observation, _dict, _stands_in_for
 
 _MAX_TEXT = 10000
 _PROVIDER = "google"
@@ -156,8 +157,17 @@ def _generate_stream(call, args, params, options):
     return _stream_sync(result, obs)
 
 
+def _warn_about_chats():
+    """Chats keep their own reference to the unwrapped models, so their calls never pass through the wrapper."""
+    try:
+        warnings.warn("Uncoil does not record calls through client.chats of a wrapped Gemini client. Use client.models.generate_content, "
+                      "or put chat.send_message in uncoil.span(\"gemini\", type=\"llm\") and set model, input_tokens and output_tokens.", stacklevel=3)
+    except Warning: pass  # an app that turns warnings into errors must keep working after an update
+
+
 class _GoogleProxy:
     """Traces `generate_content` and `generate_content_stream` on `models` (and `aio.models`); everything else passes through."""
+    __class__ = _stands_in_for("_target")
     def __init__(self, target, options, path=""):
         self._target, self._options, self._path = target, options, path
     def __getattr__(self, key):
@@ -168,9 +178,10 @@ class _GoogleProxy:
             return lambda *args, **params: run(value, args, params, self._options)
         if path in ("models", "aio", "aio.models"):
             return _GoogleProxy(value, self._options, path)
+        if path in ("chats", "aio.chats"): _warn_about_chats()
         return value
 
 
 def wrap_google_genai(provider_client: Any, **options: Any) -> Any:
-    """Wrap a `google.genai.Client`: `client.models` and `client.aio.models` record generate_content and generate_content_stream."""
+    """Wrap a `google.genai.Client`: `client.models` and `client.aio.models` record generate_content and generate_content_stream. Calls through `client.chats` are not recorded, and a warning says so."""
     return provider_client if isinstance(provider_client, _GoogleProxy) else _GoogleProxy(provider_client, options)

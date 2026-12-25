@@ -10,11 +10,30 @@ const group = (extra: Partial<FeedGroup>): FeedGroup => ({
 const feed = (input: Partial<Parameters<typeof buildFeed>[0]>) => buildFeed({ projectId: "p1", since, groups: [], versions: [], alerts: [], ...input });
 
 describe("buildFeed", () => {
+  it("names a problem outside any tool by its error type alone", () => {
+    expect(feed({ groups: [group({ tool: "", errorType: "CallFailed" })] })[0].title).toBe("New problem: CallFailed");
+  });
+
   it("turns an error group first seen since the last visit into a new problem that opens its runs", () => {
     const [item] = feed({ groups: [group({})] });
     expect(item).toMatchObject({ tone: "bad", title: "New problem: search_orders · TimeoutError", at: Date.parse("2026-12-12T11:00:00Z") });
     expect(item.detail).toBe("Tool took longer than 30s. 14 runs failed this way, 9 users hit.");
-    expect(item.actions[0]).toEqual({ label: "Open the 14 runs", href: "/dashboard/p1/tracing?errorGroup=g1&range=7d" });
+    expect(item.actions[0]).toEqual({ label: "Open the 14 runs", href: "/dashboard/p1/tracing?errorGroup=g1&environment=all&range=7d" });
+  });
+
+  it("opens the run itself when only one failed, and the list when there are more", () => {
+    const one = group({ traces: 1, sampleRunId: "r/1" });
+    const href = "/dashboard/p1/tracing?errorGroup=g1&trace=r%2F1&environment=all&range=7d";
+    expect(feed({ groups: [one] })[0].actions[0]).toEqual({ label: "Open the run", href });
+    expect(feed({ groups: [{ ...one, firstSeen: "2026-12-10 09:00:00" }] })[0].actions[0]).toEqual({ label: "Open the run", href });
+    expect(feed({ groups: [group({ sampleRunId: "r1" })] })[0].actions[0].href).not.toContain("trace=");
+    expect(feed({ groups: [group({ traces: 1 })] })[0].actions[0]).toEqual({ label: "Open the run", href: "/dashboard/p1/tracing?errorGroup=g1&environment=all&range=7d" });
+  });
+
+  it("keeps a field name as written and does not double the full stop", () => {
+    expect(feed({ groups: [group({ message: "order_id is required" })] })[0].detail).toMatch(/^order_id is required\. 14 runs/);
+    expect(feed({ groups: [group({ message: "Invalid model." })] })[0].detail).toMatch(/^Invalid model\. 14 runs/);
+    expect(feed({ groups: [group({ message: "" })] })[0].detail).toMatch(/^No error message recorded\. 14 runs/);
   });
 
   it("leaves out what happened before the last visit and folds older open problems into one line", () => {
@@ -24,7 +43,7 @@ describe("buildFeed", () => {
       group({ id: "b", tool: "refund", firstSeen: "2026-12-09 09:00:00", lastSeen: "2026-12-12 10:00:00", traces: 2 }),
     ] });
     expect(items.map((i) => i.title)).toEqual(["Still happening: refund · TimeoutError", "Still happening: lookup · TimeoutError"]);
-    expect(items[0].actions[0].href).toBe("/dashboard/p1/tracing?errorGroup=b&range=7d");
+    expect(items[0].actions[0].href).toBe("/dashboard/p1/tracing?errorGroup=b&environment=all&range=7d");
   });
 
   it("shows the three highest impact older problems with counts and a link to each one, then counts the rest", () => {
@@ -34,7 +53,7 @@ describe("buildFeed", () => {
     expect(items.map((i) => i.id).sort()).toEqual(["older", "older:b", "older:c", "older:d"]);
     const b = items.find((i) => i.id === "older:b")!;
     expect(b.detail).toBe("Tool took longer than 30s. 40 runs in the last 7 days, 5 users hit.");
-    expect(b.actions[0].href).toBe("/dashboard/p1/tracing?errorGroup=b&range=7d");
+    expect(b.actions[0].href).toBe("/dashboard/p1/tracing?errorGroup=b&environment=all&range=7d");
     expect(items.find((i) => i.id === "older:d")!.detail).not.toContain("user");
     expect(items.find((i) => i.id === "older")!.title).toBe("1 more older problem still happening");
   });

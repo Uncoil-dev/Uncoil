@@ -14,6 +14,7 @@ export const FIX_READS_PER_MINUTE = 300;
 export const FIX_WRITES_PER_MINUTE = 60;
 export const FIX_CHECKS_PER_MINUTE = 30;
 export const ASK_AI_PER_MINUTE = 12;
+export const ASSISTANT_PER_MINUTE = 15;
 export const ASK_AI_PER_DAY = 300;
 export const MEANING_SEARCHES_PER_DAY = { free: 20, paid: 200 } as const;
 
@@ -49,7 +50,8 @@ export const RATE_LIMIT_GROUPS: readonly RateLimitGroup[] = [
   {
     name: "AI features",
     limits: [
-      { what: "Ask AI questions", per: "project; Free asks the 4 ready-made ones", ...all(`${ASK_AI_PER_MINUTE} a minute, ${n(ASK_AI_PER_DAY)} a day`) },
+      { what: "Ask AI on a run", per: "project, UTC day", ...all(`${ASK_AI_PER_MINUTE} a minute, ${n(ASK_AI_PER_DAY)} a day`) },
+      { what: "Assistant messages", per: "network address, UTC day", ...all(`${ASSISTANT_PER_MINUTE} a minute, ${n(ASK_AI_PER_DAY)} a day`) },
       { what: "Searches by meaning", per: "project, UTC day", free: n(MEANING_SEARCHES_PER_DAY.free), pro: n(MEANING_SEARCHES_PER_DAY.paid), team: n(MEANING_SEARCHES_PER_DAY.paid) },
       { what: "AI checks on our model", per: "project; your own key is unlimited", free: `${n(FREE_AI_CHECKS_PER_DAY)} a day`, pro: `${n(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month`, team: `${n(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month` },
     ],

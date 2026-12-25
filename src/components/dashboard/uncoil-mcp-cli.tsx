@@ -6,7 +6,7 @@ import { Check, Copy } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { card, eyebrow } from "./settings-kit";
-import { MCP_CLIENT_TABS, mcpInstallCommand, type McpClientId } from "@/lib/mcp-clients";
+import { MCP_CLIENT_TABS, mcpSetup, type McpClientId } from "@/lib/mcp-clients";
 
 const DOCS_MCP = "https://www.uncoil.dev/api/docs/mcp";
 
@@ -45,6 +45,7 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
   const [client, setClient] = useState<"claude" | "json">("claude");
   const [editor, setEditor] = useState<McpClientId>("claude-code");
   const editorTab = MCP_CLIENT_TABS.find((tab) => tab.id === editor) ?? MCP_CLIENT_TABS[0];
+  const editorSetup = mcpSetup(editor, origin);
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => { setOrigin(window.location.origin); }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -64,7 +65,9 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
             <button key={tab.id} type="button" onClick={() => setEditor(tab.id)} className={`border px-3 py-1.5 font-mono text-[10px] uppercase tracking-widest ${editor === tab.id ? "border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10]" : "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]"}`}>{tab.label}</button>
           ))}
         </div>
-        <Snippet title={`Add the trace server to ${editorTab.label}`} note={`Run it in your project folder. It writes ${editorTab.file} and refers to your key as UNCOIL_API_KEY by name; the key itself is never written.`} code={mcpInstallCommand(editor)} />
+        <Snippet title={`Add the trace server to ${editorTab.label}`} note={editorSetup.kind === "command"
+          ? `Run it in your project folder. It writes ${editorTab.file} and refers to your key as UNCOIL_API_KEY by name; the key itself is never written.`
+          : `Add this to ${editorTab.file} in your project folder. It refers to your key as UNCOIL_API_KEY by name, so don't put the key itself in the file.`} code={editorSetup.code} />
         <p className="text-[12px] leading-5 text-[#8B93A1]">Editors do not read <code className="text-[#E6E9EE]">.env.local</code>. Set <code className="text-[#E6E9EE]">UNCOIL_API_KEY</code> in the shell you start the editor from, or the server answers 401. Your agent can then list runs, find failed runs and read one step.</p>
       </div>
     ) },
@@ -85,7 +88,7 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
       <Snippet title="One step with curl" note="Use any language. Replace the key with a project key from the API Keys tab." code={`curl -X POST ${origin}/api/ingest \\
   -H "Authorization: Bearer $UNCOIL_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"spanId":"step-1","runId":"run-1","spanType":"llm_call","modelId":"gpt-4o-mini","createdAt":"${new Date().toISOString().slice(0, 19)}Z","latencyMs":420,"inputTokens":812,"outputTokens":96}'`} />
+  -d '{"spanId":"step-1","runId":"run-1","spanType":"llm_call","modelId":"claude-sonnet-5-6","createdAt":"${new Date().toISOString().slice(0, 19)}Z","latencyMs":420,"inputTokens":812,"outputTokens":96}'`} />
     ) },
   ];
 

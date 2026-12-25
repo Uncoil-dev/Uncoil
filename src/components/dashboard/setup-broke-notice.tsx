@@ -11,6 +11,7 @@ const TITLES: Record<string, string> = {
   export_failed: "An export is failing",
   evaluator_off: "An evaluator was switched off",
   no_data: "No data is arriving",
+  feedback_dropped: "Feedback was dropped",
 };
 
 export function SetupBrokeList({ notices }: { notices: SetupNotice[] }) {

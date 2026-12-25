@@ -228,15 +228,14 @@ def test_insecure_host_warning_leaves_out_credentials_in_the_host(monkeypatch):
     assert str(errors[0]).startswith("The host 'http://example.com' uses http,")
 
 
-def test_host_without_a_server_name_is_rejected_showing_what_was_typed():
-    import pytest
+def test_host_without_a_server_name_is_reported_showing_what_was_typed():
     import uncoil
 
     for host in ["https://", "http://", "https://:8080"]:
-        with pytest.raises(uncoil.UncoilError) as raised:
-            uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host)
-        assert raised.value.code == "bad_host"
-        assert f"The host {host!r} is not a valid web address." in str(raised.value)
+        seen = []
+        uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host, on_error=seen.append)
+        assert [error.code for error in seen] == ["bad_host"]
+        assert f"The host {host!r} is not a valid web address" in str(seen[0])
 
 
 def test_open_builds_run_runs_list_and_root_addresses():

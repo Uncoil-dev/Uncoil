@@ -37,8 +37,8 @@ export function SetupPage({
   children,
 }: {
   eyebrow: string;
-  title: string;
-  purpose: string;
+  title: ReactNode;
+  purpose: ReactNode;
   /** Step progress for the sign-up flow; left out inside the dashboard, where the sidebar already shows the way. */
   progress?: ReactNode;
   actions?: ReactNode;

@@ -43,3 +43,13 @@ export function nextLiveRefresh(state: LiveRefreshState, mark: number | null | u
   if (hidden) return { state: { seen: mark, pending: true }, refresh: false };
   return { state: { seen: mark, pending: false }, refresh: true };
 }
+
+/**
+ * The newest activity mark of several projects, to the minute, so a panel that covers many busy projects
+ * reloads at most once a minute. Undefined while any mark is loading; null when no project has data.
+ */
+export function latestMark(marks: Array<number | null | undefined | Error>): number | null | undefined {
+  if (marks.includes(undefined)) return undefined;
+  const times = marks.filter((mark): mark is number => typeof mark === "number");
+  return times.length ? Math.floor(Math.max(...times) / 60_000) : null;
+}

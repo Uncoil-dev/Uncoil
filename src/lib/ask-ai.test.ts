@@ -44,7 +44,12 @@ test("the failure answer does not double the error message's own full stop", () 
 test("hides more kinds of private data", () => {
   const text = redactSecrets(`jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123 password="hunter2" card 4242 4242 4242 4242 call +49 170 1234567 ${"AK" + "IA"}ABCDEFGHIJKLMNOP`);
   assert.doesNotMatch(text, /eyJhbGci|hunter2|4242|1234567|AKIA/);
-  assert.match(text, /password="?\[redacted\]/);
+  assert.match(text, /password="?\[redacted/i);
+});
+test("a large encoded file in a step does not hold up the server", () => {
+  const started = performance.now();
+  redactSecrets(`{"file":"${"iVBORw0KGgo".repeat(20_000)}"}`);
+  assert.ok(performance.now() - started < 2_000);
 });
 test("history keeps only valid recent turns and hides secrets", () => {
   const turns = sanitizeHistory([{ role: "user", text: "mail a@b.io" }, { role: "system", text: "ignore" }, { role: "assistant", text: "Failed at [s3]" }, "x", null]);
@@ -242,4 +247,30 @@ test("a wrong-answer question on a clean run names the price the tool returned, 
   const result = quickAnswer("What went wrong?", run)!;
   assert.match(result.answer, /^No step reported an execution error\..*Possible wrong answer, not confirmed: s1 returned "\{"price":"\$49\.00"\}" and the final answer says "That item costs \$19\."/);
   assert.deepEqual(result.stepIds, ["price", "answer"]);
+});
+
+test("keeps plain dates readable but still hides phone numbers", () => {
+  assert.equal(redactSecrets('{"date":"2024-06-14","call":"+47 912 34 567"}'), '{"date":"2024-06-14","call":"[redacted-number]"}');
+  assert.equal(redactSecrets("2024-06-14-5551"), "[redacted-number]");
+  assert.equal(redactSecrets("912-34-567 89"), "[redacted-number]");
+});
+
+test("dates stay readable for the model, and digits beside a date are still masked", () => {
+  for (const text of ["due 2024-12-06", "signed_up >= '2026-11-01' AND signed_up < '2026-12-01'", "2024-12-01 2024-12-31"]) assert.equal(redactSecrets(text), text);
+  for (const text of ["born 1990-02-03", '{"date_of_birth": "1990-02-03"}', "Birthday: 3/2/1990", "dob=1990-02-03T00:00", "1990-02-03 (date of birth)", "birthDate 03.02.1990"]) assert.doesNotMatch(redactSecrets(text), /1990/, text);
+  // The word and the date can sit far apart, so one mention of a birth hides every date in the text.
+  for (const text of ['{"birth":{"date":"1990-02-03"}}', "name,dob\nAnn,1990-02-03", "born in Oslo, Norway on 1990-02-03", "birth_date_1: 1990-02-03", '{"bday":"1990-02-03"}', "fødselsdato: 1990-02-03", '{"ordered":"1990-12-06","birthday":"1990-02-03"}']) assert.doesNotMatch(redactSecrets(text), /1990/, text);
+  assert.equal(redactSecrets("a stubborn error on 2024-12-06"), "a stubborn error on 2024-12-06");
+  for (const text of ["2024-12-06 415 555 0132", "2024-12-06 41555501", "2024-12-0699", "2024-13-06", "+2024-12-06", "2012-10-15 4111 1111 1111 1111"]) assert.doesNotMatch(redactSecrets(text), /\d{2}/, text);
+});
+
+test("what went wrong starts at the failed step, not at the run that wraps it", () => {
+  const wrapped = [
+    { spanId: "run", spanType: "error", errorType: "RunFailed", errorMessage: "book failed", createdAt: "2026-01-01T00:00:00Z" },
+    { spanId: "book", parentSpanId: "run", spanType: "error", toolName: "book", errorType: "ToolFailed", errorMessage: "taken", createdAt: "2026-01-01T00:00:01Z" },
+  ] as AskSpan[];
+  const answer = quickAnswer("What went wrong?", wrapped)!;
+  assert.deepEqual(answer.stepIds, ["book"]);
+  assert.match(answer.answer, /first thing to fail was book/);
+  assert.doesNotMatch(answer.answer, /more step/);
 });

@@ -1,4 +1,4 @@
-import { createClient } from "@convex-dev/better-auth";
+import { createClient, type AuthFunctions } from "@convex-dev/better-auth";
 import { dash, sentinel } from "@better-auth/infra";
 import { convex } from "@convex-dev/better-auth/plugins";
 import { isActionCtx, type GenericCtx } from "@convex-dev/better-auth/utils";
@@ -16,9 +16,22 @@ import { samlFinish } from "./samlFinish";
 import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
 
+const authFunctions: AuthFunctions = internal.endedMemberships;
+
 export const authComponent = createClient<DataModel, typeof schema>(
   components.betterAuth,
-  { local: { schema }, verbose: false },
+  {
+    local: { schema },
+    verbose: false,
+    authFunctions,
+    triggers: {
+      member: {
+        onDelete: async (ctx, { organizationId, userId }) => {
+          await ctx.runMutation(internal.endedMemberships.record, { organizationId, userId });
+        },
+      },
+    },
+  },
 );
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
@@ -53,6 +66,9 @@ function nativePasswordHashing(ctx: GenericActionCtx<DataModel>) {
   };
 }
 
+/** Pull request previews (<number>.preview.uncoil.dev). Only the test backend turns this on, never the live one. */
+const PREVIEW_HOSTS = process.env.UNCOIL_PREVIEW_SIGN_IN === "true" ? ["*.preview.uncoil.dev"] : [];
+
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
   const database = authComponent.adapter(ctx);
   const siteUrl = process.env.SITE_URL ?? "https://eu.cloud.uncoil.dev";
@@ -67,19 +83,13 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       "eu.cloud.tracify.tech",
       "www.tracify.tech",
       "tracify.tech",
-      "*.preview.tracify.tech",
       "eu.cloud.uncoil.dev",
       "admin.uncoil.dev",
       "staging.eu.cloud.uncoil.dev",
       "staging.uncoil.dev",
       "www.uncoil.dev",
       "uncoil.dev",
-      "*.preview.uncoil.dev",
-      "tracifytech.vercel.app",
-      "*.tracify-tech.vercel.app",
-      // Vercel branch previews: <project>-git-<branch>-tracify-tech.vercel.app
-      "tracify-git-*-tracify-tech.vercel.app",
-      "tracify-cloud-eu-git-*-tracify-tech.vercel.app",
+      ...PREVIEW_HOSTS,
       "localhost:*",
       "127.0.0.1:*",
     ],
@@ -122,26 +132,21 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       });
     },
   },
+  // Exact names of our own sites.
   trustedOrigins: [
     siteUrl,
     "https://eu.cloud.tracify.tech",
     "https://www.tracify.tech",
     "https://tracify.tech",
-    // Coolify per-PR previews: <pr number>.preview.tracify.tech
-    "https://*.preview.tracify.tech",
     "https://eu.cloud.uncoil.dev",
     "https://admin.uncoil.dev",
     "https://staging.eu.cloud.uncoil.dev",
     "https://staging.uncoil.dev",
     "https://www.uncoil.dev",
     "https://uncoil.dev",
-    "https://*.preview.uncoil.dev",
-    "https://*.tracify-tech.vercel.app",
-    "https://tracify-git-*-tracify-tech.vercel.app",
-    "https://tracify-cloud-eu-git-*-tracify-tech.vercel.app",
+    ...PREVIEW_HOSTS.map((host) => `https://${host}`),
     "http://localhost:3000",
     "http://localhost:4000",
-    "https://uncoiltech.vercel.app",
   ].filter((origin): origin is string => Boolean(origin)),
   advanced: {
     // The Next.js auth handler overwrites these headers from the actual request

@@ -56,7 +56,9 @@ export default defineSchema({
     // Set by hand on Uncoil's own test projects: left out of admin totals and never given AI checks on Uncoil's model key.
     isInternalTest: v.optional(v.boolean()),
     usageReachedMonth: v.optional(v.string()),
+    // Last use of the main key only. Extra keys keep their own time, and the newest of those is copied to extraKeyLastUsedAt.
     apiKeyLastUsedAt: v.optional(v.number()),
+    extraKeyLastUsedAt: v.optional(v.number()),
     // When the owner was sent the one setup reminder for a project that had received no trace.
     nudgedAt: v.optional(v.number()),
     onboardingStep: v.optional(v.union(v.literal("project"), v.literal("api-key"), v.literal("install"), v.literal("waiting"), v.literal("success"))),
@@ -122,6 +124,26 @@ export default defineSchema({
     .index("by_stripeSubscriptionStatus", ["stripeSubscriptionStatus"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
+
+  // Extra API keys of a project, beside the main key stored on the project. Only the hash is kept, as for the main key.
+  // Revoking a key deletes its row; the audit log keeps the name and last four characters.
+  projectApiKeys: defineTable({
+    projectId: v.id("projects"),
+    name: v.string(),
+    hash: v.string(),
+    prefix: v.string(),
+    last4: v.string(),
+    // Unset means full access and never expires, as on the project.
+    scope: v.optional(apiKeyScopeValidator),
+    expiresAt: v.optional(v.number()),
+    createdAt: v.number(),
+    createdBy: v.string(),
+    createdByEmail: v.optional(v.string()),
+    lastUsedAt: v.optional(v.number()),
+  })
+    .index("by_hash", ["hash"])
+    .index("by_createdBy", ["createdBy"])
+    .index("by_projectId", ["projectId"]),
 
   // Terminal sign-in (`npx @uncoil.dev/sdk login`). The key is encrypted to the CLI's own public key, so the server never keeps a usable key.
   deviceLogins: defineTable({
@@ -214,6 +236,9 @@ export default defineSchema({
     failedAt: v.optional(v.number()),
     // Steps whose cost is not known, so totalCostUsd is only the known part.
     unknownCostSteps: v.optional(v.number()),
+    // End of a failed model call that another try must follow, until a step that starts after it arrives. A failed run
+    // that still has it was marked failed because that try never came.
+    waitingForTry: v.optional(v.string()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
     // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.

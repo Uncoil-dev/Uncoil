@@ -20,6 +20,7 @@ import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
 import { validatePayload } from "@/lib/ingest-payload";
+import { anotherTryFollows, withoutFalseRunFailure } from "@/lib/orchestrate-tries";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
@@ -106,7 +107,9 @@ async function handlePost(request: NextRequest) {
   if (!validation.ok) {
     return Response.json({ error: validation.error }, { status: 422 });
   }
-  let payload = validation.payload;
+  let payload = withoutFalseRunFailure(validation.payload);
+  // Read before trimming and masking, which can change the policy text this depends on.
+  const nextTryExpected = anotherTryFollows(payload);
 
   const convex = getConvexClient();
   const apiKeyHash = hashApiKey(apiKey);
@@ -231,7 +234,10 @@ async function handlePost(request: NextRequest) {
         timedOut: payload.timedOut ?? Boolean(payload.metadata?.timedOut),
         timeoutMs: payload.timeoutMs ?? Number(payload.metadata?.timeoutMs ?? 0),
         createdAt: payload.createdAt,
+        nextTryExpected: nextTryExpected || undefined,
   };
+  // SDKs up to 0.8 send the error text of a failed try only as its output, which is masked by now.
+  if (nextTryExpected && payload.errorType && !spanEvent.errorMessage) spanEvent.errorMessage = spanEvent.output;
   // The SDKs resend spans they kept on disk after a crash, so a span id seen in the last day is answered
   // without storing (or counting) it again. Without Redis every span is stored, as before.
   // createdAt is part of the key, so integrations that reuse an id for different messages are not merged.

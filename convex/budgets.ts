@@ -268,15 +268,17 @@ export const measure = internalQuery({
   handler: async (ctx, { projectId, budgetIds }) => {
     const now = Date.now();
     const spend = await loadSpend(ctx, projectId, earliestPeriodStart(now));
-    if (!spend) return [];
-    if (spend.truncated) console.warn("[budgets] too many environments to read in one check; oldest days left out", projectId);
+    // While stored runs are still being added up, the newest ones can show that a budget is already over a level.
+    const { runs } = spend ? { runs: [] } : await runsSince(ctx, projectId, earliestPeriodStart(now));
+    if (spend?.truncated) console.warn("[budgets] too many environments to read in one check; oldest days left out", projectId);
     const budgets = (await Promise.all(budgetIds.map((budgetId) => ctx.db.get(budgetId)))).filter((budget) => budget !== null);
-    return budgets.map((budget) => {
+    const readings = budgets.map((budget) => {
       const { start, end, key } = periodBounds(budget.period, now);
-      const { spent, unknownSteps } = budgetSpend(budget, spend, [], now);
+      const { spent, unknownSteps } = budgetSpend(budget, spend, runs, now);
       const level = budgetLevel(spent, budget.limitUsd, budget.warnAtPercent);
       return { budgetId: budget._id, environment: budget.environment, start, end, periodKey: key, spent, unknownSteps, due: level !== "ok" && !alreadyTold(budget, level, key) };
     });
+    return spend ? readings : readings.filter((reading) => reading.due);
   },
 });
 

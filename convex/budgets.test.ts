@@ -1,7 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { FOLD_DELAY_MS } from "./alertStats";
+import { FOLD_DELAY_MS, MAX_CATCH_UP_PAGES } from "./alertStats";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -79,6 +79,18 @@ test("counts every run of the month on a project with more than 5,000 runs, and 
   expect((await shown()).budgets?.[0].spent).toBe(86);
   expect(await check()).toEqual(["Monthly spend: $86.00 spent this month, over the $85 budget. The biggest spender was amy ($20.00); their costliest run was $20.00."]);
 });
+
+test("a budget that is already over is told while a very long history is still being counted", async () => {
+  const { t, projectId, owner, stored, check } = await setup();
+  for (const [name, limitUsd] of [["Over", 10], ["Not yet", 1_000]] as const) await owner.mutation(api.budgets.create, { projectId, name, period: "month", limitUsd, warnAtPercent: 80, emailTo: ["ada@example.com"] });
+  await stored(Array.from({ length: MAX_CATCH_UP_PAGES * 1_000 + 10 }, (_, i) => ({ runId: `old-${i}`, totalCostUsd: 0.01 })));
+  const told = await check();
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain("Over");
+  expect(await t.run(async (ctx) => (await ctx.db.query("costBudgets").collect()).map((budget) => budget.lastSpend ?? null))).toEqual([50, null]);
+  expect(await check()).toHaveLength(1);
+  expect(await t.run(async (ctx) => (await ctx.db.query("costBudgets").collect()).map((budget) => budget.lastSpend ?? null))).toEqual([500.1, 500.1]);
+}, 60_000);
 
 test("a run that keeps spending is counted once per step, in its own environment", async () => {
   const { projectId, owner, step, check, shown } = await setup();

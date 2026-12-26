@@ -79,7 +79,7 @@ init(); // traces every OpenAI and Anthropic call, no client wrapping
 
 const openai = new OpenAI();
 await openai.chat.completions.create({
-  model: "gpt-4o-mini",
+  model: "gpt-6-luna",
   messages: [{ role: "user", content: "What is agent observability?" }],
 });
 ```
@@ -104,7 +104,7 @@ uncoil.init()  # traces every OpenAI, Anthropic and LangChain call, no client wr
 
 client = OpenAI()
 client.chat.completions.create(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "What is agent observability?"}],
 )
 ```

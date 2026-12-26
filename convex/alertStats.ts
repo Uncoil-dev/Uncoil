@@ -29,8 +29,11 @@ export const BACKFILL_PAGE = 1_000;
 export const MAX_READ_BYTES = 12 * 1024 * 1024;
 /** The part of that for waiting events, about 6,000 steps. */
 const MAX_WAITING_BYTES = 2 * 1024 * 1024;
+const MAX_WAITING_ROWS = 10_000;
 /** The part of that for durations. The other counters get what is left. */
 const MAX_DURATION_BYTES = 4 * 1024 * 1024;
+/** Most rows one read of the counters takes in all. One function may read 32,000 documents. */
+export const MAX_READ_ROWS = 25_000;
 /** Events added to the counters per step. */
 const FOLD_PAGE = 1_000;
 /** Pages one check adds up for a project before it goes on to the next one. The next check carries on from there. */
@@ -266,13 +269,13 @@ export async function catchUp(ctx: ActionCtx, projectId: Id<"projects">) {
   }
 }
 
-/** Rows in the order they are read, until the next one would go over `maxBytes`. That row is returned as `next`. */
-async function readUpTo<T extends Record<string, Value>>(rows: AsyncIterable<T>, maxBytes: number): Promise<{ rows: T[]; bytes: number; next?: T }> {
+/** Rows in the order they are read, until the next one would go over a limit. That row is returned as `next`. */
+async function readUpTo<T extends Record<string, Value>>(rows: AsyncIterable<T>, maxBytes: number, maxRows: number): Promise<{ rows: T[]; bytes: number; next?: T }> {
   const read: T[] = [];
   let bytes = 0;
   for await (const row of rows) {
     const size = getDocumentSize(row);
-    if (bytes + size > maxBytes) return { rows: read, bytes: bytes + size, next: row };
+    if (bytes + size > maxBytes || read.length >= maxRows) return { rows: read, bytes: bytes + size, next: row };
     bytes += size;
     read.push(row);
   }
@@ -281,8 +284,8 @@ async function readUpTo<T extends Record<string, Value>>(rows: AsyncIterable<T>,
 
 /** Changes not added up yet, oldest first. When there are too many to read, the oldest are left out and `cutAt` says from when. */
 async function waitingChanges(ctx: QueryCtx, projectId: Id<"projects">) {
-  const waiting = await readUpTo(ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc"), MAX_WAITING_BYTES);
-  return { changes: waiting.rows.reverse().flatMap((event) => event.changes), cutAt: waiting.next?._creationTime, bytes: waiting.bytes };
+  const waiting = await readUpTo(ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc"), MAX_WAITING_BYTES, MAX_WAITING_ROWS);
+  return { changes: waiting.rows.reverse().flatMap((event) => event.changes), cutAt: waiting.next?._creationTime, bytes: waiting.bytes, rows: waiting.rows.length };
 }
 
 /**
@@ -306,9 +309,9 @@ export async function loadStats(ctx: QueryCtx, projectId: Id<"projects">, since:
   if (ready) {
     const fresh = await waitingChanges(ctx, projectId);
     const durations = withDurations
-      ? await readUpTo(ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_DURATION_BYTES)
+      ? await readUpTo(ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_DURATION_BYTES, Math.floor((MAX_READ_ROWS - fresh.rows) / 2))
       : { rows: [], bytes: 0 };
-    const stats = await readUpTo(ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_READ_BYTES - fresh.bytes - durations.bytes);
+    const stats = await readUpTo(ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_READ_BYTES - fresh.bytes - durations.bytes, MAX_READ_ROWS - fresh.rows - durations.rows.length);
     for (const cut of [durations.next, stats.next]) if (cut) completeSince = Math.max(completeSince, cut.start + ROW_MS);
     if (fresh.cutAt !== undefined) completeSince = Math.max(completeSince, fresh.cutAt);
     const minutes = byMinute([...stats.rows, ...countChanges(fresh.changes, Date.now())], durations.rows, withDurations ? fresh.changes : []);
@@ -403,20 +406,25 @@ export const countedProjects = internalQuery({
   },
 });
 
-/** Adds up the events of projects whose rules and budgets are all paused or gone, which the scheduled checks skip. Run daily by crons.ts. */
+/** Adds up all waiting events of one project. */
+export const foldProject = internalAction({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
+  },
+});
+
+/**
+ * Adds up the events of projects whose rules and budgets are all paused or gone, which the scheduled checks skip. Each
+ * project gets its own run, so one that fails or is very busy does not hold up the others. Run daily by crons.ts.
+ */
 export const foldAll = internalAction({
   args: {},
   handler: async (ctx) => {
     let cursor: string | null = null;
     do {
       const page: { projectIds: Id<"projects">[]; nextCursor: string | null } = await ctx.runQuery(internal.alertStats.countedProjects, { cursor });
-      for (const projectId of page.projectIds) {
-        try {
-          while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
-        } catch (error) {
-          console.error("[alerts] could not add up a project's events", projectId, error);
-        }
-      }
+      for (const projectId of page.projectIds) await ctx.scheduler.runAfter(0, internal.alertStats.foldProject, { projectId });
       cursor = page.nextCursor;
     } while (cursor !== null);
   },

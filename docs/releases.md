@@ -9,11 +9,14 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Plans
+- Running Uncoil on your own servers no longer means the Free plan's limits. One setting lifts the span, project and member limits and turns on alerts and the remote kill switch. Company sign-in (SAML) stays part of Team and Enterprise on our cloud. A copy on its own address also no longer sends error reports, contact messages or analytics to Uncoil, and its setup steps point to that address.
 - Plan allowances are updated: Pro includes 200,000 spans a month and up to 3 members, and Team includes 1,000,000 spans a month and up to 10 members. Prices, history and the Free plan stay the same.
 - Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.
 - Free projects get 50 AI checks a day on Uncoil's model key: AI judge grades on new steps, each answer and AI grade in a test-set run, and AI test grades. After 50 in a UTC day, or when the month's shared budget for free checks runs out, AI judges skip new steps, test-set runs stop with a message and test grades are refused until midnight UTC. Code checks keep running. A project with its own model connection (Project settings) runs every AI check, test-set answer and test grade on its own key with no daily limit, and Uncoil records no cost for those grades. Pro includes 2,000 AI checks a month on Uncoil's key and Team 5,000, plus any monthly AI check level added to the project. Once those are used, prepaid AI check top-ups are spent, soonest to expire first; with none left, AI checks pause until the next UTC month. Nothing is ever billed after use.
 
 ### Features
+- Connecting a second computer no longer cuts off the first. Each terminal sign-in now gets a key of its own, and the keys a project already has keep working. You can name the key while you connect, the project owner gets an email about each new one, and the API keys page lists them so you can rename or revoke one. A project can have 10 extra keys.
+- Removing a teammate now shows the extra API keys they made by terminal sign-in and offers to revoke them. Every key starts ticked, and you can untick the ones your apps still need. Revoked keys are in the audit log.
 - When a plan payment fails, the person who pays gets an email and sees a notice at the top of the dashboard, with the day the account moves to Free and a button to update the card. The notice goes away by itself once the payment works. The 7 days before the move to Free stay the same.
 - The audit log now records changes to alert rules, quiet hours, cost budgets, the cost cap and the stop switch, with who made the change and when.
 - Choose "Explain with AI" on an error group to get a cause and suggested fix from an example run. The project shares the saved answer.
@@ -181,6 +184,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - TypeScript and Python SDKs: setting `UNCOIL_DISABLED=1` (or `enabled: false` / `enabled=False` on the client) turns the client into a no-op for staging, tests and CI. Your code still runs; nothing is sent and no warnings are printed.
 - A step whose cost is not a usable number, such as NaN from a cost function in SDK 0.8.1, is saved instead of refused, and the trace shows "cost unknown". When the step has token counts and the model has a price, that price is used.
 - When a step was saved but its run could not be updated, sending the step again no longer saves it twice.
+- Tracing and Sessions show the customer's newest message for more kinds of chats: LangChain messages, the arguments of a Python function, and chats that end on a tool result. An older message is no longer shown as the newest.
 
 ### Breaking changes
 - None.

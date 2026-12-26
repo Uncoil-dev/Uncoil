@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { metricAt, topRunIdsAt } from "./alertMetrics";
-import { BACKFILL_PAGE, FOLD_DELAY_MS, KEEP_MS, MAX_CATCH_UP_PAGES, MAX_READ_BYTES, ROW_MS, loadStats, minutesFromRuns } from "./alertStats";
+import { BACKFILL_PAGE, FOLD_DELAY_MS, KEEP_MS, MAX_CATCH_UP_PAGES, MAX_READ_BYTES, MAX_READ_ROWS, ROW_MS, loadStats, minutesFromRuns } from "./alertStats";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -250,6 +250,7 @@ test("events of a project whose rules are paused are added up once a day", async
   await step("a", "error", 5);
   vi.advanceTimersByTime(FOLD_DELAY_MS + 1_000);
   await t.action(internal.alertStats.foldAll, {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await t.run((ctx) => ctx.db.query("alertEvents").collect())).toEqual([]);
   expect(metricAt(await stats(), "failed_runs", 60, Date.now())).toBe(1);
 });
@@ -270,23 +271,44 @@ test("one project that cannot be added up does not stop the ones after it", asyn
   });
   vi.advanceTimersByTime(FOLD_DELAY_MS + 1_000);
   await t.action(internal.alertStats.foldAll, {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers).catch(() => {});
   expect((await t.run((ctx) => ctx.db.query("alertEvents").collect())).map((event) => event.projectId)).toEqual([projectId]);
   expect(errors).toHaveBeenCalled();
   errors.mockRestore();
 });
 
-test("a project with a very long history is counted over several checks", async () => {
-  const { t, check, lastValue, projectId } = await setup({ metric: "failed_runs", threshold: 0 });
-  const waiting = MAX_CATCH_UP_PAGES * 1_000 + 10;
+test("a large backlog is added up over several checks, and is not judged while part of a window is missing", async () => {
+  const { t, owner, projectId, check, lastValue } = await setup({ metric: "cost_change_pct", threshold: 50, windowMinutes: 10 });
+  await owner.mutation(api.alertRules.create, { projectId, name: "Total", metric: "cost_usd", threshold: 1, windowMinutes: 60, emailTo: ["me@example.com"] });
+  // The same spend every minute for almost two hours, 10,000 steps more than one check adds up.
+  const waiting = MAX_CATCH_UP_PAGES * 1_000 + 10_000;
+  const from = Date.now() - 105 * MINUTE;
   await t.run(async (ctx) => {
-    for (let i = 0; i < waiting; i++) await ctx.db.insert("alertEvents", { projectId, changes: [{ environment: "", at: Date.now() - 5 * MINUTE, runId: "r", runs: 1, failedRuns: 1 }] });
+    for (let i = 0; i < waiting; i++) await ctx.db.insert("alertEvents", { projectId, changes: [{ environment: "", at: from + (i / waiting) * 105 * MINUTE, runId: "r".repeat(250), costUsd: 0.01 }] });
   });
-  const left = () => t.run(async (ctx) => (await ctx.db.query("alertEvents").collect()).length);
+  const alerts = () => t.run(async (ctx) => (await ctx.db.query("alerts").collect()).map((alert) => alert.type));
   await check();
-  expect(await left()).toBe(10);
+  expect(await alerts()).toEqual(["cost_usd"]);
+  expect(await lastValue()).toBeUndefined();
+  expect(await t.run(async (ctx) => (await ctx.db.query("alertEvents").collect()).length)).toBe(10_000);
   await check();
-  expect(await left()).toBe(0);
-  expect(await lastValue()).toBe(waiting);
+  expect(await alerts()).toEqual(["cost_usd"]);
+  expect(Math.abs((await lastValue())!)).toBeLessThan(20);
+}, 60_000);
+
+test("a project with many environments never reads more rows than its limit", async () => {
+  const { t, projectId } = await setup({ metric: "slow_p95_seconds", threshold: 20 });
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < MAX_READ_ROWS / 2 + 1; i++) {
+      const row = { projectId, environment: `e${i % 10}`, start: (Math.floor(now / ROW_MS) - Math.floor(i / 10)) * ROW_MS };
+      await ctx.db.insert("alertStats", { ...row, minutes: [{ m: 0, runs: 1, failedRuns: 0, failedSteps: 0, costUsd: 0, maxSteps: 1 }], top: { failedRuns: [], failedSteps: [], cost: [], steps: [] } });
+      await ctx.db.insert("alertDurations", { ...row, minutes: [{ m: 0, counts: { "1000": 1 } }] });
+    }
+  });
+  const stats = await t.run((ctx) => loadStats(ctx, projectId, 0, true));
+  expect(stats.minutes).toHaveLength(MAX_READ_ROWS / 2);
+  expect(stats.completeSince).toBeGreaterThan(0);
 }, 30_000);
 
 test("a very busy project never makes one read take more than its limit", async () => {
@@ -346,6 +368,20 @@ test("the preview sees every waiting step of a project whose rules are paused, o
   expect(await preview()).toMatchObject({ runs: 1_201, fires: 1, truncated: false });
   await wait(12_000, 0);
   expect((await preview())?.truncated).toBe(true);
+});
+
+test("a run whose next try never came counts as failed when that is found out, and no more once it goes on", async () => {
+  const { t, projectId, step, stats, fold } = await setup({ metric: "failed_runs", threshold: 0 });
+  await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret: "secret", projectId, runId: "a", spanType: "llm_call", costUsd: 0, spanId: "try-1", createdAt: new Date().toISOString(), stepFailed: true, nextTryExpected: true });
+  const failed = async () => { await fold(); return (await stats()).filter((minute) => minute.failedRuns !== 0).map(({ at, failedRuns }) => ({ ago: Math.round((Date.now() - at) / MINUTE), failedRuns })); };
+  const run = (await t.run((ctx) => ctx.db.query("agentRuns").first()))!;
+  vi.advanceTimersByTime(60 * MINUTE);
+  await t.mutation(internal.agentRuns.failIfNoNextTry, { runDocId: run._id, failedTryEndedAt: run.waitingForTry! });
+  expect(await failed()).toEqual([{ ago: expect.any(Number), failedRuns: 1 }]);
+  expect((await failed())[0].ago).toBeLessThan(3);
+  await step("a", "llm_call", 0);
+  expect(await failed()).toEqual([]);
+  expect((await stats()).reduce((sum, minute) => sum + minute.failedSteps, 0)).toBe(1);
 });
 
 test("a five-minute window catches a step that arrives just after a check", async () => {

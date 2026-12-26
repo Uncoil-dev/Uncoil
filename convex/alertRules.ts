@@ -364,6 +364,8 @@ export const enabledRuleIds = internalQuery({
 
 
 const RULES_PER_READ = 25;
+/** Metrics that only go up as more of the window is read. */
+const TOTAL_METRICS = new Set<Doc<"alertRules">["metric"]>(["failed_runs", "failed_steps", "cost_usd", "max_steps_per_run"]);
 
 /**
  * Where a project's rules stand right now. A query, so it never collides with arriving steps as a mutation would.
@@ -376,12 +378,16 @@ export const measure = internalQuery({
     if (rules.length === 0) return [];
     const { minutes, completeSince } = await loadStats(ctx, projectId, now - Math.max(...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes))), rules.some((rule) => rule.metric === "slow_p95_seconds"));
     if (completeSince > 0) console.warn("[alerts] too much to read in one check; older minutes left out", projectId);
-    return await Promise.all(rules.map(async (rule) => {
+    const readings = await Promise.all(rules.map(async (rule) => {
       const value = metricAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment);
       const over = value > rule.threshold && meetsRunFloor(minutes, rule.minRuns, rule.windowMinutes, now, rule.environment);
+      // With part of the window missing, only a total that is over its limit already says something for certain.
+      const partial = completeSince > now - lookbackMs(rule.metric, rule.windowMinutes);
+      if (partial && !(over && TOTAL_METRICS.has(rule.metric))) return null;
       const runs = over && rule.state === "ok" ? await loadTopRuns(ctx, projectId, rule.metric, topRunIdsAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment)) : [];
       return { ruleId: rule._id, value, over, runs };
     }));
+    return readings.filter((reading) => reading !== null);
   },
 });
 

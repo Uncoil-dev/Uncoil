@@ -1,3 +1,4 @@
+import { uncoilOnly } from "../../src/lib/self-hosted";
 import { createClient, type AuthFunctions } from "@convex-dev/better-auth";
 import { dash, sentinel } from "@better-auth/infra";
 import { convex } from "@convex-dev/better-auth/plugins";
@@ -52,7 +53,7 @@ async function sendAuthEmail(args: { to: string; subject: string; heading: strin
 
 /** Sends an already rendered email. Used for invitations, which must never block creating the invite: the link can still be copied. */
 async function sendRenderedEmail(to: string, email: RenderedEmail, idempotencyKey: string) {
-  const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", replyTo: "kb@uncoil.dev", to, subject: email.subject, html: email.html, text: email.text, idempotencyKey });
+  const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", replyTo: uncoilOnly("kb@uncoil.dev"), to, subject: email.subject, html: email.html, text: email.text, idempotencyKey });
   if (outcome.notConfigured) console.info("[auth-email] no email key set, email skipped:", email.subject);
   else if (!outcome.ok) console.error("[auth-email] invitation email returned", outcome.status ?? "no answer");
 }

@@ -248,6 +248,7 @@ async function fire(extra: { slackUrl?: string; webhookUrl?: string } = {}) {
   const { t, projectId, owner } = await setup();
   await owner.mutation(api.alertRules.create, { projectId, ...rule, ...extra });
   await addRuns(t, projectId as never, "failed", 3);
+  await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("agentRuns").first())!._id, { totalCostUsd: 0, unknownCostSteps: 1 }));
   await t.run((ctx) => ctx.db.insert("automations", { projectId, name: "Ping", eventSource: "alert.created", actionType: "slack", destination: "https://hooks.slack.com/services/A/U/x", active: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() } as never));
   await t.action(internal.alertRules.checkAll, {});
   const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
@@ -263,6 +264,7 @@ test("every message of a fired alert names the project, and the email opens the 
   expect(runIds).toContain(opened);
   for (const runId of runIds) expect(email.html).toContain(`/dashboard/${projectId}/runs/${runId}"`);
   expect(email.text).toContain(`/dashboard/${projectId}/tracing?failedOnly=1`);
+  expect(email.html).toContain("cost unknown, failed");
   const slack = sent.filter((item) => new URL(item.url).hostname === "hooks.slack.com");
   expect(slack).toHaveLength(2);
   for (const { body } of slack) expect(JSON.stringify(body)).toContain("Project: Test");

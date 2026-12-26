@@ -91,8 +91,7 @@ export function InstallStep() {
     void updateProgress({ projectId: projectId as Id<"projects">, step: "waiting" });
   }, [projectId, onboardingState, realFirstRun, updateProgress]);
 
-  // A terminal sign-in (such as a coding agent running `login`) replaces the project key, so the key
-  // this page was handed no longer works. Forget it, so nothing offers to copy or test a dead key.
+  // Someone may have replaced the project key on the API keys page, so the key this page was handed no longer works. Forget it, so nothing offers to copy or test a dead key.
   const keyReplaced = !oneTimeKeyMatches(apiKey, onboardingState?.apiKeyLast4);
   const liveKey = keyReplaced ? "" : apiKey;
   useEffect(() => {

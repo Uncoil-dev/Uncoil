@@ -14,6 +14,8 @@ export type SpanEvent = {
   inputTokens: number; outputTokens: number; ttftMs: number; retryCount: number; errorType: string;
   errorMessage: string; isStreamChunk: boolean; streamSequence: number; streamFinal: boolean;
   payloadFormat: string; stackTrace: string; timedOut: boolean; timeoutMs: number; createdAt: string;
+  /** A failed model call after which the SDK always sends another step. */
+  nextTryExpected?: boolean;
   /** Set once the span is stored, so a background consumer never stores it twice. */
   persisted?: boolean;
 };
@@ -83,6 +85,7 @@ export async function recordRunSummary(span: SpanEvent) {
     stepFailed: Boolean(span.errorType) || Boolean(span.timedOut) || undefined,
     closesRun: (span.spanType === "error" && !span.parentSpanId) || undefined,
     costUnknown: costIsUnknown(span) || undefined,
+    nextTryExpected: span.nextTryExpected || undefined,
   }));
 }
 

@@ -431,10 +431,14 @@ export function DashboardAssistant() {
           const member = organization.members?.find((entry) => entry.user.email.toLowerCase() === action.email);
           if (!member) return fail(`${action.email} isn't on this team.`);
           if (member.role === "owner") return fail("The owner can't be removed.");
+          const keys = await convex.query(api.projects.listMemberKeys, { organizationId: organization.id, userId: member.userId });
           const result = await authClient.organization.removeMember({ memberIdOrEmail: member.id, organizationId: organization.id });
           if (result.error) return fail(result.error.message || "Could not remove them.");
           await refetchOrganization();
-          return { text: `${action.email} was removed.`, ok: true };
+          if (!keys) return { text: `${action.email} was removed. We could not check which API keys they made, so look on each project's API keys page.`, ok: true };
+          if (!keys.length) return { text: `${action.email} was removed.`, ok: true };
+          const names = keys.map((key) => `"${key.name}" in ${key.projectName}`).join(", ");
+          return { text: `${action.email} was removed. API keys they made still work: ${names}. Revoke them on each project's API keys page if nothing should use them.`, ok: true, href: `/dashboard/${keys[0].projectId}/settings?tab=API+Keys`, linkLabel: "Open API keys" };
         }
         case "delete_project": {
           const project = projectFor(action.project);

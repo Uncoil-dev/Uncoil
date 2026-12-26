@@ -4,13 +4,14 @@ import { usePathname } from "next/navigation";
 import Script from "next/script";
 import { useEffect } from "react";
 import { CONSENT_EVENT, type ConsentEvent } from "@/lib/consent";
+import { uncoilOnly } from "@/lib/self-hosted";
 import { applyAnalyticsConsent, googleConsentBootstrap } from "@/lib/google-consent";
 import { followPage } from "@/lib/tag-manager";
 
-const containerId = process.env.NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID || "GTM-ML988J2S";
+const containerId = process.env.NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID || uncoilOnly("GTM-ML988J2S");
 
 /**
- * Loads the Uncoil GTM container. GA4 is configured inside GTM so the site
+ * Loads the Uncoil GTM container, or nothing on a copy with its own address and no container of its own. GA4 is configured inside GTM so the site
  * has one analytics delivery path and cannot double-count page views.
  * Consent mode defaults are set before the container, so Google tags store
  * nothing until the visitor accepts in the consent banner.
@@ -22,7 +23,7 @@ export function GoogleTagManager() {
   const pathname = usePathname();
 
   // The consent script below is a child, so its effect runs first and the defaults are always set.
-  useEffect(() => followPage(window, containerId), [pathname]);
+  useEffect(() => (containerId ? followPage(window, containerId) : undefined), [pathname]);
 
   useEffect(() => {
     const onConsent = (event: Event) => {
@@ -32,6 +33,7 @@ export function GoogleTagManager() {
     return () => window.removeEventListener(CONSENT_EVENT, onConsent);
   }, []);
 
+  if (!containerId) return null;
   return (
     <Script id="uncoil-google-consent" strategy="afterInteractive">
       {googleConsentBootstrap()}

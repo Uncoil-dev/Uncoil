@@ -164,12 +164,19 @@ test("persistSpan says when a failed step closes its run, so the failure inside 
 });
 
 test("persistSpan tells the run when a step's cost is not known, and not for a free or listed one", async () => {
-  await persistSpan(makeSpan({ metadata: { costSource: "none" } }));
+  await persistSpan(makeSpan({ costUsd: 0, metadata: { costSource: "none" } }));
   await persistSpan(makeSpan({ metadata: { costSource: "list" } }));
   await persistSpan(makeSpan({ metadata: {} }));
-  await persistSpan(makeSpan({ spanType: "tool_call", modelId: "", inputTokens: 40, outputTokens: 2, metadata: { costSource: "none" } }));
+  await persistSpan(makeSpan({ costUsd: 0, spanType: "tool_call", modelId: "", inputTokens: 40, outputTokens: 2, metadata: { costSource: "none" } }));
   const unknown = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { costUnknown?: boolean }).costUnknown);
   assert.deepEqual(unknown, [true, undefined, undefined, undefined]);
+});
+
+test("persistSpan tells the run when another try must follow a failed one", async () => {
+  await persistSpan(makeSpan({ spanType: "llm_call", nextTryExpected: true }));
+  await persistSpan(makeSpan({ spanType: "llm_call" }));
+  const sent = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { nextTryExpected?: boolean }).nextTryExpected);
+  assert.deepEqual(sent, [true, undefined]);
 });
 
 test("persistSpan passes the guard primitive of a guard_stop step to the run, and nothing for other spans", async () => {

@@ -35,7 +35,8 @@ export type BuildDeps = {
   callModel?: (prompt: string) => Promise<string>;
   saveSummaries(rows: Summary[]): Promise<unknown>;
   getSummaries(runIds: string[]): Promise<Summary[]>;
-  replaceTopics(rows: TopicRow[]): Promise<unknown>;
+  /** `runIds` are all the runs the topics were made from. Refuses when one was deleted in the meantime. */
+  replaceTopics(rows: TopicRow[], runIds: string[]): Promise<unknown>;
   saveMap(fields: MapFields): Promise<unknown>;
   now(): number;
 };
@@ -133,7 +134,7 @@ export async function finishTopicBuild(deps: BuildDeps, sampled: string[]) {
     await deps.saveMap({ ...mapBase(deps), status: "ready", message, builtAt: deps.now() });
     return { status: "waiting" as const, message };
   }
-  await deps.replaceTopics(buildTopicRows(summaries, deps.map.facets));
+  await deps.replaceTopics(buildTopicRows(summaries, deps.map.facets), summaries.map((summary) => summary.runId));
   await deps.saveMap({ ...mapBase(deps), status: "ready", builtAt: deps.now() });
   return { status: "ready" as const, summarized: summaries.length };
 }

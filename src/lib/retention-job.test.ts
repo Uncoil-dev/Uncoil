@@ -9,7 +9,7 @@ const root = new URL("../", import.meta.url).pathname;
 const stubs: Record<string, string> = {
   "convex/_generated/api": `
     export const api = {
-      retention: { listProjectsForRetention: "retention.list", listKeptRunIds: "retention.kept", currentRetentionSettings: "retention.current", purgeProjectData: "retention.purge", purgeExperiments: "retention.experiments" },
+      retention: { listProjectsForRetention: "retention.list", listKeptRunIds: "retention.kept", currentRetentionSettings: "retention.current", purgeProjectData: "retention.purge", sweepLinkedRecords: "retention.sweep", purgeExperiments: "retention.experiments" },
     };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
@@ -21,9 +21,12 @@ const stubs: Record<string, string> = {
       },
       mutation: async (name, args) => {
         globalThis.__calls.push(["mutation", name, args]);
-        return globalThis.__purge(args);
+        if (name === "retention.sweep") return globalThis.__sweep(args);
+        return { linked: {}, linkedDeleted: false, ...globalThis.__purge(args) };
       },
     });`,
+  "@/lib/finish-project-deletions": `
+    export const finishProjectDeletions = async (_convex, jobSecret, now) => { globalThis.__calls.push(["deletions", jobSecret, now]); return globalThis.__unfinished; };`,
   "@/lib/tinybird": `
     export const purgeExpiredAnalytics = async (ids, days, kept) => { globalThis.__calls.push(["analytics", ids, days, ...(kept?.length ? [kept] : [])]); };`,
 };
@@ -44,8 +47,10 @@ const g = globalThis as unknown as {
   __calls: unknown[][];
   __pages: Record<string, Page>;
   __kept: (args: { projectId: string; cursor: string | null }) => { runIds: string[]; continueCursor: string | null };
+  __purge: (args: { projectId: string; olderThan: number }) => { deleted: number; hasMore: boolean; linked?: Record<string, number>; linkedDeleted?: boolean };
+  __sweep: (args: { projectId: string; olderThan: number; table: string; cursor: string | null }) => { found: number; continueCursor: string | null };
   __current: (args: { projectIds: string[] }) => Project[];
-  __purge: (args: { projectId: string; olderThan: number }) => { deleted: number; hasMore: boolean };
+  __unfinished: number;
 };
 const { runRetention } = await import("./retention-job.ts");
 
@@ -59,9 +64,13 @@ beforeEach(() => {
   // Nothing changes while the job runs, unless a test says so.
   g.__current = ({ projectIds }) => Object.values(g.__pages).flatMap((page) => page.projects).filter((project) => projectIds.includes(project.projectId));
   g.__purge = () => ({ deleted: 0, hasMore: false });
+  g.__unfinished = 0;
+  g.__sweep = () => ({ found: 0, continueCursor: null });
 });
 
 const callsOf = (kind: string) => g.__calls.filter((c) => c[0] === kind);
+const purges = () => callsOf("mutation").filter((c) => c[1] !== "retention.sweep");
+const sweeps = () => callsOf("mutation").filter((c) => c[1] === "retention.sweep").map((c) => c[2] as { projectId: string; olderThan: number; jobSecret: string; table: string; cursor: string | null });
 
 test("pages through every project and purges analytics once per retention length", async () => {
   g.__pages = {
@@ -72,7 +81,7 @@ test("pages through every project and purges analytics once per retention length
 
   assert.deepEqual(callsOf("query").filter((c) => c[1] === "retention.list").map((c) => c[2]), [{ jobSecret: "secret", cursor: null }, { jobSecret: "secret", cursor: "next" }]);
   assert.deepEqual(callsOf("analytics").map((c) => c.slice(1)), [[["a", "c"], 30], [["b"], 90]]);
-  assert.deepEqual(result, { projects: 4, analyticsGroups: 2, deleted: 0, hasMore: false });
+  assert.deepEqual(result, { projects: 4, analyticsGroups: 2, deleted: 0, hasMore: false, linked: {}, linkedDeleted: false });
 });
 
 test("purges Convex data older than each project's limit and skips unlimited projects", async () => {
@@ -85,7 +94,7 @@ test("purges Convex data older than each project's limit and skips unlimited pro
   g.__purge = () => ({ deleted: 3, hasMore: false });
   const result = await runRetention("secret", NOW);
 
-  assert.deepEqual(callsOf("mutation").map((c) => [c[1], c[2]]), [
+  assert.deepEqual(purges().map((c) => [c[1], c[2]]), [
     ["retention.purge", { projectId: "a", olderThan: NOW - 30 * DAY_MS, jobSecret: "secret" }],
     ["retention.purge", { projectId: "b", olderThan: NOW - 14 * DAY_MS, jobSecret: "secret" }],
   ]);
@@ -93,7 +102,7 @@ test("purges Convex data older than each project's limit and skips unlimited pro
   assert.equal(result.hasMore, false);
 });
 
-test("keeps purging while a project has more data and stops after 20 rounds", async () => {
+test("keeps purging while a project has more data and stops after 200 rounds", async () => {
   g.__pages = { start: { projects: [{ projectId: "a", planTier: "free" }, { projectId: "b", planTier: "pro" }], continueCursor: null } };
   let roundsForA = 0;
   g.__purge = ({ projectId }) => {
@@ -102,17 +111,17 @@ test("keeps purging while a project has more data and stops after 20 rounds", as
   };
   const result = await runRetention("secret", NOW);
 
-  const perProject = (id: string) => callsOf("mutation").filter((c) => (c[2] as { projectId: string }).projectId === id).length;
+  const perProject = (id: string) => purges().filter((c) => (c[2] as { projectId: string }).projectId === id).length;
   assert.equal(perProject("a"), 3);
-  assert.equal(perProject("b"), 20);
-  assert.equal(result.deleted, 3 + 40);
+  assert.equal(perProject("b"), 200);
+  assert.equal(result.deleted, 3 + 400);
   assert.equal(result.hasMore, true);
 });
 
 test("does nothing when there are no projects", async () => {
   const result = await runRetention("secret", NOW);
   assert.equal(callsOf("analytics").length + callsOf("mutation").length, 0);
-  assert.deepEqual(result, { projects: 0, analyticsGroups: 0, deleted: 0, hasMore: false });
+  assert.deepEqual(result, { projects: 0, analyticsGroups: 0, deleted: 0, hasMore: false, linked: {}, linkedDeleted: false });
 });
 
 test("the analytics delete names the runs each project keeps, across pages of kept ids", async () => {
@@ -142,7 +151,7 @@ test("one failing project does not stop the others, and the job still reports th
   await assert.rejects(runRetention("secret", NOW), /Retention finished with 2 failed steps/);
   // Project a is left out of the analytics delete because its kept runs are unknown.
   assert.deepEqual(callsOf("analytics").map((c) => c.slice(1)), [[["b"], 30], [["c"], 14]]);
-  assert.deepEqual(callsOf("mutation").map((c) => (c[2] as { projectId: string }).projectId), ["a", "b", "c"]);
+  assert.deepEqual(purges().map((c) => (c[2] as { projectId: string }).projectId), ["a", "b", "c"]);
 });
 
 test("purges experiments only for projects that set a window, capped at the plan's history", async () => {
@@ -164,6 +173,49 @@ test("purges experiments only for projects that set a window, capped at the plan
     { projectId: "capped", olderThan: NOW - 30 * DAY_MS, jobSecret: "secret" },
     { projectId: "ent", olderThan: NOW - 400 * DAY_MS, jobSecret: "secret" },
   ]);
+});
+
+test("sweeps every linked table on the project's own schedule, page by page, after every project's runs went", async () => {
+  g.__pages = { start: { projects: [{ projectId: "a", planTier: "free" }, { projectId: "long", planTier: "enterprise", retentionDays: 400 }, { projectId: "all", planTier: "enterprise" }], continueCursor: null } };
+  g.__sweep = ({ projectId, table, cursor }) => (projectId === "a" && table === "alerts" ? { found: 2, continueCursor: cursor ? null : "p2" } : { found: 0, continueCursor: null });
+  g.__purge = ({ projectId }) => ({ deleted: 1, hasMore: false, linked: (projectId === "a" ? { alerts: 1, scores: 3 } : {}) as Record<string, number>, linkedDeleted: true });
+  const result = await runRetention("secret", NOW);
+
+  const tables = ["alerts", "evaluationResults", "evaluationJobs", "scores", "annotations", "traceSummaries"];
+  assert.deepEqual(sweeps().filter((c) => c.projectId === "a").map((c) => [c.table, c.cursor]), [["alerts", null], ["alerts", "p2"], ...tables.slice(1).map((table) => [table, null])]);
+  assert.ok(sweeps().every((c) => c.jobSecret === "secret" && c.olderThan === NOW - (c.projectId === "a" ? 30 : 400) * DAY_MS));
+  assert.equal(sweeps().filter((c) => c.projectId === "all").length, 0);
+  assert.deepEqual(callsOf("mutation").map((c) => c[1]), [...Array(2).fill("retention.purge"), ...Array(13).fill("retention.sweep")]);
+  assert.deepEqual([result.deleted, result.linked, result.linkedDeleted], [2, { alerts: 5, scores: 3 }, true]);
+});
+
+test("a table that cannot be swept is reported and does not stop the run clean-up", async () => {
+  g.__pages = { start: { projects: [{ projectId: "a", planTier: "free" }], continueCursor: null } };
+  g.__sweep = ({ table }) => { if (table === "scores") throw new Error("too many reads"); return { found: 0, continueCursor: null }; };
+
+  await assert.rejects(runRetention("secret", NOW), /Retention finished with 1 failed step/);
+  assert.equal(sweeps().length, 6);
+  assert.equal(purges().length, 1);
+});
+
+test("waits and repeats a batch Convex refuses for going too fast, and gives up on any other error", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  g.__pages = { start: { projects: [{ projectId: "a", planTier: "free" }], continueCursor: null } };
+  g.__sweep = () => ({ found: 0, continueCursor: null });
+  let refusals = 2;
+  g.__purge = () => {
+    if (refusals-- > 0) throw new Error('{"code":"TooManyWrites","message":"Too many writes per second"}');
+    return { deleted: 4, hasMore: false };
+  };
+  const run = runRetention("secret", NOW);
+  let finished = false;
+  void run.finally(() => { finished = true; });
+  while (!finished) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(1000);
+  }
+  assert.equal((await run).deleted, 4);
+  assert.equal(purges().length, 3);
 });
 
 test("steps are deleted by the plan and window a project has right before the delete", async () => {
@@ -206,4 +258,11 @@ test("a run kept after the job listed its project is named in the delete", async
   g.__kept = ({ projectId }) => ({ runIds: kept[projectId], continueCursor: null });
   await runRetention("secret", NOW);
   assert.deepEqual(callsOf("analytics"), [["analytics", ["a", "b"], 30, [{ projectId: "a", runId: "just kept" }, { projectId: "b", runId: "earlier" }, { projectId: "b", runId: "also just kept" }]]]);
+});
+
+test("finishes earlier project deletions on every run and reports the ones it could not finish", async () => {
+  await runRetention("secret", NOW);
+  assert.deepEqual(callsOf("deletions"), [["deletions", "secret", NOW]]);
+  g.__unfinished = 1;
+  await assert.rejects(runRetention("secret", NOW), /1 failed step/);
 });

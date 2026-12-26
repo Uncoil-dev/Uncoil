@@ -4,6 +4,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getStripe } from "@/lib/stripe";
+import { cancelProjectSubscription } from "@/lib/cancel-project-subscription";
 import { getDeploymentRegion } from "@/lib/regions";
 import { cancelIgnoringGone, syncAiCheckLevel, syncPlan } from "@/lib/stripe-sync";
 
@@ -65,6 +66,9 @@ export async function POST(request: Request) {
     const subscription = event.data.object;
     if (subscription.metadata.kind === "ai_checks_level") {
       const result = await syncAiCheckLevel(sync, subscription.id);
+      if (result.projectDeleted && !(await cancelProjectSubscription(stripe, subscription.id, subscription.metadata.projectId))) {
+        return new NextResponse("Subscription of a deleted project could not be stopped", { status: 500 });
+      }
       if (!result.synced) return skippedMissingProject(event);
       // A second level bought for the same project (two checkouts at once) is cancelled so only one bills.
       if (result.cancelDuplicate) await cancelIgnoringGone(stripe, result.cancelDuplicate);

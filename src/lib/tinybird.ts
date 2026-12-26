@@ -1762,38 +1762,71 @@ export async function deleteProjectAnalytics(projectId: string) {
   }
 }
 
-/** One end user or one session whose traces someone asked to have deleted. */
-export type ErasureSubject = { kind: "endUser" | "session"; value: string };
+/** The end users or sessions whose traces someone asked to have deleted. */
+export type ErasureSubject = { kind: "endUser" | "session"; values: readonly string[] };
 const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId" } as const;
+// Lists of ids can pass ClickHouse's default 256 KiB query size.
+const LONG_QUERY = { max_query_size: "8388608" };
+const sqlList = (values: readonly string[]) => values.map((value) => `'${sqlString(value)}'`).join(",");
 
-/** Every run one end user or one session appears in, with the sessions those runs belong to and how many steps they hold in all, since whole runs are deleted. */
-export async function findSubjectRuns(projectId: string, subject: ErasureSubject) {
-  if (!subject.value) throw new Error("A deletion request needs a value");
+/** Matches the runs any of the subjects appears in. Ids are compared whole, so "user-1" never finds "user-10". */
+function subjectScope(projectId: string, { kind, values }: ErasureSubject) {
+  if (!values.length || values.some((value) => !value)) throw new Error("A deletion request needs a value");
   const project = `projectId = '${sqlString(projectId)}'`;
-  const isSubject = `${SUBJECT_COLUMNS[subject.kind]} = '${sqlString(subject.value)}'`;
-  // The result column must not be called sessionId: ClickHouse would then read the session filter as the result and refuse the query.
-  const rows = await tinybirdRows<{ runId: string; runSession: string; steps: string | number }>(
-    `SELECT runId, anyIf(sessionId, sessionId != '' AND ${isSubject}) AS runSession, count() AS steps FROM spans WHERE ${project} AND runId IN (SELECT runId FROM spans WHERE ${project} AND ${isSubject}) GROUP BY runId ORDER BY runId`,
+  const isSubject = `${SUBJECT_COLUMNS[kind]} IN (${sqlList(values)})`;
+  return { project, isSubject, runs: `SELECT runId FROM spans WHERE ${project} AND ${isSubject}` };
+}
+
+export type SharedSession = { sessionId: string; endUserId?: string; traceName?: string; tags: string[]; traceCount: number; spanCount: number; totalCostUsd: number };
+
+/**
+ * Every run the end users or sessions appear in, with how many steps it holds in all, since whole runs are deleted,
+ * and which of the ids it belongs to. `sessionIds` are the sessions that are empty once those runs are gone. Sessions
+ * that also hold other runs are in `sharedSessions`, counted from only the runs that stay. A run is `recent` when one
+ * of its steps is under ten minutes old, so more may be on the way.
+ */
+export async function findSubjectRuns(projectId: string, subject: ErasureSubject) {
+  const { project, isSubject, runs } = subjectScope(projectId, subject);
+  // No result column may be called sessionId or endUserId: ClickHouse would then read the filter as the result and refuse the query.
+  const rows = await tinybirdRows<{ runId: string; matched: string[]; runSessions: string[]; steps: string | number; recent: string | number }>(
+    `SELECT runId, groupUniqArrayIf(${SUBJECT_COLUMNS[subject.kind]}, ${isSubject}) AS matched, groupUniqArrayIf(sessionId, sessionId != '') AS runSessions, count() AS steps, max(createdAt) > now() - INTERVAL 10 MINUTE AS recent FROM spans WHERE ${project} AND runId IN (${runs}) GROUP BY runId ORDER BY runId`,
+    LONG_QUERY,
   );
+  const sessionIds = [...new Set(rows.flatMap((row) => row.runSessions))];
+  const left = sessionIds.length ? await tinybirdRows<{ session: string; person: string; label: string; allTags: string[]; traces: string | number; steps: string | number; cost: number }>(
+    `SELECT sessionId AS session, anyIf(endUserId, endUserId != '') AS person, argMinIf(traceName, createdAt, traceName != '') AS label, groupUniqArrayArray(50)(tags) AS allTags, uniqExact(runId) AS traces, count() AS steps, sum(costUsd) AS cost FROM spans WHERE ${project} AND sessionId IN (${sqlList(sessionIds)}) AND runId NOT IN (${runs}) GROUP BY session`,
+    LONG_QUERY,
+  ) : [];
+  const shared = new Set(left.map((row) => row.session));
   return {
-    runIds: rows.map((row) => row.runId),
-    sessionIds: [...new Set(rows.map((row) => row.runSession).filter(Boolean))],
-    steps: rows.reduce((sum, row) => sum + Number(row.steps), 0),
+    runs: rows.map((row) => ({ runId: row.runId, steps: Number(row.steps), subjects: row.matched, recent: Number(row.recent) === 1 })),
+    sessionIds: sessionIds.filter((id) => !shared.has(id)),
+    sharedSessions: left.map((row): SharedSession => ({ sessionId: row.session, endUserId: row.person || undefined, traceName: row.label || undefined, tags: row.allTags, traceCount: Number(row.traces), spanCount: Number(row.steps), totalCostUsd: Number(row.cost) })),
   };
+}
+
+/** The error groups the failed steps of those runs belong to: AI explanations are saved per group. */
+export async function findSubjectErrorGroups(projectId: string, subject: ErasureSubject) {
+  const { project, runs } = subjectScope(projectId, subject);
+  const rows = await tinybirdRows<{ errorGroup: string }>(
+    `SELECT DISTINCT ${ERROR_GROUP_ID} AS errorGroup FROM spans WHERE ${project} AND runId IN (${runs}) AND (${IS_ERROR} OR timedOut)`,
+    LONG_QUERY,
+  );
+  return rows.map((row) => row.errorGroup);
 }
 
 /**
  * Permanently removes every step and score of the listed runs. Whole runs go, not only the steps that carry the
  * user or session id, since a run's other steps hold the same conversation. Scores go first so a failure leaves
- * the steps, and the request can simply be repeated.
+ * the steps, and the request can simply be repeated. Each delete is waited for, and labels go once more after the
+ * steps, because the labelling job may have quoted a step again in between.
  */
 export async function deleteRunAnalytics(projectId: string, runIds: readonly string[]) {
   if (!runIds.length) return;
-  const ids = runIds.map((id) => `'${sqlString(id)}'`).join(",");
-  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, max_query_size: "8388608" });
-  for (const [table, runColumn] of [["evaluation_scores", "traceId"], ["run_labels", "runId"], ["spans", "runId"]] as const) {
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, mutations_sync: "1", ...LONG_QUERY });
+  for (const [table, runColumn] of [["evaluation_scores", "traceId"], ["run_labels", "runId"], ["spans", "runId"], ["run_labels", "runId"]] as const) {
     const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
-      method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE projectId = '${sqlString(projectId)}' AND ${runColumn} IN (${ids})`, cache: "no-store",
+      method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE projectId = '${sqlString(projectId)}' AND ${runColumn} IN (${sqlList(runIds)})`, cache: "no-store",
     });
     if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not delete ${table}: ${res.status}`);
   }

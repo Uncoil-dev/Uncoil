@@ -136,6 +136,15 @@ export default defineSchema({
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
 
+  // Projects deleted here. The daily job clears what is left in Stripe and trace storage, then sets finishedAt.
+  // Finished rows stay for a month, so a subscription whose payment message arrives late is still recognised and stopped.
+  projectDeletions: defineTable({
+    deletedProjectId: v.string(),
+    subscriptionIds: v.array(v.string()),
+    deletedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+  }).index("by_deletedProjectId", ["deletedProjectId"]),
+
   // Extra API keys of a project, beside the main key stored on the project. Only the hash is kept, as for the main key.
   // Revoking a key deletes its row; the audit log keeps the name and last four characters.
   projectApiKeys: defineTable({
@@ -640,7 +649,8 @@ export default defineSchema({
     release: v.optional(v.string()),
     createdAt: v.number(),
   })
-    .index("by_projectId_and_fingerprint", ["projectId", "fingerprint"]),
+    .index("by_projectId_and_fingerprint", ["projectId", "fingerprint"])
+    .index("by_projectId_and_runId", ["projectId", "runId"]),
 
   prompts: defineTable({
     projectId: v.id("projects"),
@@ -725,6 +735,7 @@ export default defineSchema({
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
+    .index("by_projectId_traceId_createdBy", ["projectId", "traceId", "createdBy"])
     .index("by_datasetItemId", ["datasetItemId"]),
 
   annotations: defineTable({
@@ -741,6 +752,8 @@ export default defineSchema({
     assignmentMethod: v.optional(v.union(v.literal("manual"), v.literal("round_robin"), v.literal("least_loaded"))),
     agreementGroupId: v.optional(v.string()),
     adjudicatedBy: v.optional(v.string()),
+    /** Who wrote to the item last: a person, or "system" when only the check that made it did. Older items have none. */
+    updatedBy: v.optional(v.string()),
     createdBy: v.string(),
     createdAt: v.number(),
     // When the item last joined the waiting line. Rows from before this field have none and sort first.
@@ -893,7 +906,8 @@ export default defineSchema({
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_status", ["projectId", "status"])
-    .index("by_traceId", ["traceId"]),
+    .index("by_traceId", ["traceId"])
+    .index("by_projectId_and_traceId", ["projectId", "traceId"]),
 
   evaluationResults: defineTable({
     projectId: v.id("projects"),
@@ -1100,6 +1114,7 @@ export default defineSchema({
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
+    .index("by_projectId_and_endUserId", ["projectId", "endUserId"])
     .index("by_dedupeKey", ["dedupeKey"]),
 
   // How much feedback of a project waits for its run. Split over many rows so parallel agents rarely write the same one.
@@ -1330,7 +1345,9 @@ export default defineSchema({
     sentiment: v.string(),
     outcome: v.string(),
     issues: v.array(v.string()),
-  }).index("by_projectId_and_runId", ["projectId", "runId"]),
+  })
+    .index("by_projectId", ["projectId"])
+    .index("by_projectId_and_runId", ["projectId", "runId"]),
 
   // A workspace that lets people with a confirmed email on its company domain join as members. One row per workspace.
   orgDomainJoins: defineTable({

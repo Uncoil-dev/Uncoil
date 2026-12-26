@@ -11,6 +11,7 @@ import { membership } from "./membership";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { roleCanChange } from "./memberRoles";
+import { historyPlanTier } from "../src/lib/held-history";
 import { TIER_RANK, coveringPlan, effectivePlanTier, projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns, unknownCostSteps } from "../src/lib/hub-summary";
 import { INTERNAL_TEST_SENDS_NOTHING } from "../src/lib/internal-test";
@@ -385,6 +386,8 @@ function publicProject(project: Doc<"projects">) {
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
     planTier: projectPlanTier(project, Date.now()),
+    // The plan whose history the project keeps: for 30 days after a plan drops that is still the earlier one.
+    historyPlanTier: historyPlanTier(project, Date.now()),
     stripeSubscriptionStatus: project.stripeSubscriptionStatus ?? null,
     aiCheckLevel: project.aiCheckLevel ?? 0,
     subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd ?? null,
@@ -1215,7 +1218,8 @@ export const updateProject = mutation({
     if (updates.name !== undefined && updates.name.trim().toLowerCase() !== project.name.trim().toLowerCase()) {
       await assertProjectNameFree(ctx, { clerkOrgId: project.clerkOrgId, clerkUserId: project.clerkUserId }, updates.name, projectId);
     }
-    const tier = projectPlanTier(project, Date.now());
+    // Held history counts here: the forms send the current window back with every save, and a cut to the new plan's days would delete it.
+    const tier = historyPlanTier(project, Date.now());
     const planDays = planRetentionDays(tier);
     if (updates.retentionDays !== undefined && planDays !== null && updates.retentionDays > planDays) {
       throw new Error(`Your plan keeps data for ${planDays} days. Upgrade to keep it longer.`);

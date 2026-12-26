@@ -119,7 +119,7 @@ test("failed payment email names the plan and the day it ends, and links to one 
   const email = renderLatePaymentEmail({ state, now: since + 600_000, origin });
   assert.equal(email.subject, "Your Uncoil payment failed: you keep Pro until December 29, 2026");
   for (const body of [email.html, email.text]) {
-    for (const part of ["You keep Pro until December 29, 2026", "older than 30 days are deleted then", `${origin}/dashboard/projects`]) assert.ok(body.includes(part), part);
+    for (const part of ["You keep Pro until December 29, 2026", "older than 30 days are deleted 30 days later", `${origin}/dashboard/projects`]) assert.ok(body.includes(part), part);
   }
   assert.equal(email.html.match(/&rarr;<\/a>/g)?.length, 1, "one button");
   const late = renderLatePaymentEmail({ state, now: since + 8 * 86_400_000, origin });

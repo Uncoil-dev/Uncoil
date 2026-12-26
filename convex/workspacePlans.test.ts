@@ -277,3 +277,130 @@ test("the delete box says a plan is left only when it covers nothing else, teamm
   await s.t.run(async (ctx) => { await ctx.db.delete(s.ids.mate); await ctx.db.delete(s.ids.second); });
   expect(await boss.query(api.billing.getDeleteNotice, { projectId: s.ids.boss })).toMatchObject({ planLeft: "team" });
 });
+
+/** What the nightly clean-up is told for a project: the plan whose history it keeps. */
+async function setupHistory() {
+  process.env.UNCOIL_RETENTION_SECRET = "retention-secret-for-tests";
+  vi.useFakeTimers({ now: Date.UTC(2027, 0, 10, 9), toFake: ["Date"] });
+  const s = await setup();
+  const kept = async (id: Id<"projects">) => {
+    const { projects } = await s.t.query(api.retention.listProjectsForRetention, { jobSecret: "retention-secret-for-tests" });
+    return projects.find((project) => project.projectId === id)!.planTier;
+  };
+  const to = (day: number, hour = 9) => vi.setSystemTime(Date.UTC(2027, 0, day, hour));
+  return { ...s, kept, to };
+}
+
+test("a cancelled plan's history is kept for 30 days, while new limits apply at once", async () => {
+  const s = await setupHistory();
+  await s.pay(s.boss, "team");
+  expect(await s.kept(s.ids.mate)).toBe("team");
+  await s.pay(s.boss, "team", "canceled");
+  for (const name of ["boss", "bossOwn", "mate"] as const) {
+    expect((await s.ingest(name))[0], name).toBe("free");
+    expect(await s.kept(s.ids[name]), name).toBe("team");
+  }
+  // A repeated message and the nightly refresh do not move the date.
+  s.to(25);
+  await s.pay(s.boss, "team", "canceled");
+  await s.t.mutation(internal.endedMemberships.ownersChanged, { organizationId: s.orgId });
+  s.to(40, 23);
+  expect(await s.kept(s.ids.mate)).toBe("team");
+  s.to(41, 0);
+  for (const name of ["boss", "bossOwn", "mate"] as const) expect(await s.kept(s.ids[name]), name).toBe("free");
+});
+
+test("a late payment holds history from the day the plan stops, also when Stripe ends the plan later", async () => {
+  const s = await setupHistory();
+  await s.pay(s.boss, "team", "past_due");
+  s.to(17, 8);
+  expect(await s.ingest("mate")).toEqual(["team", s.boss]);
+  s.to(17, 10);
+  expect(await s.ingest("mate")).toEqual(["free", s.mate]);
+  expect([await s.kept(s.ids.boss), await s.kept(s.ids.mate)]).toEqual(["team", "team"]);
+  // The nightly refresh takes the plan off the teammate's project. Then Stripe gives up, which clears the date of the failed payment.
+  s.to(18);
+  await s.refresh();
+  s.to(30);
+  await s.pay(s.boss, "team", "canceled");
+  s.to(47, 23);
+  expect([await s.kept(s.ids.boss), await s.kept(s.ids.mate)]).toEqual(["team", "team"]);
+  s.to(48, 0);
+  expect([await s.kept(s.ids.boss), await s.kept(s.ids.mate)]).toEqual(["free", "free"]);
+});
+
+test("a late payment that is never settled holds history for 30 days with no message at all", async () => {
+  const s = await setupHistory();
+  await s.pay(s.boss, "team", "past_due");
+  s.to(47, 23);
+  expect(await s.kept(s.ids.mate)).toBe("team");
+  s.to(48, 0);
+  expect(await s.kept(s.ids.mate)).toBe("free");
+});
+
+test("paying again clears the hold, and the next drop gets its own 30 days", async () => {
+  const s = await setupHistory();
+  await s.pay(s.boss, "team");
+  await s.pay(s.boss, "team", "canceled");
+  s.to(30);
+  await s.pay(s.boss, "pro");
+  expect((await s.t.run((ctx) => ctx.db.get(s.ids.boss)))?.heldHistory).toBeUndefined();
+  expect(await s.kept(s.ids.boss)).toBe("pro");
+  // Pro does not cover the teammate's project, so its date stays.
+  expect(await s.kept(s.ids.mate)).toBe("team");
+  s.to(41);
+  expect(await s.kept(s.ids.mate)).toBe("free");
+  await s.pay(s.boss, "pro", "unpaid");
+  s.to(70);
+  expect(await s.kept(s.ids.boss)).toBe("pro");
+  s.to(72);
+  expect(await s.kept(s.ids.boss)).toBe("free");
+});
+
+test("history is held when the paying owner loses the role, but not when the project's own plan keeps as much", async () => {
+  const s = await setupHistory();
+  await s.pay(s.boss, "team");
+  await s.pay(s.mate, "pro");
+  await s.setRole(s.seat.boss, "admin");
+  await s.refresh();
+  expect(await s.ingest("second")).toEqual(["free", s.second]);
+  expect(await s.kept(s.ids.second)).toBe("team");
+  const held = async (id: Id<"projects">) => (await s.t.run((ctx) => ctx.db.get(id)))?.heldHistory;
+  expect(await held(s.ids.second)).toEqual({ planTier: "team", until: Date.UTC(2027, 1, 10) });
+  expect(await held(s.ids.mate)).toBeUndefined();
+  expect(await held(s.ids.boss)).toBeUndefined();
+});
+
+test("the line about older runs shows only while there are some to lose, and never past a shorter window the project chose", async () => {
+  const s = await setupHistory();
+  await s.pay(s.boss, "team");
+  const mate = s.inAcme(s.mate, "member");
+  const line = async () => (await mate.query(api.billing.getMonthlyUsage, { projectId: s.ids.mate }))?.heldHistory;
+  const run = (runId: string, daysAgo: number, keepUntil?: number) => s.t.run((ctx) => {
+    const at = new Date(Date.now() - daysAgo * DAY).toISOString();
+    return ctx.db.insert("agentRuns", { projectId: s.ids.mate, runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: at, createdAt: at, keepUntil });
+  });
+  await run("new", 29);
+  await run("kept", 60, Date.now() + 90 * DAY);
+  await s.pay(s.boss, "team", "canceled");
+  expect(await line()).toBeNull();
+  await run("old", 60);
+  expect(await line()).toEqual({ planTier: "team", until: Date.UTC(2027, 1, 10), days: 30 });
+  await s.t.run((ctx) => ctx.db.patch(s.ids.mate, { retentionDays: 20 }));
+  expect(await line()).toBeNull();
+});
+
+test("saving the settings during a hold does not cut the history, and choosing fewer days does", async () => {
+  const s = await setupHistory();
+  await s.pay(s.boss, "team");
+  await s.pay(s.boss, "team", "canceled");
+  const boss = s.alone(s.boss);
+  const project = () => boss.query(api.projects.getProjectSettings, { projectId: s.ids.bossOwn });
+  expect(await project()).toMatchObject({ planTier: "free", historyPlanTier: "team" });
+  await boss.mutation(api.projects.updateProject, { projectId: s.ids.bossOwn, name: "Renamed", retentionDays: 90 });
+  await expect(boss.mutation(api.projects.updateProject, { projectId: s.ids.bossOwn, retentionDays: 91 })).rejects.toThrow(/90 days/);
+  await boss.mutation(api.projects.updateProject, { projectId: s.ids.bossOwn, retentionDays: 30 });
+  expect(await project()).toMatchObject({ retentionDays: 30 });
+  s.to(42);
+  await expect(boss.mutation(api.projects.updateProject, { projectId: s.ids.bossOwn, retentionDays: 90 })).rejects.toThrow(/30 days/);
+});

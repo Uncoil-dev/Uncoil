@@ -1,6 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { ownedWorkspaces, workspaceCreator, workspaceOwners } from "./membership";
+import { withHeldHistory } from "../src/lib/held-history";
 import { planEnded } from "../src/lib/plan-status";
 import { TIER_RANK, coveringPlan, effectivePlanTier, projectPlanTier } from "../src/lib/past-due-grace";
 
@@ -82,7 +83,8 @@ export function creatorPlan(account: Doc<"billingAccounts"> | null, owned: reado
 export async function copyPlanToProjects(ctx: MutationCtx, account: Doc<"billingAccounts">) {
   const fields = planFields(account);
   const projects = await ownedProjects(ctx, account.ownerId);
-  for (const project of projects) await ctx.db.patch(project._id, { ...fields, updatedAt: Date.now() });
+  const now = Date.now();
+  for (const project of projects) await ctx.db.patch(project._id, withHeldHistory(project, { ...fields, updatedAt: now }, now));
   await copyPlanToWorkspaces(ctx, account.ownerId);
 }
 
@@ -121,7 +123,7 @@ export async function refreshWorkspacePlan(ctx: MutationCtx, organizationId: str
     const had = project.workspacePlan;
     const next = planForTeammate(organizationId, account, projectOwner(project), now);
     if (had?.ownerId === next?.ownerId && had?.organizationId === next?.organizationId && had?.planTier === next?.planTier && had?.pastDueSince === next?.pastDueSince) continue;
-    await ctx.db.patch(project._id, { workspacePlan: next, updatedAt: now });
+    await ctx.db.patch(project._id, withHeldHistory(project, { workspacePlan: next, updatedAt: now }, now));
   }
 }
 

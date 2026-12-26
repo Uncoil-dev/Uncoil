@@ -2,7 +2,7 @@ import { mutation, query } from "./functions";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { historyPlanTier } from "../src/lib/held-history";
 import { effectiveExperimentRetentionDays, effectiveRetentionDays } from "../src/lib/retention";
 import { canAdminProject } from "./projects";
 
@@ -19,13 +19,13 @@ export function isJobAuthorized(jobSecret: string | undefined) {
   return diff === 0;
 }
 
-/** The plan whose history a project keeps. Every read of a plan for the clean-up goes through here. */
-const historyPlan = (project: Doc<"projects">, now: number) => projectPlanTier(project, now);
-
-/** What the job needs to know about a project to work out its days (src/lib/retention.ts). */
+/**
+ * What the job needs to know about a project to work out its days (src/lib/retention.ts). The plan is the one whose history
+ * the project keeps, which for 30 days after a drop is the earlier plan.
+ */
 async function retentionSettings(ctx: QueryCtx, project: Doc<"projects">, now: number) {
   const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
-  return { projectId: project._id, planTier: historyPlan(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null };
+  return { projectId: project._id, planTier: historyPlanTier(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null };
 }
 
 /**
@@ -85,7 +85,7 @@ export const purgeProjectData = mutation({
     if (!jobAuthorized && !(identity && canAdminProject(project, identity))) throw new Error("Project administrator access required");
 
     const now = Date.now();
-    const olderThan = jobAuthorized ? currentCutoff(effectiveRetentionDays(historyPlan(project, now), project.retentionDays), requested, now) : requested;
+    const olderThan = jobAuthorized ? currentCutoff(effectiveRetentionDays(historyPlanTier(project, now), project.retentionDays), requested, now) : requested;
     if (olderThan === null) return { deleted: 0, hasMore: false };
 
     // Each table is read oldest-first through an index on its age field and bounded by the cutoff, so a full
@@ -157,7 +157,7 @@ export const purgeExperiments = mutation({
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
     const now = Date.now();
     const project = await ctx.db.get(projectId);
-    const olderThan = project && currentCutoff(effectiveExperimentRetentionDays(historyPlan(project, now), project.experimentRetentionDays), requested, now);
+    const olderThan = project && currentCutoff(effectiveExperimentRetentionDays(historyPlanTier(project, now), project.experimentRetentionDays), requested, now);
     if (olderThan === null) return { deleted: 0, hasMore: false };
     const old = await ctx.db
       .query("experiments")

@@ -134,7 +134,7 @@ export const en: Copy = {
         ["SDKs, OpenTelemetry, HTTP", "Included", "Included", "Included", ""],
         ["Cost analytics", "Included", "Included", "Included", ""],
         ["Evaluations + datasets", "Included", "Included", "Included", ""],
-        ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops in the SDK work on every plan."],
+        ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops in the SDK come with every plan. They can stop wrapped model and tool calls. Calls from LangGraph, Mastra and OpenAI Agents are only counted."],
         ["Prompt versions", "Included", "Included", "Included", ""],
         ["Alerts (email + Slack)", "—", "Included", "Included", "Alerts stay off on Free."],
         ["Ask AI", "Any question", "Any question", "Any question", "On a run in the trace view. The dashboard Assistant is separate: asking it about a run uses one AI check, or your own model key."],

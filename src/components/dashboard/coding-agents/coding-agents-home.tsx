@@ -5,6 +5,7 @@ import { PageTitle } from "@/components/dashboard/page-title";
 import { DaysPicker } from "@/components/dashboard/days-picker";
 import { EmptyNotice } from "../empty/empty-notice";
 import { CostsError } from "../costs/costs-error";
+import { UnpricedNote } from "../costs/unpriced-note";
 import { compactNumber } from "../tracing/format";
 import { encodeValues } from "../tracing/facet-filter";
 import { formatCostUsd as money } from "@/lib/cost-breakdown";
@@ -12,6 +13,7 @@ import type { CodingAgentRow, CodingAgentSummary } from "@/lib/coding-agents";
 
 const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const POLL_MS = 30_000;
+const spent = (usd: number, unknownSteps: number | undefined) => (!unknownSteps ? money(usd) : usd > 0 ? `${money(usd)} + unknown` : "cost unknown");
 /** Matches CODING_AGENT_DAYS on the server, kept here so the page does not pull in the query code. */
 const RANGES = [7, 30, 90] as const;
 
@@ -81,15 +83,18 @@ export function CodingAgentsView({ data, project }: { data: CodingAgentSummary; 
   );
   return (
     <main className="grid grid-cols-[minmax(0,1fr)]">
+      {totals.unknownCostSteps ? <UnpricedNote projectId={decodeURIComponent(project.split("/").pop() ?? "")} unknownSteps={totals.unknownCostSteps} /> : null}
       <section aria-label="Spend summary" className="grid grid-cols-[minmax(0,1fr)] border-b border-[#1F242C] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div className="border-b border-[#1F242C] p-5 lg:border-b-0 lg:border-r">
           <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#6B7380]">Coding agent spend · last {days} days</div>
-          <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="coding-spend">{money(totals.costUsd)}</div>
-          <p className="mt-3 font-mono text-xs text-[#8B93A1]">{data.agents.map((agent) => `${AGENT_NAMES[agent.key] ?? agent.key} ${money(agent.costUsd)}`).join(" · ")}</p>
+          <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="coding-spend">
+            {!totals.unknownCostSteps ? money(totals.costUsd) : totals.costUsd > 0 ? <>{money(totals.costUsd)} <span className="text-2xl">+ unknown</span></> : "unknown"}
+          </div>
+          <p className="mt-3 font-mono text-xs text-[#8B93A1]">{data.agents.map((agent) => `${AGENT_NAMES[agent.key] ?? agent.key} ${spent(agent.costUsd, agent.unknownCostSteps)}`).join(" · ")}</p>
           <dl className="mt-6 grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C] font-mono text-xs">
             {[
               ["Sessions", compactNumber(totals.sessions)],
-              ["Per session", totals.sessions ? money(totals.costUsd / totals.sessions) : "–"],
+              ["Per session", totals.sessions ? spent(totals.costUsd / totals.sessions, totals.unknownCostSteps) : "–"],
               ["Turns", compactNumber(totals.turns)],
               ["People", totals.people ? compactNumber(totals.people) : "–"],
               ["Tool calls", compactNumber(totals.toolCalls)],
@@ -154,7 +159,7 @@ function Ranked({ title, empty, rows, total, countLabel, name, href }: {
               <a href={href(row)} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-1 py-1.5 hover:bg-[#111418] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F4D44D]">
                 <span className="truncate text-[#8AB4FF]">{name(row)}</span>
                 <span className="text-[#6B7380]">{row.count} {countLabel}</span>
-                <span className="w-20 text-right text-[#E6E9EE]">{money(row.costUsd)}</span>
+                <span className="min-w-20 whitespace-nowrap text-right text-[#E6E9EE]">{spent(row.costUsd, row.unknownCostSteps)}</span>
                 <span aria-hidden="true" className="col-span-3 mt-1 h-1 bg-[#111418]"><span className="block h-full bg-[#F4D44D]" style={{ width: `${total > 0 ? Math.max(1, (row.costUsd / total) * 100) : 0}%` }} /></span>
               </a>
             </li>

@@ -105,7 +105,7 @@ export function RedactionSpan() {
 /** The top of the security page: the promise, two ways in, and the real redaction run on a span you can edit. */
 export function SecurityHero() {
   const calm = useCalm();
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="security-hero-title">
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
@@ -115,7 +115,7 @@ export function SecurityHero() {
           Your traces stay yours<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
         </motion.h1>
         <motion.p {...fade(0.18)} className="mt-6 max-w-[36rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
-          What Uncoil stores, where it sits, what you can switch off, and what we don&apos;t have yet. Secrets in inputs and outputs are removed before they are saved.
+          What Uncoil stores, where it sits, what you can switch off, and what we don&apos;t have yet. Common secrets in inputs and outputs are removed before they are saved.
         </motion.p>
         <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
           <a href={SECURITY_MAIL} className={`w-full sm:w-auto ${primary("cream")}`}>
@@ -126,7 +126,7 @@ export function SecurityHero() {
           </a>
         </motion.div>
       </div>
-      <motion.div {...(calm ? {} : { initial: { opacity: 0, y: 48 }, animate: { opacity: 1, y: 0 }, transition: { duration: 1.1, delay: 0.4, ease: EASE } })} className="relative mx-auto mt-12 w-full max-w-[1360px] px-5 pb-16 md:px-10 md:pb-20">
+      <motion.div initial={{ opacity: 0, y: 48 }} animate={{ opacity: 1, y: 0 }} transition={calm ? { duration: 0 } : { duration: 1.1, delay: 0.4, ease: EASE }} className="relative mx-auto mt-12 w-full max-w-[1360px] px-5 pb-16 md:px-10 md:pb-20">
         <RedactionSpan />
         <p className="mt-6 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/60">Edit the left side. The same rules the product runs, in your browser. Nothing you type leaves this page.</p>
       </motion.div>

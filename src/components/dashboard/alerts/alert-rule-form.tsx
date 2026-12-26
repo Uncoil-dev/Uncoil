@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { AlertChart } from "./alert-chart";
+import { previewSummary } from "./alert-preview-summary";
 import { METRICS, type Metric } from "./alert-metrics";
 import { TestLink } from "./delivery-status";
 
@@ -34,7 +36,7 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
   const floorValid = minRuns.trim() === "" || (Number.isInteger(floor) && floor >= 0);
   const effectiveMinRuns = metric !== "minutes_without_runs" && minRuns.trim() !== "" && floor > 0 ? floor : undefined;
 
-  const preview = useQuery(api.alertRules.preview, valid && floorValid ? { projectId: projectId as Id<"projects">, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined } : "skip");
+  const { data: preview } = useRefreshedQuery(api.alertRules.preview, valid && floorValid ? { projectId: projectId as Id<"projects">, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined } : "skip", [projectId]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -109,13 +111,12 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
             ) : null}
           </div>
           <div className="border-b border-[#1F242C] px-4 py-3">
-            <div className="mb-2 text-[10px] tracking-[0.12em] text-[#6B7380]">PREVIEW · LAST 7 DAYS</div>
+            <div className="mb-2 text-[10px] tracking-[0.12em] text-[#6B7380]">PREVIEW · {preview?.truncated ? "RECENT RUNS" : "LAST 7 DAYS"}</div>
             {preview ? (
               <>
-                <AlertChart series={preview.series} threshold={limit} color="#F4D44D" height={120} bars label={`Preview of ${config.title} over the last 7 days`} />
-                <p className="mt-2 font-mono text-[12px] text-[#8B93A1]">
-                  {preview.series.every((value) => value === 0) ? "No runs recorded in the last 7 days, so there is nothing to preview yet." : <>This rule would have fired <b className={preview.fires ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}>{preview.fires} {preview.fires === 1 ? "time" : "times"}</b>.</>}
-                  {preview.truncated ? " Based on the most recent 2,000 runs." : ""}
+                <AlertChart series={preview.series} threshold={limit} color="#F4D44D" height={120} bars label={`Preview of ${config.title}`} />
+                <p className={`mt-2 font-mono text-[12px] ${preview.fires ? "text-[#FF8A8A]" : "text-[#8B93A1]"}`}>
+                  {previewSummary(preview, { metric, threshold: limit, minRuns: effectiveMinRuns, environment: environment.trim() || undefined }, (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }))}
                 </p>
               </>
             ) : <div className="h-[120px] animate-pulse bg-[#111418]" aria-label="Loading preview" />}

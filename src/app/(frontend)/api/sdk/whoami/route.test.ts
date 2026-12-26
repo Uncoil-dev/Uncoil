@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The route runs with its real key parsing, region check and hashing. Only Convex and the rate
 // limiter are stubbed.
-const state = vi.hoisted(() => ({ limited: false, project: null as unknown, lookups: [] as string[], limits: [] as string[] }));
+const state = vi.hoisted(() => ({ limited: false, project: null as unknown, paused: false, lookups: [] as string[], limits: [] as string[] }));
 
-vi.mock("convex/_generated/api", () => ({ api: { projects: { getProjectByApiKey: "getProjectByApiKey" } } }));
+vi.mock("convex/_generated/api", () => ({ api: { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused" } } }));
 vi.mock("@/lib/cli-login", () => ({
   overLimit: async (key: string) => {
     state.limits.push(key);
@@ -14,7 +14,8 @@ vi.mock("@/lib/cli-login", () => ({
 }));
 vi.mock("@/lib/convex", () => ({
   getConvexClient: () => ({
-    query: async (_fn: unknown, args: { apiKeyHash: string }) => {
+    query: async (fn: unknown, args: { apiKeyHash: string }) => {
+      if (fn === "isApiKeyPaused") return state.paused;
       state.lookups.push(args.apiKeyHash);
       return state.project;
     },
@@ -35,6 +36,7 @@ describe("GET /api/sdk/whoami", () => {
   beforeEach(() => {
     apiKeyProjectCache.clear();
     state.limited = false;
+    state.paused = false;
     state.project = { _id: "p1", name: "Support bot", planTier: "pro", apiKeyLastUsedAt: 1_700_000_000_000 };
     state.lookups = [];
     state.limits = [];
@@ -64,6 +66,14 @@ describe("GET /api/sdk/whoami", () => {
     expect(res.headers.get("Retry-After")).toBe("60");
     expect(state.limits).toEqual(["sdk-whoami:1.1.1.1"]);
     expect(state.lookups).toHaveLength(0);
+  });
+
+  it("says a paused key is paused instead of calling it invalid", async () => {
+    state.project = null;
+    state.paused = true;
+    const res = await call("Bearer uncoil_sk_live_eu_paused");
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "key_paused" });
   });
 
   it("returns 401 when no project owns the key", async () => {

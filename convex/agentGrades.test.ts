@@ -46,6 +46,13 @@ test("a saved grade shows up like Uncoil's own, costs nothing and is kept only o
   expect(stored.usage).toEqual([]);
 });
 
+test("a saved grade hides keys and email addresses the agent repeats", async () => {
+  const { t, judgeId } = await setup();
+  await t.mutation(api.agentGrades.saveGrade, { apiKeyHash: "mine", checkId: judgeId, runId: "run-1", score: 0.4, explanation: `Mailed ann@corp.example with sk-proj-${"Ab1".repeat(12)}, 1,204.50 too much.` });
+  const [result] = await t.run((ctx) => ctx.db.query("evaluationResults").collect());
+  expect(result.explanation).toBe("Graded by your coding agent. Mailed [REDACTED_EMAIL] with [REDACTED_API_KEY], 1,204.50 too much.");
+});
+
 test("refuses read-only keys, code checks, other runs and bad scores", async () => {
   const { t, judgeId, codeId } = await setup();
   const grade = { apiKeyHash: "mine", checkId: judgeId, runId: "run-1", score: 0.9, explanation: "Fine." };

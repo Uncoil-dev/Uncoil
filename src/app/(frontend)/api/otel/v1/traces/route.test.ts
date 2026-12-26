@@ -19,7 +19,9 @@ const stubs: Record<string, string> = {
     });`,
   "@/lib/inngest": `
     export const inngest = { send: async (event) => { globalThis.__sent.push(event); } };`,
+  "@/lib/tinybird": `export const storedRunIds = async () => [];`,
   "@/lib/redis-cache": `
+    export const updateString = async (key, ttl, change) => { change(null); };
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
     export const claimOnce = async () => { throw new Error("Redis is not set up in this test"); };
     export const extendClaim = async () => undefined;

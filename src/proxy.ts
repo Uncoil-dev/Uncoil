@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { isCloudAppPath } from "@/lib/cloud-app-paths";
 import { goneResponse, isGonePath } from "@/lib/gone-paths";
 import { getDeploymentRegion, getRegionForHostname, UNCOIL_REGIONS } from "@/lib/regions";
 import { hasSessionCookie, hintCookieDomain, SIGNED_IN_HINT_COOKIE, SIGNED_IN_HINT_MAX_AGE } from "@/lib/signed-in-hint";
@@ -10,32 +11,6 @@ const MARKETING_HOSTS = new Set(["www.tracify.tech", "tracify.tech", "www.uncoil
 
 function isDemoPath(pathname: string) {
   return pathname === DEMO_PREFIX || pathname.startsWith(`${DEMO_PREFIX}/`);
-}
-
-const CLOUD_APP_PREFIXES = [
-  "/dashboard",
-  "/dash",
-  "/playground",
-  "/onboarding",
-  "/sign-in",
-  "/sign-up",
-  "/sign-out",
-  "/forgot-password",
-  "/reset-password",
-  "/accept-invitation",
-  "/cli",
-  "/share",
-  "/pricing/checkout",
-  "/auth/error",
-  "/auth/callback",
-  "/cloud/mode",
-  "/admin",
-  "/demo",
-  "/health-report/r",
-];
-
-function isCloudAppPath(pathname: string) {
-  return CLOUD_APP_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
 /**

@@ -44,7 +44,7 @@
   <line x1="910" y1="235" x2="910" y2="260" stroke="#44FF44" stroke-width="2" marker-end="url(#arrow-green)"/>
 
   <rect x="790" y="265" width="110" height="130" fill="#0f1f0f" stroke="#44FF44" stroke-width="2"/>
-  <text x="845" y="295" font-size="13" fill="#FFFFFF" text-anchor="middle" font-family="'Geist Mono', monospace">Tinybird</text>
+  <text x="845" y="295" font-size="13" fill="#FFFFFF" text-anchor="middle" font-family="'Geist Mono', monospace">ClickHouse</text>
   <text x="845" y="315" font-size="10" fill="#AAFFAA" text-anchor="middle" font-family="'Geist Mono', monospace">raw spans</text>
 
   <rect x="920" y="265" width="110" height="130" fill="#0f1f0f" stroke="#44FF44" stroke-width="2"/>

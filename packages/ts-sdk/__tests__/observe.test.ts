@@ -17,6 +17,12 @@ describe("observe", () => {
     expect(sent[0]?.toolName).toBe("load");
   });
 
+  it("keeps `this` for a wrapped method", async () => {
+    const { client } = recordingClient();
+    class Store { docs = 3; count = observe(this.size, { client }); size() { return this.docs; } }
+    await expect(new Store().count()).resolves.toBe(3);
+  });
+
   it("names the step after the function when no name is given", async () => {
     const { client, sent } = recordingClient();
     await observe(function fetchDoc() { return 1; }, { client })();

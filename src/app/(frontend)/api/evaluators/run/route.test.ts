@@ -12,6 +12,9 @@ function post(body: unknown) {
   return POST(new NextRequest("http://localhost/api/evaluators/run", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }));
 }
 
+const own = vi.hoisted(() => ({ current: null as object | null }));
+vi.mock("@/lib/project-llm", async (original) => ({ ...await original<object>(), getProjectLlm: async () => own.current }));
+
 describe("POST /api/evaluators/run", () => {
   it("names a missing field", async () => {
     const response = await post({ ...valid, traceId: undefined });
@@ -32,12 +35,38 @@ describe("POST /api/evaluators/run", () => {
     const openAi = vi.fn();
     vi.stubGlobal("fetch", openAi);
     const mutation = vi.fn(async () => false);
-    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite" })), mutation });
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite", canChange: true })), mutation });
     const response = await post(valid);
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     expect(response.status).toBe(429);
     expect((await response.json()).error).toContain("Add your own AI key");
     expect(openAi).not.toHaveBeenCalled();
+  });
+
+  it("refuses a role that cannot edit before any model call", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const model = vi.fn();
+    vi.stubGlobal("fetch", model);
+    const mutation = vi.fn(async () => true);
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite", canChange: false })), mutation });
+    const response = await post(valid);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toContain("Your role");
+    expect(model).not.toHaveBeenCalled();
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("does not repeat what the provider said when the call ran on the customer's own key", async () => {
+    own.current = { provider: "custom", model: "m", baseUrl: "https://own.example/v1", apiKey: "own-key-123" };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "Incorrect key: own-key-123" } }, { status: 401 })));
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite", canChange: true })), mutation: vi.fn() });
+    const response = await post(valid);
+    vi.unstubAllGlobals();
+    own.current = null;
+    expect(response.status).toBe(401);
+    expect((await response.json()).error).toBe("The model connection's key was rejected. Check the key in Project settings.");
   });
 });

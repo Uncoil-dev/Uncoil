@@ -1,11 +1,13 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { compilePrompt, MAX_PLAYGROUND_MODELS } from "@/lib/prompt-utils";
 import { readJson } from "@/lib/safe-json";
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL, friendlyOpenAiError } from "@/lib/openai-chat";
-import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
-import { ownKeyErrorMessage } from "@/lib/llm-providers";
+import { openOwnConnection } from "@/lib/own-connection";
+import { chatUrl, type ProjectLlm } from "@/lib/project-llm";
+import { isClaudeModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { anthropicUsage, openAiUsage, traceOperation, tracedProviderCall, type ProviderOutcome } from "@/lib/llm-trace";
 
 type PlaygroundBody = { projectId?: string; prompt?: string; variables?: Record<string, unknown>; model?: string; models?: string[]; temperature?: number };
@@ -26,7 +28,7 @@ function configured(own: ProjectLlm | null) {
   return { openai: Boolean(process.env.OPENAI_API_KEY), anthropic: Boolean(process.env.ANTHROPIC_API_KEY) };
 }
 
-async function authorise(projectId: string): Promise<{ denied: Response; own?: never } | { denied?: never; own: ProjectLlm | null }> {
+async function authorise(projectId: string, toRun = false): Promise<{ denied: Response; own?: never } | { denied?: never; own: ProjectLlm | null }> {
   let convex;
   try { convex = await getAuthedConvexClient(); } catch (error) {
     console.error("Playground auth/configuration failed:", error);
@@ -35,11 +37,14 @@ async function authorise(projectId: string): Promise<{ denied: Response; own?: n
   try {
     const project = await convex.query(api.projects.getProject, { projectId: projectId as never });
     if (!project) return { denied: Response.json({ error: "Project not found or access denied" }, { status: 403 }) };
+    const denied = toRun ? await denyWithoutEditAccess(convex, projectId, "Your role can read prompts but not run them. Ask a developer or an admin in your workspace.") : null;
+    if (denied) return { denied };
   } catch (error) {
     console.error("Playground project lookup failed:", error);
     return { denied: Response.json({ error: "Project access could not be verified" }, { status: 403 }) };
   }
-  return { own: await getProjectLlm(convex, projectId) };
+  const { own, stop } = await openOwnConnection(convex, projectId);
+  return stop ? { denied: stop } : { own };
 }
 
 export async function GET(request: NextRequest) {
@@ -70,7 +75,7 @@ async function runAnthropic(model: string, text: string, temperature: number, si
 
 /** Runs on the project's own connection. Every preset speaks the OpenAI chat format. The provider's error text is not shown: it can echo parts of the key. */
 async function runOwn(own: ProjectLlm, model: string, text: string, temperature: number, signal: AbortSignal): Promise<RunOutcome> {
-  const response = await fetch(chatUrl(own.baseUrl), { method: "POST", signal, redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + own.apiKey }, body: JSON.stringify(buildOpenAiBody(model, [{ role: "user", content: text }], { temperature, maxOutputTokens: 2048 })) });
+  const response = await fetch(chatUrl(own.baseUrl), { method: "POST", signal, redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + own.apiKey }, body: JSON.stringify(buildOpenAiBody(model, [{ role: "user", content: text }], { temperature: isClaudeModel(model) ? undefined : temperature, maxOutputTokens: 2048 })) });
   const data = await readJson<{ choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } }>(response);
   const usage = openAiUsage(data);
   if (!response.ok) return { value: { output: "", error: ownKeyErrorMessage(response.status) }, usage, status: response.status, failure: `http_${response.status}` };
@@ -83,7 +88,7 @@ export async function POST(request: NextRequest) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Request body must be a JSON object" }, { status: 422 });
   if (!body.projectId || !body.prompt?.trim()) return Response.json({ error: "projectId and prompt are required" }, { status: 422 });
   if (body.prompt.length > MAX_PROMPT) return Response.json({ error: "The prompt is too long for the playground." }, { status: 422 });
-  const access = await authorise(body.projectId);
+  const access = await authorise(body.projectId, true);
   if (access.denied) return access.denied;
   const own = access.own;
 

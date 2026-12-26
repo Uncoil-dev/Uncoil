@@ -1,12 +1,12 @@
 /** Sample prompts and canned model answers for the public demo Playground. No network, fully deterministic. */
 export const DEMO_PROMPTS = [
   { _id: "p1", name: "support-agent", versions: [
-    { _id: "p1v18", version: 18, labels: ["production"], model: "gpt-4.1", content: "You are a support agent for Acme.\nAnswer briefly and only from the facts you are given.\n\nCustomer question: {{question}}\nOrder status: {{order_status}}" },
-    { _id: "p1v17", version: 17, labels: [], model: "gpt-4.1", content: "You are a support agent for Acme. Be polite.\n\nCustomer question: {{question}}" },
+    { _id: "p1v18", version: 18, labels: ["production"], model: "claude-sonnet-5-6", content: "You are a support agent for Acme.\nAnswer briefly and only from the facts you are given.\n\nCustomer question: {{question}}\nOrder status: {{order_status}}" },
+    { _id: "p1v17", version: 17, labels: [], model: "claude-sonnet-5-6", content: "You are a support agent for Acme. Be polite.\n\nCustomer question: {{question}}" },
   ] },
   { _id: "p2", name: "refund-agent", versions: [
-    { _id: "p2v19", version: 19, labels: ["draft"], model: "claude-sonnet-5-5", content: "You decide refunds for Acme.\nRefund only if the order is under 30 days old and unshipped issues are confirmed.\n\nOrder age in days: {{order_age}}\nIssue: {{issue}}" },
-    { _id: "p2v18", version: 18, labels: ["production"], model: "gpt-4.1", content: "You decide refunds for Acme. Refund if the order is under 30 days old.\n\nOrder age in days: {{order_age}}\nIssue: {{issue}}" },
+    { _id: "p2v19", version: 19, labels: ["draft"], model: "claude-opus-5-6", content: "You decide refunds for Acme.\nRefund only if the order is under 30 days old and unshipped issues are confirmed.\n\nOrder age in days: {{order_age}}\nIssue: {{issue}}" },
+    { _id: "p2v18", version: 18, labels: ["production"], model: "claude-sonnet-5-6", content: "You decide refunds for Acme. Refund if the order is under 30 days old.\n\nOrder age in days: {{order_age}}\nIssue: {{issue}}" },
   ] },
 ];
 

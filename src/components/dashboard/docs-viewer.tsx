@@ -2,6 +2,7 @@
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ONE_RUN_CODE, SETUP_HINT } from "@/lib/setup-snippets";
 import { cn } from "@/lib/utils";
 import { BookOpen, ChevronRight } from "lucide-react";
 import Link from "next/link";
@@ -40,19 +41,23 @@ Keep the key in a server-side environment variable. The SDK reads \`UNCOIL_API_K
 export UNCOIL_API_KEY=uncoil_sk_live_...
 \`\`\`
 
+\`\`\`powershell
+# Windows PowerShell
+$env:UNCOIL_API_KEY="uncoil_sk_live_..."
+\`\`\`
+
 Never put the key in browser code.
 
 ## 3. Instrument your Agent
 
-Wrap your agent's main function with the \`@trace_agent\` decorator. Each call becomes one run.
+${SETUP_HINT}
 
 \`\`\`python
-from uncoil import trace_agent
+${ONE_RUN_CODE.python}
+\`\`\`
 
-@trace_agent(name="support-agent")
-def run_agent(task):
-    # Your agent logic here
-    pass
+\`\`\`typescript
+${ONE_RUN_CODE.typescript}
 \`\`\`
 
 ## 4. View your Traces
@@ -185,9 +190,9 @@ export function DocsViewer() {
   const [activeTab, setActiveTab] = useState<DocId>("quickstart");
 
   return (
-    <div className="flex h-full min-h-[600px] border border-black/15 bg-[#f3f2ed] font-mono">
+    <div className="flex min-h-[600px] flex-col border border-black/15 bg-[#f3f2ed] font-mono md:h-full md:flex-row">
       {/* Docs Sidebar */}
-      <div className="w-64 border-r border-black/15 bg-white">
+      <div className="shrink-0 border-b border-black/15 bg-white md:w-64 md:border-b-0 md:border-r">
         <div className="flex items-center gap-2 border-b border-black/15 p-4 text-[12px] font-bold text-black uppercase tracking-widest">
           <BookOpen className="size-4" />
           <span>Documentation</span>
@@ -212,7 +217,7 @@ export function DocsViewer() {
       </div>
 
       {/* Docs Content */}
-      <div className="flex-1 overflow-y-auto p-10 scrollbar-hide">
+      <div className="min-w-0 flex-1 p-5 scrollbar-hide md:overflow-y-auto md:p-10">
         <div className="max-w-3xl mx-auto prose prose-invert prose-zinc prose-sm">
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}

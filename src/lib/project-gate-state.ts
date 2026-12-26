@@ -1,6 +1,6 @@
 export type GateAuth = "loading" | "authenticated" | "unauthenticated" | "error";
 export type ProjectGateMemory = { projectId: string; identity: string } | null;
-export type ProjectGateRoute = { status: "ready" | "unauthenticated" | "no_projects" | "not_found"; projectId: string | null } | undefined;
+export type ProjectGateRoute = { status: "ready" | "unauthenticated" | "no_projects" | "not_found"; projectId: string | null; workspaceId?: string } | undefined;
 
 /** This claim only scopes retained UI; Convex still verifies access before anything is remembered. */
 export function initialIdentity(token?: string | null): string | null {
@@ -41,3 +41,34 @@ export function resolveHomeProject(projectIds: readonly string[], stored: string
   const projectId = stored !== null && projectIds.includes(stored) ? stored : projectIds[0];
   return { projectId, forgetStored: false };
 }
+
+/** One stay on a project's pages. `opened` is set once its workspace has been settled, by a switch or because none was needed. */
+export type ProjectVisit = { projectId: string; opened: boolean; switching: boolean };
+
+/**
+ * What to do about a project that belongs to a workspace other than the active one. `workspaceId` is only sent to
+ * current members of it. "switch" makes that workspace active, once per visit. If the active workspace changes later,
+ * the person or another tab did that, so the page asks first instead of switching back and forth.
+ */
+export function workspaceStep(route: ProjectGateRoute, projectId: string, visit: ProjectVisit | null): "none" | "wait" | "switch" | "ask" {
+  if (!route?.workspaceId) return "none";
+  if (visit?.projectId !== projectId) return "switch";
+  if (visit.switching) return "wait";
+  if (!visit.opened) return "switch";
+  return route.status === "ready" ? "none" : "ask";
+}
+
+let visit: ProjectVisit | null = null;
+const listeners = new Set<() => void>();
+/** The current visit. It lives outside React because switching workspace mounts the dashboard again. */
+export const projectVisit = {
+  read: () => visit,
+  set(next: ProjectVisit | null) {
+    visit = next;
+    for (const listener of listeners) listener();
+  },
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  },
+};

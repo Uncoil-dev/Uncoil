@@ -29,8 +29,8 @@ function nextItems(): NextItem[] {
   const [adapters, privacy, limits, ci] = roadmapStages[1].items;
   return [
     { name: adapters, kind: "chips", chips: integrations.map((i) => i.name), today: `${integrations.length} SDKs, frameworks and alert channels work now. More providers and frameworks are being added.`, href: "/integrations", link: "See every integration" },
-    { name: privacy, kind: "before-after", before: SAMPLE, after: redactString(SAMPLE), today: "Emails, phone numbers, cards, API keys and SSNs are masked before they are stored, with a switch for each rule in every project. Finer retention settings are being added.", href: "/security", link: "How your data is kept" },
-    { name: limits, kind: "rows", head: ["Plan", "Spans a month", "History", "Members"], rows: plans.map((p) => [p.name, p.spans, p.retention, p.members]), today: "Every plan's limits are public. A page that reports each limit as you approach it is being built.", href: "/pricing", link: "Compare plans" },
+    { name: privacy, kind: "before-after", before: SAMPLE, after: redactString(SAMPLE), today: "Emails, phone numbers, cards, API keys and SSNs are masked in inputs and outputs before they are stored, with a switch for each rule in every project. In error texts, API keys and passwords are masked. Finer retention settings are being added.", href: "/security", link: "How your data is kept" },
+    { name: limits, kind: "rows", head: ["Plan", "Spans a month", "History", "Members"], rows: plans.map((p) => [p.name, p.spans, p.retention, p.members]), today: "Every plan's limits are public, and the Billing page shows the spans you have used this month. A page that reports each limit as you approach it is being built.", href: "/pricing", link: "Compare plans" },
     { name: ci, kind: "code", file: "evals/support.eval.ts", code: EVAL, today: "The SDK's Eval runner fails a CI build when answers get worse. It goes out with the next SDK release.", href: "/docs", link: "Read the docs" },
   ];
 }

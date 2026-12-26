@@ -6,11 +6,13 @@ const queries: Array<{ name: string; args: unknown }> = [];
 let queryResults: Record<string, unknown> = {};
 let statsResult: { stats: unknown; loading: boolean } = { stats: null, loading: true };
 
-vi.mock("convex/react", () => ({
-  useQuery: (ref: { name?: string }, args: unknown) => {
-    queries.push({ name: String(ref?.name ?? ""), args });
-    return queryResults[String(ref?.name ?? "")];
-  },
+function readQuery(ref: { name?: string }, args: unknown) {
+  queries.push({ name: String(ref?.name ?? ""), args });
+  return queryResults[String(ref?.name ?? "")];
+}
+vi.mock("convex/react", () => ({ useQuery: readQuery }));
+vi.mock("@/hooks/use-refreshed-query", () => ({
+  useRefreshedQuery: (ref: { name?: string }, args: unknown) => ({ data: readQuery(ref, args), refresh: () => {} }),
 }));
 vi.mock("convex/_generated/api", () => ({
   api: {
@@ -62,5 +64,24 @@ describe("ProjectReport", () => {
     expect(html).toContain(">1 span<");
     expect(html).toContain(">12,345 spans<");
     expect(html).not.toContain("1 spans");
+  });
+
+  it("says when a cost is unknown, and keeps a real $0", () => {
+    queryResults = {
+      summary: {
+        project: { name: "Demo" },
+        totals: { totalRuns: 1, failedRuns: 1, totalCostUsd: 0.5, unknownCostSteps: 2, totalSpans: 1 },
+        recentRuns: [{ _id: "r1", runId: "run-1", status: "failed", spanCount: 1, totalCostUsd: 0, unknownCostSteps: 2 }],
+      },
+      alerts: [],
+    };
+    statsResult = {
+      loading: false,
+      stats: { modelCosts: [{ modelId: "local", spanCount: 1, totalCostUsd: 0, unknownCostSteps: 0 }, { modelId: "secret", spanCount: 1, totalCostUsd: 0, unknownCostSteps: 2 }], toolCosts: [] },
+    };
+    const html = renderToStaticMarkup(createElement(ProjectReport, { projectId: "p1" }));
+    expect(html).toContain("$0.5000 + unknown");
+    expect(html.match(/cost unknown/g)).toHaveLength(2);
+    expect(html).toContain("$0.0000");
   });
 });

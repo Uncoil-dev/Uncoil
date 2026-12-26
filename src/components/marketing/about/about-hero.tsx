@@ -18,7 +18,7 @@ import { useCalm } from "@/components/marketing/home/use-calm";
  */
 export function AboutHero() {
   const calm = useCalm();
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="about-title">
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
@@ -39,7 +39,7 @@ export function AboutHero() {
           </motion.div>
         </div>
 
-        <motion.figure {...(calm ? {} : { initial: { opacity: 0, y: 40 }, animate: { opacity: 1, y: 0 }, transition: { duration: 1.1, delay: 0.4, ease: EASE } })} className="relative sm:pb-16">
+        <motion.figure initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} transition={calm ? { duration: 0 } : { duration: 1.1, delay: 0.4, ease: EASE }} className="relative sm:pb-16">
           <div className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
             <p className={`border-b-2 border-[#eceae3]/15 px-4 py-3 text-[#eceae3]/70 ${LABEL}`}>What I build · Tracing, demo project</p>
             <Shot

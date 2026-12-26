@@ -24,7 +24,7 @@ import {
   costShareLabel,
   contentNotRecorded,
   listPriced,
-  unpriced,
+  unpriced, unknownCostStep,
   hiddenErrorReason,
   agentPrefixedName,
   downloadBody,
@@ -35,6 +35,9 @@ import {
   finishReason,
   listPaging,
   listQuery,
+  costCell,
+  costNote,
+  costText,
   formatCost,
   formatDuration,
   formatErrorRate,
@@ -84,6 +87,17 @@ test("formatDuration: values that round up to the next unit use that unit", () =
 
 test("formatDuration: very large values stay in days", () => {
   assert.equal(formatDuration(86_400_000 * 400), "400d 0h");
+});
+
+test("costText: unknown is not $0, a part-known sum keeps the known part, a real zero stays $0", () => {
+  assert.equal(costText(0, 0), "$0");
+  assert.equal(costText(0, undefined), "$0");
+  assert.equal(costText(0, 1), "cost unknown");
+  assert.equal(costText(0.25, 2), "$0.2500 + unknown");
+  assert.equal(costText(0.25, 2, (usd) => `$${usd.toFixed(2)}`), "$0.25 + unknown");
+  assert.deepEqual([costCell(0, 0), costCell(0, 1), costCell(0.25, 2)], [0, "", 0.25]);
+  assert.equal(costNote(0), undefined);
+  assert.match(costNote(1) ?? "", /^1 step has no known cost/);
 });
 
 test("formatCost: zero, null and negative", () => {
@@ -226,6 +240,15 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.deepEqual(chatMessages({ messages: [{ role: "assistant", content: [{ text: "a" }, { text: "b" }] }] }), [{ role: "assistant", content: "a\nb" }]);
   assert.deepEqual(chatMessages([{ role: "user" }]), [{ role: "user", content: "" }]);
   assert.equal(chatMessages([]), null);
+  // The Vercel AI SDK keeps the messages under "prompt", after the tools.
+  assert.deepEqual(chatMessages({ tools: [{ type: "function", name: "lookupOrder" }], prompt: [
+    { role: "user", content: [{ type: "text", text: "Where is A1?" }] },
+    { role: "assistant", content: [{ type: "tool-call", toolCallId: "c1", toolName: "lookupOrder", input: { id: "A1" } }] },
+    { role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: "lookupOrder", output: { type: "text", value: "shipped" } }] },
+  ] }), [
+    { role: "user", content: "Where is A1?" }, { role: "assistant", content: 'tool_call lookupOrder({"id":"A1"})' }, { role: "tool", content: "tool_result lookupOrder: shipped" },
+  ]);
+  assert.equal(chatMessages({ prompt: "text" }), null);
   assert.equal(chatMessages([{ content: "no role" }]), null);
   assert.equal(chatMessages("text"), null);
   assert.equal(chatMessages(null), null);
@@ -343,6 +366,11 @@ test("unpriced: only steps ingest marked as having no known price", () => {
   assert.equal(unpriced({ costSource: "list" }), false);
   assert.equal(unpriced("not json"), false);
   assert.equal(unpriced(undefined), false);
+  const metadata = { costSource: "none" };
+  assert.equal(unknownCostStep({ spanType: "llm_call", inputTokens: 10, costUsd: 0, metadata }), true);
+  assert.equal(unknownCostStep({ spanType: "tool_call", costUsd: 0, metadata }), true);
+  assert.equal(unknownCostStep({ spanType: "span", inputTokens: 10, costUsd: 0, metadata }), false, "a wrapper's token totals repeat its child calls");
+  assert.equal(unknownCostStep({ spanType: "llm_call", modelId: "x", costUsd: 0.5, metadata }), false);
 });
 
 test("contentNotRecorded: only spans the SDK marked with contentRecorded false", () => {
@@ -568,6 +596,11 @@ test("traceJson: run summary plus spans ordered by start time with payloads pars
   assert.equal(spans[0].spanId, "b");
 });
 
+test("traceJson leaves the list's shortened previews out of the summary", () => {
+  const { summary } = JSON.parse(traceJson("run_1", { runId: "run_1", errorCount: 1, inputPreview: "in", outputPreview: "password=x" }, []));
+  assert.deepEqual(summary, { runId: "run_1", errorCount: 1 });
+});
+
 test("runsPageTotalLabel shows a page total only when no filter beyond status narrows the list", () => {
   const counts = {
     all: 1000, running: 0, completed: 995, failed: 5, cancelled: 0,
@@ -600,8 +633,9 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(runRecovered({ recovered: "1" }), true);
   assert.equal(runRecovered({ recovered: 0 }), false);
   assert.equal(runRecovered({}), false);
-  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
+  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 partly");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
+  assert.equal(errorRateHint({ errors: 0, recovered: 1 }), "1 partly failed");
   assert.equal(errorRateShare({ traces: 19, errors: 0 }), 0);
   assert.equal(errorRateShare({ traces: 10, errors: 1 }), 0.1);
   assert.equal(errorRateShare({ traces: 0, errors: 0 }), 0);
@@ -632,6 +666,9 @@ test("traceTotals sums errors and cost and takes the median latency of the liste
     { errorCount: 0, totalCostUsd: 0.01, durationMs: 500 },
   ]);
   assert.equal(totals.errors, 3);
+  // A run that finished is not an error in the list, so its failed steps are counted apart.
+  const finished = traceTotals([{ errorCount: 2, recovered: 1 }, { errorCount: 1, recovered: 0 }]);
+  assert.deepEqual([finished.errors, finished.failedSteps], [1, 2]);
   assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
   assert.equal(totals.p50Ms, 400);
   assert.equal(traceTotals([]).p50Ms, null);

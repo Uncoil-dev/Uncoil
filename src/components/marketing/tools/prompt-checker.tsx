@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useMemo, useState } from "react";
 import { analyzePrompt } from "@/lib/tools/prompt-checker";
-import { callCost, getModel, models, money } from "@/lib/tools/models";
+import { getModel, models, money, oneCallCost } from "@/lib/tools/models";
 import { countFor, heuristicTokens } from "@/lib/tools/tokens";
 import { Bench, emptyClass, Badge, buttonClass, Caption, CopyButton, ghostClass, Metric, MetricGrid, NumberField, SelectModel, TableFrame, td, TextArea, th } from "./dark-ui";
 import { useTokenizer } from "./use-tokenizer";
@@ -23,8 +23,8 @@ export function PromptChecker() {
   const ratio = analysis.tokens > 0 ? analysis.shortenedTokens / analysis.tokens : 1;
   const tokensBefore = countFor(model.family, deferred, tokenizer ? analysis.tokens : null).tokens;
   const tokensAfter = Math.round(tokensBefore * ratio);
-  const costBefore = callCost(model, tokensBefore, reply);
-  const costAfter = callCost(model, tokensAfter, reply);
+  const costBefore = oneCallCost(model, tokensBefore, reply);
+  const costAfter = oneCallCost(model, tokensAfter, reply);
   const savedPct = tokensBefore > 0 ? Math.round(((tokensBefore - tokensAfter) / tokensBefore) * 100) : 0;
   const empty = !deferred.trim();
   const applied = analysis.suggestions.filter((s) => s.applied);
@@ -32,7 +32,7 @@ export function PromptChecker() {
 
   const compare = useMemo(() => COMPARE.map((id) => getModel(id)).filter((m): m is NonNullable<typeof m> => !!m).map((m) => {
     const b = countFor(m.family, deferred, tokenizer ? analysis.tokens : null).tokens;
-    return { m, before: callCost(m, b, reply), after: callCost(m, Math.round(b * ratio), reply) };
+    return { m, before: oneCallCost(m, b, reply), after: oneCallCost(m, Math.round(b * ratio), reply) };
   }), [deferred, tokenizer, analysis.tokens, ratio, reply]);
 
   return (
@@ -47,7 +47,7 @@ export function PromptChecker() {
           </div>
         </div>
         <div className="space-y-4">
-          <TextArea label="Shorter version (safe changes only)" value={empty ? "" : analysis.shortened} onChange={() => {}} rows={16} placeholder="The shortened prompt appears here." hint={applied.length ? "Only changes that keep the meaning exactly are applied. Read it before you use it." : undefined} />
+          <TextArea label="Shorter version (small changes only)" value={empty ? "" : analysis.shortened} onChange={() => {}} rows={16} placeholder="The shortened prompt appears here." hint={applied.length ? "Only small edits are applied. Read it before you use it." : undefined} />
           <div className="flex flex-wrap items-center gap-3">
             <CopyButton text={analysis.shortened} label="Copy shorter prompt" disabled={empty} />
           </div>

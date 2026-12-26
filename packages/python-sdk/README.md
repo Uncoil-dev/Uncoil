@@ -29,7 +29,7 @@ On Windows PowerShell:
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
-The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch` when you create a `UncoilClient` yourself. The shared client used by `@observe` and `span` never raises into your code: it prints one warning and records nothing. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
+The SDK sends to the region your key belongs to, so you need no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch` when you create a `UncoilClient` yourself. The shared client used by `@observe` and `span` never raises into your code: it prints one warning and records nothing. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
 
 3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup and make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
 
@@ -351,6 +351,7 @@ traced too, and you still get the raw response back. Other convenience methods a
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
 concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. `llamaindex_instrument()` registers span and event handlers on LlamaIndex's instrumentation dispatcher once per process: each query, retrieval, LLM call and tool call becomes a step linked to its parent, with the model name and token usage when the provider returns them. The smolagents callback records one run per agent run, a model step for each action or planning step, and a tool step for each tool call; reaching the step limit ends the run as failed. Pass `step_callbacks` as the dict the callback provides, so planning steps and the final answer are seen too. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
+The next version adds `in_current_run`, which keeps steps from a thread pool in the run that started them. It is not in 0.8.1.
 Provider packages remain optional; newer framework extras may require a newer Python than the core SDK.
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.
@@ -409,7 +410,7 @@ client = uncoil.UncoilClient(
 
 If no API key is set, the client prints one warning and records nothing; decorated functions still run and return as usual.
 
-Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, pass `redact={"pii": False}`.
+Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Common secrets such as bearer tokens, API keys of the big providers and `password=` values are removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, pass `redact={"pii": False}`. Metadata you attach yourself and files you send with `import` are not masked.
 
 ## Runtime policy, helpers and errors
 
@@ -436,6 +437,8 @@ An explicit option wins over the environment variable, so `enabled=True` turns t
 ## Keep message content out
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code (`metadata.errorCode`: an HTTP status such as `429`, or a short code such as `ECONNRESET`, never message text) are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
+
+The `import` command follows the switch too: rows are sent without their text, and an OTLP file is refused, because it is sent as it is.
 
 Inline images in prompts (OpenAI `image_url`, Anthropic `image` and Gemini `inlineData` parts) are sent as attachments so the trace viewer can show them: up to 4 per step, 150 KB each. Larger ones are left out and only their size is recorded. Set `UNCOIL_CAPTURE_IMAGES=false` (or `capture_images=False`) to send no pictures; text redaction cannot clean pixels. With content capture off no images are sent either.
 

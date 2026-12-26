@@ -9,6 +9,7 @@ import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
 import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { copyText } from "@/lib/clipboard";
+import { keyEnvLines } from "@/lib/quickstart-env";
 import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion } from "@/lib/regions";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
@@ -20,24 +21,11 @@ const isPostHogConfigured = Boolean(
     process.env.NEXT_PUBLIC_POSTHOG_HOST,
 );
 
-/** A prompt with the key inside, for people who let Claude Code, Cursor or Codex add the SDK to their agent. */
-export function codingAgentPrompt(apiKey: string, region: string) {
-  return [
-    "Add Uncoil tracing to the AI agent in this repo.",
-    "Install the SDK (pip install uncoil-sdk, or npm install @uncoil.dev/sdk for TypeScript).",
-    `Put UNCOIL_API_KEY=${apiKey} and UNCOIL_REGION=${region} in the .env file, never in code, and keep .env out of git.`,
-    "Call uncoil.init() in Python, or init() from @uncoil.dev/sdk in TypeScript, once at startup before the model client is created.",
-    "Then run the agent once. Guide: https://www.uncoil.dev/docs/quickstart",
-  ].join("\n");
-}
-
 export function ApiKeyStep() {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
-  const [promptCopied, setPromptCopied] = useState(false);
   const [copyBlocked, setCopyBlocked] = useState(false);
   const keyRef = useRef<HTMLElement>(null);
-  const [confirmSkip, setConfirmSkip] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [initialized, setInitialized] = useState(false);
   const region = getUncoilRegion(getDeploymentRegion());
@@ -51,8 +39,8 @@ export function ApiKeyStep() {
     return () => window.clearTimeout(id);
   }, []);
   const envContent = useMemo(
-    () => (apiKey ? `UNCOIL_API_KEY=${apiKey}\nUNCOIL_REGION=${region.id}\n` : ""),
-    [apiKey, region.id],
+    () => (apiKey ? `${keyEnvLines(apiKey, region.id, projectId ?? "").dotenv}\n` : ""),
+    [apiKey, region.id, projectId],
   );
 
   async function copyKey() {
@@ -76,14 +64,6 @@ export function ApiKeyStep() {
     publishOnboardingDraft({ keyCopied: true });
   }
 
-  async function copyPrompt() {
-    if (!apiKey || !(await copyText(codingAgentPrompt(apiKey, region.id)))) return;
-    window.sessionStorage.setItem(API_KEY_COPIED_STORAGE_KEY, "true");
-    setCopied(true);
-    setPromptCopied(true);
-    publishOnboardingDraft({ keyCopied: true });
-  }
-
   function downloadEnv() {
     if (!apiKey) return;
     const blob = new Blob([envContent], { type: "text/plain" });
@@ -97,7 +77,7 @@ export function ApiKeyStep() {
 
   const guidance = (
     <p className="mt-6 border-t border-[#1F242C] pt-4 font-sans text-[12px] leading-5 text-[#8B93A1]">
-      It works like a password for your agent, and you only see it once. Keep it in your .env file or secrets manager, never in code. {SDK_ENV_FILE_NOTE} {getRegionKeyNote(region)}
+      It works like a password for your agent and is shown once. Keep it in your .env file or secrets manager, never in code. {SDK_ENV_FILE_NOTE} {getRegionKeyNote(region)}
     </p>
   );
   const secondary = "h-11 border border-[#262C35] px-5 font-mono text-[12px] uppercase tracking-[0.1em] text-[#E6E9EE] transition-colors hover:border-[#f4d44d]";
@@ -117,9 +97,9 @@ export function ApiKeyStep() {
             <button
               type="button"
               onClick={copyKey}
-              className="h-11 bg-[#f4d44d] px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-[#090909] shadow-[4px_4px_0_#000] transition-colors hover:bg-[#fff4b5]"
+              className={secondary}
             >
-              {copied && !promptCopied ? "Copied ✓" : "Copy key"}
+              {copied ? "Copied ✓" : "Copy key"}
             </button>
             <button
               type="button"
@@ -129,28 +109,20 @@ export function ApiKeyStep() {
               Download .env
             </button>
           </div>
-          <div className="mt-6 border border-[#1F242C] bg-[#0E1115] p-4">
-            <p className="font-mono text-[12px] text-[#E6E9EE]">Using Claude Code, Cursor or Codex?</p>
-            <p className="mt-1 font-sans text-[12px] leading-5 text-[#8B93A1]">Copy one prompt with your key inside and paste it into your coding agent. It adds Uncoil and runs your agent once.</p>
-            <button type="button" onClick={() => void copyPrompt()} className={`mt-3 ${secondary}`}>
-              {promptCopied ? "Prompt copied ✓" : "Copy prompt for my coding agent"}
-            </button>
-          </div>
+          <p className="mt-3 font-sans text-[12px] leading-5 text-[#8B93A1]">Your browser may save the file as env.txt or _env. Rename it to .env in your project folder.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => {
-                if (!copied && !confirmSkip) { setConfirmSkip(true); return; }
                 if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, step: "install" });
                 router.push("/onboarding/install");
               }}
-              className={secondary}
+              className="h-11 bg-[#f4d44d] px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-[#090909] shadow-[4px_4px_0_#000] transition-colors hover:bg-[#fff4b5]"
             >
-              {!copied && confirmSkip ? "Continue without copying →" : "Continue →"}
+              Continue →
             </button>
           </div>
           {copyBlocked ? <p className="mt-3 font-sans text-sm text-[#f4d44d]" role="status">Your browser blocked copying. The key is selected: press Ctrl+C (or Cmd+C on a Mac).</p> : null}
-          {confirmSkip && !copied ? <p className="mt-3 font-sans text-sm text-[#f4d44d]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
         </>
       ) : (
         <KeyGonePanel projectId={getStoredOnboardingProjectId() || null} />

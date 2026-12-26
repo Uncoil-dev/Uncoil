@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ConnectionCheck, probeFailureMessage } from "./connection-check";
+import { ConnectionCheck, OutageNotice, probeFailureMessage, readCloudHealth } from "./connection-check";
 
 describe("ConnectionCheck", () => {
   // A live region is only read out reliably when it is on the page before its text changes.
@@ -11,13 +11,30 @@ describe("ConnectionCheck", () => {
   });
 });
 
+describe("when Uncoil itself is down", () => {
+  const notice = async (answer: () => Promise<Response>) =>
+    renderToStaticMarkup(createElement(OutageNotice, { health: await readCloudHealth(answer) }));
+
+  it("says the problem is ours when the health check answers with an error", async () => {
+    expect(await notice(async () => new Response("{}", { status: 503 }))).toContain("on our side");
+  });
+
+  it("stays quiet when Uncoil is up", async () => {
+    expect(await notice(async () => new Response("{}", { status: 200 }))).not.toContain("problem");
+  });
+
+  it("does not blame Uncoil when the browser could not reach it at all", async () => {
+    expect(await notice(async () => { throw new TypeError("Failed to fetch"); })).not.toContain("problem");
+  });
+});
+
 describe("probeFailureMessage", () => {
   it("tells people to copy the key again or make a new one on 401", () => {
     expect(probeFailureMessage(401)).toMatch(/copy the key again or make a new one/i);
   });
 
-  it("explains that a 403 key was paused and needs replacing", () => {
-    expect(probeFailureMessage(403)).toMatch(/paused.*make a new one/i);
+  it("explains that a 403 key is paused and can be turned back on", () => {
+    expect(probeFailureMessage(403)).toMatch(/paused.*turn it back on/i);
   });
 
   it("asks people to wait on 429", () => {

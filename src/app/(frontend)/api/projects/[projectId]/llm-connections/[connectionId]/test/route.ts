@@ -18,7 +18,7 @@ export async function POST(_request: NextRequest, { params }: { params: Promise<
   let secret;
   try { secret = await convex.query(api.llmConnections.getSecret, { ...ids, jobSecret: connectionJobSecret() }); } catch { secret = null; }
   if (!secret) return NextResponse.json({ error: "Connection not found." }, { status: 404 });
-  const address = checkBaseUrl(secret.baseUrl);
+  const address = checkBaseUrl(secret.baseUrl, true);
   let ok = false;
   let message = "";
   if (!address.ok) message = address.reason;

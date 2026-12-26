@@ -1,6 +1,9 @@
+import io
+
 import pytest
 
 from uncoil import doctor
+from uncoil.__main__ import main as uncoil_main
 
 KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
 
@@ -129,7 +132,7 @@ def test_unreachable_custom_host_points_at_the_host_setting(calls):
     assert "UNCOIL_HOST" in hint and "--region" in hint
 
 
-@pytest.mark.parametrize("code,word", [(401, "revoked"), (403, "disabled"), (429, "limit"), (503, "status page"), (422, "latest version")])
+@pytest.mark.parametrize("code,word", [(401, "revoked"), (403, "paused"), (429, "limit"), (503, "status page"), (422, "latest version")])
 def test_http_errors_are_explained(calls, code, word):
     calls.fake(ingest=code)
     result = doctor.run_doctor(api_key=KEY)
@@ -159,6 +162,17 @@ def test_uncoil_command_runs_doctor_without_a_key(calls, capsys):
 
     assert main(["doctor", "--no-send"]) == 1
     assert "UNCOIL_API_KEY" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", [lambda: doctor.main(["--key", KEY]), lambda: uncoil_main(["doctor", "--key", KEY])])
+def test_report_is_printed_where_the_marks_cannot_be_shown(calls, monkeypatch, command):
+    calls.fake(ingest=401)
+    piped = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")  # a pipe or a log file on Windows
+    monkeypatch.setattr("sys.stdout", piped)
+    assert command() == 1
+    piped.flush()
+    lines = piped.buffer.getvalue().decode("cp1252").splitlines()
+    assert any(line.startswith("[ok] API key:") for line in lines) and any(line.startswith("[fail] Test trace:") for line in lines)
 
 
 def test_links_the_test_trace_and_shows_the_sdk_version(calls, monkeypatch):

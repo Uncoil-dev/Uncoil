@@ -2,6 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
+import { getStrings, setStrings } from "@/lib/redis-cache";
 import { ingestSpan } from "@/lib/tinybird";
 
 /** The normalized span event produced by /api/ingest (and the `uncoil/span.received` Inngest event). */
@@ -90,9 +91,30 @@ export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean)
   }
 }
 
+/** How long a half-stored span is remembered: as long as the ingest routes remember a stored one. */
+const SPAN_PROGRESS_TTL_SECONDS = 24 * 60 * 60;
+
+/**
+ * Stores a span and adds it to its run and session. The row goes to an append-only table and the run adds up costs, so when a later
+ * write fails, the finished ones are remembered and the sender's retry does only the rest.
+ */
 export async function persistSpan(span: SpanEvent) {
-  await storeSpanRow(span);
-  const run = await recordRunSummary(span);
-  await recordSessionSummary(span, run.created);
-  return run;
+  const progressKey = `span-progress:${span.projectDocId}:${span.spanId}:${span.streamSequence ?? 0}:${span.createdAt}`;
+  // "row": the row is saved. "run" and "new-run": the run summary too, and whether this span opened the run.
+  let [done] = await getStrings([progressKey]);
+  if (!done) await storeSpanRow(span);
+  done ??= "row";
+  try {
+    if (done === "row") {
+      const run = await recordRunSummary(span);
+      done = run.created ? "new-run" : "run";
+      await recordSessionSummary(span, run.created);
+      return run;
+    }
+    await recordSessionSummary(span, done === "new-run");
+    return { created: done === "new-run" };
+  } catch (error) {
+    await setStrings([[progressKey, done]], SPAN_PROGRESS_TTL_SECONDS);
+    throw error;
+  }
 }

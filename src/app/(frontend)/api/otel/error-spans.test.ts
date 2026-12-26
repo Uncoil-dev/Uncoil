@@ -19,7 +19,9 @@ const stubs: Record<string, string> = {
     });`,
   "@/lib/inngest": `
     export const inngest = { send: async (event) => { globalThis.__sent.push(event); } };`,
+  "@/lib/tinybird": `export const storedRunIds = async () => [];`,
   "@/lib/redis-cache": `
+    export const updateString = async (key, ttl, change) => { change(null); };
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
     export const claimOnce = async () => { throw new Error("Redis is not set up in this test"); };
     export const extendClaim = async () => undefined;
@@ -129,4 +131,35 @@ test("status.message wins over the exception message", async () => {
   ]);
   assert.equal(g.__sent[0].data.errorMessage, "upstream failed");
   assert.equal(g.__sent[0].data.errorType, "otel_error");
+});
+
+test("a password in the error message and stack trace of a failed span is hidden", async () => {
+  const madeUp = "Zq8Lm3Rt7Xw2Kc9" + "Vb4Nj6Hd1Pf5";
+  const failure = `could not reach postgres://admin:${madeUp}@db:5432/app`;
+  await exportSpans([
+    span({
+      spanId: "call",
+      parentSpanId: "root",
+      attributes: [{ key: "ai.input", value: { stringValue: "hi" } }],
+      status: { code: 2, message: failure },
+      events: [{ name: "exception", attributes: [{ key: "exception.type", value: { stringValue: failure } }, { key: "exception.stacktrace", value: { stringValue: `Traceback: ${failure}` } }] }],
+    }),
+  ]);
+
+  const data = g.__sent[0].data;
+  assert.equal(data.errorMessage, "could not reach postgres://[REDACTED_USERINFO]@db:5432/app");
+  assert.equal(data.stackTrace, `Traceback: ${data.errorMessage}`);
+  assert.equal(data.errorType, data.errorMessage);
+  assert.ok(!JSON.stringify(g.__sent).includes(madeUp));
+});
+
+test("a failed span whose error fields are not text is stored, and so are the others in the request", async () => {
+  const input = [{ key: "ai.input", value: { stringValue: "hi" } }];
+  const response = await exportSpans([
+    span({ spanId: "odd", parentSpanId: "root", attributes: input, status: { code: 2, message: { code: 503 } } }),
+    span({ spanId: "fine", parentSpanId: "root", attributes: input }),
+  ]);
+  assert.equal(response.status, 202);
+  assert.equal(g.__sent.length, 2);
+  assert.equal(g.__sent[0].data.errorMessage, '{"code":503}');
 });

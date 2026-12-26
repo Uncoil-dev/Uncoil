@@ -35,6 +35,12 @@ describe("pricing page", () => {
     expect(top).toMatch(/href="[^"]*plan=pro[^"]*interval=annual/);
   });
 
+  it("says beside each paid plan's button how long the trial is, what follows and that a card is needed", () => {
+    const top = (interval: "monthly" | "annual") => renderToStaticMarkup(createElement(PricingTop, { interval, onInterval: () => {}, t, founding: false }));
+    for (const price of ["$19 a month", "$39 a month"]) expect(top("monthly")).toContain(`7 days free, then ${price}. You add a card at checkout.`);
+    for (const price of ["$180 a year", "$372 a year"]) expect(top("annual")).toContain(`7 days free, then ${price}.`);
+  });
+
   it("puts the same questions in the FAQ as its structured data, leaving out what the sections above answer", () => {
     const page = decode(html(true));
     const asked = pricingPageFaqEntries(t, true).map(([q]) => q);

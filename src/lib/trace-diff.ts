@@ -3,7 +3,7 @@
 export type DiffSpan = {
   spanId: string; parentSpanId?: string; spanType: string; toolName?: string; modelId?: string;
   latencyMs: number; costUsd: number; inputTokens?: number; outputTokens?: number;
-  errorType?: string; errorMessage?: string; createdAt: string;
+  errorType?: string; errorMessage?: string; metadata?: string | object | null; createdAt: string;
 };
 
 const TYPE_ALIASES: Record<string, string> = { llm_call: "llm", model: "llm", generation: "llm", tool_call: "tool", function: "tool" };
@@ -26,7 +26,7 @@ export function errorSignature(span: Pick<DiffSpan, "toolName" | "modelId" | "er
   return { tool: span.toolName || span.modelId || "", type: span.errorType ?? "", message };
 }
 
-export type RunTotals = { steps: number; llm: number; tools: number; errors: number; costUsd: number; tokens: number; durationMs: number };
+export type RunTotals = { steps: number; llm: number; tools: number; errors: number; costUsd: number; unknownCostSteps?: number; tokens: number; durationMs: number };
 
 export function totals(spans: DiffSpan[]): RunTotals {
   const root = spans.filter((span) => !span.parentSpanId);
@@ -114,13 +114,18 @@ export function bundleErrors(left: DiffSpan[], right: DiffSpan[]): ErrorBundle[]
     .sort((x, y) => (y.countA + y.countB) - (x.countA + x.countB));
 }
 
-export type GroupRow = { key: string; runs: number; failedRuns: number; avgCostUsd: number; p50DurationMs: number; p95DurationMs: number; avgSteps: number };
+export type GroupRow = { key: string; runs: number; failedRuns: number; avgCostUsd: number; unknownCostSteps?: number; p50DurationMs: number; p95DurationMs: number; avgSteps: number };
 export const MIN_SAMPLE = 5;
 
-/** Which group is cheapest and which fails least, among groups with enough runs to mean something. */
+/**
+ * Which group is cheapest and which fails least, among groups with enough runs to mean something.
+ * An average with unknown costs in it can only be higher than it looks, so a group with one is never called cheapest.
+ */
 export function pickWinners(rows: GroupRow[]) {
   const eligible = rows.filter((row) => row.runs >= MIN_SAMPLE);
-  if (eligible.length < 2) return { cheapest: null, mostReliable: null, fastest: null };
+  if (eligible.length < 2) return { cheapest: null, costUnknown: false, mostReliable: null, fastest: null };
   const best = (score: (row: GroupRow) => number) => eligible.reduce((top, row) => (score(row) < score(top) ? row : top)).key;
-  return { cheapest: best((row) => row.avgCostUsd), mostReliable: best((row) => row.failedRuns / row.runs), fastest: best((row) => row.p50DurationMs) };
+  const cheapest = best((row) => row.avgCostUsd);
+  const costUnknown = eligible.some((row) => row.key === cheapest && row.unknownCostSteps);
+  return { cheapest: costUnknown ? null : cheapest, costUnknown, mostReliable: best((row) => row.failedRuns / row.runs), fastest: best((row) => row.p50DurationMs) };
 }

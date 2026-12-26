@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { currentFor, queueStats, reviewShortcut, traceDigest, type QueueItem } from "./review-utils.ts";
+import { currentFor, queueStats, reviewShortcut, traceDigest, waitingLine, type QueueItem } from "./review-utils.ts";
 
 test("the digest takes the root step's question and answer", () => {
   const d = traceDigest([{ parentSpanId: "r", input: "inner in", output: "inner out", modelId: "gpt-4o", costUsd: 0.1 }, { parentSpanId: "", input: " hello ", output: "world", latencyMs: 300, costUsd: 0.2 }]);
@@ -29,6 +29,14 @@ test("current is my oldest item in review and never someone else's", () => {
   assert.equal(currentFor(items, "me")?._id, "2");
   assert.equal(currentFor(items, "nobody"), null);
   assert.equal(currentFor(items, undefined), null);
+});
+
+test("the waiting line follows queue time, with items from before queue times first", () => {
+  const line: QueueItem[] = [
+    { _id: "given back", status: "queued", createdAt: 10, queuedAt: 50 }, { _id: "new", status: "queued", createdAt: 30, queuedAt: 30 },
+    { _id: "old b", status: "queued", createdAt: 2 }, { _id: "old a", status: "queued", createdAt: 1 }, { _id: "taken", status: "in_review", createdAt: 0 },
+  ];
+  assert.deepEqual(waitingLine(line).map((item) => item._id), ["old a", "old b", "new", "given back"]);
 });
 
 test("stats split the line into waiting, mine, others and done", () => {

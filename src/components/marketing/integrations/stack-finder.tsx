@@ -29,7 +29,7 @@ export function StackFinder({ tiles: TILES }: { tiles: readonly Tile[] }) {
   const PHONE = 10;
   const searchId = useId();
   const hits = TILES.filter((t) => matches(t, query, group));
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
 
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="integrations-title">
@@ -120,7 +120,7 @@ export function StackFinder({ tiles: TILES }: { tiles: readonly Tile[] }) {
               {hits.length ? (
                 <>
                   <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]">{hits.length} of {TILES.length}</span>
-                  <span>Not listed? If it exports OpenTelemetry, it already works.</span>
+                  <span>Not listed? If it sends OpenTelemetry over HTTP, you can send it here.</span>
                 </>
               ) : (
                 <span>Nothing by that name yet. If it exports OpenTelemetry, it already works.</span>

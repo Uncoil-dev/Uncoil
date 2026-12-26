@@ -1,5 +1,7 @@
 type ProjectLike = { _id: unknown; isInternalTest?: boolean; ownerId?: string; clerkUserId?: string };
 
+export const INTERNAL_TEST_SENDS_NOTHING = "This is an internal test project, so it never sends alerts";
+
 /** True for Uncoil's own flagged test projects, which never trigger customer notifications or integrations. */
 export function isInternalProject(project: { isInternalTest?: boolean } | null | undefined): boolean {
   return project?.isInternalTest === true;

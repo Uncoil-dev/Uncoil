@@ -19,7 +19,7 @@ const NAMES = ["Now", "Next", "Later"] as const;
  */
 export function RoadmapHero() {
   const calm = useCalm();
-  const rise = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.8, delay: d, ease: EASE } });
+  const rise = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.8, delay: d, ease: EASE } });
   return (
     <section className="relative px-5 pb-16 pt-14 md:px-10 md:pb-20 md:pt-20" aria-labelledby="roadmap-title">
       <div className="mx-auto grid w-full max-w-[1280px] gap-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] lg:items-end">

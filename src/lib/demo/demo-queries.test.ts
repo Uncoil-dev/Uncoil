@@ -36,9 +36,10 @@ test("demoFilter status filters partition the runs", () => {
   const all = queries.demoFilter(WEEK, undefined, NOW).length;
   const failed = queries.demoFilter({ ...WEEK, status: "error" }, undefined, NOW);
   const healthy = queries.demoFilter({ ...WEEK, status: "healthy" }, undefined, NOW);
-  assert.ok(failed.every((run) => run.errorCount > 0));
+  assert.ok(failed.every((run) => run.errorCount > 0 && !run.recovered));
   assert.ok(healthy.every((run) => run.errorCount === 0));
-  assert.equal(failed.length + healthy.length, all);
+  // Like stored runs, the one run that a retry saved is neither failed nor free of errors.
+  assert.equal(failed.length + healthy.length + 1, all);
 });
 
 test("demoFilter applies facet, query and numeric filters", () => {
@@ -86,7 +87,8 @@ test("demoStats totals runs and returns zeros when empty", () => {
   const runs = queries.demoFilter(WEEK, undefined, NOW);
   const stats = queries.demoStats(runs);
   assert.equal(stats.traces, runs.length);
-  assert.equal(stats.errors, runs.filter((run) => run.errorCount > 0).length);
+  assert.equal(stats.errors, runs.filter((run) => run.errorCount > 0 && !run.recovered).length);
+  assert.equal(stats.recovered, 1);
   assert.ok(stats.p95DurationMs >= stats.p50DurationMs);
   assert.ok(stats.p99DurationMs >= stats.p95DurationMs);
   assert.ok(stats.p99DurationMs <= Math.max(...runs.map((run) => run.durationMs)));
@@ -208,6 +210,8 @@ test("demoTopics groups the filtered demo runs and is empty without runs", () =>
   assert.equal(sampled, runs.length > 2000);
   assert.ok(total > 0 && topics.length > 0);
   assert.ok(topics.reduce((sum, topic) => sum + topic.count, 0) <= runs.length);
+  const issues = topics.flatMap((topic) => topic.issues);
+  assert.ok(issues.length > 0 && issues.every((issue) => issue.message), "every demo issue shows its error");
   assert.deepEqual(queries.demoTopics([]), { total: 0, topics: [], sampled: false });
 });
 
@@ -274,12 +278,15 @@ test("90-day summaries count every run and keep filtered version membership sepa
   const runs = queries.demoFilter(range, undefined, NOW);
   const count = (agents: ReturnType<typeof queries.demoVersions>) =>
     agents.flatMap((agent) => agent.versions).reduce((sum, version) => sum + version.runs, 0);
-  const sample = runs.slice(-100);
+  // A run without a model call has no prompt, so it belongs to no version. The phone call is the only one.
+  const prompted = runs.filter((run) => run.llmCalls > 0);
+  assert.equal(runs.length - prompted.length, 1);
+  const sample = prompted.slice(-100);
   const all = queries.demoVersions(runs, runs);
-  assert.equal(count(all), runs.length);
+  assert.equal(count(all), prompted.length);
   assert.equal(count(queries.demoVersions(runs, sample)), sample.length);
   assert.equal(queries.demoPaths(runs).totalRuns, runs.length);
-  assert.equal(count(all), runs.length);
+  assert.equal(count(all), prompted.length);
 });
 
 test("a selected facet only relaxes its own counts", () => {

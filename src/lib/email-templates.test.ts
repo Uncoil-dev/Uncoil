@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -12,13 +13,17 @@ test("welcome email escapes names and stays in the palette", () => {
   assert.ok(email.text.includes(`${origin}/onboarding`));
 });
 
-test("welcome email shows the one-line init() setup for both SDKs", () => {
+test("welcome email sends people to the setup page instead of showing init() alone", () => {
   const email = renderWelcomeEmail({ origin });
   for (const body of [email.html, email.text]) {
-    assert.ok(body.includes("uncoil.init()"), "Python init");
-    assert.ok(body.includes("init();"), "TypeScript init");
-    assert.ok(body.includes("UNCOIL_API_KEY") && body.includes(".env.local"), "says where the key is saved");
-    assert.ok(!body.includes("traceAgent") && !body.includes("trace_agent"), "no wrapper code");
+    assert.ok(body.includes(`${origin}/onboarding`), "links the setup page");
+    assert.ok(body.includes("Mark your agent and its tools"), "says what keeps one question in one run");
+    assert.ok(!body.includes("init("), "init() alone splits one question into several runs");
+  }
+  const guide = readFileSync(new URL("../components/dashboard/quickstart-guide.tsx", import.meta.url), "utf8");
+  for (const choice of ["Use my coding agent", "Do it step by step"]) {
+    assert.ok(email.html.includes(choice) && email.text.includes(choice), `names the choice ${choice}`);
+    assert.ok(guide.includes(`label: "${choice}"`), `the setup page still has ${choice}`);
   }
 });
 
@@ -93,4 +98,51 @@ test("failure email carries the likely cause and fix when the error matches a kn
   assert.ok(email.html.includes("Open the run to fix it"));
   const plain = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "boom", cameBack: false, unsubscribe: "https://x", origin });
   assert.ok(!plain.html.includes("Why it failed") && !plain.text.includes("Fix:"));
+});
+
+test("daily limit email says what is not saved, when saving starts again and has one button to the project's plans", () => {
+  const args = { projectName: "<b>Bot</b>", projectId: "p 1", projects: 1, trial: true, at: Date.parse("2026-12-31T23:30:00Z"), origin };
+  const email = renderDayLimitEmail(args);
+  for (const body of [email.html, email.text]) {
+    for (const part of ["10,000 spans a day", "Friday, January 1, 00:00 UTC", "$19 a month for 200k spans", "first 7 days are free", `${origin}/dashboard/p%201/billing`, `${origin}/dashboard/account?tab=email`]) assert.ok(body.includes(part), part);
+  }
+  assert.ok(!email.html.includes("<b>Bot</b>"));
+  assert.equal(email.html.match(/&rarr;<\/a>/g)?.length, 1, "one button");
+  const several = renderDayLimitEmail({ ...args, projects: 2, trial: false });
+  assert.match(several.text, /Your 2 projects share that limit/);
+  assert.ok(!/days are free/.test(several.text), "an account that had its trial is not offered another");
+});
+
+test("failed payment email names the plan and the day it ends, and links to one place to pay", () => {
+  const since = Date.parse("2026-12-22T10:00:00Z");
+  const state = { status: "past_due", planTier: "pro", pastDueSince: since };
+  const email = renderLatePaymentEmail({ state, now: since + 600_000, origin });
+  assert.equal(email.subject, "Your Uncoil payment failed: you keep Pro until December 29, 2026");
+  for (const body of [email.html, email.text]) {
+    for (const part of ["You keep Pro until December 29, 2026", "older than 30 days are deleted then", `${origin}/dashboard/projects`]) assert.ok(body.includes(part), part);
+  }
+  assert.equal(email.html.match(/&rarr;<\/a>/g)?.length, 1, "one button");
+  const late = renderLatePaymentEmail({ state, now: since + 8 * 86_400_000, origin });
+  assert.equal(late.subject, "Your Uncoil payment failed, and your account is on Free");
+  assert.ok(!late.text.includes("December 29"), "no promise of a day that has passed");
+});
+
+test("alert email escapes names, and with no run to blame it opens the list the rule looked at", () => {
+  const args = { projectName: "<b>Bot</b>", projectId: "p1", ruleName: "Slow <i>", message: "Slow <i>: 9s (limit 5s).", runsLink: { label: "Open the slowest runs", href: "/dashboard/p1/tracing?sort=latency" }, origin };
+  const email = renderAlertEmail({ ...args, runs: [] });
+  assert.equal(email.subject, "Uncoil alert: Slow <i> in <b>Bot</b>");
+  assert.ok(!/<b>|<i>/.test(email.html));
+  assert.match(email.text, /Open the slowest runs: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\?sort=latency/);
+  assert.ok(!email.text.includes("Run behind it"));
+  assert.ok(!/<x>/.test(renderAlertEmail({ ...args, runs: [{ runId: "<x>", url: "https://www.uncoil.dev/r", about: "$0.50, failed" }] }).html));
+});
+
+test("key paused email says why, links the API keys page and escapes the project name", () => {
+  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", origin });
+  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  assert.ok(email.html.includes(keys) && email.text.includes(keys));
+  assert.ok(!email.html.includes("<b>Bot</b>"));
+  assert.match(email.text, /300 calls a minute/);
+  assert.match(email.text, /turn the same key back on/);
+  assert.match(email.text, /gateway are refused/);
 });

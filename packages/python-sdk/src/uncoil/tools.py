@@ -44,7 +44,7 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
             error = _mcp_error(output)
         if error is not None:
             data["errorType"] = type(error).__name__
-            data["errorMessage"] = _payload(str(error))
+            data["errorMessage"] = _payload(str(error) or type(error).__name__)
             data["metadata"] = with_error_code(None, error)
         guard, step, reserved = guarded
         if guard:

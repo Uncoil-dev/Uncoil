@@ -1,6 +1,7 @@
 import asyncio
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import pytest
 import uncoil
 from uncoil import UncoilClient
@@ -217,13 +218,44 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     errors = []
     client.on_error = errors.append
     uncoil.llm_call("p", "r", "claude", 0.01, 5, client=client, input_tokens=float("nan"), output_tokens="12")
-    llm = client.sent[-1]
+    llm = client.sent[0]
     assert "inputTokens" not in llm and llm["outputTokens"] == 12
     with uncoil.span("step", client=client) as step:
         step.set(output_tokens="n/a", input_tokens="7", cost_usd=float("inf"))
     assert "outputTokens" not in step.fields and "costUsd" not in step.fields
     assert step.fields["inputTokens"] == 7
     assert [e.code for e in errors] == ["bad_number"]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), None])
+def test_a_step_whose_cost_is_not_a_number_is_sent_with_its_cost_unknown(client, bad):
+    calls = []
+    policy = uncoil.RuntimePolicy(enforcement_mode="enforce")
+    client.orchestrate(policy=policy, call=lambda model, token: calls.append(model) or "ok", model="m", calculate_cost=lambda result, model: bad)
+    uncoil.llm_call("p", "r", "m", bad, 5, client=client)
+    with uncoil.span("step", client=client) as step:
+        step.set(cost_usd=float("nan"))
+    orchestrated, ended, called, _, stepped = client.sent
+    assert ended["spanType"] == "run_end" and not ended.get("errorMessage")  # the call is its own run and completed
+    assert calls == ["m"]  # a bad cost never makes the model call run again
+    for sent in (orchestrated, called, stepped):
+        assert not sent.get("costUsd") and sent["metadata"]["costUnknown"] is True
+    with uncoil.span("corrected", client=client) as step:
+        step.set(cost_usd=float("nan"))
+        step.set(cost_usd=0.2)
+    assert client.sent[-2]["costUsd"] == 0.2 and "costUnknown" not in client.sent[-2]["metadata"]
+
+
+def test_a_cost_function_that_raises_returns_the_answer_and_calls_the_model_once(client):
+    errors = []
+    client.on_error = errors.append
+    calls = []
+    policy = uncoil.RuntimePolicy(enforcement_mode="enforce", fallback_chain=["backup"])
+    result = client.orchestrate(policy=policy, call=lambda model, token: calls.append(model) or "ok", model="unpriced", calculate_cost=lambda result, model: {}[model])
+    assert result == "ok" and calls == ["unpriced"]
+    assert [s["spanType"] for s in client.sent] == ["llm_call", "run_end"] and not client.sent[1].get("errorMessage")
+    assert client.sent[0]["metadata"]["costUnknown"] is True and "costUsd" not in client.sent[0]
+    assert [e.code for e in errors] == ["bad_number"] and "KeyError" in str(errors[0])
 
 
 def test_trace_agent_identity_applies_to_every_step_with_a_shared_client(client):
@@ -319,3 +351,183 @@ def test_runs_under_the_limit_or_without_one_are_untouched(client):
     few()
     many()
     assert "loop_aborted" not in by_name(client.sent)
+
+
+def _pool_agent(client, pool, name, queries, **options):
+    """An agent that opens a step and hands its tool to the pool, once per query."""
+    @uncoil.observe(type="tool", client=client)
+    def search(query):
+        uncoil.llm_call(query, "reply", "claude", 0.01, 5, client=client, name="chat")
+        return query.upper()
+
+    @uncoil.trace_agent(client=client, name=name, session_id=f"session-{name}", end_user_id=f"user-{name}", **options)
+    def agent():
+        with uncoil.span("plan", client=client):
+            return list(pool.map(uncoil.in_current_run(search), queries))
+    return agent
+
+
+def test_pool_threads_stay_in_the_run_that_started_them(client):
+    with ThreadPoolExecutor(3) as pool:
+        assert _pool_agent(client, pool, "agent", ["a", "b", "c"])() == ["A", "B", "C"]
+    root = client.sent[-1]
+    plan = by_name(client.sent)["plan"]
+    tools = [s for s in client.sent if s["toolName"] == "search"]
+    chats = [s for s in client.sent if s["toolName"] == "chat"]
+    assert len(client.sent) == 8 and {s["runId"] for s in client.sent} == {root["runId"]}
+    assert {(s["sessionId"], s["endUserId"], s["traceName"]) for s in client.sent} == {("session-agent", "user-agent", "agent")}
+    assert {s["parentSpanId"] for s in tools} == {plan["spanId"]}
+    assert {s["parentSpanId"] for s in chats} == {s["spanId"] for s in tools}
+
+
+def test_runs_that_share_a_pool_never_mix(client):
+    names = [f"agent-{i}" for i in range(8)]
+    with ThreadPoolExecutor(3) as pool:
+        # The threads are started by the first run, and still hold nothing of it afterwards.
+        _pool_agent(client, pool, "first", ["first"] * 3)()
+        runs = [threading.Thread(target=_pool_agent(client, pool, name, [name] * 20)) for name in names]
+        for run in runs: run.start()
+        for run in runs: run.join()
+        assert {pool.submit(lambda: (uncoil.current_run_id(), uncoil.current_span_id(), uncoil.last_run_id())).result() for _ in range(9)} == {("unknown", None, None)}
+    run_of = {s["toolName"]: s["runId"] for s in client.sent if s["spanType"] == "run_end"}
+    chats = [s for s in client.sent if s["toolName"] == "chat"]
+    assert len(set(run_of.values())) == 9 and len(chats) == 163
+    assert all((s["runId"], s["sessionId"], s["endUserId"]) == (run_of[s["input"]], f"session-{s['input']}", f"user-{s['input']}") for s in chats)
+
+
+def test_failing_tool_in_a_pool_fails_the_run_and_frees_the_thread(client):
+    @uncoil.observe(type="tool", client=client)
+    def broken():
+        raise ValueError("no stock")
+
+    @uncoil.trace_agent(client=client, name="agent")
+    def agent(pool):
+        return pool.submit(uncoil.in_current_run(broken)).result()
+
+    with ThreadPoolExecutor(1) as pool:
+        with pytest.raises(ValueError, match="no stock"):
+            agent(pool)
+        assert pool.submit(uncoil.current_run_id).result() == "unknown"
+    tool, root = client.sent
+    assert tool["runId"] == root["runId"] and tool["parentSpanId"] == root["spanId"]
+    assert root["spanType"] == "error" and root["errorMessage"] == "no stock"
+
+
+def test_max_steps_counts_steps_in_pool_threads(client):
+    with ThreadPoolExecutor(4) as pool:
+        with pytest.raises(uncoil.StepLimitError):
+            _pool_agent(client, pool, "agent", ["q"] * 10, max_steps=4)()
+    # One step is "plan", so three searches fit.
+    assert len([s for s in client.sent if s["toolName"] == "search"]) == 3
+
+
+def test_coroutine_on_another_loop_stays_in_its_run(client):
+    @uncoil.observe(type="tool", client=client)
+    async def fetch(value):
+        await asyncio.sleep(0)
+        return value
+
+    @uncoil.trace_agent(client=client, name="agent")
+    def agent(loop):
+        return asyncio.run_coroutine_threadsafe(uncoil.in_current_run(fetch)(7), loop).result(5)
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever)
+    thread.start()
+    try:
+        assert agent(loop) == 7
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join()
+        loop.close()
+    tool, root = client.sent
+    assert tool["runId"] == root["runId"] and tool["parentSpanId"] == root["spanId"]
+
+
+def test_in_current_run_leaves_a_function_alone_outside_a_run(client):
+    def plain(): return uncoil.current_run_id()
+    assert uncoil.in_current_run(plain) is plain
+
+    # Wrapped at import time, it still belongs to whichever run calls it.
+    @uncoil.in_current_run
+    @uncoil.observe(type="tool", client=client)
+    def search(): pass
+
+    uncoil.trace_agent(client=client, name="agent")(search)()
+    assert len({s["runId"] for s in client.sent}) == 1
+
+
+def test_a_finished_call_recorded_outside_a_run_is_its_own_closed_run(client):
+    uncoil.llm_call("q", "a", "claude", 0.01, 5, client=client, input_tokens=10)
+    uncoil.tool_call("search", "q", "hits", 3, client=client)
+    llm, llm_root, tool, tool_root = client.sent
+    assert llm["runId"] == llm_root["runId"] != tool["runId"] == tool_root["runId"]
+    assert llm["parentSpanId"] == llm_root["spanId"] and "parentSpanId" not in llm_root
+    assert (llm["spanType"], llm_root["spanType"], tool_root["spanType"]) == ("llm_call", "run_end", "run_end")
+    assert (llm["costUsd"], llm_root["costUsd"], llm_root["inputTokens"], llm_root["toolName"]) == (0.01, 0, 0, "claude")
+
+
+def test_steps_sent_by_hand_outside_a_run_never_share_one(client):
+    client.ingest(spanType="llm_call", modelId="m", promptVersionId="p1", spanId="s1", costUsd=0.5)
+    client.ingest(spanType="run_end", toolName="job")
+    client.ingest(spanType="llm_call", spanId="s2", isStreamChunk=True, streamSequence=0)
+    client.ingest(spanType="llm_call", spanId="s2", isStreamChunk=True, streamSequence=1, streamFinal=True)
+    llm, llm_root, job, *pieces = client.sent
+    assert (llm["spanId"], llm["parentSpanId"], llm["promptVersionId"]) == ("s1", llm_root["spanId"], "p1")
+    assert llm_root["costUsd"] == 0 and "promptVersionId" not in llm_root
+    assert [(p["runId"], p["spanType"]) for p in pieces] == [("s2", "llm_call"), ("s2", "llm_call"), ("s2", "run_end")]
+    assert pieces[0]["parentSpanId"] == pieces[1]["parentSpanId"] == pieces[2]["spanId"] and "isStreamChunk" not in pieces[2]
+    assert len({llm["runId"], llm_root["runId"], job["runId"], "s2", "unknown"}) == 4
+
+
+def test_a_span_outside_a_run_ends_its_own_run(client):
+    @uncoil.observe(type="tool", client=client)
+    def search(query): return "hits"
+
+    with uncoil.span("converse", type="llm", input="q", client=client, model="gpt-4o-mini", input_tokens=5, output_tokens=2, metadata={"cacheReadInputTokens": 4}) as step:
+        search("docs")
+        step.set_output("hi")
+    tool, llm, root = client.sent
+    assert len({span["runId"] for span in client.sent}) == 1
+    assert (tool["parentSpanId"], llm["parentSpanId"]) == (llm["spanId"], root["spanId"]) and "parentSpanId" not in root
+    assert (llm["spanType"], root["spanType"], root["toolName"], root["input"], root["output"]) == ("llm", "run_end", "converse", "q", "hi")
+    assert (root["inputTokens"], root["outputTokens"], root["costUsd"], root["metadata"]) == (0, 0, 0, {"implicitRoot": True})
+    assert {span["traceName"] for span in client.sent} == {"converse"}
+
+    client.sent.clear()
+    search("docs")
+    assert [span["spanType"] for span in client.sent] == ["tool", "run_end"]
+
+
+def test_a_failed_span_outside_a_run_fails_its_run(client):
+    with pytest.raises(ValueError):
+        with uncoil.span("lookup", type="tool", client=client):
+            raise ValueError("boom")
+    step, root = client.sent
+    assert (step["spanType"], step["errorMessage"]) == ("tool", "boom")
+    assert (root["spanType"], root["errorType"], root["errorMessage"]) == ("error", "ValueError", "boom")
+
+
+def test_an_agent_step_outside_a_run_is_the_run_itself(client):
+    with uncoil.span("job", type="agent", client=client):
+        with uncoil.span("inner", client=client): pass
+    inner, job = client.sent
+    assert (job["spanType"], job["metadata"]["stepType"]) == ("run_end", "agent") and "parentSpanId" not in job
+    assert inner["parentSpanId"] == job["spanId"] and inner["runId"] == job["runId"]
+
+
+def test_an_error_without_a_message_is_recorded_by_its_name(client):
+    @uncoil.trace_agent(client=client)
+    def run():
+        with uncoil.span("lookup", type="tool", client=client):
+            raise TimeoutError()
+
+    with pytest.raises(TimeoutError):
+        run()
+    assert [(span["errorMessage"], span["output"]) for span in client.sent] == [("TimeoutError", "TimeoutError")] * 2
+
+
+def test_a_call_with_a_run_id_from_the_environment_joins_that_run(client, monkeypatch):
+    monkeypatch.setenv("UNCOIL_CURRENT_RUN_ID", "run-1")
+    uncoil.tool_call("search", "q", "hits", 3, client=client)
+    assert [span["runId"] for span in client.sent] == ["run-1"]

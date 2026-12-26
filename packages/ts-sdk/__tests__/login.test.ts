@@ -20,6 +20,13 @@ describe("env file helpers", () => {
   it("keeps CRLF line endings when updating an env file", () => {
     expect(upsertEnv("A=1\r\nUNCOIL_API_KEY=old\r\n", { UNCOIL_API_KEY: "new", UNCOIL_PROJECT_ID: "p1" })).toBe("A=1\r\nUNCOIL_API_KEY=new\r\nUNCOIL_PROJECT_ID=p1\r\n");
   });
+  it("keeps every line of a file that ends its lines with a bare CR", () => {
+    expect(upsertEnv("UNCOIL_API_KEY=old\rA=1\r", { UNCOIL_API_KEY: "new" })).toBe("UNCOIL_API_KEY=new\rA=1\r");
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, ".env"), upsertEnv("A=1\r", { UNCOIL_PROJECT_ID: "abc" }));
+    loadUncoilEnv(dir);
+    expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
+  });
   it("recognises ignore rules", () => {
     expect(gitignoreCovers("node_modules\n.env.local\n", ".env.local")).toBe(true);
     expect(gitignoreCovers(".env*\n", ".env.local")).toBe(true);
@@ -53,6 +60,18 @@ describe("env file helpers", () => {
     expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
     expect(process.env.UNCOIL_REGION).toBe("eu");
     delete process.env.UNCOIL_REGION;
+  });
+
+  it("reads a file saved by PowerShell or Notepad", () => {
+    const text = "UNCOIL_PROJECT_ID=abc\r\n";
+    const utf16 = Buffer.from(`\ufeff${text}`, "utf16le");
+    for (const bytes of [Buffer.from(`\ufeff${text}`), utf16, Buffer.from(utf16).swap16()]) {
+      const dir = tmp();
+      fs.writeFileSync(path.join(dir, ".env"), bytes);
+      delete process.env.UNCOIL_PROJECT_ID;
+      loadUncoilEnv(dir);
+      expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
+    }
   });
 
   it("prefers .env.local over .env, falls back to .env, and treats an empty environment value as unset", () => {
@@ -112,6 +131,21 @@ describe("login flow", () => {
     const opened: string[] = [];
     return runLogin({ cwd: dir, out: (l) => lines.push(l), sleep: async () => undefined, open: (u) => opened.push(u), ...extra }).then((result) => ({ result, lines, opened }));
   };
+
+  it("rewrites a PowerShell file as UTF-8, and keeps every other byte of a file in an unknown encoding", async () => {
+    const saved = "UNCOIL_API_KEY=uncoil_sk_live_eu_secretsecret\n";
+    const odd = Buffer.concat([Buffer.from("A=\u00e9t\u00e9 \u65e5\u672c\n"), Buffer.from("# x\u00e9 \u0092 \u0080 \u0085 end\n", "latin1")]);
+    for (const [before, after] of [
+      [Buffer.from("\ufeffUNCOIL_API_KEY=old\nA=\u00e9t\u00e9\n", "utf16le"), Buffer.from("A=\u00e9t\u00e9\n")],
+      [Buffer.concat([Buffer.from("UNCOIL_API_KEY=old\n"), odd]), odd],
+    ]) {
+      server("approved");
+      const dir = tmp();
+      fs.writeFileSync(path.join(dir, ".env.local"), before);
+      expect((await run(dir)).result.ok).toBe(true);
+      expect(fs.readFileSync(path.join(dir, ".env.local"))).toEqual(Buffer.concat([Buffer.from(saved), after, Buffer.from("UNCOIL_PROJECT_ID=proj123\n")]));
+    }
+  });
 
   it("saves the key, project and ignore rule, and never prints the key", async () => {
     server("approved");

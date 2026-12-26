@@ -63,7 +63,7 @@ export const PROGRAMS: readonly Program[] = [
     icon: ["..##........", "..##........", "...#....##..", "...#....##..", "...#.....#..", "...#....#...", "...#...#....", "...#.##.....", "...##.......", "...#........", "..yy........", "..yy........"],
     name: "Open source",
     deal: "Free Pro for the project",
-    who: "Public projects under an open-source licence, with 100 GitHub stars or more and commits in the last three months. The project itself runs an AI agent or calls a model.",
+    who: "Public projects under an open-source licence, with 25 GitHub stars or more and commits in the last three months. The project itself runs an AI agent or calls a model.",
     small: "Apply anyway. We look at each one by hand and decide case by case.",
     how: "Send the repository link and say where it uses AI. We set up the plan for one project.",
     note: "Per month, for one project.",

@@ -17,7 +17,7 @@ describe("startups programs", () => {
   it("asks open-source projects for AI use and activity, and lets small ones apply", () => {
     const oss = PROGRAMS.find((p) => p.id === "open-source")!;
     expect(oss.who).toMatch(/AI agent or calls a model/);
-    expect(oss.who).toMatch(/100 GitHub stars/);
+    expect(oss.who).toMatch(/25 GitHub stars/);
     expect(oss.who).toMatch(/last three months/);
     expect(oss.small).toMatch(/Apply anyway.*by hand/);
     const html = renderToStaticMarkup(createElement(StartupsPrograms));

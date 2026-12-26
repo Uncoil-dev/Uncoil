@@ -127,15 +127,23 @@ export const overview = query({
       return found ? { ok: found.ok, kind: found.kind, error: found.error, at: found.at } : undefined;
     };
     const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
+    // Rules that differ only in their limit share a chart.
+    const charts = new Map<string, number[]>();
+    const chartOf = ({ metric, windowMinutes, environment }: Doc<"alertRules">) => {
+      const key = `${metric} ${windowMinutes} ${environment ?? ""}`;
+      // Moments whose window was not read in full are left out. Without this moment, the last check says where the rule stands.
+      const chart = charts.get(key) ?? metricSeries(stats?.minutes ?? [], metric, windowMinutes, now, environment, { from: (stats ? completeFor(stats, metric) : 0) + lookbackMs(metric, windowMinutes) });
+      charts.set(key, chart);
+      return chart;
+    };
     return {
       now,
       canChange: roleCanChange(project, identity),
       planTier: projectPlanTier(project, now),
       quietHours: quiet ? { enabled: quiet.enabled, startMinute: quiet.startMinute, endMinute: quiet.endMinute, timezone: quiet.timezone, activeNow: inQuietHours(quiet, now) } : null,
-      rules: rules.map(({ slackUrl, webhookUrl, webhookSecret, ...rule }) => {
-        // Moments whose window was not read in full are left out. Without this moment, the last check says where the rule stands.
-        const from = stats ? completeFor(stats, rule.metric) + lookbackMs(rule.metric, rule.windowMinutes) : 0;
-        const series = metricSeries(stats?.minutes ?? [], rule.metric, rule.windowMinutes, now, rule.environment, { from });
+      rules: rules.map((saved) => {
+        const { slackUrl, webhookUrl, webhookSecret, ...rule } = saved;
+        const series = chartOf(saved);
         return {
           ...rule,
           emailTo: roleCanChange(project, identity) ? rule.emailTo : rule.emailTo.map(maskEmail),

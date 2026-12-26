@@ -86,6 +86,15 @@ export function describeBudget(name: string, level: Exclude<BudgetLevel, "ok">, 
     : `${name}: $${spent.toFixed(2)} spent ${where}, ${Math.round((spent / limitUsd) * 100)}% of the ${limitText(limitUsd)} budget.`;
 }
 
+const MAIN_SPENDER = "Most of it came from", TOP_SPENDER = "The biggest spender was";
+
+/** The part of a budget alert that names who spent the most. */
+export const describeSpender = (id: string, costUsd: number, spent: number) => `${costUsd > spent / 2 ? MAIN_SPENDER : TOP_SPENDER} ${id} ($${costUsd.toFixed(2)})`;
+
+/** A budget alert with one person's id taken out. Someone whose id only starts or ends the same is left alone. */
+export const withoutSpender = (message: string, id: string, instead: string) =>
+  [MAIN_SPENDER, TOP_SPENDER].reduce((text, lead) => text.replaceAll(` ${lead} ${id} ($`, () => ` ${lead} ${instead} ($`), message);
+
 type Totals = { runs: number; failed: number; costUsd: number };
 
 export type WeeklySummary = {

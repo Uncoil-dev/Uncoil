@@ -11,6 +11,7 @@ const mutation = vi.fn();
 const subscriptionsCancel = vi.fn();
 const subscriptionsRetrieve = vi.fn();
 const pricesRetrieve = vi.fn();
+const subscriptionsUpdate = vi.fn();
 vi.mock("@/lib/stripe", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/stripe")>();
   return {
@@ -20,6 +21,7 @@ vi.mock("@/lib/stripe", async (importOriginal) => {
       stripe.subscriptions.cancel = subscriptionsCancel as never;
       stripe.subscriptions.retrieve = subscriptionsRetrieve as never;
       stripe.prices.retrieve = pricesRetrieve as never;
+      stripe.subscriptions.update = subscriptionsUpdate as never;
       return stripe;
     },
   };
@@ -118,6 +120,22 @@ describe("stripe webhook", () => {
     await POST(signedRequest({ id: "evt_lvl", object: "event", created: 1_800_000_000, type: "customer.subscription.updated", data: { object: { id: "sub_level", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata, items: { data: [{ price: { id: "price_x", unit_amount: 1_500 } }] } } } }));
     expect(mutation).toHaveBeenCalledTimes(1);
     expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", stripeSubscriptionId: "sub_level", status: "active", level: 20_000 });
+  });
+
+  test("an AI check level paid for a project deleted here is stopped, and Stripe resends the message until that works", async () => {
+    const { POST } = await import("./route");
+    const event = { id: "evt_late", object: "event", type: "customer.subscription.updated", data: { object: { id: "sub_late", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata: { projectId: "p1", kind: "ai_checks_level" }, items: { data: [] } } } };
+    subscriptionsRetrieve.mockResolvedValue({ status: "active", cancel_at_period_end: false });
+    mutation.mockResolvedValue({ synced: false, projectDeleted: false });
+    expect((await POST(signedRequest(event))).status).toBe(200);
+    expect(subscriptionsUpdate).not.toHaveBeenCalled();
+    mutation.mockResolvedValue({ synced: false, projectDeleted: true });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    subscriptionsUpdate.mockRejectedValueOnce(new Error("stripe down"));
+    expect((await POST(signedRequest(event))).status).toBe(500);
+    error.mockRestore();
+    expect((await POST(signedRequest(event))).status).toBe(200);
+    expect(subscriptionsUpdate).toHaveBeenLastCalledWith("sub_late", { cancel_at_period_end: true }, expect.anything());
   });
 
   test("a disputed top-up payment takes all of its unused checks back", async () => {

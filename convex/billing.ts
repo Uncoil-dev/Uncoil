@@ -230,7 +230,11 @@ export const setAiCheckLevel = mutation({
     requireSyncSecret(args.syncSecret);
     if (!(AI_CHECK_LEVELS as readonly number[]).includes(args.level)) throw new Error("Unknown AI check level");
     const project = await ctx.db.get(args.projectId);
-    if (!project) return { synced: false };
+    if (!project) {
+      // Paid for just before the project was deleted: the deletion could not know about it, so the caller has to stop it.
+      const deletion = await ctx.db.query("projectDeletions").withIndex("by_deletedProjectId", (q) => q.eq("deletedProjectId", args.projectId)).first();
+      return { synced: false, projectDeleted: deletion !== null };
+    }
     const paid = args.status === "active";
     const current = project.aiCheckLevelSubscriptionId;
     if (current && current !== args.stripeSubscriptionId) {

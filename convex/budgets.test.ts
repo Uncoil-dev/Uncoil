@@ -213,6 +213,31 @@ test("names the user and the run behind the spend, with links to both", async ()
   })]);
 });
 
+test("the US email sender never gets the user behind the spend when the EU sender goes first", async () => {
+  const { t, projectId, owner } = await setup();
+  await owner.mutation(api.budgets.create, { projectId, ...budget, limitUsd: 1 });
+  const startedAt = new Date(Date.now() - 60_000).toISOString();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("sessions", { projectId, sessionId: "s-amy", endUserId: "amy@customer.example", tags: [], firstSeenAt: startedAt, lastSeenAt: startedAt, traceCount: 1, spanCount: 2, totalCostUsd: 0, latestStatus: "completed" });
+    await ctx.db.insert("agentRuns", { runId: "amy-1", sessionId: "s-amy", status: "completed", spanCount: 2, totalCostUsd: 2, startedAt, createdAt: startedAt, projectId });
+  });
+  vi.stubEnv("ERROR_EMAILS_VIA_BREVO", "1");
+  vi.stubEnv("BREVO_API_KEY", "test-brevo");
+  vi.stubEnv("RESEND_API_KEY", "test-resend");
+  const sent: { host: string; body: string }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    const host = new URL(url).host;
+    sent.push({ host, body: String(init.body) });
+    return new Response("{}", { status: host === "api.brevo.com" ? 400 : 200 });
+  }));
+  await t.action(internal.budgets.checkAll, {});
+  expect(sent.map((mail) => mail.host)).toEqual(["api.brevo.com", "api.resend.com"]);
+  expect(sent[0].body).toContain("amy@customer.example");
+  expect(sent[1].body).toContain("Most of it came from one of your users ($2.00)");
+  expect(sent[1].body).toContain("/runs/amy-1");
+  expect(sent[1].body).not.toMatch(/amy(@|%40)customer/);
+});
+
 test("budgets are private to the project and validated", async () => {
   const { projectId, owner, outsider } = await setup();
   await expect(outsider.mutation(api.budgets.create, { projectId, ...budget })).rejects.toThrow();

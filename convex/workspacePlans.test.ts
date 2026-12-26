@@ -404,3 +404,21 @@ test("saving the settings during a hold does not cut the history, and choosing f
   s.to(42);
   await expect(boss.mutation(api.projects.updateProject, { projectId: s.ids.bossOwn, retentionDays: 90 })).rejects.toThrow(/30 days/);
 });
+
+test("deleting a project the workspace owner's plan covers never stops that plan", async () => {
+  const s = await setup();
+  await s.pay(s.boss, "team");
+  const boss = s.inAcme(s.boss, "owner");
+  // Second's project also has an old plan of its own beside a plan on Second's account, so only the old one ends.
+  await s.pay(s.second, "pro");
+  await s.t.run((ctx) => ctx.db.patch(s.ids.second, { stripeSubscriptionId: "sub_old", stripeSubscriptionStatus: "active", planTier: "pro" }));
+
+  for (const [name, stops] of [["mate", []], ["second", ["sub_old"]], ["boss", []]] as const) {
+    const projectId = s.ids[name];
+    expect(await boss.query(api.projects.subscriptionsToStopOnDelete, { projectId }), name).toEqual(stops);
+    await boss.mutation(api.projects.deleteProject, { projectId, confirmationName: name, confirmationWord: "DELETE" });
+  }
+  const recorded = await s.t.run((ctx) => ctx.db.query("projectDeletions").collect());
+  expect(recorded.flatMap((one) => one.subscriptionIds)).toEqual(["sub_old"]);
+  expect(await s.ingest("bossOwn")).toEqual(["team", s.boss]);
+});

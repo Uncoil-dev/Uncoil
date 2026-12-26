@@ -219,11 +219,14 @@ export function secondsUntilNextDay(now: Date) {
   return Math.max(1, Math.ceil((next - now.getTime()) / 1000));
 }
 
-/** Rate-limit refusals (429s) one Free key may collect in ten minutes before it is paused automatically. */
-export const ABUSE_STRIKE_LIMIT = 30;
-/** Refusals a minute that never count as strikes: a client that waits out Retry-After gets a few, one per request it had in flight. */
-export const REFUSALS_BEFORE_STRIKES = 5;
-export const ABUSE_STRIKE_WINDOW_SECONDS = 600;
+/**
+ * A Free key is paused only for sending far too much for a long time. A minute counts against it when more than this many calls
+ * were refused in it, and it counts once however many more follow, so one burst of parallel steps is one bad minute at most.
+ */
+export const ABUSE_REFUSALS_PER_MINUTE = 300;
+/** Bad minutes within the window below that pause the key. */
+export const ABUSE_BAD_MINUTES = 10;
+export const ABUSE_WINDOW_SECONDS = 900;
 
 /** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */
 export const FREE_AI_CHECKS_PER_DAY = 50;

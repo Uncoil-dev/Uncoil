@@ -200,7 +200,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
       </section>
 
       <section aria-labelledby="settings-privacy" className={`${card} space-y-5 p-5`}>
-        <SectionHeading id="settings-privacy" title="Privacy & retention">Sensitive payloads are scrubbed before they leave the ingest boundary.</SectionHeading>
+        <SectionHeading id="settings-privacy" title="Privacy & retention">Sensitive values in inputs and outputs are masked before they are stored.</SectionHeading>
         <label className="flex items-center gap-3 font-mono text-[11px] uppercase text-[#E6E9EE]">
           <input type="checkbox" checked={redactionEnabled} onChange={(e) => setRedactionEnabled(e.target.checked)} className="size-4 accent-[#F4D44D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F4D44D]" />
           Redact sensitive values on ingest

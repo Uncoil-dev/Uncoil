@@ -5,6 +5,7 @@ import sys
 import warnings
 from typing import Any, List
 
+from . import _client
 from .integrations import _inside_wrapped, _traced_call, _traced_stream_helper
 
 # (provider, module, class, methods) - the provider SDKs stay optional; missing ones are skipped.
@@ -37,6 +38,14 @@ def _inside_langchain():
     return False
 
 
+def _agents_model_report(options):
+    """When a model of the OpenAI Agents SDK makes this call and a processor of ours records it for the same client: the function
+    that gives the processor what only the call shows. The run's guard hears of the call from us, because we know its input
+    before it starts and can refuse it."""
+    agents = sys.modules.get(f"{__package__}.openai_agents")
+    return agents.report_for_this_model_call(_client(options.get("client"))) if agents else None
+
+
 def _inside_langchain_run():
     """True in code that LangChain runs, such as a graph node. Before 0.9.0 the app's own model calls there were not recorded."""
     if _langchain_handler is None or not _langchain_handler.enabled:
@@ -56,6 +65,9 @@ def _patch(provider, module, cls, base, method, options):
         if _inside_wrapped.get() or _inside_langchain():
             return original(self, *args, **kwargs)
         hold = (module, method) in _NEW_PATHS or _inside_langchain_run()
+        report = _agents_model_report(options)
+        if report:
+            return _traced_call(provider, path, functools.partial(original, self), args, kwargs, options, resource=self, hold=hold, report=report)
         if provider == "openai" and method == "stream":
             return _traced_stream_helper(provider, path, self, original, args, kwargs, options, hold=hold)
         return _traced_call(provider, path, functools.partial(original, self), args, kwargs, options, resource=self, hold=hold)

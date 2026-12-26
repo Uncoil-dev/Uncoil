@@ -1,7 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
-import { extractImages, hideImageData, IMAGE_NOTE, withoutImage } from "./images";
-import { mapToolArguments, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
+import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
 import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
@@ -274,17 +274,31 @@ export function currentSpanId() {
 
 export const MAX_PAYLOAD_CHARS = 10_000;
 export const MAX_STACK_TRACE_CHARS = 4_000;
+const LONG_WORD = String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{11,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8})([A-Za-z0-9_-]*?)`;
 const SECRET_PATTERNS: RegExp[] = [
   // The user name and password in an address, such as postgres://user:password@host.
   /(?<=:\/\/)[^\s/@:"'\\]{0,200}:[^\s/@"'\\]{1,300}(?=@)/g,
   /\bbearer\s+[a-z0-9._~+/=-]{12,}/gi,
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  // It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
+  new RegExp(LONG_WORD + String.raw`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
   // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
   /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])/g,
 ];
+/**
+ * The patterns with MORE in their name look again for values that stand right after something else. Text is mostly masked as JSON, where a
+ * line break is written as a backslash and an "n", and a letter can be "\u" and four digits: those are not part of the value after them.
+ */
+const START = String.raw`(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))`;
+const END = String.raw`(?![A-Za-z0-9_])`;
+const MORE_SECRET_PATTERNS: RegExp[] = [
+  new RegExp(START + String.raw`bearer\s+[a-z0-9._~+/=-]{12,}`, "gi"),
+  new RegExp(START + String.raw`(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}`, "g"),
+  new RegExp(LONG_WORD + START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
+];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
-const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\?["']?\s*[:=]\s*(?:\\?["'])?)(?:\\(?!["'])|[^\s"',}\\]){6,}/gi;
+const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,}/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
 
 const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMessage: 'user', SystemMessage: 'system', ToolMessage: 'tool', FunctionMessage: 'tool' };
@@ -339,8 +353,11 @@ function payload(value: unknown): string {
   else {
     try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = hideImageData(String(value)); }
   }
-  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
+  // Without a group the second argument is the position of the match, a number.
+  const hide = (_match: string, kept: unknown) => (typeof kept === "string" ? kept : "") + "[redacted]";
+  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
   text = text.replace(SECRET_FIELD, '$1[redacted]');
+  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 
@@ -379,6 +396,12 @@ function trailingEnd(text: string, chars: string): number {
 }
 
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
+// These run beside the ones above and hide more. See START.
+const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})` + END, "g");
+const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
+/** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
+const CARD_GROUPS = new RegExp(START + String.raw`(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})` + END, "g");
 
 /** Card-number check, so long ids and timestamps are left alone. */
 function passesLuhn(digits: string): boolean {
@@ -396,7 +419,6 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   const replacement = options?.replacement ?? "[redacted]";
   const patterns: RegExp[] = [];
   const maskPii = options?.pii !== false;
-  if (maskPii) patterns.push(...PII_PATTERNS);
   if (!options) options = {};
   for (const pattern of options.patterns ?? []) {
     if (typeof pattern === "string") {
@@ -404,14 +426,18 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
     } else patterns.push(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`));
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
+  const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
   return (text: string) => {
     if (maskPii) {
-      text = redactNumericParts(text, (part) => part
-        .replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; }));
-      text = text.replace(PII_PATTERNS[0], replacement);
+      text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
+      // The email rules are slow on a long word, such as an encoded file.
+      if (text.includes("@")) text = text.replace(PII_PATTERNS[0], replacement);
       text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
+      if (text.includes("@")) text = text.replace(MORE_EMAILS, replacement);
+      text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
+      text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
     }
-    for (const pattern of patterns.slice(maskPii ? PII_PATTERNS.length : 0)) text = text.replace(pattern, replacement);
+    for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options.fn(text) : text;
   };
 }
@@ -606,7 +632,10 @@ export class UncoilClient {
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
-    if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
+    // With a key from elsewhere, the project and address in the file may belong to another key, so only
+    // UNCOIL_CAPTURE_CONTENT=false is taken from it.
+    const hasKey = Boolean(config.apiKey || readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY'));
+    if (cwd) loadUncoilEnv(cwd, undefined, hasKey);
     const enabled = resolveEnabled(config.enabled);
     this.disabled = !enabled;
     // A disabled client behaves like one without a key: every send path already returns early.
@@ -682,7 +711,7 @@ export class UncoilClient {
           const { spans, release } = spool.takeAbandoned();
           if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
           // send() writes each span to this client's spool first, so the old files can go once the loop ends.
-          for (const saved of spans) this.send(saved as unknown as SpanData & { spanId: string });
+          for (const saved of spans) this.send(this.allowed(saved as unknown as SpanData & { spanId: string }, true));
           release();
         } catch {
           // Replay is best effort and must never throw into the app.
@@ -691,9 +720,49 @@ export class UncoilClient {
     }
   }
 
-  private clean(value: unknown) {
-    const text = payload(value);
-    return this.redactor && text ? this.redactor(text) : text;
+  /** Text cleaned of secrets, cut to size and passed through the caller's own redaction. `cleaned` text skips the first two. */
+  private mask(value: unknown, cleaned = false): string {
+    const text = cleaned && typeof value === 'string' ? value : payload(value);
+    const masked = this.redactor && text ? this.redactor(text) : text;
+    if (typeof masked !== 'string') {
+      // An async function: its promise is not used, and nobody else would handle its rejection, which ends the process.
+      Promise.resolve(masked).catch(() => {});
+      throw new TypeError("redact did not return a string");
+    }
+    return masked;
+  }
+
+  private reportRedactFailed(error: unknown, what: "span" | "feedback") {
+    this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this ${what} was sent without its content.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+  }
+
+  /**
+   * The step as the settings in force allow it to be sent. New steps go through here, and so do `saved` ones, which an earlier
+   * run left on disk: that run may have had other settings. Their text was cleaned and cut to size then.
+   */
+  private allowed<T extends SpanData>(span: T, saved = false): T {
+    if (!this.captureContent) return stripSpanContent(span);
+    const mask = (value: unknown) => this.mask(value, saved);
+    try {
+      const scan = extractImages(span.input, { keep: this.captureImages });
+      const given = Array.isArray(span.attachments) ? span.attachments : [];
+      const attachments = [...(this.captureImages ? given : given.map(withoutImageData)), ...scan.images];
+      const toolCalls = span.metadata?.toolCalls;
+      return {
+        ...span,
+        ...(attachments.length ? { attachments } : {}),
+        // Written by the model, like the output, so they are cleaned like it. A long list was saved as one text.
+        ...(toolCalls ? { metadata: { ...span.metadata, toolCalls: Array.isArray(toolCalls) ? mapToolArguments(toolCalls, mask) : mask(toolCalls) } } : {}),
+        input: mask(scan.value),
+        output: mask(span.output),
+        errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
+        stackTrace: span.stackTrace === undefined ? undefined : mask(span.stackTrace),
+      };
+    } catch (error) {
+      // A failing redaction hook must not break the caller's agent or let unredacted text through.
+      this.reportRedactFailed(error, "span");
+      return stripSpanContent(span);
+    }
   }
 
   /** One line to the console when `debug` is on; never prints span content. */
@@ -823,38 +892,28 @@ export class UncoilClient {
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
-    const imageScan = this.captureContent ? extractImages(data.input, { keep: this.captureImages }) : undefined;
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
     if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
-    const given = (Array.isArray(data.attachments) ? data.attachments : []).map((item) => (this.captureImages || !item || typeof item !== "object" || !("data" in item) ? item : { ...item, data: undefined, omitted: "disabled" }));
     const metadata: Record<string, unknown> = { ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) };
-    // Written by the model, like the output, so they are cleaned like it.
-    if (this.captureContent && Array.isArray(metadata.toolCalls)) metadata.toolCalls = mapToolArguments(metadata.toolCalls, (args) => this.clean(args));
-    const attachments = [...given, ...(imageScan?.images ?? [])];
-    const built = {
+    const span = this.allowed({
       ...data,
-      ...(attachments.length ? { attachments } : {}),
       spanId,
       runId: data.runId || currentRunId(),
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
       ...(badCost ? { costUsd: undefined } : {}),
-      metadata: capMetadata(metadata),
-      input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
-      output: this.captureContent ? this.clean(data.output) : '',
-      errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
-      ...(typeof data.stackTrace === 'string' ? { stackTrace: hideImageData(data.stackTrace) } : {}),
+      metadata,
       release: data.release ?? this.release,
       environment: data.environment ?? this.environment,
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
       tags: this.limitTags(data.tags ?? this.tags),
-    };
-    const span = this.captureContent ? built : stripSpanContent(built);
-    this.send(span);
+    });
+    // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
+    this.send({ ...span, metadata: capMetadata(span.metadata ?? {}) });
   }
 
   private async ingestAlone(data: SpanData) {
@@ -1023,8 +1082,15 @@ export class UncoilClient {
     return false;
   }
 
-  private feedbackBody<T extends object>(body: T): T {
-    return this.captureContent ? body : stripFeedbackContent(body);
+  /** The feedback or score as the settings in force allow it to be sent. */
+  private feedbackBody(body: Record<string, unknown>): Record<string, unknown> {
+    if (!this.captureContent) return stripFeedbackContent(body);
+    try {
+      return maskFeedbackContent(body, (text) => this.mask(text));
+    } catch (error) {
+      this.reportRedactFailed(error, "feedback");
+      return stripFeedbackContent(body);
+    }
   }
 
   /** Feedback needs a project id; say so once instead of silently dropping it. */

@@ -155,6 +155,17 @@ test("viewers and annotators are never given a public link, and are told so", as
   expect(await t.query(api.sharedTraces.canManage, { projectId })).toBe(false);
 });
 
+test("a link shows step names only when it was made with them", async () => {
+  const { t, owner, projectId } = await setup();
+  const names = async (extra: { showNames?: boolean }) => {
+    await owner.mutation(api.sharedTraces.revoke, { projectId, runId: "run-1" });
+    const { token } = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1", ...extra });
+    return (await t.query(api.sharedTraces.resolve, { token }))?.showNames;
+  };
+  expect(await names({})).toBe(false);
+  expect(await names({ showNames: true })).toBe(true);
+});
+
 test("turning off one link is written to the audit log once", async () => {
   const { t, owner, projectId } = await setup();
   await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1" });

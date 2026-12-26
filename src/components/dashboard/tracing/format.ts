@@ -694,11 +694,14 @@ export function editorRunUrl(href: string, runId: string, stepId?: string | null
 
 type JsonSpan = { createdAt: string; input?: string; output?: string; metadata?: string };
 
-/** Pretty JSON of a whole trace: the run summary and its spans in start order, with payloads parsed. */
-export function traceJson<T extends JsonSpan>(runId: string, summary: unknown, spans: T[]) {
+/**
+ * Pretty JSON of a whole trace: the run summary and its spans in start order, with payloads parsed. The list's
+ * shortened input and output are left out, because the spans hold the full text.
+ */
+export function traceJson<T extends JsonSpan>(runId: string, summary: object | null | undefined, spans: T[]) {
   const ordered = [...spans].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || 0);
   return JSON.stringify({
-    runId, summary: summary ?? null,
+    runId, summary: summary ? { ...summary, inputPreview: undefined, outputPreview: undefined } : null,
     spans: ordered.map((span) => ({ ...span, input: parsePayload(span.input), output: parsePayload(span.output), metadata: parsePayload(span.metadata) })),
   }, null, 2);
 }

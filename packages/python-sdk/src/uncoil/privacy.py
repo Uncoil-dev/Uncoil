@@ -6,7 +6,7 @@ prompts, answers, tool inputs and outputs, error messages, stack traces and feed
 import errno
 import os
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 _FALSE_VALUES = {"false", "0", "no", "off"}
 _TRUE_VALUES = {"true", "1", "yes", "on"}
@@ -47,6 +47,11 @@ def resolve_enabled(option: Optional[bool] = None) -> bool:
     return (os.environ.get("UNCOIL_DISABLED") or "").strip().lower() not in _TRUE_VALUES
 
 
+def turns_content_off(name: str, value: str) -> bool:
+    """Whether this setting keeps message content from being sent."""
+    return name == "UNCOIL_CAPTURE_CONTENT" and value.strip().lower() in _FALSE_VALUES
+
+
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,40}$")
 
 
@@ -76,10 +81,15 @@ def with_error_code(metadata: Optional[Dict[str, Any]], error: BaseException) ->
 
 
 def _without_arguments(metadata: Dict[str, Any]) -> Dict[str, Any]:
-    """The arguments of a tool call are model-written content, the names are not."""
+    """Of a tool call only the id, name and type are kept: the rest is model-written content, under whatever key a provider puts it.
+    Anything but a list of calls may hold that content too, so it goes whole."""
     calls = metadata.get("toolCalls")
-    if not isinstance(calls, (list, tuple)): return metadata
-    return {**metadata, "toolCalls": [{key: value for key, value in call.items() if key != "arguments"} if isinstance(call, dict) else call for call in calls]}
+    if not isinstance(calls, (list, tuple)): return {key: value for key, value in metadata.items() if key != "toolCalls"}
+    return {**metadata, "toolCalls": [{key: call[key] for key in ("id", "name", "type") if isinstance(call.get(key), str)} for call in calls if isinstance(call, dict)]}
+
+
+# The shape of a class name. An error can carry any text as its name.
+_ERROR_NAME = re.compile(r"[^\W\d][\w.:$-]{0,99}")
 
 
 def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
@@ -87,6 +97,8 @@ def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
     stripped = {key: value for key, value in span.items() if key not in ("errorMessage", "stackTrace", "attachments")}
     stripped["input"] = ""
     stripped["output"] = ""
+    if "errorType" in stripped and not _ERROR_NAME.fullmatch(str(stripped["errorType"])):
+        stripped["errorType"] = "Error"
     stripped["metadata"] = _without_arguments({**(span.get("metadata") or {}), "contentRecorded": False})
     return stripped
 
@@ -109,14 +121,30 @@ def hold_back(span: Dict[str, Any], parts: Any) -> Dict[str, Any]:
 
 
 _FEEDBACK_KEYS = ("projectId", "traceId", "spanId", "kind", "name", "value", "dataType", "endUserId", "dedupeKey")
+_NOT_RECORDED = "[not recorded]"
+
+
+def mask_feedback_content(payload: Dict[str, Any], mask: Callable[[str], str]) -> Dict[str, Any]:
+    """The feedback with ``mask`` applied to its text. A category is a name the caller picked, so it stays as it is."""
+    masked = dict(payload)
+    for key in ("value", "reason", "comment"):
+        text = masked.get(key)
+        if not isinstance(text, str) or (key == "value" and masked.get("dataType") == "categorical"):
+            continue
+        masked[key] = mask(text)
+        # The server refuses an empty value, which would lose the feedback.
+        if key == "value" and text and not masked[key]:
+            masked[key] = _NOT_RECORDED
+    return masked
 
 
 def strip_feedback_content(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Keep only the known content-free feedback fields, so any text field added later is left out by default.
 
-    A string value is replaced unless the score is categorical, because only categories are content-free.
+    A value that is not a number or a yes or no is replaced unless the score is categorical, because only categories are content-free.
     """
     stripped = {key: payload[key] for key in _FEEDBACK_KEYS if key in payload}
-    if isinstance(stripped.get("value"), str) and stripped.get("dataType") != "categorical":
-        stripped["value"] = "[not recorded]"
+    value = stripped.get("value")
+    if value is not None and not isinstance(value, (bool, int, float)) and not (isinstance(value, str) and stripped.get("dataType") == "categorical"):
+        stripped["value"] = _NOT_RECORDED
     return stripped

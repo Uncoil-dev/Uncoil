@@ -81,8 +81,9 @@ export const create = mutation({
     expiresInDays: v.optional(v.number()),
     hideContent: v.optional(v.boolean()),
     hideCost: v.optional(v.boolean()),
+    showNames: v.optional(v.boolean()),
   },
-  handler: async (ctx, { projectId, runId, expiresInDays, hideContent, hideCost }) => {
+  handler: async (ctx, { projectId, runId, expiresInDays, hideContent, hideCost, showNames }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(projectId);
@@ -117,6 +118,7 @@ export const create = mutation({
       ...(expiresInDays !== undefined ? { expiresAt: now + expiresInDays * DAY_MS } : {}),
       ...(hideContent ? { hideContent: true } : {}),
       ...(hideCost ? { hideCost: true } : {}),
+      ...(showNames ? { showNames: true } : {}),
     });
     await ctx.db.insert("auditLogs", {
       projectId,
@@ -223,6 +225,7 @@ export const resolve = query({
       expiresAt: link.expiresAt ?? null,
       hideContent: link.hideContent === true,
       hideCost,
+      showNames: link.showNames === true,
     };
   },
 });

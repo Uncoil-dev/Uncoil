@@ -1,6 +1,6 @@
 import { after, type NextRequest } from "next/server";
 import { recordKeyUse } from "@/lib/api-key-last-used";
-import { keyAccessError } from "@/lib/api-key-auth";
+import { keyAccessError, pausedKeyResponse } from "@/lib/api-key-auth";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -9,7 +9,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactCredentialShapes, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactErrorText, redactPayload, redactRecord } from "@/lib/redaction";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, shareRunCost } from "@/lib/redis-cache";
@@ -116,13 +116,8 @@ async function handlePost(request: NextRequest) {
   );
 
   if (!project) {
-    const paused = await convex.query(api.projects.isApiKeyPaused, { apiKeyHash: hashApiKey(apiKey) }).catch(() => false);
-    if (paused) {
-      return Response.json(
-        { error: "This API key was paused after repeated rate-limit errors. Create a new key on the API keys page.", code: "key_paused" },
-        { status: 403 },
-      );
-    }
+    const paused = await pausedKeyResponse(apiKeyHash);
+    if (paused) return paused;
     return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
@@ -130,7 +125,7 @@ async function handlePost(request: NextRequest) {
   if (denied) return denied;
 
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
-  let quota;
+  let quota: { allowed: boolean; remaining: number; retryAfterSeconds: number };
   try {
     quota = await consumeRateLimit(`ingest:${project._id}`, 1, ingestLimit, 60);
   } catch (error) {
@@ -199,21 +194,22 @@ async function handlePost(request: NextRequest) {
     return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
-  const cleanError = (text: string) => redactionEnabled && redactionRules.includes("api_key") ? redactCredentialShapes(text) : text;
+  const encoded = encodedLimit();
+  const cleanError = (text: string) => redactionEnabled && redactionRules.includes("api_key") ? redactErrorText(text, encoded) : text;
   const spanEvent: SpanEvent = {
         spanId: payload.spanId,
         runId: payload.runId,
         projectId: projectDocId,
         projectDocId,
         spanType: payload.spanType,
-        input: redactionEnabled ? redactPayload(payload.input, redactionRules) : jsonString(payload.input),
-        output: redactionEnabled ? redactPayload(payload.output, redactionRules) : jsonString(payload.output),
-        attachments: redactionEnabled ? redactPayload(payload.attachments ?? [], redactionRules) : jsonString(payload.attachments ?? []),
+        input: redactionEnabled ? redactPayload(payload.input, redactionRules, encoded) : jsonString(payload.input),
+        output: redactionEnabled ? redactPayload(payload.output, redactionRules, encoded) : jsonString(payload.output),
+        attachments: redactionEnabled ? redactPayload(payload.attachments ?? [], redactionRules, encoded) : jsonString(payload.attachments ?? []),
         latencyMs: payload.latencyMs,
         costUsd: payload.costUsd ?? 0,
         modelId: payload.modelId ?? "",
         toolName: payload.toolName ?? "",
-        metadata: redactionEnabled ? redactRecord(payload.metadata ?? {}, redactionRules) : payload.metadata ?? {},
+        metadata: redactionEnabled ? redactRecord(payload.metadata ?? {}, redactionRules, 0, encoded) : payload.metadata ?? {},
         parentSpanId: payload.parentSpanId ?? "",
         sessionId: payload.sessionId ?? "",
         endUserId: payload.endUserId ?? "",

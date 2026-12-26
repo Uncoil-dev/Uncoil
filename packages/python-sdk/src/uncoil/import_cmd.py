@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .doctor import REGION_HOSTS, _key_region
+from .privacy import resolve_capture_content, strip_span_content
 
 Row = Dict[str, Any]
 
@@ -351,6 +352,9 @@ def _post(url: str, key: str, body: Any, timeout: int) -> int:
 
 def run_otlp_import(path: str, api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
     """Reads an OTLP/JSON traces file and posts it to /api/otel in batches of 100 spans. Protobuf files are not supported."""
+    # These files are sent as they are, and any attribute can hold a prompt or an answer.
+    if not resolve_capture_content():
+        raise ValueError("UNCOIL_CAPTURE_CONTENT is off, and an OTLP file cannot be sent without its text, so nothing was sent. To import it with its text, set UNCOIL_CAPTURE_CONTENT=true for this one command.")
     try:
         with open(path, encoding="utf-8-sig") as handle:
             doc = json.loads(handle.read())
@@ -387,8 +391,9 @@ def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] =
     if dry_run:
         return summary
     key, target = _key_and_host(api_key, region, host)
+    captures_content = resolve_capture_content()
     for span in spans:
-        status = _post(f"{target}/api/ingest", key, _with_required_fields(span), 15)
+        status = _post(f"{target}/api/ingest", key, _with_required_fields(span if captures_content else strip_span_content(span)), 15)
         if 200 <= status < 300:
             summary["sent"] += 1
             continue
@@ -424,9 +429,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.format not in ("gateway-json", "portkey-json", "langfuse-json", "langsmith-json", "usage-csv", "otlp-json"):
         print(f"--format {args.format} is not supported. Use gateway-json, portkey-json, langfuse-json, langsmith-json, usage-csv or otlp-json.", file=sys.stderr)
         return 2
-    if not args.key:
-        from . import load_uncoil_env
-        load_uncoil_env()
+    from . import load_uncoil_env
+    load_uncoil_env(only_content_off=bool(args.key))
     try:
         if args.format == "otlp-json":
             summary = run_otlp_import(args.file, args.key, args.region, args.host, args.dry_run)

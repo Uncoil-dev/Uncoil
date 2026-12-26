@@ -203,6 +203,28 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
     assert os.listdir(tmp_path) == []
 
 
+@pytest.mark.parametrize("settings, sends_text", [({"capture_content": False}, False), ({"redact": {"patterns": ["SECRETTEXT"]}}, False), ({}, True)])
+def test_spans_left_on_disk_follow_the_settings_of_the_run_that_sends_them(ingest_server, tmp_path, settings, sends_text):
+    host, received, rejected, _ = ingest_server
+    text = "SECRETTEXT of bob@example.com"
+    cut = "y" * 10_000 + "\u2026 [truncated 50 chars]"
+    from uncoil.spool import Spool
+    prefix = Spool.create(KEY, str(tmp_path)).prefix
+    with open(tmp_path / f"{prefix}.999999999.1-0.jsonl", "w", encoding="utf-8") as handle:
+        # A list of tool calls that was too long to send was saved as one text.
+        for calls in ([{"name": "search", "arguments": text}], json.dumps([{"name": "search", "arguments": text}])):
+            handle.write(json.dumps({"spanId": f"s-{type(calls).__name__}", "runId": "r1", "spanType": "llm_call", "createdAt": "2026-01-01T00:00:00Z", "latencyMs": 1, "inputTokens": 7,
+                                     "input": text, "output": cut, "errorMessage": text, "stackTrace": text, "metadata": {"toolCalls": calls},
+                                     "attachments": [{"type": "image", "mediaType": "image/png", "data": "SECRETIMAGE"}]}) + "\n")
+    client = UncoilClient(api_key=KEY, host=host, spool=str(tmp_path), **settings)
+    assert client.flush(10)
+    assert rejected == [] and [s["inputTokens"] for s in received] == [7, 7]
+    bodies = [json.dumps(s) for s in received]
+    assert not any("SECRETIMAGE" in body or "bob@example" in body for body in bodies)  # pictures are off and emails are masked by default
+    assert [("SECRETTEXT" in body) for body in bodies] == [sends_text] * 2
+    if sends_text: assert received[0]["output"] == cut  # cut once, not again
+
+
 @pytest.mark.parametrize("env, spool, files", [
     (None, None, 0), ("maybe", None, 0), ("off", None, 0), ("on", False, 0), ("on", " off ", 0), ("on", " ", 0),
     ("on", None, 1), (None, True, 1), (None, "true", 1),

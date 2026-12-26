@@ -555,7 +555,7 @@ export type TraceListRow = {
   tags: string[]; inputPreview: string; outputPreview: string;
 };
 
-const ERROR_TOOL = `if(toolName != '', toolName, modelId)`;
+export const ERROR_TOOL = `if(toolName != '', toolName, modelId)`;
 // The first 120 characters of the error message with the parts that change between occurrences (urls, emails, ids,
 // paths, quoted values, long tokens, numbers) replaced, so similar failures group together. Regexes avoid backslashes
 // so they read the same in JS and ClickHouse literals.
@@ -626,7 +626,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
 // A trace whose last span is more than 5 minutes old is finished even without a run_end span, so SDK runs that never send
 // one do not show as "running" forever. The SDK setup check and the onboarding connection test send one step and no run_end,
 // so they count as finished at once instead of showing as a run in progress for their first five minutes.
-const FINISHED_EXPR = `(startsWith(runId, 'doctor_') OR startsWith(runId, 'onboarding-') OR max(createdAt) < now() - INTERVAL 5 MINUTE OR countIf(spanType = 'run_end') > 0 OR countIf(parentSpanId = '' AND ${IS_ERROR}) > 0 OR argMaxIf(lower(JSONExtractString(metadata, 'status')), createdAt, parentSpanId = '' AND JSONExtractString(metadata, 'status') != '') NOT IN ('', 'running', 'pending', 'queued', 'in_progress', 'started'))`;
+export const FINISHED_EXPR = `(startsWith(runId, 'doctor_') OR startsWith(runId, 'onboarding-') OR max(createdAt) < now() - INTERVAL 5 MINUTE OR countIf(spanType = 'run_end') > 0 OR countIf(parentSpanId = '' AND ${IS_ERROR}) > 0 OR argMaxIf(lower(JSONExtractString(metadata, 'status')), createdAt, parentSpanId = '' AND JSONExtractString(metadata, 'status') != '') NOT IN ('', 'running', 'pending', 'queued', 'in_progress', 'started'))`;
 
 /** Run ids of every trace matching the filters, for queries that aggregate steps instead of traces. */
 function matchingRunIds(where: string, having: string) {

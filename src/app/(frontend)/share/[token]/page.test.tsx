@@ -57,6 +57,10 @@ test("prices the agent talked about stay on a link that hides cost", async () =>
 
 test("a step name is cleaned of secrets, and left out when the link hides text", async () => {
   services.rows = [row({ traceName: "mail lena@example.com" }), row({ traceName: "caller", input: "Hello" })];
+  // Made before the page showed names: it stays as it was when it was shared.
+  expect(await sent()).not.toMatch(/mail |"label":"caller"/);
+
+  services.shared = { ...services.shared, showNames: true };
   expect(await sent()).not.toContain("lena@example.com");
   expect(await sent()).toContain("mail ");
 

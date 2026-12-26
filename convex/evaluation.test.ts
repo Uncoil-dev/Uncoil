@@ -215,6 +215,61 @@ describe("API feedback sent before its run is stored", () => {
   });
 });
 
+describe("text in API feedback", () => {
+  beforeEach(() => vi.stubEnv("EVALUATION_INTERNAL_SECRET", "s3cret"));
+  afterEach(() => vi.unstubAllEnvs());
+  const key = `sk-proj-${"Ab1".repeat(12)}`;
+  const text = `Ask ann@corp.example, key ${key}`;
+  const send = async (settings: Partial<Doc<"projects">>, feedback: { value: string | number | boolean; dataType?: "categorical"; comment?: string }, stored = true) => {
+    const { t, projectId } = await setup();
+    await t.run((ctx) => ctx.db.patch(projectId, settings));
+    if (stored) await seedRun(t, projectId, "run");
+    await t.mutation(api.evaluationEngine.recordApiFeedback, { projectId, internalSecret: "s3cret", traceId: "run", kind: "text", reason: feedback.comment, ...feedback, dataType: feedback.dataType ?? (typeof feedback.value === "string" ? "text" : typeof feedback.value === "number" ? "numeric" : "boolean") });
+    return t.run(async (ctx) => ({
+      feedback: await ctx.db.query("evaluationFeedback").unique(),
+      score: await ctx.db.query("scores").unique(),
+      waiting: JSON.stringify(await ctx.db.system.query("_scheduled_functions").collect()),
+    }));
+  };
+
+  test.each<[string, Partial<Doc<"projects">>, string]>([
+    ["by default", {}, "Ask [REDACTED_EMAIL], key [REDACTED_API_KEY]"],
+    ["only the email rule", { redactionRules: ["email"] }, `Ask [REDACTED_EMAIL], key ${key}`],
+    ["only the phone rule, which is not used for comments", { redactionRules: ["phone"] }, text],
+    ["hiding off", { redactionEnabled: false }, text],
+  ])("follows the hiding settings of the project: %s", async (_name, settings, expected) => {
+    const { feedback, score } = await send(settings, { value: text, comment: text });
+    expect(feedback).toMatchObject({ value: expected, reason: expected, comment: expected });
+    expect(score).toMatchObject({ value: expected, comment: expected });
+  });
+
+  test("is hidden before it waits for its run", async () => {
+    const { feedback, waiting } = await send({}, { value: text, comment: text }, false);
+    expect(feedback).toBeNull();
+    expect(waiting).toContain("[REDACTED_EMAIL]");
+    expect(waiting).not.toMatch(/ann@corp|sk-proj/);
+  });
+
+  test("that already waited is hidden when it is saved", async () => {
+    const { t, projectId } = await setup();
+    await seedRun(t, projectId, "run");
+    await t.mutation(internal.evaluationEngine.saveEarlyFeedback, { feedback: { projectId, traceId: "run", kind: "text", value: text, comment: text }, sentAt: Date.now(), attempt: 0, shard: 0 });
+    const hidden = "Ask [REDACTED_EMAIL], key [REDACTED_API_KEY]";
+    expect(await t.run((ctx) => ctx.db.query("evaluationFeedback").unique())).toMatchObject({ value: hidden, comment: hidden });
+  });
+
+  test.each([
+    { value: 4.5, comment: "Wrong total: 1,204.50 instead of 1,240.50 (5 of 9 rows)" },
+    { value: false, comment: "Took 45 seconds on 24.12.2026, invoice 20261225-0042 over 1 250 000 NOK" },
+    { value: "Helt feil svar \u{1F44E}" },
+    { value: "team@corp.example", dataType: "categorical" as const },
+  ])("stays as sent when there is nothing to hide, and so does a category (%j)", async (sent) => {
+    const { feedback, score } = await send({}, sent);
+    expect(feedback).toMatchObject({ value: sent.value, ...(sent.comment ? { reason: sent.comment, comment: sent.comment } : {}) });
+    expect(score).toMatchObject({ value: sent.value, dataType: sent.dataType ?? { number: "numeric", boolean: "boolean", string: "text" }[typeof sent.value as string] });
+  });
+});
+
 test("dashboard feedback rejects values that do not fit the feedback kind", async () => {
   const { t, owner, projectId } = await setup();
   await seedRun(t, projectId, "t1");

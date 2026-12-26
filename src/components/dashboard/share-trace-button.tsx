@@ -86,7 +86,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
     setBusy(true);
     setError("");
     try {
-      const made = await create({ ...args, ...(expiry ? { expiresInDays: Number(expiry) } : {}), ...(hideContent ? { hideContent: true } : {}), ...(hideCost ? { hideCost: true } : {}) });
+      const made = await create({ ...args, showNames: true, ...(expiry ? { expiresInDays: Number(expiry) } : {}), ...(hideContent ? { hideContent: true } : {}), ...(hideCost ? { hideCost: true } : {}) });
       if (made.showsMore) setError("This run already has a link that shows more than you chose. Turn it off first, then make a new one.");
       else await copy(`${window.location.origin}/share/${made.token}`);
     } catch (err) { fail(err); }

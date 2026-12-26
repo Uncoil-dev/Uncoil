@@ -9,6 +9,7 @@ import { api } from "convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { PixelFace } from "@/components/dashboard/pixel-face";
+import { NewWorkspaceForm } from "@/components/dashboard/workspace-switcher";
 import { UsageTab } from "@/components/dashboard/account/usage-tab";
 import { cn } from "@/lib/utils";
 
@@ -182,6 +183,9 @@ function Profile() {
             </Link>
           ))}
         </nav>
+        <Panel title="New workspace" text="A shared place for a client or team, with its own projects and members.">
+          <NewWorkspaceForm />
+        </Panel>
       </div>
     </div>
   );

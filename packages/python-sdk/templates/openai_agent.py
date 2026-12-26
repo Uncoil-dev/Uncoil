@@ -14,7 +14,7 @@ tools = uncoil.trace_tools({"get_weather": lambda city: f"Sunny in {city}"})
 def main():
     weather = tools["get_weather"]("Oslo")
     reply = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
         messages=[{"role": "user", "content": f"Say this nicely: {weather}"}],
     )
     print(reply.choices[0].message.content)

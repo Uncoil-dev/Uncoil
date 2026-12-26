@@ -1,6 +1,6 @@
 import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
-import { internalMutation, mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { requireServer } from "./serverAuth";
@@ -111,7 +111,7 @@ export async function recordAlert(
     const refailed =
       run?.status === "failed" && run.failureCheck !== undefined && run.failureCheck !== duplicate.failureCheck;
     if (!refailed || duplicate.state === "muted") return { alertId: duplicate._id, created: false };
-    await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt });
+    await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt, message: args.message });
     await scheduleFailedRunDelivery(ctx, duplicate._id, run.failureCheck, failingStep);
     return { alertId: duplicate._id, created: false };
   }
@@ -126,19 +126,6 @@ export async function recordAlert(
     await scheduleDelivery(ctx, args, failingStep);
   }
   return { alertId, created: true };
-}
-
-/** Closes the run's open failed-run alert, for a run that turned out to be alive. A later failure opens it again. */
-export async function resolveRunFailedAlert(ctx: MutationCtx, projectId: Id<"projects">, runId: string) {
-  const alerts = await ctx.db
-    .query("alerts")
-    .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
-    .take(50);
-  for (const alert of alerts) {
-    if (alert.type === "run_failed" && (alert.state ?? "active") === "active") {
-      await ctx.db.patch(alert._id, { state: "resolved", resolvedAt: Date.now() });
-    }
-  }
 }
 
 /** Creates an alert from the dashboard: the caller must belong to the project. */

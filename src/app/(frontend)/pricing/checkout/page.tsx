@@ -27,7 +27,7 @@ function PricingCheckout() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const auth = useConvexAuthReadiness();
-  const account = useQuery(api.billing.getMyBillingAccount, auth.isAuthenticated ? {} : "skip");
+  const account = useQuery(api.billing.getMyPlan, auth.isAuthenticated ? {} : "skip");
   const plan = isPaidPlan(searchParams.get("plan")) ? searchParams.get("plan") as PaidPlan : "pro";
   const interval = isBillingInterval(searchParams.get("interval")) ? searchParams.get("interval") as BillingInterval : "monthly";
   const projectId = searchParams.get("project");
@@ -60,7 +60,7 @@ function PricingCheckout() {
     void openStripe().then((message) => { setError(message); if (message) setPending(false); });
   }
 
-  const alreadyPaid = Boolean(account?.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled");
+  const alreadyPaid = account?.hasSubscription ?? false;
   const start = useEffectEvent(() => {
     if (started.current || cancelled || auth.status === "loading") return;
     if (auth.status === "unauthenticated") {
@@ -80,7 +80,8 @@ function PricingCheckout() {
   const per = interval === "annual" ? "a year" : "a month";
   const trialDays = account && !account.trialAvailable ? 0 : TRIAL_DAYS;
   const busy = !cancelled && !error && !alreadyPaid;
-  const heading = alreadyPaid ? "You already have a plan." : cancelled ? "No charge made." : error ? "Stripe didn't open." : "Opening Stripe…";
+  const late = account?.stripeSubscriptionStatus === "past_due" || account?.stripeSubscriptionStatus === "unpaid";
+  const heading = late ? "Your last payment failed." : alreadyPaid ? "You already have a plan." : cancelled ? "No charge made." : error ? "Stripe didn't open." : "Opening Stripe…";
 
   return (
     <PlanCheckoutView
@@ -91,7 +92,9 @@ function PricingCheckout() {
       per={per}
       spans={planInfo.spans}
       projects={planInfo.projects}
-      message={alreadyPaid
+      message={late
+        ? "You already have a plan, so there is no need to buy it again. Open Billing, update your card and pay the open invoice to get it back."
+        : alreadyPaid
         ? "Your account is already on a paid plan. Change or cancel it from Billing."
         : cancelled
           ? "Nothing was charged. Open Stripe again when you're ready."

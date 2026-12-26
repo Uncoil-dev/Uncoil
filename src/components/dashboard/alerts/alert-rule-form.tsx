@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { AlertChart } from "./alert-chart";
 import { previewSummary } from "./alert-preview-summary";
 import { METRICS, type Metric } from "./alert-metrics";
@@ -35,7 +36,7 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
   const floorValid = minRuns.trim() === "" || (Number.isInteger(floor) && floor >= 0);
   const effectiveMinRuns = metric !== "minutes_without_runs" && minRuns.trim() !== "" && floor > 0 ? floor : undefined;
 
-  const preview = useQuery(api.alertRules.preview, valid && floorValid ? { projectId: projectId as Id<"projects">, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined } : "skip");
+  const { data: preview } = useRefreshedQuery(api.alertRules.preview, valid && floorValid ? { projectId: projectId as Id<"projects">, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined } : "skip", [projectId]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };

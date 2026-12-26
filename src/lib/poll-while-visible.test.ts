@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextLiveRefresh, pollWhileVisible } from "./poll-while-visible";
+import { latestMark, nextLiveRefresh, pollWhileVisible } from "./poll-while-visible";
 
 function fakeDocument() {
   const listeners = new Set<() => void>();
@@ -73,5 +73,16 @@ describe("nextLiveRefresh", () => {
     step = nextLiveRefresh(step.state, 5_000, false);
     expect(step.refresh).toBe(true);
     expect(nextLiveRefresh(step.state, 5_000, false).refresh).toBe(false);
+  });
+});
+
+describe("latestMark", () => {
+  it("follows the newest project and changes at most once a minute", () => {
+    expect(latestMark([undefined, 60_000])).toBeUndefined();
+    expect(latestMark([])).toBeNull();
+    expect(latestMark([null, new Error("no access")])).toBeNull();
+    const first = latestMark([null, 120_000]);
+    expect(latestMark([150_000, 120_000])).toBe(first);
+    expect(latestMark([180_000, 120_000])).not.toBe(first);
   });
 });

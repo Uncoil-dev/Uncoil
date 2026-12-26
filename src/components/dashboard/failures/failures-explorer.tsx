@@ -3,14 +3,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { RANGES, TimeRangePicker } from "@/components/dashboard/tracing/time-range-picker";
+import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
+import { FailureRuns } from "./failure-runs";
 import { FailuresError } from "./failures-error";
-import { failureChart, failureImpactView, type FailureSort } from "@/lib/failure-impact-view";
-import type { FailureImpactRow } from "@/lib/tinybird";
+import { failureChart, failureImpactView, pendingNotice, type FailureSort } from "@/lib/failure-impact-view";
+import type { FailureImpactRow, FailureRun, PendingLabels } from "@/lib/tinybird";
+import { bucketStart } from "@/lib/time-series";
 
-type Body = { types: FailureImpactRow[]; series: { bucket: string; failureType: string; runs: number }[]; error?: string };
+type Body = { from: number; to: number; types: FailureImpactRow[]; series: { bucket: string; failureType: string; runs: number }[]; runs?: FailureRun[]; pending?: PendingLabels; error?: string };
 const LIVE_STORAGE = "uncoil.tracing.live";
-const BASE_POLL_MS = 5_000, MAX_POLL_MS = 60_000;
+const BASE_POLL_MS = 5_000, MAX_POLL_MS = 60_000, WAITING_POLL_MS = 10_000;
+/** The date under each end of the chart, with the time when the columns are hours. Buckets are UTC. */
+function axisLabel(bucket: string, chart: { bucket: string }[]) {
+  const hours = chart.some((item) => !item.bucket.endsWith("00:00:00"));
+  const day = new Date(bucketStart(bucket)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return hours ? `${day}, ${bucket.slice(11, 16)} UTC` : day;
+}
 /** Band looks for the chart: yellow and cream shades, told apart by fill patterns as well as tone. */
 const BANDS = [
   "#F4D44D", "repeating-linear-gradient(45deg,#F4D44D 0 3px,#8A7420 3px 6px)", "#eceae3",
@@ -33,18 +42,27 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
   const last = useRef("");
   const busy = useRef(false);
   const latest = useRef(0);
+  const waiting = useRef(false);
 
-  // The range is read from the URL after the first render, so server and client render the same markup.
+  // The range is read from the URL (or what was picked on another page) after the first render, so server and
+  // client render the same markup.
   useEffect(() => {
-    const timer = setTimeout(() => setRange(new URLSearchParams(window.location.search).get("range") ?? "24h"), 0);
+    const timer = setTimeout(() => {
+      const opened = withRememberedTimeRange(projectId, Object.fromEntries(new URLSearchParams(window.location.search)));
+      const from = Number(opened.from), to = Number(opened.to);
+      if (from > 0 && to > from) setCustom({ from, to });
+      setRange(opened.range ?? "24h");
+    }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [projectId]);
   useEffect(() => {
     if (!range) return;
     const params = new URLSearchParams(window.location.search);
     params.set("range", range);
+    if (custom) { params.set("from", String(custom.from)); params.set("to", String(custom.to)); }
+    else { params.delete("from"); params.delete("to"); }
     window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
-  }, [range]);
+  }, [range, custom]);
   useEffect(() => {
     const timer = setTimeout(() => setPaused(window.localStorage.getItem(LIVE_STORAGE) === "paused"), 0);
     return () => clearTimeout(timer);
@@ -62,9 +80,12 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
       const next = (await response.json()) as Body;
       if (id !== latest.current) return false;
       if (!response.ok) throw new Error(next.error ?? `Request failed (${response.status})`);
-      const text = JSON.stringify(next);
+      // The window moves on every poll, so it does not count as a change: polling slows down while no run is added.
+      const text = JSON.stringify({ ...next, from: 0, to: 0 });
       const changed = text !== last.current;
-      if (changed) { last.current = text; setBody(next); }
+      last.current = text;
+      setBody(next);
+      waiting.current = Boolean(next.pending?.runs);
       setError(null);
       return changed;
     } catch (reason) {
@@ -85,7 +106,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
     if (paused || custom) return;
     let delay = BASE_POLL_MS, timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
-      if (document.visibilityState === "visible") delay = (await load(true)) ? BASE_POLL_MS : Math.min(delay * 2, MAX_POLL_MS);
+      if (document.visibilityState === "visible") delay = (await load(true)) ? BASE_POLL_MS : Math.min(delay * 2, waiting.current ? WAITING_POLL_MS : MAX_POLL_MS);
       timer = setTimeout(tick, delay);
     };
     timer = setTimeout(tick, delay);
@@ -93,7 +114,8 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
   }, [paused, custom, load]);
 
   const view = useMemo(() => failureImpactView(body?.types ?? [], sort), [body, sort]);
-  const chart = useMemo(() => failureChart(body?.series ?? [], view.types), [body, view.types]);
+  const chart = useMemo(() => failureChart(body?.series ?? [], view.types, body ?? undefined), [body, view.types]);
+  const notice = pendingNotice(body?.pending);
   const peak = Math.max(1, ...chart.map((bucket) => bucket.bands.reduce((sum, band) => sum + band.runs, 0)));
   const focus = view.types.find((type) => type.id === picked) ?? view.types[0];
   const bandIndex = new Map(chart[0]?.bands.map((band, i) => [band.id, i]) ?? []);
@@ -104,8 +126,9 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
         <PageTitle>Failures</PageTitle>
         <span className="flex-1" />
         <TimeRangePicker range={range ?? "24h"} from={custom?.from} to={custom?.to} now={now}
-          onPreset={(id) => { setNow(Date.now()); setCustom(null); setRange(id); }}
-          onCustom={(from, to) => setCustom({ from, to: Math.min(to, Date.now()) })} onReset={() => setCustom(null)} />
+          onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); setCustom(null); setRange(id); }}
+          onCustom={(from, to) => { const picked = { from, to: Math.min(to, Date.now()) }; writeTimeRange(projectId, { from: String(picked.from), to: String(picked.to) }); setCustom(picked); }}
+          onReset={() => { clearTimeWindow(projectId); setCustom(null); }} />
         <button type="button" disabled={Boolean(custom)} aria-pressed={!paused && !custom} title={custom ? "A fixed time window does not update live" : paused ? "Resume live updates" : "Pause live updates"}
           onClick={() => { const next = !paused; setPaused(next); try { window.localStorage.setItem(LIVE_STORAGE, next ? "paused" : "live"); } catch {} }}
           className="flex h-7 max-sm:h-10 items-center gap-1.5 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-50">
@@ -118,34 +141,39 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
         {error ? <FailuresError message={error} onRetry={() => { setNow(Date.now()); setReload((n) => n + 1); }} /> : null}
         {!body && !error ? <div role="status" aria-label="Loading failure types" className="h-48 animate-pulse bg-[#111418]" /> : null}
 
-        {body ? (
+        {body && (view.allRuns || !notice) ? (
           <dl className="flex flex-wrap gap-x-8 gap-y-2 border-b border-[#1F242C] pb-3 font-mono text-xs">
-            <div><dt className="text-[#6B7380]">Error rate</dt><dd className="text-sm">{pct(view.errorRate)} <span className="text-[#8B93A1]">({compactNumber(view.erroredRuns)} of {compactNumber(view.allRuns)} finished runs; runs saved by a retry are not counted)</span></dd></div>
+            <div><dt className="text-[#6B7380]">Error rate</dt><dd className="text-sm">{pct(view.errorRate)} <span className="text-[#8B93A1]">({compactNumber(view.erroredRuns)} of {compactNumber(view.allRuns)} finished runs; runs that finished although a step failed are not counted)</span></dd></div>
             <div><dt className="text-[#6B7380]">Runs with a failure type</dt><dd className="text-sm">{compactNumber(view.failedRuns)} <span className="text-[#8B93A1]">({pct(view.failedShare)} of {compactNumber(view.allRuns)})</span></dd></div>
-            <div><dt className="text-[#6B7380]">Recovered after a retry</dt><dd className="text-sm">{compactNumber(view.recoveredRuns)}</dd></div>
+            <div><dt className="text-[#6B7380]">Finished although a step failed</dt><dd className="text-sm">{compactNumber(view.recoveredRuns)}</dd></div>
             <div><dt className="text-[#6B7380]">Spent on these runs</dt><dd className="text-sm">{formatCost(view.costUsd)} <span className="text-[#8B93A1]">({formatCost(view.wastedAfterFailureUsd)} after the failing step)</span></dd></div>
             <div><dt className="text-[#6B7380]">Against the period before</dt><dd className={`text-sm ${view.trend !== null && view.trend > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>{view.failedRuns || view.trend !== null ? trendLabel(view.trend, view.trendSparse, view.failedRuns, view.previousFailed) : "–"}</dd></div>
           </dl>
         ) : null}
 
+        {notice && view.types.length ? (
+          <p role="status" className="border border-[#262C35] bg-[#111418] px-3 py-2 text-[#8B93A1]"><span className="text-[#E6E9EE]">{notice.title}.</span> {notice.text}</p>
+        ) : null}
+
         {body && !view.types.length ? (
-          <div className="flex flex-col items-center gap-2 border border-dashed border-[#262C35] py-16 text-center">
-            <p className="text-sm">No failed runs in this window</p>
-            <p className="max-w-sm text-[#8B93A1]">Each finished run gets a failure type a few minutes after it ends. Try a longer range.</p>
+          <div role="status" className="flex flex-col items-center gap-2 border border-dashed border-[#262C35] py-16 text-center">
+            <p className="text-sm">{notice?.title ?? (view.allRuns ? "No failed runs in this window" : "No finished runs in this window")}</p>
+            <p className="max-w-sm text-[#8B93A1]">{notice?.text ?? (view.allRuns ? "Every run that has finished in this window is checked. Try a longer range." : "A run shows here a few minutes after it ends. Until then, find it on the Tracing page.")}</p>
           </div>
         ) : null}
 
         {view.types.length ? (
           <>
             <figure aria-label="Failed runs over time by type" className="border border-[#1F242C] bg-[#0E1115] p-3">
-              <div className="flex h-32 items-end gap-px">
+              <div className="flex h-32 items-end gap-px border-b border-[#262C35]">
                 {chart.map((bucket) => (
-                  <div key={bucket.bucket} title={`${bucket.bucket}: ${bucket.bands.filter((b) => b.runs).map((b) => `${b.name} ${b.runs}`).join(", ")}`}
-                    className="flex min-w-[3px] flex-1 flex-col-reverse" style={{ height: `${(bucket.bands.reduce((sum, b) => sum + b.runs, 0) / peak) * 100}%` }}>
+                  <div key={bucket.bucket} title={[`${bucket.bucket} UTC`, bucket.bands.filter((b) => b.runs).map((b) => `${b.name} ${b.runs}`).join(", ")].filter(Boolean).join(": ")}
+                    className="flex min-w-0 flex-1 flex-col-reverse" style={{ height: `${(bucket.bands.reduce((sum, b) => sum + b.runs, 0) / peak) * 100}%` }}>
                     {bucket.bands.map((band, i) => band.runs ? <span key={band.id} style={{ flexGrow: band.runs, background: BANDS[i] }} /> : null)}
                   </div>
                 ))}
               </div>
+              {chart.length > 1 ? <div className="mt-1 flex justify-between font-mono text-[10px] text-[#6B7380]"><span>{axisLabel(chart[0].bucket, chart)}</span><span>{axisLabel(chart[chart.length - 1].bucket, chart)}</span></div> : null}
               <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#8B93A1]">
                 {chart[0]?.bands.map((band, i) => <span key={band.id} className="flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5" style={{ background: BANDS[i] }} />{band.name}</span>)}
               </figcaption>
@@ -173,12 +201,12 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
               </section>
 
               {focus ? (
-                <section aria-live="polite" aria-label={`${focus.name} impact`} className="border border-[#1F242C] bg-[#0E1115] p-4">
-                  <h2 className="font-[family-name:var(--font-geist-pixel)] text-xl uppercase tracking-tight text-[#F4D44D]">{focus.name}</h2>
+                <section aria-label={`${focus.name} impact`} className="min-w-0 border border-[#1F242C] bg-[#0E1115] p-4">
+                  <h2 aria-live="polite" className="font-[family-name:var(--font-geist-pixel)] text-xl uppercase tracking-tight text-[#F4D44D]">{focus.name}</h2>
                   <p className="mt-1 text-[#8B93A1]">{focus.definition}</p>
                   <dl className="mt-4 grid grid-cols-2 gap-px bg-[#1F242C] font-mono text-xs sm:grid-cols-3">
                     {[
-                      ["Runs", `${compactNumber(focus.runs)}`, `${pct(focus.share)} of failed runs${focus.recovered ? `, ${focus.recovered} recovered` : ""}`],
+                      ["Runs", `${compactNumber(focus.runs)}`, `${pct(focus.share)} of failed runs${focus.recovered ? `, ${focus.recovered} finished` : ""}`],
                       ["Users affected", focus.users ? compactNumber(focus.users) : "–", focus.users ? "distinct end users" : "no user ids sent"],
                       ["Frustrated", focus.replied ? `${focus.frustrated} of ${focus.replied}` : "–", focus.replied ? "runs where the user wrote again" : "no follow-up messages"],
                       ["Cost", formatCost(focus.costUsd), `${formatCost(focus.wastedAfterFailureUsd)} after the failing step`],
@@ -192,6 +220,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
                       </div>
                     ))}
                   </dl>
+                  <FailureRuns key={focus.id} projectId={projectId} name={focus.name} total={focus.runs} now={body?.to ?? now} runs={(body?.runs ?? []).filter((run) => run.failureType === focus.id)} />
                   <p className="mt-4 text-[11px] text-[#6B7380]">Counts include classified runs, even when a retry succeeded. Recent traces can take a few minutes to appear.</p>
                 </section>
               ) : null}

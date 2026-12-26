@@ -1,37 +1,60 @@
 """One-line setup: `uncoil.init()` traces OpenAI, Anthropic and LangChain/LangGraph without wrapping anything."""
 import functools
 import importlib
+import sys
 import warnings
 from typing import Any, List
 
-from .integrations import _inside_wrapped, _traced_call
+from . import _client
+from .integrations import _inside_wrapped, _traced_call, _traced_stream_helper
 
 # (provider, module, class, methods) - the provider SDKs stay optional; missing ones are skipped.
 _TARGETS = [
-    ("openai", "openai.resources.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["create", "parse"]),
-    ("openai", "openai.resources.responses", ["Responses", "AsyncResponses"], "responses", ["create", "parse"]),
-    ("anthropic", "anthropic.resources.messages", ["Messages", "AsyncMessages"], "messages", ["create", "stream"]),
-    ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "stream"]),
+    ("openai", "openai.resources.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["create", "parse", "stream"]),
+    # Before openai 1.92 the helpers lived under `client.beta`.
+    ("openai", "openai.resources.beta.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["parse", "stream"]),
+    ("openai", "openai.resources.responses", ["Responses", "AsyncResponses"], "responses", ["create", "parse", "stream"]),
+    ("anthropic", "anthropic.resources.messages", ["Messages", "AsyncMessages"], "messages", ["create", "parse", "stream"]),
+    ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "parse", "stream"]),
 ]
+
+# Calls that init() did not record before 0.9.0. Their text is only sent with capture_all_text.
+_NEW_PATHS = {("openai.resources.beta.chat.completions", "parse"), ("anthropic.resources.messages", "parse"), ("anthropic.resources.beta.messages", "parse")}
 
 _undo: List[Any] = []
 _langchain_handler = None
 
 
 def _inside_langchain():
-    """True while LangChain is running a model call, where its own handler already records the step."""
+    """True when a LangChain model makes this call: LangChain's handler already records it. A call that the app makes itself,
+    for example in a graph node, is not one of those, so this looks at who is calling."""
     if _langchain_handler is None or not _langchain_handler.enabled:
         return False
-    try:
-        from langchain_core.runnables.config import var_child_runnable_config
-        from .langgraph import model_call_active
-        # A chat model called on its own has no parent runnable, but its handler is mid-call.
-        return var_child_runnable_config.get() is not None or model_call_active.get()
-    except ImportError:
+    from langchain_core.language_models import BaseLanguageModel
+    frame = sys._getframe(1)
+    while frame is not None:
+        if issubclass(type(frame.f_locals.get("self")), BaseLanguageModel): return True
+        frame = frame.f_back
+    return False
+
+
+def _agents_model_report(options):
+    """When a model of the OpenAI Agents SDK makes this call and a processor of ours records it for the same client: the function
+    that gives the processor what only the call shows. The run's guard hears of the call from us, because we know its input
+    before it starts and can refuse it."""
+    agents = sys.modules.get(f"{__package__}.openai_agents")
+    return agents.report_for_this_model_call(_client(options.get("client"))) if agents else None
+
+
+def _inside_langchain_run():
+    """True in code that LangChain runs, such as a graph node. Before 0.9.0 the app's own model calls there were not recorded."""
+    if _langchain_handler is None or not _langchain_handler.enabled:
         return False
+    from langchain_core.runnables.config import var_child_runnable_config
+    return var_child_runnable_config.get() is not None
 
 
-def _patch(provider, cls, base, method, options):
+def _patch(provider, module, cls, base, method, options):
     original = getattr(cls, method, None)
     if original is None or getattr(original, "_uncoil", False):
         return
@@ -41,9 +64,16 @@ def _patch(provider, cls, base, method, options):
     def patched(self, *args, **kwargs):
         if _inside_wrapped.get() or _inside_langchain():
             return original(self, *args, **kwargs)
-        return _traced_call(provider, path, functools.partial(original, self), args, kwargs, options)
+        hold = (module, method) in _NEW_PATHS or _inside_langchain_run()
+        report = _agents_model_report(options)
+        if report:
+            return _traced_call(provider, path, functools.partial(original, self), args, kwargs, options, resource=self, hold=hold, report=report)
+        if provider == "openai" and method == "stream":
+            return _traced_stream_helper(provider, path, self, original, args, kwargs, options, hold=hold)
+        return _traced_call(provider, path, functools.partial(original, self), args, kwargs, options, resource=self, hold=hold)
 
     patched._uncoil = True
+    patched._uncoil_recorded_before = lambda: (module, method) not in _NEW_PATHS and not _inside_langchain_run()
     setattr(cls, method, patched)
     _undo.append(lambda: setattr(cls, method, original))
 
@@ -56,6 +86,7 @@ def _hook_langchain(options):
         from langchain_core.tracers.context import register_configure_hook
         from .langgraph import UncoilCallbackHandler
         _langchain_handler = UncoilCallbackHandler(**options)
+        _langchain_handler.automatic = True
         # A default (not .set) so threads and tasks started later get the handler too.
         register_configure_hook(contextvars.ContextVar("uncoil_langchain_handler", default=_langchain_handler), True)
     _langchain_handler.options = options
@@ -86,7 +117,7 @@ def init(**options: Any) -> List[str]:
             cls = getattr(mod, name, None)
             for method in methods:
                 if cls is not None:
-                    _patch(provider, cls, base, method, options)
+                    _patch(provider, module, cls, base, method, options)
         if provider not in active:
             active.append(provider)
     if not active:

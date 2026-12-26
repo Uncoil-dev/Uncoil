@@ -27,12 +27,12 @@ export default function Page() {
     <ToolPage
       slug={tool.slug}
       title="Which model is cheapest?"
-      lede="Every major model's price in one table, plus what your app would cost per month on each one."
+      lede="The main models' prices in one table, plus what your app would cost per month on each one."
       toolEyebrow={`No sign-up / prices checked ${PRICES_CHECKED_LABEL}`}
       toolTitle="Compare the bill before you pick."
       steps={steps}
       faqs={faqs}
-      notes={<p>{`Prices are public list prices in US dollars per million tokens, taken from the LiteLLM community price list on ${PRICES_CHECKED_LABEL}. They exclude batch, priority and regional pricing, tiered prices for very long prompts and free tiers. Llama models are open weights, so they are priced at one host (DeepInfra); other hosts charge differently. Confirm on the provider's page before you commit to a budget.`}</p>}
+      notes={<p>{`Prices are public list prices in US dollars per million tokens, taken from the LiteLLM community price list on ${PRICES_CHECKED_LABEL}. They exclude batch, priority and regional pricing and free tiers. The table shows the normal rates. Your cost per request and per month use the higher rate some models charge when the prompt is very long. Llama models are open weights, so they are priced at one host (DeepInfra); other hosts charge differently. Confirm on the provider's page before you commit to a budget.`}</p>}
     >
       <PriceComparison />
     </ToolPage>

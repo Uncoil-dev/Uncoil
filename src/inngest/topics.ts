@@ -5,7 +5,7 @@ import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { recordJobRun } from "@/lib/job-health";
 import { decryptIntegrationSecret } from "@/lib/integration-crypto";
-import { checkBaseUrl } from "@/lib/llm-providers";
+import { checkBaseUrl, connectionModel, ownChatBody } from "@/lib/llm-providers";
 import { chatUrl, connectionKey } from "@/lib/project-llm";
 import { finishedTraceRunIds, getSpansForRun } from "@/lib/tinybird";
 import { parseTraceFilters } from "@/lib/trace-filters";
@@ -28,7 +28,7 @@ async function projectModel(projectId: Id<"projects">, secret: string): Promise<
   const connection = await getConvexClient().query(api.topics.jobGetConnection, { jobSecret: secret, projectId });
   if (!connection) return undefined;
   // Checked again at use time: the stored address may predate the current rules.
-  const address = checkBaseUrl(connection.baseUrl);
+  const address = checkBaseUrl(connection.baseUrl, true);
   if (!address.ok) return undefined;
   const apiKey = await decryptIntegrationSecret(connection.ciphertext, key, projectId, true);
   return async (prompt) => {
@@ -37,7 +37,7 @@ async function projectModel(projectId: Id<"projects">, secret: string): Promise<
       response = await fetch(chatUrl(address.url), {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model: connection.defaultModel ?? DEFAULT_MODEL, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "user", content: prompt }] }),
+        body: JSON.stringify(ownChatBody(connectionModel(connection.provider, connection.defaultModel) ?? DEFAULT_MODEL, [{ role: "user", content: prompt }], { temperature: 0, json: true })),
         signal: AbortSignal.timeout(30_000),
         redirect: "error",
       });

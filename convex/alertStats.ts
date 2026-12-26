@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery } from "./functions";
 import { MINUTE, addDuration, mergeTop, type AlertMetric, type MinuteStats, type SpikeRun, type TopRuns } from "./alertMetrics";
 
 /**

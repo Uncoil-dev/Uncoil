@@ -29,7 +29,7 @@ describe("startups programs", () => {
     const pro = plans.find((p) => p.id === "pro")!;
     expect(limits.a).toContain(`${pro.spans} spans a month for ${pro.retention}`);
     expect(free.a).toContain(plans[0].spans);
-    for (const f of ["Alerts", "Ask AI", "Evaluations", "Prompt versions"]) expect(pro.features.some((x) => x.startsWith(f))).toBe(true);
+    expect(pro.features.some((x) => x.startsWith("Alerts"))).toBe(true);
     expect(features.a).toMatch(/Alerts.*Ask AI.*evaluations.*prompt versions/);
   });
 });

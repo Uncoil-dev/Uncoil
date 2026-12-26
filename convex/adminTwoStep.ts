@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { action, internalMutation, internalQuery, query } from "./_generated/server";
+import { action, internalMutation, internalQuery, query } from "./functions";
 import { internal } from "./_generated/api";
 import { requireAdminAccount } from "./adminGuard";
 import { base32Decode, base32Encode, otpauthUrl, verifyTotp } from "./adminTotp";

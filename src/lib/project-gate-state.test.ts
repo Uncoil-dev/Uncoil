@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialIdentity, projectGateState, resolveHomeProject, shouldForgetLastProject, type GateAuth, type ProjectGateRoute } from "./project-gate-state";
+import { initialIdentity, projectGateState, resolveHomeProject, shouldForgetLastProject, workspaceStep, type GateAuth, type ProjectGateRoute } from "./project-gate-state";
 const memory = { projectId: "a", identity: "user:org" };
 const input = (auth: GateAuth, route?: ProjectGateRoute, identity: string | null = memory.identity, projectId = "a") => ({ auth, route, identity, projectId });
 describe("project gate refresh retention", () => {
@@ -57,5 +57,25 @@ describe("resolveHomeProject", () => {
   it("drops a remembered project when the account has none left", () => {
     expect(resolveHomeProject([], "gone")).toEqual({ projectId: null, forgetStored: true });
     expect(resolveHomeProject([], null)).toEqual({ projectId: null, forgetStored: false });
+  });
+});
+
+describe("workspaceStep", () => {
+  const elsewhere: ProjectGateRoute = { status: "no_projects", projectId: null, workspaceId: "acme" };
+  const visit = { projectId: "a", opened: true, switching: false };
+  it("does nothing for a project in the active workspace, or one the person has no access to", () => {
+    expect(workspaceStep({ status: "ready", projectId: "a" }, "a", null)).toBe("none");
+    expect(workspaceStep({ status: "not_found", projectId: null }, "a", null)).toBe("none");
+    expect(workspaceStep(undefined, "a", null)).toBe("none");
+  });
+  it("switches once when a link opens a project of another workspace, also for its creator", () => {
+    expect(workspaceStep(elsewhere, "a", null)).toBe("switch");
+    expect(workspaceStep({ status: "ready", projectId: "a", workspaceId: "acme" }, "a", null)).toBe("switch");
+    expect(workspaceStep(elsewhere, "a", { ...visit, projectId: "b" })).toBe("switch");
+    expect(workspaceStep(elsewhere, "a", { ...visit, switching: true })).toBe("wait");
+  });
+  it("does not switch back when the workspace is changed while the project is open", () => {
+    expect(workspaceStep(elsewhere, "a", visit)).toBe("ask");
+    expect(workspaceStep({ status: "ready", projectId: "a", workspaceId: "acme" }, "a", visit)).toBe("none");
   });
 });

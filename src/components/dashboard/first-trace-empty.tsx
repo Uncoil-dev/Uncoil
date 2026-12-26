@@ -1,5 +1,11 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
+import { useQuery } from "convex/react";
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
+import { rememberSetupProject } from "@/lib/setup-project";
 import { EmptyState } from "./empty/empty-state";
 import { SampleTrace } from "./empty/samples";
 import { FirstTraceSnippet } from "./first-trace-snippet";
@@ -34,6 +40,8 @@ export function FirstTraceEmpty({
 }) {
   const showSampleRuns = sampleRuns ?? !sample;
   const base = `/dashboard/${encodeURIComponent(projectId)}`;
+  const project = useQuery(api.projects.getProjectById, showSnippet ? { projectId: projectId as Id<"projects"> } : "skip");
+  useEffect(() => { if (showSnippet) rememberSetupProject(projectId); }, [showSnippet, projectId]);
   return (
     <div data-testid="first-trace-empty" className="px-3">
       <EmptyState
@@ -44,7 +52,7 @@ export function FirstTraceEmpty({
         action={{ label: "Send your first trace", href: `${base}/quickstart` }}
         secondary={{ label: "Look at the demo", href: "/demo" }}
       >
-        {showSnippet ? <FirstTraceSnippet projectId={projectId} /> : null}
+        {showSnippet ? <FirstTraceSnippet projectId={projectId} projectName={project?.name} /> : null}
         <p className="mt-3 font-mono text-[11px] text-[#8B93A1]">
           Sent one and still see nothing?{" "}
           <Link href="/docs/troubleshooting" className="underline underline-offset-4 hover:text-[#E6E9EE]">Check the usual causes</Link>, or run <code>npx @uncoil.dev/sdk doctor</code>.

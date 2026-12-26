@@ -21,13 +21,18 @@ export function PixelId({ id, size = 40, dark = true }: { id: string; size?: num
   );
 }
 
-/** One cell per run, scaled to at most `max` cells: yellow for runs that finished, red for failed ones. */
-export function RunCells({ runs, failed, max = 24, className = "" }: { runs: number; failed: number; max?: number; className?: string }) {
+/** One cell per run, oldest first, scaled to at most `max` cells: yellow for runs that finished, red for failed ones. `order` says which runs failed (true), oldest first. */
+export function RunCells({ runs, failed, order, max = 24, className = "" }: { runs: number; failed: number; order?: boolean[]; max?: number; className?: string }) {
   const total = Math.max(1, Math.min(max, runs));
   const bad = failed > 0 ? Math.max(1, Math.round((failed / Math.max(1, runs)) * total)) : 0;
+  // Without the order, failures go at the end. With it, each cell covers a slice of the runs and the slices with the most failures turn red.
+  const red = new Set(order?.length
+    ? Array.from({ length: total }, (_, index) => ({ index, failures: order.slice(Math.floor((index * order.length) / total), Math.floor(((index + 1) * order.length) / total)).filter(Boolean).length }))
+      .filter((cell) => cell.failures > 0).sort((a, b) => b.failures - a.failures).slice(0, bad).map((cell) => cell.index)
+    : Array.from({ length: bad }, (_, index) => total - 1 - index));
   return (
     <span role="img" aria-label={`${runs} runs, ${failed} failed`} className={`flex flex-wrap gap-[2px] ${className}`}>
-      {Array.from({ length: total }, (_, index) => <span key={index} className={`h-3 w-2.5 shrink-0 ${index >= total - bad ? "bg-[#FF6B6B]" : "bg-[#f4d44d]"}`} />)}
+      {Array.from({ length: total }, (_, index) => <span key={index} className={`h-3 w-2.5 shrink-0 ${red.has(index) ? "bg-[#FF6B6B]" : "bg-[#f4d44d]"}`} />)}
     </span>
   );
 }

@@ -1,18 +1,23 @@
 import { v } from "convex/values";
-import { action, mutation, query, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { action, mutation, query, internalAction, internalMutation, internalQuery } from "./functions";
 import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { roleCanChange } from "./memberRoles";
-import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
+import { recordAudit } from "./settingsAccess";
+import { postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, topRunIdsAt, type SpikeRun } from "./alertMetrics";
 import { loadStats, loadTopRuns } from "./alertStats";
 import { projectPlanTier } from "../src/lib/past-due-grace";
-import { isInternalProject } from "../src/lib/internal-test";
+import { INTERNAL_TEST_SENDS_NOTHING, isInternalProject } from "../src/lib/internal-test";
+import { isInternalHost } from "../src/lib/public-host";
+import { alertRunsLink } from "../src/lib/alert-links";
+import { renderAlertEmail } from "../src/lib/email-templates";
+import { maskEmail, maskHost, refuseMasked } from "../src/lib/mask-address";
 
 const metricValidator = v.union(
   v.literal("failed_runs"),
@@ -28,31 +33,27 @@ const metricValidator = v.union(
 const SITE = siteBase(process.env.SITE_URL);
 const MAX_DELIVERIES_PER_RULE = 20;
 const MAX_RULES_PER_PROJECT = 25;
-export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_PATTERN = /^[^\s@•]+@[^\s@]+\.[^\s@]+$/;
 
 /** Slack incoming webhooks only live on hooks.slack.com. */
 export function cleanSlackUrl(raw: string | undefined) {
   const value = raw?.trim();
   if (!value) return undefined;
+  refuseMasked(value);
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("That Slack link doesn't look right"); }
   if (url.protocol !== "https:" || url.hostname !== "hooks.slack.com" || !url.pathname.startsWith("/services/")) throw new Error("Paste a Slack incoming webhook link (starts with https://hooks.slack.com/services/)");
   return url.toString();
 }
 
-const INTERNAL_SUFFIXES = [".lan", ".corp", ".intranet", ".home", ".home.arpa", ".private"];
-/** Public DNS services that turn any name into the IP address written inside it, so they can point at private ranges. */
-const WILDCARD_DNS_HOSTS = ["nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me", "traefik.me"];
-
 /** Any public https address. Local and private addresses are refused so a rule cannot poke at internal services. */
 export function cleanWebhookUrl(raw: string | undefined) {
   const value = raw?.trim();
   if (!value) return undefined;
+  refuseMasked(value);
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("That webhook link doesn't look right"); }
-  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
-  const privateHost = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || INTERNAL_SUFFIXES.some((suffix) => host.endsWith(suffix)) || WILDCARD_DNS_HOSTS.some((name) => host === name || host.endsWith(`.${name}`)) || host.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || !host.includes(".");
-  if (url.protocol !== "https:" || privateHost || url.username || url.password) throw new Error("Webhook links must be public https addresses");
+  if (url.protocol !== "https:" || isInternalHost(url.hostname) || url.username || url.password) throw new Error("Webhook links must be public https addresses");
   return url.toString();
 }
 
@@ -86,6 +87,21 @@ async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
   return found;
 }
 
+const WATCHED: Record<Doc<"alertRules">["metric"], string> = {
+  failed_runs: "failed runs",
+  failed_steps: "failed steps",
+  cost_usd: "cost in dollars",
+  slow_p95_seconds: "seconds for the slowest 5% of runs",
+  minutes_without_runs: "minutes without runs",
+  max_steps_per_run: "steps in one run",
+  failed_runs_change_pct: "percent more failed runs",
+  cost_change_pct: "percent more cost",
+};
+
+/** A rule for the audit log: what it watches, never the name, environment or addresses someone typed. */
+const auditRule = (rule: Pick<Doc<"alertRules">, "metric" | "threshold" | "windowMinutes">) =>
+  `alert rule: ${WATCHED[rule.metric]} over ${rule.threshold}, window ${rule.windowMinutes} min`;
+
 export const overview = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -106,15 +122,17 @@ export const overview = query({
     const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
     return {
       now,
+      canChange: roleCanChange(project, identity),
       planTier: projectPlanTier(project, now),
       quietHours: quiet ? { enabled: quiet.enabled, startMinute: quiet.startMinute, endMinute: quiet.endMinute, timezone: quiet.timezone, activeNow: inQuietHours(quiet, now) } : null,
       rules: rules.map(({ slackUrl, webhookUrl, webhookSecret, ...rule }) => ({
         ...rule,
+        emailTo: roleCanChange(project, identity) ? rule.emailTo : rule.emailTo.map(maskEmail),
         webhookSigned: Boolean(webhookSecret),
         slackDelivery: latest(rule._id, "slack"),
         webhookDelivery: latest(rule._id, "webhook"),
         hasSlack: Boolean(slackUrl),
-        webhookHost: webhookUrl ? new URL(webhookUrl).hostname : undefined,
+        webhookHost: webhookUrl ? maskHost(new URL(webhookUrl).hostname) : undefined,
         value: metricAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment),
         series: metricSeries(minutes, rule.metric, rule.windowMinutes, now, rule.environment),
       })),
@@ -189,7 +207,7 @@ export const create = mutation({
     const existing = await ctx.db.query("alertRules").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(MAX_RULES_PER_PROJECT + 1);
     if (existing.length >= MAX_RULES_PER_PROJECT) throw new Error(`A project can have up to ${MAX_RULES_PER_PROJECT} rules`);
     const now = Date.now();
-    return await ctx.db.insert("alertRules", {
+    const ruleId = await ctx.db.insert("alertRules", {
       projectId: args.projectId,
       name,
       metric: args.metric,
@@ -207,6 +225,9 @@ export const create = mutation({
       createdAt: now,
       updatedAt: now,
     });
+    const channels = [emailTo.length > 0 && "email", slackUrl && "Slack", webhookUrl && "webhook"].filter(Boolean).join(", ");
+    await recordAudit(ctx, args.projectId, identity, "alert_rule.created", "alert_rule", `Added ${auditRule({ metric: args.metric, threshold: args.threshold, windowMinutes })}. Sent by ${channels}`, { ruleId });
+    return ruleId;
   },
 });
 
@@ -215,9 +236,10 @@ export const setEnabled = mutation({
   handler: async (ctx, { ruleId, enabled }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireChanger(ctx, rule.projectId);
+    const { identity } = await requireChanger(ctx, rule.projectId);
     const now = Date.now();
     await ctx.db.patch(ruleId, { enabled, ...(enabled ? {} : { state: "ok" as const }), updatedAt: now });
+    if (rule.enabled !== enabled) await recordAudit(ctx, rule.projectId, identity, enabled ? "alert_rule.resumed" : "alert_rule.paused", "alert_rule", `${enabled ? "Turned on" : "Paused"} ${auditRule(rule)}`, { ruleId });
     if (enabled) return;
     // A paused rule is no longer evaluated, so close what it left open instead of leaving it active forever.
     const open = await ctx.db.query("alerts").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).order("desc").take(20);
@@ -253,14 +275,16 @@ export const snooze = mutation({
   handler: async (ctx, { ruleId, minutes }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireChanger(ctx, rule.projectId);
+    const { identity } = await requireChanger(ctx, rule.projectId);
     if (minutes === null) {
       await ctx.db.patch(ruleId, { snoozedUntil: undefined, updatedAt: Date.now() });
+      if ((rule.snoozedUntil ?? 0) > Date.now()) await recordAudit(ctx, rule.projectId, identity, "alert_rule.woken", "alert_rule", `Ended the snooze of ${auditRule(rule)}`, { ruleId });
       return null;
     }
     if (!Number.isFinite(minutes) || minutes < 1) throw new Error("Pick how long to snooze for");
     const until = Date.now() + Math.min(Math.round(minutes), SNOOZE_MAX_MINUTES) * 60_000;
     await ctx.db.patch(ruleId, { snoozedUntil: until, updatedAt: Date.now() });
+    await recordAudit(ctx, rule.projectId, identity, "alert_rule.snoozed", "alert_rule", `Snoozed ${auditRule(rule)}. Until ${new Date(until).toISOString()}`, { ruleId });
     return until;
   },
 });
@@ -269,7 +293,7 @@ export const snooze = mutation({
 export const setQuietHours = mutation({
   args: { projectId: v.id("projects"), enabled: v.boolean(), startMinute: v.number(), endMinute: v.number(), timezone: v.string() },
   handler: async (ctx, args) => {
-    await requireChanger(ctx, args.projectId);
+    const { identity } = await requireChanger(ctx, args.projectId);
     const whole = (n: number) => Number.isInteger(n) && n >= 0 && n < 1440;
     if (!whole(args.startMinute) || !whole(args.endMinute)) throw new Error("Pick a start and end time");
     if (args.enabled && args.startMinute === args.endMinute) throw new Error("Start and end can't be the same time");
@@ -278,6 +302,10 @@ export const setQuietHours = mutation({
     const existing = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).unique();
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert("alertQuietHours", row);
+    const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+    const same = existing?.enabled && existing.startMinute === row.startMinute && existing.endMinute === row.endMinute && existing.timezone === row.timezone;
+    if (args.enabled && !same) await recordAudit(ctx, args.projectId, identity, "quiet_hours.on", "alert_rule", `Alert quiet hours set to ${clock(args.startMinute)}-${clock(args.endMinute)} ${args.timezone}`);
+    else if (!args.enabled && existing?.enabled) await recordAudit(ctx, args.projectId, identity, "quiet_hours.off", "alert_rule", "Alert quiet hours turned off");
   },
 });
 
@@ -316,8 +344,9 @@ export const remove = mutation({
   handler: async (ctx, { ruleId }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) return;
-    await requireChanger(ctx, rule.projectId);
+    const { identity } = await requireChanger(ctx, rule.projectId);
     await ctx.db.delete(ruleId);
+    await recordAudit(ctx, rule.projectId, identity, "alert_rule.deleted", "alert_rule", `Deleted ${auditRule(rule)}`, { ruleId });
   },
 });
 
@@ -358,9 +387,10 @@ export const measure = internalQuery({
 /** Acts on one measured rule. Opens an alert when it first goes over its limit and closes it when it recovers. */
 export const evaluate = internalMutation({
   args: { ruleId: v.id("alertRules"), value: v.number(), over: v.boolean(), runs: v.array(v.object({ runId: v.string(), costUsd: v.number(), status: v.string() })) },
-  handler: async (ctx, { ruleId, value, over, runs }): Promise<{ fired: true; silenced?: "snoozed" | "quiet_hours"; message: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; runs: SpikeRun[] } | { fired: false; resolved?: { silent?: boolean; message: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string } }> => {
+  handler: async (ctx, { ruleId, value, over, runs }): Promise<{ fired: true; silenced?: "snoozed" | "quiet_hours"; message: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; projectName: string; environment?: string; runs: SpikeRun[] } | { fired: false; resolved?: { silent?: boolean; message: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; projectName: string } }> => {
     const rule = await ctx.db.get(ruleId);
     if (!rule || !rule.enabled) return { fired: false };
+    const projectName = (await ctx.db.get(rule.projectId))?.name ?? "";
     const now = Date.now();
     await ctx.db.patch(ruleId, { lastValue: value, lastCheckedAt: now });
     const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", rule.projectId)).unique();
@@ -371,7 +401,7 @@ export const evaluate = internalMutation({
       const message = describeBreach(rule, value);
       await ctx.db.patch(ruleId, { state: "firing", lastFiredAt: now });
       await ctx.db.insert("alerts", { projectId: rule.projectId, ruleId, runId: `rule:${ruleId}:${now}`, type: rule.metric, message, triggeredAt: new Date(now).toISOString(), state: "active", silencedBy: silenced });
-      return { fired: true, silenced, message, emailTo: rule.emailTo, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, runs };
+      return { fired: true, silenced, message, emailTo: rule.emailTo, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, projectName, environment: rule.environment, runs };
     }
     if (!over && rule.state === "firing") {
       await ctx.db.patch(ruleId, { state: "ok" });
@@ -382,7 +412,7 @@ export const evaluate = internalMutation({
         if (alert.silencedBy) silent = true;
         await ctx.db.patch(alert._id, { state: "resolved", resolvedAt: now });
       }
-      return { fired: false, resolved: { silent, message: `Back under its limit. ${describeBreach(rule, value)}`, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId } };
+      return { fired: false, resolved: { silent, message: `Back under its limit. ${describeBreach(rule, value)}`, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, projectName } };
     }
     return { fired: false };
   },
@@ -390,15 +420,6 @@ export const evaluate = internalMutation({
 
 function dashboardUrl(projectId: string) {
   return `${SITE}/dashboard/${projectId}/alerts`;
-}
-
-/** Plain-text and HTML bodies for a fired-alert email, linking to the project's alerts page. */
-export function alertEmailBody(message: string, projectId: string) {
-  const url = dashboardUrl(projectId);
-  return {
-    text: `${message}\n\nOpen your Uncoil dashboard to see what happened: ${url}`,
-    html: `<p>${escapeHtml(message)}</p><p><a href="${escapeHtml(url)}">Open your Uncoil dashboard</a> to see what happened.</p>`,
-  };
 }
 
 /** Writes one delivery row and keeps only the newest few per rule. */
@@ -412,12 +433,12 @@ export const recordDelivery = internalMutation({
   },
 });
 
-type Targets = { slackUrl?: string; webhookUrl?: string; name: string; metric: string; threshold: number; projectId: string };
+type Targets = { slackUrl?: string; webhookUrl?: string; name: string; metric: string; threshold: number; projectId: string; projectName?: string };
 
 /** Sends the Slack and webhook messages for one event and records how each one went. */
 async function sendToDestinations(ctx: { runMutation: (ref: typeof internal.alertRules.recordDelivery, args: never) => Promise<unknown> }, ruleId: Id<"alertRules">, kind: "fired" | "resolved" | "test", target: Targets, message: string, value: number | undefined, urls: { slack?: string; webhook?: string; webhookSecret?: string }, runs: SpikeRun[] = []): Promise<{ slack?: DeliveryResult; webhook?: DeliveryResult }> {
   const event: AlertEvent = kind === "fired" ? "alert.fired" : kind === "resolved" ? "alert.resolved" : "alert.test";
-  const info = { event, ruleId, ruleName: target.name, metric: target.metric, threshold: target.threshold, value, message, projectId: target.projectId, dashboardUrl: dashboardUrl(target.projectId), at: new Date().toISOString(), runs: runs.map((run) => ({ ...run, url: runUrl(`${SITE}/dashboard/${target.projectId}`, run.runId) })) };
+  const info = { event, ruleId, ruleName: target.name, metric: target.metric, threshold: target.threshold, value, message, projectId: target.projectId, projectName: target.projectName, dashboardUrl: dashboardUrl(target.projectId), at: new Date().toISOString(), runs: runs.map((run) => ({ ...run, url: runUrl(`${SITE}/dashboard/${target.projectId}`, run.runId) })) };
   const [slack, webhook] = await Promise.all([
     urls.slack ? postJson("slack", urls.slack, slackPayload(info)) : undefined,
     urls.webhook ? postJson("webhook", urls.webhook, webhookPayload(info), undefined, urls.webhookSecret) : undefined,
@@ -474,14 +495,17 @@ async function act(ctx: ActionCtx, reading: Reading) {
     if (result.emailTo.length > 0) {
       sends.push(sendEmail({
         to: result.emailTo,
-        subject: `Uncoil alert: ${result.name}`,
-        ...alertEmailBody(result.message, result.projectId),
+        ...renderAlertEmail({
+          projectName: result.projectName, projectId: result.projectId, ruleName: result.name, message: result.message, origin: SITE,
+          runs: result.runs.map((run) => ({ runId: run.runId, url: runUrl(`${SITE}/dashboard/${result.projectId}`, run.runId), about: `$${run.costUsd.toFixed(2)}, ${run.status}` })),
+          runsLink: alertRunsLink(result.projectId, result),
+        }),
         idempotencyKey: `alert-${ruleId}-${Date.now()}`,
       }));
     }
     if (result.slackUrl || result.webhookUrl) sends.push(sendToDestinations(ctx, ruleId, "fired", result, result.message, result.value, { slack: result.slackUrl, webhook: result.webhookUrl, webhookSecret: result.webhookSecret }, result.runs));
     await Promise.all(sends);
-    const data = { ruleId, metric: result.metric, value: result.value, threshold: result.threshold };
+    const data = { ruleId, metric: result.metric, value: result.value, threshold: result.threshold, projectName: result.projectName };
     await ctx.runAction(internal.automationRuntime.dispatch, { projectId: result.projectId as Id<"projects">, source: "alert.created", title: result.name, message: result.message, data });
     if (result.metric === "cost_usd") await ctx.runAction(internal.automationRuntime.dispatch, { projectId: result.projectId as Id<"projects">, source: "cost.threshold", title: result.name, message: result.message, data });
   } catch (error) {
@@ -489,13 +513,18 @@ async function act(ctx: ActionCtx, reading: Reading) {
   }
 }
 
-/** Loads a saved rule's links for a test. Checks the signed-in person can open the project. */
+async function requireSendsAlerts(ctx: QueryCtx, projectId: Id<"projects">) {
+  if (isInternalProject(await ctx.db.get(projectId))) throw new Error(INTERNAL_TEST_SENDS_NOTHING);
+}
+
+/** Loads a saved rule's links for a test. Checks the signed-in person may change the project's alerts. */
 export const loadForTest = internalQuery({
   args: { ruleId: v.id("alertRules") },
   handler: async (ctx, { ruleId }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireProject(ctx, rule.projectId);
+    await requireChanger(ctx, rule.projectId);
+    await requireSendsAlerts(ctx, rule.projectId);
     const recent = await ctx.db.query("alertDeliveries").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).order("desc").take(4);
     const justTested = recent.some((item) => item.kind === "test" && Date.now() - item.at < 5_000);
     return { name: rule.name, metric: rule.metric, threshold: rule.threshold, projectId: rule.projectId as string, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, justTested };
@@ -504,7 +533,7 @@ export const loadForTest = internalQuery({
 
 export const projectForTest = internalQuery({
   args: { projectId: v.id("projects") },
-  handler: async (ctx, { projectId }) => { await requireProject(ctx, projectId); return true; },
+  handler: async (ctx, { projectId }) => { await requireChanger(ctx, projectId); await requireSendsAlerts(ctx, projectId); return true; },
 });
 
 type TestOutcome = { slack?: DeliveryResult; webhook?: DeliveryResult };

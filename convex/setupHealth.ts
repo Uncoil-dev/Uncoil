@@ -1,10 +1,11 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, query } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, query, type MutationCtx } from "./functions";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { isInternalProject } from "../src/lib/internal-test";
+import { maskAddressesIn } from "../src/lib/mask-address";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -15,6 +16,9 @@ export const SILENT_AFTER_MS = 24 * HOUR;
 export const SILENT_GIVE_UP_MS = 14 * DAY;
 /** An evaluator switched off longer ago than this is a decision, not an accident. */
 export const EVALUATOR_OFF_WINDOW_MS = 7 * DAY;
+
+/** How long the notice about dropped feedback stays up after the last drop. */
+export const FEEDBACK_DROPPED_SHOWN_MS = 7 * DAY;
 
 export type SetupProblem = { kind: "export_failed" | "evaluator_off" | "no_data"; subject: string; message: string };
 
@@ -31,7 +35,7 @@ export function findSetupProblems({ automations, evaluators, lastRunAt, now }: I
   const problems: SetupProblem[] = [];
   for (const row of automations) {
     if (row.active && row.lastStatus === "failed") {
-      problems.push({ kind: "export_failed", subject: row._id, message: `Sending to "${row.name}" is failing${row.lastError ? `: ${row.lastError}` : "."}` });
+      problems.push({ kind: "export_failed", subject: row._id, message: `Sending to "${row.name}" is failing${row.lastError ? `: ${maskAddressesIn(row.lastError)}` : "."}` });
     }
   }
   for (const row of evaluators) {
@@ -74,6 +78,8 @@ export const syncPage = internalMutation({
       const key = (kind: string, subject: string) => `${kind}:${subject}`;
       const wanted = new Set(problems.map((p) => key(p.kind, p.subject)));
       for (const notice of open) {
+        // Opened when feedback is dropped, not by this check, so it only runs out here.
+        if (notice.kind === "feedback_dropped" && now - notice.createdAt < FEEDBACK_DROPPED_SHOWN_MS) continue;
         if (notice.resolvedAt === undefined && !wanted.has(key(notice.kind, notice.subject))) await ctx.db.patch(notice._id, { resolvedAt: now });
       }
       const known = new Set(open.filter((n) => n.resolvedAt === undefined).map((n) => key(n.kind, n.subject)));
@@ -91,6 +97,17 @@ export const syncPage = internalMutation({
     return { fresh, continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
+
+/** Tells the project that feedback was dropped because its run never arrived. One notice stays open and names the latest run id. */
+export async function noteDroppedFeedback(ctx: MutationCtx, projectId: Id<"projects">, traceId: string) {
+  const message = `Feedback or a score was sent for run "${traceId}", but no run with that id arrived within a day, so it was dropped. Check that your code sends the id of the run.`;
+  const open = await ctx.db.query("setupNotices")
+    .withIndex("by_projectId_kind_subject", (q) => q.eq("projectId", projectId).eq("kind", "feedback_dropped").eq("subject", ""))
+    .filter((q) => q.eq(q.field("resolvedAt"), undefined))
+    .first();
+  if (open) await ctx.db.patch(open._id, { message, createdAt: Date.now() });
+  else await ctx.db.insert("setupNotices", { projectId, kind: "feedback_dropped", subject: "", message, createdAt: Date.now() });
+}
 
 const SITE = siteBase(process.env.SITE_URL);
 
@@ -140,7 +157,7 @@ export const listOpen = query({
     if (!identity) return [];
     const project = await ctx.db.get(projectId);
     const org = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id;
-    const allowed = project && (project.clerkUserId === identity.subject || project.ownerId === identity.subject || (typeof org === "string" && project.clerkOrgId === org));
+    const allowed = project && (project.clerkUserId === identity.subject || (typeof org === "string" && project.clerkOrgId === org));
     if (!allowed) return [];
     const rows = await ctx.db.query("setupNotices").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(50);
     const open = rows.filter((row) => row.resolvedAt === undefined);
@@ -148,6 +165,6 @@ export const listOpen = query({
       ? await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc").first()
       : null;
     const lastRunAt = lastRun ? Date.parse(lastRun.lastSpanAt ?? lastRun.createdAt ?? lastRun.startedAt) : undefined;
-    return withoutStaleSilence(open, Number.isNaN(lastRunAt) ? undefined : lastRunAt, Date.now()).map(({ _id, kind, message, createdAt }) => ({ _id, kind, message, createdAt }));
+    return withoutStaleSilence(open, Number.isNaN(lastRunAt) ? undefined : lastRunAt, Date.now()).map(({ _id, kind, message, createdAt }) => ({ _id, kind, message: maskAddressesIn(message), createdAt }));
   },
 });

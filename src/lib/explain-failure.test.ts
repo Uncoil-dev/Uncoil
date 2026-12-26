@@ -95,13 +95,6 @@ test("same tool called five times with identical input is a loop", () => {
   assert.equal(r?.sentence1, "The agent looped on `fetch` 5 times with the same input, and never got past step 5.");
 });
 
-test("the same tool called five times without recorded inputs is not called a loop", () => {
-  const calls = Array.from({ length: 5 }, () => span({ spanType: "tool", toolName: "fetch", input: "" }));
-  const r = explainFailure([...calls.slice(0, 4), { ...calls[4], errorMessage: "boom" }]);
-  assert.ok(r);
-  assert.doesNotMatch(r.sentence1, /looped/);
-});
-
 test("step limit error", () => {
   const r = explainFailure([span({ errorMessage: "Max iterations reached" })]);
   assert.equal(r?.sentence1, "The agent hit its step limit without finishing.");

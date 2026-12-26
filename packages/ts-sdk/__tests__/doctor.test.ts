@@ -131,17 +131,25 @@ describe("setup checker", () => {
     mockFetch();
     const report = await runDoctor({ apiKey: KEY, region: "us" });
     expect(status(report, "region")).toBe("fail");
+    expect(status(await runDoctor({ apiKey: KEY, host: "https://US.cloud.uncoil.dev:443/api" }), "region")).toBe("fail");
     expect(calls).toHaveLength(0);
   });
-  it("warns when UNCOIL_REGION is not eu or us instead of ignoring it silently", async () => {
+  it("fails when UNCOIL_HOST is not a web address", async () => {
+    mockFetch();
+    process.env.UNCOIL_HOST = "localhost:3000";
+    const report = await runDoctor({ apiKey: KEY });
+    expect(report.checks.find((c) => c.id === "region")).toMatchObject({ status: "fail", message: 'The host "localhost:3000" is not a valid web address.' });
+    expect(calls).toHaveLength(0);
+  });
+  it("fails when UNCOIL_REGION is not eu or us, because the SDK records nothing then", async () => {
     mockFetch();
     process.env.UNCOIL_REGION = "europe";
     const report = await runDoctor({ apiKey: KEY });
     const region = report.checks.find((c) => c.id === "region");
-    expect(region?.status).toBe("warn");
+    expect(region?.status).toBe("fail");
     expect(region?.message).toContain('"europe"');
     expect(region?.hint).toContain("eu or us");
-    expect(report.ok).toBe(true);
+    expect(calls).toHaveLength(0);
   });
   it("warns about OpenTelemetry exporter settings Uncoil cannot accept, with the exact fix", async () => {
     mockFetch();
@@ -168,7 +176,7 @@ describe("setup checker", () => {
     expect(report.checks.find((c) => c.id === "network")?.message).toContain("ENOTFOUND");
     expect(report.checks.find((c) => c.id === "trace")).toBeUndefined();
   });
-  it.each([[401, "revoked"], [403, "disabled"], [429, "limit"], [503, "status page"], [422, "Update @uncoil.dev/sdk to the latest version"]])("explains HTTP %i", async (code, word) => {
+  it.each([[401, "revoked"], [403, "paused"], [429, "limit"], [503, "status page"], [422, "Update @uncoil.dev/sdk to the latest version"]])("explains HTTP %i", async (code, word) => {
     mockFetch(code);
     const report = await runDoctor({ apiKey: KEY });
     expect(report.ok).toBe(false);

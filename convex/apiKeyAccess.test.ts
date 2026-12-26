@@ -37,6 +37,15 @@ test("rotating with a scope and expiry stores both and the new key reports them"
   expect(again?.apiKeyExpiresAt).toBeUndefined();
 });
 
+test("replacing the key of a project that has data does not ask for setup again", async () => {
+  const { t, projectId, owner } = await setup();
+  await owner.mutation(api.projects.rotateApiKey, { projectId });
+  expect(await owner.query(api.projects.getProjectById, { projectId })).toMatchObject({ onboardingDismissedAt: null });
+  await t.run((ctx) => ctx.db.patch(projectId, { apiKeyLastUsedAt: 1 }));
+  await owner.mutation(api.projects.rotateApiKey, { projectId });
+  expect(await owner.query(api.projects.getProjectById, { projectId })).toMatchObject({ apiKeyLastUsedAt: null, onboardingDismissedAt: expect.any(Number) });
+});
+
 test("an expiry outside the offered choices is refused", async () => {
   const { projectId, owner } = await setup();
   await expect(owner.mutation(api.projects.rotateApiKey, { projectId, expiresInDays: 5 })).rejects.toThrow();

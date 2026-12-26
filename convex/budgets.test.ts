@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
@@ -29,6 +29,33 @@ test("warns once, then once more when over, and not again in the same period", a
   expect(await t.mutation(internal.budgets.evaluate, { budgetId: id })).toBeNull();
   const alerts = await t.run((ctx) => ctx.db.query("alerts").collect());
   expect(alerts).toHaveLength(2);
+});
+
+afterEach(() => vi.useRealTimers());
+
+test("adds spend up again only after new steps arrive or a new period starts", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const start = Date.parse("2026-10-20T12:00:00.000Z");
+  vi.setSystemTime(start);
+  const { t, projectId, owner } = await setup();
+  const id = await owner.mutation(api.budgets.create, { projectId, ...budget });
+  await addSpend(t, projectId as never, 50);
+  const mark = await t.run((ctx) => ctx.db.insert("projectActivity", { projectId, at: start }));
+  const spendAfterCheck = async (at: number) => {
+    vi.setSystemTime(at);
+    await t.mutation(internal.budgets.evaluate, { budgetId: id });
+    return (await t.run((ctx) => ctx.db.get(id)))?.lastSpend;
+  };
+  expect(await spendAfterCheck(start + 30_000)).toBe(50);
+  // A step in the same minute does not move the mark, so the next check still adds everything up.
+  await addSpend(t, projectId as never, 5);
+  expect(await spendAfterCheck(start + 15 * 60_000)).toBe(55);
+
+  await t.run((ctx) => ctx.db.patch(id, { lastSpend: 1 }));
+  expect(await spendAfterCheck(start + 30 * 60_000)).toBe(1);
+  await t.run((ctx) => ctx.db.patch(mark, { at: start + 31 * 60_000 }));
+  expect(await spendAfterCheck(start + 45 * 60_000)).toBe(55);
+  expect(await spendAfterCheck(Date.parse("2026-11-01T00:05:00.000Z"))).toBe(0);
 });
 
 test("names the user and the run behind the spend, with links to both", async () => {

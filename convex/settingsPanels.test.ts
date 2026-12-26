@@ -47,7 +47,8 @@ test("connection list never returns the encrypted key", async () => {
   expect(rows?.[0].isDefault).toBe(true);
   // A member session alone, or with a wrong secret, never reads the stored value.
   process.env.UNCOIL_RETENTION_SECRET = "job-secret-xxxx";
-  expect(await owner.query(api.llmConnections.getDefaultSecret, { projectId, jobSecret: "wrong" })).toBeNull();
+  // Null means "no connection", which would send the text to Uncoil's model, so a wrong secret has to fail.
+  await expect(owner.query(api.llmConnections.getDefaultSecret, { projectId, jobSecret: "wrong" })).rejects.toThrow(/may not read/);
   expect((await owner.query(api.llmConnections.getDefaultSecret, { projectId, jobSecret: "job-secret-xxxx" }))?.ciphertext).toBe("v2.aa.bb");
 });
 
@@ -71,4 +72,25 @@ test("queue for review skips runs that are already queued", async () => {
   const filter = { status: "failed" as const };
   expect(await owner.mutation(api.batchActions.run, { projectId, action: "queue_review", filter })).toMatchObject({ affected: 2, skipped: 0 });
   expect(await owner.mutation(api.batchActions.run, { projectId, action: "queue_review", filter })).toMatchObject({ affected: 0, skipped: 2 });
+});
+
+test("myAccess says yes only where the server accepts the change", async () => {
+  const { t, owner, outsider, projectId } = await setup();
+  const as = (orgRole: string) => t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+  for (const [person, canChange, canAdmin, canPay] of [
+    [as("viewer"), false, false, false],
+    [as("annotator"), false, false, false],
+    [as("member"), true, false, false],
+    [as("admin"), true, true, false],
+    [t.withIdentity({ subject: "owner", orgId: "org", orgRole: "viewer" }), true, true, true],
+  ] as const) {
+    expect(await person.query(api.projects.myAccess, { projectId })).toEqual({ canChange, canAdmin, canPay });
+    const change = person.mutation(api.modelDefinitions.save, { projectId, prices: [] }).then(() => true, () => false);
+    expect(await change).toBe(canChange);
+    const rename = person.mutation(api.projects.updateProject, { projectId, name: "Test" }).then(() => true, () => false);
+    expect(await rename).toBe(canAdmin);
+  }
+  expect(await owner.query(api.projects.myAccess, { projectId })).toMatchObject({ canPay: true });
+  expect(await outsider.query(api.projects.myAccess, { projectId })).toBeNull();
+  expect(await t.query(api.projects.myAccess, { projectId })).toBeNull();
 });

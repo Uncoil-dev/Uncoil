@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { enforcedSpanLimit, usageLevel, usageSentence, type UsageLevel } from "@/lib/plan-limits";
+import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, enforcedSpanLimit, usageLevel, usageSentence, type DayUsage, type UsageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
+import { useDayUsage } from "@/hooks/use-day-usage";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 const STATUS: Record<UsageLevel, string> = {
@@ -32,12 +34,14 @@ function resetDate(now = new Date()) {
 export function UsageMeter({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
   const usage = useMonthlyUsage(projectId, isAuthenticated);
+  const day = useDayUsage(projectId, usage?.planTier);
+  const { canPay, known } = useProjectAccess(projectId);
 
-  if (!usage) return <div className="h-44 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
-  return <UsageMeterView usage={usage} projectId={projectId} />;
+  if (!usage || !known) return <div className="h-44 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
+  return <UsageMeterView refused={!canPay} usage={usage} day={day} projectId={projectId} />;
 }
 
-export function UsageMeterView({ usage, projectId }: { usage: { spans: number; planTier: string; truncated?: boolean }; projectId?: string }) {
+export function UsageMeterView({ usage, day, projectId, refused = false }: { refused?: boolean; usage: { spans: number; planTier: string; truncated?: boolean }; day?: DayUsage | null; projectId?: string }) {
   const tier = usage.planTier;
   const plan = planById(tier as PlanId);
   if (tier === "enterprise") {
@@ -53,6 +57,11 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
   const included = plan.spanLimit;
   const hard = enforcedSpanLimit(tier) ?? included;
   const level = usageLevel(usage.spans, tier);
+  // The status names whichever limit is closest to stopping new data; the monthly bar keeps showing the month.
+  const dayFirst = dayLimitComesFirst(level, day);
+  const status = dayFirst ? dayUsageLevel(day) : level;
+  // Once the month is used up, the day no longer decides when data returns.
+  const daySentence = level === "blocked" ? null : dayUsageSentence(day, new Date());
   const fill = Math.min(100, (usage.spans / hard) * 100);
   const includedAt = (included / hard) * 100;
   const warnAt = includedAt * 0.8;
@@ -61,10 +70,20 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
 
   return (
     <section
-      className={`border bg-[#0E1115] p-6 ${level === "blocked" ? "border-[#F4D44D]" : "border-[#262C35]"}`}
+      className={`border bg-[#0E1115] p-6 ${status === "blocked" ? "border-[#F4D44D]" : "border-[#262C35]"}`}
       aria-label="Monthly usage"
     >
       <p className="mb-5 max-w-2xl font-mono text-[12px] leading-relaxed text-[#E6E9EE]">{usageSentence(usage.spans, tier, new Date())}</p>
+      {day && daySentence ? (
+        <div className="mb-6 max-w-2xl border-l-2 border-[#F4D44D] pl-4 font-mono">
+          <div className="text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Spans today</div>
+          <div className="mt-2 flex items-baseline gap-3">
+            <span className="text-2xl text-[#E6E9EE]">{day.used.toLocaleString()}</span>
+            <span className="text-[12px] text-[#8B93A1]">of {day.limit.toLocaleString()} a day, shared by all your projects</span>
+          </div>
+          <p className="mt-2 text-[12px] leading-relaxed text-[#E6E9EE]">{daySentence}</p>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Spans this month · {plan.name} plan</div>
@@ -75,10 +94,10 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
         </div>
         <span
           className={`px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.15em] ${
-            level === "ok" ? "border border-black/20 text-[#E6E9EE]" : level === "warn" ? "border border-[#F4D44D]/60 text-[#E6E9EE]" : "bg-[#F4D44D] text-[#0B0D10]"
+            status === "ok" ? "border border-black/20 text-[#E6E9EE]" : status === "warn" ? "border border-[#F4D44D]/60 text-[#E6E9EE]" : "bg-[#F4D44D] text-[#0B0D10]"
           }`}
         >
-          {STATUS[level]}
+          {day && dayFirst && status === "blocked" ? dayBlockedLabel(day) : STATUS[status]}
         </span>
       </div>
 
@@ -111,10 +130,10 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
           ? `New data is paused until ${resetDate()}${next ? " or you upgrade" : ""}. Everything already saved stays visible.`
           : level === "over"
             ? `You are past the included spans. Data keeps arriving for another ${spanCount(left)}, then pauses. Counts reset on ${resetDate()}.`
-            : `${spanCount(left)} left before new data pauses. Counts reset on ${resetDate()}.`}
+            : `${spanCount(left)} left ${daySentence ? "this month" : "before new data pauses"}. Counts reset on ${resetDate()}.`}
         {usage.truncated ? " Very large months are counted approximately." : ""}
       </p>
-      {next && level !== "ok" ? (
+      {next && status !== "ok" && refused ? <RoleNote need="pay" className="mt-4" /> : next && status !== "ok" ? (
         <Link
           href={pricingCheckoutHref(next, "monthly", projectId)}
           className="mt-4 inline-flex items-center gap-2 bg-[#F4D44D] px-3 py-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#0B0D10] hover:bg-[#fff4b5]"

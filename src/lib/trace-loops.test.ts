@@ -32,6 +32,10 @@ describe("findRepeatedToolCalls", () => {
     expect(findRepeatedToolCalls(spans)).toEqual([]);
   });
 
+  it("ignores calls recorded without any text, which may have been different calls", () => {
+    expect(findRepeatedToolCalls(["a", "b", "c"].map((id) => call(id, "read", "", "")))).toEqual([]);
+  });
+
   it("orders the biggest loop first and honours a custom minimum", () => {
     const spans = [call("a", "x", "1"), call("b", "x", "1"), call("c", "y", "1"), call("d", "y", "1"), call("e", "y", "1")];
     expect(findRepeatedToolCalls(spans, 2).map((g) => g.toolName)).toEqual(["y", "x"]);

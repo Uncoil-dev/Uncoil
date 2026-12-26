@@ -6,10 +6,11 @@ test.describe("account access contract", () => {
   // contract enough time to exercise the complete auth sequence.
   test.describe.configure({ mode: "serial", timeout: 120_000 });
 
-  test("public entry points expose the complete unauthenticated path", async ({ page }) => {
-    await page.goto("/cloud", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "Choose your region." })).toBeVisible();
-    await expect(page.getByText("Europe", { exact: true })).toBeVisible();
+  test("public entry points expose the complete unauthenticated path", async ({ page, request }) => {
+    // One region is open, so the region address sends the visitor straight on.
+    const region = await request.get("/cloud?next=%2Fsign-in", { maxRedirects: 0 });
+    expect(region.status()).toBe(307);
+    expect(region.headers().location).toMatch(/\/sign-in$/);
 
     await page.goto("/cloud/mode", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Choose your path." })).toBeVisible();
@@ -46,8 +47,8 @@ test.describe("account access contract", () => {
 
   test("cloud entry remains usable on mobile and by keyboard", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/cloud", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "Choose your region." })).toBeVisible();
+    await page.goto("/cloud/mode", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Choose your path." })).toBeVisible();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     await expect(page.locator(":focus")).toBeVisible();

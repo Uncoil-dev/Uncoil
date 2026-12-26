@@ -5,7 +5,7 @@ import { Mastra } from "@mastra/core/mastra";
 import { Observability } from "@mastra/observability";
 import { z } from "zod";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { UncoilMastraExporter } from "../src/index";
+import { mastraGuard, traceAgent, UncoilMastraExporter } from "../src/index";
 import { MockIngest, MockProvider, byType, isOneTree } from "./helpers";
 
 const provider = new MockProvider();
@@ -25,18 +25,19 @@ const lookup = createTool({
   execute: async (input: any) => ({ found: input?.q ?? input?.context?.q }),
 });
 
-function build(tools = { lookup }) {
+function build(tools = { lookup }, extra: Record<string, unknown> = {}, exporterOptions = {}) {
   const agent = new Agent({
     id: "support-agent",
     name: "support-agent",
     instructions: "Be brief.",
     model: createOpenAI({ apiKey: "sk-lab", baseURL: `${provider.url}/v1` }).chat("gpt-4o-mini") as any,
     tools,
+    ...extra,
   });
   const mastra = new Mastra({
     agents: { agent },
     logger: false,
-    observability: new Observability({ configs: { default: { serviceName: "lab", exporters: [new UncoilMastraExporter({ client: ingest.client() })] } } }),
+    observability: new Observability({ configs: { default: { serviceName: "lab", exporters: [new UncoilMastraExporter({ client: ingest.client(), ...exporterOptions })] } } }),
   } as any);
   return mastra.getAgent("agent");
 }
@@ -94,5 +95,24 @@ describe("Mastra agent with the Uncoil exporter", () => {
     const failed = spans.filter((s) => s.errorType);
     expect(failed.length).toBeGreaterThan(0);
     expect(failed.some((s) => /index offline/.test(String(s.errorMessage)))).toBe(true);
+  });
+
+  it.each([true, false])("a cost cap stops the agent only with mastraGuard (%s)", async (helper) => {
+    const calls = (n: number) => ({ kind: "tools" as const, calls: [{ name: "lookup", args: { q: `q${n}` } }] });
+    provider.reset(calls(1), calls(2), calls(3), calls(4), { kind: "text", text: "the answer" });
+    const agent = build({ lookup }, helper ? { defaultOptions: mastraGuard } : {}, { calculateCost: () => 1 });
+    const run = traceAgent(async () => (await agent.generate("go", { maxSteps: 10 })).text, { client: ingest.client(), guard: { maxCostUsd: 2 } } as any);
+    if (helper) await expect(run()).rejects.toMatchObject({ name: "GuardStopError", reason: "max_cost_usd" });
+    else expect(await run()).toBe("the answer");
+    expect(provider.requests).toHaveLength(helper ? 2 : 5);
+  });
+
+  it("ends as stopped when one agent was stopped, even if one without mastraGuard finished", async () => {
+    const lookupCall = (n: number) => ({ kind: "tools" as const, calls: [{ name: "lookup", args: { q: `q${n}` } }] });
+    provider.reset(lookupCall(1), lookupCall(2), { kind: "text", text: "first answer" }, { kind: "text", text: "second answer" });
+    const [loose, guarded] = [{}, { defaultOptions: mastraGuard }].map((extra) => build({ lookup }, extra, { calculateCost: () => 1 }));
+    const run = traceAgent(async () => [(await loose.generate("go")).text, (await guarded.generate("go")).text], { client: ingest.client(), guard: { maxCostUsd: 2 } } as any);
+    await expect(run()).rejects.toMatchObject({ name: "GuardStopError", reason: "max_cost_usd" });
+    expect(provider.requests).toHaveLength(3);
   });
 });

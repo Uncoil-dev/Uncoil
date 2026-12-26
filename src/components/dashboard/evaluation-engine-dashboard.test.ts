@@ -6,6 +6,7 @@ vi.mock("convex/react", () => ({
   useQuery: () => undefined,
   useMutation: () => async () => undefined,
 }));
+vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));
 
 import { EvaluationEngineDashboard, errorMessage } from "./evaluation-engine-dashboard";
 

@@ -66,41 +66,49 @@ export function targetFor(name, event, repo) {
   return null;
 }
 
-async function sweep(repo, since, cap) {
+// Yields every item of a paged list. `list` ends in "?" or "&".
+async function* pagesOf(list) {
+  for (let page = 1; ; page++) {
+    const items = await api("GET", `${list}per_page=100&page=${page}`);
+    if (!items.length) return;
+    yield* items;
+  }
+}
+
+// Yields [method, path, body] for every text the sweep covers.
+async function* sweepTargets(repo, since) {
+  const r = `repos/${repo}`;
+  const query = `sort=updated&${since ? `since=${since}&` : ""}`;
+  for await (const issue of pagesOf(`${r}/issues?state=all&${query}`))
+    yield ["PATCH", `${r}/issues/${issue.number}`, issue.body];
+  for (const kind of ["issues", "pulls"])
+    for await (const comment of pagesOf(`${r}/${kind}/comments?${query}`))
+      yield ["PATCH", `${r}/${kind}/comments/${comment.id}`, comment.body];
+  // Events on fork pull requests get a read-only token, so their reviews can
+  // only be edited here. This list has no `since` filter: stop at the first
+  // older one. A deleted fork has no head repository.
+  const pulls = `${r}/pulls?state=all&sort=updated&direction=desc&`;
+  for await (const pull of pagesOf(pulls)) {
+    if (since && pull.updated_at < since) break;
+    if (pull.head.repo?.full_name === repo) continue;
+    const reviews = `${r}/pulls/${pull.number}/reviews`;
+    for await (const review of pagesOf(`${reviews}?`))
+      yield ["PUT", `${reviews}/${review.id}`, review.body];
+  }
+}
+
+export async function sweep(repo, since, cap) {
   let edits = 0;
-  const lists = [
-    [
-      `repos/${repo}/issues?state=all&sort=updated`,
-      (i) => `repos/${repo}/issues/${i.number}`,
-    ],
-    [
-      `repos/${repo}/issues/comments?sort=updated`,
-      (c) => `repos/${repo}/issues/comments/${c.id}`,
-    ],
-    [
-      `repos/${repo}/pulls/comments?sort=updated`,
-      (c) => `repos/${repo}/pulls/comments/${c.id}`,
-    ],
-  ];
-  for (const [list, pathOf] of lists) {
-    for (let page = 1; ; page++) {
-      const items = await api(
-        "GET",
-        `${list}&per_page=100&page=${page}${since ? `&since=${since}` : ""}`,
+  for await (const [method, path, body] of sweepTargets(repo, since)) {
+    const clean = stripFooter(body);
+    if (clean === body) continue;
+    if (edits >= cap)
+      return console.log(
+        `Stopped at the cap of ${cap} edits; run again for the rest.`,
       );
-      if (!items.length) break;
-      for (const item of items) {
-        const clean = stripFooter(item.body);
-        if (clean === item.body) continue;
-        if (edits >= cap)
-          return console.log(
-            `Stopped at the cap of ${cap} edits; run again for the rest.`,
-          );
-        await api("PATCH", pathOf(item), { body: clean });
-        edits++;
-        await sleep(2000);
-      }
-    }
+    await api(method, path, { body: clean });
+    edits++;
+    await sleep(2000);
   }
   console.log(`Cleaned ${edits} texts.`);
 }

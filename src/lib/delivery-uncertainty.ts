@@ -5,7 +5,7 @@
 
 // The request may have been delivered and processed even though the caller saw a failure.
 const UNCERTAIN =
-  /timed?[\s_-]?out|timeout|ETIMEDOUT|deadline[\s_-]?exceeded|\b(?:HTTP|status|code)[\s:/]*408\b|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|EAI_AGAIN|ENOTFOUND|getaddrinfo|socket hang up|connection[\s_-]*(?:was\s+)?(?:reset|refused|error|closed|lost|aborted|dropped|terminated)|(?:dis|un)connect(?:ed|ion)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|stream (?:terminated|closed)|closed (?:the )?stream|\b(?:500|502|503|504|529)\b(?![\s-]*(?:tokens?|ms|requests?|bytes|char))|overloaded|service unavailable|bad gateway|gateway time-?out|internal server error|unknown outcome/i;
+  /timed?[\s_-]?out|timeout|ETIMEDOUT|deadline[\s_-]?exceeded|\b(?:HTTP|status|code)[\s:/]*408\b|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|EAI_AGAIN|\bENOTFOUND|getaddrinfo|socket hang up|connection[\s_-]*(?:was\s+)?(?:reset|refused|error|closed|lost|aborted|dropped|terminated)|(?:dis|un)connect(?:ed|ion)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|stream (?:terminated|closed)|closed (?:the )?stream|\b(?:500|502|503|504|529)\b(?![\s-]*(?:tokens?|ms|requests?|bytes|char))|overloaded|service unavailable|bad gateway|gateway time-?out|internal server error|unknown outcome/i;
 
 /** True when the error text means the call may have been delivered even though it failed or timed out. */
 export function isUncertainDelivery(...evidence: Array<string | null | undefined>): boolean {

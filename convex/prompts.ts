@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
+import { roleCanChange } from "./memberRoles";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { apiKeyExpired, scopeAllows } from "./apiKeyAccess";
@@ -15,11 +16,13 @@ function canAccessProject(project: Doc<"projects">, identity: { subject: string;
   return (Boolean(orgId && project.clerkOrgId === orgId) || project.clerkUserId === identity.subject);
 }
 
+/** For changes: viewers and annotators are refused. */
 async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+  if (!roleCanChange(project, identity)) throw new Error("Developer access required");
   return { identity, project };
 }
 

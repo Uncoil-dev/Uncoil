@@ -117,7 +117,7 @@ type TopProps = {
 function Top({ tone, failedAt, title, body, record, actions }: TopProps) {
   const calm = useCalm();
   const ink = tone === "ink";
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: DUR.slow, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: DUR.slow, delay: d, ease: EASE } });
   return (
     <section
       className={`relative isolate overflow-hidden ${ink ? "bg-[#090909] text-[#eceae3]" : "text-[#090909]"}`}

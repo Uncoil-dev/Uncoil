@@ -18,8 +18,8 @@ type Probe = { state: "checking" | RegionProbeState; ms?: number; at?: string; c
 const VERDICT = { checking: "Checking", operational: "Responding", degraded: "Degraded", unavailable: "Not responding" } as const;
 const SAYS = {
   checking: "Asking the region from your browser now.",
-  operational: "Every check behind it passed.",
-  degraded: "It answered, but a check behind it failed.",
+  operational: "App data, trace queries and the cache passed.",
+  degraded: "It answered, but app data, trace queries or the cache failed. A late background job shows as Failed in its own row.",
   unavailable: `No valid answer within ${BROWSER_LIMIT_SECONDS} seconds.`,
 } as const;
 
@@ -108,7 +108,7 @@ function Board({ region }: { region: UncoilRegion }) {
       </div>
       <ul className="px-5 py-1 md:px-7 md:py-2" aria-label={`Checks behind the ${region.shortName} region`}>
         {PROBE_CHECKS.map((c, i) => (
-          <CheckRow key={c.key} i={i} calm={calm} name={c.name} body={c.kind === "Live check" ? `Live call · ${c.key}` : `Configuration only · ${c.key}`} live={c.kind === "Live check"} result={done ? probe.checks[c.key] : undefined} />
+          <CheckRow key={c.key} i={i} calm={calm} name={c.name} body={`${c.kind === "Live check" ? "Live call" : "Configuration only"} · ${"label" in c ? c.label : c.key}`} live={c.kind === "Live check"} result={done ? probe.checks[c.key] : undefined} />
         ))}
       </ul>
     </div>
@@ -141,7 +141,7 @@ function Marks() {
 /** The top of the status page: the question, and the live answer from the visitor's own browser as the picture. */
 export function StatusHero() {
   const calm = useCalm();
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   const regions = getAvailableRegions();
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="status-title">
@@ -164,7 +164,7 @@ export function StatusHero() {
             </a>
           </motion.div>
         </div>
-        <motion.div {...(calm ? {} : { initial: { opacity: 0, y: 40 }, animate: { opacity: 1, y: 0 }, transition: { duration: 1.1, delay: 0.35, ease: EASE } })} className="grid min-w-0 grid-cols-1 gap-10">
+        <motion.div initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} transition={calm ? { duration: 0 } : { duration: 1.1, delay: 0.35, ease: EASE }} className="grid min-w-0 grid-cols-1 gap-10">
           {regions.map((region) => <Board key={region.id} region={region} />)}
           <p className="-mt-4 font-mono text-[11px] uppercase leading-5 tracking-[0.14em] text-[#090909]/60">
             {regions.length === 1 ? `One region today: ${regions[0].name} (${regions[0].location}).` : `${regions.length} regions, each asked on its own.`} Press check again for a fresh answer.

@@ -22,8 +22,8 @@ function when(timestamp: number) {
   return new Date(timestamp).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-export function PromptDetail({ projectId, prompt, tab, onTab, usage, links, onNewVersion, onClose, onSetLabels, onSaveDetails }: {
-  projectId: string; prompt: PromptRow; tab: Tab; onTab: (tab: Tab) => void;
+export function PromptDetail({ projectId, prompt, tab, onTab, canChange, usage, links, onNewVersion, onClose, onSetLabels, onSaveDetails }: {
+  projectId: string; prompt: PromptRow; tab: Tab; onTab: (tab: Tab) => void; canChange: boolean;
   usage: VersionUsage[] | undefined; links: TraceLink[] | undefined;
   onNewVersion: (from: PromptVersion) => void; onClose: () => void;
   onSetLabels: (version: PromptVersion, labels: string[]) => Promise<void>;
@@ -61,11 +61,11 @@ export function PromptDetail({ projectId, prompt, tab, onTab, usage, links, onNe
           ) : (
             <>
               <h2 className="truncate font-mono text-sm font-semibold" title={prompt.name}>{prompt.name}</h2>
-              <p className="mt-0.5 text-xs text-[#8B93A1]">{prompt.description || "No description yet."} <button type="button" onClick={() => setEditing(true)} className="text-[#8AB4FF] underline">Edit details</button></p>
+              <p className="mt-0.5 text-xs text-[#8B93A1]">{prompt.description || "No description yet."} {canChange ? <button type="button" onClick={() => setEditing(true)} className="text-[#8AB4FF] underline">Edit details</button> : null}</p>
             </>
           )}
         </div>
-        <button type="button" onClick={() => onNewVersion(current)} className="h-7 shrink-0 rounded bg-[#F4D44D] px-2.5 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New version</button>
+        {canChange ? <button type="button" onClick={() => onNewVersion(current)} className="h-7 shrink-0 rounded bg-[#F4D44D] px-2.5 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">New version</button> : null}
         <button type="button" onClick={onClose} aria-label="Close prompt" className="h-7 shrink-0 rounded border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:text-white">Close</button>
       </div>
       <div aria-label="Release pipeline" className="grid gap-px border-b border-[#1F242C] bg-[#1F242C] md:grid-cols-3">
@@ -76,12 +76,12 @@ export function PromptDetail({ projectId, prompt, tab, onTab, usage, links, onNe
             <div key={label} className="bg-[#0B0D10] px-4 py-3">
               <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-[#6B7380]"><span className={`size-1.5 rounded-full ${production ? "bg-[#5BE3A0]" : label === "staging" ? "bg-[#F4D44D]" : "bg-[#6B7380]"}`} />{label}{index < 2 ? <span aria-hidden className="ml-auto text-[#3A424E]">→</span> : null}</div>
               <div className="mt-1.5 font-mono text-lg">{version ? `v${version.version}` : "–"}</div>
-              <div className="mt-1 text-[11px] text-[#6B7380]">{version ? (version.commitMessage ?? when(version.createdAt)) : `No version in ${label} yet.${production ? "" : " Point a version here to use it."}`}</div>
+              <div className="mt-1 text-[11px] text-[#6B7380]">{version ? (version.commitMessage ?? when(version.createdAt)) : `No version in ${label} yet.${production || !canChange ? "" : " Point a version here to use it."}`}</div>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {production ? (
-                  version ? <button type="button" onClick={() => drop("production", version)} className="h-6 rounded border border-[#5B2B2B] px-2 text-[11px] text-[#FF8A8A]" title="Take production off this version, for example to roll back">Roll back</button>
+                  version ? canChange && <button type="button" onClick={() => drop("production", version)} className="h-6 rounded border border-[#5B2B2B] px-2 text-[11px] text-[#FF8A8A]" title="Take production off this version, for example to roll back">Roll back</button>
                     : <span className="text-[11px] text-[#6B7380]">Needs a passed release gate</span>
-                ) : current && !current.labels.includes(label) ? <button type="button" onClick={() => point(label, current)} className="h-6 rounded border border-[#262C35] px-2 text-[11px] text-[#C9CED6] hover:text-white">Point at v{current.version}</button> : <span className="text-[11px] text-[#6B7380]">Viewing this version</span>}
+                ) : current && !current.labels.includes(label) ? canChange && <button type="button" onClick={() => point(label, current)} className="h-6 rounded border border-[#262C35] px-2 text-[11px] text-[#C9CED6] hover:text-white">Point at v{current.version}</button> : <span className="text-[11px] text-[#6B7380]">Viewing this version</span>}
               </div>
             </div>
           );
@@ -109,7 +109,7 @@ export function PromptDetail({ projectId, prompt, tab, onTab, usage, links, onNe
             ))}
           </div>
           <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="min-h-0 flex-1 overflow-auto p-4">
-            {tab === "text" && current ? <TextView version={current} onNewVersion={onNewVersion} /> : null}
+            {tab === "text" && current ? <TextView version={current} onNewVersion={canChange ? onNewVersion : undefined} /> : null}
             {tab === "compare" ? <Compare versions={prompt.versions} /> : null}
             {tab === "usage" ? <Usage projectId={projectId} versions={prompt.versions} usage={usage} links={links} /> : null}
             {tab === "test" ? <Test projectId={projectId} prompt={prompt} /> : null}
@@ -120,7 +120,7 @@ export function PromptDetail({ projectId, prompt, tab, onTab, usage, links, onNe
   );
 }
 
-function TextView({ version, onNewVersion }: { version: PromptVersion; onNewVersion: (version: PromptVersion) => void }) {
+function TextView({ version, onNewVersion }: { version: PromptVersion; onNewVersion?: (version: PromptVersion) => void }) {
   const lines = version.content.split("\n");
   const copied = useCopyText();
   return (
@@ -132,7 +132,7 @@ function TextView({ version, onNewVersion }: { version: PromptVersion; onNewVers
         {!version.variables.length ? <span>no variables</span> : null}
         <span className="ml-auto flex gap-1.5">
           <button type="button" onClick={() => void copied.copy(version.content)} aria-live="polite" className="h-7 rounded border border-[#262C35] px-2 text-[#C9CED6] hover:text-white">{copied.label("Copy text")}</button>
-          <button type="button" onClick={() => onNewVersion(version)} className="h-7 rounded border border-[#262C35] px-2 text-[#C9CED6] hover:text-white">Edit as new version</button>
+          {onNewVersion ? <button type="button" onClick={() => onNewVersion(version)} className="h-7 rounded border border-[#262C35] px-2 text-[#C9CED6] hover:text-white">Edit as new version</button> : null}
         </span>
       </div>
       <div className="overflow-auto rounded border border-[#1F242C] bg-[#0E1115] font-mono text-xs leading-5" role="table" aria-label="Prompt text">

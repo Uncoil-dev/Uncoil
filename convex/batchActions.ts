@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { BATCH_ACTIONS, BATCH_RUN_LIMIT, BATCH_SCAN_LIMIT, checkFilter, matchesRun } from "./batchRules";
@@ -76,7 +76,7 @@ export const run = mutation({
       } else if (action === "queue_review") {
         const existing = await ctx.db.query("annotations").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", item.runId)).first();
         if (existing) { skipped += 1; continue; }
-        await ctx.db.insert("annotations", { projectId, traceId: item.runId, status: "queued", label: "batch", createdBy: identity.subject, createdAt: Date.now() });
+        await ctx.db.insert("annotations", { projectId, traceId: item.runId, status: "queued", label: "batch", createdBy: identity.subject, createdAt: Date.now(), queuedAt: Date.now() });
         affected += 1;
       } else if (config && score) {
         const existing = await ctx.db.query("scores").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", item.runId)).filter((q) => q.eq(q.field("name"), config.name)).first();

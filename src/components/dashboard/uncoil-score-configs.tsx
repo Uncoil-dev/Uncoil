@@ -7,6 +7,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { checkConfig, type ScoreDataType } from "../../../convex/scoreConfigRules";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label } from "./settings-kit";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 type Form = { editingId: Id<"scoreConfigs"> | null; name: string; dataType: ScoreDataType; description: string; min: string; max: string; passThreshold: string; categories: string; passCategories: string };
 const blank: Form = { editingId: null, name: "", dataType: "numeric", description: "", min: "0", max: "1", passThreshold: "", categories: "", passCategories: "" };
@@ -16,6 +17,7 @@ const list = (value: string) => value.split(",").map((item) => item.trim()).filt
 /** Named score types: what values are allowed and what counts as a pass. Scores sent with these names are checked against them. */
 export function UncoilScoreConfigs({ projectId }: { projectId: string }) {
   const id = projectId as Id<"projects">;
+  const { canChange, known } = useProjectAccess(projectId);
   const data = useQuery(api.scoreConfigs.list, { projectId: id });
   const create = useMutation(api.scoreConfigs.create);
   const update = useMutation(api.scoreConfigs.update);
@@ -53,8 +55,9 @@ export function UncoilScoreConfigs({ projectId }: { projectId: string }) {
         <PanelHeading kicker="Project settings / Quality" title="Say what a good score is.">
           Define each score once: its type, its allowed values and what counts as a pass. Every score saved with that name is then checked, and this page shows how the latest ones are doing.
         </PanelHeading>
+        {known && !canChange ? <RoleNote need="change" className="mb-4" /> : null}
 
-        {data.configs.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] leading-6 text-[#8B93A1]">No score types yet. Add one below, for example &quot;groundedness&quot; from 0 to 1 that passes at 0.8.</p> : (
+        {data.configs.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] leading-6 text-[#8B93A1]">No score types yet.{canChange ? " Add one below, for example \"groundedness\" from 0 to 1 that passes at 0.8." : ""}</p> : (
           <ul className="grid gap-3 md:grid-cols-2">
             {data.configs.map((config) => {
               const { stats } = config;
@@ -68,10 +71,10 @@ export function UncoilScoreConfigs({ projectId }: { projectId: string }) {
                         {config.dataType}{config.dataType === "numeric" && (config.min !== undefined || config.max !== undefined) ? ` · ${config.min ?? "…"} to ${config.max ?? "…"}` : ""}{config.dataType === "categorical" ? ` · ${config.categories?.join(" / ")}` : ""}
                       </p>
                     </div>
-                    <div className="flex gap-1">
+                    {canChange ? <div className="flex gap-1">
                       <Button aria-label={`Edit ${config.name}`} className="!px-2" onClick={() => setForm({ editingId: config._id, name: config.name, dataType: config.dataType, description: config.description ?? "", min: String(config.min ?? ""), max: String(config.max ?? ""), passThreshold: String(config.passThreshold ?? ""), categories: (config.categories ?? []).join(", "), passCategories: (config.passCategories ?? []).join(", ") })}><Pencil className="size-3.5" /></Button>
                       <Button tone="danger" aria-label={`Remove ${config.name}`} className="!px-2" onClick={() => { if (window.confirm(`Remove the definition of "${config.name}"? Scores already saved stay.`)) void remove({ projectId: id, configId: config._id }).catch((error) => setNotice({ text: cleanError(error, "Could not remove it."), bad: true })); }}><Trash2 className="size-3.5" /></Button>
-                    </div>
+                    </div> : null}
                   </div>
                   {config.description ? <p className="mt-3 text-[12px] leading-5 text-[#8B93A1]">{config.description}</p> : null}
                   <div className="mt-4 h-1.5 bg-[#1F242C]" aria-hidden><div className="h-full bg-[#F4D44D]" style={{ width: `${Math.round((rate ?? 0) * 100)}%` }} /></div>
@@ -89,14 +92,14 @@ export function UncoilScoreConfigs({ projectId }: { projectId: string }) {
             <p className={eyebrow}>Used in your traces but not defined</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {data.undefinedNames.map((item) => (
-                <Button key={item.name} onClick={() => set({ ...blank, name: item.name, dataType: item.dataType === "boolean" ? "boolean" : item.dataType === "numeric" ? "numeric" : "categorical" })}><Plus className="size-3.5" />{item.name} · {item.count}</Button>
+                <Button key={item.name} disabled={!canChange} onClick={() => set({ ...blank, name: item.name, dataType: item.dataType === "boolean" ? "boolean" : item.dataType === "numeric" ? "numeric" : "categorical" })}><Plus className="size-3.5" />{item.name} · {item.count}</Button>
               ))}
             </div>
           </div>
         ) : null}
       </section>
 
-      <section className={`${card} p-6`}>
+      {canChange ? <section className={`${card} p-6`}>
         <p className={eyebrow}>{form.editingId ? `Edit ${form.name}` : "New score type"}</p>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <label className={label}>Name<input className={field} value={form.name} disabled={Boolean(form.editingId)} placeholder="groundedness" onChange={(event) => set({ name: event.target.value })} /></label>
@@ -123,7 +126,7 @@ export function UncoilScoreConfigs({ projectId }: { projectId: string }) {
           {problem && form.name ? <span className="font-mono text-[11px] text-[#ff9d9d]">{problem}</span> : null}
         </div>
         <div className="mt-3"><Notice text={notice.text} bad={notice.bad} /></div>
-      </section>
+      </section> : null}
     </div>
   );
 }

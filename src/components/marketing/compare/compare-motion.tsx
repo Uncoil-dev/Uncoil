@@ -81,11 +81,11 @@ export function CompareTop({ title, lede, meta, actions, children }: { title: st
 }
 
 /** The real failed run, in the picture's own pixels. Each note moves the yellow frame to its part. */
-const RUN = { src: "/images/product-screens/trace-2.webp", w: 2000, h: 958 };
+const RUN = { src: "/images/product-screens/trace-3.webp", w: 2000, h: 958 };
 const NOTES = [
-  { title: "Time and cost per step", text: "Every model call shows its time, cost and tokens. The run adds them up along the top.", mark: { x: 14, y: 82, w: 712, h: 46 } },
-  { title: "The error, in full", text: "Open a step to read the error, the line it came from and the exact input it got.", mark: { x: 1096, y: 370, w: 878, h: 216 } },
-  { title: "The step that broke", text: "The failed tool call is marked in the tree, in order, between the model calls around it.", mark: { x: 4, y: 630, w: 1066, h: 80 } },
+  { title: "Time and cost per step", text: "Every model call shows its time, cost and tokens. The run adds them up along the top.", mark: { x: 14, y: 82, w: 692, h: 46 } },
+  { title: "The error, in full", text: "Open a step to read the error, the line it came from and what to change.", mark: { x: 1096, y: 364, w: 878, h: 486 } },
+  { title: "The step that broke", text: "The failed tool call is marked in the tree, in order, between the model calls around it.", mark: { x: 4, y: 618, w: 1066, h: 80 } },
 ] as const;
 
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
@@ -143,7 +143,7 @@ export function TraceRun({ name }: { name?: string }) {
           <span aria-hidden="true" className="pointer-events-none absolute -inset-4 border border-dashed border-[#eceae3]/15 md:-inset-6" />
           <div className="relative border-2 border-[#eceae3]/25 shadow-[10px_10px_0_0_#f4d44d]">
             <div className="relative" style={{ aspectRatio: `${RUN.w} / ${RUN.h}` }}>
-              <Image src={RUN.src} alt="A failed run in Uncoil: the order-status agent's five steps in a tree, the lookup_order tool call marked as failed with a ValidationError, and the error and input open on the right." width={RUN.w} height={RUN.h} unoptimized className="absolute inset-0 size-full" />
+              <Image src={RUN.src} alt="A failed run in Uncoil: the order-status agent's five steps in a tree, the lookup_order tool call marked as failed with a ValidationError, and the error with its suggested fix open on the right." width={RUN.w} height={RUN.h} unoptimized className="absolute inset-0 size-full" />
               <span
                 aria-hidden="true"
                 className="absolute border-[3px] border-[#f4d44d] transition-all duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"

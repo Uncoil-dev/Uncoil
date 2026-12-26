@@ -15,8 +15,8 @@ export function logLines(run: readonly ExampleSpan[], runId: string): LogLine[] 
   push(root.createdAt, 0, "INFO", `${root.name} start run=${runId}`);
   for (const s of run) {
     if (s.spanType === "llm_call") {
-      push(s.createdAt, 0, "DEBUG", `openai POST /v1/chat/completions model=${s.modelId}`);
-      push(s.createdAt, s.latencyMs, "DEBUG", `openai 200 OK tokens=${(s.inputTokens ?? 0) + (s.outputTokens ?? 0)} ${s.latencyMs}ms`);
+      push(s.createdAt, 0, "DEBUG", `anthropic POST /v1/messages model=${s.modelId}`);
+      push(s.createdAt, s.latencyMs, "DEBUG", `anthropic 200 OK tokens=${(s.inputTokens ?? 0) + (s.outputTokens ?? 0)} ${s.latencyMs}ms`);
     } else if (s.spanType === "tool_call") {
       push(s.createdAt, 0, "INFO", `tools ${s.name} ${s.detail.input.replace(/^[\w.]+\(|\)$/g, "")}`);
       if (s.errorType) {

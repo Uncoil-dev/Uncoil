@@ -43,11 +43,11 @@ export function AboutHero() {
           <div className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
             <p className={`border-b-2 border-[#eceae3]/15 px-4 py-3 text-[#eceae3]/70 ${LABEL}`}>What I build · Tracing, demo project</p>
             <Shot
-              src="/images/product-screens/tracing-2.webp"
+              src="/images/product-screens/tracing-3.webp"
               w={2000}
               h={985}
               crop={{ x: 380, y: 90, w: 1620, h: 860 }}
-              alt="Uncoil's Tracing page in the demo project: 31.8K traces, a 5.3% error rate, cost and tokens, a chart of runs over time, and error groups such as 176 lookup_order ValidationErrors."
+              alt="Uncoil's Tracing page in the demo project: 42.1K traces, a 6.3% error rate, cost and tokens, a chart of runs over time, and error groups such as 834 search_kb ConnectionErrors."
             />
           </div>
           {/* The builder's card, pinned over the picture's corner: the person behind the product. */}

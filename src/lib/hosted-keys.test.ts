@@ -16,7 +16,7 @@ it("skips a key of a company that the AI switch does not name", () => {
 it("uses the alternate provider only at the address that the AI switch names", () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubEnv("ASK_AI_ALT_API_KEY", "alt");
-  for (const [url, key] of [[`https://${HOSTED_AI.host}/v1`, "alt"], [`https://${HOSTED_AI.host}.evil.example/v1`, undefined], ["", undefined]]) {
+  for (const [url, key] of [[`https://${HOSTED_AI.host}/v1`, "alt"], [`http://${HOSTED_AI.host}/v1`, undefined], [`https://${HOSTED_AI.host}.evil.example/v1`, undefined], ["", undefined]]) {
     vi.stubEnv("ASK_AI_ALT_BASE_URL", url!);
     expect(hostedAltKey()).toBe(key);
   }

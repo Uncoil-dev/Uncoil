@@ -104,9 +104,9 @@ test("every model call is priced from its tokens with the repo's price table", (
       assert.ok(Math.abs(s.costUsd - expected) < 1e-9, `${name} ${s.spanId}: $${s.costUsd} but its tokens cost $${expected}`);
     }
   }
-  // The figures the page quotes: $0.42 before the fix, $0.06 after, 8 model calls down to 2.
-  assert.equal(totalCost(RUN_A).toFixed(2), "0.42");
-  assert.equal(totalCost(RUN_B).toFixed(2), "0.06");
+  // The figures the page quotes: $0.68 before the fix, $0.10 after, 8 model calls down to 2.
+  assert.equal(totalCost(RUN_A).toFixed(2), "0.68");
+  assert.equal(totalCost(RUN_B).toFixed(2), "0.10");
   assert.deepEqual([modelCalls(RUN_A), modelCalls(RUN_B)], [8, 2]);
   assert.ok(RUN_A.includes(PLAN_CALL));
 });
@@ -143,7 +143,7 @@ test("every case tells one six-step run: the page's steps are the run's steps, i
     }
   }
   // The figures the fix quotes for each case.
-  assert.deepEqual(CASES.map((c) => [c.fix.before, c.fix.afterValue]), [["$0.42", "$0.06"], ["$0.37", "$0.04"], ["31.9s", "2.5s"], ["409", "200"]]);
+  assert.deepEqual(CASES.map((c) => [c.fix.before, c.fix.afterValue]), [["$0.68", "$0.10"], ["$0.60", "$0.07"], ["31.9s", "2.5s"], ["409", "200"]]);
 });
 
 test("the log tail is the same run, with the empty search as an ordinary info line", () => {
@@ -152,7 +152,7 @@ test("the log tail is the same run, with the empty search as an ordinary info li
   assert.equal(empty.length, 1);
   assert.equal(empty[0].level, "INFO");
   assert.ok(lines.filter((l) => l.level === "ERROR").every((l) => /refund|at /.test(l.text)));
-  assert.equal(lines.filter((l) => l.text.startsWith("openai POST")).length, modelCalls(RUN_A));
+  assert.equal(lines.filter((l) => l.text.startsWith("anthropic POST")).length, modelCalls(RUN_A));
   const times = lines.map((l) => l.time);
   assert.deepEqual(times, [...times].sort());
 });

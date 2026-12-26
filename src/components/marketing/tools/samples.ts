@@ -2,11 +2,11 @@
 
 export const sampleTrace = JSON.stringify(
   [
-    { name: "plan_task", type: "llm", model: "gpt-4o", start_time: "2026-10-17T10:00:00.000Z", duration_ms: 1100, usage: { prompt_tokens: 1450, completion_tokens: 180 } },
+    { name: "plan_task", type: "llm", model: "claude-sonnet-5-6", start_time: "2026-10-17T10:00:00.000Z", duration_ms: 1100, usage: { prompt_tokens: 1450, completion_tokens: 180 } },
     { name: "search_orders", type: "tool", start_time: "2026-10-17T10:00:01.100Z", duration_ms: 380, input: { customer: "c_4821", status: "open" } },
-    { name: "answer_draft", type: "llm", model: "gpt-4o", start_time: "2026-10-17T10:00:01.500Z", duration_ms: 1600, usage: { prompt_tokens: 2900, completion_tokens: 240 } },
+    { name: "answer_draft", type: "llm", model: "claude-sonnet-5-6", start_time: "2026-10-17T10:00:01.500Z", duration_ms: 1600, usage: { prompt_tokens: 2900, completion_tokens: 240 } },
     { name: "lookup_refund_policy", type: "tool", start_time: "2026-10-17T10:00:03.100Z", duration_ms: 9400, input: { region: "EU" } },
-    { name: "answer_draft", type: "llm", model: "gpt-4o", start_time: "2026-10-17T10:00:12.500Z", duration_ms: 1900, usage: { prompt_tokens: 6100, completion_tokens: 260 } },
+    { name: "answer_draft", type: "llm", model: "claude-sonnet-5-6", start_time: "2026-10-17T10:00:12.500Z", duration_ms: 1900, usage: { prompt_tokens: 6100, completion_tokens: 260 } },
     { name: "send_email", type: "tool", start_time: "2026-10-17T10:00:14.400Z", duration_ms: 700, input: { to: "customer", template: "refund" }, status: "error", error: "429 Too Many Requests: rate limit reached for the email API" },
     { name: "send_email", type: "tool", start_time: "2026-10-17T10:00:15.200Z", duration_ms: 650, input: { to: "customer", template: "refund" }, status: "error", error: "429 Too Many Requests: rate limit reached for the email API" },
     { name: "send_email", type: "tool", start_time: "2026-10-17T10:00:16.000Z", duration_ms: 640, input: { to: "customer", template: "refund" }, status: "error", error: "429 Too Many Requests: rate limit reached for the email API" },
@@ -16,12 +16,12 @@ export const sampleTrace = JSON.stringify(
 );
 
 export const sampleLog = `2026-10-17 10:00:00,120 INFO  Agent run started run_id=r_8842
-2026-10-17 10:00:00,980 INFO  model gpt-4o prompt_tokens=1450 completion_tokens=180
+2026-10-17 10:00:00,980 INFO  model claude-sonnet-5-6 prompt_tokens=1450 completion_tokens=180
 2026-10-17 10:00:01,100 INFO  calling tool: search_orders customer=c_4821
-2026-10-17 10:00:01,490 INFO  model gpt-4o prompt_tokens=2900 completion_tokens=240
+2026-10-17 10:00:01,490 INFO  model claude-sonnet-5-6 prompt_tokens=2900 completion_tokens=240
 2026-10-17 10:00:03,100 INFO  calling tool: lookup_refund_policy region=EU
 2026-10-17 10:00:12,500 WARN  tool lookup_refund_policy was slow
-2026-10-17 10:00:12,520 INFO  model gpt-4o prompt_tokens=6100 completion_tokens=260
+2026-10-17 10:00:12,520 INFO  model claude-sonnet-5-6 prompt_tokens=6100 completion_tokens=260
 2026-10-17 10:00:14,400 ERROR Traceback (most recent call last):
   File "agent/tools.py", line 88, in send_email
     raise RateLimitError("429 Too Many Requests")
@@ -105,7 +105,7 @@ export const sampleSession = (() => {
     if (tool) rows.push({ type: "user", sessionId: "sample", timestamp: at(4), message: { role: "user", content: [{ type: "tool_result", tool_use_id: `tu_${n}`, is_error: fail, content: fail ? "1 test failed" : "ok" }] } });
     context += output + 1_800;
   };
-  const sonnet = "claude-sonnet-4-6-20260101";
+  const sonnet = "claude-sonnet-5-6";
   prompt("Read the README and tell me how the billing module works");
   step(sonnet, "Read", 120); step(sonnet, "Read", 140); step(sonnet, null, 650);
   prompt("The invoice total test is failing, fix it");
@@ -114,7 +114,7 @@ export const sampleSession = (() => {
   step(sonnet, null, 300);
   prompt("Add a test for invoices with zero items");
   step(sonnet, "Edit", 700); step(sonnet, "Bash", 150); step(sonnet, null, 200);
-  rows.push({ type: "assistant", isSidechain: true, sessionId: "sample", timestamp: at(5), message: { id: "msg_side", model: "claude-haiku-4-5", role: "assistant", content: [], usage: { input_tokens: 24_000, output_tokens: 900 } } });
+  rows.push({ type: "assistant", isSidechain: true, sessionId: "sample", timestamp: at(5), message: { id: "msg_side", model: "claude-haiku-5-5", role: "assistant", content: [], usage: { input_tokens: 24_000, output_tokens: 900 } } });
   prompt("Write the commit message");
   step(sonnet, "Bash", 90, false, 0.4); step(sonnet, null, 120);
   prompt("Open a pull request");
@@ -157,7 +157,7 @@ const part = (...p: string[]) => p.join("");
 
 export const sampleLeakyLog = `2026-12-09T10:00:00.120Z INFO  run 9b2f6c1e-4a7d-4e2b-9c11-3f5a7b8d0e21 started user=jane.doe@acme-support.io
 2026-12-09T10:00:00.140Z DEBUG env OPENAI_API_KEY=${part("sk-", "proj-", "Q8vX2mLr7TnB4kPz9WcY1dHs6FgJ0aEu")}
-2026-12-09T10:00:00.950Z INFO  model gpt-4o prompt_tokens=1450 completion_tokens=180 max_tokens=4096
+2026-12-09T10:00:00.950Z INFO  model gpt-6.2-sol prompt_tokens=1450 completion_tokens=180 max_tokens=4096
 2026-12-09T10:00:01.100Z INFO  tool lookup_customer {"name": "Jane Doe", "phone": "+44 20 7946 0958", "ip": "203.0.113.42"}
 2026-12-09T10:00:01.480Z INFO  tool charge_card {"card": "4242 4242 4242 4242", "amount": 4900, "currency": "eur"}
 2026-12-09T10:00:02.010Z DEBUG POST https://api.payments.example/v1/charges Authorization: Bearer ${part("tok_", "x7Kq2Lm9Pz4Rt8Vw3Yb6Nc1H")}
@@ -168,7 +168,7 @@ export const sampleLeakyLog = `2026-12-09T10:00:00.120Z INFO  run 9b2f6c1e-4a7d-
 
 export const sampleSchema = JSON.stringify(
   {
-    model: "gpt-4o-mini",
+    model: "gpt-6-luna",
     response_format: {
       type: "json_schema",
       json_schema: {

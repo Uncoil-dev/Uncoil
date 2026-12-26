@@ -35,10 +35,10 @@ export const RELEASES_URL = "https://github.com/Uncoil-dev/Uncoil/releases";
 
 /** Real product screens for the areas that have one, from the demo project. */
 export const SCREENS: Partial<Record<string, { src: string; w: number; h: number; alt: string }>> = {
-  "Error groups": { src: "/images/product-screens/error-groups-2.webp", w: 1488, h: 824, alt: "Error groups on the Tracing page of the Uncoil demo project" },
-  "Runs and traces": { src: "/images/product-screens/trace-2.webp", w: 2000, h: 958, alt: "A failed run open in the Uncoil trace view" },
-  Alerts: { src: "/images/product-screens/alerts-2.webp", w: 2000, h: 952, alt: "Alert rules in the Uncoil demo project" },
-  Costs: { src: "/images/product-screens/costs-2.webp", w: 2000, h: 1101, alt: "The Costs page of the Uncoil demo project" },
+  "Error groups": { src: "/images/product-screens/error-groups-3.webp", w: 1488, h: 824, alt: "Error groups on the Tracing page of the Uncoil demo project" },
+  "Runs and traces": { src: "/images/product-screens/trace-3.webp", w: 2000, h: 958, alt: "A failed run open in the Uncoil trace view" },
+  Alerts: { src: "/images/product-screens/alerts-3.webp", w: 2000, h: 952, alt: "Alert rules in the Uncoil demo project" },
+  Costs: { src: "/images/product-screens/costs-3.webp", w: 2000, h: 1101, alt: "The Costs page of the Uncoil demo project" },
 };
 
 function Icon({ name, size = 28 }: { name: IconName; size?: number }) {

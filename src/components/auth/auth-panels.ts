@@ -17,7 +17,7 @@ export type AuthPanel = {
   rest: number;
 };
 
-const TRACING = { src: "/images/product-screens/tracing-2.webp", w: 2000, h: 985, crop: { x: 380, y: 90, w: 1620, h: 680 } };
+const TRACING = { src: "/images/product-screens/tracing-3.webp", w: 2000, h: 985, crop: { x: 380, y: 90, w: 1620, h: 680 } };
 
 /** Sign-up has its own panel with the free plan and first steps (sign-up-shell.tsx). */
 export const AUTH_PANELS: Record<"sign-in", AuthPanel> = {
@@ -27,7 +27,7 @@ export const AUTH_PANELS: Record<"sign-in", AuthPanel> = {
     picture: { ...TRACING, alt: "The Uncoil tracing page: run totals, a chart of runs over time and grouped errors" },
     notes: [
       { name: "Latest runs", icon: ["Product", 0], mark: { x: 397, y: 318, w: 1576, h: 206 } },
-      { name: "Failed steps", icon: ["Company", 4], mark: { x: 400, y: 600, w: 1572, h: 152 } },
+      { name: "Failed steps", icon: ["Company", 4], mark: { x: 402, y: 664, w: 1570, h: 104 } },
       { name: "Cost per run", icon: ["Pricing", 0], mark: { x: 1522, y: 176, w: 226, h: 122 } },
     ],
     phoneCrop: { x: 396, y: 545, w: 1000, h: 330 },

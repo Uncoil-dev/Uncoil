@@ -19,7 +19,7 @@ export function hostedAltKey(): string | undefined {
   if (!key) return undefined;
   if (isSelfHosted()) return key;
   const base = process.env.ASK_AI_ALT_BASE_URL ?? "";
-  if (URL.canParse(base) && new URL(base).hostname === HOSTED_AI.host) return key;
+  if (URL.canParse(base) && new URL(base).origin === `https://${HOSTED_AI.host}`) return key;
   console.error("The alternate AI provider is not the one named in hosted-ai.ts, so it is not used.");
   return undefined;
 }

@@ -14,7 +14,7 @@ const TEAM_PANEL: AuthPanel = {
   title: "One place for the whole team.",
   body: "Everyone in the workspace sees the same runs, failures and costs, so nobody has to forward a screenshot.",
   picture: {
-    src: "/images/product-screens/costs-2.webp",
+    src: "/images/product-screens/costs-3.webp",
     w: 2000,
     h: 1101,
     crop: { x: 0, y: 90, w: 2000, h: 530 },

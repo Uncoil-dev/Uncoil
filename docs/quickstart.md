@@ -35,7 +35,7 @@ async def my_agent():
     llm_call(
         input_data="What is uncoil?",
         output_data="The best observability for agents.",
-        model_id="gpt-4",
+        model_id="claude-sonnet-5-6",
         cost_usd=0.001
     )
     return "Done"
@@ -55,7 +55,7 @@ const agent = traceAgent(async () => {
   await llmCall({
     input: "What is uncoil?",
     output: "The best observability for agents.",
-    modelId: "gpt-4",
+    modelId: "claude-sonnet-5-6",
     costUsd: 0.001
   });
   return "Done";

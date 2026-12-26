@@ -7,17 +7,17 @@ import { appHref } from "@/lib/app-links";
 import { Reveal } from "./reveal";
 
 /* ---------- A sample weekly agent report you can click through, no sign-up ---------- */
-/* Numbers are one week of the generated sample data in the public demo project (support-agent), rounded. Every row links to the live demo. */
+/* Numbers are one week of the generated sample data in the public demo project (all four agents), rounded. Every row links to the live demo. */
 
 const DEMO = "/demo/project";
 
 const week = {
-  runs: 3013,
-  errors: 206,
-  cost: 19.95,
-  p95: "7.2s",
-  prev: { runs: 2909, errors: 163, cost: 19.25 },
-  daily: [1.77, 3.32, 1.83, 1.36, 3.45, 3.35, 3.27],
+  runs: 2931,
+  errors: 188,
+  cost: 94.91,
+  p95: "14.6s",
+  prev: { runs: 3789, errors: 380, cost: 159.79 },
+  daily: [17.03, 11.38, 8.55, 7.17, 20.49, 16.24, 14.07],
   days: ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"],
 };
 
@@ -28,29 +28,30 @@ const tabs = {
     title: "Where the money went",
     unit: "per week",
     rows: [
-      { id: "gpt41", name: "gpt-4.1", value: 16.0, label: "$16.00", sub: "2,934 calls · 80% of spend", note: "Four out of five dollars go to one model. The cheaper model handles about half of all calls for $0.93, so check which steps really need the big one.", href: `${DEMO}/costs?range=7`, hot: true },
-      { id: "sonnet", name: "claude-sonnet-4-5", value: 3.03, label: "$3.03", sub: "370 calls · 15%", note: "Used for the harder escalations. Cost per call is the highest here, and it is worth it only if these runs end better.", href: `${DEMO}/costs?range=7` },
-      { id: "mini", name: "gpt-4.1-mini", value: 0.93, label: "$0.93", sub: "3,369 calls · 5%", note: "The busiest model and the cheapest. Moving more simple steps here is the fastest saving.", href: `${DEMO}/costs?range=7` },
+      { id: "sonnet", name: "claude-sonnet-5-6", value: 43.4, label: "$43.40", sub: "2,307 calls · 46% of spend", note: "It writes most of the answers, so it is the biggest line. Shorter prompts save the most here.", href: `${DEMO}/costs?range=7`, hot: true },
+      { id: "opus", name: "claude-opus-5-6", value: 42.22, label: "$42.22", sub: "812 calls · 44%", note: "Only the refund agent uses it. At about $0.05 a call it costs nearly three times as much as Sonnet, so check which refunds really need it.", href: `${DEMO}/costs?range=7` },
+      { id: "sol", name: "gpt-6.2-sol", value: 8.58, label: "$8.58", sub: "467 calls · 9%", note: "Answers order questions. Cost per call is about the same as Sonnet.", href: `${DEMO}/costs?range=7` },
+      { id: "haiku", name: "claude-haiku-5-5", value: 0.66, label: "$0.66", sub: "2,930 calls · 1%", note: "It sorts every request before a bigger model answers. The busiest model and the cheapest.", href: `${DEMO}/costs?range=7` },
     ],
   },
   errors: {
     title: "What broke",
     unit: "traces with this error",
     rows: [
-      { id: "refund", name: "issue_refund · ToolTimeout", value: 63, label: "63", sub: "Refund call gave no answer in 8 s", note: "One bug caused almost a third of all failures. It started with release v1.14.0 and stopped after v1.14.1. Open the failing traces to see the exact step.", href: `${DEMO}/tracing?release=v1.14.0&status=error&range=30d`, hot: true },
-      { id: "kb", name: "search_kb · ConnectionError", value: 41, label: "41", sub: "Knowledge index reset the connection", note: "Spread evenly over the week, so it looks like a flaky dependency, not a release. A retry with a short wait would hide most of these.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
-      { id: "rate", name: "gpt-4.1-mini · RateLimitError", value: 17, label: "17", sub: "Tokens-per-minute limit hit", note: "Shows up in busy hours. Spread the load or ask for a higher limit.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
-      { id: "cust", name: "get_customer · ToolTimeout", value: 16, label: "16", sub: "Customer lookup timed out at 3 s", note: "Small, but it hits the first step of a run, so the whole run fails early.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
+      { id: "refund", name: "issue_refund · ToolTimeout", value: 59, label: "59", sub: "Refund call gave no answer in 8 s", note: "One bug caused almost a third of all failures. It started with release v1.14.0 and stopped after v1.14.1. Open the failing traces to see the exact step.", href: `${DEMO}/tracing?release=v1.14.0&status=error&range=30d`, hot: true },
+      { id: "kb", name: "search_kb · ConnectionError", value: 35, label: "35", sub: "Knowledge index reset the connection", note: "Spread evenly over the week, so it looks like a flaky dependency, not a release. A retry with a short wait would hide most of these.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
+      { id: "order", name: "lookup_order · ValidationError", value: 15, label: "15", sub: "Order id not found for the customer", note: "The agent passed an order id that does not belong to this customer. Check where it got the id from.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
+      { id: "rate", name: "claude-haiku-5-5 · RateLimitError", value: 15, label: "15", sub: "Tokens-per-minute limit hit", note: "Shows up in busy hours. Spread the load or ask for a higher limit.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
     ],
   },
   slow: {
     title: "Which steps were slowest",
     unit: "average seconds, worst case in grey",
     rows: [
-      { id: "s-gpt41", name: "gpt-4.1 call", value: 2.15, label: "2.15 s", sub: "Worst: 9.4 s", note: "The slowest step on average, and it runs in nearly every trace. Shorter prompts or a smaller model pay off here first.", href: `${DEMO}/tracing?range=7d`, hot: true },
-      { id: "s-refund", name: "issue_refund", value: 1.37, label: "1.37 s", sub: "Worst: 8.0 s (timeouts)", note: "The average looks fine, the worst case does not. The timeouts here are the top error of the week.", href: `${DEMO}/tracing?release=v1.14.0&status=error&range=30d` },
-      { id: "s-sonnet", name: "claude-sonnet-4-5 call", value: 1.6, label: "1.61 s", sub: "Worst: 2.4 s", note: "Steady. No long tail.", href: `${DEMO}/tracing?range=7d` },
-      { id: "s-mini", name: "gpt-4.1-mini call", value: 0.48, label: "0.48 s", sub: "Worst: 6.7 s", note: "Fast on average, with a rare long tail from rate limits.", href: `${DEMO}/tracing?range=7d` },
+      { id: "s-opus", name: "claude-opus-5-6 call", value: 5.05, label: "5.05 s", sub: "Worst: 10.7 s", note: "The slowest step on average, and a refund makes two of these calls. A smaller model for the last reply would pay off here first.", href: `${DEMO}/tracing?range=7d`, hot: true },
+      { id: "s-sonnet", name: "claude-sonnet-5-6 call", value: 3.3, label: "3.30 s", sub: "Worst: 12.3 s", note: "Runs in most traces. The long tail comes from rate limits.", href: `${DEMO}/tracing?range=7d` },
+      { id: "s-refund", name: "issue_refund", value: 2.28, label: "2.28 s", sub: "Worst: 8.0 s (timeouts)", note: "The average looks fine, the worst case does not. The timeouts here are the top error of the week.", href: `${DEMO}/tracing?release=v1.14.0&status=error&range=30d` },
+      { id: "s-haiku", name: "claude-haiku-5-5 call", value: 0.62, label: "0.62 s", sub: "Worst: 7.1 s", note: "Fast on average, with a rare long tail from rate limits.", href: `${DEMO}/tracing?range=7d` },
     ],
   },
 } satisfies Record<string, { title: string; unit: string; rows: Row[] }>;
@@ -80,7 +81,7 @@ function PixelBar({ ratio, hot }: { ratio: number; hot?: boolean }) {
 
 export function ReportDemo() {
   const [tab, setTab] = useState<TabKey>("errors");
-  const [picked, setPicked] = useState<Record<TabKey, string>>({ cost: "gpt41", errors: "refund", slow: "s-gpt41" });
+  const [picked, setPicked] = useState<Record<TabKey, string>>({ cost: "sonnet", errors: "refund", slow: "s-opus" });
   const current = tabs[tab];
   const rows: Row[] = current.rows;
   const selected = rows.find((r) => r.id === picked[tab]) ?? rows[0];
@@ -112,7 +113,7 @@ export function ReportDemo() {
             {/* report header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-black px-4 py-3 font-mono text-[10px] uppercase tracking-[0.14em] md:px-6">
               <span>Agent health report · support-agent</span>
-              <span className="text-black/55">Sample week · 4 agents · 3 models</span>
+              <span className="text-black/55">Sample week · 4 agents · 4 models</span>
             </div>
 
             {/* headline numbers */}

@@ -58,7 +58,7 @@ describe("changelog page", () => {
     expect(pick?.entry.lead).toBe("Alerts can be sent to a Discord channel.");
     expect(pick?.chapter.title).toBe("Since 0.2.0");
     expect(html).toContain("Newest in Alerts");
-    expect(html).toContain("alerts-2.webp");
+    expect(html).toContain("alerts-3.webp");
   });
 
   it("filters by tab, area and every search word", () => {

@@ -3,7 +3,7 @@ import { reportHandledError } from "./crash-report";
 import { endingFailure } from "./ending-failure";
 import { stillEmptyStep, type EmptyStep } from "./fix-cause";
 import { ERROR_GROUP_ID, errorEnds, getStepsForRun, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
-import { GOT_PAST_ERRORS, runningSql, STEP_ORDER } from "./trace-list-sql";
+import { closedEarlierSql, runState, STEP_ORDER } from "./trace-list-sql";
 
 /** Fewer runs than this after the fix are too few to call it. */
 export const MIN_RUNS_AFTER = 20;
@@ -263,12 +263,13 @@ async function failuresElsewhere(projectId: string, groupId: string, sinceMs: nu
   const compared = cohort && status !== "not_comparable"
     ? `(environment = '${sqlString(cohort.environment)}' AND traceName = '${sqlString(cohort.traceName)}' AND toolName = '${sqlString(cohort.toolName)}' AND modelId = '${sqlString(cohort.modelId)}')`
     : "0";
+  const { running, gotPast } = runState({ nowMs });
   // Reading back past the fix tells a run that started before it from one that started since.
   const [row] = await tinybirdRows<{ runs: number; running: number; recovered: number; run: string; at: string }>(`
     SELECT countIf(NOT pending) AS runs, countIf(pending) AS running, countIf(NOT pending AND saved) AS recovered,
       argMaxIf(runId, (lastFail, runId), NOT pending) AS run, maxIf(lastFail, NOT pending) AS at
     FROM (
-      SELECT runId, maxIf(createdAt, ${matches}) AS lastFail, ${GOT_PAST_ERRORS} AS saved, ${runningSql(nowMs)} AS pending
+      SELECT runId, maxIf(createdAt, ${matches}) AS lastFail, ${gotPast} AS saved, ${running} AS pending
       FROM spans
       WHERE ${project} AND createdAt >= toDateTime(${seconds(sinceMs - MAX_BEFORE_DAYS * 86_400_000)}) AND ${until}
         AND runId IN (SELECT runId FROM spans WHERE ${project} AND createdAt >= toDateTime(${seconds(sinceMs)}) AND ${until} AND ${matches})
@@ -304,7 +305,7 @@ async function checkFixWindow(projectId: string, groupId: string, sinceMs: numbe
   const before = `(start < toDateTime(${since}) AND NOT pending)`;
   const after = `(start >= toDateTime(${since}) AND NOT pending)`;
   const runningAfter = `countIf(start >= toDateTime(${since}) AND pending) AS runningAfter`;
-  const running = runningSql(nowMs);
+  const { running, gotPast } = runState({ nowMs, closedEarlier: closedEarlierSql(`projectId = '${sqlString(projectId)}'`, sinceMs - beforeMs) });
   const window = `createdAt >= toDateTime(${seconds(sinceMs - beforeMs)}) AND createdAt <= toDateTime(${Math.ceil(nowMs / 1000)})`;
   const operation = "if(toolName != '' OR modelId != '', toJSONString([toolName, modelId]), '')";
   // An empty environment, trace name or operation is a value like any other (the SDK sends no environment by default).
@@ -370,7 +371,7 @@ async function checkFixWindow(projectId: string, groupId: string, sinceMs: numbe
         maxIf(createdAt, ${matches} AND ${inCohort}) AS lastFail,
         countIf(${IS_ERROR} AND ${inCohort}) > 0 AS otherError,
         -- Only read together with failed, which already means the run hit an error, so this matches the trace list's recovered rule.
-        ${GOT_PAST_ERRORS} AS recovered, failed AND ${running} AS pending
+        ${gotPast} AS recovered, failed AND ${running} AS pending
       FROM spans
       WHERE projectId = '${sqlString(projectId)}' AND ${window}
       GROUP BY runId
@@ -502,6 +503,7 @@ export async function cameBackGroups(projectId: string, resolvedAt: Record<strin
   const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${seconds(from)})`;
   // A run can have started long before the error, and its first step is the one that says how it ended.
   const wholeRuns = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${seconds(from - MAX_BEFORE_DAYS * 86_400_000)})`;
+  const { running, gotPast } = runState({ nowMs: now });
   const ids = Object.keys(watched).map((id) => `'${id}'`).join(",");
   const finished = `(countIf(parentSpanId = '' AND spanType IN ('run_end', 'error')) > 0 OR max(createdAt) < toDateTime(${seconds(now - QUIET_FINISH_MS)}))`;
   const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; latestRunId: string; lastSeen: string }>(`
@@ -512,7 +514,7 @@ export async function cameBackGroups(projectId: string, resolvedAt: Record<strin
       AND runId IN (
         SELECT runId FROM spans
         WHERE ${wholeRuns} AND runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} IN (${ids}))
-        GROUP BY runId HAVING ${finished} AND NOT ${runningSql(now)} AND NOT ${GOT_PAST_ERRORS}
+        GROUP BY runId HAVING ${finished} AND NOT ${running} AND NOT ${gotPast}
       )
     GROUP BY id, tool, errorType
     HAVING ${condition}`);

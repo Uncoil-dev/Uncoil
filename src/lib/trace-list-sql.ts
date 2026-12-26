@@ -49,7 +49,7 @@ export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs
  */
 export const ERROR_COUNT_EXPR = `arrayCount(id -> NOT has(groupArrayIf(parentSpanId, ${IS_ERROR}), id), groupArrayIf(spanId, ${IS_ERROR}))`;
 /**
- * The run's closing step that ends last is run_end, not error. Part of GOT_PAST_ERRORS, for queries that already know the run hit an error.
+ * The run's closing step that ends last is run_end, not error. Part of `gotPast` in runState, for queries that already know the run hit an error.
  * createdAt is stored in whole seconds, so the root of an OpenTelemetry run can seem to end up to a second before a step
  * inside it. That root gets the second back.
  */
@@ -62,37 +62,61 @@ const END_MS = `(toUnixTimestamp(createdAt) * 1000 + latencyMs)`;
 export const CLOSES_RUN = `(spanType = 'run_end' OR (spanType = 'error' AND NOT (parentSpanId != '' AND match(spanId, '^[0-9a-fA-F]{16}$'))))`;
 /** Nothing ended in the five minutes before `now`. An end far in the future is a wrong clock and does not keep a run open. */
 const quietSql = (now: string) => `(countIf(${END_MS} BETWEEN (${now} - 300) * 1000 AND (${now} + 300) * 1000) = 0)`;
+/** Longest run whose end is still found when it started before the time range of a query. */
+const EARLIER_START_SECONDS = 86_400;
 /**
- * No closing step yet, and heard from in the last five minutes. A step is stored when it ends, so a stored step without
- * a parent means the outermost work is over: a single model call outside an agent is never shown as running. The SDK
- * setup check and the onboarding connection test are not either. `nowMs` asks how the run stood at that time.
+ * A step is stored at the time it started, so a time range can hold the steps of a run while the step that ended it,
+ * which started before the range, is left out. This gives those runs with how they ended: `run_end`, `error`, or `root`
+ * for an outermost step of another type. `project` limits the steps to one or more projects.
  */
-export function runningSql(nowMs?: number) {
-  const now = nowMs === undefined ? "toUnixTimestamp(now())" : String(Math.floor(nowMs / 1000));
-  return `(countIf(${CLOSES_RUN}) = 0 AND countIf(parentSpanId = '') = 0 AND NOT ${quietSql(now)} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`;
+export function closedEarlierSql(project: string, fromMs: number) {
+  const from = Math.floor(fromMs / 1000);
+  return `(SELECT runId, argMax(if(${CLOSES_RUN}, spanType, 'root'), tuple(${CLOSES_RUN}, ${END_MS})) FROM spans
+    WHERE ${project} AND createdAt >= toDateTime(${Math.max(0, from - EARLIER_START_SECONDS)}) AND createdAt < toDateTime(${from})
+      AND (${CLOSES_RUN} OR parentSpanId = '') AND ${END_MS} >= ${from * 1000} GROUP BY runId)`;
 }
-export const RUNNING_EXPR = runningSql();
+
 /**
- * No run_end or error step, and a step that went well ended after the last failed one. Starts are stored in whole
- * seconds, so ends less than a second apart cannot be ordered and the run then counts as failed. A quiet OpenTelemetry run
- * with an error step stays failed, as in its stored run summary.
+ * How a run stands. A query over a time range passes `closedEarlier` (closedEarlierSql); one that reads every step of its
+ * runs leaves it out. `nowMs` asks how the run stood at that time.
+ *
+ * `running`: no closing step yet, and heard from in the last five minutes. A step is stored when it ends, so a stored step
+ * without a parent means the outermost work is over: a single model call outside an agent is never shown as running. The
+ * SDK setup check and the onboarding connection test are not either.
+ *
+ * `gotPast`: the run got past its errors. Its closing step that ends last is run_end, or it never sent one and a step that
+ * went well ended after the last failed one. Starts are stored in whole seconds, so ends less than a second apart cannot be
+ * ordered and the run then counts as failed. A quiet OpenTelemetry run with an error step stays failed, as in its stored run summary.
  */
-const WENT_ON = `(countIf(spanType IN ('run_end', 'error')) = 0 AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000)`;
-/** A run got past its errors: its closing step that ends last is run_end, or it never sent one and went on after the error. */
-export const GOT_PAST_ERRORS = `(${ENDED_WITH_RUN_END} OR ${WENT_ON})`;
+export function runState({ closedEarlier, nowMs }: { closedEarlier?: string; nowMs?: number } = {}) {
+  const now = nowMs === undefined ? "toUnixTimestamp(now())" : String(Math.floor(nowMs / 1000));
+  const earlier = (...ends: string[]) => ends.map((end) => `(runId, '${end}') IN ${closedEarlier}`).join(" OR ");
+  const over = closedEarlier ? `(${earlier("run_end", "error", "root")})` : "0";
+  const open = `countIf(${CLOSES_RUN}) = 0 AND countIf(parentSpanId = '') = 0 AND NOT ${over}`;
+  const wentOn = `countIf(spanType IN ('run_end', 'error')) = 0${closedEarlier ? ` AND NOT (${earlier("error")})` : ""} AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000`;
+  return {
+    running: `(${open} AND NOT ${quietSql(now)} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`,
+    gotPast: `(${ENDED_WITH_RUN_END}${closedEarlier ? ` OR (countIf(${CLOSES_RUN}) = 0 AND ${earlier("run_end")})` : ""} OR (${wentOn}))`,
+    /** Ended by a step before the range. */
+    over,
+  };
+}
 /**
  * How a run stands, for any query with one row per run; FAILED_RUN reads these columns. A run is running, failed or
  * recovered, never two of them. Without a closing step nothing proves that a quiet run is over: it may be slow or waiting for a person.
  */
-export const RUN_OUTCOME = `${ERROR_COUNT_EXPR} AS errorCount, ${RUNNING_EXPR} AS running, (${ERROR_COUNT_EXPR} > 0 AND NOT ${RUNNING_EXPR} AND ${GOT_PAST_ERRORS}) AS recovered`;
+export function runOutcomeSql(closedEarlier?: string) {
+  const { running, gotPast } = runState({ closedEarlier });
+  return `${ERROR_COUNT_EXPR} AS errorCount, ${running} AS running, (${ERROR_COUNT_EXPR} > 0 AND NOT ${running} AND ${gotPast}) AS recovered`;
+}
 /** Over lean rows: a run that ended failed. Running and recovered runs keep their error count but are not failures. */
 export const FAILED_RUN = `(errorCount > 0 AND NOT recovered AND NOT running)`;
 
 /** Run ids with a terminal failure in the supplied project and time scope. */
-export function failedRunIdsSql(scope: string) {
+export function failedRunIdsSql(scope: string, closedEarlier: string) {
   return `SELECT runId FROM (
-    SELECT runId, ${RUN_OUTCOME}
-    FROM spans WHERE ${scope} GROUP BY runId
+    SELECT runId, ${runOutcomeSql(closedEarlier)}
+    FROM spans WHERE ${scope} AND runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR}) GROUP BY runId
   ) AS runOutcomes WHERE ${FAILED_RUN}`;
 }
 
@@ -142,13 +166,13 @@ export function spansWithRunIdentity(where: string, runScope: string, filter = "
 }
 
 /** One row per run with only the cheap columns: enough for sorting, HAVING filters, totals and the chart. */
-export const LEAN_AGGREGATE = `
+export const leanAggregate = (closedEarlier?: string) => `
   runId,
   min(createdAt) AS startedAt,
   max(createdAt) AS lastSeenAt,
   ${DURATION_EXPR} AS durationMs,
   count() AS spanCount,
-  ${RUN_OUTCOME},
+  ${runOutcomeSql(closedEarlier)},
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,
   sum(outputTokens) AS outputTokens`;
@@ -161,15 +185,15 @@ export function isLeanSort(sortId: string) {
 }
 
 /** Step 1 of the list: the run ids of one page, ordered, from lean rows. */
-export function leanPageSql(args: { where: string; having: string; sortColumn: string; direction: "ASC" | "DESC"; pageSize: number; page: number }) {
-  return `SELECT runId FROM (SELECT ${LEAN_AGGREGATE} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})
+export function leanPageSql(args: { where: string; having: string; closedEarlier?: string; sortColumn: string; direction: "ASC" | "DESC"; pageSize: number; page: number }) {
+  return `SELECT runId FROM (SELECT ${leanAggregate(args.closedEarlier)} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})
     ORDER BY ${args.sortColumn} ${args.direction}, runId LIMIT ${args.pageSize} OFFSET ${args.page * args.pageSize}`;
 }
 
 /** The number of matching runs. Without HAVING filters a plain distinct count is enough and reads one column. */
-export function leanCountSql(args: { where: string; having: string }) {
+export function leanCountSql(args: { where: string; having: string; closedEarlier?: string }) {
   return args.having
-    ? `SELECT count() AS total FROM (SELECT ${LEAN_AGGREGATE} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})`
+    ? `SELECT count() AS total FROM (SELECT ${leanAggregate(args.closedEarlier)} FROM ${uniqueSpans(args.where)} GROUP BY runId ${args.having})`
     : `SELECT uniqExact(runId) AS total FROM spans WHERE ${args.where}`;
 }
 
@@ -186,14 +210,14 @@ export function inPageOrder<T extends { runId: string }>(runIds: string[], rows:
 }
 
 /** Join only failed steps to their own run. A propagated error must not become another group. */
-export function errorStepsSql(scope: string, where: string, having: string) {
+export function errorStepsSql(scope: string, where: string, having: string, closedEarlier?: string) {
   // A span stored twice (an SDK resend) is one failure.
   return `FROM ${uniqueSpans(`${scope} AND ${IS_ERROR}`)} INNER JOIN (
     SELECT runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents,
-      ${RUN_OUTCOME}, recovered AS runRecovered, running AS runRunning,
+      ${runOutcomeSql(closedEarlier)}, recovered AS runRecovered, running AS runRunning,
       ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,
       sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
-    FROM ${uniqueSpans(where)} GROUP BY runId
+    FROM ${uniqueSpans(`${where} AND runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR})`)} GROUP BY runId
     ${having ? having + " AND" : "HAVING"} errorCount > 0
   ) AS failedRuns USING (runId)
   WHERE ${scope} AND ${IS_ERROR} AND NOT has(failedParents, spanId)`;

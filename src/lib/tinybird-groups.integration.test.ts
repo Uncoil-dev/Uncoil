@@ -735,6 +735,43 @@ describe.skipIf(!url)("unknown cost against ClickHouse", () => {
   });
 });
 
+describe.skipIf(!url)("runs that started before the time range against ClickHouse", () => {
+  const project = "started_earlier_fixture";
+  const second = Math.floor(Date.now() / 1000);
+  // [run, seconds ago it started, type, parent, error, latency ms, span id]. The range is the last hour.
+  const steps: Array<[string, number, string, string, string, number, string]> = [
+    // The root failed a moment ago. Inside the range a step failed and a later one went well.
+    ["failed-now", 4000, "error", "", "Boom", 3_990_000, "a1"], ["failed-now", 60, "tool", "a1", "Boom", 100, "a2"], ["failed-now", 50, "llm", "a1", "", 9000, "a3"],
+    ["failed-quiet", 5000, "error", "", "Boom", 4_100_000, "b1"], ["failed-quiet", 1000, "tool", "b1", "Boom", 100, "b2"], ["failed-quiet", 950, "llm", "b1", "", 9000, "b3"],
+    ["finished", 4000, "run_end", "", "", 3_990_000, "c1"], ["finished", 60, "llm", "c1", "", 100, "c2"],
+    ["finished-root", 4000, "agent", "", "", 3_990_000, "g1"], ["finished-root", 60, "llm", "g1", "", 100, "g2"],
+    ["finished-saved", 4000, "run_end", "", "", 3_990_000, "d1"], ["finished-saved", 60, "tool", "d1", "Boom", 100, "d2"],
+    // Nothing closed this one, and an end from before the range does not close what came after it.
+    ["still-going", 4000, "llm", "e1", "", 100, "e2"], ["still-going", 60, "llm", "e1", "", 100, "e3"],
+    ["next-turn", 7200, "run_end", "", "", 100, "f1"], ["next-turn", 60, "llm", "f2", "", 100, "f3"],
+  ];
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,parentSpanId,sessionId,traceName,errorType,createdAt) VALUES ${steps.map(([id, ago, type, parent, err, latency, span]) =>
+      `('${span}','${id}','${project}','${type}',${latency},'${parent}','s','agent','${err}',toDateTime(${second - ago}))`).join(",")}`);
+  });
+
+  it("reads how the run ended, although the step that ended it is stored before the range", async () => {
+    const range = { from: String((second - 3600) * 1000), to: String((second + 60) * 1000) };
+    const parse = (extra: Record<string, string> = {}) => parseTraceFilters(new URLSearchParams({ ...range, pageSize: "50", ...extra }), (second + 60) * 1000);
+    const state = (row: { errorCount: number; running?: unknown; recovered?: unknown }) => (Number(row.running) ? "running" : Number(row.recovered) ? "recovered" : Number(row.errorCount) ? "failed" : "ok");
+    const expected = { "failed-now": "failed", "failed-quiet": "failed", finished: "ok", "finished-root": "ok", "finished-saved": "recovered", "still-going": "running", "next-turn": "running" };
+    // The second sort reads full rows in one query instead of lean rows first.
+    for (const sort of ["startedAt", "name"]) expect(Object.fromEntries((await listTraces(project, parse({ sort }))).rows.map((row) => [row.runId, state(row)]))).toEqual(expected);
+    expect((await listTraces(project, parse({ failedOnly: "1" }))).rows.map((row) => row.runId).sort()).toEqual(["failed-now", "failed-quiet"]);
+    expect(await traceStats(project, parse())).toMatchObject({ traces: 7, errors: 2, recovered: 1, runningTraces: 2 });
+    expect((await traceErrorGroups(project, parse())).groups).toMatchObject([{ traces: 3, recoveredTraces: 1, runningTraces: 0 }]);
+    expect((await costBreakdown(project, parse())).totals).toMatchObject({ erroredTraces: 2 });
+    expect((await traceAgentTable(project, parse()))[0]).toMatchObject({ runs: 7, failedRuns: 2 });
+    expect((await listGroups(project, "session", parseGroupFilters(new URLSearchParams(range), (second + 60) * 1000))).rows).toMatchObject([{ runs: 7, failedRuns: 2 }]);
+  });
+});
+
 describe.skipIf(!url)("running, quiet and ended runs against ClickHouse", () => {
   const project = "running_fixture";
   const second = Math.floor(Date.now() / 1000);

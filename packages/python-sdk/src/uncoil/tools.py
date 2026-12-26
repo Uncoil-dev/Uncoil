@@ -46,7 +46,7 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
         if error is not None:
             data["errorType"] = type(error).__name__
             data["errorMessage"] = _payload(str(error) or type(error).__name__)
-            data["stackTrace"] = stack_trace(error)
+            data["stackTrace"] = stack_trace(error, getattr(_client(client), "capture_all_text", False))
             data["metadata"] = with_error_code(None, error)
         guard, step, reserved = guarded
         if guard:

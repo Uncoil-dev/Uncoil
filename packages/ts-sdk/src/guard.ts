@@ -11,6 +11,10 @@ export interface GuardStep {
   input?: unknown;
   /** The framework only reports the input once the step has ended, so a repeat is noticed when the next step starts. */
   lateInput?: boolean;
+  /** The agent that takes the step, when that is not the one running now. */
+  agent?: object;
+  /** A traced agent called as a step. It can rightly be called with the same input many times, so it is no part of the loop check. */
+  nestedAgent?: boolean;
 }
 
 export interface GuardStepResult {
@@ -281,6 +285,13 @@ const sessionSpend = new SpendLedger();
 /** Forget all per-user and per-session spend, for tests and processes that reset state. */
 export function resetGuardSpend() { userSpend.clear(); sessionSpend.clear(); }
 
+/** The latest steps of one agent. `tools` holds the tool steps only: a model turn between two identical tool calls does not make them progress. */
+interface StepWindow { steps: GuardTrailEntry[]; tools: GuardTrailEntry[] }
+
+let currentAgent: () => object | undefined = () => undefined;
+/** Tells the guards how to find the agent that is running, so each agent's steps are only compared with its own. */
+export function setCurrentAgent(find: typeof currentAgent) { currentAgent = find; }
+
 export class SpendGuard {
   readonly runId?: string;
   readonly agent?: string;
@@ -295,9 +306,8 @@ export class SpendGuard {
   private tokens = 0;
   private steps = 0;
   private trail: GuardTrailEntry[] = [];
-  private window: GuardTrailEntry[] = [];
-  /** Tool steps only: a model turn between two identical tool calls does not make them progress. */
-  private toolWindow: GuardTrailEntry[] = [];
+  /** The latest steps of each agent: agents working side by side often take the same step, which is no loop. */
+  private readonly windows = new WeakMap<object, StepWindow>();
   private warnedRepeats = false;
   private recorded = 0;
   /** Set when a step reported by a framework finished after the stop, which means the framework never saw the stop. */
@@ -313,9 +323,17 @@ export class SpendGuard {
   private remoteTimer?: ReturnType<typeof setInterval>;
   /** Set when the run ends: a check answering late, or the deadline timer, must not stop a finished run. */
   private closed = false;
+  private readonly outerReserves = new WeakMap<GuardStep, number>();
+  private readonly stepAgents = new WeakMap<GuardStep, object>();
+  private readonly followOuter = () => this.controller.abort(this.outer!.signal.reason);
 
-  constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string; userId?: string; sessionId?: string } = {}) {
+  /** The agent this guard belongs to. A step reported outside any agent, as some frameworks do, is compared with its steps. */
+  private readonly owner: object;
+
+  /** `outer` is the guard of the agent that called this one: it sees every step too, and stopping it stops this one. */
+  constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string; userId?: string; sessionId?: string } = {}, private readonly outer?: SpendGuard, owner?: object) {
     this.policy = policy;
+    this.owner = owner ?? this;
     this.runId = scope.runId;
     this.agent = scope.agent;
     this.userId = scope.userId || undefined;
@@ -323,12 +341,15 @@ export class SpendGuard {
     active.add(this);
     const held = killedEverything ?? (this.agent !== undefined ? killedAgents.get(this.agent) : undefined);
     if (held) this.kill(held);
+    if (outer?.signal.aborted) this.followOuter();
+    else outer?.signal.addEventListener("abort", this.followOuter, { once: true });
   }
 
   /** The run has ended: it no longer receives kill switch calls. */
   close() {
     this.closed = true;
     active.delete(this);
+    this.outer?.signal.removeEventListener("abort", this.followOuter);
     if (this.remoteTimer) clearInterval(this.remoteTimer);
     this.remoteTimer = undefined;
   }
@@ -384,12 +405,14 @@ export class SpendGuard {
 
   /** Aborted when the guard stops the run; pass it to calls that accept an AbortSignal so in-flight work is cancelled. */
   get signal(): AbortSignal { return this.controller.signal; }
-  get stopped(): GuardReceipt | undefined { return this.receipt; }
+  get stopped(): GuardReceipt | undefined { return this.receipt ?? this.outer?.stopped; }
   /** In dry-run mode, the first stop the guard would have made, if any. */
   get wouldHaveStopped(): GuardReceipt | undefined { return this.wouldStop; }
 
   /** A framework that only reports its steps finished one after the stop: nothing refused it. */
   noteOutran(type: string, howToStop: string | null = "Pass it the guard's signal, for example run(agent, input, { signal: currentGuard()?.signal }), so the run can be stopped.") {
+    // One warning is enough when both this agent and the one around it were stopped.
+    this.outer?.noteOutran(type, this.receipt ? null : howToStop);
     if (!this.receipt) return;
     // Only a model call shows the signal is missing: a tool may simply ignore it. Null means the run was already ending.
     if (howToStop && type === "llm" && this.outran !== "llm") console.warn(`Uncoil Spend Guard: a limit was reached, but the agent framework kept going. ${howToStop}`);
@@ -397,7 +420,10 @@ export class SpendGuard {
   }
 
   /** A framework ended an agent because of the stop, so the run ends as stopped even if another agent in it finished. */
-  noteObeyed() { if (this.receipt) this.obeyed = true; }
+  noteObeyed() {
+    this.outer?.noteObeyed();
+    if (this.receipt) this.obeyed = true;
+  }
 
   /**
    * True when a stop never reached the agent framework, so the run went on and `result` is its real answer.
@@ -405,7 +431,8 @@ export class SpendGuard {
    * so then there has to be a result as well. A kill switch always ends the run as stopped.
    */
   ranPastStop(result?: unknown): boolean {
-    return this.receipt !== undefined && !this.obeyed && this.receipt.primitive !== "kill_switch" && (this.outran === "llm" || (this.outran === "tool" && result !== undefined));
+    if (!this.receipt) return this.outer?.ranPastStop(result) ?? false;
+    return !this.obeyed && this.receipt.primitive !== "kill_switch" && (this.outran === "llm" || (this.outran === "tool" && result !== undefined));
   }
 
   /** Save the latest state worth keeping; it is attached to the receipt if the run is stopped. */
@@ -421,15 +448,41 @@ export class SpendGuard {
    * for the step, which `afterStep` releases. A check that throws stops the run (fail closed).
    */
   beforeStep(step: GuardStep): number {
-    const reserve = this.check(step);
-    this.steps += 1;
+    this.keepAgent(step);
+    const reserve = this.checkStep(step);
+    if (!this.letsGo(this.agentOf(step))) this.steps += 1;
     this.reservedUsd += reserve;
+    if (this.outer) this.outerReserves.set(step, this.outer.beforeStep(step));
     return reserve;
   }
 
   /** The check of `beforeStep` without counting the step, for frameworks that report the step itself later. */
-  check(step: GuardStep): number {
+  check(step: GuardStep): void {
+    this.keepAgent(step);
+    this.checkStep(step);
+    this.outer?.check(step);
+  }
+
+  private keepAgent(step: GuardStep) {
+    const agent = step.agent ?? currentAgent();
+    if (agent) this.stepAgents.set(step, agent);
+  }
+
+  /** Whether the guard of an agent around this one adds the same user's or session's spend, which must count once. */
+  private addedOutside(id: "userId" | "sessionId", cap: "maxCostPerUserUsd" | "maxCostPerSessionUsd"): boolean {
+    const outer = this.outer;
+    return outer !== undefined && ((outer[id] === this[id] && outer.policy[cap] !== undefined) || outer.addedOutside(id, cap));
+  }
+
+  /**
+   * An agent still running after the one around it has ended is no longer held to that one's limits, nor counted for them.
+   * Work the ended agent left behind itself still is.
+   */
+  private letsGo(agent: object): boolean { return this.closed && agent !== this.owner; }
+
+  private checkStep(step: GuardStep): number {
     if (this.receipt) throw new GuardStopError(this.receipt);
+    if (this.letsGo(this.agentOf(step))) return 0;
     let primitive: GuardPrimitive = "kill_switch";
     try {
       const remote = this.policy.remote;
@@ -468,38 +521,52 @@ export class SpendGuard {
   }
 
   /** Take back a step that `beforeStep` counted, because something that knows more about it checks and counts it. */
-  forget(reserved = 0) {
+  forget(step: GuardStep, reserved = 0) {
+    this.outer?.forget(step, this.outerReserves.get(step));
     this.steps -= 1;
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
   }
 
   /** Count a step a framework only reported once it was under way. Nothing is checked here: the next `check` decides. */
   record(step: GuardStep, result: GuardStepResult = {}) {
-    this.steps += 1;
+    this.countRecorded(step);
     this.afterStep(step, result);
+  }
+
+  private countRecorded(step: GuardStep) {
+    if (!this.letsGo(this.agentOf(step))) this.steps += 1;
+    this.outer?.countRecorded(step);
   }
 
   /** Add spend to a step that was already recorded. `stepCostUsd` is what that step has cost in total. */
   addSpend(costUsd: number, tokens: number, stepCostUsd = costUsd) {
+    this.outer?.addSpend(costUsd, tokens, stepCostUsd);
+    this.spend(costUsd, tokens, stepCostUsd, currentAgent());
+  }
+
+  /** Counts spend here only. The guard around this one is told by the caller. */
+  private spend(costUsd: number, tokens: number, stepCostUsd: number, agent: object = this.owner) {
+    const counts = !this.letsGo(agent);
     if (costUsd > 0) {
-      this.costUsd += costUsd;
+      if (counts) this.costUsd += costUsd;
       const now = Date.now();
-      if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined) userSpend.add(this.userId, costUsd, this.policy.userWindowMs ?? DAY_MS, now);
-      if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined) sessionSpend.add(this.sessionId, costUsd, Infinity, now);
-      this.maxStepCost = Math.max(this.maxStepCost, stepCostUsd);
+      if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined && !this.addedOutside("userId", "maxCostPerUserUsd")) userSpend.add(this.userId, costUsd, this.policy.userWindowMs ?? DAY_MS, now);
+      if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined && !this.addedOutside("sessionId", "maxCostPerSessionUsd")) sessionSpend.add(this.sessionId, costUsd, Infinity, now);
+      if (counts) this.maxStepCost = Math.max(this.maxStepCost, stepCostUsd);
     }
-    this.tokens += tokens;
+    if (counts) this.tokens += tokens;
   }
 
   /** Record what a step cost and returned. Spend is counted even when the guard has already stopped the run. */
   afterStep(step: GuardStep, result: GuardStepResult = {}, reserved = 0) {
+    this.outer?.afterStep(step, result, this.outerReserves.get(step));
     const cost = Number.isFinite(result.costUsd) && result.costUsd! > 0 ? result.costUsd! : 0;
     if (!warnedNoCost && step.type === "llm" && result.costUsd === undefined && result.error === undefined && (this.policy.maxCostUsd ?? this.remoteCapUsd) !== undefined) {
       warnedNoCost = true;
       console.warn("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculateCost to the provider wrapper, or call step.set({ costUsd }).");
     }
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
-    this.addSpend(cost, (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0));
+    this.spend(cost, (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0), cost, this.agentOf(step));
     const error = result.error === undefined ? undefined : errorText(result.error);
     // Calls whose input or result was not recorded may all be different, so they never count as repeats across model turns.
     const unknownInput = step.input === undefined || step.input === null || step.input === "";
@@ -514,13 +581,15 @@ export class SpendGuard {
     };
     if (error && (step.lateInput || result.vagueError)) entry.outcome = `error:${result.vagueError ? exactInput ?? unique : exact(error)}`;
     this.trail = [...this.trail, entry].slice(-TRAIL_SIZE);
-    if (this.policy.loop === false) return;
+    if (this.policy.loop === false || step.nestedAgent) return;
     const size = this.policy.loop?.window ?? 20;
-    this.window = [...this.window, entry].slice(-size);
-    if (isTool(step.type)) {
+    const w = this.windowOf(step);
+    const tools = isTool(step.type) ? [...w.tools, { ...entry, ...toolSeen() }].slice(-(MAX_PERIOD * this.toolRepeats() + 1)) : w.tools;
+    this.windows.set(this.agentOf(step), { steps: [...w.steps, entry].slice(-size), tools });
+
+    function toolSeen() {
       const outcome = error === undefined ? exact(result.output) : `error:${exact(error)}`;
-      const seen = exactInput && outcome ? { signature: exactInput, outcome } : { signature: unique, outcome: unique };
-      this.toolWindow = [...this.toolWindow, { ...entry, ...seen }].slice(-(MAX_PERIOD * this.toolRepeats() + 1));
+      return exactInput && outcome ? { signature: exactInput, outcome } : { signature: unique, outcome: unique };
     }
   }
 
@@ -539,6 +608,9 @@ export class SpendGuard {
     console.warn(`Uncoil Warning: "${next.name}" keeps running with the same input and result (${repeats} times so far) in run ${this.runId}. The run goes on. To stop runs like this, set loop: { maxToolRepeats: ${repeats} } on the guard.`);
   }
 
+  private agentOf(step: GuardStep): object { return this.stepAgents.get(step) ?? step.agent ?? currentAgent() ?? this.owner; }
+  private windowOf(step: GuardStep): StepWindow { return this.windows.get(this.agentOf(step)) ?? { steps: [], tools: [] }; }
+
   /**
    * Trips when the next step would continue a cycle (period 1 to 4) that already ran `maxRepeats` times with
    * the same results, or when the last `maxRepeats` failures in the window all share one error. Tool steps are
@@ -546,20 +618,20 @@ export class SpendGuard {
    * between them differ every time.
    */
   private checkLoop(step: GuardStep) {
-    if (this.policy.loop === false) return;
+    if (this.policy.loop === false || step.nestedAgent) return;
     // Fewer than two repeats would stop ordinary retries, so smaller values are raised to 2.
     const repeats = Math.max(2, Math.floor(this.policy.loop?.maxRepeats ?? 3) || 3);
+    const w = this.windowOf(step);
     if (step.lateInput) {
       // This step's input is not known yet, so look at whether the last one already went past the limit.
-      const w = this.toolWindow;
-      if (w.length) this.checkTools(step, w.slice(0, -1), w[w.length - 1]);
+      if (w.tools.length) this.checkTools(step, w.tools.slice(0, -1), w.tools[w.tools.length - 1]);
     } else {
       const next = { name: step.name, signature: fingerprint([step.type, step.name, step.input]) };
-      this.checkCycle(step, this.window, next, repeats);
+      this.checkCycle(step, w.steps, next, repeats);
       const signature = isTool(step.type) ? exact([step.name, step.input]) : undefined;
-      if (signature) this.checkTools(step, this.toolWindow, { name: step.name, signature });
+      if (signature) this.checkTools(step, w.tools, { name: step.name, signature });
     }
-    const last = this.window.filter((e) => e.error).slice(-repeats);
+    const last = w.steps.filter((e) => e.error).slice(-repeats);
     if (last.length === repeats && last.every((e) => e.outcome === last[0].outcome)) {
       this.limit(step, "repeated_error", repeats, repeats, `The run hit the same error ${repeats} times: ${last[0].error}`, "loop_stop");
     }

@@ -30,12 +30,14 @@ def _frames(error: BaseException) -> list:
     return [f'  File "{path}", line {line}, in {name}' for path, line, name in ordered]
 
 
-def stack_trace(error: Optional[BaseException]) -> Optional[str]:
-    """The frames of an error and of up to four errors that led to it, or None when it was never raised. Each error is
+def stack_trace(error: Optional[BaseException], wanted: bool) -> Optional[str]:
+    """The frames of an error and of up to four errors that led to it, or None when it was never raised. Also None unless
+    `wanted`, which is `capture_all_text`: older versions sent no stack trace, and a file path can hold a user name. Each error is
     named by its type only: the text of a cause is not recorded anywhere else, and it can hold customer data.
 
     The frame that raised comes first, because a long trace is cut at the end.
     """
+    if not wanted: return None
     try:
         parts: List[str] = []
         seen: Set[int] = set()

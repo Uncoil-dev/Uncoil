@@ -83,7 +83,7 @@ class Observation:
 
     def leave_guard(self):
         """Another Observation of the same call tells the guard about it."""
-        if self.guard and self.checked: self.guard.forget(self.reserved)
+        if self.guard and self.guard_step and self.checked: self.guard.forget(self.guard_step, self.reserved)
         self.guard = None
 
     def count(self, output=None, error=None, vague_error=False, also=None):
@@ -202,7 +202,7 @@ class Observation:
             self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
             if error is not None:
                 self.data["metadata"] = with_error_code(self.data["metadata"], error)
-                self.data["stackTrace"] = stack_trace(error)
+                self.data["stackTrace"] = stack_trace(error, self.all_text)
         if self.guard and self.report_only and error is None and not cancelled: self.guard.note_outran(*([self.how_to_stop] if self.how_to_stop else []))
         self.count(result, error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error)
         if self.reported:

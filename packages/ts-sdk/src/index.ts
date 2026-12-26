@@ -13,7 +13,7 @@ import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./
 import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
-import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
+import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
 export { StepLimitError };
 export { GuardStopError, SAFE_GUARD, resetGuardSpend, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
@@ -250,7 +250,9 @@ function hasNoAnswer(output: unknown): boolean {
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream; chainId?: string }>();
+type StepContext = { runId: string; spanId?: string; traceName?: string; client?: UncoilClient; agent?: AgentScope; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream; chainId?: string };
+const stepContext = new AsyncLocalStorage<StepContext>();
+setCurrentAgent(() => stepContext.getStore()?.agent);
 
 /** The innermost step in progress: one of ours, or the LangChain or LangGraph step that was started inside it. */
 function activeStep() {
@@ -260,8 +262,27 @@ function activeStep() {
   return chain ? { ...context, ...chain, chainId } : context;
 }
 
+/** What describes a whole run, so every step in it carries the same values. */
+type RunFields = Pick<SpanData, 'sessionId' | 'endUserId' | 'environment' | 'release' | 'deploymentId' | 'tags'>;
+
+/** The agent a step belongs to. A traced agent called while it is `open` joins its run. */
+interface AgentScope {
+  /** The client of the run's outermost agent, which decides about sampling. */
+  client: UncoilClient;
+  /** Called inside another agent, so its steps take the run's fields before those of their own client. */
+  nested: boolean;
+  fields: RunFields;
+  open: boolean;
+}
+
 export function currentRunId() {
   return activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
+}
+
+/** Inside a nested agent: the run it is part of. Another client started that run, and its values and sampling hold for all of it. */
+function outerRun(runId?: string): AgentScope | undefined {
+  const context = stepContext.getStore();
+  return context?.agent?.nested && (!runId || runId === context.runId) ? context.agent : undefined;
 }
 
 export function currentTraceContext() { return activeStep(); }
@@ -892,9 +913,11 @@ export class UncoilClient {
 
     const context = activeStep();
     const spanId = data.spanId || createId();
-    if (this.sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
+    const outer = outerRun(data.runId);
+    const run = outer ? fillGaps(outer.fields, this.runFields()) : this.runFields();
+    if ((outer?.client ?? this).sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
@@ -909,12 +932,12 @@ export class UncoilClient {
       createdAt: data.createdAt || new Date().toISOString(),
       ...(badCost ? { costUsd: undefined } : {}),
       metadata,
-      release: data.release ?? this.release,
-      environment: data.environment ?? this.environment,
-      deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
-      sessionId: data.sessionId ?? this.sessionId,
-      endUserId: data.endUserId ?? this.endUserId,
-      tags: this.limitTags(data.tags ?? this.tags),
+      release: data.release ?? run.release,
+      environment: data.environment ?? run.environment,
+      deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? run.deploymentId,
+      sessionId: data.sessionId ?? run.sessionId,
+      endUserId: data.endUserId ?? run.endUserId,
+      tags: this.limitTags(data.tags ?? this.tags ?? run.tags),
     });
     if (this.notesRuns) rememberRun(span.runId);
     // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
@@ -1106,7 +1129,16 @@ export class UncoilClient {
   }
 
   /** The end user and session ids this client stamps on spans; Spend Guard per-user and per-session caps are keyed by them. */
-  identity() { return { userId: this.endUserId, sessionId: this.sessionId }; }
+  runFields(): RunFields {
+    const { sessionId, endUserId, environment, release, deploymentId, tags } = this;
+    return { sessionId, endUserId, environment, release, deploymentId, tags };
+  }
+
+  /** Whether both clients send to the same project. A client that sends nothing never matches. */
+  sendsWith(other: UncoilClient) {
+    return this.apiKey !== '' && this.apiKey === other.apiKey && this.host === other.host
+      && (!this.projectId || !other.projectId || this.projectId === other.projectId);
+  }
 
   private sendSignal(kind: "feedback" | "score", body: Record<string, unknown>) {
     const code = `${kind}_failed`;
@@ -1258,7 +1290,7 @@ export class UncoilClient {
 
   private async callModels<T>(options: OrchestrateOptions<T>, runId: string): Promise<T> {
     const { policy, call, model, input, calculateCost } = options;
-    const endUserId = options.endUserId ?? this.endUserId;
+    const endUserId = options.endUserId ?? outerRun(runId)?.fields.endUserId ?? this.endUserId;
     const allModels = [model, ...policy.fallbackChain.filter((m) => m !== model)];
     // Only a root step has a trace name. Its end says how the run went, so a failed try inside it is an ordinary failed step.
     const context = activeStep();
@@ -1498,6 +1530,8 @@ export interface StepOptions {
   runId?: string;
   /** Send this step as the run's end (run_end or error), which marks the run completed or failed. */
   root?: boolean;
+  /** This step is an agent called inside another one (used by traceAgent). It can have limits of its own. */
+  nested?: boolean;
   /** With `root`: stop the run once it starts more than this many steps (nested steps count). */
   maxSteps?: number;
   /** With `root`: Spend Guard limits (cost cap, loop stop, kill switch) checked before every step of the run. `"safe"` uses the default limits. */
@@ -1525,14 +1559,32 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   // A step outside any run gets a run of its own, which has to end with it.
   const ownRunRoot = !options.root && inheritedRun === "unknown" ? createId() : undefined;
   const started = Date.now();
-  const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
-  const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
-  const guard = options.root ? (guardPolicy ? startGuard(guardPolicy, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
-  const guardStep = { name, type: step.type, input: options.input };
-  const brokenStream: BrokenStream | undefined = options.root ? {} : parent?.runId === runId ? parent.brokenStream : undefined;
-  let reserved = 0;
+  const outer = !options.root && parent?.runId === runId ? parent : undefined;
+  const isAgent = options.root || options.nested;
+  const context: StepContext = { runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : outer?.traceName, client: options.client ?? parent?.client, brokenStream: isAgent ? {} : outer?.brokenStream, chainId: currentChainId() };
+  const fields = client.runFields();
+  context.agent = isAgent ? {
+    client: outer?.agent?.client ?? client, nested: !options.root, open: true,
+    fields: outer?.agent ? fillGaps(outer.agent.fields, fields) : fields,
+  } : outer?.agent;
+  const guardPolicy = isAgent ? resolveGuard(options.guard) : undefined;
+  // `guard` checks this step: a root has nothing around it. `ownGuard` is the one this agent brings for the steps inside it.
+  const guard = outer?.guard;
+  let ownGuard: SpendGuard | undefined;
+  context.stepLimit = isAgent ? createStepLimit(options.maxSteps, !options.root, outer?.stepLimit, context.agent) : outer?.stepLimit;
+  context.guard = guard;
+  const guardStep = { name, type: step.type, input: options.input, agent: outer?.agent, nestedAgent: options.nested };
+  let reserved = 0, reported = false;
+  // The guard hears of this step once, also when a stop turns its good end into an error.
+  const report = (result: GuardStepResult) => { if (!reported) guard?.afterStep(guardStep, result, reserved); reported = true; };
   const finish = (error?: unknown, alreadySent = false) => {
     const failed = error !== undefined;
+    if (isAgent) {
+      // Agents still running inside from here on are no longer held to this one's limits.
+      context.agent!.open = false;
+      if (context.stepLimit && context.stepLimit !== outer?.stepLimit) context.stepLimit.ended = true;
+      ownGuard?.close();
+    }
     const hidesError = failed && step.heldError && !alreadySent && !client.captureAllText && !(error instanceof GuardStopError || error instanceof StepLimitError);
     const message = !failed ? '' : hidesError ? (error instanceof Error ? error.name : 'Error') : errorText(error);
     // Without a model, tokens or cost of its own such a step can end its run itself. That saves a second step.
@@ -1569,77 +1621,96 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       errorType: sent.errorType, errorMessage: sent.errorMessage, metadata: { implicitRoot: true },
     }));
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream, chainId: currentChainId() }, async () => {
+  return stepContext.run(context, async () => {
     if (!options.root) {
-      try { countStep(stepLimit); } catch (limitError) {
+      try { countStep(outer?.stepLimit, outer?.agent); } catch (limitError) {
         // Record why the run stopped before the error unwinds, so the trace shows the cause.
         client.ingest({
-          spanId: createId(), runId, parentSpanId: parent?.spanId, spanType: 'error', toolName: 'loop_aborted',
+          spanId: createId(), runId, parentSpanId: parent?.spanId, toolName: 'loop_aborted',
+          // Only the limit of the whole run ends the run; the agent around a nested one can go on without it.
+          spanType: (limitError as StepLimitError).nested ? 'tool' : 'error',
           output: (limitError as Error).message, latencyMs: 0, costUsd: 0, createdAt: new Date().toISOString(),
-          metadata: { reason: 'loop_aborted', maxSteps: stepLimit?.max, attemptedStep: name },
+          metadata: { reason: 'loop_aborted', maxSteps: (limitError as StepLimitError).maxSteps, attemptedStep: name },
           errorType: 'StepLimitError', errorMessage: (limitError as Error).message,
         });
         throw limitError;
       }
     }
     // The guard checks before the step runs; a stop throws here, so the step's own code never starts.
-    if (guard && !options.root) {
+    if (guard) {
       try { reserved = guard.beforeStep(guardStep); } catch (stop) { markFailedStep(stop, name); throw stop; }
     }
-    const deadline = guard && options.root && guardPolicy?.maxDurationMs !== undefined
-      ? setTimeout(() => guard.enforceDeadline(), guardPolicy!.maxDurationMs) : undefined;
+    if (guardPolicy) context.guard = ownGuard = startGuard(guardPolicy, name, context, client, guard);
+    const deadline = ownGuard && guardPolicy?.maxDurationMs !== undefined
+      ? setTimeout(() => ownGuard?.enforceDeadline(), guardPolicy!.maxDurationMs) : undefined;
     (deadline as { unref?: () => void } | undefined)?.unref?.();
     try {
       // A run whose agent was killed earlier refuses to start until someone resumes that agent.
-      if (guard && options.root) await guard.start();
-      if (guard?.stopped && options.root) throw new GuardStopError(guard.stopped);
+      if (ownGuard) await ownGuard.start();
+      if (ownGuard?.stopped) throw new GuardStopError(ownGuard.stopped);
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
-      if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, output: step.output }, reserved);
+      report({ ...step.fields, output: step.output });
       // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped. The
       // exception is a framework that never saw the stop and finished the run: its answer is not thrown away.
-      if (guard?.stopped && options.root && !guard.ranPastStop(result)) throw new GuardStopError(guard.stopped);
+      if (ownGuard?.stopped && !ownGuard.ranPastStop(result)) throw new GuardStopError(ownGuard.stopped);
       // `streamText` reports a model error through onError and ends its text normally, so the run would look fine.
-      const broken = options.root && !step.metadata.cancelled && hasNoAnswer(step.output) ? brokenStream?.error : undefined;
+      const broken = isAgent && !step.metadata.cancelled && hasNoAnswer(step.output) ? context.brokenStream?.error : undefined;
       if (broken) finish(broken, true); // the model call's own step has this text
       else finish();
       return result;
     } catch (caught) {
       // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
-      const error = guard?.stopped && !guard.ranPastStop() && !(caught instanceof GuardStopError) ? new GuardStopError(guard.stopped) : caught;
-      if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, error: caught ?? 'Unknown error' }, reserved);
+      const stopping = ownGuard?.stopped ? ownGuard : guard;
+      const error = stopping?.stopped && !stopping.ranPastStop() && !(caught instanceof GuardStopError) ? new GuardStopError(stopping.stopped) : caught;
+      report({ ...step.fields, error: caught ?? 'Unknown error' });
       finish(error ?? new Error('Unknown error'));
       throw error;
     } finally {
       if (deadline) clearTimeout(deadline);
-      if (guard && options.root) guard.close();
+      ownGuard?.close();
     }
   });
 }
 
-/** Start a run's guard; when it trips, a `guard_stop` step with the receipt is added to the trace. */
-function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanId: string, client: UncoilClient) {
+/** Whether an agent names a session or user that is not the run's. One run belongs to one session and one user. */
+function namesSomeoneElse(own: RunFields, run: RunFields) {
+  return (['sessionId', 'endUserId'] as const).some((key) => own[key] && own[key] !== run[key]);
+}
+
+/** The outer agent's values, with the nested agent's own where it has none. */
+function fillGaps(outer: RunFields, own: RunFields): RunFields {
+  return { ...own, ...Object.fromEntries(Object.entries(outer).filter(([, value]) => value !== undefined)) };
+}
+
+/** Start an agent's guard; when it trips, a `guard_stop` step with the receipt is added to the trace. */
+function startGuard(policy: GuardPolicy, agent: string, context: StepContext, client: UncoilClient, outer?: SpendGuard) {
+  const { runId, spanId } = context;
+  const { nested, fields } = context.agent!;
   const remote = policy.remoteKillSwitch;
   return new SpendGuard({
     ...policy,
     ...(remote ? { remote: { ...(typeof remote === 'object' ? remote : {}), check: () => client.guardHalt(runId, agent) } } : {}),
     onStop: (receipt: GuardReceipt) => {
-      client.ingest({
-        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: receipt.dryRun ? 'tool' : 'error', toolName: 'guard_stop',
+      // A stop can come from a timer or a kill switch call, where this run is not the current one.
+      stepContext.run(context, () => client.ingest({
+        spanId: createId(), runId, parentSpanId: spanId, toolName: 'guard_stop',
+        // Only a stop of the whole run ends the run; the agent around a nested one can go on without it.
+        spanType: receipt.dryRun || nested ? 'tool' : 'error',
         // Saved state and error text are content, so they go in the output, which follows captureContent and redaction.
         output: { message: receipt.message, checkpoint: receipt.checkpoint, errors: receipt.trail.flatMap((e) => e.error ? [e.error] : []) },
         latencyMs: 0, costUsd: 0, createdAt: receipt.stoppedAt,
         metadata: {
-          reason: 'guard_stop', primitive: receipt.primitive, ...(receipt.dryRun ? { dry_run: true } : {}),
+          reason: 'guard_stop', ...(nested ? {} : { primitive: receipt.primitive }), ...(receipt.dryRun ? { dry_run: true } : {}),
           // The message can quote error text, so it stays out of metadata, which captureContent does not strip.
           guardReceipt: { ...receipt, message: undefined, checkpoint: undefined, trail: receipt.trail.map(({ error: _error, ...entry }) => entry) },
         },
         ...(receipt.dryRun ? {} : { errorType: 'GuardStopError', errorMessage: receipt.message }),
-      });
+      }));
       if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
       policy.onStop?.(receipt);
     },
-  }, { runId, agent, ...client.identity() });
+  }, { runId, agent, userId: fields.endUserId, sessionId: fields.sessionId }, outer, context.agent);
 }
 
 // The innermost step that threw tags the error with its name, so the run's root can say where it failed.
@@ -1847,15 +1918,24 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
  * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
  * inside it hangs from. The root is sent as run_end (or error) when the call settles, or when the stream ends for an
  * agent written as an `async function*` or one that returns a streamed `Response`. A wrapped method keeps its `this`.
+ * Called while another traced agent of the same project is running, it is a step of that agent's run instead, unless it
+ * names a session or user that is not the run's, or `separateRun` is set.
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGenerator<any, any, any>>(
   func: T,
-  config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy | 'safe' } = {}
+  config: UncoilConfig & {
+    name?: string; maxSteps?: number; guard?: GuardPolicy | 'safe';
+    /** Always record a run of its own, also when another traced agent calls this one. For batch scripts and background jobs. */
+    separateRun?: boolean;
+  } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
-  const record = <R>(args: any[], fn: (step: Step) => R | Promise<R>) =>
-    span<R>(name, fn, { type: 'agent', client, runId: createId(), root: true, input: client.captureAllText ? args : undefined, maxSteps: config.maxSteps, guard: config.guard });
+  const record = <R>(args: any[], fn: (step: Step) => R | Promise<R>) => {
+    const caller = config.separateRun ? undefined : stepContext.getStore()?.agent;
+    const place = caller?.open && caller.client.sendsWith(client) && !namesSomeoneElse(client.runFields(), caller.fields) ? { nested: true } : { runId: createId(), root: true };
+    return span<R>(name, fn, { type: 'agent', client, input: client.captureAllText ? args : undefined, maxSteps: config.maxSteps, guard: config.guard, ...place });
+  };
   if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {
     return function (this: unknown, ...args: any[]) {
       return traceStream(func.apply(this, args) as AsyncGenerator, client.captureAllText, (body) => record(args, body));

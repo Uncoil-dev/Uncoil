@@ -26,7 +26,7 @@ from ._env_file import MASKED_KEY_FIX as _MASKED_KEY_FIX, is_masked_key as _is_m
 from .region import region_of_host
 from .release import resolve_release
 from .step_limit import StepLimitError as StepLimitError, open_limit, count_step, _limit as _current_limit
-from .guard import describe_stop, resolve_guard, safe_policy as safe_policy, GuardPolicy as GuardPolicy, GuardStep as GuardStep, GuardStopError as GuardStopError, RemoteKillSwitch as RemoteKillSwitch, SpendGuard as SpendGuard, current_guard as current_guard, fingerprint as fingerprint, reset_guard_spend as reset_guard_spend, kill_agent as kill_agent, kill_all as kill_all, kill_run as kill_run, resume_agent as resume_agent, resume_all as resume_all, _current as _current_guard
+from .guard import describe_stop, resolve_guard, safe_policy as safe_policy, GuardPolicy as GuardPolicy, GuardStep as GuardStep, GuardStopError as GuardStopError, RemoteKillSwitch as RemoteKillSwitch, SpendGuard as SpendGuard, current_guard as current_guard, fingerprint as fingerprint, reset_guard_spend as reset_guard_spend, kill_agent as kill_agent, kill_all as kill_all, kill_run as kill_run, resume_agent as resume_agent, resume_all as resume_all, _current as _current_guard, _current_agent
 from .version import __version__ as __version__
 from .recent_runs import note_start, notes_are_off, remember_run
 from .spool import Spool
@@ -74,6 +74,26 @@ _current_client: "Var[Optional[UncoilClient]]" = Var("uncoil_client", default=No
 _current_trace: "Var[Optional[str]]" = Var("uncoil_trace", default=None)
 # Identity fields (sessionId, endUserId, ...) given to trace_agent for the current call; they apply to every step in it.
 _trace_fields: "Var[Dict[str, Any]]" = Var("uncoil_trace_fields", default={})
+
+
+class _AgentScope:
+    """The agent a step belongs to. A traced agent called while it is open joins its run."""
+
+    def __init__(self, client: "UncoilClient", fields: Dict[str, Any], nested: bool):
+        self.client = client  # the client of the run's outermost agent, which decides about sampling
+        self.fields = fields  # session, user and so on, the same for every step of the run
+        self.nested = nested
+        self.open = True
+
+
+# A client of one's own may only have ingest(), so it has no fields of its own and shares a run only with itself.
+def _run_fields_of(client: Any) -> Dict[str, Any]:
+    return client._run_fields() if isinstance(client, UncoilClient) else {}
+
+
+def _same_project(one: Any, other: Any) -> bool:
+    return one is other or isinstance(one, UncoilClient) and isinstance(other, UncoilClient) and one._sends_with(other)
+
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -887,6 +907,14 @@ class UncoilClient:
             return False
         return sample_bucket(span.get("runId") or "") >= self.sample_rate
 
+    def _run_fields(self) -> Dict[str, Any]:
+        fields = {"sessionId": self.session_id, "endUserId": self.end_user_id, "environment": self.environment, "release": self.release, "deploymentId": self.deployment_id, "tags": self.tags}
+        return {key: value for key, value in fields.items() if value}
+
+    def _sends_with(self, other: "UncoilClient") -> bool:
+        """Whether both clients send to the same project. A client that sends nothing never matches."""
+        return bool(self.api_key) and (self.api_key, self.host) == (other.api_key, other.host) and (not self.project_id or not other.project_id or self.project_id == other.project_id)
+
     def _log(self, message: str):
         if self.debug:
             try:
@@ -1234,7 +1262,7 @@ class UncoilClient:
             span["runId"] = current_run_id()
         span.setdefault("traceName", _current_trace_name())
         parent = current_span_id()
-        if not span.get("parentSpanId") and parent and parent != span["spanId"]:
+        if "parentSpanId" not in span and parent and parent != span["spanId"]:
             span["parentSpanId"] = parent
         span = self._allowed(span)
         span["metadata"] = _cap_metadata(span["metadata"])
@@ -1249,7 +1277,10 @@ class UncoilClient:
         span["tags"] = self._limit_tags(span["tags"])
         # Optional unset fields must be omitted: ingestion rejects JSON null for strings.
         span = {key: value for key, value in span.items() if value is not None}
-        if self._sampled_out(span):
+        # Inside a nested agent the run was started by another client, whose sampling holds for the whole run.
+        agent = _current_agent.get()
+        sampler = agent.client if agent and agent.nested and span["runId"] == current_run_id() and isinstance(agent.client, UncoilClient) else self
+        if sampler._sampled_out(span):
             self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: run not kept by sampling (sample_rate {self.sample_rate})")
             return
         self._log(f"sending span {span.get('toolName') or span.get('spanType')!r} to {self.ingest_url}")
@@ -1624,7 +1655,7 @@ class UncoilClient:
                         spanType="error" if is_last_try and not root_ends_run else "llm_call",
                         errorType=error.__class__.__name__,
                         errorMessage=_payload(str(error)),
-                        stackTrace=stack_trace(error),
+                        stackTrace=stack_trace(error, self.capture_all_text),
                         input=input_data if input_data is not None else "",
                         output=str(error),
                         modelId=current_model,
@@ -1739,13 +1770,15 @@ def _mark_failed_step(error: BaseException, name: str) -> None:
             pass
 
 
-def _start_guard(policy: GuardPolicy, run_id: str, agent: str, root_span_id: str, client: UncoilClient) -> SpendGuard:
-    """Start a run's guard; when it trips, a `guard_stop` step with the receipt is added to the trace."""
+def _start_guard(policy: GuardPolicy, run_id: str, agent: str, span_id: str, client: UncoilClient, scope: _AgentScope, outer: Optional[SpendGuard]) -> SpendGuard:
+    """Start an agent's guard; when it trips, a `guard_stop` step with the receipt is added to the trace."""
     remote = policy.remote_kill_switch
     if remote:
         options = remote if isinstance(remote, dict) else {}
         policy = dataclasses.replace(policy, remote=RemoteKillSwitch(check=lambda: client.guard_halt(run_id, agent), **options))
     original_on_stop = policy.on_stop
+    trace_name = _current_trace.get() if scope.nested else agent
+    context = contextvars.copy_context()
 
     def on_stop(receipt: Dict[str, Any]) -> None:
         # Saved state and error text are content, so they go in the output, which follows capture_content and redaction.
@@ -1753,23 +1786,26 @@ def _start_guard(policy: GuardPolicy, run_id: str, agent: str, root_span_id: str
         # The message can quote error text, so it stays out of metadata, which capture_content does not strip.
         structured = {key: value for key, value in receipt.items() if key not in ("message", "checkpoint")}
         structured["trail"] = [{key: value for key, value in entry.items() if key != "error"} for entry in receipt["trail"]]
-        client.ingest(
-            spanId=str(uuid.uuid4()), runId=run_id, parentSpanId=root_span_id, spanType="tool" if receipt.get("dryRun") else "error", toolName="guard_stop",
+        # A stop can come from a timer or a kill switch call in another thread, where this run is not the current one.
+        # Only a stop of the whole run ends the run; the agent around a nested one can go on without it.
+        context.copy().run(
+            client.ingest,
+            spanId=str(uuid.uuid4()), runId=run_id, parentSpanId=span_id, traceName=trace_name, spanType="tool" if receipt.get("dryRun") or scope.nested else "error", toolName="guard_stop",
             output={"message": receipt["message"], "checkpoint": receipt.get("checkpoint"), "errors": errors},
             latencyMs=0, costUsd=0, createdAt=receipt["stoppedAt"],
-            metadata={"reason": "guard_stop", "primitive": receipt["primitive"], **({"dry_run": True} if receipt.get("dryRun") else {}), "guardReceipt": structured},
+            metadata={"reason": "guard_stop", **({} if scope.nested else {"primitive": receipt["primitive"]}), **({"dry_run": True} if receipt.get("dryRun") else {}), "guardReceipt": structured},
             **({} if receipt.get("dryRun") else {"errorType": "GuardStopError", "errorMessage": receipt["message"]}),
         )
         if receipt.get("dryRun"):
             print(f'Uncoil Spend Guard dry run: would have stopped "{agent}" ({receipt["reason"]}). {describe_stop(receipt)}', file=sys.stderr)
         if original_on_stop: original_on_stop(receipt)
 
-    return SpendGuard(dataclasses.replace(policy, on_stop=on_stop), run_id, agent, client.end_user_id, client.session_id)
+    return SpendGuard(dataclasses.replace(policy, on_stop=on_stop), run_id, agent, scope.fields.get("endUserId"), scope.fields.get("sessionId"), outer, scope)
 
 
 @contextlib.contextmanager
 def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Dict[str, Any]] = None,
-         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None, **fields: Any) -> Iterator[Any]:
+         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None, nested: bool = False, **fields: Any) -> Iterator[Any]:
     """
     Record one step of the agent. Steps opened inside it become its children, so the trace shows which step
     called which. `type` is what the step is: "agent", "llm", "tool", "retrieval" or "span".
@@ -1779,15 +1815,17 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
 
     With `root`, `max_steps` caps how many steps the run may start (nested steps count), and `guard` (a GuardPolicy)
     adds the Spend Guard (`guard="safe"` uses the default limits): cost cap, loop stop and kill switch checked before every step of the run.
+    `nested` marks an agent called inside another one, which can have limits of its own (used by `trace_agent`).
     """
-    guard = resolve_guard(guard) if root else None
+    is_agent = root or nested
+    guard = resolve_guard(guard) if is_agent else None
     if not root:
         try:
-            count_step()
+            count_step(_current_agent.get())
         except StepLimitError as limit_error:
             # Record why the run stopped before the error unwinds, so the trace shows the cause.
             _client(client).ingest(
-                spanId=str(uuid.uuid4()), spanType="error", toolName="loop_aborted", output=str(limit_error),
+                spanId=str(uuid.uuid4()), spanType="tool" if limit_error.nested else "error", toolName="loop_aborted", output=str(limit_error),
                 latencyMs=0, costUsd=0, createdAt=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                 metadata={"reason": "loop_aborted", "maxSteps": limit_error.max_steps, "attemptedStep": name},
                 errorType="StepLimitError", errorMessage=str(limit_error),
@@ -1801,11 +1839,11 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     # Set for every step: the step around this one may end first, when the garbage collector closes an abandoned generator.
     step_run = run_id or current_run_id()
     run_token = _current_run.set(step_run)
-    # A root starts the run's guard; nested steps use the guard of the run they belong to.
-    guard_state = _start_guard(guard, current_run_id(), name, current.id, _client(client)) if root and guard else None if root else _current_guard.get()
-    guard_step = GuardStep(name, current.span_type, input)
+    # `guard_state` checks this step: a root has nothing around it. `own_guard` is the one this agent brings for the steps inside it.
+    guard_state = None if root else _current_guard.get()
+    guard_step = GuardStep(name, current.span_type, input, nested_agent=nested)
     reserved = 0.0
-    if guard_state and not root:
+    if guard_state:
         # The guard checks before the step runs; a stop raises here, so the step's own code never starts.
         try:
             reserved = guard_state.before_step(guard_step)
@@ -1813,10 +1851,20 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             restore(_current_run, run_token, step_run)
             _mark_failed_step(stop, name)
             raise
-    guard_token = _current_guard.set(guard_state) if root else None
+    outer_agent = None if root else _current_agent.get()
+    agent = outer_agent
+    if is_agent:
+        run_fields = {**_run_fields_of(_client(client)), **_trace_fields.get()}
+        # An agent's own tags stay on its own steps; the agents it calls get those of the run.
+        if outer_agent and outer_agent.fields.get("tags"): run_fields["tags"] = outer_agent.fields["tags"]
+        agent = _AgentScope(outer_agent.client if outer_agent else _client(client), run_fields, nested)
+    agent_token = _current_agent.set(agent)
+    own_guard = _start_guard(guard, current_run_id(), name, current.id, _client(client), agent, guard_state) if agent and is_agent and guard else None
+    inner_guard = own_guard or guard_state
+    guard_token = _current_guard.set(inner_guard) if is_agent else None
     deadline = None
-    if guard_state and root and guard and not isinstance(guard, str) and guard.max_duration_ms is not None:
-        deadline = threading.Timer(guard.max_duration_ms / 1000, guard_state.enforce_deadline)
+    if own_guard and guard and not isinstance(guard, str) and guard.max_duration_ms is not None:
+        deadline = threading.Timer(guard.max_duration_ms / 1000, own_guard.enforce_deadline)
         deadline.daemon = True
         deadline.start()
     step_client = _client(client)
@@ -1829,10 +1877,11 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     opened_in = outside[1] if outside else None
     opened_token = _opened_in.set(opened_in)
     span_token = _current_span.set(current.id)
-    limit_token = open_limit(max_steps) if root else None
+    outer_limit = _current_limit.get()
+    limit_token = open_limit(max_steps, nested, agent) if is_agent else None
     limit = _current_limit.get()
-    values: "List[Any]" = [(_current_span, span_token), (_opened_in, opened_token), (_current_client, client_token), (_current_trace, trace_token), (_current_run, run_token)]
-    if root: values += [(_current_guard, guard_token), (_current_limit, limit_token)]
+    values: "List[Any]" = [(_current_span, span_token), (_opened_in, opened_token), (_current_client, client_token), (_current_trace, trace_token), (_current_run, run_token), (_current_agent, agent_token)]
+    if is_agent: values += [(_current_guard, guard_token), (_current_limit, limit_token)]
     place = Place(lambda: _current_span.get() == current.id, values)
     ended_after: Optional[int] = None
     started = time.time()
@@ -1841,6 +1890,11 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     def finish(error: Optional[BaseException]) -> None:
         restore(_current_span, span_token, current.id)
         restore(_opened_in, opened_token, opened_in)
+        if agent and is_agent:
+            # Agents still running inside from here on are no longer held to this one's limits.
+            agent.open = False
+            if limit is not None and limit is not outer_limit: limit.ended = True
+            if own_guard: own_guard.close()
         # Outside any run nothing else ends this step's run. An agent or plain step is the run itself. A model or tool step
         # keeps its type and what it used, so it gets a root of its own.
         closes_run = root or alone and current.span_type in ("agent", "span") and not current.fields
@@ -1858,11 +1912,12 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         if closes_run:
             # The root closes the run: run_end or error is what marks a run completed or failed.
             payload["spanType"] = "error" if error is not None else "run_end"
+            payload["parentSpanId"] = None  # also when it was called inside another run
             payload["metadata"] = {**current.metadata, "stepType": current.span_type}
         if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(message)
-            if not hidden: payload["stackTrace"] = stack_trace(error)
+            payload["stackTrace"] = stack_trace(error, current.all_text)
             payload["metadata"] = with_error_code(payload["metadata"], error)
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
@@ -1877,40 +1932,41 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         finally:
             if deadline is not None:
                 deadline.cancel()
-            if guard_state and root:
-                guard_state.close()
             if guard_token is not None:
-                restore(_current_guard, guard_token, guard_state)
+                restore(_current_guard, guard_token, inner_guard)
             if limit_token is not None:
                 restore(_current_limit, limit_token, limit)
+            restore(_current_agent, agent_token, agent)
             restore(_current_run, run_token, step_run)
             restore(_current_client, client_token, step_client)
             restore(_current_trace, trace_token, trace_name)
 
+    reported = False  # the guard hears of this step once, also when a stop turns its good end into an error
     try:
         # A run whose agent was killed earlier refuses to start until someone resumes that agent.
-        if guard_state and root:
-            guard_state.start()
-            if guard_state.stopped: raise GuardStopError(guard_state.stopped)
+        if own_guard:
+            own_guard.start()
+            if own_guard.stopped: raise GuardStopError(own_guard.stopped)
         yield current
-        if guard_state and not root:
+        if guard_state:
+            reported = True
             guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "output": current.output}, reserved)
         # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped. The exception
         # is a framework that never saw the stop and finished the run: its answer is not thrown away.
-        if guard_state and root and guard_state.stopped and not guard_state.ran_past_stop: raise GuardStopError(guard_state.stopped)
+        if own_guard and own_guard.stopped and not own_guard.ran_past_stop: raise GuardStopError(own_guard.stopped)
     except BaseException as exc:
         # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
         if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
             error = exc
         # Read before `Place.run`, whose context does not know when a stream was left.
         ended_after = elapsed_ms(started)
-        if guard_state and not root:
+        if guard_state and not reported:
             result = {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "error": exc,
                       "shown_error": exc.__class__.__name__ if current.hides_error and not current.all_text else None}
             place.run(functools.partial(guard_state.after_step, guard_step, result, reserved))
         # A failure caused by the guard surfaces as GuardStopError, so callers always get the receipt.
-        if guard_state and root and guard_state.stopped and not guard_state.ran_past_stop and not isinstance(exc, (GuardStopError, GeneratorExit, KeyboardInterrupt)):
-            error = GuardStopError(guard_state.stopped)
+        if own_guard and own_guard.stopped and not own_guard.ran_past_stop and not isinstance(exc, (GuardStopError, GeneratorExit, KeyboardInterrupt)):
+            error = GuardStopError(own_guard.stopped)
             error.__cause__ = exc
             raise error
         raise
@@ -1919,7 +1975,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
 
 
 # What a stream puts in place while its own code runs; see _streams.py.
-_STREAM_VARIABLES = (_current_run, _last_run, _current_span, _opened_in, _current_client, _current_trace, _trace_fields, _current_guard, _current_limit)
+_STREAM_VARIABLES = (_current_run, _last_run, _current_span, _opened_in, _current_client, _current_trace, _trace_fields, _current_agent, _current_guard, _current_limit)
 
 
 def in_current_run(func: _F) -> _F:
@@ -2022,10 +2078,14 @@ def _normalize_tags(tags: Any) -> List[str]:
     raise UncoilError("bad_tags", f"tags must be a list of strings, but got {tags!r}.", 'Use tags=["prod", "support-bot"].')
 
 
-def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None) -> Callable[[_F], _F]:
+def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None, separate_run: bool = False) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
+
+    Called while another traced agent of the same project is running, it is a step of that agent's run instead, unless it
+    names a session or user that is not the run's. With `separate_run` it always gets a run of its own, for batch scripts
+    and background jobs.
     """
     tags = _normalize_tags(tags)
 
@@ -2045,15 +2105,29 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
         def describe(args, kwargs):
             return describe_call(args, kwargs) if getattr(make_client(), "capture_all_text", False) else None
 
+        def open_place():
+            """Where a call is recorded: as a step in the run of the agent that calls it, or as a run of its own."""
+            own = make_client()
+            caller = None if separate_run else _current_agent.get()
+            named = {**(_run_fields_of(own) if caller and own is not caller.client else {}), **trace_fields}
+            # One run belongs to one session and one user, so an agent that names another one gets its own run.
+            someone_else = caller and any(named.get(key) and named[key] != caller.fields.get(key) for key in ("sessionId", "endUserId"))
+            if caller is None or not caller.open or someone_else or not _same_project(caller.client, own):
+                run_id = str(uuid.uuid4())
+                return run_id, trace_fields, {"run_id": run_id, "root": True}
+            # The run's values come first; this agent's own fill in what the run leaves out, and its tags go on its own steps.
+            own_fields = {**_run_fields_of(own), **trace_fields}
+            return current_run_id(), {**own_fields, **caller.fields, **({"tags": own_fields["tags"]} if "tags" in own_fields else {})}, {"nested": True}
+
         # A generator function returns at once, so the trace must stay open until the stream is consumed.
         if is_stream_function(func):
             @contextlib.contextmanager
             def open_run(args, kwargs):
-                run_id = str(uuid.uuid4())
+                run_id, fields, place = open_place()
                 _last_run.keep(run_id)
-                root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
+                root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
                 try:
-                    with StreamStep(root, _STREAM_VARIABLES, {_trace_fields: trace_fields}, MAX_PAYLOAD_CHARS, sent_before=inspect.isasyncgenfunction(func)) as stream:
+                    with StreamStep(root, _STREAM_VARIABLES, {_trace_fields: fields}, MAX_PAYLOAD_CHARS, sent_before=inspect.isasyncgenfunction(func)) as stream:
                         yield stream
                 finally:
                     _last_run.keep(run_id)
@@ -2062,31 +2136,31 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
-                run_id = str(uuid.uuid4())
+                run_id, fields, place = open_place()
                 _last_run.keep(run_id)
-                fields_token = _trace_fields.set(trace_fields)
+                fields_token = _trace_fields.set(fields)
                 try:
-                    root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
+                    root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
                     with OpenStep(root, _STREAM_VARIABLES, MAX_PAYLOAD_CHARS) as step:
                         return step.result(await func(*args, **kwargs))
                 finally:
                     _trace_fields.reset(fields_token)
-                    # An agent called from inside this one set its own id; the outermost call has the last word.
+                    # An agent with a separate run called from inside this one set its own id; the outermost call has the last word.
                     _last_run.keep(run_id)
             return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
-            run_id = str(uuid.uuid4())
+            run_id, fields, place = open_place()
             _last_run.keep(run_id)
-            fields_token = _trace_fields.set(trace_fields)
+            fields_token = _trace_fields.set(fields)
             try:
-                root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
+                root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
                 with OpenStep(root, _STREAM_VARIABLES, MAX_PAYLOAD_CHARS) as step:
                     return step.result(func(*args, **kwargs))
             finally:
                 _trace_fields.reset(fields_token)
-                # An agent called from inside this one set its own id; the outermost call has the last word.
+                # An agent with a separate run called from inside this one set its own id; the outermost call has the last word.
                 _last_run.keep(run_id)
         return cast(_F, sync_wrapper)
     return decorator

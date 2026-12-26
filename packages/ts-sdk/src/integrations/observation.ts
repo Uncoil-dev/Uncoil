@@ -34,7 +34,7 @@ export function errorField(error: unknown, key: "name" | "message"): string | un
 }
 
 /** The client that records a call made here with these options. */
-export function clientFor(options: IntegrationOptions, context = currentTraceContext()): UncoilClient {
+export function clientFor(options: IntegrationOptions, context: { client?: UncoilClient } | undefined = currentTraceContext()): UncoilClient {
   return options.client ?? context?.client ?? defaultClient();
 }
 
@@ -79,7 +79,7 @@ export function observation(
   const scopedTool = scope?.type === "tool_call";
   const guardStep: GuardStep = {
     name: provider === "tool" ? model : (scopedTool && scope.name) || `${provider}.${model || "call"}`,
-    type: provider === "tool" || scopedTool ? "tool" : "llm", input, lateInput: scope?.lateInput,
+    type: provider === "tool" || scopedTool ? "tool" : "llm", input, lateInput: scope?.lateInput, agent: context?.agent,
   };
   let reserved = 0, checked = false;
   try {
@@ -138,7 +138,7 @@ export function observation(
     count,
     /** Another observation of the same call tells the guard about it. */
     leaveGuard() {
-      if (checked) guard?.forget(reserved);
+      if (checked) guard?.forget(guardStep, reserved);
       guard = undefined;
     },
     runId,

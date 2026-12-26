@@ -161,7 +161,7 @@ export const comparisons: readonly Comparison[] = [
     pickThem: ["You want a gateway in front of providers for routing and fallbacks", "You want the simplest drop-in request logging", "You want an open-source tool you can self-host"],
     pickUncoil: ["You want each agent run as one tree with the step that failed marked", "You want a product in active development: Helicone says it is in maintenance mode", "You want SDK or OpenTelemetry tracing as the main setup, not a side option"],
     rows: [
-      ["Setup style", "Proxy or gateway in front of providers, or SDK", "SDK or OpenTelemetry; no proxy in your request path"],
+      ["Setup style", "Proxy or gateway in front of providers, or SDK", "SDK or OpenTelemetry, with no proxy in your request path; optional gateway"],
       ["Unit of observation", "LLM requests, and sessions that group model calls, tool calls and vector database queries", "Whole agent runs with nested model and tool calls"],
       ["Open source", "Yes (Apache 2.0, self-hostable)", "Yes (MIT), self-hostable"],
       ["Cost tracking", "Per-request cost analytics, with cost alerts", uncoilRows.cost],

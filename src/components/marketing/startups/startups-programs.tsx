@@ -47,11 +47,17 @@ export function StartupsPrograms() {
               </div>
               <div className="flex flex-1 flex-col px-5 pb-6 pt-5">
                 <p className="font-pixel text-[clamp(1.8rem,2.4vw,2.3rem)] leading-[0.95] tracking-[-0.05em]">{p.deal}</p>
-                <dl className="mt-5 space-y-4 text-[15px] leading-6">
+                <dl className="mb-6 mt-5 space-y-4 text-[15px] leading-6">
                   <div>
                     <dt className={`opacity-55 ${LABEL}`}>Who</dt>
                     <dd className="mt-1">{p.who}</dd>
                   </div>
+                  {p.small && (
+                    <div>
+                      <dt className={`opacity-55 ${LABEL}`}>Smaller project</dt>
+                      <dd className="mt-1">{p.small}</dd>
+                    </div>
+                  )}
                   <div>
                     <dt className={`opacity-55 ${LABEL}`}>Send</dt>
                     <dd className="mt-1">{p.how}</dd>

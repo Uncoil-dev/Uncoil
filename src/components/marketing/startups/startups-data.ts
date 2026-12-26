@@ -23,6 +23,8 @@ export type Program = {
   name: string;
   deal: string;
   who: string;
+  /** What applicants below the bar in `who` can do, on programs that have one. */
+  small?: string;
   how: string;
   note: string;
   /** A 12x12 pixel icon: "#" takes the text colour, "y" is yellow. */
@@ -61,8 +63,9 @@ export const PROGRAMS: readonly Program[] = [
     icon: ["..##........", "..##........", "...#....##..", "...#....##..", "...#.....#..", "...#....#...", "...#...#....", "...#.##.....", "...##.......", "...#........", "..yy........", "..yy........"],
     name: "Open source",
     deal: "Free Pro for the project",
-    who: "Public repositories under an open-source licence.",
-    how: "Send the repository link. We set up the plan for one project.",
+    who: "Public projects under an open-source licence, with 25 GitHub stars or more and commits in the last three months. The project itself runs an AI agent or calls a model.",
+    small: "Apply anyway. We look at each one by hand and decide case by case.",
+    how: "Send the repository link and say where it uses AI. We set up the plan for one project.",
     note: "Per month, for one project.",
     rows: [{ plan: PRO.name, list: formatPrice(PRO.monthly), pay: formatPrice(0) }],
   },

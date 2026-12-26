@@ -33,9 +33,9 @@ export function StartupsSteps() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end">
           <h2 id="st-steps" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">
             One email.
-            <span className="mt-1 block text-[#eceae3]/40">A code in two days.</span>
+            <span className="mt-1 block text-[#eceae3]/40">A person reads it.</span>
           </h2>
-          <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80 lg:pb-2">No form and no call. Write to us, a person checks it, and the discount lands on your account.</p>
+          <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80 lg:pb-2">No form and no call. Write to us, and if you qualify, the discount lands on your account.</p>
         </div>
 
         <div aria-hidden="true" className="mb-3 mt-10 hidden grid-cols-3 gap-10 font-mono text-[12px] uppercase tracking-[0.14em] md:grid">

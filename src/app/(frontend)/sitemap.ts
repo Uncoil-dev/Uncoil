@@ -18,7 +18,7 @@ const PAGE_LAST_MODIFIED: Record<string, Date> = {
   "/contact": new Date("2026-11-08T03:29:55.000Z"),
   "/security": new Date("2026-12-09T00:00:00.000Z"),
   "/rate-limits": new Date("2026-12-09T00:00:00.000Z"),
-  "/startups": new Date("2026-11-21T00:00:00.000Z"),
+  "/startups": new Date("2026-12-26T00:00:00.000Z"),
   "/status": new Date("2026-11-08T03:29:55.000Z"),
 };
 const pageLastModified = (path: string) => PAGE_LAST_MODIFIED[path] ?? SITE_REVIEWED;

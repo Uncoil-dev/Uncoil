@@ -7,6 +7,7 @@ from typing import Any, List
 
 from . import _client
 from .integrations import _inside_wrapped, _traced_call, _traced_stream_helper
+from .recent_runs import note_start
 
 # (provider, module, class, methods) - the provider SDKs stay optional; missing ones are skipped.
 _TARGETS = [
@@ -102,6 +103,8 @@ def init(**options: Any) -> List[str]:
     Call `uncoil.uninit()` to switch it off. For the Vercel AI SDK use the JavaScript SDK.
     """
     uninit()
+    if not options.get("client"):
+        note_start()  # a client passed in has noted it, unless its app turned notes on disk off
     active: List[str] = []
     try:
         _hook_langchain(options)

@@ -10,6 +10,7 @@ import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./st
 import { Spool } from "./spool";
 import { currentChainId, openChainSteps } from "./integrations/langchain-context";
 import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
+import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
@@ -628,6 +629,7 @@ export class UncoilClient {
   private pending = new Set<Promise<unknown>>();
   private pendingAll = new Set<Promise<unknown>>();
   private spool: Spool | null = null;
+  private notesRuns = false;
   private flushOnExit: boolean;
 
   constructor(config: UncoilConfig = {}) {
@@ -704,6 +706,8 @@ export class UncoilClient {
     this.ingestUrl = `${this.host}/api/ingest`;
     this.checkCostUrl = `${this.host}/api/orchestration/check-cost`;
     this.spool = Spool.create(this.apiKey, config.spool);
+    this.notesRuns = !!this.apiKey && !notesAreOff(config.spool);
+    if (this.notesRuns) noteStart();
     if (this.spool) {
       const spool = this.spool;
       queueMicrotask(() => {
@@ -912,6 +916,7 @@ export class UncoilClient {
       endUserId: data.endUserId ?? this.endUserId,
       tags: this.limitTags(data.tags ?? this.tags),
     });
+    if (this.notesRuns) rememberRun(span.runId);
     // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
     this.send({ ...span, metadata: capMetadata(span.metadata ?? {}) });
   }

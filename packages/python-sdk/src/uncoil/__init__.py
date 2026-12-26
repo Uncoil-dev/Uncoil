@@ -28,6 +28,7 @@ from .release import resolve_release
 from .step_limit import StepLimitError as StepLimitError, open_limit, count_step, _limit as _current_limit
 from .guard import describe_stop, resolve_guard, safe_policy as safe_policy, GuardPolicy as GuardPolicy, GuardStep as GuardStep, GuardStopError as GuardStopError, RemoteKillSwitch as RemoteKillSwitch, SpendGuard as SpendGuard, current_guard as current_guard, fingerprint as fingerprint, reset_guard_spend as reset_guard_spend, kill_agent as kill_agent, kill_all as kill_all, kill_run as kill_run, resume_agent as resume_agent, resume_all as resume_all, _current as _current_guard
 from .version import __version__ as __version__
+from .recent_runs import note_start, notes_are_off, remember_run
 from .spool import Spool
 from . import _signals
 from ._collecting import Place, Var, in_collection
@@ -761,6 +762,9 @@ class UncoilClient:
             _LIVE_CLIENTS.add(self)
         # With ``spool`` on, spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
+        self._notes_runs = bool(self.api_key) and not notes_are_off(spool)
+        if self._notes_runs:
+            note_start()
         if self._spool:
             try:
                 saved, release_claimed = self._spool.take_abandoned()
@@ -1249,6 +1253,8 @@ class UncoilClient:
             self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: run not kept by sampling (sample_rate {self.sample_rate})")
             return
         self._log(f"sending span {span.get('toolName') or span.get('spanType')!r} to {self.ingest_url}")
+        if self._notes_runs and isinstance(span.get("runId"), str):
+            remember_run(span["runId"])
         self._send_span(span)
 
     def guard_halt(self, run_id: str, agent: Optional[str] = None) -> Dict[str, Any]:

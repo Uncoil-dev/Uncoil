@@ -179,7 +179,7 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
       const forCodingAgent = path.basename(target) === ".env" && path.basename(path.dirname(target)) === ".uncoil";
       if (!options.json) out(forCodingAgent
         ? "Next: start a new session of your coding agent so its Uncoil plugin picks up the key. Plugin setup: https://www.uncoil.dev/connect.md"
-        : "Next: call init() once at startup, then run `npx @uncoil.dev/sdk doctor` to send a test trace.");
+        : "Next: call init() once at startup and run your agent, then run `npx @uncoil.dev/sdk doctor` to confirm its run arrived.");
       return { ok: true, message, projectId: String(polled.data.projectId), projectName, envFile };
     }
   }

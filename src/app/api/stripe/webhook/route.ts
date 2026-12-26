@@ -6,7 +6,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getStripe } from "@/lib/stripe";
 import { cancelProjectSubscription } from "@/lib/cancel-project-subscription";
 import { getDeploymentRegion } from "@/lib/regions";
-import { cancelIgnoringGone, syncAiCheckLevel, syncPlan } from "@/lib/stripe-sync";
+import { cancelIgnoringGone, changeAiCheckLevels, syncAiCheckLevel, syncPlan } from "@/lib/stripe-sync";
 
 // The project this event refers to no longer exists, so a retry can never succeed.
 // Acknowledge it (200) so Stripe stops redelivering; real failures still throw and return 500.
@@ -81,8 +81,10 @@ export async function POST(request: Request) {
     // Pay-first checkout: no account exists yet. The welcome page claims it after sign-up.
     if (result === "guest") return NextResponse.json({ received: true, deferred: "guest" });
     if (!result.synced) return skippedMissingProject(event);
-    // The plan has ended, so the monthly AI check level must stop billing too. Any failure but "already gone" is retried.
+    // The plan was cancelled, so the AI check levels that came with it stop too. After any other drop they run out by
+    // themselves, and go on if the plan comes back. Any failure but "already gone" is retried.
     for (const id of result.cancelAiCheckLevels) await cancelIgnoringGone(stripe, id);
+    await changeAiCheckLevels(stripe, { end: result.endAiCheckLevels, resume: result.resumeAiCheckLevels });
   }
   // A disputed top-up payment is treated like a full refund.
   if (event.type === "charge.dispute.created") {

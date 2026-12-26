@@ -11,14 +11,40 @@ type Sync = { stripe: Stripe; client: Pick<ConvexHttpClient, "mutation">; syncSe
 
 const MAX_WRITES = 5;
 
-/** Cancels a subscription. One that is already cancelled or gone is fine, anything else throws so the caller is retried. */
-export async function cancelIgnoringGone(stripe: Stripe, subscriptionId: string) {
+/** Does something to a subscription. One that is already cancelled or gone is fine, anything else throws so the caller is retried. */
+async function ignoringGone(act: () => Promise<unknown>) {
   try {
-    await stripe.subscriptions.cancel(subscriptionId);
+    await act();
   } catch (error) {
     const gone = error instanceof Stripe.errors.StripeError && (error.code === "resource_missing" || /(canceled|cancelled)/i.test(error.message));
     if (!gone) throw error;
   }
+}
+
+export const cancelIgnoringGone = (stripe: Stripe, subscriptionId: string) => ignoringGone(() => stripe.subscriptions.cancel(subscriptionId));
+
+/** Marks an AI check level that we set to end, so one the customer stopped is never started again. */
+const STOPPED_ON_FREE = "stoppedOnFree";
+const stoppedByUs = (level: Stripe.Subscription) => level.metadata[STOPPED_ON_FREE] === "1";
+
+/**
+ * Lets AI check levels run out at the end of the month that is paid for, or undoes that. One whose payment is late stops at
+ * once. Levels the customer already set to end are left alone both ways. Safe to repeat: each one is read from Stripe first.
+ */
+export async function changeAiCheckLevels(stripe: Stripe, { end = [], resume = [] }: { end?: string[]; resume?: string[] }) {
+  for (const id of end) await ignoringGone(async () => {
+    const level = await stripe.subscriptions.retrieve(id);
+    if (level.status === "canceled") return;
+    // Nothing is paid for ahead here, and Stripe would go on trying to collect until the end date.
+    if (level.status === "past_due" || level.status === "unpaid") return void (await stripe.subscriptions.cancel(id));
+    if (isCancelling(level)) return;
+    await stripe.subscriptions.update(id, { cancel_at_period_end: true, metadata: { [STOPPED_ON_FREE]: "1" } });
+  });
+  for (const id of resume) await ignoringGone(async () => {
+    const level = await stripe.subscriptions.retrieve(id);
+    if (level.status === "canceled" || !stoppedByUs(level)) return;
+    await stripe.subscriptions.update(id, { cancel_at_period_end: false, metadata: { [STOPPED_ON_FREE]: "" } });
+  });
 }
 
 /** The parts of a subscription we store or decide on. */
@@ -73,13 +99,14 @@ export async function syncPlan({ stripe, client, syncSecret }: Sync, subscriptio
   const other = await save(result.blockedBy);
   const again = await save(subscriptionId, projectId);
   if (again === "guest" || !again.synced || other === "guest" || !other.synced) return again;
-  return { ...again, cancelAiCheckLevels: [...other.cancelAiCheckLevels, ...again.cancelAiCheckLevels] };
+  // Both looked at the same projects, so what to end or resume comes from the last look that applied a plan.
+  return { ...other, ...again, cancelAiCheckLevels: [...other.cancelAiCheckLevels, ...again.cancelAiCheckLevels] };
 }
 
 /** Brings a project's monthly AI check level in step with Stripe. Returns `cancelDuplicate` when the project already pays for another level. */
 export async function syncAiCheckLevel({ stripe, client, syncSecret }: Sync, subscriptionId: string) {
   const save = (id: string) => saveCurrent(stripe, id, async (subscription) => {
-    return client.mutation(api.billing.setAiCheckLevel, {
+    const result = await client.mutation(api.billing.setAiCheckLevel, {
       syncSecret,
       projectId: subscription.metadata.projectId as Id<"projects">,
       stripeSubscriptionId: subscription.id,
@@ -87,7 +114,10 @@ export async function syncAiCheckLevel({ stripe, client, syncSecret }: Sync, sub
       // The paid price says the level, so an upgrade waiting on payment is not counted early.
       // A price that is no longer listed falls back to the level recorded when the subscription was bought.
       level: aiCheckLevelForCents(subscription.items.data[0]?.price.unit_amount) || (AI_CHECK_LEVELS as readonly number[]).find((level) => level === Number(subscription.metadata.level)) || 0,
+      stoppedOnFree: stoppedByUs(subscription) && isCancelling(subscription),
     });
+    // The customer took our end date off. Drop the mark too, or an end date they set later would look like ours.
+    return { ...result, markIsStale: stoppedByUs(subscription) && !isCancelling(subscription) };
   });
   let result = await save(subscriptionId);
   if (result.blockedBy) {
@@ -95,5 +125,38 @@ export async function syncAiCheckLevel({ stripe, client, syncSecret }: Sync, sub
     await save(result.blockedBy);
     result = await save(subscriptionId);
   }
+  if (result.change === "end") await changeAiCheckLevels(stripe, { end: [subscriptionId] });
+  else if (result.change === "resume" || result.markIsStale) await changeAiCheckLevels(stripe, { resume: [subscriptionId] });
   return result;
+}
+
+/**
+ * Ends the monthly AI check levels of projects on Free, where a level adds nothing, and resumes the ones whose project is
+ * on a paid plan again. The webhook does this when a plan changes; this covers the changes Stripe sends nothing for, such
+ * as an owner who leaves the workspace or a late payment whose 7 days ran out. One that fails does not hold up the rest:
+ * the job fails at the end, so it is tried again.
+ */
+export async function matchAiCheckLevels(sync: { stripe: Stripe; client: Pick<ConvexHttpClient, "query" | "mutation">; syncSecret: string }) {
+  let cursor: string | null = null;
+  const total = { ended: 0, resumed: 0 };
+  const failed: string[] = [];
+  do {
+    const page: { end: string[]; resume: string[]; continueCursor: string | null } = await sync.client.query(api.billing.aiCheckLevelChanges, { syncSecret: sync.syncSecret, cursor });
+    for (const id of [...page.end, ...page.resume]) {
+      try {
+        await ignoringGone(async () => {
+          // Saves the level as Stripe has it first, so a message we missed is made up for here.
+          const { change } = await syncAiCheckLevel(sync, id);
+          if (change === "end") total.ended++;
+          if (change === "resume") total.resumed++;
+        });
+      } catch (error) {
+        failed.push(id);
+        console.error(JSON.stringify({ event: "ai_check_level.match_failed", subscriptionId: id, message: error instanceof Error ? error.message : String(error) }));
+      }
+    }
+    cursor = page.continueCursor;
+  } while (cursor);
+  if (failed.length) throw new Error(`${failed.length} AI check levels could not be matched to their plan`);
+  return total;
 }

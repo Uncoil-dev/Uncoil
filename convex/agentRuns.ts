@@ -8,6 +8,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { requireServer } from "./serverAuth";
 import { keyAllows } from "./apiKeyAccess";
+import { projectForKeyHash } from "./projectApiKeys";
 import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
@@ -619,7 +620,7 @@ export const endUserCosts = internalQuery({
 export const endUserCostsByApiKey = query({
   args: { apiKeyHash: v.string(), from: v.string(), to: v.string() },
   handler: async (ctx, { apiKeyHash, from, to }) => {
-    const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+    const project = await projectForKeyHash(ctx, apiKeyHash);
     if (!project || !keyAllows(project, "read", Date.now())) return null;
     const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const fromMs = Date.parse(from);

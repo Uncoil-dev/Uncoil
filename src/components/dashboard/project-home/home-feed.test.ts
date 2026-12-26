@@ -126,7 +126,7 @@ describe("what Home puts first", () => {
 
   it("is all clear only when no older problem is open", () => {
     expect(calmLine("p1", 0).heading).toBe("All clear");
-    expect(calmLine("p1", 1)).toMatchObject({ heading: "Nothing new", title: "1 older problem is still open" });
+    expect(calmLine("p1", 1)).toMatchObject({ heading: "No new problems", title: "1 older problem is still open" });
     expect(calmLine("p1", 20, true).title).toBe("20+ older problems are still open");
   });
 });

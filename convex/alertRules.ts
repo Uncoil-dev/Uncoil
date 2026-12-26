@@ -322,7 +322,7 @@ export const setTags = mutation({
   },
 });
 
-/** Whether this rule's messages carry the error text of failed runs, to every address on it. */
+/** Whether this rule's messages carry the error text of failed runs, to every address on it and to automations that run when an alert fires. */
 export const setIncludeError = mutation({
   args: { ruleId: v.id("alertRules"), includeError: v.boolean() },
   handler: async (ctx, { ruleId, includeError }) => {

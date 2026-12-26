@@ -153,7 +153,7 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
                 <input type="checkbox" checked={includeError} onChange={(event) => setIncludeError(event.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[#F4D44D]" />
                 <span>
                   <span className="block">Include the error text</span>
-                  <span className="mt-0.5 block text-[11px] text-[#8B93A1]">Goes to everyone this rule tells. Passwords and keys are hidden. Names and other words in the error are not.</span>
+                  <span className="mt-0.5 block text-[11px] text-[#8B93A1]">Goes to everyone this rule tells and to automations that run when an alert fires. Passwords and keys are hidden. Names and other words in the error are not.</span>
                 </span>
               </label>
             </div>

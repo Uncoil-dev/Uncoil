@@ -123,7 +123,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
 export function calmLine(projectId: string, openProblems: number, capped = false) {
   if (!openProblems) return { heading: "All clear", title: "Nothing needs you right now", detail: "No open problems, and no alert needs you.", actions: [{ label: "Open Tracing", href: homeTracingHref(projectId, 1) }] };
   const one = openProblems === 1 && !capped;
-  return { heading: "Nothing new", title: `${openProblems}${capped ? "+" : ""} older ${one ? "problem is" : "problems are"} still open`, detail: "Nothing new since you were last here, and no alert needs you.",
+  return { heading: "No new problems", title: `${openProblems}${capped ? "+" : ""} older ${one ? "problem is" : "problems are"} still open`, detail: "No new problems since you were last here, and no alert needs you.",
     actions: [{ label: one ? "Open the problem" : "Open the problems", href: homeTracingHref(projectId, FEED_DAYS, { panel: "errors" }) }] };
 }
 

@@ -311,7 +311,7 @@ function ErrorTextToggle({ canChange, name, on, onChange }: { canChange: boolean
     setSaving(null);
   }
   return (
-    <label className="mt-2 flex w-fit items-center gap-2 text-[11px] text-[#8B93A1]" title="Passwords and keys are hidden. Names and other words in the error are not.">
+    <label className="mt-2 flex w-fit items-center gap-2 text-[11px] text-[#8B93A1]" title="Also goes to automations that run when an alert fires. Passwords and keys are hidden. Names and other words in the error are not.">
       <input type="checkbox" aria-label={`Include error text in messages from ${name}`} checked={saving ?? on} disabled={!canChange} onChange={(event) => void save(event.target.checked)} className="size-3.5 accent-[#F4D44D]" />
       Include error text in messages
       {failed ? <span role="alert" className="text-[#FF8A8A]">Couldn’t save</span> : null}

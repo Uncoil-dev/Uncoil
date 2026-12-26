@@ -65,7 +65,7 @@ export function demoFilter(filters: TraceListFilters, ownFacet?: FacetKey, nowMs
     const { runVersion } = demoVersionRuns(inRange);
     runs = runs.filter((run) => runVersion.get(run.runId)?.id === filters.version);
   }
-  if (filters.status === "error") runs = runs.filter(demoRunFailed);
+  if (filters.status === "error" || filters.failedOnly) runs = runs.filter(demoRunFailed);
   if (filters.status === "healthy") runs = runs.filter((run) => run.errorCount === 0);
   if (filters.minLatencyMs !== undefined) runs = runs.filter((run) => run.durationMs >= filters.minLatencyMs!);
   if (filters.maxLatencyMs !== undefined) runs = runs.filter((run) => run.durationMs <= filters.maxLatencyMs!);

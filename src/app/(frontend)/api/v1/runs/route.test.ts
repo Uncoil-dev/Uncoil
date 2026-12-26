@@ -97,7 +97,7 @@ describe("GET /api/v1/runs", () => {
     const [byStatus, byOutcome] = listTraces.mock.calls.map(([, filters]) => filters);
     expect(byStatus.status).toBe("error");
     expect(byStatus.failedOnly).toBeUndefined();
-    expect(byOutcome).toMatchObject({ status: "all", failedOnly: true, endedOnly: true });
+    expect(byOutcome).toMatchObject({ status: "all", failedOnly: true });
   });
 
   it("filters by release tag", async () => {

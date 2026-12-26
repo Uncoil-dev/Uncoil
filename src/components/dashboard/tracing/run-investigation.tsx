@@ -7,11 +7,11 @@ import type { Id } from "convex/_generated/dataModel";
 import { copyText } from "@/lib/clipboard";
 import { investigateRun, type CheckResults, type InvestigationSpan, type RunInvestigation } from "@/lib/run-investigation";
 import { checkResultsFrom } from "@/lib/run-verdict";
-import { contentNotRecorded } from "./format";
+import { contentNotRecorded, runRunning } from "./format";
 import { failedChecksFor, useFeedback, type FeedbackState } from "./feedback";
 
 type PanelSpan = Omit<InvestigationSpan, "contentRecorded">;
-type RunSummary = { traceName?: string; errorCount?: number; recovered?: number | boolean | string; status?: string; ok?: boolean } | undefined;
+type RunSummary = { traceName?: string; errorCount?: number; recovered?: number | boolean | string; running?: number | boolean | string; status?: string; ok?: boolean } | undefined;
 type Props = { runId: string; summary: RunSummary; spans: PanelSpan[]; className?: string };
 
 const recoveredFlag = (value: RunSummary) => value?.recovered === true || value?.recovered === "true" || Number(value?.recovered) > 0;
@@ -28,7 +28,8 @@ export function mayNeedInvestigation(summary: RunSummary) {
 
 function useInvestigation(runId: string, summary: RunSummary, spans: PanelSpan[], checks: CheckResults, stored?: { status?: string; errorCount?: number } | null) {
   return useMemo(() => {
-    const status = stored?.status ?? summary?.status;
+    // OpenTelemetry runs are stored as failed at their first failed step; the list knows when one is still going.
+    const status = summary && runRunning(summary) ? "running" : stored?.status ?? summary?.status;
     // Advice needs a stored failed status or a failed check; until one is known nothing is derived from the steps.
     const failedCheck = typeof checks === "object" && checks.failed.length > 0;
     if (!failedCheck && !FAILED_STATUS.test((status ?? "").trim().toLowerCase())) return null;

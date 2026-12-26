@@ -31,7 +31,7 @@ export function buildTiles({ projectId, stats, previous, openProblems, openCappe
   return [
     { label: "Runs, 24h", page: "Tracing", href: homeTracingHref(projectId, 1), value: stats.traces.toLocaleString(),
       note: previous ? runsChange(stats.traces, previous.traces) : "last 24 hours" },
-    { label: "Failed", page: "Tracing", href: homeTracingHref(projectId, 1, { status: "error" }), value: stats.errors.toLocaleString(),
+    { label: "Failed", page: "Tracing", href: homeTracingHref(projectId, 1, { failedOnly: "1" }), value: stats.errors.toLocaleString(),
       note: `${percent(stats.errors, stats.traces)}% of runs`, bad: stats.errors > 0 },
     { label: "Spent", page: "Costs", href: `${base}/costs${stats.traces ? "?range=24h" : ""}`, value: costText(stats.totalCostUsd, stats.unknownCostSteps),
       note: stats.unknownCostSteps || previous?.unknownCostSteps ? "some costs are unknown" : previous ? spendChange(stats.totalCostUsd, previous.costUsd) : "last 24 hours" },

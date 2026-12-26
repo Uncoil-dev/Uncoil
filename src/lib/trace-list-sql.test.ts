@@ -61,5 +61,5 @@ test("terminal membership aggregates all spans in the supplied scope before filt
   const sql = failedRunIdsSql("projectId = 'p' AND createdAt >= toDateTime(1) AND createdAt <= toDateTime(2)");
   assert.ok(sql.includes(ERROR_COUNT_EXPR));
   assert.ok(sql.includes("argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs"));
-  assert.match(sql, /GROUP BY runId\s+\) AS runOutcomes WHERE \(errorCount > 0 AND NOT recovered\)/);
+  assert.match(sql, /GROUP BY runId\s+\) AS runOutcomes WHERE \(errorCount > 0 AND NOT recovered AND NOT running\)/);
 });

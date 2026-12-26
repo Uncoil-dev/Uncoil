@@ -106,7 +106,7 @@ function runLine(run: ReturnType<typeof toRunSummary>) {
 
 async function recentRuns(projectId: string, rules: Rules, status: "all" | "failed" | "healthy", limit: number, days = 1) {
   const toMs = Date.now();
-  const { rows } = await listTraces(projectId, { fromMs: toMs - days * 86_400_000, toMs, ...(status === "failed" ? { status: "all", failedOnly: true, endedOnly: true } : { status }), sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage", "running"] });
+  const { rows } = await listTraces(projectId, { fromMs: toMs - days * 86_400_000, toMs, ...(status === "failed" ? { status: "all", failedOnly: true } : { status }), sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
   const lines = rows.slice(0, limit).map((row) => runLine(toRunSummary(row, rules)));
   if (lines.length) return lines.join("\n");
   const window = days === 1 ? "24 hours" : `${days} days`;
@@ -172,7 +172,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
   if (name === "get_run") {
     const runId = String(args.runId ?? "");
     if (!runId || runId.length > 200) return null;
-    const row = await getRunSummary(projectId, runId, { extras: ["firstErrorMessage", "running"] });
+    const row = await getRunSummary(projectId, runId, { extras: ["firstErrorMessage"] });
     if (!row) return null;
     const lines = [runLine(toRunSummary(row, rules)), `steps: ${Number(row.spanCount)}, errors: ${Number(row.errorCount)}`];
     const spans = oneRowPerStep(await getStepsForRun(runId, projectId));

@@ -314,7 +314,7 @@ export const openApiV1 = {
           runId: { type: "string" },
           name: { type: "string" },
           status: { type: "string", enum: ["failed", "succeeded"], description: "failed when any step failed, even if the run recovered or is still running. outcome says how the run ended." },
-          outcome: { type: "string", enum: ["running", "failed", "recovered", "succeeded"], description: "running: the run has not ended and a step started in the last five minutes. failed: the run ended on an error, or went quiet after one. recovered: a step failed and the run got past it. succeeded: no step failed." },
+          outcome: { type: "string", enum: ["running", "failed", "recovered", "succeeded"], description: "running: the run has not ended and a step ended in the last five minutes. failed: the run ended on an error, or went quiet after one. recovered: a step failed and the run got past it. succeeded: no step failed." },
           startedAt: { type: "string" },
           durationMs: { type: "number" },
           spanCount: { type: "integer" },

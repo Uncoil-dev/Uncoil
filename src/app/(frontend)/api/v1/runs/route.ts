@@ -58,7 +58,7 @@ export async function GET(request: Request) {
       fromMs,
       toMs,
       status: STATUSES[status as keyof typeof STATUSES],
-      ...(outcome === "failed" ? { failedOnly: true, endedOnly: true } : {}),
+      ...(outcome === "failed" ? { failedOnly: true } : {}),
       facets: agentName || model || release ? { ...(agentName ? { traceName: [agentName] } : {}), ...(model ? { modelId: [model] } : {}), ...(release ? { release: [release] } : {}) } : undefined,
       minCostUsd,
       minLatencyMs: minDurationMs,
@@ -69,7 +69,7 @@ export async function GET(request: Request) {
     // Fixed-size pages keep offsets stable between requests; a window that straddles two pages reads both.
     const firstPage = Math.floor(offset / PAGE_SIZE);
     const pages = offset % PAGE_SIZE + limit > PAGE_SIZE ? [firstPage, firstPage + 1] : [firstPage];
-    const results = await Promise.all(pages.map((page) => listTraces(auth.projectId, { ...filters, page }, { extras: ["firstErrorMessage", "running"] })));
+    const results = await Promise.all(pages.map((page) => listTraces(auth.projectId, { ...filters, page }, { extras: ["firstErrorMessage"] })));
     const rows = results.flatMap((result) => result.rows).slice(offset % PAGE_SIZE, offset % PAGE_SIZE + limit);
     const total = results[0]?.total ?? 0;
     const nextOffset = offset + rows.length;

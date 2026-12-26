@@ -36,16 +36,20 @@ export type LabelDeps = {
 
 /**
  * Same rule as the stored run summary: a run with errors finished if its last closing step is run_end
- * (a retry saved it), and failed otherwise. The Spend Guard stop comes from its `guard_stop` step.
+ * (a retry saved it), and failed otherwise. A run that never sent a closing step failed unless a step that went well
+ * ended at least a second after the last failed one. The Spend Guard stop comes from its `guard_stop` step.
  */
 export function runSummaryFromSpans(spans: JobSpan[]) {
   const end = (s: JobSpan) => timeMs(s.createdAt) + (s.latencyMs ?? 0);
-  const errors = spans.filter((s) => s.spanType === "error" || Boolean(s.errorType) || Boolean(s.timedOut)).length;
+  const failed = (s: JobSpan) => s.spanType === "error" || Boolean(s.errorType) || Boolean(s.timedOut);
+  const errors = spans.filter(failed);
+  const lastEnd = (list: JobSpan[]) => list.reduce((latest, s) => Math.max(latest, end(s)), 0);
   const closing = spans.filter((s) => s.spanType === "run_end" || s.spanType === "error").sort((a, b) => end(b) - end(a))[0];
+  const wentOn = !closing && lastEnd(spans.filter((s) => !failed(s))) >= lastEnd(errors) + 1000;
   const guard = spans.find((s) => s.toolName === "guard_stop");
   const primitive = guard ? metadataOf(guard).primitive : undefined;
   return {
-    status: errors && closing?.spanType !== "run_end" ? "failed" : "completed",
+    status: errors.length && closing?.spanType !== "run_end" && !wentOn ? "failed" : "completed",
     guardStop: typeof primitive === "string" && GUARD_PRIMITIVES.has(primitive) ? primitive : undefined,
   };
 }

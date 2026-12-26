@@ -93,7 +93,7 @@ describe("POST /api/mcp", () => {
     expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     const [projectId, filters] = listTraces.mock.calls[0];
     expect(projectId).toBe("proj_A");
-    expect(filters).toMatchObject({ status: "all", failedOnly: true, endedOnly: true });
+    expect(filters).toMatchObject({ status: "all", failedOnly: true });
   });
 
   it("list_runs looks back 1 day, or up to 30 when asked", async () => {
@@ -108,7 +108,7 @@ describe("POST /api/mcp", () => {
   it("find_failed_runs looks back 24 hours at failed runs", async () => {
     await tool("find_failed_runs");
     const [, filters] = listTraces.mock.calls[0];
-    expect(filters).toMatchObject({ status: "all", failedOnly: true, endedOnly: true });
+    expect(filters).toMatchObject({ status: "all", failedOnly: true });
     expect(filters.toMs - filters.fromMs).toBe(86_400_000);
     listTraces.mockResolvedValue({ rows: [], total: 0, page: 0, pageSize: 20 });
     expect((await (await tool("find_failed_runs")).json()).result.content[0].text).toContain("No run ended failed in the last 24 hours.");

@@ -422,3 +422,43 @@ test("deleting a project the workspace owner's plan covers never stops that plan
   expect(recorded.flatMap((one) => one.subscriptionIds)).toEqual(["sub_old"]);
   expect(await s.ingest("bossOwn")).toEqual(["team", s.boss]);
 });
+
+test("a teammate's AI check level ends when the plan that covered it moves to Pro, and the nightly job finds the quiet changes", async () => {
+  const s = await setup();
+  await s.pay(s.boss, "team");
+  const level = (status: string, stoppedOnFree = false) => s.t.mutation(api.billing.setAiCheckLevel, { syncSecret, projectId: s.ids.mate, stripeSubscriptionId: "ai_mate", status, level: 5_000, stoppedOnFree });
+  const nightly = async () => {
+    const { end, resume } = await s.t.query(api.billing.aiCheckLevelChanges, { syncSecret, cursor: null });
+    return { end, resume };
+  };
+  await level("active");
+  expect(await s.pay(s.boss, "team")).toMatchObject({ cancelAiCheckLevels: [], endAiCheckLevels: [] });
+  // Pro is a smaller plan, not a cancelled one, so the month that is paid for runs out first.
+  expect(await s.pay(s.boss, "pro")).toMatchObject({ cancelAiCheckLevels: [], endAiCheckLevels: ["ai_mate"] });
+  // The same message again, after the first one failed halfway, still names it.
+  expect(await s.pay(s.boss, "pro")).toMatchObject({ endAiCheckLevels: ["ai_mate"] });
+  await level("active", true);
+  // Back on Team, it goes on at once and does not wait for the night.
+  expect(await s.pay(s.boss, "team")).toMatchObject({ endAiCheckLevels: [], resumeAiCheckLevels: ["ai_mate"] });
+  await level("active");
+  expect(await nightly()).toEqual({ end: [], resume: [] });
+  // The owner loses the role, which Stripe knows nothing about.
+  await s.setRole(s.seat.boss, "admin");
+  await s.refresh();
+  expect(await nightly()).toEqual({ end: ["ai_mate"], resume: [] });
+  // Once it is set to end it is not reported again, until the owner has the role back.
+  await level("active", true);
+  expect(await nightly()).toEqual({ end: [], resume: [] });
+  await s.setRole(s.seat.boss, "owner");
+  await s.refresh();
+  expect(await nightly()).toEqual({ end: [], resume: ["ai_mate"] });
+  // A level whose payment is late is left to Stripe on a paid plan, and stopped on Free.
+  await level("past_due");
+  expect(await nightly()).toEqual({ end: [], resume: [] });
+  await s.pay(s.boss, "pro");
+  expect(await nightly()).toEqual({ end: ["ai_mate"], resume: [] });
+  // A level that already stopped is not reported again.
+  await level("canceled");
+  expect(await nightly()).toEqual({ end: [], resume: [] });
+  await expect(s.t.query(api.billing.aiCheckLevelChanges, { syncSecret: "wrong", cursor: null })).rejects.toThrow(/secret/);
+});

@@ -199,6 +199,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
                 </div>
                 {mode === "agent" ? <AgentPrompt prompt={agentPrompt} linkPrompt={linkPrompt} apiKey={apiKey} done={done} failed={failed} onCopy={copy} /> : null}
                 <p className="font-sans text-[12px] leading-5 text-[#8B93A1]">Only need the cost of your OpenAI or Anthropic calls, without tools? <button type="button" onClick={() => { setMode("gateway"); setStep(1); }} className="underline hover:text-[#f4d44d]">Change one line instead</button>.</p>
+                <p className="font-sans text-[12px] leading-5 text-[#8B93A1]">Phone agents? They need no library: follow the guide for <a href="https://www.uncoil.dev/docs/vapi" target="_blank" rel="noopener noreferrer" className="underline hover:text-[#f4d44d]">Vapi</a> or <a href="https://www.uncoil.dev/docs/retell" target="_blank" rel="noopener noreferrer" className="underline hover:text-[#f4d44d]">Retell</a>.</p>
               </div>
             ) : null}
             {current === "gateway" ? (

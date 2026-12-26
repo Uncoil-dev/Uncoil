@@ -30,6 +30,17 @@ describe("classifyRun", () => {
     expect(classifyRun(calls(5), { status: "completed" })?.type).toBe("looped");
   });
 
+  it("does not read steps sent without their content as loops or empty answers", () => {
+    const bare = { input: "", output: "" };
+    const answered = llm("answer", { input: "hi", output: "Here are your orders." });
+    expect(classifyRun(Array.from({ length: 5 }, (_, i) => tool(`t${i}`, "search", bare)), { status: "completed" })).toBeNull();
+    expect(classifyRun([answered, llm("agent", { spanType: "internal", ...bare })], { status: "completed" })).toBeNull();
+    expect(classifyRun([{ ...answered, spanType: "run_end" }, llm("stripped", bare)], { status: "completed" })).toBeNull();
+    expect(classifyRun([answered, llm("empty", { input: "hi", output: "" })], { status: "completed" })?.type).toBe("gave_up");
+    // Every model step without its content, while a tool and the run itself have text.
+    expect(classifyRun([llm("m1", bare), tool("t", "search"), llm("m2", bare), llm("root", { spanType: "run_end", modelId: "", input: "hi", output: "Done." })], { status: "completed" })).toBeNull();
+  });
+
   it("orders ClickHouse times as UTC, so the first failure is found the same on any server", () => {
     const spans = [tool("late", "b", { errorType: "HTTPError", createdAt: "2026-12-09 12:00:02" }), llm("early", { errorType: "RateLimitError", createdAt: "2026-12-09 12:00:01" })];
     expect(classifyRun(spans, { status: "failed" })?.stepId).toBe("early");
@@ -113,7 +124,7 @@ describe("classifyRun, types decided from the answer and the error text", () => 
   });
 
   it("calls an empty final answer or a refusal Gave up", () => {
-    expect(classifyRun([tool("a", "search"), llm("b", { output: "" })], { status: "completed" })?.type).toBe("gave_up");
+    expect(classifyRun([tool("a", "search"), llm("b", { input: "find it", output: "" })], { status: "completed" })?.type).toBe("gave_up");
     expect(classifyRun([llm("a", { output: "Sorry, I can't help with that." })], { status: "completed" })?.type).toBe("gave_up");
   });
 

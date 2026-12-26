@@ -9,10 +9,11 @@ type Row = { spanId: string; latencyMs: number; createdAt: string };
 const services = vi.hoisted(() => ({ convex: null as unknown, stored: [] as Row[] }));
 vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
-vi.mock("@/lib/tinybird", () => ({ ingestSpan: async (row: Row) => { services.stored.push(row); } }));
+vi.mock("@/lib/tinybird", () => ({ ingestSpanRows: async (rows: Row[]) => { services.stored.push(...rows); } }));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: async () => undefined } }));
 vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: async () => null, refundPlanUsage: async () => undefined, recordRateLimitStrike: async () => undefined }));
 vi.mock("@/lib/redis-cache", () => ({
+  consumeBatchLimit: async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 }),
   consumeRateLimit: async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 }),
   claimOnce: async () => true, extendClaim: async () => undefined, releaseClaim: async () => undefined,
   getStrings: async (keys: string[]) => keys.map(() => null), setStrings: async () => undefined,

@@ -546,3 +546,90 @@ test("the activity mark is null for an id that is not a project, such as the pub
   const t = convexTest(schema, modules);
   expect(await t.withIdentity({ subject: "owner" }).query(api.projectActivity.lastActivity, { projectId: "demo" })).toBeNull();
 });
+
+describe("steps written in groups", () => {
+  type Step = { runId: string; spanId: string; spanType: string; second: number; costUsd?: number; latencyMs?: number; testTrace?: boolean; guardStop?: string; modelId?: string; sessionId?: string };
+  // Out of order, with a retry that recovers a failed run, a run that stays failed, a repeated step, a test trace and shared sessions.
+  const steps: Step[] = [
+    { runId: "recovered", spanId: "a1", spanType: "llm", second: 5, costUsd: 0.2, modelId: "m1", sessionId: "s1" },
+    { runId: "failed", spanId: "b1", spanType: "error", second: 6, costUsd: 0.1, sessionId: "s1" },
+    { runId: "recovered", spanId: "a2", spanType: "error", second: 7, sessionId: "s1" },
+    { runId: "recovered", spanId: "a1", spanType: "llm", second: 5, costUsd: 0.2, modelId: "m1", sessionId: "s1" },
+    { runId: "sample", spanId: "c1", spanType: "run_end", second: 1, testTrace: true },
+    { runId: "failed", spanId: "b2", spanType: "tool", second: 2, costUsd: 0.3, guardStop: "loop_stop", sessionId: "s2" },
+    { runId: "recovered", spanId: "a0", spanType: "run_end", second: 1, latencyMs: 9000, modelId: "m2", sessionId: "s1" },
+    { runId: "failed", spanId: "b3", spanType: "error", second: 9, sessionId: "s2" },
+    { runId: "open", spanId: "d1", spanType: "llm", second: 3, costUsd: 0.4 },
+  ];
+
+  const totalsAfter = async (groupSize: number | "single") => {
+    vi.useFakeTimers({ now: new Date("2026-01-15T00:00:00.000Z") });
+    try {
+      const t = convexTest(schema, modules);
+      const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+      const runSteps = steps.map(({ second, costUsd = 0, ...step }) => ({ ...step, costUsd, projectId, createdAt: `2026-01-02T00:00:${String(second).padStart(2, "0")}.000Z` }));
+      const sessionSteps = (group: typeof runSteps, created: boolean[]) => group.flatMap(({ sessionId, spanId, spanType, createdAt, costUsd }, index) => sessionId ? [{
+        projectId, sessionId, spanId, createdAt, costUsd, tags: [spanType], isNewTrace: created[index],
+        status: spanType === "error" ? "failed" as const : spanType === "run_end" ? "completed" as const : "running" as const,
+      }] : []);
+      // The month's counter starts with a backfill, so it is finished before the steps that are compared.
+      await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, projectId, runId: "earlier", spanId: "e1", spanType: "run_end", costUsd: 0, createdAt: "2026-01-01T00:00:00.000Z" });
+      vi.advanceTimersByTime(1);
+      await t.finishInProgressScheduledFunctions();
+      const created: boolean[] = [];
+      if (groupSize === "single") {
+        for (const step of runSteps) {
+          const run = await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, ...step });
+          created.push(run.created);
+          for (const session of sessionSteps([step], [run.created])) await t.mutation(api.sessions.upsertFromSpan, { serverSecret, ...session });
+        }
+      } else {
+        for (let start = 0; start < runSteps.length; start += groupSize) {
+          const group = runSteps.slice(start, start + groupSize);
+          const opened = await t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: group });
+          created.push(...opened);
+          await t.mutation(api.sessions.upsertFromSpans, { serverSecret, steps: sessionSteps(group, opened) });
+        }
+      }
+      return await t.run(async (ctx) => {
+        const checks = (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.name.includes("agentRuns"));
+        const plain = (rows: Record<string, unknown>[]) => rows.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !["_id", "_creationTime", "projectId", "failureCheck"].includes(key))));
+        return {
+          created,
+          runs: plain(await ctx.db.query("agentRuns").collect()),
+          sessions: plain(await ctx.db.query("sessions").collect()),
+          monthlySpans: (await ctx.db.query("monthlySpans").collect()).map((row) => [row.spans, row.complete]),
+          failureChecks: checks.map((job) => job.state.kind),
+          runsWithCheck: (await ctx.db.query("agentRuns").collect()).filter((run) => run.failureCheck !== undefined).map((run) => run.runId),
+        };
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  test("give the same runs, sessions, usage count and failure checks as one step at a time", async () => {
+    const single = await totalsAfter("single");
+    expect(single.runs.map((run) => [run.runId, run.status, run.spanCount, run.errorCount])).toEqual([
+      ["earlier", "completed", 1, undefined], ["recovered", "completed", 3, 1], ["failed", "failed", 3, 2], ["sample", "completed", 1, undefined], ["open", "running", 1, undefined],
+    ]);
+    expect(single.monthlySpans).toEqual([[8, true]]);
+    expect(single.failureChecks.length).toBeGreaterThan(0);
+    for (const groupSize of [2, 4, 50]) expect(await totalsAfter(groupSize)).toEqual(single);
+  });
+
+  test("sent again after a lost answer still say which step opened the run", async () => {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+    const group = ["a", "b"].map((spanId) => ({ projectId, runId: "r1", spanId, spanType: "llm", costUsd: 0, createdAt: "2026-01-02T00:00:00.000Z" }));
+    const write = () => t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: group });
+    expect(await write()).toEqual([true, false]);
+    expect(await write()).toEqual([true, false]);
+  });
+
+  test("are refused without the server secret", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret: "wrong", steps: [] })).rejects.toThrow();
+    await expect(t.mutation(api.sessions.upsertFromSpans, { serverSecret: "wrong", steps: [] })).rejects.toThrow();
+  });
+});

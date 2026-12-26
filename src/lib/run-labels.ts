@@ -12,7 +12,7 @@ export type RunLabelRow = {
   projectId: string; runId: string; createdAt: string;
   environment: string; release: string; endUserId: string; sessionId: string;
   status: "failed" | "completed" | "recovered";
-  failureType: FailureTypeId | ""; failureSource: "rules";
+  failureType: FailureTypeId | ""; /** "ai_check" when the project's own check read the answer as wrong. */ failureSource: "rules" | "ai_check";
   evidenceSpanId: string; evidence: string;
   /** 1 when a later user message in the run reads as negative. Only meaningful when `replied` is 1. */
   frustrated: 0 | 1; replied: 0 | 1;

@@ -266,6 +266,27 @@ describe.skipIf(!url)("the end of an OpenTelemetry run against ClickHouse", () =
   });
 });
 
+describe.skipIf(!url)("runs that are still going, against ClickHouse", () => {
+  it("leaves out a run that hit an error and is still going when only ended runs are asked for, and marks it as running", async () => {
+    const project = "still_running_fixture";
+    const second = Math.floor(NOW / 1000);
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const step = (runId: string, name: string, type: string, parent: string, at: number) => `('${runId}-${name}','${runId}','${project}','${type}',10,'${parent}',toDateTime(${at}))`;
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,parentSpanId,createdAt) VALUES ${[
+      step("going", "tool", "error", "going-root", second - 20),
+      step("quiet", "tool", "error", "quiet-root", second - 900),
+      step("ended", "tool", "error", "ended-root", second - 20), step("ended", "root", "error", "", second - 19),
+      step("saved", "tool", "error", "saved-root", second - 20), step("saved", "root", "run_end", "", second - 19),
+    ].join(",")}`);
+    const filters = parseTraceFilters(new URLSearchParams({ from: String(NOW - 3600_000), to: String(NOW) }), NOW);
+    const ids = async (extra: object) => (await listTraces(project, { ...filters, ...extra })).rows.map((row) => row.runId).sort();
+    expect(await ids({ failedOnly: true, endedOnly: true })).toEqual(["ended", "quiet"]);
+    expect(await ids({ failedOnly: true })).toEqual(["ended", "going", "quiet"]);
+    const { rows } = await listTraces(project, filters, { extras: ["running"] });
+    expect(Object.fromEntries(rows.map((row) => [row.runId, row.running]))).toEqual({ going: 1, quiet: 0, ended: 0, saved: 0 });
+  });
+});
+
 describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
   const project = "outcome_fixture";
   const second = Math.floor(NOW / 1000);

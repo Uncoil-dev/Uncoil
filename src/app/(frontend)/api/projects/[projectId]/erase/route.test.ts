@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { register } from "node:module";
 import test, { beforeEach } from "node:test";
+import { erasureProofText, type ErasureRecord } from "../../../../../../lib/erasure-proof.ts";
 
 // The route runs unchanged; only the session, Convex and trace storage are stubbed.
 const stubs: Record<string, string> = {
@@ -21,6 +23,7 @@ const hooks = `
   const stubs = ${JSON.stringify(stubs)};
   export async function resolve(specifier, context, next) {
     if (specifier === "@/lib/run-cache-keys") return next(${JSON.stringify(new URL("../../../../../../lib/run-cache-keys.ts", import.meta.url).href)}, context);
+    if (specifier === "@/lib/erasure-proof") return next(${JSON.stringify(new URL("../../../../../../lib/erasure-proof.ts", import.meta.url).href)}, context);
     if (specifier in stubs) return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
     return next(specifier, context);
   }`;
@@ -72,7 +75,9 @@ test("notes the start, clears the dashboard, saved copies and trace storage, swe
   assert.ok(keys.includes("analytics:spans:p1:r149") && keys.includes("analytics:stats:p1:30"));
   const [start, audit] = logged("recordErasure");
   assert.deepEqual([start.started, start.subjectHash], [true, audit.subjectHash]);
-  assert.deepEqual({ ...audit, subjectHash: undefined }, { projectId: "p1", kind: "endUser", runs: 150, steps: 300, subjectHash: undefined });
+  assert.deepEqual({ ...audit, subjectHash: undefined, proof: undefined }, { projectId: "p1", kind: "endUser", runs: 150, steps: 300, subjectHash: undefined, proof: undefined });
+  for (const entry of [start, audit]) assert.equal(entry.proof, createHmac("sha256", "test-" + "secret").update(erasureProofText(entry as ErasureRecord)).digest("hex"));
+  assert.notEqual(start.proof, audit.proof);
   assert.match(String(audit.subjectHash), /^[0-9a-f]{16}$/);
   assert.doesNotMatch(JSON.stringify(audit), /user-7/);
 });

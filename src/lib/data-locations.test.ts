@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { HOSTED_AI } from "./hosted-ai";
 import { deletesLinkedRecords } from "../../convex/linkedRecords";
 import { PURGE_NAMES } from "../../convex/projectData";
 import { BACKUP_DAYS, TRACE_STORE_LOCATION, dataLocations, dataPlaceSummary, retentionRows, traceStorageSentence } from "./data-locations";
@@ -165,11 +166,14 @@ describe("email storage wording", () => {
 });
 
 describe("AI provider wording", () => {
-  it("names OpenCode in the table and on the privacy and security pages", () => {
+  it("names only the AI company that hosted-ai.ts allows, in the table and on the privacy and security pages", () => {
     const row = dataLocations.find((entry) => entry.what === "AI checks and AI answers");
-    expect(row?.note).toContain("OpenCode");
+    expect(row?.where).toContain(HOSTED_AI.name);
+    expect(row?.note).toMatch(/^Off until an owner or admin/);
     for (const file of ["../app/(frontend)/privacy/page.tsx", "../app/(frontend)/security/page.tsx"]) {
-      expect(readFileSync(new URL(file, import.meta.url), "utf8"), file).toContain("OpenCode");
+      const text = readFileSync(new URL(file, import.meta.url), "utf8");
+      expect(text, file).toContain("HOSTED_AI.name");
+      expect(text, file).not.toContain("OpenCode");
     }
   });
 });

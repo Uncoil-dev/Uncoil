@@ -60,7 +60,8 @@ export function BatchBar({ projectId, runIds, onClear }: { projectId: string; ru
         const output = runOutputForCheck(await spansOf(runId));
         if (!output) return false;
         const response = await fetch("/api/evaluators/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId, evaluatorId, traceId: runId, output }) });
-        if (response.status === 429) throw new BatchLimitError(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? "AI check limit reached");
+        // A limit, or a check that can't grade one answer: the same for every run, so it stops and says why.
+        if (response.status === 429 || response.status === 422) throw new BatchLimitError(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? "AI check limit reached");
         if (!response.ok) throw new Error("check");
         return true;
       }, 2);

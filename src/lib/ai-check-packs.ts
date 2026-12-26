@@ -1,3 +1,6 @@
+/** Whether AI check packs and monthly levels can be bought. A project that bought some is not held to the monthly budget for its checks. */
+export const AI_CHECKS_ON_SALE = true as boolean;
+
 /** Prepaid AI check packs sold on the Billing page. Prices in US cents; checks never bill after use. */
 export const AI_CHECK_PACKS = [
   { id: "10k", checks: 10_000, priceCents: 1_000 },

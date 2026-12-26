@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
 import { projectForKeyHash } from "./projectApiKeys";
-import { templatePrompt } from "./autoScoring";
+import { judgeRubric } from "./autoScoring";
 import { redactComment } from "../src/lib/comment-redaction";
 
 /**
@@ -40,8 +40,8 @@ export const listChecks = query({
       checkId: String(evaluator._id),
       name: evaluator.name,
       active: evaluator.active,
-      rubric: version.config.prompt || templatePrompt(version.config.template) || evaluator.criteria,
-      reads: version.config.template === "looks_wrong" ? "the run's final answer" : "the step's input and output",
+      rubric: judgeRubric(version.config, evaluator.criteria),
+      reads: version.config.template === "looks_wrong" ? "the whole run: the question, every tool step with what it returned, and the final answer" : "the step's input and output",
       passAt: version.config.minScore ?? 0.5,
     }));
   },
@@ -84,6 +84,6 @@ export const saveGrade = mutation({
       value, dataType: config.scoreType, status: passed ? "passed" : "failed",
       explanation: `Graded by your coding agent. ${explanation.slice(0, MAX_EXPLANATION)}`, costUsd: 0, dedupeKey,
     });
-    return { saved: true, passed };
+    return { saved: true, passed, looksWrong: config.template === "looks_wrong" && !passed };
   },
 });

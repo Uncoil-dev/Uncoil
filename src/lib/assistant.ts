@@ -4,6 +4,8 @@
  * and the browser runs it with the person's own sign-in (so it can never do more than they can).
  */
 
+import { AI_DOWN_MESSAGE } from "./ai-answer.ts";
+
 export type ActionRisk = "none" | "careful" | "danger";
 
 export const ASSISTANT_PAGES = {
@@ -345,8 +347,8 @@ export function partialThinking(raw: string): string {
 }
 
 /** What to tell the person when the AI could not answer. */
-export function failureReply(busy: boolean, configured: boolean) {
-  return busy ? "I'm busy right now. Try again in a minute." : configured ? "I couldn't reach the AI just now. Try again in a moment." : "The assistant isn't switched on for this workspace yet.";
+export function failureReply(ownConnection: boolean) {
+  return ownConnection ? "Your AI connection didn't answer. Try again in a moment." : AI_DOWN_MESSAGE;
 }
 
 /**

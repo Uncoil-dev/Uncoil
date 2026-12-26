@@ -38,6 +38,20 @@ const check = async () => {};
 const okSpans = async (runId: string) => [{ spanId: runId, spanType: "tool_call", toolName: "search", output: "ok", createdAt: at(0) }];
 
 describe("labelProjectRuns", () => {
+  it("keeps what an AI check found when the run is labelled again, unless the rules find something", async () => {
+    const saved: Array<Partial<RunLabelRow>> = [];
+    await labelProjectRuns("p1", {
+      runs: async () => [run("wrong", 3), run("fine"), run("failed")],
+      spans: async (runId) => (runId === "failed" ? [{ spanId: "x", spanType: "error", errorType: "HTTPError", createdAt: at(0) }] : okSpans(runId)),
+      aiLabels: async (runIds) => ["wrong", "failed"].filter((runId) => runIds.includes(runId)).map((runId) => ({ runId, evidence: "Your AI check: refused", evidenceSpanId: "end" })),
+      save: async (rows) => { saved.push(...rows); },
+      check,
+    });
+    expect(saved[0]).toMatchObject({ runId: "wrong", failureType: "possible_wrong_answer", failureSource: "ai_check", evidence: "Your AI check: refused", evidenceSpanId: "end", steps: 3 });
+    expect(saved[1]).toMatchObject({ runId: "fine", failureType: "" });
+    expect(saved[2]!.failureSource).not.toBe("ai_check");
+  });
+
   it("labels the ready runs with the step count they were listed with, and leaves the others waiting", async () => {
     const saved: string[][] = [];
     let asked = 0;

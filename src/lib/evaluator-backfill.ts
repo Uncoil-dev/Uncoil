@@ -20,10 +20,11 @@ export type BackfillPlan = {
   limitedBy: "none" | "batch" | "ai_checks";
 };
 
-type Summary = { dailyLimit: number | null; usedToday: number; monthlyLimit: number | null; usedThisMonth: number; topupChecksLeft: number };
+type Summary = { dailyLimit: number | null; usedToday: number; monthlyLimit: number | null; usedThisMonth: number; topupChecksLeft: number; aiPaused: false | "everyone" | "account" };
 
 /** AI checks this project can still spend now: the plan's own checks plus unexpired top-ups. Null means no limit. */
 export function aiChecksLeft(summary: Summary): number | null {
+  if (summary.aiPaused) return 0;
   if (summary.dailyLimit !== null) return Math.max(0, summary.dailyLimit - summary.usedToday) + summary.topupChecksLeft;
   if (summary.monthlyLimit !== null) return Math.max(0, summary.monthlyLimit - summary.usedThisMonth) + summary.topupChecksLeft;
   return null;

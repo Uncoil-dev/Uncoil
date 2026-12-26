@@ -75,8 +75,10 @@ def _plain(value):
 def _input(params):
     config = _dict(params.get("config"))
     system = config.get("system_instruction") or config.get("systemInstruction")
-    contents = _plain(params.get("contents", ""))
-    return dict(systemInstruction=_plain(system), contents=contents) if system else contents
+    contents = params.get("contents", "")
+    try: contents, system = _plain(contents), _plain(system)
+    except Exception: pass  # a value that cannot be read here must not stop the call to Google
+    return dict(systemInstruction=system, contents=contents) if system else contents
 
 
 def _start(params, options):

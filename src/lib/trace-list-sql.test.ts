@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ERROR_COUNT_EXPR, errorStepsSql, failedRunIdsSql, FAILED_RUN, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
+import { closedEarlierSql, ERROR_COUNT_EXPR, errorStepsSql, failedRunIdsSql, FAILED_RUN, leanAggregate, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
 
 const HEAVY = ["input", "output", "metadata", "tags", "traceName", "modelId", "errorMessage"];
 
 test("the lean row never reads the large text columns", () => {
-  for (const column of HEAVY) assert.ok(!new RegExp(`\\b${column}\\b`).test(LEAN_AGGREGATE), `${column} must not be in the lean row`);
+  for (const column of HEAVY) assert.ok(!new RegExp(`\\b${column}\\b`).test(leanAggregate()), `${column} must not be in the lean row`);
 });
 
 test("only sorts the lean row can answer take the fast path", () => {
@@ -36,7 +36,7 @@ test("rows come back in the order the page query chose, and a missing row is ski
 });
 
 test("the lean row carries the recovered flag that failed-run counts read", () => {
-  assert.match(LEAN_AGGREGATE, /AS recovered\b/);
+  assert.match(leanAggregate(), /AS recovered\b/);
   assert.match(FAILED_RUN, /\brecovered\b/);
 });
 
@@ -58,7 +58,7 @@ test("error groups exclude propagated parents inside each filtered run", () => {
 });
 
 test("terminal membership aggregates all spans in the supplied scope before filtering outcomes", () => {
-  const sql = failedRunIdsSql("projectId = 'p' AND createdAt >= toDateTime(1) AND createdAt <= toDateTime(2)");
+  const sql = failedRunIdsSql("projectId = 'p' AND createdAt >= toDateTime(1) AND createdAt <= toDateTime(2)", closedEarlierSql("projectId = 'p'", 1_000));
   assert.ok(sql.includes(ERROR_COUNT_EXPR));
   assert.ok(sql.includes("argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs"));
   assert.match(sql, /GROUP BY runId\s+\) AS runOutcomes WHERE \(errorCount > 0 AND NOT recovered AND NOT running\)/);

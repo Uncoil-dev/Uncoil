@@ -8,6 +8,7 @@ import asyncio
 import codecs
 import functools
 import inspect
+import os
 import re
 import sys
 import time
@@ -43,6 +44,23 @@ def restore(var: "Var[Any]", token: Any, value: Any) -> None:
             var.put_back(token)
 
 
+# Streams whose step has not ended, with the process that opened them: a forked child does not end those of its parent.
+_open: "Dict[int, Tuple[int, weakref.ref[StreamStep]]]" = {}
+
+
+def end_open_streams() -> None:
+    """End the steps of streams that are still half read when the program ends. Python closes them later, when nothing can be
+    sent any more, and their runs would never end. The app's own code in them does not run here."""
+    for process, reference in _open.copy().values():
+        stream = reference() if process == os.getpid() else None
+        try:
+            if stream is not None:
+                stream.closed_by_reader()
+                stream.__exit__(GeneratorExit, GeneratorExit(), None)
+        except (Exception, GeneratorExit):
+            pass
+
+
 class StreamStep:
     """An open step for one stream. Use it as a context manager, and run the generator's code inside `active()`."""
 
@@ -73,8 +91,9 @@ class StreamStep:
         """Pauses to make before the reader is told that the stream ended, until its spans are sent."""
         return iter(())
 
-    def _show_items(self) -> None:
-        """Set now and filled as items pass, so a stream that is stopped early still shows what it sent."""
+    def _opened_now(self) -> None:
+        """The output is set now and filled as items pass, so a stream that is stopped early still shows what it sent."""
+        _open[id(self)] = (os.getpid(), weakref.ref(self))
         self._opened.hides_error = not self._sent_before
         self._keeps_items = self._capture_output and (self._opened.all_text or self._sent_before)
         if self._keeps_items: self._opened.set_output(self._items)
@@ -93,10 +112,12 @@ class StreamStep:
     def __enter__(self) -> "StreamStep":
         with self.active():
             self._opened = self._step.__enter__()
-            self._show_items()
+            self._opened_now()
         return self
 
     def __exit__(self, *error: Any) -> Optional[bool]:
+        if _open.pop(id(self), None) is None:
+            return None  # ended by `end_open_streams`
         cut_short = error[1] is not None and self._opened.output is self._items and not self._opened.all_text
         if self._capture_output and (cut_short or not self._keeps_items and self._opened.output is None):
             self._opened.set_output(self._size_note())
@@ -169,14 +190,25 @@ class OpenStep:
 
     def __enter__(self) -> "OpenStep":
         # Left in place after the step, because a route can also call flush() between the agent's return and its own.
-        _flushes.set((*(known for known in _flushes.get() if known() is not None), weakref.ref(self._flushes)))
+        _flushes.keep((*(known for known in _flushes.get() if known() is not None), weakref.ref(self._flushes)))
         self._before = [(var, var.set(var.get())) for var in self._variables]
-        self._opened = self._step.__enter__()
+        try:
+            self._opened = self._step.__enter__()
+        except BaseException:  # a stopped agent refuses to start
+            self._drop()
+            raise
         return self
+
+    def _drop(self) -> None:
+        for var, undo in reversed(self._before):
+            var.drop(undo)
 
     def __exit__(self, *error: Any) -> Optional[bool]:
         if not self._handed_over:
-            return self._step.__exit__(*error)
+            try:
+                return self._step.__exit__(*error)
+            finally:
+                self._drop()
         for var, token in self._before:
             var.reset(token)
         return None
@@ -237,7 +269,7 @@ class _HandedOver(StreamStep):
         self._flushes = flushes
         self._saved = [var.get() for var in self._variables]
         self._last_item_at = time.time()
-        self._show_items()
+        self._opened_now()
 
     def __enter__(self) -> "StreamStep":
         self._started = True

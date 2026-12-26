@@ -1,5 +1,5 @@
 import { sqlString, tinybirdRows } from "./tinybird";
-import { failedRunIdsSql, spansWithRunIdentity, UNKNOWN_COST, UNKNOWN_COST_STEPS } from "./trace-list-sql.ts";
+import { closedEarlierSql, failedRunIdsSql, spansWithRunIdentity, UNKNOWN_COST, UNKNOWN_COST_STEPS } from "./trace-list-sql.ts";
 import type { GroupFilters, GroupKind } from "./group-filters";
 
 /** Sessions group steps by sessionId, users by endUserId. `other` is the id of the opposite kind. */
@@ -75,7 +75,7 @@ function having(status: GroupFilters["status"]) {
 
 function failedCondition(projectId: string, filters: Pick<GroupFilters, "fromMs" | "toMs">) {
   const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)})`;
-  return `runId IN (${failedRunIdsSql(scope)})`;
+  return `runId IN (${failedRunIdsSql(scope, closedEarlierSql(`projectId = '${sqlString(projectId)}'`, filters.fromMs))})`;
 }
 
 function aggregate(kind: GroupKind, failed: string) {

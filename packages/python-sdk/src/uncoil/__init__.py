@@ -31,8 +31,10 @@ from .version import __version__ as __version__
 from .recent_runs import note_start, notes_are_off, remember_run
 from .spool import Spool
 from . import _signals
-from ._collecting import Var, in_collection
-from ._streams import OpenStep, StreamStep, elapsed_ms, is_stream_function, note_flush, restore, wrap_generator
+from ._collecting import Place, Var, in_collection
+import _thread
+from _thread import start_new_thread
+from ._streams import OpenStep, StreamStep, elapsed_ms, end_open_streams, is_stream_function, note_flush, restore, wrap_generator
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -500,19 +502,25 @@ def _run_with_timeout(
 
 # Every client: flushed briefly at interpreter exit so short scripts keep their last spans, and reset in a forked child.
 _LIVE_CLIENTS: "weakref.WeakSet[UncoilClient]" = weakref.WeakSet()
+_LIVE_CLIENTS_LOCK = threading.RLock()  # the garbage collector can make a client while this thread holds it
+
+
+def _live_clients() -> "List[UncoilClient]":
+    with _LIVE_CLIENTS_LOCK:
+        return list(_LIVE_CLIENTS)
 
 
 def flush(timeout: Optional[float] = 10) -> bool:
     """Wait until every client has sent its queued spans. Returns False if some are still waiting after ``timeout`` seconds; ``None`` waits until all are sent."""
     deadline = time.monotonic() + (math.inf if timeout is None else timeout)
-    return all([live.flush(max(0.0, deadline - time.monotonic())) for live in list(_LIVE_CLIENTS)])
+    return all([live.flush(max(0.0, deadline - time.monotonic())) for live in _live_clients()])
 
 
 def _flush_at_exit(timeout: float = 2, limit: float = 5) -> None:
     """Flush only the clients that left flush_on_exit on. Gives up after ``timeout`` seconds in which Uncoil accepted
     nothing, so an unreachable server barely delays the exit, and after ``limit`` seconds in total. The total stays well under the
     10 seconds container hosts usually wait before they kill a process, so the app's own cleanup still runs."""
-    clients = [live for live in list(_LIVE_CLIENTS) if live.flush_on_exit]
+    clients = [live for live in _live_clients() if live.flush_on_exit]
     waiting = clients
     last = time.monotonic() + limit
     deadline = min(time.monotonic() + timeout, last)
@@ -531,6 +539,7 @@ def _flush_at_exit(timeout: float = 2, limit: float = 5) -> None:
 
 
 atexit.register(_flush_at_exit, 2)
+atexit.register(end_open_streams)  # runs before the flush
 
 
 # HTTP clients a forked child got from its parent and must neither use nor close.
@@ -540,7 +549,9 @@ _PARENT_HTTP: List[Any] = []
 def _reset_clients_after_fork() -> None:
     """In a forked child, drop spans the parent already owns so they are not sent twice, and let each client start its own sender."""
     _signals.reset_after_fork()
-    for live in list(_LIVE_CLIENTS):
+    global _LIVE_CLIENTS_LOCK
+    _LIVE_CLIENTS_LOCK = threading.RLock()
+    for live in _live_clients():
         live._queue = queue.Queue(maxsize=live.MAX_QUEUED_SPANS)
         live._signal_lock = threading.Lock()
         live._own_spend_lock = threading.RLock()
@@ -553,6 +564,8 @@ def _reset_clients_after_fork() -> None:
         live._gate = threading.Condition()
         live._line = collections.deque()
         live._set_aside.clear()
+        live._moving.clear()
+        live._aside_thread = False
         live._unsent = 0
         live._all_sent = threading.Condition()
         if live._http is not None:
@@ -735,6 +748,8 @@ class UncoilClient:
         self._posting = 0  # requests under way
         self._sender_lock = threading.Lock()
         self._set_aside: "collections.deque[Dict[str, Any]]" = collections.deque(maxlen=self.MAX_QUEUED_SPANS)
+        self._moving: "collections.deque[None]" = collections.deque()  # one entry for each that is on its way to the queue
+        self._aside_thread = False  # whether a thread is on its way to send them
         self._queued = 0  # spans handed to the sender so far
         self._finish_lock = threading.Lock()
         # Counted here because the queue that gevent puts in place of Python's has no such count to wait for.
@@ -742,7 +757,8 @@ class UncoilClient:
         self._all_sent = threading.Condition()
         self._signal_lock = threading.Lock()
         self._signals: "set[Future[None]]" = set()
-        _LIVE_CLIENTS.add(self)
+        with _LIVE_CLIENTS_LOCK:
+            _LIVE_CLIENTS.add(self)
         # With ``spool`` on, spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
         self._notes_runs = bool(self.api_key) and not notes_are_off(spool)
@@ -879,23 +895,44 @@ class UncoilClient:
 
     def _send_span(self, span: Dict[str, Any]):
         """Hand the span to the background sender so tracing never waits on the network."""
+        if sys.is_finalizing():
+            return  # Python is shutting down and starts no more threads
         if in_collection():
-            # The garbage collector may have interrupted this very thread while it held one of the locks below. The span
-            # goes out with the next one, when the sender is idle, at a flush or at the end of the program.
+            # The garbage collector may have interrupted this very thread while it held one of the locks below, so another
+            # thread takes over. This is the plain start, because `Thread.start()` waits for a lock too.
             self._set_aside.append(span)
+            # With gevent put in after this import, a thread started here could not start a sender that runs.
+            if not self._aside_thread and _thread.start_new_thread is start_new_thread:
+                self._aside_thread = True
+                try:
+                    start_new_thread(self._send_set_aside, ())
+                except Exception:
+                    self._aside_thread = False  # it goes out with the next span, at a flush or at the end of the program
             return
         self._queue_span(span)
-        self._send_set_aside()
+        if self._set_aside: self._send_set_aside()
 
     def _send_set_aside(self) -> None:
+        self._aside_thread = False
         while self._set_aside:
+            problem = None
+            self._moving.append(None)
             try:
-                span = self._set_aside.popleft()
+                problem = self._put_in_queue(self._set_aside.popleft())
             except IndexError:
-                return  # another thread took it
-            self._queue_span(span)
+                pass  # another thread took it
+            finally:
+                self._moving.pop()
+                with self._all_sent:
+                    self._all_sent.notify_all()
+            if problem: self._report(problem)
 
     def _queue_span(self, span: Dict[str, Any]) -> None:
+        problem = self._put_in_queue(span)
+        if problem: self._report(problem)
+
+    def _put_in_queue(self, span: Dict[str, Any]) -> "Optional[UncoilError]":
+        """Returns what went wrong, for the caller to report: `on_error` is the app's own code, which may flush or wait."""
         if self._spool and isinstance(span.get("spanId"), str):
             try:
                 self._spool.write(span["spanId"], json.dumps(span, default=str))
@@ -921,15 +958,14 @@ class UncoilClient:
                 try:
                     self._queue.put_nowait((span, key, ticket))
                     self._queued += 1
-                    return
+                    return None
                 except queue.Full:
                     self._span_done()
         _signals.settle(key, ticket, False)
         if startup_failed:
-            self._report(UncoilError("sender_failed", "Could not start the Uncoil sender.", "Check the process thread limits. This span was not sent."))
-            return
+            return UncoilError("sender_failed", "Could not start the Uncoil sender.", "Check the process thread limits. This span was not sent.")
         self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.maxsize} spans already waiting")
-        self._report(UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil, so new ones are dropped.", "Check your network and the host setting, or lower the volume with sample_rate."))
+        return UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil, so new ones are dropped.", "Check your network and the host setting, or lower the volume with sample_rate.")
 
     def _send_queued(self):
         # A sender stops after a few idle seconds, so clients that are no longer used do not keep a thread.
@@ -999,10 +1035,12 @@ class UncoilClient:
         """Wait for send attempts and spool cleanup. Returns False on timeout, or at once when Uncoil asked for a pause that is
         longer than ``timeout``; ``None`` waits until every span was sent or given up on."""
         note_flush(self)
+        if in_collection():
+            return False  # the interrupted code may hold a lock that sending needs, so the spans go out right after
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         self._send_set_aside()
         with self._all_sent:
-            while self._unsent:
+            while self._unsent or self._moving:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or self._held_until(deadline):
                     return False
@@ -1788,33 +1826,14 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     span_token = _current_span.set(current.id)
     limit_token = open_limit(max_steps) if root else None
     limit = _current_limit.get()
+    values: "List[Any]" = [(_current_span, span_token), (_opened_in, opened_token), (_current_client, client_token), (_current_trace, trace_token), (_current_run, run_token)]
+    if root: values += [(_current_guard, guard_token), (_current_limit, limit_token)]
+    place = Place(lambda: _current_span.get() == current.id, values)
+    ended_after: Optional[int] = None
     started = time.time()
     error: Optional[BaseException] = None
-    try:
-        # A run whose agent was killed earlier refuses to start until someone resumes that agent.
-        if guard_state and root:
-            guard_state.start()
-            if guard_state.stopped: raise GuardStopError(guard_state.stopped)
-        yield current
-        if guard_state and not root:
-            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "output": current.output}, reserved)
-        # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped. The exception
-        # is a framework that never saw the stop and finished the run: its answer is not thrown away.
-        if guard_state and root and guard_state.stopped and not guard_state.ran_past_stop: raise GuardStopError(guard_state.stopped)
-    except BaseException as exc:
-        # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
-        if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
-            error = exc
-        if guard_state and not root:
-            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "error": exc,
-                                                 "shown_error": exc.__class__.__name__ if current.hides_error and not current.all_text else None}, reserved)
-        # A failure caused by the guard surfaces as GuardStopError, so callers always get the receipt.
-        if guard_state and root and guard_state.stopped and not guard_state.ran_past_stop and not isinstance(exc, (GuardStopError, GeneratorExit, KeyboardInterrupt)):
-            error = GuardStopError(guard_state.stopped)
-            error.__cause__ = exc
-            raise error
-        raise
-    finally:
+
+    def finish(error: Optional[BaseException]) -> None:
         restore(_current_span, span_token, current.id)
         restore(_opened_in, opened_token, opened_in)
         # Outside any run nothing else ends this step's run. An agent or plain step is the run itself. A model or tool step
@@ -1826,7 +1845,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         payload: Dict[str, Any] = {
             "spanId": current.id, "spanType": current.span_type, "toolName": current.name,
             "input": current.input, "output": current.output if error is None else message,
-            "latencyMs": elapsed_ms(started), "costUsd": 0,
+            "latencyMs": elapsed_ms(started) if ended_after is None else ended_after, "costUsd": 0,
             "createdAt": datetime.fromtimestamp(started, timezone.utc).isoformat().replace("+00:00", "Z"), "metadata": current.metadata,
             **current.fields,
         }
@@ -1861,6 +1880,36 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             restore(_current_run, run_token, step_run)
             restore(_current_client, client_token, step_client)
             restore(_current_trace, trace_token, trace_name)
+
+    try:
+        # A run whose agent was killed earlier refuses to start until someone resumes that agent.
+        if guard_state and root:
+            guard_state.start()
+            if guard_state.stopped: raise GuardStopError(guard_state.stopped)
+        yield current
+        if guard_state and not root:
+            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "output": current.output}, reserved)
+        # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped. The exception
+        # is a framework that never saw the stop and finished the run: its answer is not thrown away.
+        if guard_state and root and guard_state.stopped and not guard_state.ran_past_stop: raise GuardStopError(guard_state.stopped)
+    except BaseException as exc:
+        # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
+        if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
+            error = exc
+        # Read before `Place.run`, whose context does not know when a stream was left.
+        ended_after = elapsed_ms(started)
+        if guard_state and not root:
+            result = {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "error": exc,
+                      "shown_error": exc.__class__.__name__ if current.hides_error and not current.all_text else None}
+            place.run(functools.partial(guard_state.after_step, guard_step, result, reserved))
+        # A failure caused by the guard surfaces as GuardStopError, so callers always get the receipt.
+        if guard_state and root and guard_state.stopped and not guard_state.ran_past_stop and not isinstance(exc, (GuardStopError, GeneratorExit, KeyboardInterrupt)):
+            error = GuardStopError(guard_state.stopped)
+            error.__cause__ = exc
+            raise error
+        raise
+    finally:
+        place.leave(lambda: finish(error))
 
 
 # What a stream puts in place while its own code runs; see _streams.py.
@@ -1995,20 +2044,20 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             @contextlib.contextmanager
             def open_run(args, kwargs):
                 run_id = str(uuid.uuid4())
-                _last_run.set(run_id)
+                _last_run.keep(run_id)
                 root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
                 try:
                     with StreamStep(root, _STREAM_VARIABLES, {_trace_fields: trace_fields}, MAX_PAYLOAD_CHARS, sent_before=inspect.isasyncgenfunction(func)) as stream:
                         yield stream
                 finally:
-                    _last_run.set(run_id)
+                    _last_run.keep(run_id)
             return cast(_F, wrap_generator(func, open_run))
 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
                 run_id = str(uuid.uuid4())
-                _last_run.set(run_id)
+                _last_run.keep(run_id)
                 fields_token = _trace_fields.set(trace_fields)
                 try:
                     root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
@@ -2017,13 +2066,13 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 finally:
                     _trace_fields.reset(fields_token)
                     # An agent called from inside this one set its own id; the outermost call has the last word.
-                    _last_run.set(run_id)
+                    _last_run.keep(run_id)
             return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
             run_id = str(uuid.uuid4())
-            _last_run.set(run_id)
+            _last_run.keep(run_id)
             fields_token = _trace_fields.set(trace_fields)
             try:
                 root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
@@ -2032,7 +2081,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             finally:
                 _trace_fields.reset(fields_token)
                 # An agent called from inside this one set its own id; the outermost call has the last word.
-                _last_run.set(run_id)
+                _last_run.keep(run_id)
         return cast(_F, sync_wrapper)
     return decorator
 

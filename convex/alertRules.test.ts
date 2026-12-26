@@ -236,25 +236,29 @@ test("only people on the project can snooze or change quiet hours", async () => 
   await expect(owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "Nowhere/Land" })).rejects.toThrow();
 });
 
-/** Lets a rule fire in the scheduled check and returns every message that left. */
-async function fire(extra: { slackUrl?: string; webhookUrl?: string } = {}) {
+/** Lets a rule fire in the scheduled check, on three runs that failed with `errors`, and returns every message that left. */
+async function fire(extra: { slackUrl?: string; webhookUrl?: string; includeError?: boolean } = {}, errors: string[] = []) {
   vi.stubEnv("RESEND_API_KEY", "re_test");
   const sent: { url: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.body) sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
     if (new URL(url).hostname === "cloudflare-dns.com") return new Response(JSON.stringify({ Answer: [{ type: 1, data: "93.184.216.34" }] }));
-    return new Response(new URL(url).hostname === "hooks.slack.com" ? "ok" : "{}");
+    return new Response(new URL(url).hostname === "hooks.slack.com" ? "ok" : "{}", { status: new URL(url).hostname === "api.brevo.com" ? 400 : 200 });
   }));
   const { t, projectId, owner } = await setup();
   await owner.mutation(api.alertRules.create, { projectId, ...rule, ...extra });
   await addRuns(t, projectId as never, "failed", 3);
   await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("agentRuns").first())!._id, { totalCostUsd: 0, unknownCostSteps: 1 }));
+  await t.run(async (ctx) => {
+    const failed = await ctx.db.query("agentRuns").collect();
+    for (const [i, message] of errors.entries()) await ctx.db.insert("alerts", { projectId, runId: failed[i].runId, type: "run_failed", message: message.replace("RUN", failed[i].runId), triggeredAt: failed[i].startedAt, state: "active" });
+  });
   await t.run((ctx) => ctx.db.insert("automations", { projectId, name: "Ping", eventSource: "alert.created", actionType: "slack", destination: "https://hooks.slack.com/services/A/U/x", active: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() } as never));
   await t.action(internal.alertRules.checkAll, {});
   const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
-  return { projectId, sent, runIds: runs.map((run) => run.runId), email: sent.find((item) => item.url.endsWith("/emails"))?.body as { subject: string; text: string; html: string } };
+  return { t, projectId, owner, sent, runIds: runs.map((run) => run.runId), email: sent.find((item) => item.url.endsWith("/emails"))?.body as { subject: string; text: string; html: string } };
 }
 
 test("every message of a fired alert names the project, and the email opens the run behind it", async () => {
@@ -269,6 +273,59 @@ test("every message of a fired alert names the project, and the email opens the 
   expect(slack).toHaveLength(2);
   for (const { body } of slack) expect(JSON.stringify(body)).toContain("Project: Test");
   expect(sent.find((item) => new URL(item.url).hostname === "hook.example.com")?.body).toMatchObject({ projectName: "Test" });
+});
+
+test("a rule sends the error of its runs only after someone chooses it, with secrets hidden", async () => {
+  const links = { slackUrl: "https://hooks.slack.com/services/T/B/x", webhookUrl: "https://hook.example.com/x" };
+  const errors = ["ToolError: refund broke, password: hunter2secret", "Run RUN encountered an error span."];
+  for (const includeError of [undefined, false, true]) {
+    const { sent } = await fire({ ...links, includeError }, errors);
+    const messages = sent.map(({ body }) => JSON.stringify(body)).filter((text) => text.includes("Test"));
+    expect(messages).toHaveLength(4);
+    for (const text of messages) {
+      expect(text.includes("ToolError: refund broke")).toBe(includeError === true);
+      expect(text).not.toContain("hunter2secret");
+      expect(text).not.toContain("encountered an error span");
+    }
+  }
+});
+
+test("the US email service never gets the error text when the EU one goes first", async () => {
+  vi.stubEnv("ERROR_EMAILS_VIA_BREVO", "1");
+  vi.stubEnv("BREVO_API_KEY", "test-brevo");
+  const { sent, email } = await fire({ includeError: true }, ["ToolError: refund broke"]);
+  expect(JSON.stringify(sent.find((item) => new URL(item.url).hostname === "api.brevo.com")?.body)).toContain("refund broke");
+  expect(email.subject).toBe("Uncoil alert: Failed runs per hour in Test");
+  expect(JSON.stringify(email)).not.toContain("refund broke");
+});
+
+test("only people who can change the project choose whether a saved rule sends error text", async () => {
+  const { projectId, owner, outsider } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  const saved = async () => (await owner.query(api.alertRules.overview, { projectId }))?.rules[0].includeError;
+  expect(await saved()).toBeUndefined();
+  await expect(outsider.mutation(api.alertRules.setIncludeError, { ruleId, includeError: true })).rejects.toThrow();
+  await owner.mutation(api.alertRules.setIncludeError, { ruleId, includeError: true });
+  expect(await saved()).toBe(true);
+});
+
+test("Home hears about a rule until it recovers, is snoozed or its alert is muted, and outsiders hear nothing", async () => {
+  const { t, projectId, owner } = await fire();
+  const names = async (as = owner) => (await as.query(api.alertRules.firing, { projectId })).map((r) => [r.name, r.message]);
+  expect(await names()).toEqual([["Failed runs per hour", "3 failed runs in the last hour (limit 2)."]]);
+  expect(await names(t.withIdentity({ subject: "x", orgId: "other" }))).toEqual([]);
+  const ruleId = (await owner.query(api.alertRules.firing, { projectId }))[0].ruleId as Id<"alertRules">;
+  await owner.mutation(api.alertRules.snooze, { ruleId, minutes: 60 });
+  expect(await names()).toEqual([]);
+  await owner.mutation(api.alertRules.snooze, { ruleId, minutes: null });
+  const alertId = await t.run(async (ctx) => (await ctx.db.query("alerts").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).first())!._id);
+  await owner.mutation(api.alerts.updateState, { alertId, state: "muted" });
+  expect(await names()).toEqual([]);
+  await owner.mutation(api.alerts.updateState, { alertId, state: "active" });
+  expect(await names()).toHaveLength(1);
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { status: "completed" }); });
+  await check(t, ruleId);
+  expect(await names()).toEqual([]);
 });
 
 test("pausing a firing rule resolves its open alerts", async () => {
@@ -298,7 +355,7 @@ test("webhook links reject addresses that point at internal hosts", () => {
   expect(cleanWebhookUrl("https://hooks.example.com/alerts")).toBe("https://hooks.example.com/alerts");
 });
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 test("a rule that flaps does not open a new alert until its cooldown has passed", async () => {
   vi.useFakeTimers();

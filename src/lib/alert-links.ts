@@ -7,6 +7,7 @@ export function alertRunsLink(projectId: string, rule: { metric: string; environ
     case "failed_runs":
     case "failed_runs_change_pct": return open("Open the failed runs", { failedOnly: "1" });
     case "failed_steps": return open("Open the runs with errors", { status: "error" });
+    case "cost_budget": return { label: "See the spend", href: `/dashboard/${projectId}/costs` };
     case "cost_usd":
     case "cost_change_pct": return open("Open the costliest runs", { sort: "cost", dir: "desc" });
     case "slow_p95_seconds": return open("Open the slowest runs", { sort: "latency", dir: "desc" });

@@ -205,6 +205,9 @@ export default defineSchema({
     guardStop: v.optional(v.string()),
     // Error spans counted into this run. A completed run with errors recovered through a retry.
     errorCount: v.optional(v.number()),
+    // End of a failed model call that another try must follow, until a step that starts after it arrives. A failed run
+    // that still has it was marked failed because that try never came.
+    waitingForTry: v.optional(v.string()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
     // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.

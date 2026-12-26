@@ -147,6 +147,13 @@ test("persistSpan passes the new-trace flag from the run upsert and returns the 
   assert.equal(call[2].isNewTrace, false);
 });
 
+test("persistSpan tells the run when another try must follow a failed one", async () => {
+  await persistSpan(makeSpan({ spanType: "llm_call", nextTryExpected: true }));
+  await persistSpan(makeSpan({ spanType: "llm_call" }));
+  const sent = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { nextTryExpected?: boolean }).nextTryExpected);
+  assert.deepEqual(sent, [true, undefined]);
+});
+
 test("persistSpan passes the guard primitive of a guard_stop step to the run, and nothing for other spans", async () => {
   await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "loop_stop" } }));
   await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "bogus" } }));

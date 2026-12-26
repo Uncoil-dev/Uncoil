@@ -42,7 +42,7 @@ async function setup(rule?: { metric: Metric; threshold: number; windowMinutes?:
     vi.advanceTimersByTime(FOLD_DELAY_MS + 1_000);
     while (!(await t.mutation(internal.alertStats.foldStep, { projectId })).done);
   };
-  const stats = () => t.run(async (ctx) => (await loadStats(ctx, projectId, 0, true)).minutes);
+  const stats = () => t.run(async (ctx) => (await loadStats(ctx, projectId, 0, { durations: true, tops: true, environments: ["production", "staging"] })).minutes);
   return { t, projectId, owner, step, check, lastValue, stats, fold };
 }
 
@@ -306,7 +306,7 @@ test("a project with many environments never reads more rows than its limit", as
       await ctx.db.insert("alertDurations", { ...row, minutes: [{ m: 0, counts: { "1000": 1 } }] });
     }
   });
-  const stats = await t.run((ctx) => loadStats(ctx, projectId, 0, true));
+  const stats = await t.run((ctx) => loadStats(ctx, projectId, 0, { durations: true, environments: Array.from({ length: 10 }, (_, i) => `e${i}`) }));
   expect(stats.minutes).toHaveLength(MAX_READ_ROWS / 2);
   expect(stats.completeSince).toBeGreaterThan(0);
 }, 30_000);
@@ -335,7 +335,7 @@ test("a very busy project never makes one read take more than its limit", async 
         return typeof value === "function" ? (...args: unknown[]) => { const result = value.apply(target, args); return result && typeof result === "object" && !(result instanceof Promise) ? counted(result) : result; } : value;
       },
     });
-    const stats = await loadStats({ ...ctx, db: counted(ctx.db) }, projectId, now - KEEP_MS, true);
+    const stats = await loadStats({ ...ctx, db: counted(ctx.db) }, projectId, now - KEEP_MS, { durations: true, environments: [] });
     return { bytes, stats };
   });
   expect(read.bytes).toBeGreaterThan(MAX_READ_BYTES / 2);

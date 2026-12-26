@@ -29,11 +29,11 @@ export const BACKFILL_PAGE = 1_000;
 export const MAX_READ_BYTES = 12 * 1024 * 1024;
 /** The part of that for waiting events, about 6,000 steps. */
 const MAX_WAITING_BYTES = 2 * 1024 * 1024;
-const MAX_WAITING_ROWS = 10_000;
+const MAX_WAITING_ROWS = 6_000;
 /** The part of that for durations. The other counters get what is left. */
 const MAX_DURATION_BYTES = 4 * 1024 * 1024;
-/** Most rows one read of the counters takes in all. One function may read 32,000 documents. */
-export const MAX_READ_ROWS = 25_000;
+/** Most rows one read of the counters takes in all. More than this and working through them can take too long. */
+export const MAX_READ_ROWS = 12_000;
 /** Events added to the counters per step. */
 const FOLD_PAGE = 1_000;
 /** Pages one check adds up for a project before it goes on to the next one. The next check carries on from there. */
@@ -269,23 +269,25 @@ export async function catchUp(ctx: ActionCtx, projectId: Id<"projects">) {
   }
 }
 
-/** Rows in the order they are read, until the next one would go over a limit. That row is returned as `next`. */
-async function readUpTo<T extends Record<string, Value>>(rows: AsyncIterable<T>, maxBytes: number, maxRows: number): Promise<{ rows: T[]; bytes: number; next?: T }> {
-  const read: T[] = [];
+/** Hands rows to `take` in the order they are read, until the next one would go over a limit. That row is returned as `next`. */
+async function readUpTo<T extends Record<string, Value>>(source: AsyncIterable<T>, maxBytes: number, maxRows: number, take: (row: T) => void): Promise<{ rows: number; bytes: number; next?: T }> {
+  let rows = 0;
   let bytes = 0;
-  for await (const row of rows) {
+  for await (const row of source) {
     const size = getDocumentSize(row);
-    if (bytes + size > maxBytes || read.length >= maxRows) return { rows: read, bytes: bytes + size, next: row };
+    if (bytes + size > maxBytes || rows >= maxRows) return { rows, bytes: bytes + size, next: row };
     bytes += size;
-    read.push(row);
+    rows += 1;
+    take(row);
   }
-  return { rows: read, bytes };
+  return { rows, bytes };
 }
 
 /** Changes not added up yet, oldest first. When there are too many to read, the oldest are left out and `cutAt` says from when. */
 async function waitingChanges(ctx: QueryCtx, projectId: Id<"projects">) {
-  const waiting = await readUpTo(ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc"), MAX_WAITING_BYTES, MAX_WAITING_ROWS);
-  return { changes: waiting.rows.reverse().flatMap((event) => event.changes), cutAt: waiting.next?._creationTime, bytes: waiting.bytes, rows: waiting.rows.length };
+  const waiting: Doc<"alertEvents">[] = [];
+  const { rows, bytes, next } = await readUpTo(ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc"), MAX_WAITING_BYTES, MAX_WAITING_ROWS, (event) => waiting.push(event));
+  return { changes: waiting.reverse().flatMap((event) => event.changes), cutAt: next?._creationTime, rows, bytes };
 }
 
 /**
@@ -302,20 +304,24 @@ export async function loadSpend(ctx: QueryCtx, projectId: Id<"projects">, since:
 
 export type LoadedStats = { minutes: MinuteStats[]; ready: boolean; /** Everything after this moment was read. */ completeSince: number };
 
-/** The project's counters since `since`, one entry per minute and environment. */
-export async function loadStats(ctx: QueryCtx, projectId: Id<"projects">, since: number, withDurations: boolean): Promise<LoadedStats> {
+/** What a read of the counters has to keep. Environments no rule names are added together, so many of them take no more memory than one. */
+export type StatsNeeds = { durations?: boolean; /** The runs behind an alert. */ tops?: boolean; environments: (string | undefined)[] };
+
+/** The project's counters since `since`, one entry per minute and environment named in `needs`. */
+export async function loadStats(ctx: QueryCtx, projectId: Id<"projects">, since: number, needs: StatsNeeds): Promise<LoadedStats> {
   let completeSince = -Infinity;
   const ready = (await stateOf(ctx, projectId))?.complete === true;
   if (ready) {
+    const book = minuteBook(needs);
     const fresh = await waitingChanges(ctx, projectId);
-    const durations = withDurations
-      ? await readUpTo(ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_DURATION_BYTES, Math.floor((MAX_READ_ROWS - fresh.rows) / 2))
-      : { rows: [], bytes: 0 };
-    const stats = await readUpTo(ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_READ_BYTES - fresh.bytes - durations.bytes, MAX_READ_ROWS - fresh.rows - durations.rows.length);
+    const durations = needs.durations
+      ? await readUpTo(ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_DURATION_BYTES, Math.floor((MAX_READ_ROWS - fresh.rows) / 2), book.addDurations)
+      : { rows: 0, bytes: 0 };
+    const stats = await readUpTo(ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_READ_BYTES - fresh.bytes - durations.bytes, MAX_READ_ROWS - fresh.rows - durations.rows, book.addCounts);
     for (const cut of [durations.next, stats.next]) if (cut) completeSince = Math.max(completeSince, cut.start + ROW_MS);
     if (fresh.cutAt !== undefined) completeSince = Math.max(completeSince, fresh.cutAt);
-    const minutes = byMinute([...stats.rows, ...countChanges(fresh.changes, Date.now())], durations.rows, withDurations ? fresh.changes : []);
-    return { minutes, ready, completeSince };
+    book.addChanges(fresh.changes, Date.now());
+    return { minutes: book.minutes(), ready, completeSince };
   } else {
     const newest = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc").take(FALLBACK_RUNS);
     const oldest = newest.at(-1);
@@ -327,41 +333,63 @@ export async function loadStats(ctx: QueryCtx, projectId: Id<"projects">, since:
 type StatsRow = Pick<Doc<"alertStats">, "environment" | "start" | "minutes" | "top">;
 type DurationsRow = Pick<Doc<"alertDurations">, "environment" | "start" | "minutes">;
 
-/**
- * One entry per minute and environment. Rows for the same minute are added up. Durations of `changes` come last,
- * because a change can take back a duration that is already stored.
- */
-function byMinute(rows: StatsRow[], durations: DurationsRow[], changes: Change[] = []): MinuteStats[] {
+/** Adds counters up to one entry per minute and environment. `addChanges` comes last, because a change can take back a duration that is already stored. */
+function minuteBook(needs?: StatsNeeds) {
   const minutes = new Map<string, MinuteStats & { durations: Record<string, number> }>();
+  /** The top runs of five minutes, shared by its minutes. */
+  const tops = new Map<string, TopRuns>();
+  const named = needs && new Set(needs.environments);
+  const nameOf = (environment: string) => (!named || named.has(environment) ? environment : "");
   const entry = (row: { environment: string; start: number }, m: number) => {
     const at = row.start + m * MINUTE;
-    const key = `${at} ${row.environment}`;
-    const found = minutes.get(key) ?? { at, environment: row.environment, runs: 0, failedRuns: 0, failedSteps: 0, costUsd: 0, maxSteps: 0, durations: {}, tops: [] };
+    const environment = nameOf(row.environment);
+    const key = `${at} ${environment}`;
+    const found = minutes.get(key) ?? { at, environment, runs: 0, failedRuns: 0, failedSteps: 0, costUsd: 0, maxSteps: 0, durations: {}, tops: [] };
     minutes.set(key, found);
     return found;
   };
-  for (const row of rows) for (const counts of row.minutes) {
-    const total = entry(row, counts.m);
-    for (const field of ["runs", "failedRuns", "failedSteps", "costUsd"] as const) total[field] += counts[field];
-    total.maxSteps = Math.max(total.maxSteps, counts.maxSteps);
-    total.tops.push(row.top);
-  }
-  for (const row of durations) for (const { m, counts } of row.minutes) {
-    const total = entry(row, m).durations;
-    for (const ms in counts) total[ms] = (total[ms] ?? 0) + counts[ms];
-  }
-  for (const { environment, at, durationMs, durations: count } of changes) {
-    if (!count || !Number.isFinite(at)) continue;
-    const total = entry({ environment, start: rowStart(at) }, Math.floor(at / MINUTE) % 5);
-    total.durations = addDuration(total.durations, durationMs ?? 0, count);
-  }
-  return [...minutes.values()].sort((a, b) => a.at - b.at);
+  const topOf = (row: StatsRow) => {
+    const key = `${row.start} ${nameOf(row.environment)}`;
+    const top = tops.get(key) ?? emptyRow().top;
+    tops.set(key, top);
+    for (const name of Object.keys(top) as (keyof TopRuns)[]) if (row.top[name].length > 0) top[name] = mergeTop([...top[name], ...row.top[name]]);
+    return top;
+  };
+  const addCounts = (row: StatsRow) => {
+    const top = !needs || needs.tops ? topOf(row) : undefined;
+    for (const counts of row.minutes) {
+      const total = entry(row, counts.m);
+      for (const field of ["runs", "failedRuns", "failedSteps", "costUsd"] as const) total[field] += counts[field];
+      total.maxSteps = Math.max(total.maxSteps, counts.maxSteps);
+      if (top && !total.tops.includes(top)) total.tops.push(top);
+    }
+  };
+  return {
+    addCounts,
+    addDurations: (row: DurationsRow) => {
+      for (const { m, counts } of row.minutes) {
+        const total = entry(row, m).durations;
+        for (const ms in counts) total[ms] = (total[ms] ?? 0) + counts[ms];
+      }
+    },
+    addChanges: (changes: Change[], now: number) => {
+      for (const row of countChanges(changes, now)) addCounts(row);
+      if (needs && !needs.durations) return;
+      for (const { environment, at, durationMs, durations: count } of changes) {
+        if (!count || !Number.isFinite(at)) continue;
+        const total = entry({ environment, start: rowStart(at) }, Math.floor(at / MINUTE) % 5);
+        total.durations = addDuration(total.durations, durationMs ?? 0, count);
+      }
+    },
+    minutes: (): MinuteStats[] => [...minutes.values()].sort((a, b) => a.at - b.at),
+  };
 }
 
 /** What rules would see if these runs were all a project has. */
 export function minutesFromRuns(runs: Run[], now: number) {
-  const changes = runs.flatMap(wholeRun).filter((change) => change.at > now - KEEP_MS);
-  return byMinute(countChanges(changes, now), [], changes);
+  const book = minuteBook();
+  book.addChanges(runs.flatMap(wholeRun).filter((change) => change.at > now - KEEP_MS), now);
+  return book.minutes();
 }
 
 /** The runs behind an alert, worst first. A run that has recovered since, or was deleted, is left out. */

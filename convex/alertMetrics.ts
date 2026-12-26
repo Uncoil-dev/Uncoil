@@ -49,20 +49,6 @@ export function mergeTop(entries: TopRuns[keyof TopRuns]) {
   return [...best].map(([runId, n]) => ({ runId, n })).sort((a, b) => b.n - a.n).slice(0, 3);
 }
 
-function percentile95(minutes: MinuteStats[]) {
-  const counts = new Map<number, number>();
-  let total = 0;
-  for (const { durations } of minutes) {
-    for (const ms in durations) {
-      counts.set(Number(ms), (counts.get(Number(ms)) ?? 0) + durations[ms]);
-      total += durations[ms];
-    }
-  }
-  let left = Math.ceil(total * 0.95);
-  for (const [ms, count] of [...counts].sort((a, b) => a[0] - b[0])) if ((left -= count) <= 0) return ms;
-  return 0;
-}
-
 export function isChangeMetric(metric: AlertMetric) {
   return metric === "failed_runs_change_pct" || metric === "cost_change_pct";
 }
@@ -83,6 +69,37 @@ function inWindow(minutes: MinuteStats[], windowMinutes: number, at: number, env
   const last = Math.floor(at / MINUTE) * MINUTE;
   const first = last - reach(windowMinutes) * MINUTE;
   return minutes.filter((minute) => minute.at >= first && minute.at <= last && (!environment || minute.environment === environment));
+}
+
+/**
+ * How long the slowest 5% of runs took, in seconds, for a window that only moves forward: every call needs a later
+ * `at` than the one before. Each minute is added once and taken out once, so a chart costs little more than one value.
+ * `minutes` are sorted by time.
+ */
+function slowestOver(minutes: MinuteStats[], windowMinutes: number) {
+  const position = new Map<string, number>();
+  for (const { durations } of minutes) for (const ms in durations) if (!position.has(ms)) position.set(ms, 0);
+  const values = [...position.keys()].map(Number).sort((a, b) => a - b);
+  values.forEach((ms, index) => position.set(String(ms), index));
+  const counts = new Float64Array(values.length);
+  let total = 0;
+  let low = 0;
+  let high = 0;
+  const add = ({ durations }: MinuteStats, sign: 1 | -1) => {
+    for (const ms in durations) {
+      counts[position.get(ms)!] += sign * durations[ms];
+      total += sign * durations[ms];
+    }
+  };
+  return (at: number) => {
+    const last = Math.floor(at / MINUTE) * MINUTE;
+    const first = last - reach(windowMinutes) * MINUTE;
+    while (high < minutes.length && minutes[high].at <= last) add(minutes[high++], 1);
+    while (low < high && minutes[low].at < first) add(minutes[low++], -1);
+    if (total <= 0) return 0;
+    let left = Math.ceil(total * 0.95);
+    return values[counts.findIndex((count) => (left -= count) <= 0)] / 1000;
+  };
 }
 
 /** The latest moment whose failures have all waited long enough to count. */
@@ -108,7 +125,7 @@ export function metricAt(minutes: MinuteStats[], metric: AlertMetric, windowMinu
     // Not rounded to cents, so small spend still counts. This only removes floating point noise.
     case "cost_usd": return Math.round(sum("costUsd") * 1e6) / 1e6;
     case "max_steps_per_run": return seen.reduce((max, minute) => Math.max(max, minute.maxSteps), 0);
-    case "slow_p95_seconds": return percentile95(seen) / 1000;
+    case "slow_p95_seconds": return slowestOver(seen, windowMinutes)(at);
     default: {
       const latest = seen.reduce((max, minute) => (minute.runs > 0 ? Math.max(max, minute.at + MINUTE) : max), 0);
       return latest ? Math.min(windowMinutes, Math.max(0, Math.round((at - latest) / MINUTE))) : windowMinutes;
@@ -130,6 +147,9 @@ const TOP_FOR: Partial<Record<AlertMetric, keyof TopRuns>> = {
   cost_usd: "cost", cost_change_pct: "cost", failed_runs: "failedRuns", failed_runs_change_pct: "failedRuns", failed_steps: "failedSteps", max_steps_per_run: "steps",
 };
 
+/** Whether single runs can explain an alert on this metric. */
+export const hasTopRuns = (metric: AlertMetric) => TOP_FOR[metric] !== undefined;
+
 /** Runs in the window that explain a cost, failure or step-count alert, worst first. Other metrics have no single run to blame. */
 export function topRunIdsAt(minutes: MinuteStats[], metric: AlertMetric, windowMinutes: number, at: number, environment?: string): string[] {
   const name = TOP_FOR[metric];
@@ -141,9 +161,10 @@ export function topRunIdsAt(minutes: MinuteStats[], metric: AlertMetric, windowM
 
 /** `points` evenly spaced values across the last `spanMinutes`, oldest first. */
 export function metricSeries(minutes: MinuteStats[], metric: AlertMetric, windowMinutes: number, now: number, environment?: string, points = 30, spanMinutes = 24 * 60) {
+  const slowest = metric === "slow_p95_seconds" ? slowestOver(minutes.filter((minute) => !environment || minute.environment === environment), windowMinutes) : undefined;
   return Array.from({ length: points }, (_, index) => {
     const at = points > 1 ? now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1) : now;
-    return metricAt(minutes, metric, windowMinutes, at, environment);
+    return slowest ? slowest(at) : metricAt(minutes, metric, windowMinutes, at, environment);
   });
 }
 
@@ -161,6 +182,7 @@ export function replayRule(all: MinuteStats[], rule: ReplayRule, from: number, t
   const { metric, threshold, windowMinutes, minRuns, environment } = rule;
   const minutes = all.filter((minute) => !environment || minute.environment === environment).sort((a, b) => a.at - b.at);
   const lookback = lookbackMs(metric, windowMinutes);
+  const slowest = metric === "slow_p95_seconds" ? slowestOver(minutes, windowMinutes) : undefined;
   const series: number[] = from < to ? new Array(buckets).fill(0) : [];
   let low = 0;
   let high = 0;
@@ -172,7 +194,7 @@ export function replayRule(all: MinuteStats[], rule: ReplayRule, from: number, t
     while (high < minutes.length && minutes[high].at <= at) high += 1;
     while (low < high && minutes[low].at < at - lookback) low += 1;
     const seen = minutes.slice(low, high);
-    const value = metricAt(seen, metric, windowMinutes, at);
+    const value = slowest ? slowest(at) : metricAt(seen, metric, windowMinutes, at);
     const over = value > threshold && meetsRunFloor(seen, minRuns, windowMinutes, at);
     const bucket = Math.min(buckets - 1, Math.floor(((at - from) / (to - from)) * buckets));
     series[bucket] = Math.max(series[bucket], value);

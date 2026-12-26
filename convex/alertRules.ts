@@ -10,7 +10,7 @@ import { postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { runUrl, spendText } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
-import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, topRunIdsAt, type SpikeRun } from "./alertMetrics";
+import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, hasTopRuns, topRunIdsAt, type SpikeRun } from "./alertMetrics";
 import { catchUp, loadStats, loadTopRuns } from "./alertStats";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { INTERNAL_TEST_SENDS_NOTHING, isInternalProject } from "../src/lib/internal-test";
@@ -32,6 +32,8 @@ const metricValidator = v.union(
 
 const SITE = siteBase(process.env.SITE_URL);
 const MAX_DELIVERIES_PER_RULE = 20;
+/** What these rules read from the counters. */
+const needsOf = (rules: Pick<Doc<"alertRules">, "metric" | "environment">[]) => ({ durations: rules.some((rule) => rule.metric === "slow_p95_seconds"), environments: rules.map((rule) => rule.environment || undefined) });
 const MAX_RULES_PER_PROJECT = 25;
 export const EMAIL_PATTERN = /^[^\s@•]+@[^\s@]+\.[^\s@]+$/;
 
@@ -113,7 +115,7 @@ export const overview = query({
     const rules = await ctx.db.query("alertRules").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_RULES_PER_PROJECT);
     // The chart shows 24 hours, and each point looks back as far as its rule does.
     const since = now - 24 * 60 * 60_000 - Math.max(0, ...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes)));
-    const minutes = rules.length > 0 ? (await loadStats(ctx, projectId, since, rules.some((rule) => rule.metric === "slow_p95_seconds"))).minutes : [];
+    const minutes = rules.length > 0 ? (await loadStats(ctx, projectId, since, needsOf(rules))).minutes : [];
     const history = await ctx.db.query("alerts").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(30);
     const deliveries = await ctx.db.query("alertDeliveries").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(200);
     const latest = (ruleId: Id<"alertRules">, channel: "slack" | "webhook") => {
@@ -126,17 +128,21 @@ export const overview = query({
       canChange: roleCanChange(project, identity),
       planTier: projectPlanTier(project, now),
       quietHours: quiet ? { enabled: quiet.enabled, startMinute: quiet.startMinute, endMinute: quiet.endMinute, timezone: quiet.timezone, activeNow: inQuietHours(quiet, now) } : null,
-      rules: rules.map(({ slackUrl, webhookUrl, webhookSecret, ...rule }) => ({
-        ...rule,
-        emailTo: roleCanChange(project, identity) ? rule.emailTo : rule.emailTo.map(maskEmail),
-        webhookSigned: Boolean(webhookSecret),
-        slackDelivery: latest(rule._id, "slack"),
-        webhookDelivery: latest(rule._id, "webhook"),
-        hasSlack: Boolean(slackUrl),
-        webhookHost: webhookUrl ? maskHost(new URL(webhookUrl).hostname) : undefined,
-        value: metricAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment),
-        series: metricSeries(minutes, rule.metric, rule.windowMinutes, now, rule.environment),
-      })),
+      rules: rules.map(({ slackUrl, webhookUrl, webhookSecret, ...rule }) => {
+        const series = metricSeries(minutes, rule.metric, rule.windowMinutes, now, rule.environment);
+        return {
+          ...rule,
+          emailTo: roleCanChange(project, identity) ? rule.emailTo : rule.emailTo.map(maskEmail),
+          webhookSigned: Boolean(webhookSecret),
+          slackDelivery: latest(rule._id, "slack"),
+          webhookDelivery: latest(rule._id, "webhook"),
+          hasSlack: Boolean(slackUrl),
+          webhookHost: webhookUrl ? maskHost(new URL(webhookUrl).hostname) : undefined,
+          // The last point of the chart is this moment.
+          value: series[series.length - 1],
+          series,
+        };
+      }),
       history: history.map((alert) => ({ _id: alert._id, silencedBy: alert.silencedBy, message: alert.message, triggeredAt: alert.triggeredAt, state: alert.state ?? "active", ruleId: alert.ruleId })),
     };
   },
@@ -166,7 +172,7 @@ export const preview = query({
     const windowMinutes = Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440);
     const lookback = lookbackMs(args.metric, windowMinutes);
     const weekAgo = now - 7 * 24 * 60 * 60_000;
-    const { minutes, completeSince } = await loadStats(ctx, args.projectId, weekAgo - lookback, args.metric === "slow_p95_seconds");
+    const { minutes, completeSince } = await loadStats(ctx, args.projectId, weekAgo - lookback, needsOf([args]));
     const truncated = completeSince + lookback > weekAgo;
     const from = truncated ? Math.min(completeSince + lookback, now) : weekAgo;
     const environment = args.environment || undefined;
@@ -376,18 +382,28 @@ export const measure = internalQuery({
     const now = Date.now();
     const rules = (await Promise.all(ruleIds.map((ruleId) => ctx.db.get(ruleId)))).filter((rule) => rule !== null);
     if (rules.length === 0) return [];
-    const { minutes, completeSince } = await loadStats(ctx, projectId, now - Math.max(...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes))), rules.some((rule) => rule.metric === "slow_p95_seconds"));
+    const { minutes, completeSince } = await loadStats(ctx, projectId, now - Math.max(...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes))), needsOf(rules));
     if (completeSince > 0) console.warn("[alerts] too much to read in one check; older minutes left out", projectId);
-    const readings = await Promise.all(rules.map(async (rule) => {
+    return rules.flatMap((rule) => {
       const value = metricAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment);
       const over = value > rule.threshold && meetsRunFloor(minutes, rule.minRuns, rule.windowMinutes, now, rule.environment);
       // With part of the window missing, only a total that is over its limit already says something for certain.
       const partial = completeSince > now - lookbackMs(rule.metric, rule.windowMinutes);
-      if (partial && !(over && TOTAL_METRICS.has(rule.metric))) return null;
-      const runs = over && rule.state === "ok" ? await loadTopRuns(ctx, projectId, rule.metric, topRunIdsAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment)) : [];
-      return { ruleId: rule._id, value, over, runs };
-    }));
-    return readings.filter((reading) => reading !== null);
+      if (partial && !(over && TOTAL_METRICS.has(rule.metric))) return [];
+      return [{ ruleId: rule._id, value, over, opens: over && rule.state === "ok" }];
+    });
+  },
+});
+
+/** The runs that explain why a rule is over its limit right now. Read on its own, so a check of many rules keeps no run ids in memory. */
+export const runsBehind = internalQuery({
+  args: { ruleId: v.id("alertRules") },
+  handler: async (ctx, { ruleId }) => {
+    const rule = await ctx.db.get(ruleId);
+    if (!rule || !hasTopRuns(rule.metric)) return [];
+    const now = Date.now();
+    const { minutes } = await loadStats(ctx, rule.projectId, now - lookbackMs(rule.metric, rule.windowMinutes), { tops: true, environments: [rule.environment] });
+    return await loadTopRuns(ctx, rule.projectId, rule.metric, topRunIdsAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment));
   },
 });
 
@@ -484,13 +500,15 @@ export const checkAll = internalAction({
   },
 });
 
-type Reading = { ruleId: Id<"alertRules">; value: number; over: boolean; runs: SpikeRun[] };
+type Reading = { ruleId: Id<"alertRules">; value: number; over: boolean; opens: boolean };
 
 /** Records one reading and sends whatever it calls for. */
 async function act(ctx: ActionCtx, reading: Reading) {
-  const { ruleId } = reading;
+  const { ruleId, value, over, opens } = reading;
   try {
-    const result = await ctx.runMutation(internal.alertRules.evaluate, reading);
+    // Run ids are a help, not a condition: the alert goes out even when they cannot be read.
+    const runs: SpikeRun[] = opens ? await ctx.runQuery(internal.alertRules.runsBehind, { ruleId }).catch((error): SpikeRun[] => { console.error("[alerts] could not read the runs behind an alert", ruleId, error); return []; }) : [];
+    const result = await ctx.runMutation(internal.alertRules.evaluate, { ruleId, value, over, runs });
     if (!result.fired) {
       const back = result.resolved;
       if (back && !back.silent && (back.slackUrl || back.webhookUrl)) await sendToDestinations(ctx, ruleId, "resolved", back, back.message, back.value, { slack: back.slackUrl, webhook: back.webhookUrl, webhookSecret: back.webhookSecret });

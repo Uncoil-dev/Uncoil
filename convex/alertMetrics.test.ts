@@ -166,3 +166,13 @@ test("durations of a busy minute stay few, keep their total and can be taken bac
 test("spend under a cent is shown instead of $0.00", () => {
   expect(describeBreach({ name: "R", metric: "cost_usd", threshold: 0, windowMinutes: 60 }, 0.004)).toBe("R: $0.004 spent in the last hour (limit $0).");
 });
+
+test("the slowest-runs chart gives the same values as looking at each moment on its own", () => {
+  const runs = Array.from({ length: 300 }, (_, i) => run({ startedAt: minutesAgo(i % 170), runId: `r${i}`, environment: i % 3 ? "prod" : "dev", finishedAt: new Date(AT - (i % 170) * 60_000 + ((i * 37) % 50) * 1_000).toISOString() }));
+  const minutes = count(runs);
+  for (const environment of [undefined, "dev"]) {
+    const alone = Array.from({ length: 30 }, (_, i) => metricAt(minutes, "slow_p95_seconds", 20, AT - ((29 - i) * 180 * 60_000) / 29, environment));
+    expect(new Set(alone).size).toBeGreaterThan(5);
+    expect(metricSeries(minutes, "slow_p95_seconds", 20, AT, environment, 30, 180)).toEqual(alone);
+  }
+});

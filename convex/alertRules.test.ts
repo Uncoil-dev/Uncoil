@@ -21,8 +21,8 @@ async function check(t: ReturnType<typeof convexTest>, ruleId: Id<"alertRules">)
     return (await ctx.db.get(ruleId))!.projectId as Id<"projects">;
   });
   while (!(await t.mutation(internal.alertStats.backfillStep, { projectId })).done);
-  const readings = await t.query(internal.alertRules.measure, { projectId, ruleIds: [ruleId] });
-  return await t.mutation(internal.alertRules.evaluate, readings[0]);
+  const [{ value, over }] = await t.query(internal.alertRules.measure, { projectId, ruleIds: [ruleId] });
+  return await t.mutation(internal.alertRules.evaluate, { ruleId, value, over, runs: over ? await t.query(internal.alertRules.runsBehind, { ruleId }) : [] });
 }
 
 async function addRuns(t: ReturnType<typeof convexTest>, projectId: never, status: "failed" | "completed", count: number) {

@@ -15,7 +15,7 @@ describe("latePayment", () => {
     const late = latePayment({ status: "past_due", planTier: "pro", pastDueSince: failedAt }, failedAt + DAY)!;
     expect(latePaymentText(late)).toEqual({
       failed: "Your last payment for Pro failed.",
-      next: "On December 29, 2026 your account moves to Free. Runs older than 30 days are deleted then, except the ones you kept.",
+      next: "On December 29, 2026 your account moves to Free. Runs older than 30 days are deleted 30 days later, except the ones you kept.",
     });
   });
 

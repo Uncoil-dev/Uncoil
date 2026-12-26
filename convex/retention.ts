@@ -2,7 +2,7 @@ import { mutation, query } from "./functions";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { historyPlanTier } from "../src/lib/held-history";
 import { effectiveExperimentRetentionDays, effectiveRetentionDays } from "../src/lib/retention";
 import { planDeletesHistory, SELF_HOSTED_TIER } from "../src/lib/self-hosted";
 import { canAdminProject } from "./projects";
@@ -20,8 +20,11 @@ export function isJobAuthorized(jobSecret: string | undefined) {
   return diff === 0;
 }
 
-/** The plan whose history a project keeps. Every read of a plan for the clean-up goes through here. Only Uncoil's cloud deletes by plan. */
-const historyPlan = (project: Doc<"projects">, now: number) => planDeletesHistory() ? projectPlanTier(project, now) : SELF_HOSTED_TIER;
+/**
+ * The plan whose history a project keeps, which for 30 days after a drop is the earlier plan. Every read of a plan for
+ * the clean-up goes through here. Only Uncoil's cloud deletes by plan.
+ */
+const historyPlan = (project: Doc<"projects">, now: number) => planDeletesHistory() ? historyPlanTier(project, now) : SELF_HOSTED_TIER;
 
 /** What the job needs to know about a project to work out its days (src/lib/retention.ts). */
 async function retentionSettings(ctx: QueryCtx, project: Doc<"projects">, now: number) {

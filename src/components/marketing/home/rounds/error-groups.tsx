@@ -9,7 +9,7 @@ import { ArrowRight } from "lucide-react";
 import { useCalm } from "../use-calm";
 import { Corners, EASE } from "./broke-simple";
 
-const SRC = "/images/product-screens/error-groups-2.webp";
+const SRC = "/images/product-screens/error-groups-3.webp";
 
 const ROW = ["............", "############", "#..........#", "#.yy.####..#", "#..........#", "############", "#..........#", "#.##.####..#", "#..........#", "############", "............", "............"];
 const COUNT = ["............", "............", ".#.#.#.#....", ".#.#.#.#....", ".#.#y#.#....", ".#.#.y.#....", ".#.#.#y#....", ".#.#.#.y....", ".#.#.#.#y...", "............", "............", "............"];
@@ -17,9 +17,9 @@ const TAG = ["............", "...#####....", "..#.....#...", ".#..yy...#..", ".#
 
 /** Each note and where it sits on the error groups screen (1488 x 824), in percent of it. */
 const NOTES = [
-  { icon: ROW, title: "One row per cause", text: "Ids, emails and values are ignored, so the same failure lands in one group.", spot: { left: 1, top: 31.5, width: 98, height: 22.5 } },
-  { icon: COUNT, title: "How often", text: "Each group shows how many runs hit it, biggest first.", spot: { left: 1.2, top: 9.5, width: 6.6, height: 84 } },
-  { icon: TAG, title: "Since which release", text: "See the version it started in and the latest one it still shows up in.", spot: { left: 7.6, top: 19, width: 35.5, height: 4.8 } },
+  { icon: ROW, title: "One row per cause", text: "Ids, emails and values are ignored, so the same failure lands in one group.", spot: { left: 1, top: 17.2, width: 98, height: 43 } },
+  { icon: COUNT, title: "How often", text: "Each group shows how many runs hit it, biggest first.", spot: { left: 1.2, top: 17.4, width: 6.2, height: 50.5 } },
+  { icon: TAG, title: "Since which release", text: "See the version it started in and the latest one it still shows up in.", spot: { left: 7.6, top: 26.6, width: 33, height: 5 } },
 ] as const;
 
 /** The panel's own texture: faint tally marks, four strokes and a slash, like counting by hand. */
@@ -84,7 +84,7 @@ export function ErrorGroups() {
           className="relative -mb-20 mt-14 shadow-[10px_10px_0_0_#f4d44d] md:-mb-28 md:mt-20 lg:mx-16"
         >
           <div className="relative overflow-hidden">
-            <Image src={SRC} alt="The error groups list: search_kb ConnectionError in 480 runs, lookup_order ValidationError in 179, and two rate limit errors, each with the release it started in and a Suggest a fix button." width={1488} height={824} sizes="(min-width: 1360px) 1100px, 100vw" className="block h-auto w-full" />
+            <Image src={SRC} alt="The error groups list: search_kb ConnectionError in 834 runs and claude-sonnet-5-6 OverloadedError in 321, each with the release it started in and a likely fix." width={1488} height={824} sizes="(min-width: 1360px) 1100px, 100vw" className="block h-auto w-full" />
             <motion.span
               aria-hidden="true"
               initial={false}

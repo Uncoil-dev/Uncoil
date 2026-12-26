@@ -8,7 +8,7 @@ const skip = url ? false : "UNCOIL_TEST_REDIS_URL is not set";
 if (url) process.env.REDIS_URL = url;
 else delete process.env.REDIS_URL;
 
-const { reserveQuota, returnRateLimit, shareRunCost } = await import("./redis-cache.ts");
+const { claimOnce, consumeBatchLimit, consumeRateLimit, extendClaim, getStrings, reserveQuota, returnRateLimit, shareRunCost } = await import("./redis-cache.ts");
 after(async () => {
   // Close the shared client so the test process can exit.
   await (globalThis as { __uncoilRedisClient?: { isOpen: boolean; quit: () => Promise<unknown> } }).__uncoilRedisClient?.quit();
@@ -78,4 +78,63 @@ test("the window starts with the first reservation and a refusal keeps it", { sk
   await reserveQuota(key, 1, 1, 30);
   const ttl = await (globalThis as unknown as { __uncoilRedisClient: { ttl: (key: string) => Promise<number> } }).__uncoilRedisClient.ttl(key);
   assert.ok(ttl > 0 && ttl <= 30, `ttl ${ttl}`);
+});
+
+const ttlOf = (key: string) => (globalThis as unknown as { __uncoilRedisClient: { ttl: (key: string) => Promise<number> } }).__uncoilRedisClient.ttl(key);
+
+test("a batch over the per-minute limit gets in whole and its extra items keep the window full for longer", { skip }, async () => {
+  const key = unique();
+  const batch = await consumeBatchLimit(key, 512, 300, 60);
+  assert.equal(batch.allowed, true);
+  assert.equal(batch.remaining, 0);
+  // 512 items at 300 a minute take 102.4 seconds.
+  assert.equal(batch.retryAfterSeconds, 103);
+  const next = await consumeBatchLimit(key, 1, 300, 60);
+  assert.equal(next.allowed, false);
+  assert.ok(next.retryAfterSeconds > 100, `retry after ${next.retryAfterSeconds}`);
+  // Single steps share the counter, and refusals never make the wait longer.
+  assert.equal((await consumeRateLimit(key, 1, 300, 60)).allowed, false);
+  assert.ok((await ttlOf(key)) <= 103);
+});
+
+test("batches within the limit keep a plain window, and one item of room lets in one more batch only", { skip }, async () => {
+  const key = unique();
+  assert.equal((await consumeBatchLimit(key, 299, 300, 60)).retryAfterSeconds, 60);
+  const results = await Promise.all(Array.from({ length: 20 }, () => consumeBatchLimit(key, 512, 300, 60)));
+  assert.equal(results.filter((result) => result.allowed).length, 1);
+  // 811 items at 300 a minute take 162.2 seconds.
+  const ttl = await ttlOf(key);
+  assert.ok(ttl > 160 && ttl <= 163, `ttl ${ttl}`);
+});
+
+test("frequent small batches do not keep a window open", { skip }, async () => {
+  const key = unique();
+  for (let i = 0; i < 8; i++) {
+    await consumeBatchLimit(key, 1, 300, 2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok((await ttlOf(key)) <= 1);
+});
+
+test("back-to-back full batches never average more than the limit", { skip }, async () => {
+  const key = unique();
+  // 30 items a second over about four seconds; the first batch may start at once.
+  const start = Date.now();
+  let accepted = 0;
+  while (Date.now() - start < 4_000) {
+    if ((await consumeBatchLimit(key, 50, 30, 1)).allowed) accepted += 50;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(accepted >= 100 && accepted <= 30 * 4 + 50, `accepted ${accepted}`);
+});
+
+test("a claim keeps its value until it is extended, and an expired one is not brought back", { skip }, async () => {
+  const key = unique();
+  assert.equal(await claimOnce(key, 60, "storing"), true);
+  assert.equal(await claimOnce(key, 60, "storing"), false);
+  assert.deepEqual(await getStrings([key]), ["storing"]);
+  assert.equal(await extendClaim(key, 600), true);
+  assert.deepEqual(await getStrings([key]), ["1"]);
+  assert.ok((await ttlOf(key)) > 60);
+  assert.equal(await extendClaim(unique(), 600), false);
 });

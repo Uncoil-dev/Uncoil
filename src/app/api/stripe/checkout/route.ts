@@ -27,11 +27,13 @@ export async function POST(request: Request) {
   const account = client ? await client.query(api.billing.getMyBillingAccount, {}) : null;
   const guest = !account;
   const projectId = body.projectId;
-  // The plan lands on the payer's own account, so only a project's owner can pay for the plan that covers it.
+  // The plan lands on the payer's own account, so only a project's owner can pay for the plan that covers it, and nobody
+  // pays for one that the workspace owner's plan already covers.
   if (client && account && projectId) {
     const project = await client.query(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
     if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
-    if (project.ownerId && project.ownerId !== account.ownerId) return NextResponse.json({ error: "Only the person who created this project can pay for its plan. A plan covers that person's projects." }, { status: 403 });
+    if (project.workspacePlanOwnerId && project.workspacePlanOwnerId !== account.ownerId) return NextResponse.json({ error: "The workspace owner's plan already covers this project, so you don't need to buy one. Ask them if it needs a bigger plan." }, { status: 409 });
+    if (project.ownerId && project.ownerId !== account.ownerId) return NextResponse.json({ error: "Only the person who created this project can pay for its plan. If you created the workspace, choose Team on the pricing page: it covers your teammates' projects too." }, { status: 403 });
   }
   if (account?.stripeSubscriptionId && planHeld(account.stripeSubscriptionStatus)) {
     return NextResponse.json({ error: "Manage the existing subscription in the billing portal" }, { status: 409 });

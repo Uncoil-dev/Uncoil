@@ -153,16 +153,16 @@ export function shortDate(iso: string) {
 }
 
 /**
- * A plain log of the demo run the Why section shows (order-status, run_dd4a324f4c8d). The failed
+ * A plain log of the demo run the Why section shows (order-status, run_52a40b9fcfa2). The failed
  * tool call is in there, written like every other line, and the run still ends with a reply.
  */
 export const LOG = [
   ["12:04:31.102", "order-status", "run started"],
-  ["12:04:31.593", "gpt-4.1-mini", "491 ms, 484 tokens"],
-  ["12:04:31.718", "get_customer", "125 ms, ok"],
-  ["12:04:31.787", "lookup_order", "69 ms, returned"],
-  ["12:04:33.007", "gpt-4.1", "1.22 s, 1.4K tokens"],
-  ["12:04:33.082", "order-status", "reply sent in 1.98 s"],
+  ["12:04:31.562", "claude-haiku-5-5", "460 ms, 2.2K tokens"],
+  ["12:04:31.706", "get_customer", "144 ms, ok"],
+  ["12:04:31.767", "lookup_order", "61 ms, returned"],
+  ["12:04:33.007", "gpt-6.2-sol", "1.24 s, 4.5K tokens"],
+  ["12:04:33.102", "order-status", "reply sent in 2.00 s"],
 ] as const;
 
 /** Where the project is public, with the command that installs it. Same order as ORG_PROFILES. */

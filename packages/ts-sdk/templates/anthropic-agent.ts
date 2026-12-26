@@ -9,11 +9,12 @@ const tools = traceTools({ getWeather: async (city: string) => `Sunny in ${city}
 const run = traceAgent(async () => {
   const weather = await tools.getWeather("Oslo");
   const reply = await anthropic.messages.create({
-    model: "claude-haiku-4-5",
-    max_tokens: 200,
+    model: "claude-haiku-5-5",
+    max_tokens: 2000,
     messages: [{ role: "user", content: `Say this nicely: ${weather}` }],
   });
-  console.log(reply.content);
+  // The model may think first, so print only the text blocks.
+  for (const block of reply.content) if (block.type === "text") console.log(block.text);
 }, { name: "weather-agent" });
 
 run();

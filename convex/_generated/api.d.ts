@@ -81,6 +81,7 @@ import type * as sessions from "../sessions.js";
 import type * as batchActions from "../batchActions.js";
 import type * as batchRules from "../batchRules.js";
 import type * as llmConnections from "../llmConnections.js";
+import type * as memberAudit from "../memberAudit.js";
 import type * as modelDefinitions from "../modelDefinitions.js";
 import type * as monthlySpans from "../monthlySpans.js";
 import type * as modelPricing from "../modelPricing.js";
@@ -94,6 +95,7 @@ import type * as spendMetrics from "../spendMetrics.js";
 import type * as usageNotices from "../usageNotices.js";
 import type * as userFeedback from "../userFeedback.js";
 import type * as weeklySummary from "../weeklySummary.js";
+import type * as workspacePlans from "../workspacePlans.js";
 import type * as welcomeEmail from "../welcomeEmail.js";
 
 import type {
@@ -176,6 +178,7 @@ declare const fullApi: ApiFromModules<{
   batchActions: typeof batchActions;
   batchRules: typeof batchRules;
   llmConnections: typeof llmConnections;
+  memberAudit: typeof memberAudit;
   modelDefinitions: typeof modelDefinitions;
   monthlySpans: typeof monthlySpans;
   modelPricing: typeof modelPricing;
@@ -189,6 +192,7 @@ declare const fullApi: ApiFromModules<{
   usageNotices: typeof usageNotices;
   userFeedback: typeof userFeedback;
   weeklySummary: typeof weeklySummary;
+  workspacePlans: typeof workspacePlans;
   welcomeEmail: typeof welcomeEmail;
 }>;
 

@@ -26,13 +26,38 @@ export async function membership(ctx: QueryCtx, organizationId: string, userId: 
   return rows.find((row) => row.organizationId === organizationId) ?? null;
 }
 
-/** The people who own a workspace. A role can hold several values, separated by commas. */
-export async function workspaceOwners(ctx: QueryCtx, organizationId: string) {
-  const rows = await rowsBy<Member & { userId: string }>(ctx, "member", "organizationId", organizationId);
-  return rows.filter((row) => (row.role ?? "").split(",").some((role) => role.trim() === "owner")).map((row) => row.userId);
+/** Whether a member owns the workspace. A role can hold several values, separated by commas. */
+export function isWorkspaceOwner(member: Member | null) {
+  return (member?.role ?? "").split(",").some((role) => role.trim() === "owner");
 }
 
-export type Invitation = { _id: string; organizationId: string; email: string; status: string; role?: string | null; createdAt?: number; expiresAt?: number };
+/** The people who own a workspace. */
+export async function workspaceOwners(ctx: QueryCtx, organizationId: string) {
+  const rows = await rowsBy<Member & { userId: string }>(ctx, "member", "organizationId", organizationId);
+  return rows.filter(isWorkspaceOwner).map((row) => row.userId);
+}
+
+/** The workspaces a person owns, alone or with others. */
+export async function ownedWorkspaces(ctx: QueryCtx, userId: string) {
+  const rows = await rowsBy<Member & { organizationId: string }>(ctx, "member", "userId", userId);
+  return rows.filter(isWorkspaceOwner).map((row) => row.organizationId);
+}
+
+/** A workspace's creator joins it in the request that makes it. An invited person joins later: they have to open the invitation first. */
+const CREATED_TOGETHER_MS = 10_000;
+
+/**
+ * The person who created a workspace, while they are still an owner of it; null otherwise. Someone who accepted an
+ * invitation, as an owner or not, is never the creator, and neither is a creator who left and was invited back.
+ */
+export async function workspaceCreator(ctx: QueryCtx, organizationId: string): Promise<string | null> {
+  const workspace = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "organization", where: [{ field: "_id", value: organizationId }] })) as { createdAt: number } | null;
+  if (!workspace) return null;
+  const members = await rowsBy<Member & { userId: string; createdAt: number }>(ctx, "member", "organizationId", organizationId);
+  return members.find((member) => isWorkspaceOwner(member) && member.createdAt - workspace.createdAt < CREATED_TOGETHER_MS)?.userId ?? null;
+}
+
+export type Invitation = { _id: string; organizationId: string; email: string; status: string; inviterId: string; role?: string | null; createdAt?: number; expiresAt?: number };
 
 /** All invitations to a workspace sent to an address, whatever became of them. */
 export async function invitationsTo(ctx: QueryCtx, organizationId: string, email: string) {

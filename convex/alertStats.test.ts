@@ -179,6 +179,16 @@ test("counters written live equal counters built from the stored runs, whatever 
   }
 });
 
+test("steps that arrive in one group count as they do one by one", async () => {
+  const { t, projectId, check, lastValue, stats } = await setup({ metric: "failed_steps", threshold: 0 });
+  const steps = [{ spanId: "tool", spanType: "tool_call", stepFailed: true }, { spanId: "model", spanType: "llm_call", costUnknown: true }, { spanId: "root", spanType: "error", stepFailed: true, closesRun: true }];
+  await t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret: "secret", steps: steps.map((step) => ({ ...step, projectId, runId: "a", costUsd: 0, createdAt: new Date(Date.now() - 5 * MINUTE).toISOString() })) });
+  expect(await check()).toBe(1);
+  expect(await lastValue()).toBe(1);
+  expect((await stats()).reduce((sum, minute) => sum + minute.failedRuns, 0)).toBe(1);
+  expect((await t.run((ctx) => ctx.db.query("spendDays").collect())).map((day) => day.unknownSteps)).toEqual([1]);
+});
+
 test("a step that arrives twice counts once", async () => {
   const { step, stats } = await setup();
   for (let i = 0; i < 2; i += 1) await step("a", "error", 5, { spanId: "same", costUsd: 1 });
@@ -208,13 +218,13 @@ test("failures behind thousands of newer runs fire, and stored runs are counted 
 });
 
 test("the alert names the worst runs and leaves out one that has recovered", async () => {
-  const { t, projectId, step, stats } = await setup({ metric: "failed_runs", threshold: 0 });
+  const { t, step, stats } = await setup({ metric: "failed_runs", threshold: 0 });
   await step("old", "error", 20);
   await step("saved", "error", 10);
   await step("saved", "run_end", 9);
   expect(topRunIdsAt(await stats(), "failed_runs", 60, Date.now())).toEqual(["old"]);
-  const [reading] = (await t.query(internal.alertRules.measure, { projectId, ruleIds: [(await t.run((ctx) => ctx.db.query("alertRules").first()))!._id] }));
-  expect(reading.runs).toEqual([{ runId: "old", costUsd: 0, status: "failed" }]);
+  const ruleId = (await t.run((ctx) => ctx.db.query("alertRules").first()))!._id;
+  expect(await t.query(internal.alertRules.runsBehind, { ruleId })).toEqual([{ runId: "old", costUsd: 0, status: "failed" }]);
 });
 
 test("counters older than any rule needs are deleted, and old history is not counted", async () => {

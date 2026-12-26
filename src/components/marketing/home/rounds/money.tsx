@@ -8,9 +8,9 @@ import { useCalm } from "../use-calm";
 import { Shot } from "./shot";
 import { DarkField } from "./dark-field";
 
-const TRACE = "/images/product-screens/trace-2.webp";
-const COSTS = "/images/product-screens/costs-2.webp";
-const ALERTS = "/images/product-screens/alerts-2.webp";
+const TRACE = "/images/product-screens/trace-3.webp";
+const COSTS = "/images/product-screens/costs-3.webp";
+const ALERTS = "/images/product-screens/alerts-3.webp";
 
 /**
  * Each answer as real screens, layered: a wide screen at the back and the part that answers the
@@ -18,23 +18,30 @@ const ALERTS = "/images/product-screens/alerts-2.webp";
  */
 const VIEWS: readonly ReactNode[] = [
   <div key="run" className="relative">
-    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 800 }} mark={{ x: 366, y: 84, w: 112, h: 40 }} alt="A run in the trace view: its total cost in the header and the cost of each model call under its step." className="border-2 border-[#eceae3]/25" />
+    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 800 }} mark={{ x: 360, y: 82, w: 108, h: 40 }} alt="A run in the trace view: its total cost in the header and the cost of each model call under its step." className="border-2 border-[#eceae3]/25" />
     <div className="absolute -bottom-8 -right-3 w-[68%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-right-8">
-      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 470, w: 520, h: 320 }} mark={{ x: 96, y: 512, w: 190, h: 40 }} alt="Two model calls with their cost: $0.00024 and $0.00307." />
+      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 462, w: 520, h: 320 }} mark={{ x: 170, y: 734, w: 108, h: 40 }} alt="Two model calls with their cost: $0.00023 for claude-haiku-5-5 and $0.00970 for gpt-6.2-sol." />
     </div>
   </div>,
   <div key="agents" className="relative">
-    <Shot src={COSTS} w={2000} h={1101} crop={{ x: 26, y: 110, w: 1948, h: 150 }} alt="The Costs page header: $78.97 total, $0.00659 per trace, $2.63 per day, 34.5M tokens, gpt-4.1 the biggest spender." className="border-2 border-[#eceae3]/25" />
+    <Shot src={COSTS} w={2000} h={1101} crop={{ x: 26, y: 110, w: 1948, h: 150 }} alt="The Costs page header: $503.32 total, $0.0348 per trace, $16.78 per day, 192.3M tokens, claude-sonnet-5-6 the biggest spender." className="border-2 border-[#eceae3]/25" />
     <div className="relative -mb-8 ml-auto mt-[-2%] w-[92%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">
-      <Shot src={COSTS} w={2000} h={1101} crop={{ x: 1014, y: 636, w: 960, h: 442 }} mark={{ x: 1020, y: 700, w: 948, h: 92 }} alt="Spend by agent: support-agent $45.97, order-status $11.19, onboarding-helper $1.26, refund-agent $20.55." />
+      <Shot src={COSTS} w={2000} h={1101} crop={{ x: 1014, y: 636, w: 960, h: 442 }} mark={{ x: 1020, y: 700, w: 948, h: 92 }} alt="Spend by agent: support-agent $222.35, order-status $43.63, refund-agent $200.50, onboarding-helper $36.75." />
     </div>
   </div>,
   <div key="guard" className="relative">
-    <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 160, w: 1540, h: 280 }} mark={{ x: 30, y: 382, w: 1532, h: 56 }} alt="Alert rules, including daily spend over $12 sent to a finance webhook." className="border-2 border-[#eceae3]/25" />
-    <pre className="relative -mb-8 ml-auto mt-6 w-[78%] overflow-x-auto border-2 border-[#090909] bg-[#eceae3] p-5 font-mono text-[14px] leading-7 text-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">{`traceAgent(run, {
+    <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 160, w: 1650, h: 280 }} mark={{ x: 30, y: 382, w: 1642, h: 56 }} alt="Alert rules, including daily spend over $35 sent to a finance webhook." className="border-2 border-[#eceae3]/25" />
+    <pre className="relative -mb-8 ml-auto mt-6 w-full overflow-x-auto border-2 border-[#090909] bg-[#eceae3] p-4 font-mono text-[13px] leading-7 text-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6 md:w-[78%] md:p-5 md:text-[14px]">{`traceAgent(run, {
   name: "support-agent",
-  guard: "safe", // 100 steps a run
-});`}</pre>
+`}
+      {/* On phones the comment sits on its own line, so the code fits without scrolling. */}
+      <span className="md:hidden">{`  // 100 steps a run
+`}</span>
+      {`  guard: "safe",`}
+      <span className="max-md:hidden">{` // 100 steps a run`}</span>
+      {`
+});`}
+    </pre>
   </div>,
 ];
 
@@ -84,8 +91,8 @@ export function Money() {
         <DarkField />
       </span>
       <div className="mx-auto w-full max-w-[1280px]">
-        <div className="grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
-          <ul className="grid content-start gap-2 lg:py-14">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
+          <ul className="grid grid-cols-1 content-start gap-2 lg:py-14">
             <li className="mb-6 md:mb-8">
               <h2 id="money-title" className="font-pixel text-[clamp(2.4rem,3.4vw,3.5rem)] leading-[0.9] tracking-[-0.07em] text-balance">
                 Know what it costs.
@@ -139,7 +146,7 @@ export function Money() {
             <span aria-hidden="true" className="absolute inset-0 lg:hidden" style={DOTS} />
             {/* Every answer sits in the same cell, only the open one shown, so the block keeps the
                 height of the tallest and the page below never moves as the questions step on. */}
-            <div aria-live="polite" className="relative grid w-full">
+            <div aria-live="polite" className="relative grid w-full grid-cols-1">
               {VIEWS.map((v, i) => (
                 <div key={i} aria-hidden={i !== on} className={`[grid-area:1/1] self-center ${i === on ? "" : "invisible"}`}>
                   {v}

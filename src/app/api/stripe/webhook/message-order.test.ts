@@ -2,6 +2,7 @@ import Stripe from "stripe";
 import { convexTest } from "convex-test";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import authSchema from "../../../../../convex/betterAuth/schema";
+import { api, components } from "../../../../../convex/_generated/api";
 import schema from "../../../../../convex/schema";
 
 /*
@@ -214,6 +215,37 @@ describe("Stripe messages in any order", () => {
     await deliver(created);
     expect(await account()).toMatchObject({ ownerId: "owner", planTier: "pro" });
   });
+});
+
+describe("a plan and the workspace its payer created", () => {
+  const PRO = { id: "price_pro", unit_amount: 1_900 };
+  const TEAM = { id: "price_team", unit_amount: 3_900 };
+  const priced = (price: typeof PRO) => ({ items: { data: [{ price, current_period_end: 1_900_000_000 }] } });
+
+  /** The payer has two projects, one of them in the workspace, where a teammate made a third. */
+  async function workspace() {
+    const { adapter } = components.betterAuth;
+    const add = async (model: string, data: object) => ((await t.mutation(adapter.create, { input: { model, data } as never })) as { _id: string })._id;
+    const organizationId = await add("organization", { name: "Acme", slug: "acme", createdAt: 1 });
+    await add("member", { organizationId, userId: "owner", role: "owner", createdAt: 1 });
+    await add("member", { organizationId, userId: "mate", role: "member", createdAt: 60_000 });
+    await t.run(async (ctx) => {
+      for (const userId of ["owner", "mate"]) await ctx.db.insert("projects", { name: userId, clerkOrgId: organizationId, clerkUserId: userId, ownerId: userId, apiKeyHash: userId, apiKeyStatus: "active" } as never);
+      await ctx.db.patch((await ctx.db.query("projects").first())!._id as never, { apiKeyHash: "personal", apiKeyStatus: "active" } as never);
+    });
+  }
+  /** The plan each project's incoming data is held to: the payer's personal one, their workspace one, the teammate's. */
+  const plans = () => Promise.all(["personal", "owner", "mate"].map(async (apiKeyHash) => (await t.query(api.projects.getProjectByApiKey, { apiKeyHash }))?.planTier));
+
+  const stories: [string, () => void, string[]][] = [
+    ["bought Team", () => { create("sub_1", "incomplete", undefined, TEAM); change("sub_1", { status: "active" }); }, ["team", "team", "team"]],
+    ["went from Pro to Team", () => { create("sub_1", "active", undefined, PRO); change("sub_1", priced(TEAM)); }, ["team", "team", "team"]],
+    ["went from Team to Pro", () => { create("sub_1", "active", undefined, TEAM); change("sub_1", priced(PRO)); }, ["pro", "pro", "free"]],
+    ["missed a payment and paid later", () => { create("sub_1", "active", undefined, TEAM); change("sub_1", { status: "past_due" }); change("sub_1", { status: "active" }); }, ["team", "team", "team"]],
+    ["cancelled", () => { create("sub_1", "active", undefined, TEAM); change("sub_1", { status: "canceled" }); }, ["free", "free", "free"]],
+  ];
+  test.each(stories)("someone who %s, in every order and with every message twice", (_, happens, expected) =>
+    inEveryOrder(async () => { await workspace(); happens(); }, async (order) => expect(await plans(), order).toEqual(expected)));
 });
 
 describe("AI check level messages in any order", () => {

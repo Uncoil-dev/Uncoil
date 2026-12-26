@@ -36,6 +36,13 @@ describe("quickstart key step", () => {
     expect(quickstartSteps("gateway")).toEqual(["method", "gateway", "verify"]);
   });
 
+  it("sends someone with phone agents to the Vapi and Retell guides", () => {
+    runIds.current = [];
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
+    expect(html).toContain('href="https://www.uncoil.dev/docs/vapi"');
+    expect(html).toContain('href="https://www.uncoil.dev/docs/retell"');
+  });
+
   it("puts the one-time key in the copied prompt but not on the screen or in a link", () => {
     runIds.current = [];
     const hidden = "x".repeat(24);

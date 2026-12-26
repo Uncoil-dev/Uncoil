@@ -36,4 +36,7 @@ crons.daily("prune alert counters", { hourUTC: 3, minuteUTC: 45 }, internal.aler
 // Adds up alert events of projects whose rules are paused or deleted. Daily 04:00 UTC.
 crons.daily("fold alert events", { hourUTC: 4, minuteUTC: 0 }, internal.alertStats.foldAll, {});
 
+// Puts each paying workspace owner's plan on the workspace's projects, and takes it off where it no longer applies. Daily 02:30 UTC.
+crons.daily("refresh workspace plans", { hourUTC: 2, minuteUTC: 30 }, internal.workspacePlans.refreshAll, { from: "accounts", cursor: null });
+
 export default crons;

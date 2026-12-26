@@ -85,14 +85,45 @@ test("a self-hosted copy has no plan limits, stores no paid plan, and keeps comp
   });
 });
 
+test("a workspace on a self-hosted copy has no seat limit before its first project", async () => {
+  use(COPY);
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const create = async (model: string, data: Record<string, unknown>) =>
+    ((await t.mutation(components.betterAuth.adapter.create, { input: { model, data } as never })) as { _id: string })._id;
+  const organizationId = await create("organization", { name: "Acme", slug: "acme", createdAt: 1 });
+  await create("member", { organizationId, userId: "boss", role: "owner", createdAt: 1 });
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId })).toBeNull();
+  use({ SITE_URL: "https://eu.cloud.uncoil.dev" });
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId })).toBe(2);
+});
+
 test.each([
-  ["the cloud deletes by plan", { ...COPY, UNCOIL_SELF_HOSTED: undefined, SITE_URL: "https://eu.cloud.uncoil.dev" }, "free"],
-  ["a copy that lost its switch keeps all history", { ...COPY, UNCOIL_SELF_HOSTED: undefined }, "self-hosted"],
-  ["a copy with a mistyped switch keeps all history", { ...COPY, UNCOIL_SELF_HOSTED: "True" }, "self-hosted"],
-])("daily clean-up: %s, and a project's own window stays", async (_name, env, planTier) => {
+  ["the cloud deletes by plan", { ...COPY, UNCOIL_SELF_HOSTED: undefined, SITE_URL: "https://eu.cloud.uncoil.dev" }, "free", 0],
+  ["a copy that lost its switch keeps all history", { ...COPY, UNCOIL_SELF_HOSTED: undefined }, "self-hosted", 1],
+  ["a copy with a mistyped switch keeps all history", { ...COPY, UNCOIL_SELF_HOSTED: "True" }, "self-hosted", 1],
+])("daily clean-up: %s, and a project's own window stays", async (_name, env, planTier, kept) => {
   use({ ...env, UNCOIL_RETENTION_SECRET: "job" });
   const t = convexTest(schema, modules);
-  await t.run((ctx) => ctx.db.insert("projects", { name: "P", clerkOrgId: "o", clerkUserId: "u", retentionDays: 14 }));
+  const DAY = 86_400_000;
+  const now = Date.now();
+  // Free keeps 30 days, so the 60 days old records here go only when the plan decides. The 90 days are the project's own window for experiments.
+  const projectId = await t.run(async (ctx) => {
+    await ctx.db.insert("projects", { name: "P", clerkOrgId: "o", clerkUserId: "u", retentionDays: 14 });
+    const id = await ctx.db.insert("projects", { name: "Q", clerkOrgId: "o", clerkUserId: "u", experimentRetentionDays: 90 });
+    const old = new Date(now - 60 * DAY).toISOString();
+    await ctx.db.insert("agentRuns", { projectId: id, runId: "old", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: old, createdAt: old });
+    const datasetId = await ctx.db.insert("datasets", { projectId: id, name: "d", createdBy: "u", createdAt: 1, updatedAt: 1 });
+    await ctx.db.insert("experiments", { projectId: id, datasetId, name: "e", status: "completed", createdBy: "u", createdAt: now - 60 * DAY });
+    return id;
+  });
   const { projects } = await t.query(api.retention.listProjectsForRetention, { jobSecret: "job" });
-  expect(projects).toMatchObject([{ planTier, retentionDays: 14 }]);
+  expect(projects).toMatchObject([{ planTier, retentionDays: 14 }, { planTier }]);
+
+  // The job can have listed the project under other settings, so what it asks for is not enough to delete.
+  const asked = { projectId, olderThan: now - 30 * DAY, jobSecret: "job" };
+  await t.mutation(api.retention.purgeProjectData, asked);
+  await t.mutation(api.retention.purgeExperiments, asked);
+  const left = await t.run(async (ctx) => [(await ctx.db.query("agentRuns").collect()).length, (await ctx.db.query("experiments").collect()).length]);
+  expect(left).toEqual([kept, kept]);
 });

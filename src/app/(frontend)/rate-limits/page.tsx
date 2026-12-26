@@ -37,7 +37,7 @@ const steps = [
 
 const faqs = [
   { q: "Am I billed if I go over?", a: `No. Uncoil never bills for extra use. Pro and Team get a ${Math.round(PAID_GRACE * 100)}% buffer past the included spans, then new data is refused until the month resets or you upgrade.` },
-  { q: "When do the counters reset?", a: "Per-minute counters clear within a minute. Daily counts reset at midnight UTC and monthly counts on the first day of each UTC month." },
+  { q: "When do the counters reset?", a: "Per-minute counters clear within a minute. An OpenTelemetry batch that starts below the limit is saved whole, even when it goes past it; the counter then takes as much longer to clear as the extra spans need, for example 103 seconds after 512 spans on Free. Daily counts reset at midnight UTC and monthly counts on the first day of each UTC month." },
   { q: "How do I stay under the per-minute limit?", a: "Send fewer, bigger calls: OpenTelemetry takes up to 1,000 spans per request, though each span still counts. Or lower the volume with sampleRate (sample_rate in Python), for example 0.2 keeps one run in five." },
   { q: "Are limits per key or per project?", a: "Per project. Every key of a project shares the same counters, so making more keys does not raise a limit." },
   { q: "What if Team is still too small?", a: "Write to us through the contact page with your volume, and we will tell you straight what we can do today." },

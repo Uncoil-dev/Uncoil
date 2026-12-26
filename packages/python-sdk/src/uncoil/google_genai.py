@@ -182,6 +182,20 @@ class _GoogleProxy:
         return value
 
 
+def _can_record(provider_client):
+    try:
+        return (hasattr(getattr(provider_client, "models", None), "generate_content")
+                or hasattr(getattr(getattr(provider_client, "aio", None), "models", None), "generate_content"))
+    except Exception: return True  # a client that cannot be inspected yet may still work later
+
+
 def wrap_google_genai(provider_client: Any, **options: Any) -> Any:
     """Wrap a `google.genai.Client`: `client.models` and `client.aio.models` record generate_content and generate_content_stream. Calls through `client.chats` are not recorded, and a warning says so."""
-    return provider_client if isinstance(provider_client, _GoogleProxy) else _GoogleProxy(provider_client, options)
+    if isinstance(provider_client, _GoogleProxy): return provider_client
+    if not _can_record(provider_client):
+        try:
+            warnings.warn("uncoil.wrap_google_genai() records nothing for this object: it needs a google.genai.Client. "
+                          "The older google-generativeai package (genai.GenerativeModel) is not supported. Move to google-genai, "
+                          "or put each call in uncoil.span(\"gemini\", type=\"llm\") and set model, input_tokens and output_tokens.", stacklevel=2)
+        except Warning: pass  # an app that turns warnings into errors must keep working after an update
+    return _GoogleProxy(provider_client, options)

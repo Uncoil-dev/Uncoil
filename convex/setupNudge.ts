@@ -1,5 +1,5 @@
 import { internal } from "./_generated/api";
-import { ownerEmail } from "./ownerEmail";
+import { ownerEmail, projectContact } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
@@ -100,7 +100,7 @@ export const due = internalQuery({
       if (now - project._creationTime > NUDGE_MAX_AGE_MS + HOUR) break;
       const createdAt = project.createdAt ?? project._creationTime;
       if (now - createdAt > NUDGE_MAX_AGE_MS) continue;
-      const ownerId = project.ownerId ?? project.clerkUserId;
+      const ownerId = await projectContact(ctx, project);
       if (!ownerId || isInternalProject(project)) continue;
       // A few setup checks are normal. Twenty in a row are read as a run, so one project can never make this job read without end.
       const runs = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id)).take(20);

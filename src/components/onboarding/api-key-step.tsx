@@ -43,6 +43,20 @@ export function ApiKeyStep() {
     [apiKey, region.id, projectId],
   );
 
+  /** Saved once it was copied or downloaded: "Continue setup" then skips this page. */
+  function markSaved() {
+    window.sessionStorage.setItem(API_KEY_COPIED_STORAGE_KEY, "true");
+    publishOnboardingDraft({ keyCopied: true });
+  }
+
+  /** A copy by hand, such as Ctrl+C after the browser blocked the button. Part of the key does not count. */
+  function onManualCopy() {
+    if (!window.getSelection()?.toString().includes(apiKey)) return;
+    setCopyBlocked(false);
+    setCopied(true);
+    markSaved();
+  }
+
   async function copyKey() {
     if (!apiKey) return;
     if (!(await copyText(apiKey))) {
@@ -59,9 +73,8 @@ export function ApiKeyStep() {
     if (isPostHogConfigured) {
       captureAnalytics("api_key_copied", { issuance_flow: "onboarding" });
     }
-    window.sessionStorage.setItem(API_KEY_COPIED_STORAGE_KEY, "true");
     setCopied(true);
-    publishOnboardingDraft({ keyCopied: true });
+    markSaved();
   }
 
   function downloadEnv() {
@@ -73,6 +86,7 @@ export function ApiKeyStep() {
     anchor.download = ".env";
     anchor.click();
     URL.revokeObjectURL(url);
+    markSaved();
   }
 
   const guidance = (
@@ -89,7 +103,7 @@ export function ApiKeyStep() {
         </div>
       ) : apiKey ? (
         <>
-          <div className="relative border border-[#262C35] bg-[#0B0D10] p-5 pt-8 font-mono text-sm text-[#E6E9EE]">
+          <div onCopy={onManualCopy} className="relative border border-[#262C35] bg-[#0B0D10] p-5 pt-8 font-mono text-sm text-[#E6E9EE]">
             <span className="absolute right-3 top-3 font-mono text-[9px] uppercase tracking-[0.14em] text-[#f4d44d]">shown once</span>
             <code ref={keyRef} className="block break-all">{apiKey}</code>
           </div>

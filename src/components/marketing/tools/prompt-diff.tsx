@@ -22,7 +22,7 @@ const ruleLabel: Record<RuleChange["kind"], { badge: string; tone: "problem" | "
 export function PromptDiff() {
   const [before, setBefore] = useState("");
   const [after, setAfter] = useState("");
-  const [modelId, setModelId] = useState("gpt-5.4-mini");
+  const [modelId, setModelId] = useState("claude-sonnet-5-6");
   const [reply, setReply] = useState(300);
   const [calls, setCalls] = useState(100_000);
   const { tokenizer, status } = useTokenizer();

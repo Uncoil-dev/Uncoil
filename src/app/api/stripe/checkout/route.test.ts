@@ -102,9 +102,17 @@ describe("POST /api/stripe/checkout", () => {
   });
 
   it("refuses a signed-in admin paying from a project someone else created", async () => {
-    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else" });
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else", workspacePlanOwnerId: null });
     const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(res.status).toBe(403);
+    expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("does not sell a teammate a plan for a project the workspace owner's plan covers", async () => {
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "user_1", workspacePlanOwnerId: "boss" });
+    const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/already covers this project/);
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 

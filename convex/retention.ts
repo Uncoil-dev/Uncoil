@@ -89,7 +89,7 @@ export const purgeProjectData = mutation({
     if (!jobAuthorized && !(identity && canAdminProject(project, identity))) throw new Error("Project administrator access required");
 
     const now = Date.now();
-    const olderThan = jobAuthorized ? currentCutoff(effectiveRetentionDays(historyPlanTier(project, now), project.retentionDays), requested, now) : requested;
+    const olderThan = jobAuthorized ? currentCutoff(effectiveRetentionDays(historyPlan(project, now), project.retentionDays), requested, now) : requested;
     if (olderThan === null) return { deleted: 0, hasMore: false };
 
     // Each table is read oldest-first through an index on its age field and bounded by the cutoff, so a full
@@ -161,7 +161,7 @@ export const purgeExperiments = mutation({
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
     const now = Date.now();
     const project = await ctx.db.get(projectId);
-    const olderThan = project && currentCutoff(effectiveExperimentRetentionDays(historyPlanTier(project, now), project.experimentRetentionDays), requested, now);
+    const olderThan = project && currentCutoff(effectiveExperimentRetentionDays(historyPlan(project, now), project.experimentRetentionDays), requested, now);
     if (olderThan === null) return { deleted: 0, hasMore: false };
     const old = await ctx.db
       .query("experiments")

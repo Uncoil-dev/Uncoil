@@ -137,7 +137,8 @@ export async function workspaceTiers(ctx: QueryCtx, organizationId: string) {
   const owners = await workspaceOwners(ctx, organizationId);
   const accounts = (await Promise.all(owners.map((owner) => billingAccountFor(ctx, owner)))).filter((account) => account !== null);
   const now = Date.now();
-  return [...projects, ...accounts].map((row) => effectivePlanTier(row.planTier, row.pastDueSince, now));
+  // An owner without an account has the plan everyone starts with, which on a self-hosted copy has no limits.
+  return [effectivePlanTier(undefined, undefined, now), ...[...projects, ...accounts].map((row) => effectivePlanTier(row.planTier, row.pastDueSince, now))];
 }
 
 /** The person's account, made on first use. */

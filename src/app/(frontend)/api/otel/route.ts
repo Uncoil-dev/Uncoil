@@ -40,7 +40,7 @@ const PENDING_SPAN_TTL_SECONDS = 60;
 /** How long a voice call is remembered after its last export with a model request. */
 const VOICE_CALL_TTL_SECONDS = 2 * 60 * 60;
 /**
- * Tracers whose steps are kept without text. Each sends a whole run by itself and reports every model call once, so the
+ * Tracers whose model calls are kept without text. Each sends a whole run by itself and reports every model call once, so the
  * tokens can be added up. Other tracers can report a call that a second one reports too, which would count it twice.
  */
 const COUNTED_ONCE_SCOPES = new Set(["jas"]);
@@ -654,13 +654,16 @@ async function handlePost(request: NextRequest) {
         const attrs = mapSpanAttributes(otelSpan.attributes);
         const operation = getAttr(otelSpan.attributes, "gen_ai.operation.name");
         const countedOnce = COUNTED_ONCE_SCOPES.has(scopeSpans.scope?.name ?? "") && Boolean(operation);
-        if (countedOnce) {
-          if (operation === "execute_tool") attrs.spanType ??= "tool_call";
+        // A tool call has no tokens, and an agent step without text is stored without its own, so keeping them never adds to a run's cost.
+        const isToolOrAgent = operation === "execute_tool" || operation === "invoke_agent";
+        if (operation === "execute_tool") {
+          attrs.spanType ??= "tool_call";
           attrs.input ??= getAttr(otelSpan.attributes, "gen_ai.tool.call.arguments");
           attrs.output ??= getAttr(otelSpan.attributes, "gen_ai.tool.call.result");
+        }
+        if (countedOnce) {
           const cacheWrite = Number(getAttr(otelSpan.attributes, "gen_ai.usage.cache_write.input_tokens"));
           if (cacheWrite > 0) attrs.metadata.cacheWriteTokens ??= cacheWrite;
-          if (!attrs.input && !attrs.output) attrs.metadata.contentRecorded = false;
         }
         // Run status is read from spanType alone, so a failed span (status code 2) is sent
         // as "error" and its original type is kept in metadata.
@@ -681,10 +684,11 @@ async function handlePost(request: NextRequest) {
         // A root span (no parent) closes its trace, so it is kept even when empty and
         // sent as run_end, or error when it failed, so the run stops showing as running.
         const isRootSpan = !otelSpan.parentSpanId;
-        // Other empty child spans are skipped, except the model, tool and agent steps of a voice call: LiveKit can leave the
-        // words out, and a missing step breaks the nesting under it.
+        // Other empty child spans are skipped, except tool calls, agents, and the model steps of a voice call: LiveKit can leave
+        // the words out. A missing step breaks the nesting under it.
         const isVoiceStep = voiceCalls.has(otelSpan.traceId) && Boolean(attrs.spanType || attrs.toolName || attrs.modelId || operation);
-        if (!input && !output && !isRootSpan && !isVoiceStep && !countedOnce) continue;
+        if (!input && !output && !isRootSpan && !isVoiceStep && !countedOnce && !isToolOrAgent) continue;
+        if (!input && !output && !isVoiceStep && (countedOnce || isToolOrAgent)) attrs.metadata.contentRecorded = false;
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
@@ -693,7 +697,7 @@ async function handlePost(request: NextRequest) {
         const closesRun = isRootSpan && !isErrorSpan && ownRunId === undefined;
 
         // An agent step reports the usage of the model calls inside it, so one kept without content adds no tokens or cost of its own.
-        const repeatsChildUsage = !input && !output && !isRootSpan && (attrs.spanType === "internal" || operation === "invoke_agent");
+        const repeatsChildUsage = !input && !output && !isRootSpan && (attrs.spanType === "internal" || (isToolOrAgent && !countedOnce));
         const inputTokens = repeatsChildUsage ? 0 : attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         // In a voice call only a model request may look like one, so the turns and checks around it have none. A failed one gives its name to the failure.

@@ -1,5 +1,6 @@
+import { lastKeyUse } from "./projectApiKeys";
 import { inboxRows } from "../src/lib/browser-lead";
-import { query } from "./_generated/server";
+import { query } from "./functions";
 import { components } from "./_generated/api";
 import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
 import { attentionItems, followUpLists } from "./adminAttention";
@@ -72,7 +73,7 @@ export const overview = query({
       plan: projectPlanTier(p, Date.now()),
       subscription: p.stripeSubscriptionStatus ?? null,
       hasApiKey: p.apiKeyStatus === "active",
-      lastKeyUseAt: p.apiKeyLastUsedAt ?? null,
+      lastKeyUseAt: lastKeyUse(p),
       createdAt: p.createdAt ?? p._creationTime,
       minutesToFirstTrace: minutesToFirstTrace(p.createdAt ?? p._creationTime, firstRunAt.get(p._id)),
       periodEnd: p.subscriptionCurrentPeriodEnd ?? null,

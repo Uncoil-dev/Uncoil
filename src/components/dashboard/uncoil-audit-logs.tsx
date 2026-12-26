@@ -21,7 +21,7 @@ export function AuditEmptyState({ onOpenTab }: { onOpenTab?: ((tab: string) => v
   return (
     <div data-testid="audit-empty">
       <h3 className="font-pixel text-4xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Audit log</h3>
-      <p className="mt-2 max-w-2xl text-sm text-[#8B93A1]">Records who added or removed model connections, saved model prices, defined or changed scores, and ran batch actions on runs.</p>
+      <p className="mt-2 max-w-2xl text-sm text-[#8B93A1]">Records who joined, left or got another role in the workspace, and who changed API keys, project settings, alert rules, cost budgets, cost caps, the stop switch, model connections, model prices and scores, or ran batch actions on runs.</p>
       <div className="mt-6 grid border border-[#262C35] bg-[#0E1115] lg:grid-cols-2">
         <div className="flex flex-col gap-3 p-6 lg:border-r lg:border-[#1F242C]">
           <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#E6E9EE]">Nothing logged yet</p>
@@ -52,6 +52,9 @@ export function AuditEmptyState({ onOpenTab }: { onOpenTab?: ((tab: string) => v
   );
 }
 
+/** Changes with no signed-in person behind them. */
+const ACTOR_NAMES: Record<string, string> = { api_key: "API key", unknown: "Not known" };
+
 export function AuditLogTable({ logs }: { logs: { _id: string; action: string; resource: string; summary: string; actorId: string; actorEmail?: string; createdAt: number }[] }) {
   return (
     <section className="border border-[#262C35] bg-[#0E1115]">
@@ -61,7 +64,7 @@ export function AuditLogTable({ logs }: { logs: { _id: string; action: string; r
       {logs.map((log) => (
         <div key={log._id} className={`grid ${COLUMNS} items-center border-b border-[#1F242C] px-4 py-4 last:border-b-0`}>
           <div><p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#8B93A1]">{log.action} · {log.resource}</p><p className="mt-1 text-sm text-[#E6E9EE]">{log.summary}</p></div>
-          <span className="truncate font-mono text-[10px] text-[#8B93A1]">{log.actorEmail || log.actorId}</span>
+          <span className="truncate font-mono text-[10px] text-[#8B93A1]">{log.actorEmail || ACTOR_NAMES[log.actorId] || log.actorId}</span>
           <time className="font-mono text-[10px] text-[#8B93A1]" dateTime={new Date(log.createdAt).toISOString()}>{new Date(log.createdAt).toLocaleString()}</time>
         </div>
       ))}

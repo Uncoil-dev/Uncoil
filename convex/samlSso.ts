@@ -1,9 +1,11 @@
 import { ConvexError, v } from "convex/values";
-import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import { components, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { seatRefusal } from "./billing";
-import { currentUser, membership, ownInvitations } from "./domainJoin";
+import { workspaceTiers } from "./billingAccounts";
+import { addMember, currentUser, ownInvitations } from "./domainJoin";
+import { membership } from "./membership";
 import { requireServer } from "./serverAuth";
 import { emailDomain } from "../src/lib/email-domains";
 import { hashLoginCode } from "../src/lib/login-code-hash";
@@ -20,8 +22,7 @@ async function connectionFor(ctx: QueryCtx, organizationId: string) {
 }
 
 async function planAllows(ctx: QueryCtx, organizationId: string) {
-  const projects = await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).take(200);
-  return allowsCompanySignIn(projects.map((project) => project.planTier));
+  return allowsCompanySignIn(await workspaceTiers(ctx, organizationId));
 }
 
 /** A connection that may sign people in right now: turned on, its domain proven in DNS, and the workspace on Team or Enterprise. */
@@ -215,12 +216,13 @@ async function takeLinkIntent(ctx: MutationCtx, tokenHash: string | undefined) {
   return intent && intent.expiresAt > Date.now() ? intent : null;
 }
 
-type LoginResult = { userId: string; organizationId: string } | { error: "expired" | "link_needed" | "workspace_full" };
+type LoginResult = { userId: string; organizationId: string } | { error: "expired" | "link_needed" | "removed" | "workspace_full" };
 
 /**
  * Uses up a one-time code and decides whose account it signs in to. An existing account is only used when it signed in
  * with this company sign-in before, or when its owner, signed in, asked to link it from this same browser. That stops
- * a workspace's identity provider from taking over accounts that people made on their own.
+ * a workspace's identity provider from taking over accounts that people made on their own. Linking takes a membership,
+ * so a known person who is not in the workspace was in it before, and only a new invitation lets them back in.
  */
 export const completeLogin = internalMutation({
   args: { codeHash: v.string(), browserHash: v.optional(v.string()), sessionUserId: v.optional(v.string()), linkTokenHash: v.optional(v.string()) },
@@ -240,10 +242,13 @@ export const completeLogin = internalMutation({
     const linked = (await ctx.runQuery(adapter.findOne, {
       model: "account", where: [{ field: "accountId", value: code.nameId }, { field: "providerId", value: providerId }],
     })) as { userId: string } | null;
+    const refused = async (id: string) => !invitations.length && !(await membership(ctx, organizationId, id));
     let userId = linked?.userId ?? null;
+    if (userId && (await refused(userId))) return { error: "removed" };
     if (!userId) {
       const existing = (await ctx.runQuery(adapter.findOne, { model: "user", where: [{ field: "email", value: code.email }] })) as { _id: string } | null;
       if (existing && !(intent && intent.userId === existing._id && intent.userId === sessionUserId && intent.organizationId === organizationId)) return { error: "link_needed" };
+      if (existing && (await refused(existing._id))) return { error: "removed" };
       if (!existing && (await seatRefusal(ctx, organizationId, invitations.length))) return { error: "workspace_full" };
       userId = existing?._id ?? ((await ctx.runMutation(adapter.create, {
         input: { model: "user", data: { name: code.name, email: code.email, emailVerified: true, createdAt: now, updatedAt: now } },
@@ -252,11 +257,7 @@ export const completeLogin = internalMutation({
     }
     if (!(await membership(ctx, organizationId, userId))) {
       if (await seatRefusal(ctx, organizationId, invitations.length)) return { error: "workspace_full" };
-      await ctx.runMutation(adapter.create, { input: { model: "member", data: { organizationId, userId, role: "member", createdAt: now } } });
-      // Their own open invitations are used up by this seat.
-      for (const invite of invitations) {
-        await ctx.runMutation(adapter.updateOne, { input: { model: "invitation", where: [{ field: "_id", value: invite._id }], update: { status: "accepted" } } });
-      }
+      await addMember(ctx, organizationId, userId, invitations);
     }
     return { userId, organizationId };
   },

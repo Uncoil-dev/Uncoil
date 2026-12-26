@@ -32,9 +32,14 @@ test("skips projects with a run, a previous nudge, or an unsubscribed owner", ()
   expect(selectNudgeDue(projects, now).map((p) => p.id)).toEqual(["optedIn", "unknown"]);
 });
 
-test("the email points at the checklist and the test trace command, with no tracking", () => {
+test("the email asks for a real agent run, says a setup check does not count, and has no tracking", () => {
   const email = setupNudgeEmail([{ name: "Demo <agent>", projectId: "abc123" }]);
-  expect(email.text).toContain("npx @uncoil.dev/sdk test-trace");
+  for (const body of [email.text, email.html]) {
+    expect(body).toContain("npx @uncoil.dev/sdk doctor");
+    expect(body).toContain("uncoil doctor");
+    expect(body).toContain("Run your agent once");
+    expect(body).toContain("does not count");
+  }
   expect(email.text).toContain("/docs/troubleshooting");
   expect(email.html).toContain("Demo &lt;agent&gt;");
   expect(email.html).not.toMatch(/<img/i);
@@ -74,6 +79,24 @@ test("due picks only quiet, unnudged projects in the window, and a claim works o
   expect(await t.mutation(internal.setupNudge.claim, { projectId: quiet, now })).toBe(true);
   expect(await t.mutation(internal.setupNudge.claim, { projectId: quiet, now })).toBe(false);
   expect(await t.query(internal.setupNudge.due, { now })).toEqual([]);
+});
+
+test("setup checks and test traces do not cancel the reminder, a run from the agent does", async () => {
+  const now = Date.now();
+  const t = convexTest(schema, modules);
+  const mk = async (name: string, runIds: string[]) => {
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name, ownerId: `o-${name}`, createdAt: now - 30 * HOUR }));
+    for (const [index, runId] of runIds.entries()) {
+      const at = new Date(now - (20 - index) * HOUR).toISOString();
+      await t.run((ctx) => ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: at, createdAt: at, projectId }));
+    }
+  };
+  await mk("checked", ["doctor_1", "doctor_2"]);
+  await mk("tested", ["test_trace_1"]);
+  await mk("onboarded", ["onboarding-1"]);
+  await mk("busy", Array.from({ length: 20 }, (_, index) => `doctor_${index}`));
+  await mk("real", ["doctor_3", "test_trace_2", "run_1"]);
+  expect((await t.query(internal.setupNudge.due, { now })).map((item) => item.name).sort()).toEqual(["checked", "onboarded", "tested"]);
 });
 
 test("an owner who unsubscribed through a signed link is never selected", async () => {

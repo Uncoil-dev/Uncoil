@@ -30,6 +30,13 @@ describe("setup snippets", () => {
     }
   });
 
+  it("pass a cost function wherever they set a cost limit, because the limit counts only what it returns", () => {
+    for (const [slug, snippet] of Object.entries(snippets)) {
+      if (/maxCost\w*:/.test(snippet.ts)) expect(snippet.ts, `${slug} typescript`).toContain("calculateCost");
+      if (/max_cost\w*=/.test(snippet.py ?? "")) expect(snippet.py, `${slug} python`).toContain("calculate_cost");
+    }
+  });
+
   it("offers Python for every snippet", () => {
     for (const [slug, snippet] of Object.entries(snippets)) {
       expect(snippet.py, slug).toBeTruthy();

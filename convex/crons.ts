@@ -15,6 +15,9 @@ crons.hourly("weekly summary", { minuteUTC: 0 }, internal.weeklySummary.sendAll,
 // Emails Free project owners once a month when they pass 80% of the monthly spans.
 crons.interval("usage notices", { hours: 6 }, internal.usageNotices.checkAll, {});
 
+// Emails people whose plan payment failed, once per failure.
+crons.interval("late payment emails", { minutes: 15 }, internal.latePayment.emailAll, {});
+
 // One setup reminder to owners whose project got no trace in its first day. Daily, 10:00 UTC.
 crons.daily("setup nudges", { hourUTC: 10, minuteUTC: 0 }, internal.setupNudge.sendAll, {});
 

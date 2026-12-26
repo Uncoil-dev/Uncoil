@@ -1,5 +1,6 @@
 import { currentTraceContext } from "../index";
 import { GuardStopError } from "../guard";
+import { lastText, openChainSteps } from "./langchain-context";
 import {
   observation,
   type Observation,
@@ -41,23 +42,23 @@ export class UncoilLangGraphHandler {
     const ancestor = parent ? this.runs.get(parent) : undefined;
     const context = currentTraceContext();
     const outer = !ancestor && context?.runId && context.runId !== "unknown" ? context : undefined;
-    this.runs.set(
-      id,
-      observation("langgraph", model, input, this.options, {
-        runId: ancestor?.runId ?? outer?.runId ?? id,
-        parentSpanId: ancestor?.id ?? outer?.spanId,
-        spanId: id,
-        root: !ancestor && !outer,
-        type,
-        name,
-      }),
-    );
+    const step = observation("langgraph", model, input, this.options, {
+      runId: ancestor?.runId ?? outer?.runId ?? id,
+      parentSpanId: ancestor?.id ?? outer?.spanId,
+      spanId: id,
+      root: !ancestor && !outer,
+      type,
+      name,
+    });
+    this.runs.set(id, step);
+    openChainSteps.set(id, { runId: step.runId, spanId: step.id, traceName: step.data.traceName, client: this.options.client ?? context?.client, ...(type === "llm_call" ? { asked: lastText(input) } : {}) });
   }
   private end(id: string, output?: unknown, error?: unknown) {
     const run = this.runs.get(id);
     if (!run) return;
     run.finish(output, error);
     this.runs.delete(id);
+    openChainSteps.delete(id);
   }
   handleChainStart(
     chain: any,
@@ -100,8 +101,10 @@ export class UncoilLangGraphHandler {
       parent,
     );
   }
-  handleToolEnd(output: unknown, id: string) {
-    this.end(id, output);
+  handleToolEnd(output: any, id: string) {
+    // A tool called by a model returns a ToolMessage; its content is the result, unless it also carries an error or an artifact.
+    const onlyContent = output?.lc_serializable && output.tool_call_id && output.status !== "error" && output.artifact === undefined;
+    this.end(id, onlyContent ? output.content : output);
   }
   handleToolError(error: unknown, id: string) {
     this.end(id, undefined, error);
@@ -152,7 +155,8 @@ export class UncoilLangGraphHandler {
     parent?: string,
     extra?: any,
   ) {
-    this.handleLLMStart(llm, messages, id, parent, extra);
+    // LangChain passes a list of conversations, and a normal call has one.
+    this.handleLLMStart(llm, Array.isArray(messages) && messages.length === 1 ? messages[0] : messages, id, parent, extra);
   }
   handleLLMNewToken(_token: string, _idx: unknown, id: string) {
     this.runs.get(id)?.token();
@@ -163,18 +167,28 @@ export class UncoilLangGraphHandler {
     // Streaming providers can report an empty tokenUsage object; use the first source that has counts.
     const hasCounts = (u?: Record<string, unknown>) =>
       u && (u.input_tokens ?? u.promptTokens) !== undefined;
+    // usage_metadata comes first: tokenUsage has no cached token counts.
     const usage = [
-      output?.llmOutput?.tokenUsage,
       generation?.message?.usage_metadata,
+      output?.llmOutput?.tokenUsage,
     ].find(hasCounts);
     if (usage)
       // Keep the whole usage object (total_tokens, input_token_details.cache_read, ...) in metadata.
       run?.usage({
+        ...output?.llmOutput?.tokenUsage,
         ...usage,
         input_tokens: usage.input_tokens ?? usage.promptTokens,
         output_tokens: usage.output_tokens ?? usage.completionTokens,
       });
-    this.end(id, output);
+    const details = generation?.message?.response_metadata;
+    const finishReason = details?.finish_reason ?? details?.stop_reason ?? generation?.generationInfo?.finish_reason;
+    if (run && typeof finishReason === "string") {
+      run.data.metadata = { ...run.data.metadata, finishReason };
+      if (/^(length|max_tokens|max_output_tokens)$/.test(finishReason)) run.data.tags = [...(run.data.tags ?? []), "truncated"];
+    }
+    // The shape of an OpenAI reply, which the trace viewer shows as chat. The usage is recorded above.
+    const replies = output?.generations?.[0]?.filter((reply: any) => reply?.message?.content !== undefined);
+    this.end(id, replies?.length ? replies.map(({ message }: any) => ({ message })) : output);
   }
   handleLLMError(error: unknown, id: string) {
     this.end(id, undefined, error);

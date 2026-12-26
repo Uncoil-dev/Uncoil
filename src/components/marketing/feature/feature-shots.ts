@@ -41,7 +41,7 @@ export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
     ...COSTS,
     line: "The cost page of a sample support agent over 30 days.",
     notes: [
-      ["Pick the days it jumped", "Spend per day for 7, 30 or 90 days, with the peak marked.", [COST_DAY]],
+      ["Pick the days it jumped", "Spend per day for the range you pick, split by model.", [COST_DAY]],
       ["Rank what cost most", "Calls, tokens and spend for each model, biggest first.", [BY_MODEL]],
       ["Find who spends it", "Spend per agent and per run, so a costly agent stands out.", [{ x: 612, y: 332, w: 580, h: 266 }]],
     ],
@@ -55,7 +55,7 @@ export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
     notes: [
       ["See the jump", "Error rate and failed runs over time, failures stacked on top.", [{ x: 153, y: 10, w: 135, h: 73 }, { x: 16, y: 118, w: 952, h: 101 }]],
       ["Errors, grouped", "Alike errors fold into one group, with the runs and users it hit and the release it started in.", [{ x: 16, y: 300, w: 952, h: 113 }]],
-      ["A likely fix", "Each group carries a likely fix, and one button asks why runs are failing.", [{ x: 29, y: 272, w: 126, h: 22 }, { x: 75, y: 362, w: 670, h: 44 }]],
+      ["A likely fix", "Common errors carry a likely fix, and one button asks why runs are failing.", [{ x: 29, y: 272, w: 126, h: 22 }, { x: 75, y: 362, w: 670, h: 44 }]],
     ],
   },
   "runtime-control": {
@@ -64,8 +64,8 @@ export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
     ...COSTS,
     line: "Before you set a limit, read what normal spend looks like.",
     notes: [
-      ["Price one run", "Cost per run and per day: the numbers your ceilings are set against.", [{ x: 252, y: 16, w: 469, h: 87 }]],
-      ["Measure a normal day", "Daily spend and its peak show where a daily ceiling would sit.", [COST_DAY]],
+      ["Price one run", "Cost per run and per day: the numbers to set your cap against.", [{ x: 252, y: 16, w: 469, h: 87 }]],
+      ["Measure a normal day", "Daily spend and its peak show what is usual and what is not.", [COST_DAY]],
       ["Pick the fallback order", "Spend per model shows which cheaper model to fall back to.", [BY_MODEL]],
     ],
   },

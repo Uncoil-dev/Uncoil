@@ -73,4 +73,17 @@ describe("wrapGoogleGenAI", () => {
     await (ai as any).models.generateContent({ model: "m", contents: "private" });
     expect(llm()[0]).toMatchObject({ input: "[not captured]", output: "[not captured]" });
   });
+
+  it("says once that chats are not recorded, and returns them unchanged", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const raw = { ...fakeClient({ generateContent: async () => reply([{ text: "hi" }]) }), chats: { create: () => "chat" } };
+    const ai: any = wrapGoogleGenAI(raw, { client: new UncoilClient({ apiKey: "test-key" }) });
+    const said = () => warn.mock.calls.filter(([text]) => String(text).includes("ai.chats of a wrapped Gemini client are not recorded"));
+    await ai.models.generateContent({ model: "m", contents: "x" });
+    expect(said()).toHaveLength(0);
+    expect(ai.chats).toBe(raw.chats);
+    expect(ai.chats.create()).toBe("chat");
+    expect(said()).toHaveLength(1);
+    warn.mockRestore();
+  });
 });

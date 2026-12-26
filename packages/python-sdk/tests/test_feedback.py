@@ -16,8 +16,8 @@ def posts(monkeypatch):
     return sent
 
 
-def make_client(project_id="proj_123"):
-    client = UncoilClient(api_key=KEY, project_id=project_id)
+def make_client(project_id="proj_123", **options):
+    client = UncoilClient(api_key=KEY, project_id=project_id, **options)
     client._http = None
     return client
 
@@ -43,6 +43,23 @@ def test_score_posts_name_value_and_data_type(posts):
     assert body["name"] == "accuracy"
     assert body["value"] == 0.9
     assert body["dataType"] == "numeric"
+
+
+def test_text_is_masked_like_prompts_and_answers_and_categories_are_not(posts):
+    client = make_client(redact={"patterns": ["ACME-7788"]})
+    text = "ACME-7788 of bob@example.com is wrong"
+    client.feedback("trace_1", text, reason=text, comment=text)
+    client.score("trace_1", "note", text, comment=text)
+    client.score("trace_1", "customer", "ACME-7788", data_type="categorical")
+    assert client.flush(5)
+    masked = "[redacted] of [redacted] is wrong"
+    assert {body.get("name"): (body["value"], body.get("reason"), body.get("comment")) for body in (call["json"] for call in posts)} == {
+        None: (masked, masked, masked), "note": (masked, None, masked), "customer": ("ACME-7788", None, None)}
+
+
+def test_feedback_is_still_sent_when_the_redact_function_removes_all_of_its_text(posts):
+    make_client(redact={"fn": lambda text: ""}).feedback("trace_1", "too slow", comment="too slow")
+    assert (posts[0]["json"]["value"], posts[0]["json"]["comment"]) == ("[not recorded]", "")  # the server refuses an empty value
 
 
 def test_missing_project_id_warns_and_sends_nothing(posts, capsys):

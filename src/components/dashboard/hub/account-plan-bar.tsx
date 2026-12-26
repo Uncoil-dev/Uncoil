@@ -8,6 +8,8 @@ import { api } from "convex/_generated/api";
 import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { planById, plans, type PlanId } from "@/lib/pricing-plans";
 
+type Usage = NonNullable<FunctionReturnType<typeof api.billing.getMyUsage>>;
+
 /**
  * The account's plan on the Projects page: one plan and one monthly span pool shared by every project.
  * Right after checkout it opens with a line saying the plan is on.
@@ -18,7 +20,19 @@ export function AccountPlanBar() {
   return usage ? <AccountPlanBarView usage={usage} justPaid={justPaid} /> : null;
 }
 
-export function AccountPlanBarView({ usage, justPaid }: { usage: NonNullable<FunctionReturnType<typeof api.billing.getMyUsage>>; justPaid: boolean }) {
+/** The line shown right after checkout: the plan is on, or about to be. */
+export function CheckoutDone({ usage }: { usage: Usage }) {
+  const plan = plans.find((item) => item.id === usage.planTier) ?? planById("team");
+  const paidOn = plan.id !== "free";
+  return (
+    <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#F4D44D] px-3 py-2 font-mono text-[12px] text-[#0B0D10]">
+      <strong className="font-semibold">{paidOn ? `${plan.name} is on.` : "Checkout complete."}</strong>
+      <span>{paidOn ? `It covers all your projects${usage.maxProjects ? `, up to ${usage.maxProjects}` : ""}.` : "Your plan switches on in a few seconds."}</span>
+    </p>
+  );
+}
+
+export function AccountPlanBarView({ usage, justPaid }: { usage: Usage; justPaid: boolean }) {
   if (usage.planTier === SELF_HOSTED_TIER) {
     return (
       <section aria-label="Your plan" className="flex flex-wrap items-center gap-x-6 gap-y-2 border border-[#1F242C] bg-[#0E1115] px-3 py-2.5 font-mono text-[11px] text-[#C9CED6]">
@@ -33,16 +47,10 @@ export function AccountPlanBarView({ usage, justPaid }: { usage: NonNullable<Fun
   const limit = tier === "free" ? plans[0].spanLimit : plan.spanLimit;
   const share = Math.min(1, usage.spans / limit);
   const billing = usage.billingProjectId ? `/dashboard/${usage.billingProjectId}/billing` : "/pricing";
-  const paidOn = justPaid && tier !== "free";
 
   return (
     <section aria-label="Your plan" className="border border-[#1F242C] bg-[#0E1115]">
-      {justPaid ? (
-        <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#F4D44D] px-3 py-2 font-mono text-[12px] text-[#0B0D10]">
-          <strong className="font-semibold">{paidOn ? `${plan.name} is on.` : "Payment received."}</strong>
-          <span>{paidOn ? `It covers all your projects${usage.maxProjects ? `, up to ${usage.maxProjects}` : ""}.` : "Your plan switches on in a few seconds."}</span>
-        </p>
-      ) : null}
+      {justPaid ? <CheckoutDone usage={usage} /> : null}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-3 py-2.5">
         <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">Plan</span>
         <span className="font-mono text-sm text-[#E6E9EE]">{plan.name}</span>

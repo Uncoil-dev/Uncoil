@@ -1,5 +1,5 @@
 import { components } from "./_generated/api";
-import { query } from "./_generated/server";
+import { query } from "./functions";
 
 export const getCurrentIdentity = query({
   args: {},

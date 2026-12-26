@@ -5,6 +5,14 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  {
+    // Public queries and mutations check the workspace in the caller's token, see convex/functions.ts.
+    files: ["convex/*.ts"],
+    ignores: ["convex/functions.ts", "convex/*.test.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { paths: [{ name: "./_generated/server", importNames: ["query", "mutation"], message: "Import it from ./functions, which checks the caller's workspace membership." }] }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

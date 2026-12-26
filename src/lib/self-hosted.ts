@@ -58,16 +58,21 @@ export function planDeletesHistory(): boolean {
   return !addresses.includes(false) && !process.env.UNCOIL_SELF_HOSTED?.trim();
 }
 
-/** True only when this copy knows its public address and every address it knows is Uncoil's. A missing or invalid address is never Uncoil's cloud. */
+/**
+ * True when every address this copy knows is Uncoil's. Without a usable address it is Uncoil's cloud only when it also syncs paid plans
+ * with Stripe, so a missing setting there does not lock our own admins out.
+ */
 export function isUncoilCloud(): boolean {
-  const addresses = [process.env.SITE_URL, process.env.NEXT_PUBLIC_SITE_URL].filter((address) => address?.trim());
-  return addresses.length > 0 && addresses.every((address) => isUncoilAddress(address) === true);
+  const known = [process.env.SITE_URL, process.env.NEXT_PUBLIC_SITE_URL].map(isUncoilAddress).filter((own) => own !== null);
+  return known.length > 0 ? known.every(Boolean) : Boolean(process.env.STRIPE_SYNC_SECRET);
 }
 
 /**
  * Uncoil's own inbox or analytics id as a fallback setting, or undefined on a copy with another public address, so that copy never
- * reports to Uncoil. A copy that does not know its address keeps the fallback: Uncoil's cloud must not lose its alerts over a missing setting.
+ * reports to Uncoil. A copy that does not know its address, or knows one of Uncoil's, keeps the fallback: Uncoil's cloud must not lose its
+ * alerts over a missing or stray setting.
  */
 export function uncoilOnly(fallback: string): string | undefined {
-  return isUncoilAddress(process.env.SITE_URL || process.env.NEXT_PUBLIC_SITE_URL) === false ? undefined : fallback;
+  const addresses = [process.env.SITE_URL, process.env.NEXT_PUBLIC_SITE_URL].map(isUncoilAddress);
+  return addresses.includes(false) && !addresses.includes(true) ? undefined : fallback;
 }

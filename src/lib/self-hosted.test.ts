@@ -63,6 +63,8 @@ it("drops Uncoil's own inbox and ids on another address, and keeps them on the c
     setEnv({ SITE_URL: site });
     expect(uncoilOnly("x")).toBe(expected);
   }
+  setEnv({ SITE_URL: "http://localhost:3000", NEXT_PUBLIC_SITE_URL: "https://eu.cloud.uncoil.dev" });
+  expect(uncoilOnly("x")).toBe("x");
 });
 
 describe("planDeletesHistory", () => {

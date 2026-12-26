@@ -29,19 +29,21 @@ test("export leaves secrets out and only admins can export", async () => {
 test("export drops alert and automation webhook addresses and leaves out cost counters", async () => {
   const { t, owner, projectId } = await setup();
   await t.run(async (ctx) => {
-    await ctx.db.insert("alertRules", { projectId, name: "Errors", metric: "failed_runs", threshold: 1, windowMinutes: 5, emailTo: [], slackUrl: "https://hooks.slack.com/services/x", webhookUrl: "https://example.com/hook?token=x", enabled: true, state: "ok", createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("alertRules", { projectId, name: "Errors", metric: "failed_runs", threshold: 1, windowMinutes: 5, emailTo: [], slackUrl: "https://hooks.slack.com/services/x", webhookUrl: "https://example.com/hook?token=x", webhookSecret: "x".repeat(16), enabled: true, state: "ok", createdBy: "owner", createdAt: 0, updatedAt: 0 });
     await ctx.db.insert("automations", { projectId, name: "Page me", eventSource: "run.failed", actionType: "webhook", destination: "https://example.com/hook?token=x", lastError: "POST https://example.com/hook?token=x failed", active: true, createdBy: "owner", createdAt: 0, updatedAt: 0 });
-    await ctx.db.insert("automations", { projectId, name: "Dispatch", eventSource: "run.failed", actionType: "github_dispatch", destination: "acme/agents", active: true, createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("automations", { projectId, name: "Dispatch", eventSource: "run.failed", actionType: "github_dispatch", destination: "acme/agents", lastError: "POST https://example.com/hook?token=x failed", active: true, createdBy: "owner", createdAt: 0, updatedAt: 0 });
   });
   const rules = await owner.query(api.projectData.exportPage, { projectId, table: "alertRules", cursor: null });
   expect(rules.rows).toHaveLength(1);
   expect(rules.rows[0]).toMatchObject({ name: "Errors", threshold: 1 });
   expect(rules.rows[0]).not.toHaveProperty("slackUrl");
   expect(rules.rows[0]).not.toHaveProperty("webhookUrl");
+  expect(rules.rows[0]).not.toHaveProperty("webhookSecret");
   const automations = (await owner.query(api.projectData.exportPage, { projectId, table: "automations", cursor: null })).rows as Record<string, unknown>[];
   expect(automations.find((a) => a.name === "Page me")).not.toHaveProperty("destination");
   expect(automations.find((a) => a.name === "Page me")).not.toHaveProperty("lastError");
   expect(automations.find((a) => a.name === "Dispatch")).toMatchObject({ destination: "acme/agents" });
+  expect(JSON.stringify(automations)).not.toContain("token=x");
   expect(await owner.query(api.projectData.exportTables, {})).not.toContain("costCounters");
   await expect(owner.query(api.projectData.exportPage, { projectId, table: "costCounters", cursor: null })).rejects.toThrow("Unknown table");
 });

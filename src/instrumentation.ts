@@ -1,11 +1,16 @@
 import { isSelfHosted, isUncoilAddress, selfHostedProblem } from "@/lib/self-hosted";
 import { parseUncoilRegion, UNCOIL_REGIONS } from "@/lib/regions";
 
+// Every dynamic import in this file sits inside a `NEXT_RUNTIME === "nodejs"` branch. Webpack (`npm run dev`)
+// also compiles the file for the edge runtime, and an early return is not enough for it to leave out
+// Node-only modules such as redis and node:fs.
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
 
-  const { init } = await import("@uncoil.dev/sdk");
-  init();
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { init } = await import("@uncoil.dev/sdk");
+    init();
+  }
 
   // The managed local Playwright server runs the production bundle against the
   // local test origin. Keep the real cloud validation intact while allowing the
@@ -62,7 +67,7 @@ export async function register() {
 
   // Self-hosted Inngest does not re-sync a healthy app, so each deploy pushes its
   // own function list. Only with a pinned origin, or the loopback URL gets registered.
-  if (process.env.NODE_ENV === "production" && process.env.INNGEST_SERVE_ORIGIN?.trim()) {
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production" && process.env.INNGEST_SERVE_ORIGIN?.trim()) {
     const { syncInngestFunctions } = await import("@/lib/inngest-self-sync");
     void syncInngestFunctions();
   }
@@ -72,15 +77,16 @@ export async function onRequestError(
   error: unknown,
   request: { path: string },
 ) {
-  if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.PLAYWRIGHT_LOCAL_SERVER === "1" || process.env.NODE_ENV !== "production") return;
-  const err = error instanceof Error ? error : new Error(String(error));
-  const { reportCrash } = await import("@/lib/crash-report");
-  await reportCrash({
-    source: "server",
-    message: err.message,
-    stack: err.stack,
-    route: request.path,
-    digest: (err as { digest?: string }).digest,
-  });
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const err = error instanceof Error ? error : new Error(String(error));
+    const { reportCrash } = await import("@/lib/crash-report");
+    await reportCrash({
+      source: "server",
+      message: err.message,
+      stack: err.stack,
+      route: request.path,
+      digest: (err as { digest?: string }).digest,
+    });
+  }
 }

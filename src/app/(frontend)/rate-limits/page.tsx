@@ -6,7 +6,7 @@ import { GRID, GRID_RICH, PaperGround, type Mark } from "@/components/marketing/
 import { DarkField } from "@/components/marketing/home/rounds/dark-field";
 import { AFTER_HEADLINE, BODY, H2, H3, SECTION, WRAP, primary } from "@/components/marketing/home/ui";
 import { RATE_LIMIT_GROUPS, PAID_INGEST_PER_MINUTE } from "@/lib/rate-limits";
-import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, PAID_GRACE, ingestLimitPerMinute } from "@/lib/plan-limits";
+import { ABUSE_BAD_MINUTES, ABUSE_REFUSALS_PER_MINUTE, ABUSE_WINDOW_SECONDS, PAID_GRACE, ingestLimitPerMinute } from "@/lib/plan-limits";
 import Link from "next/link";
 import { appHref } from "@/lib/app-links";
 import { plans } from "@/lib/pricing-plans";
@@ -32,7 +32,7 @@ const freePerMinute = ingestLimitPerMinute("free", PAID_INGEST_PER_MINUTE);
 const steps = [
   { name: "Refused, not billed", text: "The call gets a 429. Nothing is saved from it and nothing is charged. Data already saved stays." },
   { name: "Wait, then send", text: "Retry-After says how many seconds to wait. The TypeScript SDK waits it out on its own before sending again." },
-  { name: "Free keys that keep pushing", text: `${ABUSE_STRIKE_LIMIT} refusals in ${ABUSE_STRIKE_WINDOW_SECONDS / 60} minutes pause a Free key, so a loop cannot run forever. Make a new key on the API keys page. Paid keys are never paused.` },
+  { name: "Free keys that keep pushing", text: `A short burst never pauses a key. ${ABUSE_BAD_MINUTES} minutes out of ${ABUSE_WINDOW_SECONDS / 60} with over ${ABUSE_REFUSALS_PER_MINUTE} refused calls each does. We email you, and you turn the key back on from the API keys page. Paid keys are never paused.` },
 ] as const;
 
 const faqs = [

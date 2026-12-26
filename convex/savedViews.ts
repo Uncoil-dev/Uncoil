@@ -4,8 +4,9 @@ import {
   mutation,
   type QueryCtx,
   type MutationCtx,
-} from "./_generated/server";
+} from "./functions";
 import type { Id } from "./_generated/dataModel";
+import { roleCanChange } from "./memberRoles";
 import { savedViewQuery, savedViewColumns } from "../src/lib/saved-view-state";
 const target = v.union(v.literal("traces"), v.literal("steps"));
 const state = {
@@ -35,12 +36,12 @@ async function access(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
       !(typeof org === "string" && org && project.clerkOrgId === org))
   )
     throw Error("Project not found or access denied");
-  return identity.subject;
+  return { ownerId: identity.subject, canShare: roleCanChange(project, identity) };
 }
 /** Like access, but for reads: returns null instead of throwing, so a query mounted on every dashboard page can't crash it. */
 async function readAccess(ctx: QueryCtx, projectId: Id<"projects">) {
   try {
-    return await access(ctx, projectId);
+    return (await access(ctx, projectId)).ownerId;
   } catch {
     return null;
   }
@@ -78,7 +79,9 @@ export const save = mutation({
   },
   returns: v.id("savedViews"),
   handler: async (ctx, args) => {
-    const ownerId = await access(ctx, args.projectId);
+    const { ownerId, canShare } = await access(ctx, args.projectId);
+    // Everyone keeps private views; a shared one shows up for the whole team.
+    if (args.shared && !canShare) throw Error("Developer access required");
     const name = args.name.trim();
     if (!name || name.length > 80)
       throw Error("Use a view name between 1 and 80 characters");
@@ -116,7 +119,7 @@ export const remove = mutation({
   args: { projectId: v.id("projects"), id: v.id("savedViews") },
   returns: v.null(),
   handler: async (ctx, { projectId, id }) => {
-    const ownerId = await access(ctx, projectId);
+    const { ownerId } = await access(ctx, projectId);
     const row = await ctx.db.get(id);
     if (!row || row.projectId !== projectId || row.ownerId !== ownerId)
       throw Error("Only the owner can delete this view");

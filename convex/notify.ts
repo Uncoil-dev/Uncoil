@@ -8,7 +8,8 @@ export function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
 }
 
-export type DeliveryResult = { ok: boolean; status?: number; error?: string };
+/** `maybeSent` is true when an email provider gave no answer, so the email may have gone out although `ok` is false. */
+export type DeliveryResult = { ok: boolean; status?: number; error?: string; maybeSent?: boolean };
 
 /** Plain-words reason a Slack or webhook post failed, shown next to the rule. */
 export function explainFailure(kind: string, status: number | undefined, body: string): string {
@@ -80,5 +81,6 @@ export async function sendEmail(args: { to: string[]; subject: string; text: str
   }, process.env, fetch, args.priority);
   if (outcome.notConfigured) { console.info("[alerts] no email key set, email skipped:", args.subject); return { ok: false, error: "Email is not set up" }; }
   if (outcome.ok) return { ok: true, status: outcome.status };
-  return { ok: false, status: outcome.status, error: outcome.status === undefined ? "Could not reach the email provider." : `The email provider replied ${outcome.status}.` };
+  if (outcome.held) return { ok: false, error: outcome.error };
+  return { ok: false, status: outcome.status, ...(outcome.maybeSent ? { maybeSent: true } : {}), error: outcome.status === undefined ? "Could not reach the email provider." : `The email provider replied ${outcome.status}.` };
 }

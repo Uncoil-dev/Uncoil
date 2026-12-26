@@ -16,7 +16,7 @@ async function landing(next?: string) {
   }
 }
 
-describe("region step", () => {
+describe("region address", () => {
   afterEach(() => {
     jar.hint = undefined;
     vi.unstubAllEnvs();
@@ -30,9 +30,18 @@ describe("region step", () => {
     expect(await landing()).toBe("https://eu.cloud.uncoil.dev/cloud/mode");
   });
 
-  it("still asks visitors with no hint, or a hint for a region that is not offered", async () => {
-    expect(await landing("/sign-in")).toBeNull();
+  it("skips the region page while one region is open, keeping the page asked for", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(await landing("/sign-in")).toBe("https://eu.cloud.uncoil.dev/sign-in");
+    expect(await landing("/sign-up?intent=build")).toBe("https://eu.cloud.uncoil.dev/sign-up?intent=build");
+    expect(await landing("/dashboard/api-keys")).toBe("https://eu.cloud.uncoil.dev/dashboard/api-keys");
+    expect(await landing()).toBe("https://eu.cloud.uncoil.dev/cloud/mode");
+    expect(await landing("https://evil.example/x")).toBe("https://eu.cloud.uncoil.dev/cloud/mode");
+  });
+
+  it("ignores a signed-in hint for a region that is not offered", async () => {
+    vi.stubEnv("NODE_ENV", "production");
     jar.hint = "us";
-    expect(await landing("/sign-in")).toBeNull();
+    expect(await landing("/sign-in")).toBe("https://eu.cloud.uncoil.dev/sign-in");
   });
 });

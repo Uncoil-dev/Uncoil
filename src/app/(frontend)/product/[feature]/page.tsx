@@ -28,7 +28,7 @@ const productFeatures = {
   },
   "cost-dashboard": {
     title: "Cost Dashboard",
-    description: "Break agent cost down by day, run, model, and tool. Separate ordinary execution from retry and fallback overhead, then open the traces behind a cost jump.",
+    description: "Break agent cost down by day, model, tool, agent and user, then open the traces behind a cost jump.",
     related: ["runtime-control", "failures"],
     faq: [
       { q: "How do I track LLM API costs?", a: "Track LLM API costs by attaching cost data to each model and tool call at the trace level, then aggregating by day, model, and run so spend can be traced back to its source." },
@@ -52,14 +52,14 @@ const productFeatures = {
   },
   "runtime-control": {
     title: "Runtime Control",
-    description: "Set per-run and daily cost ceilings, latency budgets, ordered model fallbacks and retry behavior in Uncoil. Start in observe mode, then enforce.",
+    description: "Set a cost cap per run, latency budgets, ordered model fallbacks and retry behavior in Uncoil. Start in observe mode, then enforce.",
     related: ["cost-dashboard", "failures"],
     faq: [
-      { q: "What is runtime control for AI agents?", a: "Runtime control lets teams set explicit execution policy, such as cost ceilings, latency budgets, model fallback chains, and retry behavior, instead of hardcoding those limits into application code." },
-      { q: "What is observe mode versus enforce mode?", a: "Observe mode applies your retry policy and fallback chain and records each attempt in the trace, but it does not stop calls at a cost ceiling or abort them at the latency budget. Enforce mode applies those limits too, so switch to it once the recorded numbers look right." },
-      { q: "How do I set a cost ceiling for an AI agent?", a: "Define a positive per-run and daily spend limit based on baseline traces, run it in observe mode first, then enable enforcement once the limit reflects real production behavior." },
+      { q: "What is runtime control for AI agents?", a: "Runtime control lets teams set explicit execution policy, such as cost caps, latency budgets, model fallback chains, and retry behavior, instead of hardcoding those limits into application code." },
+      { q: "What is observe mode versus enforce mode?", a: "Observe mode applies your retry policy and fallback chain and records each attempt in the trace, but it does not abort calls at the latency budget. Enforce mode does, so switch to it once the recorded numbers look right." },
+      { q: "How do I set a cost cap for an AI agent?", a: "Use Spend Guard. Set maxCostUsd (max_cost_usd in Python) on the traced run and pass a cost function to the wrapped OpenAI or Anthropic client: the cap counts what it returns, so without one it never stops a run. Try it with dryRun first. The first call can still go past the cap. Do not rely on the cost ceilings in orchestrate() in SDK 0.8.2 and older: they do not follow real spend." },
       { q: "What is a model fallback chain?", a: "A fallback chain is an ordered list of model identifiers used for recovery when a primary model call fails or times out, rather than relying on implicit provider behavior." },
-      { q: "How do I set a retry policy for LLM calls?", a: "Configure attempt count, initial backoff, backoff multiplier, and which error classes are retryable, then monitor retry and fallback cost after enabling the policy." },
+      { q: "How do I set a retry policy for LLM calls?", a: "Configure attempt count, initial backoff, backoff multiplier, and which error classes are retryable, then watch cost per model after enabling the policy." },
     ],
   },
   "evaluation-engine": {
@@ -69,9 +69,9 @@ const productFeatures = {
     faq: [
       { q: "What is AI agent evaluation?", a: "AI agent evaluation is the practice of running versioned datasets through deterministic or model-based evaluators to score agent behavior repeatably, instead of relying on subjective spot checks." },
       { q: "What is the difference between offline and online evaluation?", a: "Offline evaluation runs a suite of evaluators over a fixed dataset before release. Online evaluation attaches live scores to production traces or spans using the same evaluator versions." },
-      { q: "What is a code evaluator versus a model-based evaluator?", a: "A code evaluator applies a deterministic check, such as a schema or string match. A model-based evaluator uses another model as a judge and returns a numeric, boolean, categorical, or text result with an explanation." },
+      { q: "What is a code evaluator versus a model-based evaluator?", a: "A code evaluator applies a deterministic check, such as a schema or string match. A model-based evaluator uses another model as a judge and can return pass or fail, or a number from 0 to 1, with an explanation." },
       { q: "How does a production trace become a test case?", a: "Add a representative trace to a versioned dataset with its expected outcome. It then runs as a repeatable check on every later prompt, model, or workflow change." },
-      { q: "Can I monitor evaluation scores in production?", a: "Yes. Sampled live traffic and human or user feedback can be scored continuously, with alerts triggered when a score distribution crosses a defined threshold." },
+      { q: "Can I monitor evaluation scores in production?", a: "Yes. Live runs can be checked as they arrive, with an alert when the results cross your line. User feedback shows on the run and on the Scores page, but does not trigger alerts." },
     ],
   },
 } as const satisfies Record<ProductFeatureSlug, FeaturePageMeta>;

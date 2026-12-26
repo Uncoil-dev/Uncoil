@@ -13,7 +13,7 @@ import { CAP, loadCustomerData } from "./adminCustomers";
 const modules = import.meta.glob("./**/*.ts");
 
 const site = (SITE_URL?: string, NEXT_PUBLIC_SITE_URL?: string) => { vi.stubEnv("SITE_URL", SITE_URL); vi.stubEnv("NEXT_PUBLIC_SITE_URL", NEXT_PUBLIC_SITE_URL); };
-beforeEach(() => site("https://eu.cloud.uncoil.dev"));
+beforeEach(() => { vi.stubEnv("STRIPE_SYNC_SECRET", undefined); site("https://eu.cloud.uncoil.dev"); });
 afterEach(() => vi.unstubAllEnvs());
 
 const UNCOIL_ADMINS = ["admin@uncoil.dev", "kristoffer.bon@gmail.com", "kristofferbon@gmail.com"];
@@ -56,6 +56,15 @@ describe("who is an admin on which copy", () => {
     expect(await adminAccess("owner@acme.example", false)).toBe(false);
     for (const email of UNCOIL_ADMINS) expect(await adminAccess(email), email).toBe(false);
   });
+});
+
+test.each([[undefined], ["eu.cloud.uncoil.dev"]])("Uncoil's cloud keeps its admins when its address setting is %s", async (address) => {
+  site(address);
+  vi.stubEnv("STRIPE_SYNC_SECRET", "s");
+  expect(await adminAccess("admin@uncoil.dev")).toBe(true);
+  expect(await adminAccess("someone@acme.example")).toBe(false);
+  site("https://traces.acme.example");
+  expect(await adminAccess("kristofferbon@gmail.com")).toBe(false);
 });
 
 test("only the account's own confirmed email counts as confirmed", async () => {

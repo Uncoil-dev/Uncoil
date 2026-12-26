@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { ArrowRight, Trash2 } from "lucide-react";
 
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { KeyValue, Panel, StatTile } from "@/components/dashboard/project-admin-shell";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { formatCurrency } from "@/lib/utils";
 import { captureAnalytics } from "@/lib/analytics";
 
@@ -20,9 +21,9 @@ const isPostHogConfigured = Boolean(
 
 export function ProjectManagement({ projectId }: { projectId: string }) {
   const router = useRouter();
-  const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
+  const { data: summary } = useRefreshedQuery(api.projects.getProjectManagementSummary, projectId ? {
     projectId: projectId as Id<"projects">,
-  } : "skip");
+  } : "skip", [projectId]);
   const deleteProject = useMutation(api.projects.deleteProject);
   const [confirmationName, setConfirmationName] = useState("");
   const [confirmationWord, setConfirmationWord] = useState("");
@@ -104,7 +105,7 @@ export function ProjectManagement({ projectId }: { projectId: string }) {
           <dl>
             <KeyValue label="Created" value={formatDate(project.createdAt)} />
             <KeyValue label="Updated" value={formatDate(project.updatedAt)} />
-            <KeyValue label="Key last used" value={formatDate(project.apiKeyLastUsedAt)} />
+            <KeyValue label="Any key last used" value={formatDate(project.apiKeyLastUsedAt)} />
           </dl>
         </Panel>
         <Panel title="Limits">

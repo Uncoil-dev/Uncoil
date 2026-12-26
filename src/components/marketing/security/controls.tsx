@@ -47,7 +47,7 @@ const TABS: readonly { icon: IconName; name: string; line: string; where: string
   {
     icon: "log",
     name: "See who changed what",
-    line: "Model, price, score and batch changes, with who and when.",
+    line: "People, keys, alert rules, cost caps and settings, with who and when.",
     where: "Project settings · Audit log",
     body: (
       <div className="p-4 md:p-6">

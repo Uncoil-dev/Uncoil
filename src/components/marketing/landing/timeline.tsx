@@ -54,7 +54,7 @@ const spans: Span[] = [
   { name: "plan", kind: "llm", depth: 1, start: 0.04, end: 0.8, cost: 0.004 },
   { name: "orders.lookup", kind: "tool", depth: 1, start: 0.86, end: 1.3, cost: 0 },
   { name: "policy.search", kind: "tool", depth: 1, start: 1.36, end: 1.94, cost: 0, tone: "warn", note: "0 results" },
-  { name: "fallback", kind: "llm", depth: 1, start: 2.0, end: 2.92, cost: 0.006, tone: "root", note: "Root cause · guessed the refund" },
+  { name: "fallback", kind: "llm", depth: 1, start: 2.0, end: 2.92, cost: 0.006, tone: "root", note: "Guessed the refund" },
   { name: "refund.issue", kind: "tool", depth: 1, start: 2.96, end: 3.06, cost: 0, tone: "skipped", note: "skipped" },
   { name: "reply", kind: "llm", depth: 1, start: 3.08, end: 3.4, cost: 0.002 },
 ];

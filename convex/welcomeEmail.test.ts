@@ -6,7 +6,7 @@ import test from "node:test";
 // Stub both so only the pure exports are exercised.
 const hook = `
 export async function resolve(specifier, context, next) {
-  if (specifier === "./_generated/server" || specifier === "./betterAuth/auth") {
+  if (specifier === "./functions" || specifier === "./betterAuth/auth") {
     return { url: "data:text/javascript," + encodeURIComponent(
       "export const mutation = (d) => d; export const authComponent = {};"
     ), shortCircuit: true };

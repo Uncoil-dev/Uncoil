@@ -31,6 +31,12 @@ test("a halt applies by run, then agent, then project, and clearing it lets runs
   expect((await check("r2", "planner"))?.halt).toBeNull();
 });
 
+test("a stop reason hides keys and email addresses", async () => {
+  const t = await setup();
+  await t.mutation(api.guardHalts.set, { apiKeyHash: "mine", scope: "project", reason: `ann@corp.example leaked sk-proj-${"Ab1".repeat(12)}, spent 1,204.50 on 24.12.2026` });
+  expect((await t.query(api.guardHalts.check, { apiKeyHash: "mine" }))?.halt).toMatchObject({ reason: "[REDACTED_EMAIL] leaked [REDACTED_API_KEY], spent 1,204.50 on 24.12.2026" });
+});
+
 test("setting the same halt twice keeps one flag, and another project's key cannot see or clear it", async () => {
   const t = await setup();
   await t.mutation(api.guardHalts.set, { apiKeyHash: "mine", scope: "project", reason: "first" });
@@ -60,6 +66,12 @@ test("a paid project's cost cap is returned by the check, and removing it leaves
   await expect(t.mutation(api.guardHalts.setCap, { apiKeyHash: "mine", maxCostUsd: -1 })).rejects.toThrow("above 0");
   await t.mutation(api.guardHalts.setCap, { apiKeyHash: "mine", maxCostUsd: null });
   expect((await t.query(api.guardHalts.check, { apiKeyHash: "mine" }))?.maxCostUsd).toBeNull();
+});
+
+test("a paid project whose payment is late can still set a cost cap with its key", async () => {
+  const t = await setup();
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Late", clerkOrgId: "org4", clerkUserId: "late", apiKeyHash: "late", apiKeyStatus: "active", planTier: "pro", pastDueSince: Date.now() - 30 * 24 * 60 * 60_000 }));
+  expect(await t.mutation(api.guardHalts.setCap, { apiKeyHash: "late", maxCostUsd: 2 })).toEqual({ maxCostUsd: 2 });
 });
 
 test("a Free project cannot set a cost cap but can always remove one", async () => {

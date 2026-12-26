@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 
@@ -94,6 +94,18 @@ test("a resolved group that comes back raises one alert and is watched again aft
   expect(await t.query(api.errorGroups.jobListWatched, { jobSecret })).toHaveLength(1);
 });
 
+test("a key that the length limit would cut in half is hidden whole", async () => {
+  const { t, owner, projectId } = await setup();
+  const jobSecret = "job-secret";
+  await owner.mutation(api.errorGroups.resolve, { projectId, signature: "abc" });
+  const [watched] = await t.query(api.errorGroups.jobListWatched, { jobSecret });
+  const error = `${"a ".repeat(90)}password=Hunter2Blue9Sky4Lamp7River3Stone8`;
+  await t.mutation(api.errorGroups.jobReportCameBack, { jobSecret, ...watched, runId: "run_1", seenAt: watched.resolvedAt + 1000, error });
+  const [alert] = await owner.query(api.alerts.listByProject, { projectId });
+  expect(alert.message).toContain("came back: a a");
+  expect(alert.message).not.toContain("Hunter2");
+});
+
 test("the came-back job calls need the job secret", async () => {
   const { t } = await setup();
   await expect(t.query(api.errorGroups.jobListWatched, { jobSecret: "wrong" })).rejects.toThrow("unauthorized");
@@ -108,6 +120,25 @@ test("the first saved explanation for a group is kept and only members can read 
   expect(await outsider.query(api.errorGroups.explanation, { projectId, signature: "abc" })).toBeNull();
   expect(await member.query(api.errorGroups.explanations, { projectId, signatures: ["abc", "zzz"] })).toEqual({ abc: { cause: "first cause", fix: "first fix" } });
   await expect(outsider.mutation(api.errorGroups.saveExplanation, { projectId, signature: "abc", cause: "x", fix: "y" })).rejects.toThrow();
+});
+
+test.each(["org:viewer", "org:annotator"])("an explanation sent by %s is only stored when the web server sends it", async (orgRole) => {
+  vi.stubEnv("EVALUATION_INTERNAL_SECRET", "server-secret");
+  const { t, owner, projectId } = await setup();
+  const reader = t.withIdentity({ subject: "reader", orgId: "org", orgRole });
+  const args = { projectId, signature: "abc", cause: "cause", fix: "fix" };
+  const text = { cause: "cause", fix: "fix" };
+  // Without the server's secret the text comes back, so the page can show it, but nothing is kept.
+  expect(await reader.mutation(api.errorGroups.saveExplanation, args)).toEqual(text);
+  expect(await owner.query(api.errorGroups.explanation, { projectId, signature: "abc" })).toBeNull();
+  expect(await reader.mutation(api.errorGroups.saveExplanation, { ...args, serverSecret: "server-secreT" })).toEqual(text);
+  expect(await owner.query(api.errorGroups.explanation, { projectId, signature: "abc" })).toBeNull();
+  await reader.mutation(api.errorGroups.saveExplanation, { ...args, serverSecret: "server-secret" });
+  expect(await owner.query(api.errorGroups.explanation, { projectId, signature: "abc" })).toEqual(text);
+  // The secret does not replace membership.
+  const outsider = t.withIdentity({ subject: "outsider", orgId: "other" });
+  await expect(outsider.mutation(api.errorGroups.saveExplanation, { ...args, serverSecret: "server-secret" })).rejects.toThrow("access denied");
+  vi.unstubAllEnvs();
 });
 
 test("an explanation saved under an older prompt is not served and is written again", async () => {

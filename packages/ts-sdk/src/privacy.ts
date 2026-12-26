@@ -13,19 +13,56 @@ export function resolveCaptureContent(option?: boolean): boolean {
   return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
 }
 
-/** An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values capture. */
+const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);
+
+/** An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values send no images. */
 export function resolveCaptureImages(option?: boolean): boolean {
-  if (option !== undefined) return option;
-  return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_IMAGES") ?? "").trim().toLowerCase());
+  if (option !== undefined) return option === true;
+  return TRUE_VALUES.has((readEnv("UNCOIL_CAPTURE_IMAGES") ?? "").trim().toLowerCase());
 }
 
-const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);
+/** An explicit option wins; otherwise UNCOIL_CAPTURE_ALL_TEXT decides. Unset or unknown values leave it off. */
+export function resolveCaptureAllText(option?: boolean): boolean {
+  if (option !== undefined) return option === true;
+  return TRUE_VALUES.has((readEnv("UNCOIL_CAPTURE_ALL_TEXT") ?? "").trim().toLowerCase());
+}
+
+/** Whether this setting keeps message content from being sent. */
+export function turnsContentOff(name: string, value: string): boolean {
+  return name === "UNCOIL_CAPTURE_CONTENT" && FALSE_VALUES.has(value.trim().toLowerCase());
+}
 
 /** An explicit option wins; otherwise UNCOIL_DISABLED decides. Unset or unknown values leave the SDK on. */
 export function resolveEnabled(option?: boolean): boolean {
   if (option !== undefined) return option;
   return !TRUE_VALUES.has((readEnv("UNCOIL_DISABLED") ?? "").trim().toLowerCase());
 }
+
+/** The tool calls that provider wrappers note in metadata, with each call's arguments changed, or left out when `change` returns nothing. */
+export function mapToolArguments(toolCalls: unknown[], change: (args: unknown) => unknown): unknown[] {
+  return toolCalls.map((call) => {
+    if (!call || typeof call !== "object" || !("arguments" in call)) return call;
+    const { arguments: args, ...rest } = call as Record<string, unknown>;
+    const changed = change(args);
+    return changed === undefined ? rest : { ...rest, arguments: changed };
+  });
+}
+
+/** Of a tool call only the id, name and type are kept: the rest is model-written content, under whatever key a provider puts it. */
+function callNames(toolCalls: unknown[]): unknown[] | undefined {
+  try {
+    return toolCalls.filter((call) => typeof call === "string" || (call && typeof call === "object" && !Array.isArray(call))).map((call) => {
+      if (typeof call === "string") return call;
+      const source = call as Record<string, unknown>;
+      return Object.fromEntries(["id", "name", "type"].map((key) => [key, source[key]]).filter(([, value]) => typeof value === "string"));
+    });
+  } catch {
+    return undefined; // a property that throws when read must not break the caller's agent
+  }
+}
+
+/** The shape of a class name. An error can carry any text as its name. */
+const ERROR_NAME = /^[\p{L}_$][\p{L}\p{N}_$.:-]{0,99}$/u;
 
 /** Return the span without message text. Ingestion needs input or output present, so both stay as empty strings. */
 export function stripSpanContent<T extends object>(span: T): T {
@@ -34,15 +71,28 @@ export function stripSpanContent<T extends object>(span: T): T {
   delete copy.stackTrace;
   delete copy.attachments;
   const metadata: Record<string, unknown> = { ...(copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {}) };
-  // Provider wrappers record streamed tool calls here; the arguments are model-written content, the names are not.
-  if (Array.isArray(metadata.toolCalls)) {
-    metadata.toolCalls = metadata.toolCalls.map((call) => {
-      if (!call || typeof call !== "object") return call;
-      const { arguments: _arguments, ...rest } = call as Record<string, unknown>;
-      return rest;
-    });
-  }
+  if (Array.isArray(metadata.toolCalls)) metadata.toolCalls = callNames(metadata.toolCalls);
+  else delete metadata.toolCalls;
+  if (copy.errorType !== undefined && !ERROR_NAME.test(String(copy.errorType))) copy.errorType = "Error";
   return { ...copy, input: "", output: "", metadata: { ...metadata, contentRecorded: false } } as unknown as T;
+}
+
+export type SpanPart = "input" | "output" | "error";
+
+/** Return the span without the parts that are only sent with `captureAllText` on. */
+export function holdBack<T extends { metadata?: Record<string, unknown> }>(span: T, parts: Set<SpanPart>): T {
+  if (parts.size === 3) return stripSpanContent(span);
+  const copy: Record<string, unknown> = { ...span };
+  if (parts.has("input")) copy.input = "";
+  if (parts.has("output")) {
+    copy.output = "";
+    if (Array.isArray(span.metadata?.toolCalls)) copy.metadata = { ...span.metadata, toolCalls: mapToolArguments(span.metadata.toolCalls, () => undefined) };
+  }
+  if (parts.has("error")) {
+    delete copy.errorMessage;
+    delete copy.stackTrace;
+  }
+  return copy as T;
 }
 
 const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,40}$/;
@@ -68,15 +118,30 @@ export function withErrorCode(metadata: Record<string, unknown> | undefined, err
 }
 
 const FEEDBACK_KEYS = ["projectId", "traceId", "spanId", "kind", "name", "value", "dataType", "endUserId", "dedupeKey"];
+const NOT_RECORDED = "[not recorded]";
+
+/** Return the feedback with `mask` applied to its text. A category is a name the caller picked, so it stays as it is. */
+export function maskFeedbackContent(body: Record<string, unknown>, mask: (text: string) => string): Record<string, unknown> {
+  const copy = { ...body };
+  for (const key of ["value", "reason", "comment"]) {
+    const text = copy[key];
+    if (typeof text !== "string" || (key === "value" && copy.dataType === "categorical")) continue;
+    copy[key] = mask(text);
+    // The server refuses an empty value, which would lose the feedback.
+    if (key === "value" && text && !copy[key]) copy[key] = NOT_RECORDED;
+  }
+  return copy;
+}
 
 /**
  * Keep only the known content-free feedback fields, so any text field added later is left out by default.
- * A string value is replaced unless the score is categorical, because only categories are content-free.
+ * A value that is not a number or a yes or no is replaced unless the score is categorical, because only categories are content-free.
  */
 export function stripFeedbackContent<T extends object>(body: T): T {
   const source = body as Record<string, unknown>;
   const copy: Record<string, unknown> = {};
   for (const key of FEEDBACK_KEYS) if (key in source) copy[key] = source[key];
-  if (typeof copy.value === "string" && copy.dataType !== "categorical") copy.value = "[not recorded]";
+  const { value } = copy;
+  if (value != null && typeof value !== "number" && typeof value !== "boolean" && !(typeof value === "string" && copy.dataType === "categorical")) copy.value = NOT_RECORDED;
   return copy as unknown as T;
 }

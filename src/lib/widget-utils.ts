@@ -47,11 +47,15 @@ export function duration(ms: number) {
   return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
 }
 
-/** Short axis label for a histogram bucket: a time inside a day, a date beyond it. */
-export function bucketLabel(iso: string, bucketSeconds: number) {
+/**
+ * Short label for a histogram bucket. Periods shorter than a day are shown in the reader's time zone, with the
+ * hour unless `dateOnly`; daily buckets are UTC days, so they keep the UTC date.
+ */
+export function bucketLabel(iso: string, bucketSeconds: number, dateOnly = bucketSeconds > 10_800) {
   const date = new Date(`${iso.replace(" ", "T")}Z`);
   if (Number.isNaN(date.getTime())) return iso;
-  return bucketSeconds < 86_400 && bucketSeconds <= 10_800
-    ? date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", timeZone: "UTC" })
-    : date.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  const timeZone = bucketSeconds < 86_400 ? undefined : "UTC";
+  return dateOnly || bucketSeconds >= 86_400
+    ? date.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone })
+    : date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: date.getMinutes() ? "2-digit" : undefined, timeZone });
 }

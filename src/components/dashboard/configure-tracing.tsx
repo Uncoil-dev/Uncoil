@@ -8,10 +8,11 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
+import { SETUP_HINT, SETUP_SNIPPETS } from "@/lib/setup-snippets";
 
 export const SNIPPETS = {
-  typescript: { label: "TypeScript", install: "npm install @uncoil.dev/sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import { init } from "@uncoil.dev/sdk";\n\nawait init().ready; // once at startup, before the first model call\n// every OpenAI and Anthropic call is now traced` },
-  python: { label: "Python", install: "pip install uncoil-sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import uncoil\n\nuncoil.init()  # call once at startup\n# every OpenAI, Anthropic and LangChain call is now traced` },
+  typescript: { ...SETUP_SNIPPETS.typescript, label: "TypeScript", env: "UNCOIL_API_KEY=your_key_here" },
+  python: { ...SETUP_SNIPPETS.python, label: "Python", env: "UNCOIL_API_KEY=your_key_here" },
 } as const;
 
 export function Copyable({ label, value }: { label: string; value: string }) {
@@ -38,7 +39,7 @@ export function ConfigureTracing({ projectId }: { projectId: string }) {
   const keyShown = state?.apiKeyPrefix && state.apiKeyLast4 ? `${state.apiKeyPrefix}...${state.apiKeyLast4}` : null;
 
   return (
-    <div className="mx-auto grid max-w-3xl gap-6 text-[#E6E9EE]">
+    <div className="mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-6 text-[#E6E9EE]">
       <section className={`flex items-center gap-4 border px-5 py-4 ${state?.hasReceivedFirstSpan ? "border-[#5BE3A0]/40 bg-[#5BE3A0]/[0.06]" : "border-[#F4D44D]/40 bg-[#F4D44D]/[0.06]"}`} role="status" aria-live="polite">
         <span className="relative flex size-3 shrink-0" aria-hidden="true">
           {!state?.hasReceivedFirstSpan ? <span className="absolute inset-0 animate-ping bg-[#F4D44D] opacity-60 motion-reduce:animate-none" style={{ animationDuration: "2.4s" }} /> : null}
@@ -64,7 +65,7 @@ export function ConfigureTracing({ projectId }: { projectId: string }) {
         <Link href={`/dashboard/${projectId}/api-keys`} className="w-fit border border-[#262C35] px-3 py-2 font-mono text-[10px] uppercase tracking-widest !text-[#E6E9EE] no-underline hover:border-[#F4D44D]">Manage API keys →</Link>
       </section>
 
-      <section className="grid gap-4 border border-[#262C35] bg-[#0E1115] p-5">
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-4 border border-[#262C35] bg-[#0E1115] p-5">
         <div className="flex flex-wrap items-center gap-3">
           <p className="mr-auto font-mono text-[10px] uppercase tracking-[0.14em] text-[#8B93A1]">2 · Add it to your agent</p>
           <div role="group" aria-label="Language" className="flex border border-[#262C35]">
@@ -73,6 +74,7 @@ export function ConfigureTracing({ projectId }: { projectId: string }) {
             ))}
           </div>
         </div>
+        <p className="text-sm leading-6 text-[#8B93A1]">{SETUP_HINT}</p>
         <Copyable label="Install" value={snippet.install} />
         <Copyable label="Environment variable" value={snippet.env} />
         <Copyable label="Your code" value={snippet.code} />

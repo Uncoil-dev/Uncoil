@@ -374,12 +374,26 @@ describe("formatVerify", () => {
     expect(formatVerify(base)).not.toContain("Checked");
   });
 
+  it("names the tool that still comes back empty when only the error is gone", () => {
+    const result = { ...base, status: "error_gone" as const, emptyStep: { toolName: "find_order", failedBefore: 8, emptyBefore: 8, runsAfter: 36, emptyAfter: 12, lastRunId: "run_9" } };
+    const text = formatVerify({ ...result, cohort: { environment: "prod", traceName: "agent", toolName: "refund", modelId: "", others: 0 } });
+    expect(text).toContain("Error gone, but check the cause.\nfind_order still came back empty in 12 of 36 runs since where the step that failed did not go through, as it did in 8 of the 8 that failed. Read run run_9");
+    // For a failing model call the server does not look at whether it went through.
+    expect(formatVerify(result)).toContain("in 12 of 36 runs since, as it did in 8 of the 8");
+  });
+
+  it("says so when a newer server gives an answer it does not know", () => {
+    expect(formatVerify({ ...base, status: "brand_new" as never })).toContain('Uncoil answered "brand_new", which this version of the SDK does not know.');
+  });
+
   it("states a recurrence as a fact even when the verdict is better or too weak to judge", () => {
     expect(formatVerify({ ...base, status: "better", latestRunFailed: true })).toContain("The latest run failed this way.");
     expect(formatVerify({ ...base, status: "weak_baseline", latestRunFailed: true })).toContain("The latest run failed this way.");
     expect(formatVerify({ ...base, status: "better", latestRunFailed: false })).not.toContain("latest run failed");
     // Already part of the verdict, so it is not said twice.
     expect(formatVerify({ ...base, status: "still_failing", latestRunFailed: true })).not.toContain("The latest run failed this way.");
+    expect(formatVerify({ ...base, status: "too_early" })).toContain("fewer than 20 runs");
+    expect(formatVerify({ ...base, status: "too_early", runningAfter: 2 })).toContain("Too early to tell: 2 runs that hit it are still running.");
   });
 
   it("says runs recover when a retry saved every run since, without calling it a fresh failure", () => {
@@ -399,6 +413,21 @@ describe("formatVerify", () => {
   it("shows both the tool and the model when the step has both", () => {
     expect(formatVerify({ ...base, cohort: { environment: "prod", traceName: "agent", toolName: "answer", modelId: "model-a", others: 0 } }))
       .toContain("Checked prod · agent · answer (model-a).");
+  });
+
+  it("says what a handful of runs shows so far, and what would settle it", () => {
+    const few = { ...base, status: "too_early" as const, runsBefore: 4, failedBefore: 3, runsAfter: 3, runsNeeded: 17 };
+    expect(formatVerify(few)).toContain("No repeat so far: 3 runs since, none failed the same way. Not proven yet: about 17 more clean runs would show it is fixed.");
+    expect(formatVerify({ ...few, status: "weak_baseline", failedBefore: 1, runsNeeded: null })).toContain("It failed only once in the earlier runs compared, so clean runs alone cannot rule out a rare error.");
+    expect(formatVerify({ ...few, failedAfter: 1, runsNeeded: null })).toContain("Happened again: 1 of 3 runs since failed the same way.");
+    expect(formatVerify({ ...few, runsAfter: 0, runsWithoutStep: 2 })).toContain("Not tested yet: 2 runs since, but none reached the step that failed.");
+    expect(formatVerify({ ...few, runsAfter: 0, runsWithoutStep: 0 })).toContain("Not tested yet: no runs since.");
+    expect(formatVerify({ ...few, otherErrorsAfter: 1 })).toContain("1 of 3 runs since failed at the same step with a different error.");
+    expect(formatVerify({ ...few, status: "still_failing", runsAfter: 0, failedElsewhere: 5, runsNeeded: null })).toContain("Still failing.\n5 runs since failed this way in another setup.");
+    expect(formatVerify({ ...few, status: "recovered", runsAfter: 400, failedElsewhere: 1, recoveredElsewhere: 1, runsNeeded: null })).toContain("1 run since failed this way in another setup. A retry saved all of those.");
+    expect(formatVerify({ ...few, status: "weak_baseline", runsBefore: 19, failedBefore: 5, runsAfter: 20, runsNeeded: 8, quietRunsBefore: 14 })).toContain("It had already stayed away for the last 14 runs before.");
+    // An older server sends no runsNeeded: the earlier wording stays.
+    expect(formatVerify({ ...few, runsNeeded: undefined })).toContain("Too early to tell: fewer than 20 runs since.");
   });
 
   it("says plainly when a check cannot compare, and shows the last day beside the totals", () => {

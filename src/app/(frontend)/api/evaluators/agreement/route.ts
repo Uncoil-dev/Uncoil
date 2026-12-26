@@ -1,9 +1,11 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { chatUrl, getProjectLlm } from "@/lib/project-llm";
+import { denyWithoutEditAccess } from "@/lib/edit-access";
+import { openOwnConnection } from "@/lib/own-connection";
+import { chatUrl } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
-import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { MAX_AGREEMENT_RUNS, summariseAgreement, type AgreementPair } from "@/lib/judge-agreement";
 
@@ -25,6 +27,8 @@ export async function POST(request: NextRequest) {
   try { convex = await getAuthedConvexClient(); } catch { return Response.json({ error: "Authentication or Convex configuration is unavailable" }, { status: 503 }); }
   let setup;
   try {
+    const denied = await denyWithoutEditAccess(convex, body.projectId, "Your role can label runs but not run this comparison. Ask a developer or an admin in your workspace.");
+    if (denied) return denied;
     setup = await convex.query(api.evaluators.agreementSetup, { projectId: body.projectId as never, evaluatorId: body.evaluatorId as never, limit: MAX_AGREEMENT_RUNS });
   } catch { return Response.json({ error: "Evaluator access could not be verified" }, { status: 403 }); }
   if (!setup) return Response.json({ error: "Evaluator not found" }, { status: 404 });
@@ -33,10 +37,11 @@ export async function POST(request: NextRequest) {
   const verdicts = new Map(setup.runs.map((run) => [run.traceId, run.good]));
   const items = (body.items as Item[]).filter((item) => typeof item?.traceId === "string" && verdicts.has(item.traceId)).slice(0, MAX_AGREEMENT_RUNS);
   if (!items.length) return Response.json({ error: "None of those runs have a Good or Bad label" }, { status: 422 });
-  const own = await getProjectLlm(convex, body.projectId);
+  const { own, stop } = await openOwnConnection(convex, body.projectId);
+  if (stop) return stop;
   const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
   if (!key) return Response.json({ error: "Add a model connection in Project settings to compare an AI check with your labels" }, { status: 503 });
-  const configured = setup.config?.model || "gpt-4o-mini";
+  const configured = liveModel(setup.config?.model || DEFAULT_SMALL_MODEL);
   const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
   const prompt = setup.config?.prompt || setup.evaluator.criteria;
   const pairs: AgreementPair[] = [];
@@ -44,10 +49,10 @@ export async function POST(request: NextRequest) {
   for (const item of items) {
     const traceId = item.traceId as string;
     if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) { stoppedByLimit = true; break; }
-    const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }] }) }));
+    const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }], { temperature: 0, json: true })) }));
     if (!response.ok) return Response.json({ error: own ? ownKeyErrorMessage(response.status) : data.error?.message || "Judge request failed" }, { status: response.status });
     try {
-      const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}") as { score?: number; passed?: boolean };
+      const parsed = jsonAnswer(data.choices?.[0]?.message?.content) as { score?: number; passed?: boolean };
       const score = Number(parsed.score);
       pairs.push({ traceId, human: verdicts.get(traceId) as boolean, judge: typeof parsed.passed === "boolean" ? parsed.passed : score >= 0.5 });
     } catch { return Response.json({ error: "Judge returned invalid JSON" }, { status: 502 }); }

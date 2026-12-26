@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { compactNumber, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime, runEndedFailed } from "../tracing/format";
+import { compactNumber, costNote, costText, formatDuration, formatTime, parseTime, previewText, relativeTime, runEndedFailed } from "../tracing/format";
 import type { GroupView } from "./group-view";
 import { PixelId } from "./pixel";
 import { findUnhappySignals, type UnhappyResult, type UnhappySignal } from "@/lib/unhappy-user";
@@ -50,6 +50,7 @@ const SIGNAL_TEXT: Record<UnhappySignal, string> = {
 export function Transcript({ runs, tracingBase, unhappy }: { runs: Run[]; tracingBase: string; unhappy: UnhappyResult }) {
   const signalsByIndex = new Map(unhappy.turns.map((turn) => [turn.index, turn.signals]));
   const totals = runs.reduce<number[]>((list, run) => [...list, (list[list.length - 1] ?? 0) + run.totalCostUsd], []);
+  const unknown = runs.reduce<number[]>((list, run) => [...list, (list[list.length - 1] ?? 0) + (run.unknownCostSteps ?? 0)], []);
   return (
     <ol aria-label="Conversation" className="mx-5 mb-6 space-y-6">
       {runs.map((run, index) => {
@@ -75,8 +76,8 @@ export function Transcript({ runs, tracingBase, unhappy }: { runs: Run[]; tracin
                   : <p data-bubble="agent" className="border border-dashed border-[#090909]/40 px-4 py-2.5 text-[13px] text-[#55534a]">No reply text was captured.</p>}
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[#55534a]">
                   <span>{formatDuration(run.durationMs)}</span>
-                  <span data-testid="turn-cost">{formatCost(run.totalCostUsd)}</span>
-                  <span title="Total cost so far">{formatCost(totals[index])} so far</span>
+                  <span data-testid="turn-cost" title={costNote(run.unknownCostSteps)}>{costText(run.totalCostUsd, run.unknownCostSteps)}</span>
+                  <span title={costNote(unknown[index]) ?? "Total cost so far"}>{costText(totals[index], unknown[index])} so far</span>
                   <span>{run.spanCount} steps</span>
                   {failed ? <span style={{ color: RED }}>{run.errorCount} {run.errorCount === 1 ? "error" : "errors"}</span> : null}
                   {run.modelId ? <span>{run.modelId}</span> : null}
@@ -141,7 +142,7 @@ export function SessionReader({ view, id }: { view: GroupView; id: string }) {
             {([
               ["Runs", compactNumber(row.runs), ""],
               ["Failed", row.failedRuns ? compactNumber(row.failedRuns) : "–", row.failedRuns ? RED : ""],
-              ["Cost", formatCost(row.totalCostUsd), ""],
+              ["Cost", costText(row.totalCostUsd, row.unknownCostSteps), ""],
               ["Tokens", compactNumber(row.inputTokens + row.outputTokens), ""],
               ["Length", row.spanSeconds ? formatDuration(row.spanSeconds * 1000) : "–", ""],
               ["Steps", compactNumber(row.spanCount), ""],

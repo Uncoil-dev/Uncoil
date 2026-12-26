@@ -97,7 +97,7 @@ const DELIVERY_RULES: Rule[] = [
       : `Open an example trace and compare ${possessive(tool)} duration with its time limit. Retry only ${READ_ONLY}, within the remaining time budget. ${VERIFY_WRITE}` }),
   },
   {
-    test: /ECONNRESET|ECONNREFUSED|connection (reset|refused|error|closed)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|socket hang up|ENOTFOUND|getaddrinfo|ECONNABORTED|EPIPE|EAI_AGAIN|connection lost|stream (?:terminated|closed)|closed (?:the )?stream|response (?:was )?(?:lost|not received)|never received (?:a )?response|connection (?:dropped|interrupted)|empty reply/i,
+    test: /ECONNRESET|ECONNREFUSED|connection (reset|refused|error|closed)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|socket hang up|\bENOTFOUND|getaddrinfo|ECONNABORTED|EPIPE|EAI_AGAIN|connection lost|stream (?:terminated|closed)|closed (?:the )?stream|response (?:was )?(?:lost|not received)|never received (?:a )?response|connection (?:dropped|interrupted)|empty reply/i,
     fix: (tool) => ({ cause: `${tool || "A step"} reported a network connection failure. It does not show whether the request arrived.`, check: AT_MOST_ONCE, fix: `Check the endpoint and service health from the agent host. ${VERIFY_WRITE}` }),
   },
   {
@@ -107,6 +107,17 @@ const DELIVERY_RULES: Rule[] = [
       : `Check the upstream request log. For ${READ_ONLY}, use bounded backoff. ${VERIFY_WRITE}` }),
   },
 ];
+
+// Voice calls where the agent confirmed something whose tool failed. The caller was misinformed whatever the error was.
+const TOLD_CALLER = /\bSaidDoneButFailed\b|The agent told the caller it was done\./;
+
+function toldCallerFix(tool: string, known: GroupFix | null): GroupFix {
+  return {
+    cause: `${tool || "A tool"} failed, and the agent still told the caller it had worked.`,
+    fix: `Have the agent confirm only after the tool returns success, and offer another option when it does not. Contact each affected caller, who believes it is done.${known ? ` For the failure itself: ${known.fix}` : ""}`,
+    check: "Repeat the call with the tool failing, and check that the agent says so.",
+  };
+}
 
 // First match wins. Keep narrow causes above generic status codes.
 const RULES: Rule[] = [
@@ -252,7 +263,8 @@ export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
   const shell = group.errorType === "tool_error" && group.message ? shellStepFix(group.message) : null;
   if (shell) return shell;
   const rule = delivery ?? RULES.find((candidate) => candidate.test.test(evidence) && (!candidate.when || candidate.when(tool, billing)));
-  return rule ? rule.fix(tool, billing) : null;
+  const known = rule ? rule.fix(tool, billing) : null;
+  return TOLD_CALLER.test(evidence) ? toldCallerFix(tool, known) : known;
 }
 
 /** A recorded step, in the shape the trace views and the fix prompt both hold. */

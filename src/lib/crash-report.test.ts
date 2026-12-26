@@ -140,6 +140,18 @@ describe("crash digest", () => {
   });
 });
 
+describe("the page of a crash", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is kept without what follows the question mark, where a key can be", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    addCrashDigestEntry.mockReset().mockResolvedValue(undefined);
+    await reportCrash({ source: "server", message: "boom", route: "/api/webhooks/retell?token=secret123&client=Ann" });
+    expect(addCrashDigestEntry.mock.calls[0][0].route).toBe("/api/webhooks/retell");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("secret123");
+  });
+});
+
 describe("reportHandledError", () => {
   beforeEach(() => {
     addCrashDigestEntry.mockReset().mockResolvedValue(undefined);

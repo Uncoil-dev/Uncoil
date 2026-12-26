@@ -1158,6 +1158,27 @@ test("a jas tool call sent with text shows its arguments and result", async () =
   assert.deepEqual([sent["tool-1"].input, sent["tool-1"].output, sent["tool-1"].metadata.contentRecorded], ['{"path":"hello.txt"}', "hi", undefined]);
 });
 
-test("steps without text from any other tracer are still left out, so a call two tracers report is not counted twice", async () => {
-  assert.deepEqual(Object.keys(await exportJas("opentelemetry.instrumentation.botocore")), ["root"]);
+test("another tracer's model calls without text are still left out, so a call two tracers report is not counted twice", async () => {
+  assert.deepEqual(Object.keys(await exportJas("opentelemetry.instrumentation.botocore")), ["root", "tool-1"]);
+});
+
+test("a tool call and a nested agent keep their place in the run without text, and add no tokens or cost", async () => {
+  const chat = { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 100, "gen_ai.prompt": "May I refund it?" };
+  const spans = [
+    step("root", undefined, "invoke_agent refund_agent", { "gen_ai.operation.name": "invoke_agent" }),
+    step("tool", "root", "execute_tool check_policy", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "check_policy", "gen_ai.tool.call.arguments": '{"order":"A-1"}', "gen_ai.tool.call.result": "Allowed" }),
+    step("agent", "tool", "invoke_agent policy_agent", { "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 100 }),
+    step("model", "agent", "chat gpt-4o", chat, { kind: 3 }),
+    step("http", "model", "POST", {}),
+  ];
+  await POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ scope: { name: "pydantic-ai" }, spans }] }] }),
+  }) as never);
+  const sent = Object.fromEntries(g.__sent.map(({ data }) => [data.spanId, data])) as Record<string, Record<string, unknown> & { metadata: Record<string, unknown> }>;
+  assert.deepEqual(Object.keys(sent), ["root", "tool", "agent", "model"]);
+  assert.deepEqual([sent.tool.spanType, sent.tool.input, sent.tool.output], ["tool_call", '{"order":"A-1"}', "Allowed"]);
+  assert.deepEqual([sent.agent.inputTokens, sent.agent.costUsd, sent.agent.metadata.contentRecorded], [0, 0, false]);
+  assert.equal(g.__sent.reduce((total, { data }) => total + Number(data.costUsd), 0), 0.0035);
 });

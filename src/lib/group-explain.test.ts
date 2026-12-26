@@ -38,6 +38,15 @@ describe("groupExplainPrompt", () => {
     expect(prompt).toContain("Repeated error: Bash: tool_error: Bash exited with code 1: Missing script: lint");
     expect(prompt).toContain("FAILED tool_error");
   });
+
+  it("hides a password in the error and in the steps", () => {
+    const text = "login failed, password=Hunter2Blue9";
+    const prompt = groupExplainPrompt({ tool: "db", errorType: "AuthError", message: text }, [
+      { spanId: "a", spanType: "tool", toolName: "db", createdAt: "2026-12-14T08:00:00Z", latencyMs: 40, errorType: "AuthError", errorMessage: text },
+    ] as never);
+    expect(prompt).toContain("Repeated error: db: AuthError: login failed");
+    expect(prompt).not.toContain("Hunter2Blue9");
+  });
 });
 
 it("requires the model to account for uncertain write outcomes", () => {

@@ -93,7 +93,7 @@ describe("POST /api/mcp", () => {
     expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     const [projectId, filters] = listTraces.mock.calls[0];
     expect(projectId).toBe("proj_A");
-    expect(filters.status).toBe("error");
+    expect(filters).toMatchObject({ status: "all", failedOnly: true, endedOnly: true });
   });
 
   it("list_runs looks back 1 day, or up to 30 when asked", async () => {
@@ -108,8 +108,21 @@ describe("POST /api/mcp", () => {
   it("find_failed_runs looks back 24 hours at failed runs", async () => {
     await tool("find_failed_runs");
     const [, filters] = listTraces.mock.calls[0];
-    expect(filters.status).toBe("error");
+    expect(filters).toMatchObject({ status: "all", failedOnly: true, endedOnly: true });
     expect(filters.toMs - filters.fromMs).toBe(86_400_000);
+    listTraces.mockResolvedValue({ rows: [], total: 0, page: 0, pageSize: 20 });
+    expect((await (await tool("find_failed_runs")).json()).result.content[0].text).toContain("No run ended failed in the last 24 hours.");
+  });
+
+  it("names recovered and running runs as such, and still lists the failing steps of a recovered run", async () => {
+    listTraces.mockResolvedValue({ rows: [{ ...row, recovered: 1 }, { ...row, runId: "run_2", running: 1 }], total: 2, page: 0, pageSize: 20 });
+    const list = (await (await tool("list_runs")).json()).result.content[0].text as string;
+    expect(list).toContain("run_1 | support-agent | recovered");
+    expect(list).toContain("run_2 | support-agent | running");
+    getRunSummary.mockResolvedValue({ ...row, recovered: 1 });
+    const one = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
+    expect(one).toContain("run_1 | support-agent | recovered");
+    expect(one).toContain("failed step: search | Timeout");
   });
 
   it("get_run shows only the failing steps, redacted, and reports unknown runs", async () => {

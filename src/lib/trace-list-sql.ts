@@ -62,11 +62,11 @@ export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND ${ENDED_WITH_RUN_END
 /** Over lean rows: a run that ended failed. Recovered runs keep their error count but are not failures. */
 export const FAILED_RUN = `(errorCount > 0 AND NOT recovered)`;
 
-/** Run ids with a terminal failure in the supplied project and time scope. */
-export function failedRunIdsSql(scope: string) {
+/** Run ids with a terminal failure in the supplied project and time scope. `finished` also leaves out runs that are still going. */
+export function failedRunIdsSql(scope: string, finished?: string) {
   return `SELECT runId FROM (
     SELECT runId, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered
-    FROM spans WHERE ${scope} GROUP BY runId
+    FROM spans WHERE ${scope} GROUP BY runId${finished ? ` HAVING ${finished}` : ""}
   ) AS runOutcomes WHERE ${FAILED_RUN}`;
 }
 

@@ -5,6 +5,7 @@ const KEYS = new Set([
   "to",
   "q",
   "status",
+  "failedOnly",
   "sort",
   "dir",
   "mode",

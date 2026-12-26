@@ -134,7 +134,7 @@ export const no: Copy = {
         ["SDK-er, OpenTelemetry, HTTP", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Kostnadsanalyse", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Evalueringer + datasett", "Inkludert", "Inkludert", "Inkludert", ""],
-        ["Ekstern nødbryter", "—", "Inkludert", "Inkludert", "Stopp en kjøring, en agent eller et helt prosjekt utenfra koden din. Kostnadstak og løkkestopp i SDK-en fungerer på alle planer."],
+        ["Ekstern nødbryter", "—", "Inkludert", "Inkludert", "Stopp en kjøring, en agent eller et helt prosjekt utenfra koden din. Kostnadstak og løkkestopp i SDK-en finnes på alle planer. De kan stoppe modell- og verktøykall som går gjennom SDK-en. Kall fra LangGraph, Mastra og OpenAI Agents blir bare telt."],
         ["Prompt-versjoner", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Varsler (e-post + Slack)", "—", "Inkludert", "Inkludert", ""],
         ["Ask AI", "Alle spørsmål", "Alle spørsmål", "Alle spørsmål", "På en kjøring i sporvisningen. Assistenten i dashbordet er noe annet: et spørsmål til den om en kjøring bruker én AI-sjekk, eller din egen modellnøkkel."],

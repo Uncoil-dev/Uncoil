@@ -4,6 +4,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { isAuthenticated } from "@/lib/auth-server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { erasureProofText } from "@/lib/erasure-proof";
 import { deleteKeys } from "@/lib/redis-cache";
 import { spansKey, STATS_DAYS, statsKey } from "@/lib/run-cache-keys";
 import { deleteRunAnalytics, findSubjectErrorGroups, findSubjectRuns, type ErasureSubject } from "@/lib/tinybird";
@@ -27,11 +28,14 @@ async function persist(step: () => Promise<unknown>) {
   }
 }
 
+function sign(text: string) {
+  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;
+  return secret ? createHmac("sha256", secret).update(text).digest("hex") : null;
+}
+
 /** A keyed hash of the id, so the audit log can show the request was handled without the id being guessable from it. */
 function subjectHash(projectId: string, kind: string, value: string) {
-  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;
-  if (!secret) return null;
-  return createHmac("sha256", secret).update(`erase:${projectId}:${kind}:${value}`).digest("hex").slice(0, 16);
+  return sign(`erase:${projectId}:${kind}:${value}`)?.slice(0, 16) ?? null;
 }
 
 function subjectFrom(kind: unknown, values: unknown): ErasureSubject | null {
@@ -128,8 +132,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const endUserIds = subject.kind === "endUser" ? [...subject.values] : [];
   const record = async (started: boolean) => {
     for (const person of people) {
-      const entry = { projectId: id, kind: subject.kind, subjectHash: person.hash!, runs: person.runs, steps: person.steps };
-      await persist(() => convex.mutation(api.projectData.recordErasure, started ? { ...entry, started } : entry));
+      const entry = { projectId: id, kind: subject.kind, subjectHash: person.hash!, runs: person.runs, steps: person.steps, ...(started ? { started } : {}) };
+      await persist(() => convex.mutation(api.projectData.recordErasure, { ...entry, proof: sign(erasureProofText(entry)) ?? undefined }));
     }
   };
   const references = people.map((person) => person.hash!);

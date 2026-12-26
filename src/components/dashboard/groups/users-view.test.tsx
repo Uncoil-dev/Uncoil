@@ -31,7 +31,7 @@ describe("Users without a user id", () => {
     expect(html).toContain("(no user)");
     expect(html).toContain("6 runs");
     expect(html).toContain("Runs sent without a user id");
-    expect(html).toContain('href="/docs/tags-and-metadata"');
+    expect(html).toContain('href="/docs/tags-and-metadata#set-the-customer-and-chat-for-each-request"');
   });
 });
 

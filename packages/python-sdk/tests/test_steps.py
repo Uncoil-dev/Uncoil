@@ -536,6 +536,7 @@ def test_a_call_with_a_run_id_from_the_environment_joins_that_run(client, monkey
 
 
 def test_a_failed_step_carries_the_frame_that_raised_first_and_no_source_or_values(client):
+    client.capture_all_text = True
     def parse(reply):
         return int(reply)
 
@@ -567,13 +568,14 @@ def test_a_stack_trace_goes_through_redact_is_capped_and_left_out_with_capture_o
                 raise RuntimeError("no")
         return client.sent[-1]
 
-    sent = fail(Recorder(redact={"fn": lambda text: text.replace("test_steps.py", "[file]") * 40}))
+    sent = fail(Recorder(capture_all_text=True, redact={"fn": lambda text: text.replace("test_steps.py", "[file]") * 40}))
     assert "[file]" in sent["stackTrace"] and "test_steps.py" not in sent["stackTrace"]
     assert len(sent["stackTrace"]) == 4000
-    assert "stackTrace" not in fail(Recorder(capture_content=False))
+    assert "stackTrace" not in fail(Recorder(capture_all_text=True, capture_content=False))
 
 
 def test_only_the_raising_frame_of_an_installed_package_is_kept(client):
+    client.capture_all_text = True
     package = {}
     source = "def request(send):\n    return retry(send)\ndef retry(send, left=40):\n    if left:\n        return retry(send, left - 1)\n    raise ConnectionError('no route')\n"
     exec(compile(source, os.path.join(os.sep, "venv", "site-packages", "http_lib", "client.py"), "exec"), package)
@@ -585,6 +587,7 @@ def test_only_the_raising_frame_of_an_installed_package_is_kept(client):
 
 
 def test_a_traced_tool_carries_the_stack_trace_and_a_good_step_none(client):
+    client.capture_all_text = True
     def lookup(order):
         raise KeyError(order)
 
@@ -594,6 +597,8 @@ def test_a_traced_tool_carries_the_stack_trace_and_a_good_step_none(client):
     assert "in lookup" in client.sent[0]["stackTrace"]
     client.ingest(spanType="tool_call", toolName="plain", runId="r", input="", output="")
     assert "stackTrace" not in client.sent[-1]
+
+
 # A traced agent called inside another one.
 
 def closing(spans):

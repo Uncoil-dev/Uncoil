@@ -180,6 +180,8 @@ Every pull request description has a Changelog section: one ticked category and 
 - The chart on the Failures page keeps days and hours with no failed runs, so the time line is true.
 
 ### SDK changes
+- An agent called by another traced agent is now a step of that agent's run in both SDKs, so the run shows the full cost and every step. This changes how existing code shows up: see Breaking changes. It comes with version 0.9.1.
+- Python SDK, from version 0.9.1: failed steps can carry the file, line and function that raised the error. It is off until you set `UNCOIL_CAPTURE_ALL_TEXT=true` (or `capture_all_text=True` on the client), because a file path can hold a user name.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs 0.8.0: `test-trace` sends a sample run and prints its link, so you can check setup in one step.
@@ -201,7 +203,12 @@ Every pull request description has a Changelog section: one ticked category and 
 - Tracing and Sessions show the customer's newest message for more kinds of chats: LangChain messages, the arguments of a Python function, and chats that end on a tool result. An older message is no longer shown as the newest.
 
 ### Breaking changes
-- None.
+- TypeScript and Python SDKs from version 0.9.1: an agent called by another traced agent is part of that agent's run, where it used to be a run of its own. What you will notice:
+  - An inner agent that fails while the outer one carries on is a failed step in a completed run. It no longer counts as a failed run, so failed-run alerts stay quiet about it.
+  - Run counts drop, and views by agent name show the outer agent's name.
+  - The outer agent's `maxSteps` (Python: `max_steps`) and Spend Guard also count the inner agents' steps and spend while it runs, so a tight limit can be reached sooner.
+  - A traced worker that never returns never completes its run, and a background job that is still going when the outer agent returns adds its steps to that finished run.
+- Before you upgrade, set `separateRun: true` (Python: `separate_run=True`) on the inner agents of traced batch scripts, queue workers and background jobs. Inner agents that name a session or user that is not the outer run's stay runs of their own without it.
 
 ### Migrations
 - None.

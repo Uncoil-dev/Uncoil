@@ -1655,7 +1655,7 @@ class UncoilClient:
                         spanType="error" if is_last_try and not root_ends_run else "llm_call",
                         errorType=error.__class__.__name__,
                         errorMessage=_payload(str(error)),
-                        stackTrace=stack_trace(error),
+                        stackTrace=stack_trace(error, self.capture_all_text),
                         input=input_data if input_data is not None else "",
                         output=str(error),
                         modelId=current_model,
@@ -1917,7 +1917,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(message)
-            if not hidden: payload["stackTrace"] = stack_trace(error)
+            payload["stackTrace"] = stack_trace(error, current.all_text)
             payload["metadata"] = with_error_code(payload["metadata"], error)
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)

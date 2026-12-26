@@ -267,3 +267,20 @@ def test_a_raw_stream_that_breaks_does_not_send_the_error_text():
         list(client.chat.completions.with_raw_response.create(model="m", messages=[], stream=True).parse())
     step = next(s for s in recorder.sent if s["spanType"] == "llm_call")
     assert step["errorType"] == "ValueError" and SECRET not in json.dumps(recorder.sent)
+
+
+@pytest.mark.parametrize("everything", [False, True])
+def test_where_an_error_was_raised_is_only_sent_with_all_text_on(everything):
+    recorder = Recorder(capture_all_text=everything)
+
+    def broken(*_args):
+        raise ValueError("no")
+
+    with pytest.raises(ValueError):
+        with uncoil.span("step", client=recorder): broken()
+    with pytest.raises(ValueError):
+        uncoil.trace_tools({"tool": broken}, client=recorder)["tool"]("x")
+    with pytest.raises(Exception):
+        recorder.orchestrate(uncoil.RuntimePolicy(max_attempts=1), broken, model="gpt-4o")
+    failed = [span for span in recorder.sent if span.get("errorMessage") == "no"]
+    assert {'step', 'tool', 'orchestrate'} <= {span.get('toolName') for span in failed} and [("in broken" in span.get("stackTrace", "")) for span in failed].count(everything) == len(failed)

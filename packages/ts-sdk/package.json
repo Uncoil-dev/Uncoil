@@ -1,6 +1,6 @@
 {
   "name": "@uncoil.dev/sdk",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Uncoil SDK: AI agent tracing for developers (uncoil.dev). Traces, cost, evaluation and runtime control for AI agents.",
   "homepage": "https://www.uncoil.dev",
   "repository": {

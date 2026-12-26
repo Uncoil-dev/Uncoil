@@ -63,7 +63,7 @@ test("Slack messages escape user text and link to the dashboard", () => {
 
 test("webhook messages keep a stable shape for each event", () => {
   const base = { ruleId: "r1", ruleName: "R", metric: "failed_runs", threshold: 2, value: 3, message: "m", projectId: "p1", dashboardUrl: "u", at: "t" };
-  expect(webhookPayload({ ...base, event: "alert.resolved" })).toEqual({ event: "alert.resolved", rule: { id: "r1", name: "R", metric: "failed_runs", threshold: 2 }, value: 3, message: "m", projectId: "p1", dashboardUrl: "u", firedAt: "t", runs: [] });
+  expect(webhookPayload({ ...base, event: "alert.resolved" })).toEqual({ event: "alert.resolved", rule: { id: "r1", name: "R", metric: "failed_runs", threshold: 2 }, value: 3, message: "m", projectId: "p1", projectName: null, dashboardUrl: "u", firedAt: "t", runs: [] });
   expect(webhookPayload({ event: "alert.test", ruleName: "R", metric: "failed_runs", threshold: 2, message: "m", projectId: "p1", dashboardUrl: "u", at: "t" }).value).toBeNull();
 });
 

@@ -188,3 +188,36 @@ export function renderLatePaymentEmail(args: { state: PaymentState; now: number;
   const text = `${[lead, loss, `Update your card: ${url}`, how, done].filter(Boolean).join("\n\n")}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: late.freeAt ? `Your Uncoil payment failed: you keep ${plan} until ${freeDay(late.freeAt)}` : "Your Uncoil payment failed, and your account is on Free", html, text };
 }
+
+/**
+ * Tells the addresses on an alert rule what went over its limit and in which project, with a button to the run behind it.
+ * A rule with no single run to blame opens the list of runs it looked at.
+ */
+export function renderAlertEmail(args: { projectName: string; projectId: string; ruleName: string; message: string; runs: { runId: string; url: string; about: string }[]; runsLink: { label: string; href: string }; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const alerts = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/alerts`;
+  const all = { label: args.runsLink.label, url: `${args.origin}${args.runsLink.href}` };
+  const [first, ...others] = args.runs;
+  const main = first ? { label: "Open the run", url: first.url } : all;
+  const short = (runId: string) => (runId.length > 60 ? `${runId.slice(0, 59)}…` : runId);
+  const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(label)}</a>`;
+  const paragraph = (html: string) => `<p style="margin:16px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;word-break:break-word;">${html}</p>`;
+  const more = others.length ? paragraph(`Also behind this alert:${others.map((run) => `<br>${link(short(run.runId), run.url)}: ${escapeHtml(run.about)}`).join("")}`) : "";
+  const content = `${first ? codePanel("Run behind it", [`${short(first.runId)}: ${first.about}`], true) : ""}<div style="height:16px;"></div>${button(main.label, main.url)}<div style="height:12px;"></div>${more}${first ? paragraph(link(all.label, all.url)) : ""}${signoff()}`;
+  const why = `You get this because your address is on the alert rule "${args.ruleName}".`;
+  const html = shell({ tag: "Alert", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `An alert ${mark("fired.")}`, intro: `A rule in <strong>${escapeHtml(project)}</strong> went over its limit. ${escapeHtml(args.message)}`, content, footer: `${escapeHtml(why)} Change or pause it on the <a href="${escapeHtml(alerts)}" style="color:${YELLOW};">Alerts page</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `An alert fired in "${project}".\n\n${args.message}${first ? `\n\nRun behind it: ${short(first.runId)}: ${first.about}` : ""}\n\n${main.label}: ${main.url}${others.length ? `\n\nAlso behind this alert:\n${others.map((run) => `${run.about}\n${run.url}`).join("\n")}` : ""}${first ? `\n\n${all.label}: ${all.url}` : ""}\n\n${why} Change or pause it: ${alerts}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil alert: ${args.ruleName} in ${project}`, html, text };
+}
+
+/** Tells the project owner their Free key was paused for sending too much. Sent once per pause. */
+export function renderKeyPausedEmail(args: { projectName: string; projectId: string; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
+  const why = "It kept sending far more than the Free plan's 300 calls a minute, so new runs are not saved while it is paused. The runs you already have are safe. Agents that use the SDK keep running, but model calls sent through the Uncoil gateway are refused until the key is back on.";
+  const next = "Look for a loop, or lower the sample rate. Then turn the same key back on from the API keys page. If the traffic was not yours, make a new key there instead.";
+  const content = `${button("Open the API keys page", keys)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${next}</p>${signoff()}`;
+  const html = shell({ tag: "Key paused", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your API key ${mark("is paused.")}`, intro: `We paused the API key of <strong>${escapeHtml(project)}</strong>. ${why}`, content, footer: `You get this once each time a key is paused. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `We paused the API key of "${project}". ${why}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil: the API key of ${project} is paused`, html, text };
+}

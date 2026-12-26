@@ -34,6 +34,12 @@ describe("integrationPayload", () => {
     expect(integrationPayload(`jwt ${jwt} end`)).toBe("jwt [redacted] end");
   });
 
+  it("stays quick on a long text that starts a key again and again", () => {
+    const start = performance.now();
+    expect(integrationPayload("-eyJ".repeat(50_000))).not.toContain("[redacted]");
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it("masks secret fields inside serialised objects", () => {
     expect(integrationPayload({ password: "hunter2hunter2" })).toBe('{"password":"[redacted]"}');
   });

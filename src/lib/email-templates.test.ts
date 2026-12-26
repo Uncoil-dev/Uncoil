@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -125,4 +125,24 @@ test("failed payment email names the plan and the day it ends, and links to one 
   const late = renderLatePaymentEmail({ state, now: since + 8 * 86_400_000, origin });
   assert.equal(late.subject, "Your Uncoil payment failed, and your account is on Free");
   assert.ok(!late.text.includes("December 29"), "no promise of a day that has passed");
+});
+
+test("alert email escapes names, and with no run to blame it opens the list the rule looked at", () => {
+  const args = { projectName: "<b>Bot</b>", projectId: "p1", ruleName: "Slow <i>", message: "Slow <i>: 9s (limit 5s).", runsLink: { label: "Open the slowest runs", href: "/dashboard/p1/tracing?sort=latency" }, origin };
+  const email = renderAlertEmail({ ...args, runs: [] });
+  assert.equal(email.subject, "Uncoil alert: Slow <i> in <b>Bot</b>");
+  assert.ok(!/<b>|<i>/.test(email.html));
+  assert.match(email.text, /Open the slowest runs: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\?sort=latency/);
+  assert.ok(!email.text.includes("Run behind it"));
+  assert.ok(!/<x>/.test(renderAlertEmail({ ...args, runs: [{ runId: "<x>", url: "https://www.uncoil.dev/r", about: "$0.50, failed" }] }).html));
+});
+
+test("key paused email says why, links the API keys page and escapes the project name", () => {
+  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", origin });
+  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  assert.ok(email.html.includes(keys) && email.text.includes(keys));
+  assert.ok(!email.html.includes("<b>Bot</b>"));
+  assert.match(email.text, /300 calls a minute/);
+  assert.match(email.text, /turn the same key back on/);
+  assert.match(email.text, /gateway are refused/);
 });

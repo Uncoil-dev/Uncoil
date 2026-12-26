@@ -101,6 +101,22 @@ test("hideContent is stored on the link and exposed to the page", async () => {
   expect(await owner.query(api.sharedTraces.getForRun, { projectId, runId: "run-1" })).toMatchObject({ hideContent: true });
 });
 
+test("a link that hides the cost never gives it to the public query", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { projectId, runId: "run-paid", status: "completed", spanCount: 1, totalCostUsd: 0.062, startedAt: "2026-01-01T00:00:00.000Z", primaryModel: "m" });
+  });
+  const { token } = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-paid", hideCost: true });
+  expect(await t.query(api.sharedTraces.resolve, { token })).toMatchObject({ hideCost: true, totalCostUsd: null, unknownCostSteps: 0 });
+  expect(await owner.query(api.sharedTraces.getForRun, { projectId, runId: "run-paid" })).toMatchObject({ hideCost: true });
+
+  await owner.mutation(api.sharedTraces.revoke, { projectId, runId: "run-paid" });
+  const open = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-paid" });
+  expect(open.showsMore).toBe(false);
+  expect(await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-paid", hideCost: true })).toEqual({ token: open.token, showsMore: true });
+  expect(await t.query(api.sharedTraces.resolve, { token: open.token })).toMatchObject({ hideCost: false, totalCostUsd: 0.062 });
+});
+
 test("revokeAll turns off every live link in the project, and viewers and annotators cannot", async () => {
   const { t, owner, projectId } = await setup();
   await t.run(async (ctx) => {
@@ -137,6 +153,17 @@ test("viewers and annotators are never given a public link, and are told so", as
   const outsider = t.withIdentity({ subject: "x", orgId: "other", orgRole: "org:admin" });
   expect(await outsider.query(api.sharedTraces.canManage, { projectId })).toBe(false);
   expect(await t.query(api.sharedTraces.canManage, { projectId })).toBe(false);
+});
+
+test("a link shows step names only when it was made with them", async () => {
+  const { t, owner, projectId } = await setup();
+  const names = async (extra: { showNames?: boolean }) => {
+    await owner.mutation(api.sharedTraces.revoke, { projectId, runId: "run-1" });
+    const { token } = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1", ...extra });
+    return (await t.query(api.sharedTraces.resolve, { token }))?.showNames;
+  };
+  expect(await names({})).toBe(false);
+  expect(await names({ showNames: true })).toBe(true);
 });
 
 test("turning off one link is written to the audit log once", async () => {

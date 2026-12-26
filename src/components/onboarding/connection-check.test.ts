@@ -33,8 +33,8 @@ describe("probeFailureMessage", () => {
     expect(probeFailureMessage(401)).toMatch(/copy the key again or make a new one/i);
   });
 
-  it("explains that a 403 key was paused and needs replacing", () => {
-    expect(probeFailureMessage(403)).toMatch(/paused.*make a new one/i);
+  it("explains that a 403 key is paused and can be turned back on", () => {
+    expect(probeFailureMessage(403)).toMatch(/paused.*turn it back on/i);
   });
 
   it("asks people to wait on 429", () => {

@@ -12,6 +12,7 @@ import {
   withCacheReason,
 } from "@/lib/redis-cache";
 import { analyticsBackend, getSpansForRun, type SpanRow } from "@/lib/tinybird";
+import { hideErrorSecrets, type ErrorText } from "@/lib/stored-secrets";
 import { normalizeSpan } from "./normalize-span";
 
 type SpansCachePayload = {
@@ -30,6 +31,11 @@ const RUNNING_SPANS_FRESH_MS = 30 * 1000;
 const TERMINAL_SPANS_FRESH_MS = 24 * 60 * 60 * 1000;
 const REDIS_STALE_TTL_SECONDS = 24 * 60 * 60;
 
+/** Every answer that carries steps goes out through here, cached copies too, so none shows a stored secret. */
+async function respond<T extends { spans: ErrorText[] }>(projectId: string, payload: T) {
+  return NextResponse.json({ ...payload, spans: await hideErrorSecrets(projectId, payload.spans) });
+}
+
 async function readSpans(
   req: NextRequest,
   { params }: { params: Promise<{ projectId: string; runId: string }> },
@@ -41,7 +47,7 @@ async function readSpans(
   if (req.nextUrl.searchParams.get("live") === "1" && hasRecentAccess(key)) {
     try {
       const spans = (await getSpansForRun(runId, projectId)).map(normalizeSpan);
-      return NextResponse.json({ spans, meta: { source: "analytics", cacheStatus: "live", reason: "live_poll", updatedAt: Date.now(), ageMs: 0 } });
+      return await respond(projectId, { spans, meta: { source: "analytics", cacheStatus: "live", reason: "live_poll", updatedAt: Date.now(), ageMs: 0 } });
     } catch (error) {
       console.error("Live span read failed:", error);
       return NextResponse.json({ error: "Step data is temporarily unavailable." }, { status: 503 });
@@ -58,7 +64,7 @@ async function readSpans(
   ) {
     try {
       const spans = (await getSpansForRun(runId, projectId)).map(normalizeSpan);
-      return NextResponse.json({ spans, meta: { source: "analytics", cacheStatus: "fresh", reason: "recent_access", updatedAt: Date.now(), ageMs: 0 } });
+      return await respond(projectId, { spans, meta: { source: "analytics", cacheStatus: "fresh", reason: "recent_access", updatedAt: Date.now(), ageMs: 0 } });
     } catch (error) {
       console.error("Direct span read failed, using the cached path:", error);
     }
@@ -94,13 +100,15 @@ async function readSpans(
           ? RUNNING_SPANS_FRESH_MS
           : TERMINAL_SPANS_FRESH_MS;
       if (isFreshCache(redisCache, ttl)) {
-        return NextResponse.json(
+        return await respond(
+          projectId,
           withCacheReason(redisCache, "cache_fresh", "fresh"),
         );
       }
 
       if (run.status === "running") {
-        return NextResponse.json(
+        return await respond(
+          projectId,
           withCacheReason(redisCache, "running_manual_only", "stale"),
         );
       }
@@ -127,11 +135,12 @@ async function readSpans(
           },
         };
         await setJsonCache(redisKey, fallback, REDIS_STALE_TTL_SECONDS);
-        return NextResponse.json(fallback);
+        return await respond(projectId, fallback);
       }
 
       if (redisCache) {
-        return NextResponse.json(
+        return await respond(
+          projectId,
           withCacheReason(redisCache, reservation.reason, "stale"),
         );
       }
@@ -169,7 +178,7 @@ async function readSpans(
       },
     };
     await setJsonCache(redisKey, response, REDIS_STALE_TTL_SECONDS);
-    return NextResponse.json(response);
+    return await respond(projectId, response);
   } catch (error) {
     console.error("Failed to fetch spans:", error);
     try {
@@ -189,7 +198,7 @@ async function readSpans(
           },
         };
         await setJsonCache(redisKey, fallback, REDIS_STALE_TTL_SECONDS);
-        return NextResponse.json(fallback);
+        return await respond(projectId, fallback);
       }
     } catch (cacheError) {
       console.error("Failed to read span cache from Convex:", cacheError);
@@ -198,7 +207,8 @@ async function readSpans(
     // Redis has no access check of its own, so it only answers once the run check above has passed.
     const redisCache = accessConfirmed ? await getJsonCache<SpansCachePayload>(redisKey) : null;
     if (redisCache) {
-      return NextResponse.json(
+      return await respond(
+        projectId,
         withCacheReason(redisCache, "tinybird_error", "stale"),
       );
     }

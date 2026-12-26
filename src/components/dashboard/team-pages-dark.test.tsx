@@ -32,7 +32,7 @@ vi.mock("@radix-ui/react-dropdown-menu", async (importOriginal) => {
     Portal: ({ children }: { children?: ReactNode }) => createElement(Fragment, null, children),
   };
 });
-vi.mock("convex/react", () => ({ useQuery: () => Object.assign([{ _id: "p1", name: "Support agent", planTier: "free" }], { limit: 10 }) }));
+vi.mock("convex/react", () => ({ useQuery: () => Object.assign([{ _id: "p1", name: "Support agent", planTier: "free" }], { limit: 10 }), useQueries: () => ({}) }));
 vi.mock("./dashboard-topbar", () => ({ DashboardTopbar: () => null }));
 // The join-by-domain cards have their own Convex queries; these tests cover the page shell.
 vi.mock("./domain-join", () => ({ DomainJoinSetting: () => null, DomainJoinOffer: () => null }));
@@ -82,7 +82,7 @@ describe("team and organization pages", () => {
 
   it("project picker names the team workspace and lists workspaces for people in a team", () => {
     const html = renderToStaticMarkup(createElement(ProjectSwitcher));
-    expect(html).toMatch(/>Acme<\/span><span[^>]*>Support agent</);
+    expect(html).toMatch(/>Workspace<\/span><span[^>]*>Acme<[^]*>Project<\/span><span[^>]*>Support agent</);
     expect(html).toContain("Workspace settings");
     expect(html).toContain(">Personal<");
   });

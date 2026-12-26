@@ -3,7 +3,9 @@ import re
 
 _TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[0-9]{4}-[0-9]{2}-[0-9]{2}", re.I)
 _WORD = re.compile(r"[A-Za-z0-9_-]")
-_SECRET_CONTEXT = re.compile(r"(?:[\w-]*(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|signature|sig)[\"']?\s*[:=]\s*[\"']?(?:(?:Bearer|Basic)\s+)?|\b(?:Bearer|Basic)\s+|://[^\s/?#@]*:)$", re.I)
+# The search below is slow, so this one first looks at whether the text before a value can end with a secret name at all.
+_SECRET_END = re.compile(r"[:=]|bearer|basic", re.I)
+_SECRET_CONTEXT = re.compile(r"(?:(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|signature|sig)[\"']?\s*[:=]\s*[\"']?(?:(?:Bearer|Basic)\s+)?|\b(?:Bearer|Basic)\s+|://[^\s/?#@]*:)$", re.I)
 _TIME = re.compile(r"^T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})?(?![A-Za-z0-9_-])", re.I)
 
 
@@ -29,13 +31,19 @@ def _attached_numbers(value, start, after):
     return False
 
 
+def _after_secret_name(before):
+    """Whether a date or id stands after something like "password: "."""
+    end = before.rstrip("\"' \t\r\n").rstrip()
+    return _SECRET_END.search(end[-6:]) is not None and _SECRET_CONTEXT.search(before) is not None
+
+
 def redact_numeric_parts(value, redact):
     end = 0
     parts = []
     for match in _TOKEN.finditer(value):
         start, after = match.span()
         token = match.group()
-        if (start and _WORD.match(value[start - 1])) or _SECRET_CONTEXT.search(value[max(0, start - 128):start]):
+        if (start and _WORD.match(value[start - 1])) or _after_secret_name(value[max(0, start - 128):start]):
             continue
         if _attached_numbers(value, start, after):
             continue

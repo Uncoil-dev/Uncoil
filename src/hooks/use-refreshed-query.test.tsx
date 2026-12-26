@@ -33,7 +33,7 @@ it.each<[string, ReactNode]>([
   ["project management", <ProjectManagement key="2" projectId="p1" />],
   ["the plan page", <BillingPlan key="3" projectId="p1" />],
   ["the daily usage chart", <DailyUsageChart key="4" projectId="p1" />],
-  ["the projects overview", <HubPage key="5" projects={[{ _id: "p1", name: "One" }]} />],
+  ["the projects overview", <HubPage key="5" projects={[{ _id: "p1", name: "One", ownerId: null }]} />],
   ["the alerts page", <AlertsWorkspace key="6" projectId="p1" />],
   ["the budgets page", <BudgetsPanel key="8" projectId="p1" />],
   ["the assistant", <DashboardAssistant key="7" />],

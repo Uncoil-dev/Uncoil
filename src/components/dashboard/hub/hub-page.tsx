@@ -1,58 +1,78 @@
 "use client";
 
+import { ChevronDown, Clock, PanelLeftOpen, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
-import { costNote, costText } from "@/components/dashboard/tracing/format";
-import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
-import { HUB_SORTS, sortHubProjects, type HubProjectSummary, type HubSort } from "@/lib/hub-summary";
-import { YourProjects } from "./your-projects";
-import { AccountPlanBar } from "./account-plan-bar";
-import { FirstAcross, ShareBars, firstAcross } from "./hub-panels";
+import { useAuthIdentity } from "@/components/auth/auth-identity-context";
+import { useProjectsOverview } from "@/hooks/use-projects-overview";
+import { dashboardCache } from "@/lib/client-cache";
+import { orderProjects, OVERVIEW_RANGES, parseProjectSort, parseRange, RANGE_BEFORE, RANGE_NAME, worstFailureOf, type OverviewRange, type ProjectNote, type ProjectSort, type SortDirection } from "@/lib/projects-overview";
+import { CheckoutDone } from "./account-plan-bar";
+import { MonthNumbers, RunsAndTotals } from "./overview-numbers";
+import { ProjectList } from "./project-list";
+import { WhatBroke } from "./what-broke";
 
-type HubProject = { _id: string; name: string };
+type HubProject = { _id: string; name: string; ownerId: string | null };
 
-const control = "h-8 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] focus-visible:border-[#F4D44D] focus-visible:outline-none";
+const control = "flex h-8 items-center gap-2 border border-[#38404C] bg-[#0B0D10] px-[11px] text-[12.5px] font-medium text-[#C9CED6] hover:border-[#6B7380] focus-within:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none max-sm:h-10 max-sm:flex-1 max-sm:justify-center max-sm:text-[14px]";
+const iconButton = "flex size-10 shrink-0 items-center justify-center text-[#9BA3AF] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55";
+/** Notes need reads per project, so only this many projects get one. */
+const MAX_NOTES = 10;
 
-/** Every project in the workspace: totals for the last 24 hours, then one row per project with its hourly strip. */
+/** Fixes that worked and prompt changes, per project. They arrive after the numbers and a failed read only leaves its note out. */
+function useProjectNotes(ids: string, range: OverviewRange | undefined) {
+  const scope = useAuthIdentity();
+  const [notes, setNotes] = useState<Map<string, ProjectNote>>(new Map());
+  useEffect(() => {
+    if (!ids || !range) return;
+    const controller = new AbortController();
+    void Promise.allSettled(ids.split(",").map(async (id) => [id, await dashboardCache.load<ProjectNote>(scope, `/api/projects/${id}/overview-note?range=${range}`, { maxAgeMs: 600_000, signal: controller.signal })] as const))
+      .then((read) => { if (!controller.signal.aborted) setNotes(new Map(read.flatMap((item) => (item.status === "fulfilled" ? [item.value] : [])))); });
+    return () => controller.abort();
+  }, [ids, range, scope]);
+  return notes;
+}
+
+/** Every project in the workspace: what broke, how much ran, then one row per project. */
 export function HubPage({ projects }: { projects: HubProject[] }) {
-  const projectIds = projects.map((project) => project._id);
-  const { data: raw } = useRefreshedQuery(api.projects.getHubSummaries, {}, projectIds, projectIds);
-  const alertList = useQuery(api.alerts.listNeedingAttention, projects.length ? {} : "skip");
   const params = useSearchParams();
   const pathname = usePathname();
-  const router = useRouter();
   const search = useRef<HTMLInputElement>(null);
-  const query = params.get("q") ?? "";
-  const sort = (HUB_SORTS.find((s) => s.id === params.get("sort"))?.id ?? "active") as HubSort;
+  const viewer = useAuthIdentity()?.split(":")[0];
+  // Kept here as well as in the address, which updates too late for someone who types fast.
+  const [query, setQuery] = useState(params.get("q") ?? "");
+  const [finding, setFinding] = useState(Boolean(query));
+  const picked = parseRange(params.get("range"));
+  const { sort, direction } = parseProjectSort(params.get("sort"));
 
-  const summaries = useMemo(() => raw && new Map<string, HubProjectSummary>(raw.map((s) => [s.projectId, s])), [raw]);
+  const { data: overview, error, loading, revalidate } = useProjectsOverview(projects.map((project) => project._id), picked);
+  const alertList = useQuery(api.alerts.listNeedingAttention, projects.length ? {} : "skip");
+  const usage = useQuery(api.billing.getMyUsage, {});
+  // The plan and its spans are the viewer's own; another owner's projects count on that owner's plan.
+  const ownUsage = usage && projects.every((project) => project.ownerId === viewer) ? usage : undefined;
+
+  const names = useMemo(() => new Map(projects.map((project) => [project._id, project.name])), [projects]);
   const alerts = useMemo(() => {
-    if (!alertList) return undefined;
-    const counts = new Map<string, number>();
-    for (const a of alertList) counts.set(a.projectId, (counts.get(a.projectId) ?? 0) + 1);
-    return counts;
+    const newest = new Map<string, string>();
+    for (const alert of alertList ?? []) if (!newest.has(alert.projectId)) newest.set(alert.projectId, alert.message);
+    return newest;
   }, [alertList]);
-  const alertNotes = useMemo(() => {
-    const notes = new Map<string, string>();
-    for (const a of alertList ?? []) if (!notes.has(a.projectId)) notes.set(a.projectId, a.message);
-    return notes;
-  }, [alertList]);
-  const shown = useMemo(() => sortHubProjects(projects, query, sort, summaries ?? new Map()), [projects, query, sort, summaries]);
-  const total = (key: "runs24h" | "prevRuns24h" | "failed24h" | "cost24h" | "unknownCost24h" | "monthCost" | "monthUnknownCost" | "monthSpans") => raw?.reduce((sum, s) => sum + (s[key] ?? 0), 0);
-  const quiet = raw?.filter((s) => s.runs24h === 0).length;
-  const failing = raw?.filter((s) => s.failed24h > 0).length;
-  const failed = total("failed24h");
-  const [now] = useState(() => Date.now());
-  const first = useMemo(() => (summaries && alertList ? firstAcross(projects, summaries, alertList, now) : null), [projects, summaries, alertList, now]);
-  const monthSpans = total("monthSpans") ?? 0;
+  const calm = overview && projects.length <= MAX_NOTES ? overview.projects.filter((own) => own.runs && !alerts.has(own.projectId) && !worstFailureOf(own.projectId, overview.failures)).map((own) => own.projectId).join() : "";
+  const notes = useProjectNotes(alertList ? calm : "", overview?.range);
+  const { active, quiet } = useMemo(
+    () => orderProjects(projects, new Map(overview?.projects.map((own) => [own.projectId, own])), query, sort, direction),
+    [projects, overview, query, sort, direction],
+  );
+  const stopped = overview?.range === "24h" ? overview.projects.find((own) => !own.runs && (own.before?.runs ?? 0) >= 20) : undefined;
+  const fixedIn = [...notes].find(([, note]) => note.fixed);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (event.key !== "/" || target?.closest("input, textarea, [contenteditable=true]")) return;
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || target?.closest("input, textarea, select, [contenteditable=true]")) return;
       event.preventDefault();
       search.current?.focus();
     };
@@ -60,78 +80,79 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const setParam = (key: string, value: string, fallback: string) => {
+  const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params.toString());
-    if (value && value !== fallback) next.set(key, value); else next.delete(key);
-    router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
+    if (value) next.set(key, value); else next.delete(key);
+    window.history.replaceState(null, "", next.size ? `${pathname}?${next}` : pathname);
   };
+  const onSearch = (text: string) => { setQuery(text); setParam("q", text); };
+  function onSort(next: ProjectSort, wanted?: SortDirection) {
+    const usual = parseProjectSort(next).direction;
+    const turn = wanted ?? (next === sort ? (direction === "desc" ? "asc" : "desc") : usual);
+    setParam("sort", next === "failed" && turn === usual ? "" : `${turn === usual ? "" : "-"}${next}`);
+  }
 
+  const months = overview ? <MonthNumbers overview={overview} usage={ownUsage} /> : null;
+  const range = overview?.range ?? picked ?? "24h";
   return (
-    <main className="w-full text-[#E6E9EE]" data-testid="projects-hub">
-      <header className="flex flex-wrap items-center gap-2.5 border-b border-[#1F242C] px-4 py-2.5">
-        <h1 className="font-pixel text-xl uppercase tracking-[-0.02em]">All projects</h1>
-        <p className="mr-auto font-mono text-[11px] text-[#9BA3AF]">{projects.length} project{projects.length === 1 ? "" : "s"} · last 24 hours vs the day before</p>
-        <input ref={search} type="search" value={query} onChange={(e) => setParam("q", e.target.value, "")} placeholder="Find a project…  /"
-          aria-label="Find a project" className={`${control} w-full sm:w-64 placeholder:text-[#9BA3AF]`} />
-        <select value={sort} onChange={(e) => setParam("sort", e.target.value, "active")} aria-label="Sort projects" className={control}>
-          {HUB_SORTS.map((s) => <option key={s.id} value={s.id}>Sort: {s.name.toLowerCase()}</option>)}
-        </select>
-        <Link href="/onboarding/project" className="flex h-8 items-center bg-[#F4D44D] px-3 font-mono text-[11px] font-semibold text-[#0B0D10] hover:bg-[#fff4b5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4D44D]">
-          + New project
-        </Link>
+    <main className="w-full font-sans text-[#E6E9EE]" data-testid="projects-hub">
+      <header className="flex min-h-[51px] flex-wrap items-center gap-x-3 gap-y-2.5 border-b border-[#1F242C] px-5 py-2 max-sm:px-4 max-[700px]:pt-2">
+        <button type="button" data-page-menu aria-label="Open menu" onClick={() => window.dispatchEvent(new Event("uncoil:toggle-sidebar"))} className={`${iconButton} -ml-3 min-[701px]:hidden`}><PanelLeftOpen className="size-[18px]" aria-hidden /></button>
+        <div className="mr-auto flex flex-wrap items-center gap-x-3 gap-y-1 max-[700px]:flex-col max-[700px]:items-start">
+          <h1 className="flex items-center gap-2.5 font-pixel text-[22px] uppercase leading-none text-white before:h-[17px] before:w-[5px] before:bg-[#F4D44D]">All projects</h1>
+          <p className="font-mono text-[12px] text-[#9BA3AF]">{!overview ? "" : overview.quietDay && !picked ? "no runs in the last 24 hours" : overview.totals.before ? `compared with ${RANGE_BEFORE[overview.range]}` : RANGE_NAME[overview.range].toLowerCase()}</p>
+        </div>
+        <button type="button" aria-label="Find a project" aria-expanded={finding} onClick={() => { if (finding) onSearch(""); setFinding(!finding); }} className={`${iconButton} -mr-3 sm:hidden`}><Search className="size-[18px]" aria-hidden /></button>
+        <div className="flex flex-wrap gap-2.5 max-sm:w-full">
+          <label className={`${control} w-[228px] cursor-text max-sm:w-full max-sm:flex-none max-sm:justify-start ${finding ? "" : "max-sm:hidden"}`}>
+            <Search className="size-3.5 shrink-0 text-[#9BA3AF]" aria-hidden />
+            <input ref={search} key={String(finding)} autoFocus={finding && !params.get("q")} type="search" value={query} onChange={(event) => onSearch(event.target.value)} placeholder="Find a project" aria-label="Find a project" className="min-w-0 flex-1 bg-transparent text-[13px] font-normal text-[#E6E9EE] outline-none placeholder:text-[#9BA3AF] max-sm:text-[16px]" />
+            <kbd className="border border-[#262C35] px-[5px] font-mono text-[11px] leading-4 text-[#9BA3AF] max-sm:hidden" aria-hidden>/</kbd>
+          </label>
+          <label className={`${control} relative !p-0`}>
+            <Clock className="pointer-events-none absolute left-[11px] size-3.5" aria-hidden />
+            <select value={range} onChange={(event) => setParam("range", event.target.value)} aria-label="Time" className="h-full cursor-pointer appearance-none bg-[#0B0D10] pl-[33px] pr-[31px] outline-none max-sm:w-full max-sm:pl-7 max-sm:pr-6 max-sm:text-center">
+              {OVERVIEW_RANGES.map((item) => <option key={item} value={item}>{RANGE_NAME[item]}</option>)}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-[11px] size-3.5" aria-hidden />
+          </label>
+          <Link href="/onboarding/project" className={control}><Plus className="size-3.5" aria-hidden />New project</Link>
+        </div>
       </header>
 
-      <div className="grid gap-3 p-4">
-        <dl className="grid grid-cols-2 border border-[#1F242C] bg-[#0E1115] sm:grid-cols-3 lg:grid-cols-5 [&>div]:border-[#1F242C] [&>div]:px-3 [&>div]:py-2.5 lg:[&>div:not(:last-child)]:border-r" aria-label="Workspace totals">
-          <Cell label="Runs, 24h" value={fmt(total("runs24h"), (n) => n.toLocaleString())} sub={raw ? `${total("prevRuns24h")?.toLocaleString()} the day before` : undefined} />
-          <Cell label="Failed, 24h" value={fmt(failed, (n) => n.toLocaleString())} bad={Boolean(failed)} sub={failing ? `in ${failing} project${failing === 1 ? "" : "s"}` : undefined} />
-          <Cell label="Spent, 24h" value={fmt(total("cost24h"), (n) => costText(n, total("unknownCost24h")))} title={costNote(total("unknownCost24h"))} sub={raw ? `${costText(total("monthCost"), total("monthUnknownCost"))} this month` : undefined} />
-          <Cell label="Open alerts" value={alertList ? `${alertList.length}${alertList.length >= 8 ? "+" : ""}` : "…"} bad={Boolean(alertList?.length)} sub={alerts?.size ? `in ${alerts.size}${alertList && alertList.length >= 8 ? "+" : ""} project${alerts.size === 1 ? "" : "s"}` : undefined} />
-          <Cell label="Quiet projects" value={fmt(quiet, String)} sub="no runs in 24h" />
-        </dl>
-
-        <FirstAcross first={first} loading={!summaries || !alertList} />
-
-        {shown.length ? (
-          <YourProjects projects={shown} summaries={summaries} alerts={alerts} alertNotes={alertNotes} />
+      <div className="grid grid-cols-1 gap-3 px-5 pb-24 pt-4 max-sm:px-4 max-sm:pt-3" aria-busy={loading}>
+        {usage && params.get("checkout") === "success" ? <CheckoutDone usage={usage} /> : null}
+        {overview ? (
+          <>
+            <WhatBroke overview={overview} names={names} alert={alertList?.[0]}
+              stopped={stopped && { projectId: stopped.projectId, name: names.get(stopped.projectId) ?? "", before: stopped.before!.runs }}
+              fixed={fixedIn && { step: fixedIn[1].fixed!.step, project: names.get(fixedIn[0]) ?? "" }} />
+            {overview.totals.runs || overview.totals.before?.runs ? <RunsAndTotals overview={overview} months={months} /> : <section aria-label="This month" className="border border-[#262C35] bg-[#0E1115] max-sm:hidden">{months}</section>}
+            {query && !active.length && !quiet.length ? (
+              <p className="border border-[#262C35] bg-[#0E1115] px-4 py-8 text-center text-[13.5px] text-[#9BA3AF]">
+                No project name contains “{query}”. <button type="button" onClick={() => onSearch("")} className="text-[#E6E9EE] underline underline-offset-4">Clear search</button>
+              </p>
+            ) : (
+              <ProjectList overview={overview} active={active} quiet={quiet} total={projects.length} alerts={alerts} notes={notes} sort={sort} direction={direction} onSort={onSort} searching={Boolean(query.trim())} />
+            )}
+            <section aria-label="This month" className="border border-[#262C35] bg-[#0E1115] sm:hidden">{months}</section>
+          </>
         ) : (
-          <p className="border border-[#1F242C] bg-[#0E1115] px-4 py-8 text-center text-[13px] text-[#9BA3AF]">
-            No project name contains “{query}”. <button type="button" onClick={() => setParam("q", "", "")} className="text-[#E6E9EE] underline underline-offset-4">Clear search</button>
-          </p>
+          <>
+            {error ? (
+              <p role="alert" className="border border-[#262C35] bg-[#111418] px-5 py-4 text-[14px] text-[#C9CED6]">Could not load the numbers. <button type="button" onClick={revalidate} className="text-white underline underline-offset-4">Try again</button></p>
+            ) : (
+              <>
+                <div className="h-[146px] animate-pulse border border-[#262C35] bg-[#111418] motion-reduce:animate-none" aria-hidden />
+                <div className="h-[182px] animate-pulse border border-[#262C35] bg-[#0E1115] motion-reduce:animate-none" aria-hidden />
+              </>
+            )}
+            <ul aria-label="Projects" className="border border-[#262C35] bg-[#0E1115]">
+              {quiet.map((project) => <li key={project._id} className="flex h-16 items-center border-t border-[#1F242C] px-5 first:border-t-0"><Link href={`/dashboard/${project._id}`} className="truncate text-[15px] font-semibold text-white underline-offset-4 hover:underline">{project.name}</Link></li>)}
+            </ul>
+          </>
         )}
-
-        <p className="hidden flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#9BA3AF] lg:flex">
-          <span>Each bar is one hour of the last 24, taller when busier.</span>
-          <Key color="#6B7380" text="runs" />
-          <Key color="#FF6B5E" text="failed" />
-          <span>Click a bar to open that hour&apos;s runs.</span>
-        </p>
-
-        <div className="grid gap-3 lg:grid-cols-2">
-          <ShareBars loading={!summaries} title="Spend by project, 24h" href={(id) => `/dashboard/${id}/costs?range=24h`}
-            rows={projects.map((p) => { const s = summaries?.get(p._id); return { id: p._id, name: p.name, value: s?.cost24h ?? 0, label: costText(s?.cost24h, s?.unknownCost24h), show: Boolean(s?.unknownCost24h) }; })} />
-          <ShareBars loading={!summaries} title="Spans this month by project" href={(id) => `/dashboard/${id}/billing`}
-            rows={projects.map((p) => { const v = summaries?.get(p._id)?.monthSpans ?? 0; return { id: p._id, name: p.name, value: v, label: `${monthSpans ? Math.max(1, Math.round((100 * v) / monthSpans)) : 0}% of spans` }; })} />
-        </div>
-
-        <AccountPlanBar />
       </div>
     </main>
   );
-}
-
-const fmt = (value: number | undefined, format: (n: number) => string) => (value === undefined ? "…" : format(value));
-
-function Cell({ label, value, sub, bad, title }: { label: string; value: string; sub?: string; bad?: boolean; title?: string }) {
-  return (
-    <div>
-      <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#9BA3AF]">{label}</dt>
-      <dd title={title} className={`mt-1.5 font-mono text-xl ${bad ? "text-[#FF6B5E]" : ""}`}>{value}</dd>
-      <dd className="mt-0.5 font-mono text-[11px] text-[#9BA3AF]">{sub ?? " "}</dd>
-    </div>
-  );
-}
-
-function Key({ color, text }: { color: string; text: string }) {
-  return <span className="flex items-center gap-1.5"><i className="inline-block size-[9px]" style={{ background: color }} aria-hidden />{text}</span>;
 }

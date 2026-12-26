@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
-import { alertEmailBody, cleanWebhookUrl } from "./alertRules";
+import { cleanWebhookUrl } from "./alertRules";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
@@ -223,11 +223,37 @@ test("only people on the project can snooze or change quiet hours", async () => 
   await expect(owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "Nowhere/Land" })).rejects.toThrow();
 });
 
-test("the alert email links to the project's alerts page in both bodies", () => {
-  const body = alertEmailBody("Failed runs: 3 <b>", "proj123");
-  expect(body.text).toContain("/dashboard/proj123/alerts");
-  expect(body.html).toContain('href="https://www.uncoil.dev/dashboard/proj123/alerts"');
-  expect(body.html).toContain("&lt;b&gt;");
+/** Lets a rule fire in the scheduled check and returns every message that left. */
+async function fire(extra: { slackUrl?: string; webhookUrl?: string } = {}) {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  const sent: { url: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.body) sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+    if (new URL(url).hostname === "cloudflare-dns.com") return new Response(JSON.stringify({ Answer: [{ type: 1, data: "93.184.216.34" }] }));
+    return new Response(new URL(url).hostname === "hooks.slack.com" ? "ok" : "{}");
+  }));
+  const { t, projectId, owner } = await setup();
+  await owner.mutation(api.alertRules.create, { projectId, ...rule, ...extra });
+  await addRuns(t, projectId as never, "failed", 3);
+  await t.run((ctx) => ctx.db.insert("automations", { projectId, name: "Ping", eventSource: "alert.created", actionType: "slack", destination: "https://hooks.slack.com/services/A/U/x", active: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() } as never));
+  await t.action(internal.alertRules.checkAll, {});
+  const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  return { projectId, sent, runIds: runs.map((run) => run.runId), email: sent.find((item) => item.url.endsWith("/emails"))?.body as { subject: string; text: string; html: string } };
+}
+
+test("every message of a fired alert names the project, and the email opens the run behind it", async () => {
+  const { projectId, sent, runIds, email } = await fire({ slackUrl: "https://hooks.slack.com/services/T/B/x", webhookUrl: "https://hook.example.com/x" });
+  expect(email.subject).toBe("Uncoil alert: Failed runs per hour in Test");
+  const opened = email.text.match(/Open the run: https:\/\/www\.uncoil\.dev\/dashboard\/[^/]+\/runs\/(\S+)/)?.[1];
+  expect(runIds).toContain(opened);
+  for (const runId of runIds) expect(email.html).toContain(`/dashboard/${projectId}/runs/${runId}"`);
+  expect(email.text).toContain(`/dashboard/${projectId}/tracing?failedOnly=1`);
+  const slack = sent.filter((item) => new URL(item.url).hostname === "hooks.slack.com");
+  expect(slack).toHaveLength(2);
+  for (const { body } of slack) expect(JSON.stringify(body)).toContain("Project: Test");
+  expect(sent.find((item) => new URL(item.url).hostname === "hook.example.com")?.body).toMatchObject({ projectName: "Test" });
 });
 
 test("pausing a firing rule resolves its open alerts", async () => {

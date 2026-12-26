@@ -196,3 +196,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
+
+/** The attachment with its picture left out, for when captureImages is off. */
+export function withoutImageData<T>(item: T): T {
+  return item && typeof item === "object" && "data" in item ? { ...item, data: undefined, omitted: "disabled" } : item;
+}

@@ -5,6 +5,7 @@ import { formatCost } from "@/components/dashboard/tracing/format";
 import type { ProbeState } from "@/components/onboarding/connection-check";
 import type { FirstFailure } from "@/components/onboarding/first-failure";
 import { TRIAL_DAYS } from "@/lib/checkout-trial";
+import { ownOrigin } from "@/lib/regions";
 
 type ArrivedRun = {
   runId: string;
@@ -122,7 +123,7 @@ export function FirstRunPanel({
           </div>
           <div className="border-t border-[#1F242C] pt-4">
             <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#E6E9EE]">Next: get told when costs spike</p>
-            <p className="mt-1 font-sans text-[13px] leading-5 text-[#8B93A1]">{`Cost alerts are part of Pro, with a ${TRIAL_DAYS}-day free trial.`}</p>
+            {!ownOrigin() && <p className="mt-1 font-sans text-[13px] leading-5 text-[#8B93A1]">{`Cost alerts are part of Pro, with a ${TRIAL_DAYS}-day free trial.`}</p>}
             <Link href={`/dashboard/${projectId}/alerts`} className="mt-3 inline-block font-mono text-[12px] uppercase tracking-[0.1em] text-[#E6E9EE] underline decoration-[#6B7380] underline-offset-4 transition-colors hover:decoration-[#f4d44d]">Set a cost alert →</Link>
           </div>
         </div>

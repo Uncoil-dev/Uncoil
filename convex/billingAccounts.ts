@@ -102,7 +102,7 @@ async function workspaceAccount(ctx: QueryCtx, organizationId: string) {
 /** The plan an account gives a workspace project made by `madeBy`: Team or above, and only for projects other people made. */
 function planForTeammate(organizationId: string, account: Doc<"billingAccounts"> | null, madeBy: string | undefined, now: number): Doc<"projects">["workspacePlan"] {
   if (!account || account.ownerId === madeBy || (account.planTier !== "team" && account.planTier !== "enterprise")) return undefined;
-  if (effectivePlanTier(account.planTier, account.pastDueSince, now) === "free") return undefined;
+  if (effectivePlanTier(account.planTier, account.pastDueSince, now) !== account.planTier) return undefined;
   return { ownerId: account.ownerId, organizationId, planTier: account.planTier, ...(account.pastDueSince === undefined ? {} : { pastDueSince: account.pastDueSince }) };
 }
 

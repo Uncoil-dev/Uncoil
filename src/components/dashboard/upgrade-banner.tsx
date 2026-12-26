@@ -8,7 +8,7 @@ import { RoleNote, useProjectAccess } from "@/components/dashboard/project-acces
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { trialLine } from "@/lib/checkout-trial";
-import { dayLimitComesFirst, dayUsageLevel, dayUsageSentence, usageLevel } from "@/lib/plan-limits";
+import { dayLimitComesFirst, dayUsageLevel, dayUsageSentence, hasNoSpanCap, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useLatePayment } from "@/components/dashboard/late-payment-notice";
 import { useDayUsage } from "@/hooks/use-day-usage";
@@ -53,7 +53,7 @@ function SpanLimitBanner({ projectId, usage }: { projectId: string; usage: NonNu
   const late = useLatePayment();
 
   // Someone with an open payment already has a plan, so an upgrade would be refused. The payment notice says what to do.
-  if (late || usage.planTier === "enterprise") return null;
+  if (late || hasNoSpanCap(usage.planTier)) return null;
   const plan = planById(usage.planTier as PlanId);
   const monthLevel = usageLevel(usage.spans, usage.planTier);
   const daySentence = dayLimitComesFirst(monthLevel, day) ? dayUsageSentence(day, new Date()) : null;

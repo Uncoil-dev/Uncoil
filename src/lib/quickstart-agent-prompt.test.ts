@@ -1,8 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { agentLinks, agentPromptMarkdown, buildAgentPrompt } from "./quickstart-agent-prompt";
 
 describe("buildAgentPrompt", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("sends the agent to the copy's own address on a self-hosted copy", () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://traces.acme.example");
+    const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
+    expect(prompt).toContain("login --host https://traces.acme.example");
+    expect(prompt).toContain("UNCOIL_HOST=https://traces.acme.example");
+    expect(prompt).not.toContain("cloud.uncoil.dev");
+    expect(agentLinks(prompt)).toHaveLength(2);
+  });
+
   it("walks the agent through login, init and the setup check for TypeScript", () => {
     const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
     expect(prompt).toContain("npm install @uncoil.dev/sdk");

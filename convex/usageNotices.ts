@@ -4,7 +4,7 @@ import { ownerEmail, projectContact } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, type ActionCtx, type MutationCtx, type QueryCtx } from "./functions";
 import { escapeHtml, sendEmail } from "./notify";
-import { enforcedSpanLimit, monthKey, usageLevel } from "../src/lib/plan-limits";
+import { enforcedSpanLimit, hasNoSpanCap, monthKey, usageLevel } from "../src/lib/plan-limits";
 import { trialDaysFor, trialLine } from "../src/lib/checkout-trial";
 import { renderDayLimitEmail } from "../src/lib/email-templates";
 import { planById } from "../src/lib/pricing-plans";
@@ -40,7 +40,7 @@ export const pageToCheck = internalQuery({
       for (const shared of projects) seen.add(shared._id);
       // Pages run oldest first, so the oldest project of a limit is the one that stands for it.
       const oldest = projects.filter((shared) => !isInternalProject(shared)).sort((a, b) => a._creationTime - b._creationTime)[0];
-      if (tier === "enterprise" || oldest?._id !== project._id) continue;
+      if (hasNoSpanCap(tier) || oldest?._id !== project._id) continue;
       const free = tier === "free";
       const told = (field: MonthField) => projects.some((shared) => shared[field] === month);
       if (told(free ? "usagePausedMonth" : "usageReachedMonth")) continue;

@@ -26,7 +26,7 @@ const faqs = [
 /** The questions a security review asks first. Only "yes" for what ships today; everything else says "not yet". */
 const answers = [
   { q: "Data kept in the EU", yes: true, a: "Account data sits in Ireland. Traces, the event queue and the cache sit in Lauterbourg, France." },
-  { q: "Audit log", yes: true, a: "Project settings has an Audit log tab. It lists changes to keys, settings, alert rules, cost limits, prices, score definitions, model connections and share links, bulk run actions, and end-user or session erasures, with who and when." },
+  { q: "Audit log", yes: true, a: "Project settings has an Audit log tab. It lists people joining, leaving or changing role, changes to keys, settings, alert rules, cost limits, prices, score definitions, model connections and share links, bulk run actions, and end-user or session erasures, with who and when." },
   { q: "Self-hosting", yes: true, a: "The code is MIT licensed and the docs show how to run it yourself." },
   { q: "Admin actions checked on the server", yes: true, a: "Only owners and admins can replace a project's key or delete it. The server checks this, not only the page." },
   { q: "Sign in with Google or GitHub", yes: true, a: "So your company's own two-step sign-in applies." },

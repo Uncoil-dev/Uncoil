@@ -4,6 +4,7 @@ import type { Doc } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { historyPlanTier } from "../src/lib/held-history";
 import { effectiveExperimentRetentionDays, effectiveRetentionDays } from "../src/lib/retention";
+import { planDeletesHistory, SELF_HOSTED_TIER } from "../src/lib/self-hosted";
 import { canAdminProject } from "./projects";
 
 /** Purges cached Convex records older than the requested cutoff.
@@ -20,12 +21,15 @@ export function isJobAuthorized(jobSecret: string | undefined) {
 }
 
 /**
- * What the job needs to know about a project to work out its days (src/lib/retention.ts). The plan is the one whose history
- * the project keeps, which for 30 days after a drop is the earlier plan.
+ * The plan whose history a project keeps, which for 30 days after a drop is the earlier plan. Every read of a plan for
+ * the clean-up goes through here. Only Uncoil's cloud deletes by plan.
  */
+const historyPlan = (project: Doc<"projects">, now: number) => planDeletesHistory() ? historyPlanTier(project, now) : SELF_HOSTED_TIER;
+
+/** What the job needs to know about a project to work out its days (src/lib/retention.ts). */
 async function retentionSettings(ctx: QueryCtx, project: Doc<"projects">, now: number) {
   const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
-  return { projectId: project._id, planTier: historyPlanTier(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null };
+  return { projectId: project._id, planTier: historyPlan(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null };
 }
 
 /**

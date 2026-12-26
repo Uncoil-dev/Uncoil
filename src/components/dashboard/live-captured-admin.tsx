@@ -1,7 +1,6 @@
 "use client";
 
 import { projectFacts } from "@/components/dashboard/project-general-panel";
-import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -20,6 +19,7 @@ import { ApiKeysManager } from "@/components/dashboard/api-keys-manager";
 import { BudgetsPanel } from "@/components/dashboard/alerts/budgets-panel";
 import { BillingSettings, UsageSettings } from "@/components/dashboard/settings-plan-panels";
 import { useProjectAccess } from "@/components/dashboard/project-access";
+import { ProjectWorkspacePanel } from "@/components/dashboard/project-workspace-panel";
 import { SpendGuardSettings } from "@/components/dashboard/spend-guard-settings";
 import { sandboxWorkspace } from "@/features/dashboard-workspace/sandbox-data";
 
@@ -42,9 +42,5 @@ export function LiveCapturedAdmin({ projectId, section, showFounding = false }: 
   async function changeAlertState(input: { alertId: string; state: "active" | "resolved" | "muted" }) {
     await updateAlertState({ alertId: input.alertId as Id<"alerts">, state: input.state });
   }
-  return <CapturedWorkspace workspace={workspace} segments={[section]} onAlertCreate={section === "alerts" ? saveAlert : undefined} onAlertStateChange={section === "alerts" ? changeAlertState : undefined} onProjectSettingsSave={section === "settings" ? saveSettings : undefined} canRename={access.canAdmin} generalFacts={section === "settings" ? projectFacts(project) : undefined} projectCreatedAt={section === "settings" && project.createdAt ? new Date(project.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : undefined} dataPanel={section === "settings" ? <ProjectDataControls projectId={projectId} projectName={project.name} /> : undefined} tabPanels={section === "settings" ? { Privacy: <ProjectPrivacyControls projectId={projectId} />, Members: <SettingsLinkPanel text="Invite people and manage roles in organization settings." href="/dashboard/organization-settings" label="Open organization settings" />, "API Keys": <div className="settings-embed"><ApiKeysManager projectId={projectId} /></div>, "LLM Connections": <UncoilLlmConnections projectId={projectId} />, "Model Definitions": <UncoilModelDefinitions projectId={projectId} />, "MCP & CLI": <UncoilMcpCli projectId={projectId} />, Scores: <UncoilScoreConfigs projectId={projectId} />, "Batch Actions": <UncoilBatchActions projectId={projectId} />, Integrations: <UncoilIntegrations projectId={projectId} />, Notifications: <ProjectNotifications projectId={projectId} />, "Audit log": <UncoilAuditLogs projectId={projectId} />, Billing: <BillingSettings projectId={projectId} showFounding={showFounding} />, Usage: <UsageSettings projectId={projectId} />, "Spend alerts": <div className="settings-embed"><BudgetsPanel projectId={projectId} /></div>, "Spend guard": <SpendGuardSettings projectId={projectId} /> } : undefined} />;
-}
-
-function SettingsLinkPanel({ text, href, label }: { text: string; href: string; label: string }) {
-  return <p className="captured-settings-placeholder">{text} <Link className="underline underline-offset-4 hover:text-[#f4d44d]" href={href}>{label}</Link></p>;
+  return <CapturedWorkspace workspace={workspace} segments={[section]} onAlertCreate={section === "alerts" ? saveAlert : undefined} onAlertStateChange={section === "alerts" ? changeAlertState : undefined} onProjectSettingsSave={section === "settings" ? saveSettings : undefined} canRename={access.canAdmin} generalFacts={section === "settings" ? projectFacts(project) : undefined} projectCreatedAt={section === "settings" && project.createdAt ? new Date(project.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : undefined} dataPanel={section === "settings" ? <ProjectDataControls projectId={projectId} projectName={project.name} /> : undefined} tabPanels={section === "settings" ? { Privacy: <ProjectPrivacyControls projectId={projectId} />, Members: <ProjectWorkspacePanel projectId={projectId} projectName={project.name} workspaceId={project.clerkOrgId} />, "API Keys": <div className="settings-embed"><ApiKeysManager projectId={projectId} /></div>, "LLM Connections": <UncoilLlmConnections projectId={projectId} />, "Model Definitions": <UncoilModelDefinitions projectId={projectId} />, "MCP & CLI": <UncoilMcpCli projectId={projectId} />, Scores: <UncoilScoreConfigs projectId={projectId} />, "Batch Actions": <UncoilBatchActions projectId={projectId} />, Integrations: <UncoilIntegrations projectId={projectId} />, Notifications: <ProjectNotifications projectId={projectId} />, "Audit log": <UncoilAuditLogs projectId={projectId} />, Billing: <BillingSettings projectId={projectId} showFounding={showFounding} />, Usage: <UsageSettings projectId={projectId} />, "Spend alerts": <div className="settings-embed"><BudgetsPanel projectId={projectId} /></div>, "Spend guard": <SpendGuardSettings projectId={projectId} /> } : undefined} />;
 }

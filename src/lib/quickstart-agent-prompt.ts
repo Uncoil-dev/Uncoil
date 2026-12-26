@@ -1,5 +1,5 @@
 import { CLAUDE_AGENT_PROMPT } from "@/lib/claude-agent-setup";
-import { UNCOIL_REGIONS, type UncoilRegionId } from "@/lib/regions";
+import { getUncoilRegion, ownOrigin, type UncoilRegionId } from "@/lib/regions";
 
 export type QuickstartLang = "python" | "typescript";
 
@@ -10,8 +10,10 @@ export type QuickstartLang = "python" | "typescript";
  */
 export function buildAgentPrompt({ lang, region, projectId, apiKey, projectName }: { lang: QuickstartLang; region: UncoilRegionId; projectId: string; apiKey?: string; projectName?: string }): string {
   const python = lang === "python";
+  // A self-hosted copy is not in the key, so the SDKs have to be told its address.
+  const host = ownOrigin();
   const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
-  const login = `${loginCommand}${region === "us" ? " --region us" : ""}`;
+  const login = `${loginCommand}${host ? ` --host ${host}` : region === "us" ? " --region us" : ""}`;
   const install = python
     ? `pip install ${apiKey ? "uncoil-sdk" : '"uncoil-sdk[login]"'} (in the project's own virtual environment, with its own tool, such as uv or poetry, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
     : "npm install @uncoil.dev/sdk (with the project's own package manager)";
@@ -42,15 +44,19 @@ export function buildAgentPrompt({ lang, region, projectId, apiKey, projectName 
   const name = projectName?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 100);
   const pick = name ? `\n   In the browser I have to choose the project ${JSON.stringify(name)}. Tell me that with the address. If the command then reports another project, stop and tell me.` : "";
   const signIn = apiKey
-    ? `Save my key. Add this line to .env.local in the folder the app starts from, and keep what is already in that file:\n     UNCOIL_API_KEY=${apiKey}\n   Use the key nowhere else and do not repeat it to me.`
+    ? `Save my key. Add ${host ? "these lines" : "this line"} to .env.local in the folder the app starts from, and keep what is already in that file:\n     UNCOIL_API_KEY=${apiKey}${host ? `\n     UNCOIL_HOST=${host}` : ""}\n   Use the key nowhere else and do not repeat it to me.`
     : `Sign me in. Run: ${login}
-   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It waits for me, so run it in the background${python ? ", with PYTHONUNBUFFERED=1 set, or the address does not show up in a log" : ""}. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.${pick}`;
-  const traceUrl = `${UNCOIL_REGIONS[region].origin}/dashboard/${projectId}/tracing`;
+   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It waits for me, so run it in the background${python ? ", with PYTHONUNBUFFERED=1 set, or the address does not show up in a log" : ""}. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.${host ? ` Then add UNCOIL_HOST there too.` : ""}${pick}`;
+  const traceUrl = `${getUncoilRegion(region).origin}/dashboard/${projectId}/tracing`;
 
-  const { name: regionName, hostname } = UNCOIL_REGIONS[region];
+  const { name: regionName, hostname } = getUncoilRegion(region);
+
+  const where = host
+    ? `This project is on a self-hosted Uncoil, so the SDK needs UNCOIL_HOST=${host}.`
+    : `This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hostname}). The key carries the region, so set no region or host yourself.`;
 
   return `Set up Uncoil tracing in this project. Uncoil records the model and tool calls of an AI agent. Follow these steps in order and stop to tell me if one fails.
-This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hostname}). The key carries the region, so set no region or host yourself.
+${where}
 
 1. Look at the project first: which model SDK or agent framework does it use? Tell me in one line.
 2. Install: ${install}

@@ -11,6 +11,7 @@ import { Panel, StatTile, adminButton, adminButtonPrimary } from "@/components/d
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
+import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
 import { keptRunsLine } from "@/lib/retention";
 import { TRIAL_DAYS } from "@/lib/checkout-trial";
@@ -111,6 +112,13 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   }
 
   const currentPlan = summary.project.planTier ?? "free";
+  if (currentPlan === SELF_HOSTED_TIER) {
+    return (
+      <Panel title="Self-hosted" hint="This copy of Uncoil runs on your own servers, so there is no plan to buy.">
+        <p className="text-sm leading-6 text-[#E6E9EE]">No limit on spans, projects or members. Alerts, the kill switch and Ask AI for any question are on. AI features use the model keys you set. Company sign-in (SAML) is not included.</p>
+      </Panel>
+    );
+  }
   const planName = currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name;
   // On a workspace owner's plan there is nothing for anyone else to buy or change here.
   const payer = summary.project.workspacePlanOwnerId;

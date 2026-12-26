@@ -112,6 +112,20 @@ describe("crash digest", () => {
     expect(sendTransactionalEmail.mock.calls[0][0].to).toBe("admin@uncoil.dev");
   });
 
+  it("mails nobody from a self-hosted copy that has not named an address", async () => {
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://traces.acme.example");
+    try {
+      const copy = await import("./crash-report");
+      takeCrashDigestEntries.mockResolvedValue([entry()]);
+      expect(await copy.sendCrashDigest()).toEqual({ sent: false, errors: 1 });
+      expect(sendTransactionalEmail).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it("sends nothing when no error is waiting", async () => {
     takeCrashDigestEntries.mockResolvedValue([]);
     expect(await sendCrashDigest()).toEqual({ sent: false, errors: 0 });

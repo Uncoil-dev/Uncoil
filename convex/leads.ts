@@ -1,3 +1,4 @@
+import { uncoilOnly } from "../src/lib/self-hosted";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query } from "./functions";
@@ -111,8 +112,9 @@ export const deliver = internalAction({
     if (!lead) return;
     const rows = FIELDS.flatMap(([label, key]) => (lead[key] ? [[label, String(lead[key])] as const] : []));
     const message = lead.message ?? "";
-    const result = await sendEmail({
-      to: [process.env.LEADS_TO_EMAIL || "kb@uncoil.dev"],
+    const inbox = process.env.LEADS_TO_EMAIL || uncoilOnly("kb@uncoil.dev");
+    const result = !inbox ? { ok: false, error: "LEADS_TO_EMAIL is not set" } : await sendEmail({
+      to: [inbox],
       replyTo: lead.email,
       subject: `[Uncoil lead] ${lead.name}${lead.company ? ` (${lead.company})` : ""}: ${lead.intent}`,
       text: `${rows.map(([l, x]) => `${l}: ${x}`).join("\n")}\n\n${message}`,

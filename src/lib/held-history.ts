@@ -1,5 +1,6 @@
 import { PAST_DUE_GRACE_DAYS, projectPlanTier } from "./past-due-grace.ts";
 import { planRetentionDays } from "./retention.ts";
+import { SELF_HOSTED_TIER } from "./self-hosted.ts";
 
 /** Days a project's older history is kept after its plan drops, so going back to that plan loses nothing. */
 export const HELD_HISTORY_DAYS = 30;
@@ -18,7 +19,7 @@ type Project = {
   heldHistory?: HeldHistory;
 };
 
-const historyDays = (tier: Tier) => planRetentionDays(tier) ?? Infinity;
+const historyDays = (tier: Tier | typeof SELF_HOSTED_TIER) => planRetentionDays(tier) ?? Infinity;
 const heldFrom = (droppedAt: number) => Math.ceil((droppedAt + HELD_HISTORY_DAYS * DAY_MS) / DAY_MS) * DAY_MS;
 
 /**
@@ -39,7 +40,7 @@ export function heldHistory(project: Project, now: number): HeldHistory | null {
 }
 
 /** The plan whose history window decides what is deleted. Every other limit follows projectPlanTier. */
-export function historyPlanTier(project: Project, now: number): Tier {
+export function historyPlanTier(project: Project, now: number): Tier | typeof SELF_HOSTED_TIER {
   return heldHistory(project, now)?.planTier ?? projectPlanTier(project, now);
 }
 
@@ -53,7 +54,7 @@ export function withHeldHistory<Change extends Partial<Project>>(project: Projec
   const after = projectPlanTier<Tier>({ ...project, ...change }, now);
   const earlier = heldHistory(project, now);
   let held = earlier ?? undefined;
-  if (before !== "free" && historyDays(after) < historyDays(before)) {
+  if (before !== "free" && before !== SELF_HOSTED_TIER && historyDays(after) < historyDays(before)) {
     held = { planTier: earlier && historyDays(earlier.planTier) > historyDays(before) ? earlier.planTier : before, until: heldFrom(now) };
   }
   return { ...change, heldHistory: held && historyDays(held.planTier) > historyDays(after) ? held : undefined };

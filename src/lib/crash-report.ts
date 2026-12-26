@@ -1,3 +1,4 @@
+import { uncoilOnly } from "@/lib/self-hosted";
 import { createHash } from "node:crypto";
 
 import { addCrashDigestEntry, takeCrashDigestEntries, type CrashDigestEntry } from "@/lib/redis-cache";
@@ -32,8 +33,8 @@ export function crashFingerprint(report: CrashReport) {
   return createHash("sha256").update([report.source, message, firstFrame].join("|")).digest("hex").slice(0, 16);
 }
 
-/** Where the hourly digest goes. */
-export const CRASH_DIGEST_TO = process.env.CRASH_ALERT_EMAIL || "admin@uncoil.dev";
+/** Where the hourly digest goes. Without an address, errors stay in the container log. */
+export const CRASH_DIGEST_TO = process.env.CRASH_ALERT_EMAIL || uncoilOnly("admin@uncoil.dev");
 
 /**
  * Logs the error and adds it to the pending digest in Redis. Nothing is emailed here:
@@ -98,7 +99,7 @@ export function buildCrashDigest(entries: CrashDigestEntry[]) {
 /** Sends one digest of everything queued since the last one. Does nothing when the queue is empty. Puts the entries back if sending fails. */
 export async function sendCrashDigest(now = Date.now()) {
   const entries = await takeCrashDigestEntries();
-  if (!entries.length) return { sent: false as const, errors: 0 };
+  if (!entries.length || !CRASH_DIGEST_TO) return { sent: false as const, errors: entries.length };
   const mail = buildCrashDigest(entries);
   try {
     await sendTransactionalEmail({

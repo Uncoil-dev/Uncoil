@@ -1,7 +1,7 @@
 import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
-import { maxProjects, projectLimitMessage } from "../src/lib/free-plan-limits";
-import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, projectOwner, subscriptionsToStop } from "./billingAccounts";
+import { maxProjects, projectLimitMessage, workspaceProjectLimitMessage } from "../src/lib/free-plan-limits";
+import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, planProjects, projectOwner, projectPayer, refreshWorkspacePlan, subscriptionsToStop, workspacePlanFor } from "./billingAccounts";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
@@ -11,7 +11,8 @@ import { membership } from "./membership";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { roleCanChange } from "./memberRoles";
-import { projectPlanTier } from "../src/lib/past-due-grace";
+import { historyPlanTier } from "../src/lib/held-history";
+import { TIER_RANK, coveringPlan, effectivePlanTier, projectPlanTier } from "../src/lib/past-due-grace";
 import { hubWindowStart, startOfUtcMonth, summarizeHubRuns, unknownCostSteps } from "../src/lib/hub-summary";
 import { INTERNAL_TEST_SENDS_NOTHING } from "../src/lib/internal-test";
 import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
@@ -378,12 +379,15 @@ function publicProject(project: Doc<"projects">) {
     name: project.name,
     slug: project.slug,
     clerkUserId: project.clerkUserId,
-    // The person whose account plan covers this project.
     ownerId: projectOwner(project) ?? null,
+    // The workspace owner whose plan covers this project, when that is not its creator's own plan.
+    workspacePlanOwnerId: coveringPlan(project, Date.now())?.ownerId ?? null,
     clerkOrgId: project.clerkOrgId ?? null,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
     planTier: projectPlanTier(project, Date.now()),
+    // The plan whose history the project keeps: for 30 days after a plan drops that is still the earlier one.
+    historyPlanTier: historyPlanTier(project, Date.now()),
     stripeSubscriptionStatus: project.stripeSubscriptionStatus ?? null,
     aiCheckLevel: project.aiCheckLevel ?? 0,
     subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd ?? null,
@@ -453,21 +457,24 @@ export async function insertProjectWithKey(
   }
 
   // The plan belongs to the account and its spans are shared by its projects, so each plan caps how many projects it covers.
+  // In a workspace whose owner has at least as good a plan, the project goes on that plan and counts toward its cap instead.
+  const now = Date.now();
+  const clerkOrgId = getOrgId(identity);
   const account = await billingAccountFor(ctx, identity.subject);
-  const owned = await ownedProjects(ctx, identity.subject);
-  const { tier, fields: plan } = creatorPlan(account, owned, Date.now());
+  const own = creatorPlan(account, await ownedProjects(ctx, identity.subject), now);
+  const workspacePlan = clerkOrgId ? await workspacePlanFor(ctx, clerkOrgId, identity.subject, now) : undefined;
+  const covered = workspacePlan && TIER_RANK[workspacePlan.planTier] >= TIER_RANK[own.tier] ? workspacePlan : null;
+  const tier = covered?.planTier ?? own.tier;
   const limit = maxProjects(tier);
-  if (limit !== null && owned.length >= limit) {
-    throw new ConvexError({ code: "project_limit", message: projectLimitMessage(tier, limit) });
+  if (limit !== null && (await planProjects(ctx, covered?.ownerId ?? identity.subject, now)).length >= limit) {
+    throw new ConvexError({ code: "project_limit", message: covered ? workspaceProjectLimitMessage(tier, limit) : projectLimitMessage(tier, limit) });
   }
 
-  const clerkOrgId = getOrgId(identity);
   await assertProjectNameFree(ctx, { clerkOrgId, clerkUserId: identity.subject }, name);
   const slug = `${projectSlugBase(name)}-${randomHex(3)}`;
   const prefix = apiKeyPrefix();
   const plaintextApiKey = presetApiKey ?? `${prefix}${randomHex(16)}`;
   const apiKeyHash = await hmacSha256(plaintextApiKey);
-  const now = Date.now();
 
   const projectId = await ctx.db.insert("projects", {
     name,
@@ -477,7 +484,8 @@ export async function insertProjectWithKey(
     clerkOrgId,
     createdAt: now,
     updatedAt: now,
-    ...plan,
+    ...own.fields,
+    workspacePlan,
     apiKeyPrefix: prefix,
     apiKeyLast4: plaintextApiKey.slice(-4),
     apiKeyHash,
@@ -669,6 +677,7 @@ export const createProjectForUser = mutation({
       maxDurationSeconds: 300,
       maxStallMinutes: 5,
     });
+    if (args.clerkOrgId) await refreshWorkspacePlan(ctx, args.clerkOrgId);
 
     return {
       projectId,
@@ -702,8 +711,11 @@ export const getProjectByApiKey = query({
     if (!project || !keyAllows(project, "runtime", Date.now())) {
       return null;
     }
-    const owner = projectOwner(project);
-    const account = owner ? await billingAccountFor(ctx, owner) : null;
+    const now = Date.now();
+    const owner = projectPayer(project, now);
+    // On a workspace owner's plan the copy on the project decides, so the plan and the account it counts against always match.
+    const account = owner && !coveringPlan(project, now) ? await billingAccountFor(ctx, owner) : null;
+    const planTier = account ? effectivePlanTier(account.planTier, account.pastDueSince, now) : projectPlanTier(project, now);
 
     return {
       hasOnlineEvaluators: await hasOnlineEvaluators(ctx, project._id),
@@ -716,11 +728,11 @@ export const getProjectByApiKey = query({
       redactionEnabled: project.redactionEnabled ?? true,
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
-      planTier: account ? projectPlanTier({ planTier: account.planTier, pastDueSince: account.pastDueSince }, Date.now()) : projectPlanTier(project, Date.now()),
+      planTier,
       // The account whose shared monthly spans this project draws from. A Free owner who never opened checkout has no account row
       // yet and still shares one count across their Free projects. A paid project without an account row (an older per-project plan)
       // counts alone, so its spans never use up the owner's Free allowance.
-      ownerId: account ? account.ownerId : projectPlanTier(project, Date.now()) === "free" ? owner : undefined,
+      ownerId: account || planTier === "free" || coveringPlan(project, now) ? owner : undefined,
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };
@@ -880,9 +892,9 @@ export const myAccess = query({
     const project = identity && await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return null;
     const canAdmin = canAdminProject(project, identity);
-    const owner = projectOwner(project);
+    const payer = projectPayer(project, Date.now());
     // A plan lands on the payer's own account, so checkout only takes the person whose plan covers this project.
-    return { canChange: roleCanChange(project, identity), canAdmin, canPay: canAdmin && (!owner || owner === identity.subject) };
+    return { canChange: roleCanChange(project, identity), canAdmin, canPay: canAdmin && (!payer || payer === identity.subject) };
   },
 });
 
@@ -1206,7 +1218,8 @@ export const updateProject = mutation({
     if (updates.name !== undefined && updates.name.trim().toLowerCase() !== project.name.trim().toLowerCase()) {
       await assertProjectNameFree(ctx, { clerkOrgId: project.clerkOrgId, clerkUserId: project.clerkUserId }, updates.name, projectId);
     }
-    const tier = projectPlanTier(project, Date.now());
+    // Held history counts here: the forms send the current window back with every save, and a cut to the new plan's days would delete it.
+    const tier = historyPlanTier(project, Date.now());
     const planDays = planRetentionDays(tier);
     if (updates.retentionDays !== undefined && planDays !== null && updates.retentionDays > planDays) {
       throw new Error(`Your plan keeps data for ${planDays} days. Upgrade to keep it longer.`);

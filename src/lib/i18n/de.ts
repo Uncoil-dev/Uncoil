@@ -125,7 +125,7 @@ export const de: Copy = {
         ["Span-Größe", "256 KB, längerer Text wird gekürzt", "1 MB pro Anfrage", "1 MB pro Anfrage", "Gekürzte Spans erscheinen trotzdem, nur kürzer."]
       ] },
       { title: "Menschen und Daten", rows: [
-        ["Projekte", "2", "3", "10", "Der Plan gehört zu deinem Konto, nicht zu einem Projekt. Alle deine Projekte teilen sich seine monatlichen Spans."],
+        ["Projekte", "2", "3", "10", "Der Plan gehört zu deinem Konto, nicht zu einem Projekt. Alle Projekte, die du anlegst, teilen sich seine monatlichen Spans. Team gilt auch für Projekte, die Teammitglieder in von dir erstellten Workspaces anlegen."],
         ["Mitglieder", "2", "3", "10", ""],
         ["Aufbewahrung", "30 Tage", "90 Tage", "90 Tage", "Wie lange Traces gespeichert bleiben."]
       ] },
@@ -151,11 +151,11 @@ export const de: Copy = {
       ["Gibt es eine Testphase für Pro und Team?", "Ja. Neue bezahlte Abos starten mit 7 Tagen gratis. Du hinterlegst an der Kasse eine Karte, sie wird erst nach der Testphase belastet. Kündigst du vorher, zahlst du nichts. Jedes Konto bekommt eine Testphase."],
       ["Kann ich es ohne Bezahlung testen?", "Ja. Free bietet 50.000 Spans pro Monat, bis zu 2 Projekte und 30 Tage Verlauf. Ohne Karte. Du bestätigst deine E-Mail, bevor du den ersten Schlüssel erstellst."],
       ["Was passiert, wenn ich mein Limit erreiche?", "Free speichert ab 50.000 Spans im Monat oder 10.000 an einem Tag keine neuen Daten mehr. Pro und Team haben zuerst 10 % Puffer. Es wird nie extra berechnet, und bereits gespeicherte Daten bleiben. Die Zähler starten jeden Monat (UTC) neu, oder du upgradest jederzeit."],
-      ["Zahle ich pro Platz oder pro Projekt?", "Weder noch. Du zahlst pro Konto: ein Plan gilt für alle deine Projekte (Free 2, Pro 3, Team 10), und sie teilen sich seine monatlichen Spans. Jeder Plan hat ein Mitgliederlimit, aber keinen Preis pro Platz."],
+      ["Zahle ich pro Platz oder pro Projekt?", "Weder noch. Du zahlst pro Konto: ein Plan gilt für alle deine Projekte (Free 2, Pro 3, Team 10), und sie teilen sich seine monatlichen Spans. Team gilt auch für Projekte, die Teammitglieder in von dir erstellten Workspaces anlegen. Jeder Plan hat ein Mitgliederlimit, aber keinen Preis pro Platz."],
       ["Wie funktioniert die jährliche Abrechnung?", "Wähle jährlich, und Pro und Team sind pro Monat etwa 20 % günstiger. Du wirst einmal im Jahr statt monatlich abgerechnet. Der Schalter oben zeigt den genauen Preis."],
       ["Wie starte ich einen bezahlten Plan?", "Wähle Pro oder Team, dann gelangst du auf eine kurze Bezahlseite. Der Plan gilt für alle deine Projekte, und Stripe öffnet sich für die Zahlung. Kartendaten verarbeitet Stripe."],
       ["Ist die MwSt. enthalten, und bekomme ich eine Rechnung?", "Die Preise sind ohne MwSt. Stripe rechnet gegebenenfalls die Steuer für dein Land dazu und zeigt den vollen Betrag, bevor du bestätigst. Nach jeder Zahlung schickt dir Link (der Bezahldienst von Stripe) Rechnung und Beleg als PDF per E-Mail. Die Abbuchung auf dem Kontoauszug beginnt mit LINK.COM."],
-      ["Kann ich später wechseln oder kündigen?", "Ja. Öffne im Dashboard den Bereich Abrechnung, um den Plan zu wechseln, die Karte zu ändern oder zu kündigen. Das öffnet das Stripe-Portal, du musst uns nicht schreiben."],
+      ["Kann ich später wechseln oder kündigen?", "Ja. Öffne im Dashboard den Bereich Abrechnung, um den Plan zu wechseln, die Karte zu ändern oder zu kündigen. Das öffnet das Stripe-Portal, du musst uns nicht schreiben. Endet ein bezahlter Plan, bleiben Runs, die älter als 30 Tage sind, noch 30 Tage erhalten. Kommst du in dieser Zeit zurück, geht nichts verloren."],
       ["Woher kann ich Traces senden?", "Mit den SDKs für TypeScript und Python, über OpenTelemetry oder per einfachem HTTP. Alle Pläne bekommen alle."],
       ["Wie viele Spans brauche ich?", "Nutze den Preisrechner oben. Stelle Läufe pro Monat und Schritte pro Lauf ein, und er zeigt den passenden Plan."],
       ["Gibt es etwas Größeres als Team?", "Enterprise bietet individuelle Spans und Aufbewahrung, Unterstützung beim Rollout und Hilfe, Uncoil auf eigenen Servern zu betreiben. Single Sign-on gibt es noch nicht. Sprich mit uns, dann dimensionieren wir es."],

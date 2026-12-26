@@ -16,6 +16,7 @@ import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
 import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
+import { isWorkspaceOwner } from "../membership";
 
 const authFunctions: AuthFunctions = internal.memberAudit;
 
@@ -27,11 +28,15 @@ export const authComponent = createClient<DataModel, typeof schema>(
     authFunctions,
     triggers: {
       member: {
-        onCreate: async (ctx, { _id, organizationId, userId, role }) => {
+        onCreate: async (ctx, member) => {
+          const { _id, organizationId, userId, role } = member;
+          if (isWorkspaceOwner(member)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId });
           await ctx.runMutation(internal.memberAudit.record, { change: "added", memberId: _id, organizationId, userId, role });
         },
-        onUpdate: async (ctx, { _id, organizationId, userId, role }, { role: previousRole }) => {
-          if (role !== previousRole) await ctx.runMutation(internal.memberAudit.record, { change: "role_changed", memberId: _id, organizationId, userId, role, previousRole });
+        onUpdate: async (ctx, member, before) => {
+          const { _id, organizationId, userId, role } = member;
+          if (isWorkspaceOwner(member) !== isWorkspaceOwner(before)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId });
+          if (role !== before.role) await ctx.runMutation(internal.memberAudit.record, { change: "role_changed", memberId: _id, organizationId, userId, role, previousRole: before.role });
         },
         onDelete: async (ctx, { _id, organizationId, userId, role }) => {
           await ctx.runMutation(internal.endedMemberships.record, { organizationId, userId });

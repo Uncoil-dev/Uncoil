@@ -1,6 +1,7 @@
 import { PAST_DUE_GRACE_DAYS } from "./past-due-grace.ts";
 import { planById } from "./pricing-plans.ts";
 import { PLAN_RETENTION_DAYS } from "./retention.ts";
+import { HELD_HISTORY_DAYS } from "./held-history.ts";
 
 /** The plan fields of an account that say whether its last payment failed. */
 export type PaymentState = { status?: string | null; planTier?: string | null; pastDueSince?: number | null };
@@ -29,7 +30,7 @@ export function freeDay(freeAt: number) {
 
 /** What the move to Free means for old runs, without the full stop so the email can add to it. */
 export function oldRunsDeleted() {
-  return `Runs older than ${PLAN_RETENTION_DAYS.free} days are deleted then`;
+  return `Runs older than ${PLAN_RETENTION_DAYS.free} days are deleted ${HELD_HISTORY_DAYS} days later`;
 }
 
 /** The two sentences the dashboard notice shows, and the email builds on. */

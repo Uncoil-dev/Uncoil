@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Download, Trash2 } from "lucide-react";
 import { deleteProjectCompletely } from "@/lib/delete-project";
+import { DeletePlanNotice } from "./delete-plan-notice";
 import { EraseSubjectPanel } from "./erase-subject-panel";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
@@ -68,6 +69,7 @@ export function ProjectDataControls({ projectId, projectName }: { projectId: str
           This permanently removes the project, all of its traces, alerts, comments, prompts, datasets and scores, and stops its API key from working.
           It cannot be undone. Download your data first if you might need it.
         </p>
+        <DeletePlanNotice projectId={projectId} />
         {!open ? (
           <button
             type="button"

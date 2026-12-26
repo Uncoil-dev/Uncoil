@@ -19,7 +19,7 @@ const WHO = {
   change: "Your role can look but not change anything here. Ask a developer or an admin in your workspace.",
   run: "Your role can read prompts but not run them. Ask a developer or an admin in your workspace.",
   admin: "Only a workspace owner or admin, or the person who created this project, can change this.",
-  pay: "Only the person who created this project can change its plan. The plan covers all of that person's projects.",
+  pay: "Only the person who created this project can change its plan, or the person who created the workspace when their Team plan covers it.",
 } as const;
 
 /** One line that says who can make the change, shown in place of the buttons. */

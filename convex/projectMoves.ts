@@ -1,15 +1,18 @@
 import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { projectOwner } from "./billingAccounts";
+import { planProjects, projectOwner, workspacePlanFor } from "./billingAccounts";
 import { isOrgAdmin } from "./domainJoin";
 import { mutation, query, type QueryCtx } from "./functions";
 import { membership } from "./membership";
+import { maxProjects, workspaceProjectLimitMessage } from "../src/lib/free-plan-limits";
+import { withHeldHistory } from "../src/lib/held-history";
+import { coveringPlan } from "../src/lib/past-due-grace";
 
 /**
  * Moving a personal project into a workspace. Only the project's owner can, and only into a workspace where they are
- * an owner or admin at that moment. The move changes which workspace the project belongs to and nothing else: its data,
- * API key, alerts, share links and the account whose plan covers it stay as they are.
+ * an owner or admin at that moment. Its data, API key, alerts and share links stay as they are. It keeps its owner's plan,
+ * unless the Team plan of the person who created the workspace covers it from then on.
  */
 
 const PEOPLE_SHOWN = 200;
@@ -42,6 +45,15 @@ async function nameTaken(ctx: QueryCtx, organizationId: string, project: Doc<"pr
 /** Extra monthly AI checks are paid by the owner's card. After a move other admins could raise that charge, so they have to be stopped first. The subscription id stays after a stop, so only the level tells. */
 function paysForChecks(project: Doc<"projects">) {
   return (project.aiCheckLevel ?? 0) > 0;
+}
+
+/** The workspace plan the project gets after the move, whether that plan is the one that covers it, and why it can't when its project limit is used up. */
+async function planAfterMove(ctx: QueryCtx, project: Doc<"projects">, organizationId: string, ownerId: string, now: number) {
+  const workspacePlan = await workspacePlanFor(ctx, organizationId, ownerId, now);
+  const covering = coveringPlan({ ...project, clerkOrgId: organizationId, workspacePlan }, now);
+  const limit = covering ? maxProjects(covering.planTier) : null;
+  const full = covering !== null && limit !== null && (await planProjects(ctx, covering.ownerId, now)).length >= limit;
+  return { workspacePlan, covered: covering !== null, limitProblem: full ? workspaceProjectLimitMessage(covering.planTier, limit) : null };
 }
 
 /** Workspaces the project can move to. Null when the project is not the caller's to move. */
@@ -79,7 +91,8 @@ export const review = query({
       const user = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "_id", value: member.userId }] })) as AuthRow | null;
       return { userId: member.userId, name: user?.name ?? "", email: user?.email ?? "", role: member.role ?? "member" };
     }));
-    return { people, more: !isDone, nameTaken: await nameTaken(ctx, organizationId, found.project), paysForChecks: paysForChecks(found.project) };
+    const { covered, limitProblem } = await planAfterMove(ctx, found.project, organizationId, found.identity.subject, Date.now());
+    return { covered, limitProblem, people, more: !isDone, nameTaken: await nameTaken(ctx, organizationId, found.project), paysForChecks: paysForChecks(found.project) };
   },
 });
 
@@ -101,7 +114,9 @@ export const move = mutation({
       throw new ConvexError({ code: "project_name_taken", message: `${name} already has a project called "${project.name.trim()}". Rename this one first.` });
     }
     const now = Date.now();
-    await ctx.db.patch(projectId, { clerkOrgId: organizationId, ownerId: identity.subject, updatedAt: now });
+    const { workspacePlan, limitProblem } = await planAfterMove(ctx, project, organizationId, identity.subject, now);
+    if (limitProblem) throw new ConvexError({ code: "project_limit", message: limitProblem });
+    await ctx.db.patch(projectId, withHeldHistory(project, { clerkOrgId: organizationId, workspacePlan, ownerId: identity.subject, updatedAt: now }, now));
     await ctx.db.insert("auditLogs", {
       projectId,
       actorId: identity.subject,

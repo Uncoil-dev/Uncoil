@@ -236,6 +236,9 @@ test("cacheTokensFrom reads the usage shapes providers and integrations send", (
   assert.deepEqual(langchain(3000), { read: 4000, write: 3000, writeLong: 1000 });
   const { costUsd } = resolveCost(undefined, "claude-opus-5-6", 15_000, 1000, undefined, LIST_PRICES, false, langchain(0));
   assert.ok(Math.abs(costUsd - 0.0708) < 1e-9);
+  // The Anthropic client reports the same call with 8,000 new input tokens. The SDKs send 15,000 for both, so the cost is the same.
+  const usage = { input_tokens: 8000, output_tokens: 1000, cache_read_input_tokens: 4000, cache_creation_input_tokens: 3000, cache_creation: { ephemeral_5m_input_tokens: 2000, ephemeral_1h_input_tokens: 1000 } };
+  assert.equal(resolveCost(undefined, "claude-opus-5-6", 15_000, 1000, undefined, LIST_PRICES, false, cacheTokensFrom({ usage })).costUsd, costUsd);
   assert.deepEqual(cacheTokensFrom({ usage: { cachedContentTokenCount: 9 } }), { read: 9, write: 0 });
   assert.deepEqual(cacheTokensFrom({ cacheReadTokens: 3, cacheWriteTokens: 4 }), { read: 3, write: 4 });
   assert.deepEqual(cacheTokensFrom(undefined), { read: 0, write: 0 });

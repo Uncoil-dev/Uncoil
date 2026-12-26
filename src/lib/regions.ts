@@ -1,4 +1,5 @@
 import { TRACE_STORE_LOCATION } from "./data-locations.ts";
+import { isUncoilAddress } from "./self-hosted.ts";
 
 export type UncoilRegionId = "eu" | "us";
 
@@ -79,7 +80,14 @@ export function getDeploymentRegion(): UncoilRegionId {
 }
 
 export function getUncoilRegion(id: UncoilRegionId = getDeploymentRegion()) {
-  return UNCOIL_REGIONS[id];
+  const own = ownOrigin();
+  return own ? { ...UNCOIL_REGIONS[id], origin: own, hostname: new URL(own).host } : UNCOIL_REGIONS[id];
+}
+
+/** The app's own address when this is a self-hosted copy, so setup steps send traces there and not to Uncoil's cloud. Null on the cloud. */
+export function ownOrigin(): string | null {
+  const site = process.env.NEXT_PUBLIC_SITE_URL;
+  return isUncoilAddress(site) === false ? new URL(site!).origin : null;
 }
 
 export function getRegionForHostname(hostname: string | null | undefined): UncoilRegionId | null {
@@ -125,8 +133,9 @@ export function classifyRegionProbe(regionId: UncoilRegionId, httpOk: boolean, b
   return ok === false ? "degraded" : "unavailable";
 }
 
-/** One sentence naming the region a new API key is bound to, built from the shared region data. */
+/** One sentence naming where a new API key works: the region it is bound to, or the address of a self-hosted copy. */
 export function getRegionKeyNote(region: UncoilRegion = getUncoilRegion()) {
+  if (ownOrigin()) return `Your key works only on ${region.hostname}.`;
   return `Your key is bound to Uncoil ${region.name}. Traces are stored in ${region.location}.`;
 }
 

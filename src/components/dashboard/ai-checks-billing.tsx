@@ -1,5 +1,6 @@
 "use client";
 
+import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
@@ -44,6 +45,8 @@ export function AiChecksBilling({ projectId }: { projectId: string }) {
   const setAlerts = useMutation(api.aiChecks.setAlerts);
   const { canAdmin, known } = useProjectAccess(projectId);
   if (!summary || !known) return <div className="h-96 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
+  // Checks are sold only on the cloud. A self-hosted copy runs them on its own model key.
+  if (summary.planTier === SELF_HOSTED_TIER) return null;
   return <AiChecksBillingView canAdmin={canAdmin} summary={summary} projectId={projectId} onAlertsChange={(alerts) => setAlerts({ projectId: projectId as Id<"projects">, alerts })} />;
 }
 

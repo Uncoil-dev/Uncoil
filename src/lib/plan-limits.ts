@@ -1,3 +1,4 @@
+import { SELF_HOSTED_TIER } from "./self-hosted.ts";
 import { planById, type PlanId } from "./pricing-plans.ts";
 
 /** Paid plans may run this far past their included spans before new data is refused (a buffer, not a promise). */
@@ -14,17 +15,22 @@ export function enforcedSpanLimit(tier: string | undefined): number | null {
   return null;
 }
 
+/** Plans that are never held to a monthly number: Enterprise, and every project on a self-hosted copy. */
+export function hasNoSpanCap(tier: string | undefined): boolean {
+  return tier === "enterprise" || tier === SELF_HOSTED_TIER;
+}
+
 /**
  * People a workspace may hold, counting open invitations, taken from the best plan it can draw on.
- * A workspace with no paid plan gets the Free limit; Enterprise is never limited.
+ * A workspace with no paid plan gets the Free limit; Enterprise and self-hosted copies are never limited.
  */
 export function memberLimit(tiers: readonly (string | undefined)[]): number | null {
-  if (tiers.includes("enterprise")) return null;
+  if (tiers.some(hasNoSpanCap)) return null;
   const best: PlanId = tiers.includes("team") ? "team" : tiers.includes("pro") ? "pro" : "free";
   return Number(planById(best).members);
 }
 
-/** Company sign-in (SAML) is a Team and Enterprise feature: true when the workspace can draw on one of those. */
+/** Company sign-in (SAML) is a Team and Enterprise feature, also on a self-hosted copy: true when the workspace can draw on one of those. */
 export function allowsCompanySignIn(tiers: readonly (string | undefined)[]): boolean {
   return tiers.includes("team") || tiers.includes("enterprise");
 }
@@ -55,7 +61,7 @@ export type UsageLevel = "ok" | "warn" | "over" | "blocked";
 
 /** Where a project stands against its plan: ok under 80%, warn from 80%, over the included spans, blocked once new data is refused. */
 export function usageLevel(spans: number, tier: string | undefined): UsageLevel {
-  if (tier === "enterprise") return "ok";
+  if (hasNoSpanCap(tier)) return "ok";
   const included = planById((tier ?? "free") as PlanId).spanLimit;
   const hard = enforcedSpanLimit(tier);
   if (hard !== null && spans >= hard) return "blocked";
@@ -67,6 +73,7 @@ export function usageLevel(spans: number, tier: string | undefined): UsageLevel 
 export function usageSentence(spans: number, tier: string | undefined, now: Date): string {
   const used = spans.toLocaleString("en-US");
   if (tier === "enterprise") return `${used} spans used this month. Enterprise has no monthly span cap.`;
+  if (tier === SELF_HOSTED_TIER) return `${used} spans used this month. A self-hosted Uncoil has no span cap.`;
   const plan = planById((tier ?? "free") as PlanId);
   const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   const head = `${used} of ${plan.spanLimit.toLocaleString("en-US")} spans used this month. Resets ${reset}.`;

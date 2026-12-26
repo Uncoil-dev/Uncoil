@@ -8,7 +8,7 @@ import { api } from "../../../convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { UsageBar } from "@/components/dashboard/usage-bar";
-import { usageLevel } from "@/lib/plan-limits";
+import { hasNoSpanCap, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { getAvailableRegions, getUncoilRegion } from "@/lib/regions";
 import { cn } from "@/lib/utils";
@@ -79,7 +79,7 @@ export function SidebarAccountMenu({
           <span className="truncate text-[10px] opacity-55">{email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {usage && usageTier !== "enterprise" ? (
+        {usage && !hasNoSpanCap(usageTier) ? (
           <DropdownMenuItem asChild>
             <Link href="/dashboard/account?tab=usage" className="flex-col !items-stretch gap-1.5">
               <span className="flex items-center justify-between text-[11px]">

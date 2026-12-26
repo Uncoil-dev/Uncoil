@@ -474,7 +474,16 @@ export function traced(
   const params = rawParams ?? {};
   return observeCall(provider, endpoint, call, params, start(params, options, label, hold), markWrapped, requestOptions, client);
 }
-function start(params: any, options: IntegrationOptions, label: string, hold = false): Observation {
+/**
+ * Run a provider call that the OpenAI Agents processor records, and hand it what was seen. Nothing is sent here. The
+ * run's guard hears of the call from here, because its input is known before it starts and it can be refused.
+ */
+export function tracedForProcessor(provider: string, endpoint: string, call: (params: any) => any, params: any, options: IntegrationOptions, report: (call: Observation) => void, requestOptions?: any, client?: any): any {
+  const obs = start(params ?? {}, options, provider === "openai" ? providerFromBaseURL(client?.baseURL) : provider, false, { runId: "", type: "llm_call", unsent: true });
+  report(obs); // At the start, because the Agents SDK can end its span before the stream is closed.
+  return observeCall(provider, endpoint, call, params ?? {}, obs, false, requestOptions, client);
+}
+function start(params: any, options: IntegrationOptions, label: string, hold = false, scope?: Parameters<typeof observation>[4]): Observation {
   const obs = observation(
     label,
     params.model ?? "",
@@ -484,6 +493,7 @@ function start(params: any, options: IntegrationOptions, label: string, hold = f
         ? { instructions: params.instructions, input: params.input }
         : (params.messages ?? params.input ?? params.prompt ?? ""),
     options,
+    scope,
   );
   if (hold) obs.hold();
   return obs;

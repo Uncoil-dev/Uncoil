@@ -1,3 +1,4 @@
+import asyncio
 import gc
 import re
 import sys
@@ -59,6 +60,176 @@ def test_wrapped_client_is_not_recorded_twice():
     raw = OpenAI(api_key='test', http_client=httpx.Client(transport=transport(CHAT)))
     uncoil.wrap_openai(raw, client=recorder).chat.completions.create(model='test-model', messages=[])
     assert len(llms(recorder)) == 1
+
+
+def test_a_model_call_of_the_agents_sdk_is_left_to_the_processor():
+    agents_tracing = pytest.importorskip("agents.tracing")
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    raw = OpenAI(api_key='test', http_client=httpx.Client(transport=transport(CHAT)))
+    def call(): raw.chat.completions.create(model='test-model', messages=[])
+    try:
+        agents_tracing.set_trace_processors([])
+        with agents_tracing.trace("support"), agents_tracing.generation_span(model='test-model'): call()
+        assert len(llms(recorder)) == 1  # no processor of ours is on, so init() is the one that records it
+        agents_tracing.set_trace_processors([uncoil.openai_agents_processor(client=recorder)])
+        with agents_tracing.trace("support"):
+            with agents_tracing.generation_span(model='test-model'): call()
+            assert len(llms(recorder)) == 2
+            with agents_tracing.function_span("lookup"): call()  # the app's own call in a tool
+        assert len(llms(recorder)) == 3
+
+        @uncoil.trace_agent(guard=uncoil.GuardPolicy(max_steps=2), client=recorder)
+        def looping():
+            with agents_tracing.trace("support"):
+                for _ in range(5):
+                    with agents_tracing.generation_span(model='test-model'): call()
+                    made.append(1)
+        made = []
+        with pytest.raises(uncoil.GuardStopError): looping()
+        assert len(made) == 2  # the processor cannot stop the run, so the call has to
+    finally:
+        agents_tracing.set_trace_processors([])
+
+
+def _agent_run(api, client, sensitive=True, model=None, stream=False, **init):
+    """One run of a real agent with init() on and a processor that has no options of its own."""
+    agents = pytest.importorskip("agents")
+    uncoil.init(client=client, **init)
+    raw = AsyncOpenAI(api_key='test', max_retries=0, http_client=httpx.AsyncClient(transport=api))
+    agent = agents.Agent(name="bot", model=(model or agents.OpenAIChatCompletionsModel)(model="test-model", openai_client=raw))
+    config = agents.RunConfig(trace_include_sensitive_data=sensitive)
+    async def run():
+        if not stream: return await agents.Runner.run(agent, "the question", run_config=config)
+        async for _ in agents.Runner.run_streamed(agent, "the question", run_config=config).stream_events(): pass
+    agents.set_trace_processors([uncoil.openai_agents_processor(client=client)])
+    try:
+        return asyncio.run(run())
+    finally:
+        agents.set_trace_processors([])
+
+
+def test_an_agents_sdk_call_keeps_the_cost_function_and_the_cost_cap_of_init(monkeypatch):
+    monkeypatch.delenv("UNCOIL_CAPTURE_ALL_TEXT")
+    recorder = Recorder()
+    _agent_run(transport(CHAT), recorder, calculate_cost=lambda usage: 0.4)
+    step, = llms(recorder)
+    assert (step["inputTokens"], step["outputTokens"], step["costUsd"], step["metadata"]["costKnown"]) == (8, 3, 0.4, True)
+    assert "the question" in step["input"]  # 0.8.1 sent it as well, in a step of its own
+
+    @uncoil.trace_agent(client=recorder, guard=uncoil.GuardPolicy(max_cost_usd=1))
+    def looping():
+        for _ in range(5):
+            _agent_run(transport(CHAT), recorder, calculate_cost=lambda usage: 0.4)
+            made.append(1)
+    made = []
+    with pytest.raises(uncoil.GuardStopError): looping()
+    assert len(made) == 2
+
+
+@pytest.mark.parametrize("sensitive", [True, False])
+def test_an_agents_sdk_call_keeps_the_error_of_the_provider(sensitive):
+    recorder = Recorder()
+    refuse = httpx.MockTransport(lambda request: httpx.Response(400, json=dict(error=dict(message="too long: the question"))))
+    with pytest.raises(Exception): _agent_run(refuse, recorder, sensitive)
+    step, = llms(recorder)
+    assert (step["errorType"], step["metadata"]["errorCode"]) == ("BadRequestError", 400)
+    assert ("too long" in step["errorMessage"]) is sensitive
+    assert ("the question" in str(step)) is sensitive
+
+
+def test_an_agents_sdk_call_keeps_back_error_text_that_older_versions_did_not_send(monkeypatch):
+    monkeypatch.delenv("UNCOIL_CAPTURE_ALL_TEXT")
+    agents = pytest.importorskip("agents")
+    runnables = pytest.importorskip("langchain_core.runnables")
+    recorder = Recorder()
+    failed = streaming_transport([dict(type="response.failed", sequence_number=0, response=dict(RESPONSE, status="failed", error=dict(code="server_error", message="secret cause")))], True)
+    with pytest.raises(Exception): _agent_run(failed, recorder, model=agents.OpenAIResponsesModel, stream=True)
+    refuse = httpx.MockTransport(lambda request: httpx.Response(400, json=dict(error=dict(message="secret cause"))))
+    with pytest.raises(Exception): runnables.RunnableLambda(lambda _: _agent_run(refuse, recorder)).invoke("x")
+    assert [step["errorType"] for step in llms(recorder)] == ["RuntimeError", "BadRequestError"]
+    assert "secret cause" not in str(llms(recorder))
+
+
+def test_every_call_of_an_agent_model_of_the_app_counts_toward_the_cost_cap(monkeypatch):
+    monkeypatch.delenv("UNCOIL_CAPTURE_ALL_TEXT")
+    agents = pytest.importorskip("agents")
+    requests = []
+    api = httpx.MockTransport(lambda request: requests.append(1) or httpx.Response(200, json=CHAT))
+
+    class Fallback(agents.Model):
+        def __init__(self, model, openai_client): self.client = openai_client
+        async def get_response(self, system_instructions, input, model_settings, tools, output_schema, handoffs, tracing, **rest):
+            with agents.generation_span(model="test-model"):
+                for _ in range(3): await self.client.chat.completions.create(model="test-model", messages=[dict(role="user", content=input[0]["content"])])
+            return agents.ModelResponse(output=[], usage=agents.Usage(), response_id=None)
+        def stream_response(self, *args, **rest): raise NotImplementedError
+
+    recorder = Recorder()
+    _agent_run(api, recorder, model=Fallback, calculate_cost=lambda usage: 0.4)
+    assert [(step["inputTokens"], step["costUsd"], "the question" in step["input"], "hello" in step["output"]) for step in llms(recorder)] == [(8, 0.4, True, True)] * 3
+
+    @uncoil.trace_agent(client=recorder, guard=uncoil.GuardPolicy(max_cost_usd=2))
+    def looping():
+        for _ in range(6): _agent_run(api, recorder, model=Fallback, calculate_cost=lambda usage: 0.4)
+    requests.clear()
+    with pytest.raises(uncoil.GuardStopError): looping()
+    assert len(requests) <= 5
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("policy, allowed", [
+    (dict(loop=dict(max_repeats=3)), 3),
+    (dict(max_cost_usd=0.5, estimate_cost_usd=lambda step: 0.6 if "the question" in str(step.input) else 0), 0),
+    (dict(max_cost_usd=0.5, estimate_cost_usd=lambda step: 0.6 if step.name == "openai.test-model" else 0), 0),
+    (dict(max_steps=2), 2),
+    (dict(max_tokens=20), 2),
+])
+def test_the_guard_checks_an_agents_sdk_call_with_its_prompt_before_it_is_made(policy, allowed, stream):
+    requests = []
+    first, usage = chat_events()
+    end = dict(first, choices=[dict(index=0, delta={}, finish_reason="stop")])
+    answer = streaming_transport([first, end, usage]) if stream else transport(CHAT)
+    api = httpx.MockTransport(lambda request: requests.append(1) or answer.handle_request(request))
+    recorder = Recorder()
+
+    @uncoil.trace_agent(client=recorder, guard=uncoil.GuardPolicy(**policy))
+    def looping():
+        for _ in range(6): _agent_run(api, recorder, stream=stream)
+    with pytest.raises(uncoil.GuardStopError): looping()
+    assert len(requests) == allowed
+
+
+def test_the_guard_counts_an_agents_sdk_call_once_when_only_the_processor_knows_its_cost():
+    agents_tracing = pytest.importorskip("agents.tracing")
+    recorder, guards = Recorder(), []
+    uncoil.init(client=recorder)
+    raw = OpenAI(api_key='test', http_client=httpx.Client(transport=transport(CHAT)))
+    agents_tracing.set_trace_processors([uncoil.openai_agents_processor(client=recorder, calculate_cost=lambda usage: 0.4)])
+
+    @uncoil.trace_agent(client=recorder, guard=uncoil.GuardPolicy(max_cost_usd=2))
+    def answer():
+        guards.append(uncoil.current_guard())
+        with agents_tracing.trace("support"), agents_tracing.generation_span(model='test-model', usage=dict(input_tokens=8, output_tokens=3)):
+            raw.chat.completions.create(model='test-model', messages=[])
+    try: answer()
+    finally: agents_tracing.set_trace_processors([])
+    guard, = guards
+    assert (guard._steps, guard._tokens, guard._cost, guard._reserved) == (1, 11, 0.4, 0)
+
+
+def test_init_records_an_agents_sdk_call_itself_when_the_processor_has_another_client():
+    agents_tracing = pytest.importorskip("agents.tracing")
+    recorder, other = Recorder(), Recorder()
+    uncoil.init(client=recorder)
+    raw = OpenAI(api_key='test', http_client=httpx.Client(transport=transport(CHAT)))
+    agents_tracing.set_trace_processors([uncoil.openai_agents_processor(client=other)])
+    try:
+        with agents_tracing.trace("support"), agents_tracing.generation_span(model='test-model'):
+            raw.chat.completions.create(model='test-model', messages=[])
+    finally:
+        agents_tracing.set_trace_processors([])
+    assert [step["inputTokens"] for step in llms(recorder)] == [8]
 
 
 def test_provider_error_is_recorded_and_raised():

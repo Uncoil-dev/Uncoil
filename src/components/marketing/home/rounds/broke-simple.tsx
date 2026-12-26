@@ -15,7 +15,7 @@ import { useCalm } from "../use-calm";
 // 12x12 pixel icons in the homepage's two-colour sprite style: "#" ink, "y" yellow.
 const STEP = ["............", ".####.......", ".#..#.......", ".####.......", "..#.........", "..#..####...", "..###.#.#...", "..#..####...", "..#.........", "..#..yyyy...", "..###yyyy...", ".....yyyy..."];
 const ERROR = [".....##.....", ".....##.....", "....#..#....", "....#yy#....", "...#.yy.#...", "...#.yy.#...", "..#..yy..#..", "..#......#..", ".#...yy...#.", ".#...yy...#.", "############", "............"];
-const INPUT = ["............", "..##....##..", ".#........#.", ".#........#.", ".#..yyyy..#.", "#...yyyy...#", ".#........#.", ".#..yy....#.", ".#........#.", "..##....##..", "............", "............"];
+const FIX = ["............", "..##....##..", ".#........#.", ".#........#.", ".#..yyyy..#.", "#...yyyy...#", ".#........#.", ".#..yy....#.", ".#........#.", "..##....##..", "............", "............"];
 
 export function Pixels({ icon }: { icon: readonly string[] }) {
   return (
@@ -29,8 +29,8 @@ export function Pixels({ icon }: { icon: readonly string[] }) {
 
 export const NOTES = [
   { icon: STEP, title: "The step", text: "lookup_order, step 4 of 5, is marked failed." },
-  { icon: ERROR, title: "The error", text: "Order ORD-69446 was not found for this customer." },
-  { icon: INPUT, title: "The input", text: "The order id the model passed belongs to someone else." },
+  { icon: ERROR, title: "The error", text: "Order ORD-12728 was not found for this customer." },
+  { icon: FIX, title: "The fix", text: "Return a plain not found answer, and check the id with the user first." },
 ];
 
 /** Small corner ticks on the dark panel, like a drafting frame. */
@@ -54,9 +54,9 @@ export const EASE = [0.23, 1, 0.32, 1] as const;
 
 /** Where each note sits on the trace picture, in percent of the picture. */
 const SPOTS = [
-  { left: 0, top: 64.5, width: 53, height: 9 },
-  { left: 54.5, top: 38, width: 44, height: 24.5 },
-  { left: 54.5, top: 65, width: 44, height: 22 },
+  { left: 0, top: 64, width: 53, height: 9 },
+  { left: 54.5, top: 37.5, width: 44.5, height: 20.2 },
+  { left: 54.5, top: 59.3, width: 44.5, height: 30.1 },
 ];
 
 export function BrokeSimple() {
@@ -122,8 +122,8 @@ export function BrokeSimple() {
           <Corners />
           <div className="relative w-[106%] overflow-hidden border border-[#eceae3]/20 shadow-[0_30px_60px_-20px_rgba(0,0,0,0.6)]">
             <Image
-              src="/images/product-screens/trace-2.webp"
-              alt="The trace view of a failed order-status run, opened on step 4, lookup_order, with its ValidationError and the input that caused it."
+              src="/images/product-screens/trace-3.webp"
+              alt="The trace view of a failed order-status run, opened on step 4, lookup_order, with its ValidationError, why it failed and how to fix it."
               width={2000}
               height={958}
               sizes="(min-width: 1024px) 80vw, 130vw"
@@ -152,9 +152,9 @@ export function BrokeSimple() {
             <p className="mt-3 font-mono text-[13px]">lookup_order · ValidationError</p>
             <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-[#090909]/20 pt-3 font-mono text-xs">
               <dt className="text-black/55">order_id</dt>
-              <dd>ORD-69446</dd>
+              <dd>ORD-12728</dd>
               <dt className="text-black/55">customer_id</dt>
-              <dd>cust_97s1d</dd>
+              <dd>cust_95qm</dd>
             </dl>
             <p className="mt-3 text-sm leading-6">The order id belongs to another customer, so the lookup found nothing.</p>
           </motion.div>

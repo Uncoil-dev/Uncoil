@@ -67,9 +67,9 @@ const agent = traceAgent(async (query: string) => {
   await llmCall({
     input: query,
     output: "Thinking...",
-    modelId: "gpt-4o",
-    costUsd: 0.002,
-    latencyMs: 800
+    modelId: "claude-sonnet-5-6",
+    costUsd: 0.021,
+    latencyMs: 3100
   });
   
   // Tool Use
@@ -104,7 +104,7 @@ export const answer = traceAgent(async (question: string) => {
     const reply = await span("think", () =>
       span("chat", async (step) => {
         const reply = await callModel(question);
-        step.set({ model: "claude-sonnet-5-5", inputTokens: reply.usage.input, outputTokens: reply.usage.output });
+        step.set({ model: "claude-sonnet-5-6", inputTokens: reply.usage.input, outputTokens: reply.usage.output });
         return reply;
       }, { type: "llm", input: question }),
     { type: "agent" });
@@ -409,7 +409,7 @@ import { GoogleGenAI } from "@google/genai";
 import { wrapGoogleGenAI } from "@uncoil.dev/sdk";
 
 const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
-const reply = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: "Hello" });
+const reply = await ai.models.generateContent({ model: "gemini-3.8-flash", contents: "Hello" });
 ```
 
 Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
@@ -493,7 +493,7 @@ When a run wrapped in `traceAgent` fails, the SDK prints one line with the step 
 npx @uncoil.dev/sdk login
 ```
 
-Opens your browser so you can sign in (or create a free account), pick or create a project, and confirm the code shown in your terminal. The key is then saved to `.env.local` as `UNCOIL_API_KEY`, with `UNCOIL_PROJECT_ID` next to it. In a git repo the file is added to `.gitignore` if it is not already ignored. The key travels encrypted to your machine and is never printed. Options: `--region eu|us`, `--new <name>` (create a project with this name), `--no-browser` (only print the address and code), `--env-file <path>` and `--json`. With `--json`, progress lines go to stderr and stdout holds only the final result: `{"ok": true, "message", "projectId", "projectName", "envFile"}`, or the shared error object on failure. Picking a project that already sends data replaces its key, and the browser asks you to confirm that first. If connecting fails, the browser page says what went wrong with a short code to quote to support, and nothing is changed; the terminal keeps waiting through brief server errors and reports a lasting one instead of timing out. The client reads `.env.local` (then `.env`) from the current folder when `UNCOIL_API_KEY` is not set in the environment.
+Opens your browser so you can sign in (or create a free account), pick or create a project, and confirm the code shown in your terminal. The key is then saved to `.env.local` as `UNCOIL_API_KEY`, with `UNCOIL_PROJECT_ID` next to it. In a git repo the file is added to `.gitignore` if it is not already ignored. The key travels encrypted to your machine and is never printed. Options: `--region eu|us`, `--new <name>` (create a project with this name), `--no-browser` (only print the address and code), `--env-file <path>` and `--json`. With `--json`, progress lines go to stderr and stdout holds only the final result: `{"ok": true, "message", "projectId", "projectName", "envFile"}`, or the shared error object on failure. Picking an existing project adds a key for this computer, and the project's other keys keep working. If connecting fails, the browser page says what went wrong with a short code to quote to support, and nothing is changed; the terminal keeps waiting through brief server errors and reports a lasting one instead of timing out. The client reads `.env.local` (then `.env`) from the current folder when `UNCOIL_API_KEY` is not set in the environment.
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 

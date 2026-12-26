@@ -10,25 +10,25 @@ import { DarkField } from "./dark-field";
 
 /** One failure in production, from the first broken run to the all-clear, in the product's own words. */
 const STAGES = [
-  { name: "Runs fail", tags: ["lookup_order", "ValidationError", "179 runs"] },
+  { name: "Runs fail", tags: ["search_kb", "ConnectionError", "834 runs"] },
   { name: "Grouped", tags: ["one line per error", "ids ignored", "biggest first"] },
   { name: "Alert", tags: ["Slack, email", "or a webhook", "sent once"] },
   { name: "You fix it", tags: ["open the run", "ask why", "change one step"] },
   { name: "All clear", tags: ["rate drops", "one message", "group closes"] },
 ] as const;
 
-const TRACING = "/images/product-screens/tracing-2.webp";
-const GROUPS = "/images/product-screens/error-groups-2.webp";
-const ALERTS = "/images/product-screens/alerts-2.webp";
-const ASK = "/images/product-screens/ask-cause-2.webp";
+const TRACING = "/images/product-screens/tracing-3.webp";
+const GROUPS = "/images/product-screens/error-groups-3.webp";
+const ALERTS = "/images/product-screens/alerts-3.webp";
+const ASK = "/images/product-screens/ask-cause-3.webp";
 
 /** A Slack message in the words the product sends, laid over the real alerts page. */
 function Slack({ clear = false }: { clear?: boolean }) {
   return (
     <div className="w-[min(100%,22rem)] border-2 border-[#090909] bg-[#eceae3] p-4 text-[#090909] shadow-[8px_8px_0_0_#f4d44d]">
       <p className="font-mono text-[12px] text-black/55">#support-ops · Uncoil</p>
-      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Error rate above 8%" : "Alert: Error rate above 8%"}</p>
-      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "1.2% of runs failed in the last 15 minutes." : "9.4% of runs failed in production."}</p>
+      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Failing steps" : "Alert: Failing steps"}</p>
+      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "9 failed steps in the last 24 hours." : "51 failed steps in the last 24 hours."}</p>
     </div>
   );
 }
@@ -39,13 +39,13 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
     at: "02:14",
     title: "Runs start failing",
     text: "The error rate climbs and the failed runs stack up red on the chart.",
-    body: <Shot src={TRACING} w={2000} h={985} crop={{ x: 398, y: 175, w: 1575, h: 350 }} mark={{ x: 623, y: 175, w: 225, h: 122 }} alt="Tracing: 31.8K traces, a 5.3% error rate, and runs over time with the failed ones stacked on top." />,
+    body: <Shot src={TRACING} w={2000} h={985} crop={{ x: 398, y: 175, w: 1575, h: 350 }} mark={{ x: 623, y: 175, w: 225, h: 122 }} alt="Tracing: 42.1K traces, a 6.3% error rate, and runs over time with the failed ones stacked on top." />,
   },
   {
     at: "02:15",
-    title: "179 failures, one line",
+    title: "834 failures, one line",
     text: "Ids and values are ignored, so every run that broke the same way lands in one group, biggest first.",
-    body: <Shot src={GROUPS} w={1488} h={824} crop={{ x: 0, y: 0, w: 1488, h: 450 }} mark={{ x: 6, y: 258, w: 1476, h: 186 }} alt="Error groups: one row per error with how many traces hit it and the release it started in." />,
+    body: <Shot src={GROUPS} w={1488} h={824} crop={{ x: 0, y: 0, w: 1488, h: 500 }} mark={{ x: 6, y: 142, w: 1476, h: 354 }} alt="Error groups: one row per error with how many traces hit it and the release it started in." />,
   },
   {
     at: "02:16",
@@ -53,7 +53,7 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
     text: "Your rule fires once, in Slack, email or a webhook, with a link to the runs.",
     body: (
       <div className="relative pb-10">
-        <Shot src={ALERTS} w={2000} h={952} crop={{ x: 0, y: 0, w: 2000, h: 440 }} mark={{ x: 28, y: 270, w: 1944, h: 56 }} alt="Alerts: rules in plain words, where each one sends, and their status." />
+        <Shot src={ALERTS} w={2000} h={952} crop={{ x: 0, y: 0, w: 2000, h: 440 }} mark={{ x: 28, y: 214, w: 1944, h: 56 }} alt="Alerts: rules in plain words, where each one sends, and their status." />
         <div className="absolute -bottom-2 right-3 md:right-8"><Slack /></div>
       </div>
     ),
@@ -62,7 +62,7 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
     at: "02:20",
     title: "You open the run, it opens on the failed step",
     text: "The step is marked, with its error and input beside it. Ask AI answers questions about the run.",
-    body: <Shot src={ASK} w={2000} h={814} crop={{ x: 0, y: 0, w: 2000, h: 814 }} mark={{ x: 1098, y: 382, w: 874, h: 312 }} alt="A failed run: the lookup_order step is marked and Ask AI says it was the first thing to fail." />,
+    body: <Shot src={ASK} w={2000} h={813} crop={{ x: 0, y: 0, w: 2000, h: 813 }} mark={{ x: 1098, y: 376, w: 874, h: 347 }} alt="A failed run: the search_kb step is marked and Ask AI says it was the first thing to fail." />,
   },
   {
     at: "02:41",

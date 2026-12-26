@@ -119,6 +119,14 @@ describe("buildAgentPrompt", () => {
     expect(buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" })).toContain('await span("tool_name", () => tool(args)');
   });
 
+  it.each([
+    ["typescript", 'traceAgent(runAgent, { name: "my-agent", endUserId: customerId, sessionId: chatId })(question)'],
+    ["python", 'uncoil.trace_agent(client=client, name="my-agent", end_user_id=customer_id, session_id=chat_id)(run_agent)(question)'],
+  ] as const)("shows a %s app with many customers how to say who each run is for", (lang, call) => {
+    const line = buildAgentPrompt({ lang, region: "eu", projectId: "p1" }).split("\n").find((text) => text.includes(call));
+    expect(line).toMatch(/wrap the function at each call instead/);
+  });
+
   it("ends with the project's tracing link in its region and drops stale claims", () => {
     const eu = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     expect(eu).toContain("https://eu.cloud.uncoil.dev/dashboard/p1/tracing");
@@ -165,6 +173,8 @@ describe("project names in the prompt", () => {
 });
 
 describe("agentLinks", () => {
+  // Claude Code takes 5,000 characters, so its link leaves out the line about customer ids.
+  const withoutCustomerLine = (text: string) => text.replace(/\n {3}- If the app serves many customers .*/, "");
   const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
 
   it("opens Claude Code and Cursor with the whole prompt filled in", () => {
@@ -172,7 +182,7 @@ describe("agentLinks", () => {
     const claude = new URL(links.find((l) => l.id === "claude-code")!.href);
     const cursor = new URL(links.find((l) => l.id === "cursor")!.href);
     expect(claude.protocol).toBe("claude-cli:");
-    expect(claude.searchParams.get("q")).toBe(prompt);
+    expect(claude.searchParams.get("q")).toBe(withoutCustomerLine(prompt));
     expect(cursor.origin + cursor.pathname).toBe("https://cursor.com/link/prompt");
     expect(cursor.searchParams.get("text")).toBe(prompt);
   });
@@ -188,7 +198,7 @@ describe("agentLinks", () => {
       const links = agentLinks(named);
       expect(links.map((l) => l.id)).toEqual(["claude-code", "cursor"]);
       const sent = new URL(links[0].href).searchParams.get("q")!;
-      expect([named, buildAgentPrompt({ lang, region, projectId: "p".repeat(32) })]).toContain(sent);
+      expect([named, buildAgentPrompt({ lang, region, projectId: "p".repeat(32) })].map(withoutCustomerLine)).toContain(sent);
     }
   });
 

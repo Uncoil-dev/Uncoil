@@ -19,7 +19,7 @@ import { HoldRoom } from "../hold-room";
 // draws its leader line onto its rows, the yellow frames slide there and the rest of the run dims.
 
 /** The failed run as a step tree, captured from the live demo at four times the screen's own size so its text stays sharp. */
-const SHOT = { src: "/images/product-screens/trace-tree-4x.webp", alt: "The step tree of an order-status run in Uncoil: the agent run, two model calls, two tool calls and the step that failed." } as const;
+const SHOT = { src: "/images/product-screens/trace-tree-4x-2.webp", alt: "The step tree of an order-status run in Uncoil: the agent run, two model calls, two tool calls and the step that failed." } as const;
 /** Every box below is in half-size pixels of the picture: 1262 by 690. */
 const W = 1262;
 const H = 690;

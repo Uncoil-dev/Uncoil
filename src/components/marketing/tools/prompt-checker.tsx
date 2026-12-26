@@ -8,7 +8,7 @@ import { Bench, emptyClass, Badge, buttonClass, Caption, CopyButton, ghostClass,
 import { useTokenizer } from "./use-tokenizer";
 import { samplePrompt } from "./samples";
 
-const COMPARE = ["gpt-6-luna", "gpt-6.2-sol", "claude-haiku-5-5", "claude-sonnet-5-5", "gemini-3.8-flash", "deepseek-flash"];
+const COMPARE = ["gpt-6-luna", "gpt-6.2-sol", "claude-haiku-5-5", "claude-sonnet-5-6", "gemini-3.8-flash", "deepseek-flash"];
 
 export function PromptChecker() {
   const [text, setText] = useState("");

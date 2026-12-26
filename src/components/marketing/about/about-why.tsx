@@ -41,11 +41,11 @@ function LogView() {
 
 /** The same run in Uncoil: the failed step marked and opened. */
 function StepView() {
-  const alt = "The same run in Uncoil: the run is marked FAILED, the lookup_order step is red with a ValidationError, and the step panel shows the error and the input it got.";
+  const alt = "The same run in Uncoil: the run is marked FAILED, the lookup_order step is red with a ValidationError, and the step panel shows the error and a way to fix it.";
   return (
     <>
-      <Shot className="hidden h-full sm:block" src="/images/product-screens/trace-2.webp" w={2000} h={958} crop={{ x: 0, y: 120, w: 2000, h: 800 }} mark={{ x: 4, y: 630, w: 1064, h: 80 }} alt={alt} />
-      <Shot className="h-full sm:hidden" src="/images/product-screens/trace-2.webp" w={2000} h={958} crop={{ x: 0, y: 130, w: 1070, h: 660 }} mark={{ x: 4, y: 630, w: 1060, h: 80 }} alt={alt} />
+      <Shot className="hidden h-full sm:block" src="/images/product-screens/trace-3.webp" w={2000} h={958} crop={{ x: 0, y: 120, w: 2000, h: 800 }} mark={{ x: 4, y: 618, w: 1064, h: 80 }} alt={alt} />
+      <Shot className="h-full sm:hidden" src="/images/product-screens/trace-3.webp" w={2000} h={958} crop={{ x: 0, y: 130, w: 1070, h: 660 }} mark={{ x: 4, y: 618, w: 1060, h: 80 }} alt={alt} />
     </>
   );
 }

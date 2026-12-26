@@ -13,11 +13,12 @@ tools = uncoil.trace_tools({"get_weather": lambda city: f"Sunny in {city}"})
 def main():
     weather = tools["get_weather"]("Oslo")
     reply = client.messages.create(
-        model="claude-haiku-4-5",
-        max_tokens=200,
+        model="claude-haiku-5-5",
+        max_tokens=2000,
         messages=[{"role": "user", "content": f"Say this nicely: {weather}"}],
     )
-    print(reply.content[0].text)
+    # The model may think first, so print only the text blocks.
+    print("".join(block.text for block in reply.content if block.type == "text"))
 
 
 main()

@@ -1,18 +1,18 @@
 import { expect, test } from "@playwright/test";
 
-// The real trace in the homepage's works-with section must sit inside the page padding on every
-// phone width and for every example run: nothing in it may reach past the screen's right edge,
+// These homepage sections must sit inside the page padding on every phone width, the works-with
+// trace for every example run too: nothing in them may reach past the screen's right edge,
 // unless a scrolling or clipping box of its own contains it.
 for (const width of [320, 360, 390, 430]) {
-  for (const id of ["empty", "timeout"]) {
-    test(`works-with trace fits a ${width}px screen (${id})`, async ({ page }) => {
+  for (const [sectionId, id] of [["works-with", "empty"], ["works-with", "timeout"], ["break", "empty"], ["money", "empty"]]) {
+    test(`${sectionId} fits a ${width}px screen (${id})`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/?case=${id}`);
       {
-        await page.locator("#works-with").scrollIntoViewIfNeeded();
-        const over = await page.evaluate(() => {
+        await page.locator(`#${sectionId}`).scrollIntoViewIfNeeded();
+        const over = await page.evaluate((sectionId) => {
           const vw = document.documentElement.clientWidth;
-          const section = document.getElementById("works-with")!;
+          const section = document.getElementById(sectionId)!;
           const pad = parseFloat(getComputedStyle(section).paddingLeft);
           const out: string[] = [];
           for (const el of section.querySelectorAll("*")) {
@@ -31,7 +31,7 @@ for (const width of [320, 360, 390, 430]) {
           }
           if (document.documentElement.scrollWidth > vw) out.push("the page scrolls sideways");
           return out;
-        });
+        }, sectionId);
         expect(over).toEqual([]);
       }
     });

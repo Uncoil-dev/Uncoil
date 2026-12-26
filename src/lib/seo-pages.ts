@@ -136,7 +136,7 @@ export const comparisons: readonly Comparison[] = [
     theirEdge: [
       "The tightest fit for LangChain and LangGraph, from the team that builds them.",
       "A wider product: deployment, an LLM gateway with fallbacks and cost controls, and a prompt hub.",
-      "Self-hosted and hybrid options on Enterprise. Uncoil is open source (MIT) and self-hostable without a contract, but you run it yourself and it starts with the Free plan's limits.",
+      "Self-hosted and hybrid options on Enterprise. Uncoil is open source (MIT) and self-hostable without a contract, but you run it yourself and company sign-in (SAML) is not included.",
       "SOC 2 Type 2 and HIPAA statements on its regions page.",
     ],
     unitNote: "LangSmith counts traces and sells extra products in LangChain Standard Units ($1.00 per LSU). A trace is one whole run, however many steps it has. Uncoil counts each step as a span, so long runs are often cheaper on LangSmith.",
@@ -305,7 +305,7 @@ export const comparisons: readonly Comparison[] = [
       ["Evaluation", "Datasets, experiments and LLM-as-a-judge metrics", uncoilRows.eval],
     ],
     faq: [
-      { q: "Is Uncoil an alternative to Opik?", a: "Yes. Both trace LLM apps and agents and help you evaluate quality. Both are open source and self-hostable. Opik has no span limit when you host it yourself, while a self-hosted Uncoil keeps the Free plan's limits. Uncoil also runs as a managed cloud with an EU region." },
+      { q: "Is Uncoil an alternative to Opik?", a: "Yes. Both trace LLM apps and agents and help you evaluate quality. Both are open source and self-hostable. Neither has a span limit when you host it yourself. Uncoil also runs as a managed cloud with an EU region." },
       { q: "Can I send OpenTelemetry traces to Uncoil?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so OpenTelemetry-instrumented code can send traces without a proprietary SDK." },
       { q: "Can I move from Opik to Uncoil?", a: "Yes. Create a project, add the Uncoil SDK or OTLP exporter, and run both on the same traffic for a week. History does not move across, so export what you need first." },
     ],

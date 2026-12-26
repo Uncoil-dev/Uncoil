@@ -595,7 +595,7 @@ const openrouter = wrapOpenAI(
 );
 
 const reply = await openrouter.chat.completions.create({
-  model: "anthropic/claude-sonnet-4.5",
+  model: "anthropic/claude-sonnet-5.6",
   messages: [{ role: "user", content: "Hello" }],
 });`,
     steps: [
@@ -612,7 +612,7 @@ const openrouter = wrapOpenAI(
 );
 
 const reply = await openrouter.chat.completions.create({
-  model: "anthropic/claude-sonnet-4.5",
+  model: "anthropic/claude-sonnet-5.6",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       { title: "Or in Python", body: "The same two lines in Python.", language: "python", code: `import os
@@ -625,7 +625,7 @@ openrouter = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = openrouter.chat.completions.create(
-    model="anthropic/claude-sonnet-4.5",
+    model="anthropic/claude-sonnet-5.6",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       verify("Your OpenRouter call"),
@@ -639,7 +639,7 @@ reply = openrouter.chat.completions.create(
     faq: [
       openAiCompatibleFaq("OpenRouter"),
       { q: "Does it record which provider OpenRouter used behind the scenes?", a: "Uncoil records what the response returns. The model name is always saved. Extra routing details are saved only when OpenRouter includes them in the response." },
-      { q: "Do model names with a slash work?", a: "Yes. Slugs like anthropic/claude-sonnet-4.5 are stored exactly as you send them." },
+      { q: "Do model names with a slash work?", a: "Yes. Slugs like anthropic/claude-sonnet-5.6 are stored exactly as you send them." },
     ],
   },
   {

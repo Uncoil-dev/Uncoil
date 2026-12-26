@@ -237,21 +237,30 @@ test("redactForShare masks secrets written as plain text key-value pairs", () =>
   assert.equal(redactForShare("whsec_abcdefghijklmnop12345"), "[REDACTED_API_KEY]");
 });
 
-// Inputs near 1 MB: a linear pass takes tens of milliseconds, a quadratic one takes minutes, so a
-// one-second budget catches a regression without failing on a busy CI runner.
+const GROWTH = 8;
+/**
+ * Fails when the time grows faster than the length of the text. Text that is 8 times as long takes about 8 times as long
+ * in a linear pass and up to 64 times in a quadratic one. Both lengths run on the same machine, so its speed does not matter,
+ * and only this process's own processor time counts, so waiting for other work on the machine does not either.
+ */
+function assertLinear(clean: (text: string) => unknown, textOf: (length: number) => string, length: number, label: string) {
+  const [short, long] = [textOf(length / GROWTH), textOf(length)];
+  const time = (text: string) => { const start = process.cpuUsage(); clean(text); const { user, system } = process.cpuUsage(start); return (user + system) / 1000; };
+  time(short);
+  let [shortest, longest, ratio] = [Infinity, Infinity, Infinity];
+  for (let turn = 0; turn < 5 && ratio >= GROWTH * 3 && (turn === 0 || longest < 5_000); turn++) {
+    shortest = Math.min(shortest, time(short), time(short), time(short));
+    longest = Math.min(longest, time(long));
+    // In a few milliseconds the garbage collector can decide the ratio.
+    ratio = longest / Math.max(shortest, 4);
+  }
+  assert.ok(ratio < GROWTH * 3, `${label}: ${GROWTH} times the text took ${ratio.toFixed(1)} times as long (${Math.round(longest)}ms)`);
+}
+const repeated = (unit: string) => (length: number) => unit.repeat(Math.ceil(length / unit.length));
+
 test("redactForShare handles long adversarial tokens in linear time", () => {
-  const inputs = [
-    "secret".repeat(170_000),
-    "x-secret".repeat(125_000),
-    `?${"token".repeat(200_000)}`,
-    `${"password-".repeat(110_000)} = `,
-    "-eyJ".repeat(250_000),
-    "eyJhbGciOi-".repeat(90_000) + ".",
-  ];
-  for (const input of inputs) {
-    const start = performance.now();
-    redactForShare(input);
-    assert.ok(performance.now() - start < 1000, `took ${Math.round(performance.now() - start)}ms`);
+  for (const [before, unit, after] of [["", "secret", ""], ["", "x-secret", ""], ["?", "token", ""], ["", "password-", " = "], ["", "-eyJ", ""], ["", "eyJhbGciOi-", "."]]) {
+    assertLinear((text) => redactForShare(text), (length) => before + repeated(unit)(length) + after, 400_000, unit);
   }
   assert.equal(redactForShare("db_password: hunter2"), "db_password: [REDACTED_SECRET]");
   assert.equal(redactForShare("https://x.test/?my_token=abc"), "https://x.test/?my_token=[REDACTED_SECRET]");
@@ -329,11 +338,7 @@ test("keeps sensitive controls masked across repeated passes", () => {
 });
 
 test("diagnostic scanning stays bounded for long separators", () => {
-  for (const text of ["- ".repeat(100_000), "x".repeat(200_000), "1-".repeat(100_000)]) {
-    const start = performance.now();
-    redactString(text);
-    assert.ok(performance.now() - start < 2000);
-  }
+  for (const unit of ["- ", "x", "1-"]) assertLinear((text) => redactString(text), repeated(unit), 200_000, unit);
 });
 
 test("masks sensitive fields in serialized payloads", () => {
@@ -556,9 +561,7 @@ test("error text keeps everything but the credential", () => {
 
 test("long text made of credential starts is cleaned in time that grows with its length", () => {
   for (const unit of ["-eyJaaaaaaaa", "a://b:", "a://", "Bearer ", KEY_START, `${KEY_START}aaaaaaaaaaaaaaaa"`, KEY_START + "\\".repeat(500), "-sk-ant-aa", "SG.aaaaaaaaaaaaaaaaa", "hooks.slack.com/", "pypi-", "hvs.", "tvly-", "12345678:AA", "x-api-key:", "x-api-key: a", "?token=", "AccountKey=", "aws_secret_access_key=", "re_a1", `${KEY_START}\nProc-Type: `]) {
-    const took = (length: number) => { const text = unit.repeat(Math.ceil(length / unit.length)); const start = performance.now(); redactCredentialShapes(text); return performance.now() - start; };
-    took(100_000);
-    assert.ok(took(1_000_000) < 1_500, unit);
+    assertLinear(redactCredentialShapes, repeated(unit), 400_000, unit.slice(0, 40));
   }
 });
 
@@ -761,11 +764,6 @@ test("a shared run hides a long number in JSON", () => {
 
 test("hostile text is cleaned in time that grows with its length", () => {
   for (const part of ["[", '{"a":[', "\\", "password: [", "tokens={a'", 'password: {"', "password: '\\", "cookie: a=b;", "password: f(a=", "token is is ", 'get_secret: {"error":', "password\n  x input_value=", "%25", "a%40", "password%3A%5B", "{1token%2B "]) {
-    const text = part.repeat(Math.ceil(200_000 / part.length));
-    for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) {
-      const start = performance.now();
-      clean(text);
-      assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
-    }
+    for (const clean of [(text: string) => redactString(text), (text: string) => redactErrorText(text), (text: string) => redactForShare(text)]) assertLinear(clean, repeated(part), 200_000, part);
   }
 });

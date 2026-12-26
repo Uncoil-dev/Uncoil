@@ -1,12 +1,13 @@
 import { lastKeyUse } from "./projectApiKeys";
 import { inboxRows } from "../src/lib/browser-lead";
-import { query } from "./functions";
+import { query, type QueryCtx } from "./functions";
 import { components } from "./_generated/api";
 import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
-import { attentionItems, followUpLists } from "./adminAttention";
+import { attentionItems, followUpLists, noContactReason } from "./adminAttention";
 import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { CAP, loadCustomerData } from "./adminCustomers";
+import { preferencesFor } from "./notificationPreferences";
 
 // Who may enter: see adminAccess.ts. More admins come from the same environment variables
 // the lead inbox already uses (UNCOIL_LIBRARY_ADMIN_EMAILS, UNCOIL_ADMIN_USER_IDS).
@@ -20,6 +21,25 @@ export const access = query({
     return { authenticated: !!identity, allowed: !!email, passed: !!email && (await passedAdminCode(ctx, email)) };
   },
 });
+
+/** Whether someone works in a workspace that already has a project, such as an invited teammate. */
+async function hasTeamProject(ctx: QueryCtx, userId: string) {
+  const { page } = (await ctx.runQuery(components.betterAuth.adapter.findMany, {
+    model: "member",
+    where: [{ field: "userId", value: userId }],
+    paginationOpts: { cursor: null, numItems: 50 },
+  })) as { page: { organizationId: string }[] };
+  for (const { organizationId } of page) {
+    if (await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).first()) return true;
+  }
+  return false;
+}
+
+/** Whether someone turned setup emails off, by the link in an email or by the "Setup help" switch in account settings. */
+async function refusesSetupEmail(ctx: QueryCtx, userId: string) {
+  const optedOut = await ctx.db.query("emailOptOuts").withIndex("by_ownerId_scope", (q) => q.eq("ownerId", userId).eq("scope", "setup")).first();
+  return optedOut !== null || !(await preferencesFor(ctx, userId)).operational;
+}
 
 export const overview = query({
   args: {},
@@ -126,7 +146,21 @@ export const overview = query({
     ].sort((x, y) => y.createdAt - x.createdAt).slice(0, 200);
 
     // Real customers worth a message: signed up but never made a project, made one but sent nothing, or went quiet.
-    const followUp = followUpLists({ now, users: usersWithProjects, projects, latestRunAt });
+    const lists = followUpLists({ now, users: usersWithProjects, projects, latestRunAt });
+    const sending = new Set(projects.filter((p) => p.minutesToFirstTrace != null).map((p) => p.owner));
+    const reasonFor = async (owner: string | null, sendsElsewhere: boolean) =>
+      noContactReason({ verified: owner ? userById.get(owner)?.verified : undefined, refused: owner !== null && (await refusesSetupEmail(ctx, owner)), sendsElsewhere });
+    const noProject = [];
+    // An invited teammate works in the team's project, so having none of their own is not being stuck.
+    for (const u of lists.noProject) {
+      if (noProject.length >= 50) break;
+      if (!(await hasTeamProject(ctx, u.id))) noProject.push({ ...u, noContact: await reasonFor(u.id, false) });
+    }
+    const followUp = {
+      noProject,
+      noFirstTrace: await Promise.all(lists.noFirstTrace.map(async (p) => ({ ...p, noContact: await reasonFor(p.owner, sending.has(p.owner)) }))),
+      stopped: await Promise.all(lists.stopped.map(async (p) => ({ ...p, noContact: await reasonFor(p.owner, false) }))),
+    };
 
     const planCounts: Record<string, number> = { free: 0, pro: 0, team: 0, enterprise: 0 };
     for (const p of projects) planCounts[p.plan] = (planCounts[p.plan] ?? 0) + 1;

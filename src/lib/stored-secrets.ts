@@ -4,7 +4,7 @@ import { redactErrorText, redactPayload } from "@/lib/redaction";
 import { failedOrTimedOut } from "@/lib/step-fix";
 
 export type ErrorText = { spanType: string; timedOut?: boolean; errorType?: string; errorMessage?: string; stackTrace?: string; output?: string };
-type ListText = { inputPreview?: string; outputPreview?: string; firstErrorMessage?: string };
+type ListText = { inputPreview?: string; outputPreview?: string; firstErrorMessage?: string; evidence?: string };
 
 // An open run is read every few seconds, so the project's choice is kept for a minute.
 const KEEP_MS = 60_000;
@@ -61,9 +61,9 @@ export function hideErrorSecrets<T extends ErrorText>(projectId: string, spans: 
     : span);
 }
 
-/** Hides secrets in the shortened input, output and first error that the trace list shows. */
+/** Hides secrets in what lists of runs show: the shortened input and output, the first error, and the reason a run failed. */
 export function hideListSecrets<T extends ListText>(projectId: string, rows: T[]): Promise<T[]> {
-  return hide(projectId, rows, (row) => cleanFields<ListText>(row, { inputPreview: cleanPayload, outputPreview: cleanPayload, firstErrorMessage: cleanError }) as T);
+  return hide(projectId, rows, (row) => cleanFields<ListText>(row, { inputPreview: cleanPayload, outputPreview: cleanPayload, firstErrorMessage: cleanError, evidence: cleanError }) as T);
 }
 
 /** Hides secrets in the message and the example of an error group. */

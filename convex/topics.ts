@@ -166,12 +166,21 @@ export const saveMap = internalMutation({
   handler: async (ctx, { projectId, ...fields }) => writeMap(ctx, projectId, fields),
 });
 
-// Swaps the project's topics for a new set. Trace summaries are left untouched.
+// More than the 400 a build samples, so every run is checked and none is passed over in silence.
+const MAX_BUILD_RUNS = 1000;
+
+// Swaps the project's topics for a new set. Trace summaries are left untouched. `runIds` are the runs whose summaries
+// the topics were made from: when one of those summaries is gone, the run was deleted during the build and the topics
+// may repeat its words, so nothing is saved and the job tries again with the summaries that are left.
 async function swapTopics(
   ctx: MutationCtx,
   projectId: Id<"projects">,
   topics: Omit<Doc<"topics">, "_id" | "_creationTime" | "projectId">[],
+  runIds: string[] = [],
 ) {
+  if (runIds.length > MAX_BUILD_RUNS) throw new Error(`At most ${MAX_BUILD_RUNS} runs per topic build`);
+  const summaries = await Promise.all(runIds.map((runId) => findSummary(ctx, projectId, runId)));
+  if (summaries.some((summary) => !summary)) throw new Error("A run was deleted during the topic build");
   const old = await ctx.db
     .query("topics")
     .withIndex("by_projectId", (q) => q.eq("projectId", projectId))
@@ -196,6 +205,9 @@ async function writeSummaries(
   summaries: Omit<Doc<"traceSummaries">, "_id" | "_creationTime" | "projectId">[],
 ) {
   for (const summary of summaries.slice(0, MAX_RUNS)) {
+    // The run may have been deleted while the model was reading it.
+    const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", summary.runId)).first();
+    if (!run) continue;
     const existing = await findSummary(ctx, projectId, summary.runId);
     if (existing) await ctx.db.patch(existing._id, summary);
     else await ctx.db.insert("traceSummaries", { projectId, ...summary });
@@ -309,11 +321,11 @@ export const jobSaveMap = mutation({
 });
 
 export const jobReplaceTopics = mutation({
-  args: { jobSecret: v.string(), projectId: v.id("projects"), topics: v.array(v.object(topicFields)) },
+  args: { jobSecret: v.string(), projectId: v.id("projects"), topics: v.array(v.object(topicFields)), runIds: v.optional(v.array(v.string())) },
   returns: v.null(),
-  handler: async (ctx, { jobSecret, projectId, topics }) => {
+  handler: async (ctx, { jobSecret, projectId, topics, runIds }) => {
     requireJob(jobSecret);
-    await swapTopics(ctx, projectId, topics);
+    await swapTopics(ctx, projectId, topics, runIds);
     return null;
   },
 });

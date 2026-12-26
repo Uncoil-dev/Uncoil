@@ -8,6 +8,7 @@ import { ArrowUp, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Coins, Co
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
+import { deleteProjectCompletely } from "@/lib/delete-project";
 import { projectCreateError } from "@/lib/project-errors";
 import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
 import { getOpenRun, readSavedRun, runQuestions, sameRun, subscribeOpenRun, type OpenRun } from "@/lib/open-run";
@@ -443,7 +444,7 @@ export function DashboardAssistant() {
         case "delete_project": {
           const project = projectFor(action.project);
           if (typeof project === "string") return fail(project);
-          await convex.mutation(api.projects.deleteProject, { projectId: project.id as Id<"projects">, confirmationName: project.name, confirmationWord: "DELETE" });
+          await deleteProjectCompletely(project.id, project.name, "DELETE");
           if (project.id === currentId) router.push("/dashboard");
           return { text: `Project "${project.name}" deleted.`, ok: true };
         }

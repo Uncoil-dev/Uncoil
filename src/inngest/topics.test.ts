@@ -9,6 +9,7 @@ function setup(runCount: number, overrides: Partial<BuildDeps> = {}) {
   const store = new Map<string, Summary>();
   const maps: MapFields[] = [];
   const topics: TopicRow[][] = [];
+  const madeFrom: string[][] = [];
   const modelCalls: string[] = [];
   const deps: BuildDeps = {
     map: { filters: {}, facets: ["intent", "outcome"], sampleRate: 1, live: true },
@@ -17,19 +18,20 @@ function setup(runCount: number, overrides: Partial<BuildDeps> = {}) {
     spans: async (id) => span(`Refund order ${id} please`),
     saveSummaries: async (rows) => { for (const row of rows) store.set(row.runId, row); },
     getSummaries: async (list) => list.flatMap((id) => (store.has(id) ? [store.get(id)!] : [])),
-    replaceTopics: async (rows) => { topics.push(rows); },
+    replaceTopics: async (rows, runIds) => { topics.push(rows); madeFrom.push(runIds); },
     saveMap: async (fields) => { maps.push(fields); },
     now: () => 1000,
     ...overrides,
   };
-  return { deps, store, maps, topics, modelCalls };
+  return { deps, store, maps, topics, madeFrom, modelCalls };
 }
 
 test("saves topics once at least 10 traces are summarized", async () => {
-  const { deps, maps, topics } = setup(12);
+  const { deps, maps, topics, madeFrom } = setup(12);
   const result = await runTopicBuild(deps);
   assert.equal(result.status, "ready");
   assert.equal(topics.length, 1);
+  assert.equal(madeFrom[0].length, 12);
   assert.ok(topics[0].some((t) => t.facet === "outcome"));
   assert.equal(maps.at(-1)?.status, "ready");
 });

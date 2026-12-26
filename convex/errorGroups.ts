@@ -5,6 +5,7 @@ import { recordAlert } from "./alerts";
 import { isJobAuthorized } from "./retention";
 import { roleCanChange } from "./memberRoles";
 import { isServerAuthorized } from "./serverAuth";
+import { redactErrorText } from "../src/lib/redaction";
 
 function orgOf(identity: unknown) {
   const id = identity as { orgId?: unknown; org_id?: unknown };
@@ -101,7 +102,9 @@ export const jobReportCameBack = mutation({
       .unique();
     if (!row || row.resolvedAt !== resolvedAt || row.cameBackAlertedAt !== undefined) return false;
     await ctx.db.patch(row._id, { cameBackAlertedAt: Date.now() });
-    const text = error.length > 200 ? `${error.slice(0, 199)}…` : error;
+    // Cleaned before the cut, because half a secret is harder to recognize.
+    const shown = redactErrorText(error);
+    const text = shown.length > 200 ? `${shown.slice(0, 199)}…` : shown;
     const { alertId, created } = await recordAlert(ctx, {
       projectId, runId, type: "error_came_back",
       message: `An error you marked resolved came back: ${text}`,

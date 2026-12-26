@@ -94,6 +94,18 @@ test("a resolved group that comes back raises one alert and is watched again aft
   expect(await t.query(api.errorGroups.jobListWatched, { jobSecret })).toHaveLength(1);
 });
 
+test("a key that the length limit would cut in half is hidden whole", async () => {
+  const { t, owner, projectId } = await setup();
+  const jobSecret = "job-secret";
+  await owner.mutation(api.errorGroups.resolve, { projectId, signature: "abc" });
+  const [watched] = await t.query(api.errorGroups.jobListWatched, { jobSecret });
+  const error = `${"a ".repeat(90)}password=Hunter2Blue9Sky4Lamp7River3Stone8`;
+  await t.mutation(api.errorGroups.jobReportCameBack, { jobSecret, ...watched, runId: "run_1", seenAt: watched.resolvedAt + 1000, error });
+  const [alert] = await owner.query(api.alerts.listByProject, { projectId });
+  expect(alert.message).toContain("came back: a a");
+  expect(alert.message).not.toContain("Hunter2");
+});
+
 test("the came-back job calls need the job secret", async () => {
   const { t } = await setup();
   await expect(t.query(api.errorGroups.jobListWatched, { jobSecret: "wrong" })).rejects.toThrow("unauthorized");

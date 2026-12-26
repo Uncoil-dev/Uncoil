@@ -23,7 +23,7 @@ def get_weather(city: str) -> str:
 
 # trace_tools records the tool call as its own step inside the run.
 agent = Agent(
-    "openai:gpt-4o-mini",
+    "openai:gpt-6-luna",
     output_type=Weather,
     instructions="Use the tool, then answer with the typed result.",
     tools=[uncoil.trace_tools({"get_weather": get_weather})["get_weather"]],

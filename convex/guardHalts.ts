@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
+import { projectForKeyHash } from "./projectApiKeys";
 import { redactComment } from "../src/lib/comment-redaction";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -18,7 +19,7 @@ const MAX_TARGET = 200;
 const MAX_REASON = 500;
 
 async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
-  const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+  const project = await projectForKeyHash(ctx, apiKeyHash);
   return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 
@@ -122,7 +123,8 @@ export const setCap = mutation({
       return { maxCostUsd: null };
     }
     if (!(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) throw new Error("The cap must be a number above 0.");
-    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
+    // A bought plan still counts here after a missed payment. A self-hosted copy has no bought plan, but caps are included there.
+    if ((project.planTier ?? "free") === "free" && projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
     await saveCap(ctx, project, API_KEY, maxCostUsd);
     return { maxCostUsd };
   },

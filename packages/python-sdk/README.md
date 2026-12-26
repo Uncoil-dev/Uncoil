@@ -41,7 +41,7 @@ uncoil.init()
 
 client = OpenAI()
 reply = client.chat.completions.create(
-    model="gpt-4o",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "Say hello"}],
 )
 print(reply.choices[0].message.content)

@@ -1,7 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ApiKeysView, NewKeyNotice, expiryText } from "./api-keys-manager";
+import { expiryText } from "@/lib/api-key-display";
+import { ApiKeysView, NewKeyNotice } from "./api-keys-manager";
+import { ExtraKeysView } from "./extra-keys";
+import type { Id } from "../../../convex/_generated/dataModel";
 import { COPY_FAILED_LABEL } from "./scores/copy-feedback";
 
 const render = (copyStatus: string | null) =>
@@ -47,16 +50,20 @@ describe("ApiKeysView", () => {
     expect(html).toContain("9 Mar 2027");
   });
 
+  it("says a new project key leaves the extra keys working", () => {
+    expect(view({ choosing: true })).toContain("Extra keys keep working");
+  });
+
   it("says a paused key is paused, why, and how to get it back", () => {
     expect(view()).not.toContain("paused");
     const html = view({ paused: true, pausedAt: Date.now() });
-    expect(html).toContain("This key was paused just now");
+    expect(html).toContain("This project&#x27;s keys were paused just now");
     expect(html).toContain("300 calls a minute");
-    expect(html).toContain("Turn it back on");
-    expect(view({ paused: true, newKey: "uncoil_sk_live_fresh" })).not.toContain("Turn it back on");
+    expect(html).toContain("Turn them back on");
+    expect(view({ paused: true, newKey: "uncoil_sk_live_fresh" })).not.toContain("Turn them back on");
     const member = view({ paused: true, canAdmin: false });
-    expect(member).toContain("This key is paused");
-    expect(member).not.toContain("Turn it back on");
+    expect(member).toContain("This project&#x27;s keys are paused");
+    expect(member).not.toContain("Turn them back on");
   });
 
   it("opens the new key choices only when asked", () => {
@@ -65,6 +72,21 @@ describe("ApiKeysView", () => {
     expect(html).toContain("What can it do");
     expect(html).toContain("Read only");
     expect(html).toContain("1 year");
+  });
+});
+
+describe("ExtraKeysView", () => {
+  const key = { _id: "k1" as Id<"projectApiKeys">, name: "Laptop", apiKeyPrefix: "uncoil_sk_live_", apiKeyLast4: "ab12", scope: "full" as const, expiresAt: null, createdAt: Date.now(), createdByEmail: "sam@example.com", lastUsedAt: null };
+  const view = (over: Partial<Parameters<typeof ExtraKeysView>[0]> = {}) =>
+    renderToStaticMarkup(createElement(ExtraKeysView, { keys: [key], onRename: async () => {}, onRevoke: async () => {}, ...over }));
+
+  it("shows each key's name, last four, access, maker and use, with labelled buttons", () => {
+    const html = view();
+    for (const text of ["Laptop", "ab12", "Full access", "sam@example.com", "Never", 'aria-label="Rename Laptop"', 'aria-label="Revoke Laptop"']) expect(html).toContain(text);
+  });
+
+  it("takes no space when the project has no extra keys", () => {
+    expect(view({ keys: [] })).toBe("");
   });
 });
 

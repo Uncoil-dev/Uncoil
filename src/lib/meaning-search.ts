@@ -6,6 +6,7 @@
  * pays for the query itself.
  */
 import { createHash } from "node:crypto";
+import { SELF_HOSTED_TIER } from "./self-hosted.ts";
 
 export const EMBEDDING_MODEL = "text-embedding-3-small";
 export const EMBEDDING_DIMENSIONS = 256;
@@ -19,8 +20,9 @@ export const CANDIDATE_CHARS = 1000;
 export const MIN_SIMILARITY = 0.2;
 const BATCH = 256;
 
-/** Searches per project per UTC day: Free projects get a small daily allowance, paid plans a larger one. */
+/** Searches per project per UTC day: Free projects get a small daily allowance, paid plans a larger one, and a self-hosted copy pays for its own. */
 export function meaningSearchesPerDay(planTier: string | undefined) {
+  if (planTier === SELF_HOSTED_TIER) return Number.MAX_SAFE_INTEGER;
   return (planTier ?? "free") === "free" ? 20 : 200;
 }
 

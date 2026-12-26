@@ -19,7 +19,8 @@ def get_weather(city: str) -> str:
 tools = uncoil.trace_tools({"get_weather": get_weather})
 
 agent = Agent(
-    model=OpenAIChat(id="gpt-4o-mini"),
+    # OpenAI needs reasoning_effort="none" when an agent has tools
+    model=OpenAIChat(id="gpt-6-luna", reasoning_effort="none"),
     tools=[tools["get_weather"]],
     instructions="Answer in one sentence.",
 )

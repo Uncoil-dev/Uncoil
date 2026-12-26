@@ -6,7 +6,7 @@ import { ArrowRight } from "lucide-react";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, enforcedSpanLimit, usageLevel, usageSentence, type DayUsage, type UsageLevel } from "@/lib/plan-limits";
+import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, enforcedSpanLimit, hasNoSpanCap, usageLevel, usageSentence, type DayUsage, type UsageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useDayUsage } from "@/hooks/use-day-usage";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
@@ -44,7 +44,7 @@ export function UsageMeter({ projectId }: { projectId: string }) {
 export function UsageMeterView({ usage, day, projectId, refused = false }: { refused?: boolean; usage: { spans: number; planTier: string; truncated?: boolean }; day?: DayUsage | null; projectId?: string }) {
   const tier = usage.planTier;
   const plan = planById(tier as PlanId);
-  if (tier === "enterprise") {
+  if (hasNoSpanCap(tier)) {
     return (
       <section className="border border-[#262C35] bg-[#0E1115] p-6" aria-label="Monthly usage">
         <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Spans this month</div>

@@ -3,20 +3,27 @@ import type { AskSpan } from "@/lib/ask-ai";
 
 // The session, Convex, trace storage and the model's HTTP call are replaced. The prompt, the limits and the reply reading run as written.
 const state = vi.hoisted(() => ({
-  canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false, ownBroken: false,
+  budget: Infinity, canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false, ownBroken: false, aiOn: true, names: ["p1"],
   own: null as { provider: string; model: string; baseUrl: string; apiKey: string } | null,
   spans: [] as unknown[], reply: "", sent: [] as Array<{ url: string; system: string; user: string }>,
 }));
 
 vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true }) }));
-vi.mock("convex/_generated/api", () => ({ api: { agentRuns: { getByRunIdForViewer: "run" }, evaluators: { useAiCheck: "check" } } }));
+vi.mock("convex/_generated/api", () => ({ api: { agentRuns: { getByRunIdForViewer: "run" }, evaluators: { startAi: "start" }, freeAiBudget: { settle: "settle" }, aiChecks: { hostedAiProjects: "names" } } }));
 vi.mock("@/lib/convex-server", () => ({
   getAuthedConvexClient: async () => ({
-    query: async (_name: string, args: { runId: string }) => (state.canOpen && args.runId === "run-1" ? { runId: "run-1" } : null),
-    mutation: async () => { if (state.checksUsed >= state.checksLeft) return false; state.checksUsed += 1; return true; },
+    query: async (name: string, args: { runId: string }) => name === "names" ? state.names : (state.canOpen && args.runId === "run-1" ? { runId: "run-1" } : null),
+    mutation: async (_name: string, args: { check: boolean; maxMicroUsd: number }) => {
+      if (!state.aiOn) return { ok: false, reason: "off" };
+      if (args.maxMicroUsd > state.budget) return { ok: false, reason: "budget" };
+      if (args.check && state.checksUsed >= state.checksLeft) return { ok: false, reason: "checks" };
+      if (args.check) state.checksUsed += 1;
+      return { ok: true, free: false, holdId: "h1" };
+    },
   }),
 }));
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: async () => null }) }));
 vi.mock("@/lib/tinybird", () => ({ getSpansForRun: async () => { state.reads += 1; if (state.readFails) throw new Error("down"); return state.spans; } }));
 vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => { if (state.ownBroken) throw new Error("Your own AI connection can't be used."); return state.own; }, chatUrl: (base: string) => `${base}/chat/completions` }));
 vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
@@ -46,7 +53,7 @@ const deleteEverything = JSON.stringify({ reply: "Done.", action: { tool: "delet
 
 beforeEach(() => {
   process.env.UNCOIL_ASK_AI_API_KEY = "sk-test-key-for-routing";
-  Object.assign(state, { canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false, ownBroken: false, own: null, spans: failedRun, reply: '{"reply":"No order was found."}', sent: [] });
+  Object.assign(state, { budget: Infinity, canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false, ownBroken: false, aiOn: true, names: ["p1"], own: null, spans: failedRun, reply: '{"reply":"No order was found."}', sent: [] });
 });
 
 describe("a chat about a run", () => {
@@ -66,6 +73,14 @@ describe("a chat about a run", () => {
     expect([state.reads, state.sent.length, state.checksUsed]).toEqual([0, 0, 0]);
   });
 
+  it("stops when its cost no longer fits the shared budget for free AI, also with checks left", async () => {
+    state.budget = 100;
+    const { status, body } = await post("run-1");
+    expect(status).toBe(429);
+    expect(body.error).toMatch(/Add your own AI key/);
+    expect([state.sent.length, state.checksUsed]).toEqual([0, 0]);
+  });
+
   it("stops when the project's AI checks are used up", async () => {
     state.checksLeft = 0;
     expect((await post("run-1")).status).toBe(429);
@@ -83,7 +98,7 @@ describe("a chat about a run", () => {
 
   it("uses no AI check when no model is switched on", async () => {
     delete process.env.UNCOIL_ASK_AI_API_KEY;
-    expect((await post("run-1")).body.reply).toMatch(/isn't switched on/);
+    expect((await post("run-1")).body.reply).toMatch(/isn't answering/);
     expect(state.checksUsed).toBe(0);
   });
 
@@ -171,5 +186,36 @@ describe("a project whose own connection can't be used", () => {
     for (const run of ["run-1", null]) expect(await post(run)).toEqual({ status: 409, body: { error: "Your own AI connection can't be used." } });
     expect(state.sent).toHaveLength(0);
     expect(state.checksUsed).toBe(0);
+  });
+});
+
+describe("Uncoil's AI", () => {
+  it("gets nothing while it is off, but a project's own model still answers", async () => {
+    state.aiOn = false;
+    for (const run of ["run-1", null]) expect((await post(run)).status).toBe(403);
+    expect(state.sent).toHaveLength(0);
+    state.own = { provider: "custom", model: "my-model", baseUrl: "https://own.example/v1", apiKey: "k" };
+    expect((await post("run-1")).status).toBe(200);
+  });
+
+  it("gets the names of projects that turned it on only, while the project's own model gets them all", async () => {
+    state.names = [];
+    await post(null);
+    expect(state.sent[0]!.user).not.toContain('"Refunds" (');
+    state.own = { provider: "custom", model: "my-model", baseUrl: "https://own.example/v1", apiKey: "k" };
+    await post(null);
+    expect(state.sent[1]!.user).toContain("Refunds");
+  });
+
+  it("is not called at an address that the switch does not name", async () => {
+    vi.stubEnv("ASK_AI_ALT_API_KEY", "alt-key");
+    vi.stubEnv("ASK_AI_ALT_BASE_URL", "https://other-ai.example/v1");
+    for (const run of ["run-1", null]) expect((await post(run)).body.reply).toBe("No order was found.");
+    expect(state.sent.map((call) => new URL(call.url).hostname)).toEqual(["api.openai.com", "api.openai.com"]);
+    vi.stubEnv("UNCOIL_ASK_AI_API_KEY", "");
+    vi.stubEnv("OPENAI_API_KEY", "");
+    for (const run of ["run-1", null]) expect((await post(run)).body.reply).toMatch(/isn't answering/);
+    vi.unstubAllEnvs();
+    expect([state.sent.length, state.checksUsed]).toEqual([2, 1]);
   });
 });

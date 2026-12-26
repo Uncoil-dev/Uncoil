@@ -36,8 +36,8 @@ export function toolCallOnly(output: string) {
     (content == null || content === "" || (Array.isArray(content) && !content.length));
 }
 
-const MODEL_TYPES = /^(llm|llm_call|generation|chat)$/i;
-const TOOL_TYPES = /^(tool|tool_call|function|retrieval|retriever)$/i;
+export const MODEL_TYPES = /^(llm|llm_call|generation|chat)$/i;
+export const TOOL_TYPES = /^(tool|tool_call|function|retrieval|retriever)$/i;
 const failed = (span: GroundingSpan) => span.spanType === "error" || Boolean(span.errorType) || Boolean(span.timedOut);
 const usable = (span: GroundingSpan) => !failed(span) && !partialChunk(span) && Boolean(span.output?.trim()) && !isMaskedText(span.output!);
 

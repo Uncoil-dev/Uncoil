@@ -121,7 +121,7 @@ export const en: Copy = {
         ["Spans per day", "10,000", "No daily cap", "No daily cap", "On Free, one runaway loop cannot burn the whole month in a day."],
         ["At the monthly limit", "New data stops until next month", "10% buffer, then stops", "10% buffer, then stops", "You are never billed extra. Data already saved stays."],
         ["Requests per minute", "300", "6,000", "6,000", "Per project."],
-        ["AI checks", "50 a day", "2,000 a month", "5,000 a month", "On our model key, counted per project. Anyone can buy top-ups. Pro and Team can also add a monthly level. Code checks, and checks on your own model key, are not counted."],
+        ["AI checks", "Up to 50 a day", "Up to 2,000 a month", "Up to 5,000 a month", "On our model key, counted per project. All AI on our key shares $5 a month, and one account can use up to $1 of it on any plan. A project that bought checks isn't held to either for its checks, unless a single one could cost more than $0.05. Anyone can buy top-ups. Pro and Team can also add a monthly level. Code checks, and checks on your own model key, are not counted."],
         ["Span size", "256 KB, longer text is trimmed", "1 MB per request", "1 MB per request", "Trimmed spans still show up, just shortened."]
       ] },
       { title: "People and data", rows: [
@@ -137,7 +137,7 @@ export const en: Copy = {
         ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops in the SDK work on every plan."],
         ["Prompt versions", "Included", "Included", "Included", ""],
         ["Alerts (email + Slack)", "—", "Included", "Included", "Alerts stay off on Free."],
-        ["Ask AI", "Any question", "Any question", "Any question", "On a run in the trace view. The dashboard Assistant is separate: asking it about a run uses one AI check, or your own model key."],
+        ["Ask AI", "Any question", "Any question", "Any question", "A question about a run uses one AI check, or your own model key."],
         ["Release gates", "Included", "Included", "Included", ""],
         ["Collaboration + reviews", "Included", "Included", "Included", "Comments and reviews reach as many people as the plan has members."],
         ["Support", "Community", "Standard", "Priority", ""]

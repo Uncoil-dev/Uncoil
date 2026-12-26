@@ -1,7 +1,7 @@
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { ERASED_NOTE, ERASED_PERSON, PURGE_NAMES, TOPICS_CLEARED } from "./projectData";
+import { ERASED_NOTE, ERASED_PERSON, PURGE_NAMES, TOPICS_CLEARED, hasProjectRows } from "./projectData";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
@@ -142,6 +142,27 @@ test("delete clears every table that holds project rows, except payment records 
   expect(withProject.length).toBeGreaterThan(40);
   expect(withProject.filter((name) => !(PURGE_NAMES as string[]).includes(name)).sort()).toEqual(kept);
   for (const name of PURGE_NAMES) expect(await t.run((ctx) => ctx.db.query(name).collect()), name).toHaveLength(0);
+});
+
+test("a deleted project's AI count of today stays until midnight, so a remade project gets no fresh day, and then goes", async () => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-26T20:00:00Z") });
+  try {
+    const { t, owner, projectId } = await setup();
+    await t.run(async (ctx) => {
+      for (const day of ["2026-12-25", "2026-12-26"]) await ctx.db.insert("aiCheckUsage", { projectId, ownerId: "owner", day, used: 50 });
+    });
+    await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
+    vi.advanceTimersByTime(1000);
+    await t.finishInProgressScheduledFunctions();
+    expect((await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).map((row) => row.day)).toEqual(["2026-12-26"]);
+    expect(await t.run((ctx) => ctx.db.query("comments").collect())).toEqual([]);
+    // The daily job does not take it for a deletion that went wrong.
+    expect(await t.run((ctx) => hasProjectRows(ctx, projectId))).toBe(false);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a project with many large saved copies is cleared in several calls", async () => {

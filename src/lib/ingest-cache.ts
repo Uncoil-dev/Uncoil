@@ -63,3 +63,5 @@ export const pausedKeyCache = new TtlCache<true>(API_KEY_CACHE_MS);
 export const apiKeyProjectCache = new TtlCache<unknown>(API_KEY_CACHE_MS);
 /** Projects known to have no online evaluators; a new evaluator starts within a minute. */
 export const noEvaluatorsCache = new TtlCache<true>(NO_EVALUATORS_CACHE_MS);
+/** Projects with evaluators, none of which reads the whole run; a new one that does starts within a minute. */
+export const noWholeRunCheckCache = new TtlCache<true>(NO_EVALUATORS_CACHE_MS);

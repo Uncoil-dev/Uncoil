@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
 import { sizeOf } from "./linkedRecords";
+import { utcDay } from "../src/lib/plan-limits";
 import { withoutSpender } from "./spendMetrics";
 import { canAccessProject, canAdminProject } from "./projects";
 
@@ -167,9 +168,13 @@ const WRITE_BUDGET = 2000;
 /** A saved copy of a run can be 1 MiB, and a mutation stops at 16 MiB read, where a deleted row counts twice. */
 const PURGE_BYTES = 4 * 1024 * 1024;
 
-/** Whether anything of a project is left, for a deletion that has to be complete before it is called finished. */
+/** Today's count of AI on Uncoil's key outlives its project until midnight UTC, so deleting and remaking a project gives no fresh day. */
+const countsToday = (table: ProjectTable, row: object) => table === "aiCheckUsage" && (row as Doc<"aiCheckUsage">).day === utcDay(Date.now());
+
+/** Whether anything of a project is left that should be gone, for a deletion that has to be complete before it is called finished. */
 export async function hasProjectRows(ctx: { db: DatabaseReader }, projectId: Id<"projects">) {
-  for (const table of PURGE_NAMES) if ((await projectRows(ctx, table, projectId).take(1)).length) return true;
+  // A project has one count per day, so of two rows one is always older than today's.
+  for (const table of PURGE_NAMES) if ((await projectRows(ctx, table, projectId).take(2)).some((row) => !countsToday(table, row))) return true;
   return false;
 }
 
@@ -179,8 +184,13 @@ export const purgeBatch = internalMutation({
   handler: async (ctx, { projectId }) => {
     let rows = 0;
     let bytes = 0;
+    let atMidnight = false;
     for (const table of PURGE_NAMES) {
       for await (const row of projectRows(ctx, table, projectId)) {
+        if (countsToday(table, row)) {
+          atMidnight = true;
+          continue;
+        }
         await ctx.db.delete(row._id);
         bytes += sizeOf(row);
         if (++rows < WRITE_BUDGET && bytes < PURGE_BYTES) continue;
@@ -188,6 +198,7 @@ export const purgeBatch = internalMutation({
         return;
       }
     }
+    if (atMidnight) await ctx.scheduler.runAt(Date.parse(utcDay(Date.now())) + 86_400_000, internal.projectData.purgeBatch, { projectId });
   },
 });
 

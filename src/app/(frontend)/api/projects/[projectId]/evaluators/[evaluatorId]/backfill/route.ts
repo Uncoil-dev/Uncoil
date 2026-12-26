@@ -2,9 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
+import { AI_OFF_MESSAGE } from "@/lib/hosted-ai";
 import { reportHandledError } from "@/lib/crash-report";
 import { aiChecksLeft, BACKFILL_MAX_DAYS, BACKFILL_SCAN_RUNS, backfillKey, planBackfill } from "@/lib/evaluator-backfill";
 import { openOwnConnection } from "@/lib/own-connection";
+import { readJudgeRun, tryReportWrongAnswer } from "@/lib/judge-run";
 import { backfillRuns } from "@/lib/tinybird";
 import { convexSiteUrl } from "@/lib/convex-site-url";
 
@@ -39,6 +42,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const { own, stop } = isJudge ? await openOwnConnection(convex, projectId) : { own: null };
     if (stop) return stop;
     const summary = isJudge && !own ? await convex.query(api.aiChecks.summary, { projectId: projectId as Id<"projects"> }) : null;
+    if (summary && !summary.aiOn) return NextResponse.json({ error: AI_OFF_MESSAGE }, { status: 403 });
     const plan = planBackfill({ matching: scan.total, alreadyGraded, isJudge, ownKey: Boolean(own), checksLeft: summary ? aiChecksLeft(summary) : null });
     if (body.confirm !== true) return NextResponse.json({ days, plan });
 
@@ -50,23 +54,28 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     let graded_ = 0;
     let failed = 0;
     let skipped = 0;
-    for (let i = 0; i < withText.rows.length; i += CONCURRENCY) {
+    let aiDown = false;
+    for (let i = 0; i < withText.rows.length && !aiDown; i += CONCURRENCY) {
       await Promise.all(withText.rows.slice(i, i + CONCURRENCY).map(async (row) => {
         try {
+          const run = isJudge && row.spanType === "run_end" ? (await readJudgeRun(projectId, row.runId, row.spanId))?.run : undefined;
           const response = await fetch(`${convexSite}/evaluation/online`, {
             method: "POST",
             signal: AbortSignal.timeout(60_000),
             headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": secret },
-            body: JSON.stringify({ backfillEvaluatorId: evaluator._id, projectId, traceId: row.runId, spanId: row.spanId, spanType: row.spanType, input: row.input, output: row.output, modelId: row.modelId, judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined }),
+            body: JSON.stringify({ backfillEvaluatorId: evaluator._id, projectId, traceId: row.runId, spanId: row.spanId, spanType: row.spanType, input: row.input, output: row.output, modelId: row.modelId, run, hasAiSwitch: true, judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined }),
           });
-          const result = response.ok ? await response.json() as { evaluated?: number; results?: Array<{ status: string }> } : null;
+          const result = response.ok ? await response.json() as { evaluated?: number; results?: Array<{ status: string; noAnswer?: boolean; looksWrong?: string }> } : null;
           if (!result || !result.evaluated) skipped += 1;
+          else if (result.results?.some((item) => item.noAnswer)) { aiDown = true; skipped += 1; }
           else if (result.results?.some((item) => item.status === "error")) failed += 1;
           else graded_ += 1;
+          const wrong = result?.results?.find((item) => item.looksWrong !== undefined);
+          if (wrong) await tryReportWrongAnswer(projectId, row.runId, wrong.looksWrong!);
         } catch { failed += 1; }
       }));
     }
-    return NextResponse.json({ days, plan, result: { graded: graded_, failed, skipped } });
+    return NextResponse.json({ days, plan, result: { graded: graded_, failed, skipped }, note: aiDown ? AI_DOWN_MESSAGE : undefined });
   } catch (error) {
     await reportHandledError("POST /api/projects/[projectId]/evaluators/[evaluatorId]/backfill", error);
     return NextResponse.json({ error: "Could not run the evaluator on past runs. Try again in a moment." }, { status: 503 });

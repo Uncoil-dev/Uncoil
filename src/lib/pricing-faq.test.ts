@@ -91,7 +91,7 @@ describe("pricing page title", () => {
 describe("AI checks question", () => {
   it("states the included checks, levels and packs from the numbers billing uses", () => {
     const [, answer] = aiChecksFaq;
-    for (const text of ["50 a day", "2,000", "5,000", "for $5", "for $15", "for $39", "10,000 for $10", "never billed after use"]) expect(answer).toContain(text);
+    for (const text of ["50 a day", "2,000", "5,000", "for $5", "for $15", "for $39", "10,000 for $10", "Nothing is billed after use"]) expect(answer).toContain(text);
     expect(pricingFaqEntries(getCopy("en").pricing, false)).toContainEqual(aiChecksFaq);
   });
 });

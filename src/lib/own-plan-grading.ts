@@ -48,7 +48,7 @@ export function gradePrompt({ id, name }: Pick<GradingProject, "id" | "name">, r
   const server = gradingServerName(id);
   return [
     `Grade the AI checks of my Uncoil project ${quoted(name)} on its ${count} newest runs.`,
-    `Use only the tools of the MCP server ${server}: call list_ai_checks for the rubrics, list_runs with limit ${count} and days 30 for the runs, and get_run and get_span to read each one.`,
+    `Use only the tools of the MCP server ${server}: call list_ai_checks for the rubrics, list_runs with limit ${count} and days 30 for the runs, and read_run_to_grade to read each one. Use get_run and get_span when that tool cannot read a run, or for a rubric about single steps.`,
     "Score each run from 0 to 1 by each rubric and save every grade with save_ai_check_grade, with one or two plain sentences on why.",
     `Give list_ai_checks and save_ai_check_grade the projectId ${id}. If they refuse it, stop and tell me. Never use another project id.`,
     `If the ${server} tools are missing, stop and tell me to do step 1 on the Uncoil page and then start you again.`,

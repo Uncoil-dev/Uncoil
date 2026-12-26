@@ -1,5 +1,6 @@
 import { faqJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { dataPlaceSummary } from "@/lib/data-locations";
+import { HOSTED_AI } from "@/lib/hosted-ai";
 import { PaperGround } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { PAPER as HERO_PAPER } from "@/components/marketing/home/hero";
@@ -14,7 +15,7 @@ import { SecurityClosing } from "@/components/marketing/security/closing";
 export const metadata = pageMetadata({ title: "Security and EU data residency for AI agent traces", description: "How Uncoil protects AI agent traces and prompts: encrypted connections, project isolation, access controls, EU data residency and redaction.", path: "/security" });
 
 const faqs = [
-  { q: "Where is Uncoil data stored?", a: "Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate in Lauterbourg, France, and backups sit in an EU bucket. A span stays in the EU from the moment it reaches Uncoil until it is stored. The list on this page shows each place. Three services outside the EU are easy to miss: Better Auth, which protects sign-in, Resend, which stores the emails we send, including error text in alert and failure emails and the end user named in budget emails, and OpenCode, which can handle Ask AI, the dashboard assistant, error explanations and plain-words search." },
+  { q: "Where is Uncoil data stored?", a: `Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate in Lauterbourg, France, and backups sit in an EU bucket. A span stays in the EU from the moment it reaches Uncoil until it is stored. The list on this page shows each place. Three services outside the EU are easy to miss: Better Auth, which protects sign-in, Resend, which stores the emails we send, including error text in alert and failure emails and the end user named in budget emails, and ${HOSTED_AI.name}, which handles AI checks and AI answers on our key. Those are off for a project until its owner or an admin turns them on.` },
   { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "SAML single sign-on ships on the Team plan. There is no SOC 2 or ISO 27001 report and no HIPAA agreement yet. The have and not yet list on this page shows what ships today." },
   { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns in inputs, outputs, attachments and metadata are redacted by default before a span is queued or stored. In error texts, only API keys and passwords are. A project can turn redaction off." },
   { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side. When you sign in from a terminal, the new key is also held for that terminal, encrypted so only it can open it, until it is collected. Requests that expire are deleted every hour." },

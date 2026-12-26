@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { pricingCheckoutHref } from "@/lib/billing-links";
+import { HostedAiNotice } from "../hosted-ai-switch";
 import { failedChecksFor, useFeedback } from "./feedback";
 import { OLDER_CHECKS_NOT_READ, askPanelIntro } from "@/lib/run-verdict";
 import { CHECK_QUESTION, quickAnswer, demoAnswer, stepName, SUGGESTED_QUESTIONS, type AskSpan } from "@/lib/ask-ai";
@@ -12,6 +13,7 @@ type Message =
   | { role: "user"; text: string }
   | { role: "assistant"; text: string; stepIds: string[]; source: "ai" | "basic" }
   | { role: "upgrade"; text: string }
+  | { role: "off"; text: string }
   | { role: "error"; text: string };
 
 /** The checkout link for the person who can pay. Everyone else reads who that is. */
@@ -77,6 +79,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
       if (!response.ok || !type.includes("ndjson") || !response.body) {
         const body = await response.json().catch(() => ({})) as { answer?: string; stepIds?: string[]; source?: "ai" | "basic"; error?: string };
         if (response.status === 402) { setMessages((current) => [...current, { role: "upgrade", text: body.error ?? "Ask AI is part of Pro." }]); return; }
+        if (response.status === 403) { setMessages((current) => [...current, { role: "off", text: body.error ?? "Uncoil's AI is off for this project." }]); return; }
         if (!response.ok || !body.answer) throw new Error(body.error ?? "Something went wrong. Please try again.");
         setMessages((current) => [...current, { role: "assistant", text: withNote(body.answer!), stepIds: body.stepIds ?? [], source: body.source ?? "basic" }]);
         return;
@@ -140,6 +143,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
           <ol aria-live="polite" className="flex flex-col gap-3">
             {messages.map((message, index) => (
               <li key={index} className={message.role === "user" ? "self-end max-w-[85%] rounded-lg bg-[#232A34] px-3 py-2 text-sm" : message.role === "error" ? "rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm text-[#FF8A8A]" : message.role === "upgrade" ? "rounded-lg border border-[#F4D44D] bg-[#2A2616] p-3 text-sm" : "rounded-lg border border-[#1F242C] bg-[#111418] p-3"}>
+                {message.role === "off" ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={projectId} /></div> : null}
                 <p className="whitespace-pre-wrap text-sm leading-6">{message.text.replace(/\s*\[s\d+\]/g, "")}</p>
                 {message.role === "upgrade" ? <UpgradeToPro projectId={projectId} /> : null}
                 {message.role === "error" && lastQuestion ? <button type="button" disabled={busy} onClick={() => void ask(lastQuestion)} className="mt-2 rounded border border-[#5A2A2A] px-2 py-1 font-mono text-[11px] text-[#FF8A8A] hover:bg-[#2A1A1B] disabled:opacity-40">Try again</button> : null}

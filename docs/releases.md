@@ -181,6 +181,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - TypeScript and Python SDKs: setting `UNCOIL_DISABLED=1` (or `enabled: false` / `enabled=False` on the client) turns the client into a no-op for staging, tests and CI. Your code still runs; nothing is sent and no warnings are printed.
 - A step whose cost is not a usable number, such as NaN from a cost function in SDK 0.8.1, is saved instead of refused, and the trace shows "cost unknown". When the step has token counts and the model has a price, that price is used.
 - When a step was saved but its run could not be updated, sending the step again no longer saves it twice.
+- Tracing and Sessions show the customer's newest message for more kinds of chats: LangChain messages, the arguments of a Python function, and chats that end on a tool result. An older message is no longer shown as the newest.
 
 ### Breaking changes
 - None.

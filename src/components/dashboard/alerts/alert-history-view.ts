@@ -36,6 +36,7 @@ export function historyLink(projectId: string, item: { runId: string; ruleId?: s
   const to = Date.parse(item.triggeredAt);
   const from = to - (item.windowMinutes ?? 60) * 60_000;
   if (item.ruleId && (item.type === "failed_runs" || item.type === "failed_steps")) return { label: "See failing traces", href: `${base}?${item.type === "failed_runs" ? "failedOnly=1" : "status=error"}&from=${from}&to=${to}` };
+  if (item.ruleId && item.type === "flagged_runs") return { label: "See the flagged runs", href: `/dashboard/${projectId}/failures?from=${from}&to=${to}` };
   return { label: "See traces from then", href: `${base}?from=${from}&to=${to}` };
 }
 

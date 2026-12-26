@@ -1,9 +1,10 @@
 import { convexTest } from "convex-test";
+import { getDocumentSize } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { metricAt, topRunIdsAt } from "./alertMetrics";
-import { BACKFILL_PAGE, FOLD_DELAY_MS, KEEP_MS, loadStats, minutesFromRuns } from "./alertStats";
+import { BACKFILL_PAGE, FOLD_DELAY_MS, KEEP_MS, MAX_CATCH_UP_PAGES, MAX_READ_BYTES, ROW_MS, loadStats, minutesFromRuns } from "./alertStats";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -252,6 +253,74 @@ test("events of a project whose rules are paused are added up once a day", async
   expect(await t.run((ctx) => ctx.db.query("alertEvents").collect())).toEqual([]);
   expect(metricAt(await stats(), "failed_runs", 60, Date.now())).toBe(1);
 });
+
+test("one project that cannot be added up does not stop the ones after it", async () => {
+  const { t, projectId, step } = await setup({ metric: "failed_runs", threshold: 0 });
+  const other = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner" }));
+  while (!(await t.mutation(internal.alertStats.backfillStep, { projectId: other })).done);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  // Two rows for the same five minutes, which the counters never hold themselves, make the first project's step throw.
+  await step("a", "error", 5);
+  await t.run(async (ctx) => {
+    const { changes } = (await ctx.db.query("alertEvents").first())!;
+    const row = { projectId, environment: "", start: Math.floor(changes[0].at / ROW_MS) * ROW_MS, minutes: [], top: { failedRuns: [], failedSteps: [], cost: [], steps: [] } };
+    await ctx.db.insert("alertStats", row);
+    await ctx.db.insert("alertStats", row);
+    await ctx.db.insert("alertEvents", { projectId: other, changes });
+  });
+  vi.advanceTimersByTime(FOLD_DELAY_MS + 1_000);
+  await t.action(internal.alertStats.foldAll, {});
+  expect((await t.run((ctx) => ctx.db.query("alertEvents").collect())).map((event) => event.projectId)).toEqual([projectId]);
+  expect(errors).toHaveBeenCalled();
+  errors.mockRestore();
+});
+
+test("a project with a very long history is counted over several checks", async () => {
+  const { t, check, lastValue, projectId } = await setup({ metric: "failed_runs", threshold: 0 });
+  const waiting = MAX_CATCH_UP_PAGES * 1_000 + 10;
+  await t.run(async (ctx) => {
+    for (let i = 0; i < waiting; i++) await ctx.db.insert("alertEvents", { projectId, changes: [{ environment: "", at: Date.now() - 5 * MINUTE, runId: "r", runs: 1, failedRuns: 1 }] });
+  });
+  const left = () => t.run(async (ctx) => (await ctx.db.query("alertEvents").collect()).length);
+  await check();
+  expect(await left()).toBe(10);
+  await check();
+  expect(await left()).toBe(0);
+  expect(await lastValue()).toBe(waiting);
+}, 30_000);
+
+test("a very busy project never makes one read take more than its limit", async () => {
+  const { t, projectId, owner } = await setup({ metric: "slow_p95_seconds", threshold: 20 });
+  const now = Date.now();
+  // Rows as heavy as a project with many different durations and long run ids makes them.
+  const rows = await t.run(async (ctx) => {
+    const top = ["a", "b", "c"].map((name, n) => ({ runId: name.repeat(500), n }));
+    const counts = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [String(1_000 + i * 250), 1]));
+    for (let i = 0; i < 1_500; i++) {
+      const row = { projectId, environment: "production", start: Math.floor(now / ROW_MS - i) * ROW_MS };
+      await ctx.db.insert("alertStats", { ...row, minutes: [{ m: 0, runs: 60, failedRuns: 1, failedSteps: 1, costUsd: 0.5, maxSteps: 9 }], top: { failedRuns: top, failedSteps: top, cost: top, steps: top } });
+      await ctx.db.insert("alertDurations", { ...row, minutes: [0, 1, 2, 3, 4].map((m) => ({ m, counts })) });
+    }
+    return [...(await ctx.db.query("alertStats").collect()), ...(await ctx.db.query("alertDurations").collect())];
+  });
+  expect(rows.reduce((sum, row) => sum + getDocumentSize(row), 0)).toBeGreaterThan(16 * 1024 * 1024);
+  const read = await t.run(async (ctx) => {
+    let bytes = 0;
+    const counted = <T extends object>(source: T): T => new Proxy(source, {
+      get(target, key) {
+        if (key === Symbol.asyncIterator) return async function* () { for await (const row of target as unknown as AsyncIterable<Doc<"alertStats">>) { bytes += getDocumentSize(row); yield row; } };
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? (...args: unknown[]) => { const result = value.apply(target, args); return result && typeof result === "object" && !(result instanceof Promise) ? counted(result) : result; } : value;
+      },
+    });
+    const stats = await loadStats({ ...ctx, db: counted(ctx.db) }, projectId, now - KEEP_MS, true);
+    return { bytes, stats };
+  });
+  expect(read.bytes).toBeGreaterThan(MAX_READ_BYTES / 2);
+  expect(read.bytes).toBeLessThan(MAX_READ_BYTES + 100_000);
+  expect(read.stats.completeSince).toBeGreaterThan(now - KEEP_MS);
+  expect((await owner.query(api.alertRules.preview, { projectId, metric: "slow_p95_seconds", threshold: 20, windowMinutes: 60 }))?.truncated).toBe(true);
+}, 30_000);
 
 test("a duration that changes counts once, before and after the waiting steps are added up", async () => {
   const { step, stats, fold } = await setup({ metric: "slow_p95_seconds", threshold: 20 });

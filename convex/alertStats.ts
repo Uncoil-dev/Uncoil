@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { getDocumentSize, v, type Value } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
@@ -25,12 +25,16 @@ export const SPEND_KEEP_MS = 40 * DAY;
 const MAX_SPEND_ROWS = 15_000;
 /** Runs read per backfill step. Run documents are large, so a step stays far below the 16 MB read limit. */
 export const BACKFILL_PAGE = 1_000;
-/** Most one table's counters may take in a single read. Two of these and the waiting events stay under the 16 MB read limit. */
-const MAX_READ_CHARS = 7_000_000;
-/** Most the waiting events may take, about 6,000 steps. */
-const MAX_WAITING_CHARS = 1_500_000;
+/** Most bytes one read of the counters takes in all, well under the 16 MiB one function may read. */
+export const MAX_READ_BYTES = 12 * 1024 * 1024;
+/** The part of that for waiting events, about 6,000 steps. */
+const MAX_WAITING_BYTES = 2 * 1024 * 1024;
+/** The part of that for durations. The other counters get what is left. */
+const MAX_DURATION_BYTES = 4 * 1024 * 1024;
 /** Events added to the counters per step. */
 const FOLD_PAGE = 1_000;
+/** Pages one check adds up for a project before it goes on to the next one. The next check carries on from there. */
+export const MAX_CATCH_UP_PAGES = 50;
 /** Events this fresh wait for the next check, so adding them up never collides with steps arriving right now. */
 export const FOLD_DELAY_MS = 5_000;
 /** Runs used for a project whose counters are not built yet. */
@@ -251,22 +255,34 @@ export const backfillStep = internalMutation({
   },
 });
 
-/** Counts everything that has arrived for a project: its stored runs the first time, then the waiting changes. */
+/**
+ * Counts what has arrived for a project: its stored runs the first time, then the waiting changes. A very large
+ * project takes several checks, so the projects after it are not kept waiting.
+ */
 export async function catchUp(ctx: ActionCtx, projectId: Id<"projects">) {
-  while (!(await ctx.runMutation(internal.alertStats.backfillStep, { projectId })).done);
-  while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
+  let pages = 0;
+  for (const step of [internal.alertStats.backfillStep, internal.alertStats.foldStep]) {
+    while (!(await ctx.runMutation(step, { projectId })).done) if (++pages >= MAX_CATCH_UP_PAGES) return;
+  }
+}
+
+/** Rows in the order they are read, until the next one would go over `maxBytes`. That row is returned as `next`. */
+async function readUpTo<T extends Record<string, Value>>(rows: AsyncIterable<T>, maxBytes: number): Promise<{ rows: T[]; bytes: number; next?: T }> {
+  const read: T[] = [];
+  let bytes = 0;
+  for await (const row of rows) {
+    const size = getDocumentSize(row);
+    if (bytes + size > maxBytes) return { rows: read, bytes: bytes + size, next: row };
+    bytes += size;
+    read.push(row);
+  }
+  return { rows: read, bytes };
 }
 
 /** Changes not added up yet, oldest first. When there are too many to read, the oldest are left out and `cutAt` says from when. */
 async function waitingChanges(ctx: QueryCtx, projectId: Id<"projects">) {
-  const waiting: Doc<"alertEvents">[] = [];
-  let size = 0;
-  let cutAt: number | undefined;
-  for await (const event of ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc")) {
-    if ((size += JSON.stringify(event).length) > MAX_WAITING_CHARS) { cutAt = event._creationTime; break; }
-    waiting.push(event);
-  }
-  return { changes: waiting.reverse().flatMap((event) => event.changes), cutAt };
+  const waiting = await readUpTo(ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc"), MAX_WAITING_BYTES);
+  return { changes: waiting.rows.reverse().flatMap((event) => event.changes), cutAt: waiting.next?._creationTime, bytes: waiting.bytes };
 }
 
 /**
@@ -285,27 +301,18 @@ export type LoadedStats = { minutes: MinuteStats[]; ready: boolean; /** Everythi
 
 /** The project's counters since `since`, one entry per minute and environment. */
 export async function loadStats(ctx: QueryCtx, projectId: Id<"projects">, since: number, withDurations: boolean): Promise<LoadedStats> {
-  const rows: StatsRow[] = [];
-  const durations: DurationsRow[] = [];
   let completeSince = -Infinity;
   const ready = (await stateOf(ctx, projectId))?.complete === true;
   if (ready) {
-    let size = 0;
-    for await (const row of ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc")) {
-      if ((size += JSON.stringify(row).length) > MAX_READ_CHARS) { completeSince = row.start + ROW_MS; break; }
-      rows.push(row);
-    }
-    if (withDurations) {
-      size = 0;
-      for await (const row of ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc")) {
-        if ((size += JSON.stringify(row).length) > MAX_READ_CHARS) { completeSince = Math.max(completeSince, row.start + ROW_MS); break; }
-        durations.push(row);
-      }
-    }
-    const { changes: fresh, cutAt } = await waitingChanges(ctx, projectId);
-    if (cutAt !== undefined) completeSince = Math.max(completeSince, cutAt);
-    rows.push(...countChanges(fresh, Date.now()));
-    return { minutes: byMinute(rows, durations, withDurations ? fresh : []), ready, completeSince };
+    const fresh = await waitingChanges(ctx, projectId);
+    const durations = withDurations
+      ? await readUpTo(ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_DURATION_BYTES)
+      : { rows: [], bytes: 0 };
+    const stats = await readUpTo(ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc"), MAX_READ_BYTES - fresh.bytes - durations.bytes);
+    for (const cut of [durations.next, stats.next]) if (cut) completeSince = Math.max(completeSince, cut.start + ROW_MS);
+    if (fresh.cutAt !== undefined) completeSince = Math.max(completeSince, fresh.cutAt);
+    const minutes = byMinute([...stats.rows, ...countChanges(fresh.changes, Date.now())], durations.rows, withDurations ? fresh.changes : []);
+    return { minutes, ready, completeSince };
   } else {
     const newest = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc").take(FALLBACK_RUNS);
     const oldest = newest.at(-1);
@@ -403,7 +410,13 @@ export const foldAll = internalAction({
     let cursor: string | null = null;
     do {
       const page: { projectIds: Id<"projects">[]; nextCursor: string | null } = await ctx.runQuery(internal.alertStats.countedProjects, { cursor });
-      for (const projectId of page.projectIds) while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
+      for (const projectId of page.projectIds) {
+        try {
+          while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
+        } catch (error) {
+          console.error("[alerts] could not add up a project's events", projectId, error);
+        }
+      }
       cursor = page.nextCursor;
     } while (cursor !== null);
   },

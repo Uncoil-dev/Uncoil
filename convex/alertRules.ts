@@ -8,7 +8,7 @@ import { roleCanChange } from "./memberRoles";
 import { recordAudit } from "./settingsAccess";
 import { postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
-import { runUrl } from "./spendMetrics";
+import { runUrl, spendText } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, topRunIdsAt, type SpikeRun } from "./alertMetrics";
 import { catchUp, loadStats, loadTopRuns } from "./alertStats";
@@ -497,7 +497,7 @@ async function act(ctx: ActionCtx, reading: Reading) {
         to: result.emailTo,
         ...renderAlertEmail({
           projectName: result.projectName, projectId: result.projectId, ruleName: result.name, message: result.message, origin: SITE,
-          runs: result.runs.map((run) => ({ runId: run.runId, url: runUrl(`${SITE}/dashboard/${result.projectId}`, run.runId), about: `$${run.costUsd.toFixed(2)}, ${run.status}` })),
+          runs: result.runs.map((run) => ({ runId: run.runId, url: runUrl(`${SITE}/dashboard/${result.projectId}`, run.runId), about: `${spendText(run.costUsd, run.unknownCostSteps)}, ${run.status}` })),
           runsLink: alertRunsLink(result.projectId, result),
         }),
         idempotencyKey: `alert-${ruleId}-${Date.now()}`,

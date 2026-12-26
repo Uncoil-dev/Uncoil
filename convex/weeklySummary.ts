@@ -36,12 +36,15 @@ async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
   return found;
 }
 
-/** What each enabled budget has spent, for the budget lines of the summary. `stored` saves reading the newest runs twice. */
-async function budgetLines(ctx: QueryCtx, projectId: Id<"projects">, now: number, stored?: Awaited<ReturnType<typeof runsSince>>): Promise<BudgetLine[]> {
+/** The enabled budgets and their spend per day, which is null until the project's stored runs are counted. */
+async function loadBudgets(ctx: QueryCtx, projectId: Id<"projects">, now: number) {
   const budgets = (await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(10)).filter((budget) => budget.enabled);
-  if (budgets.length === 0) return [];
-  const spend = await loadSpend(ctx, projectId, earliestPeriodStart(now));
-  const { runs, truncated } = spend ? { runs: [], truncated: spend.truncated } : stored ?? (await runsSince(ctx, projectId, earliestPeriodStart(now)));
+  return { budgets, spend: budgets.length > 0 ? await loadSpend(ctx, projectId, earliestPeriodStart(now)) : null };
+}
+
+/** The budget lines of the summary. `stored` are the newest runs, used while there is no spend per day. */
+function budgetLines({ budgets, spend }: Awaited<ReturnType<typeof loadBudgets>>, stored: Awaited<ReturnType<typeof runsSince>>, now: number): BudgetLine[] {
+  const { runs, truncated } = spend ? { runs: [], truncated: spend.truncated } : stored;
   return budgets.map((budget) => ({ name: budget.name, period: budget.period, limitUsd: budget.limitUsd, ...budgetSpend(budget, spend, runs, now), ...(truncated ? { partial: true } : {}) }));
 }
 
@@ -60,7 +63,10 @@ export const get = query({
     const now = Date.now();
     const settings = await ctx.db.query("weeklySummaries").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
     // The preview is one live read, so it stops at the newest runs. The message that is sent counts them all.
-    const stored = await runsSince(ctx, projectId, Math.min(now - 14 * DAY, earliestPeriodStart(now)));
+    const loaded = await loadBudgets(ctx, projectId, now);
+    // Two weeks for the comparison, or back to the 1st when a monthly budget still has to be added up from runs.
+    const needsMonth = !loaded.spend && loaded.budgets.some((budget) => budget.period === "month");
+    const stored = await runsSince(ctx, projectId, needsMonth ? Math.min(now - 14 * DAY, earliestPeriodStart(now)) : now - 14 * DAY);
     const summary = buildWeeklySummary(stored.runs, now);
     return {
       enabled: settings?.enabled ?? false,
@@ -71,7 +77,7 @@ export const get = query({
       sendHour: settings?.sendHour ?? DEFAULT_SEND_HOUR,
       emailConfigured: Boolean(process.env.RESEND_API_KEY),
       truncated: stored.truncated,
-      preview: { ...summaryLines((await header(ctx, projectId)).projectName, summary, await budgetLines(ctx, projectId, now, stored)), totals: summary.current, topRuns: summary.topRuns },
+      preview: { ...summaryLines((await header(ctx, projectId)).projectName, summary, budgetLines(loaded, stored, now)), totals: summary.current, topRuns: summary.topRuns },
       scanLimit: MAX_RUNS_SCANNED,
     };
   },
@@ -147,7 +153,10 @@ export const content = internalQuery({
     const settings = await ctx.db.get(summaryId);
     if (!settings || isInternalProject(await ctx.db.get(settings.projectId))) return null;
     const { projectId, emailTo, slackUrl, sendDay = DEFAULT_SEND_DAY } = settings;
-    return { projectId, settings: { emailTo, slackUrl, sendDay }, budgets: await budgetLines(ctx, projectId, Date.now()), ...(await header(ctx, projectId)) };
+    const now = Date.now();
+    const loaded = await loadBudgets(ctx, projectId, now);
+    const stored = loaded.spend || loaded.budgets.length === 0 ? { runs: [], truncated: false } : await runsSince(ctx, projectId, earliestPeriodStart(now));
+    return { projectId, settings: { emailTo, slackUrl, sendDay }, budgets: budgetLines(loaded, stored, now), ...(await header(ctx, projectId)) };
   },
 });
 

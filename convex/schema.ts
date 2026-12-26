@@ -240,7 +240,7 @@ export default defineSchema({
   }).index("by_projectId_and_monthStart", ["projectId", "monthStart"]),
 
   // Counters that alert rules read instead of run documents. One row per project, environment ("" when a run has
-  // none) and five minutes, with numbers per minute (`m` is 0 to 4). Only projects that have had an alert rule. Kept 9 days.
+  // none) and five minutes, with numbers per minute (`m` is 0 to 4). Only projects that have had an alert rule or a cost budget. Kept 9 days.
   alertStats: defineTable({
     projectId: v.id("projects"),
     environment: v.string(),

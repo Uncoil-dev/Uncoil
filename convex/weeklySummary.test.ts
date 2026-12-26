@@ -129,6 +129,26 @@ test("a monthly budget line counts spend from the whole month, not only the last
   expect(summary?.preview.lines).toContain('Budget "Monthly": $80.00 of $100 this month');
 });
 
+test("the preview reads back to the 1st only for a monthly budget that has no daily totals yet", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.UTC(2026, 0, 5, 12));
+  const { t, projectId, owner } = await setup();
+  const add = (count: number, runId: string) => t.run(async (ctx) => {
+    for (let i = 0; i < count; i++) await ctx.db.insert("agentRuns", { projectId, runId: `${runId}-${i}`, status: "completed", spanCount: 1, totalCostUsd: 1, startedAt: new Date().toISOString(), createdAt: new Date().toISOString() });
+  });
+  await add(3_000, "early");
+  vi.setSystemTime(Date.UTC(2026, 0, 28, 12));
+  await add(3_000, "late");
+  vi.setSystemTime(Date.UTC(2026, 0, 31, 12));
+  expect((await owner.query(api.weeklySummary.get, { projectId }))?.truncated).toBe(false);
+  await owner.mutation(api.budgets.create, { projectId, name: "Month", period: "month", limitUsd: 500, warnAtPercent: 80, emailTo: ["ada@example.com"] });
+  expect((await owner.query(api.weeklySummary.get, { projectId }))?.truncated).toBe(true);
+  while (!(await t.mutation(internal.alertStats.backfillStep, { projectId })).done);
+  const counted = await owner.query(api.weeklySummary.get, { projectId });
+  expect(counted?.truncated).toBe(false);
+  expect(counted?.preview.lines).toContain('Budget "Month": $6000.00 of $500 this month');
+});
+
 test("annotators and viewers cannot change the weekly summary; developers can", async () => {
   const { t, projectId, settings } = await setup();
   for (const orgRole of ["annotator", "org:viewer"]) {

@@ -31,7 +31,7 @@ export const METRICS: Record<Metric, MetricConfig> = {
   cost_usd: {
     title: "Cost", hint: "spend", sentence: "spend", unit: "USD", defaultLimit: 30,
     defaultName: (w) => `Spend per ${per(w)}`,
-    format: (value) => `$${value.toFixed(2)}`,
+    format: (value) => (value > 0 && value < 0.01 ? `$${Number(value.toPrecision(2))}` : `$${value.toFixed(2)}`),
     condition: (t, w) => `> $${t} / ${per(w)}`,
   },
   slow_p95_seconds: {

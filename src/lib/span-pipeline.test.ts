@@ -150,6 +150,31 @@ test("persistSpan passes the new-trace flag from the run upsert and returns the 
   assert.equal(call[2].isNewTrace, false);
 });
 
+test("persistSpan tells the run when a step failed or timed out without being an error step", async () => {
+  await persistSpan(makeSpan({ spanType: "tool_call", errorType: "HTTPError" }));
+  await persistSpan(makeSpan({ spanType: "tool_call", timedOut: true }));
+  await persistSpan(makeSpan({ spanType: "tool_call" }));
+  const failed = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { stepFailed?: boolean }).stepFailed);
+  assert.deepEqual(failed, [true, true, undefined]);
+});
+
+test("persistSpan says when a failed step closes its run, so the failure inside it is not counted twice", async () => {
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "" }));
+  await persistSpan(makeSpan({ spanType: "error", parentSpanId: "root" }));
+  await persistSpan(makeSpan({ spanType: "run_end", parentSpanId: "" }));
+  const closes = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { closesRun?: boolean }).closesRun);
+  assert.deepEqual(closes, [true, undefined, undefined]);
+});
+
+test("persistSpan tells the run when a step's cost is not known, and not for a free or listed one", async () => {
+  await persistSpan(makeSpan({ costUsd: 0, metadata: { costSource: "none" } }));
+  await persistSpan(makeSpan({ metadata: { costSource: "list" } }));
+  await persistSpan(makeSpan({ metadata: {} }));
+  await persistSpan(makeSpan({ costUsd: 0, spanType: "tool_call", modelId: "", inputTokens: 40, outputTokens: 2, metadata: { costSource: "none" } }));
+  const unknown = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { costUnknown?: boolean }).costUnknown);
+  assert.deepEqual(unknown, [true, undefined, undefined, undefined]);
+});
+
 test("persistSpan tells the run when another try must follow a failed one", async () => {
   await persistSpan(makeSpan({ spanType: "llm_call", nextTryExpected: true }));
   await persistSpan(makeSpan({ spanType: "llm_call" }));

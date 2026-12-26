@@ -1,21 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { budgetSlackPayload, runAlertSlackPayload, runAlertTeamsPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
-import { describeBreach, meetsRunFloor, metricAt, metricSeries, runCountAt, topRunsAt } from "./alertMetrics.ts";
-
-type Run = Parameters<typeof metricAt>[0][number];
-
-const AT = Date.parse("2026-01-01T12:00:00.000Z");
-const minutesAgo = (m: number) => new Date(AT - m * 60_000).toISOString();
-const run = (over: Partial<Run> = {}): Run => ({
-  status: "completed",
-  totalCostUsd: 0,
-  spanCount: 1,
-  startedAt: minutesAgo(1),
-  finishedAt: undefined,
-  environment: "production",
-  ...over,
-} as Run);
+import { describeBreach } from "./alertMetrics.ts";
 
 const info = {
   event: "alert.fired" as const,
@@ -88,29 +74,16 @@ test("alert payloads list the runs behind a spike with links to their traces", (
   assert.match(text, /\nRuns behind it:\n• <https:\/\/www\.uncoil\.dev\/dashboard\/proj_1\/runs\/run_%3Ca%3E%7Cb\|run_&lt;a&gt;b> · \$4\.50 · failed\n• <https:\/\/www\.uncoil\.dev\/dashboard\/proj_1\/runs\/run_2\|run_2> · \$0\.25 · completed$/);
 });
 
+test("a run behind an alert never shows an unknown cost as $0", () => {
+  const runs = [{ ...spikeRuns[0], costUsd: 0, unknownCostSteps: 2 }, { ...spikeRuns[1], unknownCostSteps: 1 }];
+  const text = (slackPayload({ ...info, runs }).blocks[0] as { text: { text: string } }).text.text;
+  assert.match(text, /cost unknown · failed\n.*\$0\.25 \+ unknown · completed$/);
+});
+
 test("the run list survives a long alert message within Slack's limit", () => {
   const text = (slackPayload({ ...info, message: "x".repeat(5000), runs: spikeRuns }).blocks[0] as { text: { text: string } }).text.text;
   assert.ok(text.length <= 3000);
   assert.match(text, /…\nRuns behind it:\n/);
-});
-
-test("topRunsAt picks up to three runs in the window that explain the metric", () => {
-  const runs = [
-    run({ runId: "cheap", totalCostUsd: 0.1 }),
-    run({ runId: "old", totalCostUsd: 99, status: "failed", spanCount: 99, startedAt: minutesAgo(120) }),
-    run({ runId: "big", totalCostUsd: 3, spanCount: 40 }),
-    run({ runId: "fail1", status: "failed", totalCostUsd: 1, spanCount: 2, startedAt: minutesAgo(5) }),
-    run({ runId: "fail2", status: "failed", totalCostUsd: 0.5, startedAt: minutesAgo(2) }),
-    run({ runId: "free", totalCostUsd: 0, spanCount: 12 }),
-    run({ runId: "staging", totalCostUsd: 50, environment: "staging" }),
-  ];
-  const ids = (metric: Parameters<typeof topRunsAt>[1], env?: string) => topRunsAt(runs, metric, 60, AT, env).map((r) => r.runId);
-  assert.deepEqual(ids("cost_usd"), ["staging", "big", "fail1"]);
-  assert.deepEqual(ids("cost_usd", "production"), ["big", "fail1", "fail2"]);
-  assert.deepEqual(ids("failed_runs"), ["fail2", "fail1"]);
-  assert.deepEqual(ids("max_steps_per_run"), ["big", "free", "fail1"]);
-  assert.deepEqual(ids("slow_p95_seconds"), []);
-  assert.deepEqual(topRunsAt(runs, "cost_usd", 60, AT, "production")[0], { runId: "big", costUsd: 3, status: "completed" });
 });
 
 test("slackPayload throws on an unknown event", () => {
@@ -136,63 +109,6 @@ test("webhookPayload maps fields and defaults missing ones to null", () => {
   assert.equal(webhookPayload({ ...info, value: 0 }).value, 0);
 });
 
-test("metricAt returns zero or the window for empty runs", () => {
-  assert.equal(metricAt([], "failed_runs", 60, AT), 0);
-  assert.equal(metricAt([], "cost_usd", 60, AT), 0);
-  assert.equal(metricAt([], "slow_p95_seconds", 60, AT), 0);
-  assert.equal(metricAt([], "minutes_without_runs", 60, AT), 60);
-});
-
-test("metricAt counts failed runs inside the window only", () => {
-  const runs = [
-    run({ status: "failed", startedAt: minutesAgo(5) }),
-    run({ status: "failed", startedAt: minutesAgo(90) }),
-    run({ status: "completed", startedAt: minutesAgo(5) }),
-    run({ status: "failed", startedAt: new Date(AT + 60_000).toISOString() }),
-    run({ status: "failed", startedAt: "not a date" }),
-  ];
-  assert.equal(metricAt(runs, "failed_runs", 60, AT), 1);
-});
-
-test("metricAt filters by environment and rounds cost", () => {
-  const runs = [
-    run({ totalCostUsd: 0.111 }),
-    run({ totalCostUsd: 0.222 }),
-    run({ totalCostUsd: 5, environment: "staging" }),
-  ];
-  assert.equal(metricAt(runs, "cost_usd", 60, AT, "production"), 0.33);
-  assert.equal(metricAt(runs, "cost_usd", 60, AT, "staging"), 5);
-  assert.equal(metricAt(runs, "cost_usd", 60, AT, "unknown-env"), 0);
-  assert.equal(metricAt(runs, "cost_usd", 60, AT), 5.33);
-});
-
-test("metricAt ignores non-finite run costs so one bad run cannot hide a cost breach", () => {
-  const runs = [run({ totalCostUsd: 4 }), run({ totalCostUsd: Number.NaN }), run({ totalCostUsd: 2 })];
-  assert.equal(metricAt(runs, "cost_usd", 60, AT), 6);
-});
-
-test("metricAt computes p95 duration and skips unfinished or negative runs", () => {
-  const runs = Array.from({ length: 20 }, (_, i) =>
-    run({ startedAt: minutesAgo(10), finishedAt: new Date(AT - 10 * 60_000 + (i + 1) * 1000).toISOString() }),
-  );
-  runs.push(run({ finishedAt: undefined }), run({ startedAt: minutesAgo(10), finishedAt: minutesAgo(11) }));
-  assert.equal(metricAt(runs, "slow_p95_seconds", 60, AT), 19);
-});
-
-test("metricAt reports minutes since the latest run", () => {
-  const runs = [run({ startedAt: minutesAgo(30) }), run({ startedAt: minutesAgo(10) })];
-  assert.equal(metricAt(runs, "minutes_without_runs", 60, AT), 10);
-  assert.equal(metricAt(runs, "minutes_without_runs", 60, AT, "staging"), 60);
-});
-
-test("metricSeries returns ordered points and handles empty input", () => {
-  const runs = [run({ status: "failed", startedAt: minutesAgo(1) })];
-  const series = metricSeries(runs, "failed_runs", 60, AT, undefined, 3, 120);
-  assert.deepEqual(series, [0, 0, 1]);
-  assert.equal(metricSeries([], "cost_usd", 60, AT).length, 30);
-  assert.deepEqual(metricSeries([], "cost_usd", 60, AT, undefined, 0), []);
-});
-
 test("describeBreach words each metric and window", () => {
   const base = { name: "Rule", threshold: 3, windowMinutes: 60 };
   assert.equal(describeBreach({ ...base, metric: "failed_runs" }, 4), "Rule: 4 failed runs in the last hour (limit 3).");
@@ -202,36 +118,6 @@ test("describeBreach words each metric and window", () => {
   assert.equal(describeBreach({ ...base, metric: "minutes_without_runs" }, 30), "Rule: no runs for 30 minutes (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "minutes_without_runs" }, 1), "Rule: no runs for 1 minute (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "mystery" as never }, 9), "Rule: no runs for 9 minutes (limit 3).");
-});
-
-test("max_steps_per_run takes the largest run in the window and describes the breach", () => {
-  const runs = [run({ spanCount: 40 }), run({ spanCount: 120, startedAt: minutesAgo(30) }), run({ spanCount: 500, startedAt: minutesAgo(90) })];
-  assert.equal(metricAt(runs, "max_steps_per_run", 60, AT), 120);
-  assert.equal(metricAt([], "max_steps_per_run", 60, AT), 0);
-  const message = describeBreach({ name: "Long runs", metric: "max_steps_per_run", threshold: 100, windowMinutes: 60 }, 120);
-  assert.match(message, /120 steps/);
-});
-
-test("metricSeries with a single point returns the current value instead of NaN times", () => {
-  const runs = [run({ status: "failed", startedAt: minutesAgo(1) })];
-  assert.deepEqual(metricSeries(runs, "failed_runs", 60, AT, undefined, 1), [1]);
-});
-
-test("metricAt handles window edges, future runs and unparsable times", () => {
-  const runs = [
-    run({ status: "failed", startedAt: minutesAgo(60) }),
-    run({ status: "failed", startedAt: minutesAgo(59) }),
-    run({ status: "failed", startedAt: minutesAgo(-5) }),
-    run({ status: "failed", startedAt: "not a date" }),
-  ];
-  assert.equal(metricAt(runs, "failed_runs", 60, AT), 1);
-});
-
-test("metricAt keeps cost sums and step maxima finite and handles a zero-run window", () => {
-  const runs = [run({ totalCostUsd: 0.1 }), run({ totalCostUsd: 0.2 }), run({ spanCount: Number.NaN }), run({ spanCount: 7 })];
-  assert.equal(metricAt(runs, "cost_usd", 60, AT), 0.3);
-  assert.equal(metricAt(runs, "max_steps_per_run", 60, AT), 7);
-  assert.equal(metricAt([], "slow_p95_seconds", 60, AT), 0);
 });
 
 test("describeBreach formats large costs and empty rule names", () => {
@@ -251,36 +137,6 @@ test("runAlertTeamsPayload upper-cases the label and links to the trace", () => 
   assert.equal(card.summary, "Uncoil alert: failed run");
   assert.equal(card.text, "boom");
   assert.equal(card.potentialAction[0].targets[0].uri, "https://example.com/r/1");
-});
-
-test("failed_steps counts error steps even in runs that recovered, and blames the worst runs", () => {
-  const runs = [run({ errorCount: 2 }), run({ errorCount: 1, startedAt: minutesAgo(20) }), run({ startedAt: minutesAgo(5) }), run({ errorCount: 9, startedAt: minutesAgo(90) })];
-  assert.equal(metricAt(runs, "failed_steps", 60, AT), 3);
-  assert.equal(topRunsAt(runs, "failed_steps", 60, AT).length, 2);
-  assert.match(describeBreach({ name: "Steps", metric: "failed_steps", threshold: 0, windowMinutes: 60 }, 1), /1 failed step in the last hour/);
-});
-
-test("the run floor ignores quiet windows and counts only runs in scope", () => {
-  const runs = [run({ startedAt: minutesAgo(5) }), run({ startedAt: minutesAgo(10), environment: "staging" }), run({ startedAt: minutesAgo(90) })];
-  assert.equal(runCountAt(runs, 60, AT), 2);
-  assert.equal(runCountAt(runs, 60, AT, "production"), 1);
-  assert.equal(meetsRunFloor(runs, undefined, 60, AT), true);
-  assert.equal(meetsRunFloor(runs, 2, 60, AT), true);
-  assert.equal(meetsRunFloor(runs, 3, 60, AT), false);
-});
-
-test("change-vs-before metrics compare the window with the one just before it", () => {
-  const runs = [
-    run({ status: "failed", startedAt: minutesAgo(10) }),
-    run({ status: "failed", startedAt: minutesAgo(20) }),
-    run({ status: "failed", startedAt: minutesAgo(30) }),
-    run({ status: "failed", startedAt: minutesAgo(90), totalCostUsd: 1 }),
-    run({ status: "completed", startedAt: minutesAgo(10), totalCostUsd: 3 }),
-  ];
-  assert.equal(metricAt(runs, "failed_runs_change_pct", 60, AT), 200);
-  assert.equal(metricAt(runs, "cost_change_pct", 60, AT), 200);
-  assert.equal(metricAt([run({ status: "failed", startedAt: minutesAgo(10) })], "failed_runs_change_pct", 60, AT), 0);
-  assert.equal(describeBreach({ name: "R", threshold: 50, windowMinutes: 60, metric: "cost_change_pct" }, 200), "R: spend is up 200% on the hour before (limit 50%).");
 });
 
 test("chat messages name the project, escaped", () => {

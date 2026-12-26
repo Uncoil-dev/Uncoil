@@ -7,6 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
+import { spendText } from "../../../../convex/spendMetrics";
 import { authClient } from "@/lib/auth-client";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -93,7 +94,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
                   <button type="button" disabled={busy} onClick={() => void run(() => persist(false), "Weekly summary turned off.")} className="h-8 border border-[#262C35] px-3 text-[#8B93A1] hover:text-[#E6E9EE] disabled:opacity-50">Turn off</button>
                 </>
               ) : (
-                <button type="button" disabled={busy} onClick={() => void run(() => persist(true), "Weekly summary turned on. The first one arrives next Monday.")} className="h-8 bg-[#F4D44D] px-4 font-bold text-[#090909] disabled:opacity-50">Turn on</button>
+                <button type="button" disabled={busy} onClick={() => void run(() => persist(true), `Weekly summary turned on. The first one arrives next ${DAYS[day]}.`)} className="h-8 bg-[#F4D44D] px-4 font-bold text-[#090909] disabled:opacity-50">Turn on</button>
               )}
               <button type="button" disabled={busy} onClick={() => void run(async () => { await persist(data.enabled); await sendTest({ projectId: id }); }, "Test sent. It can take a minute to arrive.")} className="h-8 border border-[#262C35] px-3 text-[#E6E9EE] hover:border-[#4A5260] disabled:opacity-50">Send me a test now</button>
             </div> : null}
@@ -110,14 +111,14 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
                   <p className="mt-3 text-[13px] font-bold">Costliest runs</p>
                   <ol className="mt-1 list-decimal space-y-1 pl-5 text-[13px]">
                     {data.preview.topRuns.map((run) => (
-                      <li key={run.runId}><Link href={`/dashboard/${projectId}/runs/${encodeURIComponent(run.runId)}`} className="underline">${run.costUsd.toFixed(2)} {run.model ?? "unknown model"}, {run.status}</Link></li>
+                      <li key={run.runId}><Link href={`/dashboard/${projectId}/runs/${encodeURIComponent(run.runId)}`} className="underline">{spendText(run.costUsd, run.unknownCostSteps)} {run.model ?? "unknown model"}, {run.status}</Link></li>
                     ))}
                   </ol>
                 </>
               ) : null}
               {data.preview.totals.runs === 0 ? <p className="mt-3 text-[12px]">No runs came in this week. If that’s unexpected, check that your app is still sending traces.</p> : null}
             </div>
-            {data.truncated ? <p className="mt-2 text-[11px] text-[#6B7380]">Busy project: only the most recent {data.scanLimit.toLocaleString("en-US")} runs are counted.</p> : null}
+            {data.truncated ? <p className="mt-2 text-[11px] text-[#6B7380]">Busy project: this preview counts your newest {data.scanLimit.toLocaleString("en-US")} runs. The summary you get counts every run.</p> : null}
           </section>
         </div>
       )}
